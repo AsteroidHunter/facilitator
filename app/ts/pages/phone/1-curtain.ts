@@ -91,7 +91,9 @@
         unpaint();
       }
     };
+    // the page's drawing ends with its canvas: its turn stops, so no frame is asked for after
     const unpaint = () => {
+      try { hear?.({ turn: { running: false, at: now() } }); } catch {}
       hear = null;
       page?.remove();
       page = null;

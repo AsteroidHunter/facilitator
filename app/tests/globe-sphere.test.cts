@@ -608,3 +608,27 @@ test("it ends with the curtain: the thread, the canvases and the circle's change
   page.fire(page.body);
   assert.ok(page.canvas() && page.canvas()!.pen!.frames >= 1, "the ball was not drawn again when the curtain came back");
 });
+
+test("the page's own drawing stops with the curtain: no frame is asked for after it, whether a thread drew, failed or never started", () => {
+  for (const options of [{}, { workers: false }, { handOver: false }]) {
+    const page = standIn(options), pen = page.canvas()!.pen!;
+    // the page is still turning the ball itself: no thread has said it has drawn
+    assert.ok(page.asked.length >= 1, JSON.stringify(options) + ": the page was not drawing");
+    page.curtain.remove();
+    page.fire(page.body);
+    page.frames();
+    assert.equal(page.asked.length, 0, JSON.stringify(options) + ": the page goes on drawing the ball after the curtain went");
+    const drawn = pen.frames;
+    page.at(5000);
+    page.frames();
+    assert.equal(pen.frames, drawn, JSON.stringify(options) + ": the page drew a frame after the curtain went");
+  }
+  // a thread that failed hands the drawing back to the page, which stops with the curtain too
+  const page = standIn();
+  page.made[0].onerror!();
+  assert.ok(page.asked.length >= 1);
+  page.curtain.remove();
+  page.fire(page.body);
+  page.frames();
+  assert.equal(page.asked.length, 0, "the page goes on drawing after the curtain went, once its thread had failed");
+});

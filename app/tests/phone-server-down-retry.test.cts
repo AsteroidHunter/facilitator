@@ -850,3 +850,24 @@ test("m.html: a sign-in reload that could not get the page lets the mark go, so 
   await clock.advance(0);
   assert.equal(page.reloads, 1);
 });
+
+test("on the Mac's own address the worker's screen still hears the board first, and reloads only when the page comes back", async () => {
+  for (const hostname of ["127.0.0.1", "localhost"]) {
+    const clock = fakeClock();
+    const tries: PhoneServerDownRetryTry[] = [];
+    const page = await runDownPage(clock, (url, init) => new Promise((resolve, reject) => {
+      tries.push({ url, init, at: clock.now, resolve, reject });
+      init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    }), {}, hostname);
+    await clock.advance(3000);
+    assert.equal(tries.length, 1, `${hostname}: the screen did not ask the board for the page`);
+    assert.equal(page.reloads, 0, `${hostname}: the screen reloaded before the board answered`);
+    tries[0].reject(new TypeError("Failed to fetch"));
+    await clock.advance(800);
+    assert.equal(page.reloads, 0, `${hostname}: a board that did not answer was reloaded into`);
+    await clock.advance(3000);
+    tries.at(-1)!.resolve({ ok: true, status: 200 });
+    await clock.advance(0);
+    assert.equal(page.reloads, 1, `${hostname}: an answered try did not open the app`);
+  }
+});

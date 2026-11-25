@@ -95,7 +95,9 @@ test("the two copies of the page's reload are the same text, and the worker's wh
   assert.equal(page, worker, "m.html's reload is not the worker's");
   const screen = (await read("m-sw.js")).match(/const DOWN_BODY = `[\s\S]*?<\/script>`;/)![0];
   assert.ok(screen.includes("${pageReload}"), "the white screen does not carry the reload");
-  assert.ok(screen.includes("downRetry(document.querySelector(\"#serverdown .retry\"), () => pageReload())"), "the white screen's try is not the reload");
+  // the board heard first, on the Mac's own address too, as the screen's try always did
+  assert.ok(screen.includes("downRetry(document.querySelector(\"#serverdown .retry\"), () => pageReload(undefined, true))"),
+    "the white screen's try is not the reload that hears the board first");
 });
 
 test("with a worker that has the page, the page reloads once the worker says it has, and not before", async () => {

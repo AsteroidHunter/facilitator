@@ -82,6 +82,9 @@ function fakeBoard(files: string[]) {
     signedIn: true,
     // false: the page open comes back without X-Phone-Files (an older board, a proxy that drops the header)
     sendList: true,
+    // the headers the board's door puts on every answer over the phone's bridge (server.py _unframeable): no other
+    // site may frame the page or the password page. none unless a test sets them
+    guard: {} as Record<string, string>,
     answered: [] as number[],
     list: () => [...board.files].map(([file, held]) => `${file}=${held.mark}`).join(", "),
     change(file: string, text: string) {
@@ -93,9 +96,9 @@ function fakeBoard(files: string[]) {
       let answer: Response;
       if (route === "/m") {
         if (!board.signedIn) {
-          answer = new Response("<html>sign in</html>", { status: 200, headers: { "content-type": "text/html" } });
+          answer = new Response("<html>sign in</html>", { status: 200, headers: { "content-type": "text/html", ...board.guard } });
         } else {
-          const head = { "content-type": "text/html", etag: board.page.etag, ...(board.sendList ? { "x-phone-files": board.list() } : {}) };
+          const head = { "content-type": "text/html", etag: board.page.etag, ...(board.sendList ? { "x-phone-files": board.list() } : {}), ...board.guard };
           answer = inm === board.page.etag
             ? new Response(null, { status: 304, headers: head })
             : new Response(board.page.body, { status: 200, headers: head });
@@ -921,4 +924,39 @@ test("two asks for the same page while one is out share the one fetch", async ()
   assert.deepEqual(said(first.replies).at(-1), { kind: "get-page", ok: true });
   assert.deepEqual(said(second.replies).at(-1), { kind: "get-page", ok: true });
   assert.equal(worker.fetches.length - before, 1, "the page was fetched twice");
+});
+
+test("the page and the password page keep the board's frame headers however the worker answers them: split, kept, or held for a reload", async () => {
+  const GUARD = { "content-security-policy": "frame-ancestors 'none'", "x-frame-options": "DENY" };
+  const guarded = (answer: Response, what: string) => {
+    assert.equal(answer.headers.get("content-security-policy"), GUARD["content-security-policy"], `${what} lost the board's frame policy`);
+    assert.equal(answer.headers.get("x-frame-options"), GUARD["x-frame-options"], `${what} lost the board's X-Frame-Options`);
+  };
+  const files = await keptFiles();
+  const board = fakeBoard(files);
+  board.guard = GUARD;
+  const worker = await loadWorker(board);
+  await start(worker, files);
+  // a changed page with the curtain's marker goes out in two parts, and is kept, with the board's headers
+  board.page = { etag: '"bbbbbbbbbbbb"', body: CURTAIN + REST };
+  const split = await worker.open();
+  assert.equal(split.text, CURTAIN + REST);
+  guarded(split.answer, "a page sent in two parts");
+  assert.equal(worker.storage.get(CODE)!.get("/m")!.headers["x-frame-options"], "DENY", "the kept page lost the board's X-Frame-Options");
+  // the next open, a 304, is answered from the kept page
+  const same = await worker.open();
+  assert.equal(worker.board.answered.at(-1), 304);
+  guarded(same.answer, "the kept page answering a 304");
+  // a page fetched first for a reload, changed and then the same
+  board.page = { etag: '"cccccccccccc"', body: "<html>page three</html>" };
+  await worker.getPage(ORIGIN + "/m").finished();
+  guarded((await worker.open()).answer, "a changed page held for the reload");
+  await worker.getPage(ORIGIN + "/m").finished();
+  guarded((await worker.open()).answer, "a current page held for the reload");
+  // and the password page, when the board turned the session away
+  board.signedIn = false;
+  await worker.getPage(ORIGIN + "/m").finished();
+  const signin = await worker.open();
+  assert.equal(signin.text, "<html>sign in</html>");
+  guarded(signin.answer, "the password page held for the reload");
 });

@@ -210,7 +210,9 @@ ${pageReload}
   face();
   addEventListener("online", face);
   addEventListener("offline", face);
-  const retry = downRetry(document.querySelector("#serverdown .retry"), () => pageReload());
+  // the board is heard first on the Mac's own address too, where the worker keeps nothing and the
+  // reload would otherwise be made at once into the same wait
+  const retry = downRetry(document.querySelector("#serverdown .retry"), () => pageReload(undefined, true));
   retry.start();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) retry.now(); });
   addEventListener("online", () => retry.now());
@@ -389,15 +391,18 @@ async function wholeBody(answer) {
   }
 }
 
-// What a page kept here, or held for the next open, carries of its answer: its type, its
-// mark and its list. Never how it travelled: the bytes in hand are the body whole and
-// plain, and a content-encoding or a content-length belongs to the bytes that were sent.
+// How an answer travelled, which bytes in hand whole and plain no longer carry: a content-encoding
+// or a content-length belongs to the bytes that were sent.
+const TRAVEL_HEADERS = ["content-encoding", "content-length", "transfer-encoding"];
+
+// What a page kept here, or held for the next open, carries of its answer: every header the board
+// gave it (its type, its mark, its list, and the frame and policy headers that keep another site
+// from framing the page or the password page), but how it travelled.
 function pageHeaders(answer) {
   const headers = {};
-  for (const name of ["content-type", "etag", "x-phone-files"]) {
-    const value = answer.headers.get(name);
-    if (value !== null) headers[name] = value;
-  }
+  answer.headers.forEach((value, name) => {
+    if (!TRAVEL_HEADERS.includes(name.toLowerCase())) headers[name.toLowerCase()] = value;
+  });
   return headers;
 }
 
@@ -553,8 +558,7 @@ async function getPage(address) {
       if (answer.type !== "opaqueredirect" && ![0, 204, 205, 304].includes(answer.status)) {
         const bytes = await wholeBody(answer);
         if (bytes === null) return false;
-        const type = answer.headers.get("content-type");
-        page = { status: answer.status, headers: type === null ? {} : { "content-type": type }, bytes };
+        page = { status: answer.status, headers: pageHeaders(answer), bytes };
       }
     }
     if (list) {
@@ -693,7 +697,7 @@ async function quietFetch(request) {
     throw new TypeError("the board went quiet");
   }
   const headers = new Headers(answer.headers);
-  for (const name of ["content-encoding", "content-length", "transfer-encoding"]) headers.delete(name);
+  for (const name of TRAVEL_HEADERS) headers.delete(name);
   return new Response(bytes, { status: answer.status, statusText: answer.statusText, headers });
 }
 
