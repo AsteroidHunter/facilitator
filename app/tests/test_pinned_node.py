@@ -14,12 +14,18 @@ down that they ran, and each test checks none did.
                  unpacks nothing, and runs no other node
   old records    a record that names another node and npm is rewritten to name the pinned
                  ones, its other keys kept
-  GitHub         tests.yml and release.yml read the Node version from node.json
+  private data   a first download in a folder with no data/ yet makes data/ and the
+                 folders under it readable only by this account
+  no app code    a folder with no desktop/electron downloads nothing to compare it
+  uninstall      uninstall and cleanup remove data/build-node whatever is asked about the
+                 data, it alone is no reason to ask, and a move into the app leaves it
+  GitHub        tests.yml and release.yml read the Node version from node.json
 
     python3 -B -m unittest tests/test_pinned_node.py
 """
 
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -29,6 +35,7 @@ import sys
 import tarfile
 import threading
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -161,6 +168,59 @@ class PinnedNode(unittest.TestCase):
                          ("Developer ID", "electron", str(f.bundle)))
         self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
         self.assertTrue(all(call[0] in ("node", "npm", "open", "driver") for call in f.calls()))
+
+    def test_a_first_download_in_a_folder_with_no_data_yet_leaves_data_private(self):
+        f = self.f
+        self.pin(hashlib.sha256(self.data).hexdigest())
+        fresh = f.root / "fresh clone"
+        fresh.mkdir()
+        cli = base.load_command(f.board, f.home)
+        cli.CLONE, cli.DATA = fresh, fresh / "data"
+        with mock.patch.dict(os.environ, {"FACILITATOR_NODE_PIN": str(f.pin), "FACILITATOR_NODE_BASE": self.base}), \
+                redirect_stderr(io.StringIO()):
+            node, npm, why = cli.pinned_tools()
+        self.assertIsNone(why)
+        self.assertTrue(node.startswith(str(fresh / "data" / "build-node" / self.version) + os.sep), node)
+        for folder in (fresh / "data", fresh / "data" / "build-node", fresh / "data" / "build-node" / self.version):
+            self.assertEqual(oct(folder.stat().st_mode & 0o777), "0o700", folder)
+
+    def test_a_folder_with_no_app_code_downloads_nothing_to_compare_it(self):
+        f = self.f
+        self.no_node_yet()
+        self.pin(hashlib.sha256(self.data).hexdigest())
+        cli = base.load_command(f.board, f.home)
+        cli.APP_PROJECT = f.root / "no app code" / "desktop" / "electron"
+        with mock.patch.dict(os.environ, {"FACILITATOR_NODE_PIN": str(f.pin), "FACILITATOR_NODE_BASE": self.base}):
+            self.assertEqual(cli.app_fingerprints_now(), (None, "this checkout has no desktop/electron"))
+        self.assertEqual(self.asked, [])
+        self.assertFalse((f.board / "data" / "build-node").exists())
+
+    def test_uninstall_and_cleanup_remove_the_downloaded_node_and_it_is_no_reason_to_ask(self):
+        f = self.f
+        cli = base.load_command(f.board, f.home)
+        data = f.root / "a clone" / "data"
+        (data / "build-node" / self.version / "node").mkdir(parents=True)
+        (data / ".venv").mkdir()
+        cli.DATA = data
+        self.assertFalse(cli.board_data_found())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.remove_build_node()
+        self.assertFalse((data / "build-node").exists())
+        self.assertIn("Removed the copy of Node downloaded for building and testing.", out.getvalue())
+        for command in (cli.cmd_uninstall, cli.cmd_cleanup):
+            source = inspect.getsource(command)
+            at = source.index("remove_build_node()")
+            self.assertNotIn("if not keep", source[at - 40:at], command.__name__)
+
+    def test_a_move_into_the_app_leaves_the_downloaded_node_behind(self):
+        import app_move
+        old = self.f.root / "old clone"
+        (old / "data" / "build-node" / self.version).mkdir(parents=True)
+        (old / "data" / "build-node" / self.version / "node.tar.gz").write_text("x")
+        (old / "data" / "state.json").write_text("{}")
+        files, folders = app_move.data_files(old)
+        self.assertEqual((list(files), folders), (["state.json"], []))
 
     def test_github_runs_read_the_node_release_from_node_json(self):
         for name in ("tests", "release"):

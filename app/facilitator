@@ -1345,9 +1345,11 @@ def build_node_home():
                     where = common.parent / "data"
     except OSError:
         pass
-    return where / "build-node"
+    return where / BUILD_NODE
 
 
+# in data/: the pinned Node's releases the command downloaded (pinned_tools)
+BUILD_NODE = "build-node"
 PINNED = {}
 
 
@@ -1372,10 +1374,18 @@ def pinned_tools():
         home = build_node_home() / pin[0]
         program = fetch.node_program(home, pin=pin)
         if program is None:
+            # data/ and the folders under it made private, as make_data makes data/: a first
+            # install gets here before make_data, and install_node makes the folders above
+            # its own with the default mode, which leaves data/ readable by everyone
+            for folder in (home.parent.parent, home.parent, home):
+                folder.mkdir(mode=0o700, exist_ok=True)
             print(f"Downloading Node {pin[0]}, the release this app is built on", file=sys.stderr, flush=True)
             program = fetch.install_node(home, base=os.environ.get("FACILITATOR_NODE_BASE") or None, pin=pin)
     except fetch.FetchError as stop:
         PINNED["tools"] = (None, None, f"the pinned Node could not be had ({stop})")
+        return PINNED["tools"]
+    except OSError as stop:
+        PINNED["tools"] = (None, None, f"the pinned Node could not be had ({stop.strerror or stop})")
         return PINNED["tools"]
     npm = program.parent / "npm"
     if not os.access(str(npm), os.X_OK):
@@ -1441,9 +1451,10 @@ def app_fingerprints_now():
     """(fingerprints, why not): this checkout's, read by the app's own
     source.mjs, or None and the reason."""
     script = APP_PROJECT / "scripts" / "source.mjs"
-    node = app_node()
     if not script.is_file():
         return None, "this checkout has no desktop/electron"
+    # asked only once there is something to read: the first ask downloads the pinned Node
+    node = app_node()
     if not node:
         return None, pinned_tools()[2]
     try:
@@ -3984,8 +3995,9 @@ Installs Facilitator on this Mac.
   --dev   also install what the test suite needs (downloads the Node the app is pinned to)"""
 UNINSTALL_HELP = """usage: facilitator uninstall [--keep-data | --delete-data]
 
-Remove what install made: data/.venv, app/tests/node_modules, generated
-config, owned command and agent-skill links, and the Claude Code status line
+Remove what install made: data/.venv, app/tests/node_modules, the Node
+downloaded into data/build-node, generated config, owned command and
+agent-skill links, and the Claude Code status line
 entry an older install added. It also removes what an earlier facilitator app install
 made: the Facilitator app, when it was built from this folder, and on every uninstall
 its build files in desktop/electron (node_modules, .cache and out). Never
@@ -4007,7 +4019,7 @@ them. Enter, any other answer or no terminal keeps it all.
 # the board's data is everything in data/. What install and update keep there
 # for themselves, these and their records named .facilitator-*, uninstall
 # deals with by its own rules, so they alone are no reason to ask
-INSTALL_DATA_NAMES = (".venv", "run.config.json", "seed.json", "desktop-app.json")
+INSTALL_DATA_NAMES = (".venv", "run.config.json", "seed.json", "desktop-app.json", BUILD_NODE)
 DATA_QUESTION = "Keep your board's data (cards, attachments, settings, logs, phone sign-in and backups)? [Y/n] "
 SURE_QUESTION = "Are you sure? Your cards, attachments, settings, logs, phone sign-in and backups will be deleted for good. [y/N] "
 BANNER_GLYPHS = {
@@ -5003,6 +5015,15 @@ def remove_operator_node():
         ok("Removed the copy of Node the app made for your agents.")
 
 
+def remove_build_node():
+    """The pinned Node this command downloaded into data/build-node for builds,
+    checks and tests (pinned_tools), which goes whatever is asked about the data,
+    as the agents' copy does: it is not the board's, and is downloaded again when
+    it is next needed."""
+    if remove_path(DATA / BUILD_NODE):
+        ok("Removed the copy of Node downloaded for building and testing.")
+
+
 def cmd_uninstall(args):
     """Take away exactly what install made. Right after the banner, asks
     whether to keep the board's data, and deletes it only after a no and
@@ -5029,6 +5050,7 @@ def cmd_uninstall(args):
     import shell_integration
     remove_shell_integration(shell_integration)
     remove_operator_node()
+    remove_build_node()
     remove_install_artifacts(owned, keep)
 
     deleted = not keep and remove_board_data()
@@ -5253,6 +5275,7 @@ def cmd_cleanup(args):
                     + shlex.quote(str(HERE / "facilitator")) + " cleanup")
     remove_shell_integration(shell_integration)
     remove_operator_node()
+    remove_build_node()
     # only what a record names: in the app's board folder the rest is the app's, not
     # an install's, and data/.venv goes below whatever the record says
     remove_install_artifacts(owned, keep, [label for label in INSTALL_ARTIFACTS if label in owned and label != ".venv"])
@@ -6293,7 +6316,9 @@ def cmd_uno_program(args):
     copy; it never makes data/, which the move fills, and changes nothing when
     the board already holds cards or is set up for another folder (W4). A copy
     that fails says W3 on standard error and exits 1. It writes only in Uno's
-    folder, never here: no record, no log line, no bytecode."""
+    folder, never here: no record, no log line, no bytecode; the one exception
+    is the pinned Node's first download into data/build-node (pinned_tools), and
+    a download that fails is a W3 like any other."""
     sys.dont_write_bytecode = True
     words = args[1:]
     if words not in ([], ["--first"]):
