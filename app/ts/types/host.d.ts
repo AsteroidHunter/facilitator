@@ -208,9 +208,12 @@ interface OmniSweepRun {
 type RowTick = (typed?: unknown) => void;
 
 // a card's title (titleEl), marked once editTitle has held it to two lines
-// (titleLimit, titleScrolled)
+// (titleLimit), with the name its rename began with and whether that name was
+// already past the limit (titleHeld: undefined until measured)
 interface CardTitle extends HTMLElement {
   titleLimited?: boolean;
+  titleBegan?: string;
+  titleBeganOver?: boolean;
 }
 
 // every card's parts by its id (els)
