@@ -4874,7 +4874,11 @@ class Orchestrator:
             return short, False, not (can and kept and self._turns_end_of_themselves()) or self._claims_owed()
         self._block_said = None
         if self._looked and (self._looked == "late" or not self._winding_late()):
-            return wait, False, True
+            # workers winding down for the doc: look again soon, so the doc and the "stop now" message come
+            # within seconds of the last worker's end, not up to a whole call later
+            marks = self._own().get("handoff")
+            winding = isinstance(marks, dict) and marks.get("stage") == "winding"
+            return (short if winding else wait), False, True
         return 0, True, True
 
     def _turns_end_of_themselves(self):
@@ -4928,6 +4932,13 @@ class Orchestrator:
         it (_settling). False when the agent ended (its handoff went ahead)."""
         if self._handoff_step() is None:
             self._looked = False
+            return True
+        holds = getattr(self.owner, "holds", None)
+        if callable(holds) and not holds(self):
+            # brought back at the operator's start: its listen loop runs before Lanes keeps it among the running
+            # (_reload_one), and the handoff goes ahead only for one kept there; looked for again in a moment
+            self._looked = False
+            self.stopping.wait(0.05)
             return True
         if not self._settling.acquire(blocking=False):
             return True         # the quiet watch is deciding whether the agent goes off
@@ -6289,6 +6300,15 @@ def _stage(entry):
     return marks.get("stage") if isinstance(marks, dict) else None
 
 
+def _doc_owed(entry):
+    """Whether a record entry's handoff doc is still to be written (stage due, winding or writing, of a conversation
+    that is not a new one from a handoff that has not answered yet): the agent is brought back at an operator's start
+    to write it with no card, as one with open work is; not a switch doc's."""
+    marks = entry.get("handoff") if isinstance(entry, dict) else None
+    return (_first_turn(entry) is None and _stage(entry) in ("due", "winding", "writing")
+            and not marks.get("switch"))      # a switch doc (the agent model setting moved the lane) is written at its start
+
+
 def _whole(number):
     return isinstance(number, int) and not isinstance(number, bool)
 
@@ -6866,11 +6886,12 @@ class Lanes:
             running = [e for e in self.record.all() if e.get("state") == "running"
                        and e["lane"] not in self._running and e["lane"] not in self._starting
                        and e["lane"] not in self._held]
-            # one with a turn cut off, or a request waiting for the person's OK, is brought back to finish
-            # it; one with nothing open is recorded off, and starts on its next card
+            # one with a turn cut off, a request waiting for the person's OK, or a handoff doc still to be
+            # written is brought back to finish it; one with nothing open is recorded off, and starts on its
+            # next card
             todo = [e for e in running if e.get("working") or e.get("asking") or e.get("workers")
                     or e.get("cut_off_workers") or (_first_turn(e) or {}).get("workers")
-                    or (_first_turn(e) or {}).get("cut_off_workers")]
+                    or (_first_turn(e) or {}).get("cut_off_workers") or _doc_owed(e)]
             for e in running:
                 if e not in todo:
                     self.record.update(e["lane"], state="off", reason=None)
@@ -7169,6 +7190,9 @@ class Lanes:
                 mine._pending = dict(own)
                 if own.get("introduced") is False:
                     previous, _ = self._fresh_text(lane, _marks(entry))
+            # brought back with no card to hand it: a handoff doc still to be written goes ahead at once (a cut-off
+            # card's turn still ends first, and a request waiting for the person's OK waits for the answer card)
+            mine._handed_one = not entry.get("asking")
             with self._lock:
                 self._loading[lane] = mine
             try:
@@ -7308,7 +7332,7 @@ class Lanes:
             entry = self.record.get(lane)
             if entry is None or entry.get("state") != "running":
                 return
-            if not (entry.get("working") or entry.get("asking") or entry.get("workers")):
+            if not (entry.get("working") or entry.get("asking") or entry.get("workers") or _doc_owed(entry)):
                 self._moved_record(lane, entry, folder)
                 self.record.update(lane, state="off", reason=None)
             elif folder is None:
@@ -7378,6 +7402,11 @@ class Lanes:
             self.note("the auto-handoff threshold is %d%% of a conversation's context window" % percent)
             for one in mine:
                 one.rejudge()
+
+    def holds(self, mine):
+        """Whether mine is the running agent of its lane (_reload_one keeps it there once it listens)."""
+        with self._lock:
+            return self._running.get(mine.lane) is mine
 
     def hand_off(self, mine):
         """The safe moment of a step of mine's handoff (Orchestrator._moment,
