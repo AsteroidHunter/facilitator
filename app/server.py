@@ -3758,7 +3758,8 @@ DOOR_PORT, DOOR_LOOPBACK = _door_port()
 # commands is explained with the Transport class below.
 LISTEN_BACKLOG = 128
 CONNECTION_LIMIT = 200          # connections open at once before uvicorn answers 503
-WAIT_SLOTS = 32                 # agent long polls held open at once: one per project's agent, and room
+WAIT_SLOTS = 32                 # the least number of agent long polls held open at once (see _wait_slots)
+WAITS_PER_PROJECT = 2           # long polls one project may hold: the operator's one, and one still closing after a cut
 STREAM_SLOTS = 16               # pages' live lines (GET /events) held open at once
 READ_SLOTS = 32                 # board readings in flight at once, their sending included
 THREAD_POOL_SIZE = 64           # worker threads the routes' locked work may use
@@ -23501,14 +23502,22 @@ class WaitRoute:
             # seat is taken or anything is claimed
             await _answer(403, {"error": OPERATOR_ONLY}, route=route)(scope, receive, send)
             return
-        if _waits_open >= WAIT_SLOTS:
+        if _waits_open >= _wait_slots():
             # the listeners' seats are all taken: a loop that has lost its way
             # and opened many is told to come back, and the seats the real
             # lanes need are never eaten by it. Commands do not sit here at all
             _overload("waits", route)
             await _plain(503, {"error": "too many listeners waiting"}, retry_after=5)(scope, receive, send)
             return
+        if _waits_by_project.get(project, 0) >= WAITS_PER_PROJECT:
+            # this project already holds its listens (its operator's one and one still closing):
+            # one project's listeners can never take the seats the other projects need. No await
+            # lies between this check and the count below, so two requests together cannot both pass
+            _overload("waits", route)
+            await _plain(503, {"error": "too many listeners waiting"}, retry_after=5)(scope, receive, send)
+            return
         _waits_open += 1
+        _waits_by_project[project] = _waits_by_project.get(project, 0) + 1
         gone = asyncio.Event()
         watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
         try:
@@ -23572,6 +23581,10 @@ class WaitRoute:
         finally:
             watcher.cancel()
             _waits_open -= 1
+            if _waits_by_project.get(project, 0) <= 1:
+                _waits_by_project.pop(project, None)
+            else:
+                _waits_by_project[project] -= 1
 
 
 # ---- the pages' live line ---------------------------------------------------------
@@ -23685,8 +23698,8 @@ class EventsRoute:
 # the lock plus the handover; once the bytes are in the transport buffer the
 # slot is released, so a peer that then stops reading holds no slot. That makes
 # READ_SLOTS a bound on concurrent serialization work, the expensive part, and
-# not a bound on stalled peers. Long polls have WAIT_SLOTS of their own above,
-# and the pages' live lines STREAM_SLOTS.
+# not a bound on stalled peers. Long polls have seats of their own (_wait_slots, and
+# WAITS_PER_PROJECT of them for any one project), and the pages' live lines STREAM_SLOTS.
 # Commands, the ack, the unread count and the operation lookups are counted
 # against neither, so a phone that cannot read the board can still send and an
 # agent can still answer.
@@ -23701,10 +23714,18 @@ class EventsRoute:
 
 _reads_open = 0
 _waits_open = 0
+_waits_by_project: dict = {}    # project -> long polls holding a seat now; changed only on the event loop
+
+
+def _wait_slots() -> int:
+    """The long polls the board holds at once: WAIT_SLOTS, or room for every
+    project's WAITS_PER_PROJECT and eight more when there are many projects,
+    so the per-project limits can never add up past it."""
+    return max(WAIT_SLOTS, WAITS_PER_PROJECT * len(LANES) + 8)
 _last_overload: dict = {}
 # read routes, the ones that share READ_SLOTS: every GET except the small
 # answers that a command loop or a waking phone depends on, and the two that
-# stay open, which hold seats of their own (WAIT_SLOTS, STREAM_SLOTS)
+# stay open, which hold seats of their own (_wait_slots, WAITS_PER_PROJECT, STREAM_SLOTS)
 UNCOUNTED_GETS = frozenset({"/unread", "/op", "/fresh", "/wait", "/events", "/push/key", "/worktrees",
                             "/dirs", "/machines", "/trust", "/upload",
                             "/remote/servers"})

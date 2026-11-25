@@ -430,6 +430,56 @@ class Wanted(unittest.TestCase):
         self.assertEqual(held, len(names))
         self.assertNotIn(503, [status for status, _ in answers])
 
+    def _lanes(self, count):
+        names = ["lane-%d" % i for i in range(count)]
+        S._state["projects"] += [{"id": n, "name": n, "dir": "/home/you/" + n} for n in names]
+        for n in names:
+            S._register_lane(n)
+            for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
+                S._state[field].setdefault(n, empty)
+        return names
+
+    def _hold(self, plan):
+        """plan: list of project names, one listen call each, all opened together; the answers
+        that came at once (503s) and the number of seats held, before the rest are let go."""
+        async def go():
+            done = asyncio.Event()
+            calls = [asyncio.ensure_future(ask(self.app, "GET", "/wait", "project=%s&timeout=30&agent=opus" % n,
+                                               headers=OPERATOR, until_set=done)) for n in plan]
+            for _ in range(200):
+                await asyncio.sleep(0.01)
+                if S._waits_open + sum(c.done() for c in calls) >= len(plan):
+                    break
+            held = S._waits_open
+            refused = [i for i, c in enumerate(calls) if c.done() and c.result()[0] == 503]
+            done.set()
+            await asyncio.gather(*calls)
+            return held, refused
+        return self.run_(go())
+
+    def test_a_third_listen_on_one_project_is_refused_while_another_project_still_gets_a_seat(self):
+        a, b = self._lanes(2)
+        held, refused = self._hold([a, a, a, b])
+        self.assertEqual(S.WAITS_PER_PROJECT, 2)
+        self.assertEqual(refused, [2])          # only the third listen on a
+        self.assertEqual(held, 3)               # two on a, one on b
+        self.assertEqual(S._waits_by_project, {})    # every seat given back
+
+    def test_the_shared_limit_still_refuses_above_its_number(self):
+        names = self._lanes(8)
+        with mock.patch.object(S, "WAIT_SLOTS", 3):
+            with mock.patch.object(S, "_wait_slots", lambda: 3):
+                held, refused = self._hold(names[:5])
+        self.assertEqual(held, 3)
+        self.assertEqual(len(refused), 2)
+
+    def test_the_shared_limit_grows_with_the_number_of_projects(self):
+        self.assertEqual(S._wait_slots(), max(32, 2 * len(S.LANES) + 8))
+        self._lanes(40)
+        self.assertEqual(S._wait_slots(), 2 * len(S.LANES) + 8)
+        self.assertGreater(S._wait_slots(), 32)
+        self.assertGreaterEqual(S._wait_slots(), S.WAITS_PER_PROJECT * len(S.LANES))
+
 
 class NotFound(unittest.TestCase):
     def test_only_the_agents_resource_not_found_says_it_no_longer_knows_a_conversation(self):
