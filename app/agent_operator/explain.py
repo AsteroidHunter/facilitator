@@ -10,6 +10,19 @@ no saved session, run in an empty folder of the operator's own with the clean en
 (steps.py) is given already masked for secrets: this file sends exactly what it is given.
 Nothing shortens the answer; `result` from the JSON is used whole.
 
+The person's own Claude Code settings apply to the call, as they do to Facilitator's Claude
+agents: `--setting-sources user,project` reads ~/.claude/settings.json under the HOME the operator
+runs with (a paired server's own). So a privacy switch set in its env block (DISABLE_TELEMETRY,
+DISABLE_ERROR_REPORTING, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, as code.claude.com/docs/en/data-usage
+gives them) turns off what this call would otherwise send to Anthropic; Facilitator adds no privacy
+setting of its own. The rest of the user settings stays out, by Claude Code's own flags: --safe-mode
+(no hooks, plugins, CLAUDE.md, skills or memory, while the env block still applies, which
+tests/test_operator_explain_settings.py checks against the pinned program), --strict-mcp-config (no
+MCP server), --tools "" (nothing for a permission rule to decide) and --model, which wins over a
+`model` setting and an ANTHROPIC_MODEL in the env block. An API
+key in that env block is refused before any call: agents.read_sign_in's `claude auth status` reads the
+same settings and names the method.
+
 At most MAX_RUNNING calls run at once, a call is killed by its own pid after CALL_SECONDS,
 and the same step asked again (or while its call is still running) costs no second call.
 The system prompt goes to each call as its own argument (--system-prompt), so calls running
@@ -37,7 +50,7 @@ CALL_SECONDS = 60       # a call still running after this is killed by its pid
 MAX_RUNNING = 2         # calls at once; a third waits for one of them
 REMEMBERED = 200        # explanations kept in memory, by step
 FOLDER_NAME = "explain"  # inside the operator's folder; the call runs in its empty "empty" folder
-FLAGS = ("-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--setting-sources", "project",
+FLAGS = ("-p", "--model", MODEL, "--tools", "", "--strict-mcp-config", "--setting-sources", "user,project",
          "--disable-slash-commands", "--safe-mode", "--no-session-persistence", "--output-format", "json")
 CUT_LINE = "(The command was cut here; it goes on.)"
 
