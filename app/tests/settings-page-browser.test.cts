@@ -295,7 +295,7 @@ test("the settings button on the bar is the logo's own squid png, cut to the squ
     assert.equal(mark.src, "/m-splash-squid.png", "the mark is not the logo's own png");
     assert.deepEqual(mark.natural, [640, 640], "the logo png did not load");
     assert.ok(Math.abs(mark.h - 20) < 0.5, "the squid is not 20px tall: " + mark.h);
-    assert.ok(Math.abs(mark.w - 20 * 2103 / 2046) < 0.5, "the cut is not the squid's own proportions: " + mark.w);
+    assert.ok(Math.abs(mark.w - 20 * 588 / 572) < 0.5, "the cut is not the squid's own proportions: " + mark.w);
     assert.deepEqual(problems, []);
   } finally {
     await closePage(page);

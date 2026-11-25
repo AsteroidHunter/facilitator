@@ -16,8 +16,9 @@ path beside this file.
                 exits for a logo that is not a PNG
   write_png     the PNG signature, the IHDR size and colour type, the end chunk,
                 and pixels that read back the same
-  classify      a source pixel is background below alpha 128, else the palette
-                colour nearest to it
+  grid_kinds    the squid grid becomes one class per pixel at CELL pixels to a
+                block with MARGIN blocks of clear margin; ragged rows, no rows
+                and unknown characters exit
   solid_extent  the bounds of the non-background pixels
   render        each output pixel takes the colour most of its source pixels
                 are, and is background when more than half of them are
@@ -159,16 +160,40 @@ class WritePng(unittest.TestCase):
             self.assertEqual(build_logo.read_png(path), (3, 2, bytearray(pixels)))
 
 
-class Classify(unittest.TestCase):
-    def test_orange_and_a_transparent_pixel(self):
-        self.assertEqual(build_logo.classify(2, 1, bytes([255, 156, 46, 255, 0, 0, 0, 0])), b"\x01\x00")
+class GridKinds(unittest.TestCase):
+    def test_codes_block_size_and_margin(self):
+        w, h, kinds = build_logo.grid_kinds([".o", "#s"], cell=2, margin=1)
+        self.assertEqual((w, h), (8, 8))
+        row = lambda y: bytes(kinds[y * w:(y + 1) * w])
+        self.assertEqual(row(0), bytes(8))
+        self.assertEqual(row(2), bytes([0, 0, 0, 0, 1, 1, 0, 0]))
+        self.assertEqual(row(3), row(2))
+        self.assertEqual(row(4), bytes([0, 0, 2, 2, 3, 3, 0, 0]))
+        self.assertEqual(row(7), bytes(8))
 
-    def test_alpha_128_is_ink_and_127_is_not(self):
-        self.assertEqual(build_logo.classify(2, 1, bytes([255, 156, 46, 128, 255, 156, 46, 127])), b"\x01\x00")
+    def test_the_default_block_and_margin(self):
+        w, h, kinds = build_logo.grid_kinds(["o"])
+        self.assertEqual((w, h), (5 * build_logo.CELL, 5 * build_logo.CELL))
+        self.assertEqual(kinds[2 * build_logo.CELL * w + 2 * build_logo.CELL], 1)
+        self.assertEqual(kinds[0], 0)
 
-    def test_a_pixel_takes_the_nearest_palette_colour(self):
-        pixels = bytes([250, 150, 40, 255, 128, 0, 0, 255, 255, 255, 255, 255])
-        self.assertEqual(build_logo.classify(3, 1, pixels), b"\x01\x02\x03")
+    def test_ragged_rows_exit(self):
+        with self.assertRaises(SystemExit):
+            build_logo.grid_kinds(["oo", "o"])
+
+    def test_no_rows_exit(self):
+        with self.assertRaises(SystemExit):
+            build_logo.grid_kinds([])
+
+    def test_an_unknown_character_exits(self):
+        with self.assertRaises(SystemExit):
+            build_logo.grid_kinds(["ox"])
+
+    def test_the_committed_grid_fills_its_bounds(self):
+        rows = build_logo.SOURCE.read_text(encoding="utf-8").split()
+        w, h, kinds = build_logo.grid_kinds(rows)
+        self.assertEqual((w, h), (75 * build_logo.CELL, 73 * build_logo.CELL))
+        self.assertEqual(build_logo.solid_extent(w, h, kinds), build_logo.SOLID)
 
 
 class SolidExtent(unittest.TestCase):
