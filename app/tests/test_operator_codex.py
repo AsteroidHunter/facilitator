@@ -105,6 +105,11 @@ class Codex(unittest.TestCase):
 
     # -- helpers
     def setUp(self):
+        # the operator takes Codex's server from Codex's own config.toml (agents.codex_servers): here from an
+        # empty CODEX_HOME of the test's, never the person's ~/.codex
+        home = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "codex-home")})
+        home.start()
+        self.addCleanup(home.stop)
         record = self.folder / "agents.json"
         if record.exists():
             record.unlink()
@@ -213,6 +218,37 @@ class Codex(unittest.TestCase):
         self.assertEqual(len(sent), 2)
         self.assertEqual(sent[1], cards.network_text(sent[0]))
         self.assertIsNone(self.entry(lane).get("failures"))
+        said = self.board.card(card)["reply"]
+        self.assertIn("ECHO: ", said)
+        self.assertNotIn("stream disconnected", said)
+        self.assertFalse([r for r in self.rows(card) if "stream disconnected" in r], self.rows(card))
+
+    def test_a_codex_turn_cut_off_while_its_server_answers_takes_the_ordinary_failure_path(self):
+        trouble = self.root / ("turn-error-%d.json" % self.n)
+        trouble.write_text(json.dumps({"left": 1, "kind": "network"}))
+        up = socket.socket()
+        up.bind(("127.0.0.1", 0))
+        up.listen(5)
+        self.addCleanup(up.close)
+        lane, mine = self.running("net-up", FAKE_CODEX_TURN_ERROR=str(trouble))
+        mine.table["codex"]["server"] = ("127.0.0.1", up.getsockname()[1])
+        card = self.say(lane, "Cut off", "please fail here")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply"), 40), mine.notes)
+        told = self.prompts_seen()[-1]
+        self.assertIn("ended because the agent failed", told)
+        self.assertEqual(len(self.prompts_seen()), 2)
+        self.assertEqual(self.board.state().get("crashes") or [], [])
+        self.assertFalse([r for r in self.rows(card) if r.startswith("stream disconnected")], self.rows(card))
+        self.assertTrue(self.board.card(card)["reply"].startswith("ECHO: Your last turn"))
+
+    def test_a_codex_reply_that_talks_about_a_network_error_after_retries_is_posted_as_it_is(self):
+        trouble = self.root / ("turn-error-%d.json" % self.n)
+        trouble.write_text(json.dumps({"left": 1, "kind": "recovered"}))
+        lane, mine = self.running("recovered", FAKE_CODEX_TURN_ERROR=str(trouble))
+        card = self.say(lane, "Recovered", "please fail here")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply"), 30), mine.notes)
+        self.assertEqual(len(self.prompts_seen()), 1)
+        self.assertIn("A network error came up", self.board.card(card)["reply"])
 
     def test_a_codex_failure_that_is_no_drop_starts_the_agent_again_at_once_and_keeps_the_card(self):
         trouble = self.root / ("turn-error-%d.json" % self.n)
@@ -517,6 +553,28 @@ class Codex(unittest.TestCase):
         self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20), self.rows(card))
         self.assertTrue(until(lambda: self.entry(lane)["workers"] == [], 10))
 
+    def test_a_subagent_carried_on_in_another_cards_turn_after_a_restart_has_its_result_posted_on_its_recorded_card(self):
+        lane, mine = self.running("subagent-elsewhere", FAKE_CODEX_LATE_DELAY="600")
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        worker = {"card": card, "name": "worker", "id": "child-thread-worker", "path": "/root/worker"}
+        self.assertEqual(self.entry(lane)["workers"], [worker])
+        mine.close_all()
+        again = self.generation(FAKE_CODEX_LATE_DELAY="1", FAKE_CODEX_CARRY_ONLY_CARDS="1")
+        for thread in again.reload():
+            thread.join(60)
+        told = cards.workers_cut_off_text(card, [worker], "codex")
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-2:])
+        self.assertTrue(until(lambda: self.entry(lane)["cut_off_workers"] == [], 20), self.entry(lane))
+        # the agent carries it on from the turn of another card: its end is still told on its recorded card
+        other = self.say(lane, "Elsewhere", "carry on\n- worker (path /root/worker)")
+        self.reply_is(other, "Carried on: worker.")
+        wake = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: wake in self.prompts_seen(), 30), self.prompts_seen()[-2:])
+        answer = "ECHO: " + wake.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20), self.rows(card))
+        self.assertEqual(self.rows(other), ["Carried on: worker."])
+
     def test_a_quit_while_codex_writes_up_its_subagents_end_tells_it_to_finish_that_and_post_it_itself(self):
         # the turn that tells Codex its subagent ended takes a while, and the operator ends while it is open, so what
         # Codex was writing for the card is never posted: when it is back, it is told to finish that and post it
@@ -601,9 +659,9 @@ class Entry(unittest.TestCase):
         self.assertEqual(entry["env"], {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"})
         package = agents.HERE / entry["package"]
         pinned = json.loads((package / "package.json").read_text())["dependencies"]
-        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.10.0"})
+        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.11.0"})
         lock = json.loads((package / "package-lock.json").read_text())["packages"]
-        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.10.0")
+        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.11.0")
         self.assertEqual(lock["node_modules/@openai/codex"]["version"], "0.171.0")
         self.assertTrue(lock["node_modules/@openai/codex-darwin-arm64"]["optional"])
         self.assertFalse((package / ".npmrc").exists())

@@ -949,5 +949,5 @@ test("both pages fit the title where its words or its card change, and the RUNBO
   // the floor and the two lines
   assert.match(logic, /const TITLE_LINES = 2, TITLE_MIN = 20, TITLE_STEP = 0\.05;/);
   const titles = between(runbook, "## Titles", "\n## ");
-  assert.match(titles, /Never set one longer than two lines/);
+  assert.match(titles, /Past two lines the title shrinks/);
 });

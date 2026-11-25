@@ -74,10 +74,15 @@ What it does besides is asked for with environment variables:
                            limit ends it
   FAKE_CODEX_TURN_ERROR    a file holding {"left": N, "kind": K}: while N is above zero, a prompt that holds the
                            words "fail here" takes one off and is answered with an error, the program going on.
-                           K "network" is the adapter's error for a dropped connection (code -32603, "Internal
-                           error", data codexErrorInfo "responseStreamDisconnected"), "other" any other (data
-                           codexErrorInfo "other"), "limit" the usage limit ("usageLimitExceeded"). Then the
-                           same words are answered as usual
+                           K "network" is what the adapter sends when Codex's own retries ran out on a
+                           dropped connection: three retry notices (session_info_update, _meta.codex.error
+                           with willRetry true and codexErrorInfo {"responseStreamDisconnected": ...}), then
+                           the error's words as an agent_message_chunk with no messageId, then end_turn, no
+                           JSON-RPC error. "recovered" is the notices and then an ordinary reply, with a
+                           messageId, that mentions a network error, then end_turn. "other" is the JSON-RPC
+                           error the adapter rethrows for its own failures (code -32603, "Internal error",
+                           data codexErrorInfo "other"), "limit" the usage limit ("usageLimitExceeded").
+                           Then the same words are answered as usual
   FAKE_CODEX_HANDOFF       how it answers the operator's handoff turn (a prompt holding the words
                            "Run your handoff skill"), the program going on: "out" is the error the
                            adapter gives when the plan's usage limit stopped the turn, as it comes to
@@ -105,7 +110,8 @@ starts a subagent as the pinned adapter reports a spawn_agent (a call "Start sub
 worker" whose rawInput is {agentThreadId, agentPath: /root/worker, activityKind: started},
 then its completed update) and ends its turn; FAKE_CODEX_LATE_DELAY seconds later (0.5 by
 default) the subagent's end comes with no prompt open ("Complete subagent worker", naming the
-thread). A prompt with lines that hold "(path /root/NAME)" is a message to carry those
+thread). FAKE_CODEX_CARRY_ONLY_CARDS "1": the operator's message that tells of cut-off subagents carries none on
+(only a card's text that lists them does). A prompt with lines that hold "(path /root/NAME)" is a message to carry those
 subagents on: for each, a call "Interact with subagent NAME" (activityKind interacted, the
 thread child-thread-NAME, as followup_task reports it) and its completed update, then the turn
 ends with "Carried on: NAME." and, later as above, each one's end. A prompt that holds "say
@@ -447,7 +453,24 @@ def prompt(ident, text, session):
             left["left"] -= 1
             with open(trouble, "w") as f:
                 json.dump(left, f)
-            info = {"network": "responseStreamDisconnected", "limit": "usageLimitExceeded"}.get(left.get("kind"), "other")
+            if left.get("kind") in ("network", "recovered"):
+                for n in (1, 2, 3):
+                    update({"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {
+                        "message": "Reconnecting... %d/5" % n,
+                        "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": None}},
+                        "additionalDetails": "stream disconnected before completion: error sending request",
+                        "turnId": "turn-%d" % n, "willRetry": True}}}})
+                if left["kind"] == "network":
+                    update({"sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text",
+                                        "text": "stream disconnected before completion: error sending request\n\n"}})
+                else:
+                    update({"sessionUpdate": "agent_message_chunk", "messageId": "recovered1",
+                            "content": {"type": "text",
+                                        "text": "A network error came up, then the connection came back. ECHO: " + last}})
+                reply(ident, {"stopReason": "end_turn"})
+                return
+            info = {"limit": "usageLimitExceeded"}.get(left.get("kind"), "other")
             error(ident, -32603, "Internal error", {"message": "the turn failed", "codexErrorInfo": info})
             return
     COUNT[0] += 1
@@ -541,6 +564,13 @@ def prompt(ident, text, session):
         reply(ident, {"stopReason": "end_turn"})
         return
     carried = [line.split("(path ", 1)[1].split(")", 1)[0] for line in text.splitlines() if "(path /root/" in line]
+    if carried and os.environ.get("FAKE_CODEX_CARRY_ONLY_CARDS") == "1" \
+            and text.startswith("This message is from Facilitator's operator"):
+        # the message that tells of cut-off subagents carries none on; a card's text listing them does
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
+                "content": {"type": "text", "text": "Not carrying on yet."}})
+        reply(ident, {"stopReason": "end_turn"})
+        return
     if carried:
         names = [path.rstrip("/").rsplit("/", 1)[-1] for path in carried]
         for path, name in zip(carried, names):
