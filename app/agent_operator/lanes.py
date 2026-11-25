@@ -8099,6 +8099,8 @@ class Lanes:
             try:
                 if self._pick_up(entry, real, project, top):
                     return
+                # its agent no longer knows the conversation, so there is nothing to write the doc from
+                self.record.update(lane, no_doc_why="its agent no longer knows its conversation")
             except Refusal as refused:
                 if self._closing.is_set():
                     raise

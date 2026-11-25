@@ -4821,6 +4821,12 @@ class Switching(unittest.TestCase):
         self.pick_up = False
         self.off()
         self.assertEqual(self.starts, [("pick_up", "claude"), ("start", "", None)])
+        # the other agent's first reply says why there was no doc (Orchestrator._start reads this)
+        self.assertEqual(self.record()["no_doc_why"], "its agent no longer knows its conversation")
+
+    def test_an_off_conversation_picked_up_again_leaves_no_reason_for_a_missing_doc(self):
+        self.off()
+        self.assertIsNone(self.record().get("no_doc_why"))
 
     def test_a_pick_up_that_is_refused_has_the_other_agent_start_with_no_doc_and_posts_nothing(self):
         def refused(entry, real, project, top):
@@ -4837,6 +4843,8 @@ class Switching(unittest.TestCase):
         self.assertTrue(any("could not pick the conversation of lane demo up to write its handoff doc for the switch "
                             "(Claude Code is signed out); the other agent starts with no doc" in n
                             for n in self.notes), self.notes)
+        self.assertEqual(self.record()["no_doc_why"],
+                         "its conversation could not be picked up again: Claude Code is signed out")
 
     def test_these_off_conversations_start_the_other_agent_with_no_doc_without_being_picked_up(self):
         cases = {
