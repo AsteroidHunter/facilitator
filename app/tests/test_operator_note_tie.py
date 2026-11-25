@@ -81,6 +81,27 @@ class Client(unittest.TestCase):
         self.assertIsNone(told[1][1]["prompt"])
 
 
+class Words(unittest.TestCase):
+    """The wake message tells Claude Code to name the note in the brief, and Codex, whose adapter reports a
+    spawned worker without its brief, to make the call first."""
+
+    NOTES = [("one", "m1", FOLDER + NOTE_ONE)]
+
+    def test_claude_is_told_the_note_in_the_brief_ties_the_worker(self):
+        text = lanes.cards.woken_text(self.NOTES, "claude")
+        self.assertIn(NOTE_ONE, text)
+        self.assertIn("put the note's file name in its brief", text)
+        self.assertIn("A /worker-card call made first still wins.", text)
+        self.assertEqual(text, lanes.cards.woken_text(self.NOTES))
+
+    def test_codex_is_told_to_call_first(self):
+        text = lanes.cards.woken_text(self.NOTES, "codex")
+        self.assertIn(NOTE_ONE, text)
+        self.assertIn("call /worker-card for that card first, then start a fresh worker from the note", text)
+        self.assertNotIn("by itself", text)
+        self.assertIn("the card and the board are right", text)
+
+
 class Tie(unittest.TestCase):
     """Orchestrator ties a subagent to the card of the note its brief names."""
 
@@ -175,6 +196,34 @@ class Tie(unittest.TestCase):
         mine._bindings["toolu_1"].card = "m7"
         self.assertFalse(mine._tie_to_note("a1", mine._bindings["toolu_1"]))
         self.assertEqual(mine._bindings["toolu_1"].card, "m7")
+
+    def test_a_later_run_of_a_worker_keeps_its_card_whatever_its_brief_names(self):
+        mine, owner = self.orchestrator(FakeBoard(200, {"ok": True, "box": None}))
+        first = self.info("Carry on from " + NOTE_ONE, task="T1", kind="thread")
+        mine._subagent_started("thread T1", first)
+        self.assertEqual(self.card(mine, "thread T1", first), "m1")
+        # a Codex followup_task carries the same thread on, its message naming another note: it keeps m1
+        later = self.info("Now also read " + NOTE_TWO, task="T1", kind="thread")
+        mine._subagent_started("thread T1 again", later)
+        self.assertEqual(self.card(mine, "thread T1 again", later), "m1")
+        self.assertEqual(mine._task_cards, {"T1": "m1"})
+        self.assertEqual(sum("handoff note its brief names" in n for n in owner.notes), 1, owner.notes)
+
+    def test_a_worker_a_restart_tied_back_keeps_its_recorded_card(self):
+        mine, _ = self.orchestrator(FakeBoard(200, {"ok": True, "box": None}))
+        mine._tie_recorded([{"id": "a1", "card": "m5", "name": "beta"}])
+        info = self.info("Carry on from " + NOTE_ONE)
+        mine._subagent_started("toolu_S", info)
+        self.assertEqual(self.card(mine, "toolu_S", info), "m5")
+        self.assertEqual(mine._task_cards, {"a1": "m5"})
+
+    def test_the_brief_is_never_written_to_the_log(self):
+        mine, owner = self.orchestrator(FakeBoard(200, {"ok": True, "box": None}))
+        secret = "Carry on from %s with the words only-in-the-brief" % NOTE_ONE
+        mine._subagent_started("toolu_1", self.info(secret))
+        self.card(mine, "toolu_1", self.info(secret))
+        self.assertTrue(owner.notes)
+        self.assertFalse(any("only-in-the-brief" in n or NOTE_ONE in n for n in owner.notes), owner.notes)
 
     def test_a_codex_subagent_whose_prompt_names_a_note_is_tied_too(self):
         mine, _ = self.orchestrator(FakeBoard(200, {"ok": True, "box": None}))

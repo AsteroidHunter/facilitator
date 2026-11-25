@@ -521,8 +521,11 @@ the lane marked starting meanwhile, so no second start is made and a card that
 comes then goes to that conversation after its first message), and the first
 message, which holds no card, is what
 the agent is, the doc, then the notes, each with its card, and that the agent
-calls /worker-card for each card still open before it starts a fresh worker
-from its note (cards.woken_text, Orchestrator._wake_up). That turn holds no
+starts a fresh worker from the note of each card still open, with the note's
+file name in its brief, which ties that worker to the note's card, a
+/worker-card call made first still winning (_note_card); Codex, whose adapter
+reports a spawned worker by its thread and path alone, is asked to call
+/worker-card first, as before (cards.woken_text, Orchestrator._wake_up). That turn holds no
 claim and is not recorded as a card's turn: nothing of it is posted (its
 blocked steps go to the log), it turns no card green, a request for the
 person's OK in it is asked on an Omni ticket as any request with no card's
@@ -908,7 +911,15 @@ followed is let go (the same ask, its answer ignored) when the agent has no
 turn open and no cycle open after a hand-over finishes or a cycle ends
 (_let_go_if_quiet), and once as the agent starts, so an old call is never
 taken. With no call, a call the board refused, a board that does not know the
-ask (asked no more by this agent), or one that cannot be reached, the subagent
+ask (asked no more by this agent), or one that cannot be reached, a subagent
+started in a conversation woken after its handoff whose brief (the Agent call's
+prompt, or the prompt of a Codex call that names the threads it hands work to,
+which acp.py passes and nothing records or logs; Codex's pinned adapter reports
+a spawn by its thread and path alone)
+holds the file name of a note that conversation was told of, the exact name the
+operator wrote, is tied to that note's card, the first listed when it names
+several (_note_card, _tie_to_note), unless it has a card of its own already (a
+later run's); any other
 keeps the card of its turn or cycle, as before, found as it ends, and for a
 blocked step of it once the gather is over. A subagent that ended before
 the board answered keeps the card of its turn until it did, and takes the
@@ -2465,10 +2476,12 @@ class Orchestrator:
         says so and lists the notes the workers stopped for the handoff left,
         so they carry on now. It goes on top of what the agent is and the
         handoff doc, as a first card's message would. Nothing of its turn is
-        posted: no card holds it, and the agent calls /worker-card for each
-        card before it starts a worker."""
+        posted: no card holds it, and a worker the agent starts from a note,
+        with the note's file name in its brief, is tied to the note's card
+        (_note_card), unless a /worker-card call named another first; Codex
+        is asked to make that call first (cards.WOKEN_CALL)."""
         left, self._woken = self._woken, None
-        text = cards.woken_text(left)
+        text = cards.woken_text(left, self.agent)
         intro = self._intro
         lead, told_names = self._lead(intro) if intro else (None, None)
         moved = self._take_move()
@@ -4072,12 +4085,14 @@ class Orchestrator:
 
     def _tie_to_note(self, task, binding):
         """Tie a subagent to the card of the handoff note its brief names (binding.note), when the board named no
-        card for it (the agent made no call, the board could not be asked or did not know the ask) and the agent
-        did not move it: as for a card the board gave. True when it was tied."""
+        card for it (the agent made no call, the board could not be asked or did not know the ask), the agent
+        did not move it and it has no card of its own yet (a later run of a worker, a Codex followup_task whose
+        message names a note say, keeps the card its earlier run had, or the one a restart tied it back to):
+        as for a card the board gave. True when it was tied."""
         if binding is None or binding.note is None:
             return False
         with self._bind_lock:
-            if binding.card is not None or binding.moved:
+            if binding.card is not None or binding.moved or (task and task in self._task_cards):
                 return False
             binding.card = binding.note
             if task:
