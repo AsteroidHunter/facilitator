@@ -23722,6 +23722,8 @@ def _wait_slots() -> int:
     project's WAITS_PER_PROJECT and eight more when there are many projects,
     so the per-project limits can never add up past it."""
     return max(WAIT_SLOTS, WAITS_PER_PROJECT * len(LANES) + 8)
+
+
 _last_overload: dict = {}
 # read routes, the ones that share READ_SLOTS: every GET except the small
 # answers that a command loop or a waking phone depends on, and the two that

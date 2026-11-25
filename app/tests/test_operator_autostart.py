@@ -473,6 +473,57 @@ class Wanted(unittest.TestCase):
         self.assertEqual(held, 3)
         self.assertEqual(len(refused), 2)
 
+    def test_a_refused_listen_changes_nothing_and_every_end_gives_the_seat_back(self):
+        (lane,) = self._lanes(1)
+        seats = lambda: (S._waits_open, dict(S._waits_by_project))
+
+        async def refused_while_two_are_held():
+            done = asyncio.Event()
+            calls = [asyncio.ensure_future(ask(self.app, "GET", "/wait", "project=%s&timeout=30&agent=opus" % lane,
+                                               headers=OPERATOR, until_set=done)) for _ in range(2)]
+            while S._waiters.get(lane, 0) < 2 and not any(c.done() for c in calls):
+                await asyncio.sleep(0.01)
+            self.now += 5       # a listen that was heard would move the lane's clock
+            lane_state = lambda: (S._waiters.get(lane), S._lane_heard.get(lane), S._agent_names.get(lane),
+                                  dict(S._keepers.get(lane, {})), dict(S._state["listeners"]),
+                                  dict(S._state["ever_listened"]), seats())
+            before = lane_state()
+            third = await ask(self.app, "GET", "/wait", "project=%s&timeout=30&agent=someone&keep=r1" % lane,
+                              headers=OPERATOR)
+            after = lane_state()
+            done.set()
+            await asyncio.gather(*calls)
+            return third, before, after
+
+        third, before, after = self.run_(refused_while_two_are_held())
+        self.assertEqual(third, (503, {"error": "too many listeners waiting"}))
+        self.assertEqual(after, before)
+        self.assertEqual(seats(), (0, {}))
+
+        def save_failed(*_):
+            raise S.SaveFailed("the disk is full")
+
+        def broke(*_):
+            raise ValueError("broke")
+
+        for why, name, fn in (("the first save failed", "_wait_enter", save_failed),
+                              ("a claim's save failed", "_wait_poll", save_failed),
+                              ("a claim broke", "_wait_poll", broke)):
+            with self.subTest(why), mock.patch.object(S, name, fn):
+                try:
+                    self.run_(ask(self.app, "GET", "/wait", "project=%s&timeout=30&agent=opus" % lane,
+                                  headers=OPERATOR, until_set=asyncio.Event()))
+                except ValueError:
+                    pass
+                self.assertEqual(seats(), (0, {}))
+
+        async def runs_out():
+            return await ask(self.app, "GET", "/wait", "project=%s&timeout=0&agent=opus" % lane,
+                             headers=OPERATOR, until_set=asyncio.Event())
+
+        self.assertEqual(self.run_(runs_out()), (200, {"idle": True}))
+        self.assertEqual(seats(), (0, {}))
+
     def test_the_shared_limit_grows_with_the_number_of_projects(self):
         self.assertEqual(S._wait_slots(), max(32, 2 * len(S.LANES) + 8))
         self._lanes(40)
