@@ -55,6 +55,31 @@ interface CardPictureView {
   opening?: Animation;
   dim?: Animation;
 }
+// the parts of a magic box that are moved on their own as it glides (boxGlide, the
+// view's parts): its bar and the bar's two buttons, the picture it shows alone, and
+// the buttons that ride on that picture's top right corner (its save button); and the
+// page's cast for it, which draws its outline on the way (a filter on the cast round a
+// copy of the box, its one child), none where the page has none
+interface BoxParts {
+  moves: HTMLElement[];
+  picture: HTMLImageElement | null;
+  rides: HTMLElement[];
+  cast?: HTMLElement | null;
+}
+// a magic box as it is drawn on the screen (boxSeen): its inside's rectangle (within its
+// edge line), the radius of that inside's corners in its own pixels, its outline (its
+// edge line and shadow as drop shadows, boxLook, or none) and how strongly that is drawn
+// (0 for none), its strength, where each of its moving parts stands, and where its
+// picture is drawn (null with none)
+interface BoxSeen {
+  box: PictureRect;
+  round: number;
+  look: string;
+  outline: number;
+  opacity: string;
+  parts: Map<Element, PictureRect>;
+  picture: PictureRect | null;
+}
 
 // the field a drop lands in (installCardPageGuard): a text field, which may be disabled
 // or read only, an editable element or the editor's content, which are neither
@@ -611,6 +636,9 @@ interface MagicView {
   expand?: (on: boolean) => void;
   solo?: (img: HTMLImageElement | null) => void;
   picture?: (img: HTMLImageElement, back?: Element | null) => boolean;
+  // the parts of the box that move on their own as it glides, its save buttons
+  // placed for the layout it has now (boxGlide)
+  parts?: () => BoxParts;
   widget?: MagicWidget | null;
   widgetSync?: (magic: CardMagic | null | undefined) => void;
   // a page made ahead for a card of wanted (card:revision), the kept pages let go
@@ -625,7 +653,7 @@ interface MagicView {
 // the picture it shows alone, all set on it before it is returned (the view starts as a
 // literal without them, and the page guard finds it on its box from that moment)
 type MagicViewMade = MagicView & Required<Pick<MagicView, "clear" | "draw" | "widgetSync" | "pageScroller" | "want" |
-  "waiting" | "expand" | "solo" | "picture" | "big" | "alone" | "prepare" | "keepOnly" | "kept" | "widgetKey" | "load" | "loading" | "stage">>;
+  "waiting" | "expand" | "solo" | "picture" | "parts" | "big" | "alone" | "prepare" | "keepOnly" | "kept" | "widgetKey" | "load" | "loading" | "stage">>;
 
 // a card the search found (/search's results, card_search.py): the card, its title,
 // lane and section, when it was made and last changed, and the message it matched in,

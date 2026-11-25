@@ -4951,6 +4951,7 @@ if (MB.el){
   // the green button expands the box and puts it back (magicBig). what held
   // the focus as it was pressed is where the focus goes back to
   MB.shade = document.getElementById("mbshade")!;
+  MB.cast = document.getElementById("mbcast");
   MB.grow = MB.el.querySelector(".mbgrow")!;
   MB.grow.addEventListener("pointerdown", () => { MB.pressFrom = document.activeElement; }, true);
   MB.grow.addEventListener("click", e => {
@@ -5364,12 +5365,20 @@ function magicPlaceBig(){
 }
 // the box zoomed between its place beside the card and its expanded one, as a
 // picture zooms out of its card and back into it (openCardPicture,
-// card-logic.js): its own left, top, width and height, in the stage's pixels,
-// eased from where it was drawn (from) to where it now stands, its edges on
-// the picture's path, and words or a picture it holds laid out again at every
-// size on the way, so the words stay sharp. a page or a site, in its frame, is
-// laid out once, at the size it lands at, and held there on the way
-// (magicFrameHold). the time
+// card-logic.js). a picture shown alone glides (boxGlide, card-logic.js): the
+// box is laid out at its expanded place for the whole way, both ways, and drawn
+// out of that one layout cut down to the rectangle on its path and moved there,
+// its bar's button and its picture moved and scaled with it, so no frame of the
+// way is laid out or painted again and every one of them is drawn on the
+// shade's own clock. where it lands is read as it stands there before it sets
+// off: expanding, where it is laid out; going back, its place beside the card,
+// laid out for that reading and then laid out expanded again for the way, and
+// once more there as it lands, so it lands where the card is now. words are
+// laid out again at every size on the way, so they stay sharp: the box's own
+// left, top, width and height, in the stage's pixels, eased from where it was
+// drawn (from) to where it now stands, its edges on the picture's path. a page
+// or a site, in its frame, is laid out once, at the size it lands at, and held
+// there on the way (magicFrameHold). the time
 // and curve are the picture's (CARD_PICTURE_MS, CARD_PICTURE_EASE): quick to
 // set off and long to settle, with no overshoot, and the shade fades on them
 // too. turned round on its way, it goes back from where it has got to in the
@@ -5389,7 +5398,7 @@ function magicPlaceBig(){
 // (magicLineFade). with reduced motion it does not travel: it fades in where
 // it now stands, quickly (BIG_FADE_MS), and the line fades with it
 const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
-function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number){
+function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number, to?: BoxSeen | null){
   const s = MB.el.style;
   if (s.visibility === "hidden") return;
   if (cardPictureStill(window)){
@@ -5401,20 +5410,30 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number){
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
   magicLineFade(lines, time);
-  magicFrameHold(true);
-  // no strength in the last frame: the box's own (held or not, .big)
-  const move = MB.move = MB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], time);
+  const parts = magicParts();
+  let move: Animation;
+  if (boxGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
+  else {
+    magicFrameHold(true);
+    // no strength in the last frame: the box's own (held or not, .big)
+    move = MB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], time);
+  }
+  MB.move = move;
   move.onfinish = () => {
     if (MB.move !== move) return;
-    MB.move = null;
-    magicFrameHold(false);
-    MB.el.classList.remove("moving");
+    magicMoveOff();
     if (!MB.view!.big) MB.view!.solo(null);
     magicPlace();
   };
 }
-// where the box is drawn now, in the stage's pixels, and at what strength,
-// however far a move has got, which stops there (at), and the share of the
+// the parts of the box that glide with it (the view's parts, boxGlide), and its
+// cast, which draws its outline on the way (#mbcast)
+function magicParts(): BoxParts {
+  return { ...MB.view!.parts(), cast: MB.cast };
+}
+// where the box is drawn now, however far a move has got, which stops there:
+// its rectangle in the stage's pixels and its strength (at), and it and its
+// parts as they are drawn on the screen (seen, boxSeen), and the share of the
 // whole time the next move takes (part): all of it, or for a move turned
 // round the time this one had spent, never under the picture's least
 // (cardPictureTurn). null with reduced motion, where it never travels
@@ -5422,12 +5441,21 @@ function magicMoveStop(){
   let at = null;
   if (!cardPictureStill(window) && MB.el.classList.contains("on")){
     const cs = getComputedStyle(MB.el);
-    at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity }, part: cardPictureTurn(MB.move) };
+    at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity },
+      seen: boxSeen(MB.el, magicParts()), part: cardPictureTurn(MB.move) };
   }
+  magicMoveOff();
+  return at;
+}
+// the move and its parts' moves let go, so the box stands as it is laid out,
+// and its cast's outline comes off
+function magicMoveOff(){
   if (MB.move){ MB.move.cancel(); MB.move = null; }
+  for (const part of MB.moveParts || []) part.cancel();
+  MB.moveParts = [];
+  if (MB.cast) MB.cast.style.filter = "";
   magicFrameHold(false);
   MB.el.classList.remove("moving");
-  return at;
 }
 // a page or a site in the box, in its frame, held at the size it lands at
 // while the box moves (on), or let go as it lands or stops (off): its body is
@@ -5503,6 +5531,7 @@ function magicBig(from: Element | null | undefined){
 function magicSmall(){
   if (!MB.el || !MB.view!.big) return;
   const was = magicMoveStop(), lines = magicLineStop();
+  const s = MB.el.style, big = { left: s.left, top: s.top, width: s.width, height: s.height };
   MB.view!.expand(false);
   document.body.classList.remove("mbbig");
   clearTimeout(MB.bigDown);
@@ -5510,7 +5539,16 @@ function magicSmall(){
   MB.bigDown = setTimeout(() => { document.body.classList.remove("mbup"); queueFatCaret(); }, BIG_MS);
   magicPlace();
   magicFocusBack();
-  magicMove(was, lines);
+  // a picture glides back (magicMove): where it lands is read off its place
+  // beside the card, as it will stand there with the keys gone back where they
+  // were (boxLanded), and it is laid out expanded again for the way
+  let to = null;
+  const parts = magicParts();
+  if (was && boxGlides(parts) && s.visibility !== "hidden" && !cardPictureStill(window)){
+    to = boxLanded(MB.el, parts);
+    Object.assign(s, big);
+  }
+  magicMove(was, lines, to);
   if (!MB.move) MB.view!.solo(null);
 }
 // the keys back to where they were as the box was expanded. a box that held

@@ -1882,6 +1882,16 @@
   #mbface:is(.big, .moving){position:fixed; inset:auto; margin:0; padding:0; color:inherit; max-width:none; max-height:none}
   #mbshade{position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0;
     background:color-mix(in srgb, var(--ink) 24%, transparent); -webkit-tap-highlight-color:transparent}
+  /* a box showing a picture glides (boxGlide, card-logic.js) cut out of the
+     whole screen's layout, its own edge line and shadow cut away with the
+     rest, and its cast draws them round it on the way: in the top layer with
+     it, just under it and over the shade, the whole screen's size, its copy
+     laid out where the box is, given the box's moves and face, and its outline
+     drawn round that copy by the filter the move gives the cast. the copy is
+     seen only on the way, and the filter comes off as the box lands */
+  #mbcast{position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0; background:none;
+    overflow:visible; pointer-events:none}
+  #mbcast > div{position:absolute; background:var(--card); opacity:0}
   /* on its way out and back (phoneMagicMove) the box is laid out inside as it
      is in the drawer, and what it holds is cut to its own corners (.magicbox's
      overflow), so its corners alone ease to square */
@@ -11334,8 +11344,35 @@ function phoneMagicShade(){
   shade.setAttribute("aria-hidden", "true");
   shade.addEventListener("click", () => phoneMagicSmall(true));
   for (const type of ["touchstart", "mousedown"]) shade.addEventListener(type, e => e.stopPropagation(), { passive: true });
-  document.body.append(shade);
+  // and the box's cast, which draws its outline as a picture in it glides
+  // (boxGlide, #mbcast): in the top layer with it, just under it
+  const cast = PB.cast = document.createElement("div");
+  cast.id = "mbcast";
+  cast.setAttribute("popover", "manual");
+  cast.setAttribute("aria-hidden", "true");
+  cast.append(document.createElement("div"));
+  document.body.append(shade, cast);
   return shade;
+}
+// the box lifted into the top layer (on), over the shade, with its cast just under
+// it, or put back out of it with its cast, whose outline comes off. the cast is out
+// of the top layer whenever the box is, so it goes up after the shade and before the
+// box, which is what stands it between them
+function phoneMagicLift(on){
+  const cast = PB.cast;
+  if (on){
+    PB.el.setAttribute("popover", "manual");
+    if (cast && !cast.matches(":popover-open")) cast.showPopover();
+    PB.el.showPopover();
+    return;
+  }
+  try { PB.el.hidePopover(); } catch (e) {}
+  PB.el.removeAttribute("popover");
+  if (cast){ try { cast.hidePopover(); } catch (e) {} cast.style.filter = ""; }
+}
+// the parts of the box that glide with it (the view's parts, boxGlide), and its cast
+function phoneMagicParts() {
+  return { ...PB.view.parts(), cast: PB.cast };
 }
 // the box zoomed between its place in the drawer and its expanded one, as the
 // board's is (magicMove, index.html), on a picture's time and curve as it
@@ -11347,6 +11384,15 @@ function phoneMagicShade(){
 // only (phoneMagicTravel). all of it is worked out on each frame with the
 // box's own rectangle, never on a layer of its own, so nothing drifts off the
 // box; held at the last frame until it lands, which draws the same.
+// a picture shown alone glides instead, as the board's does (boxGlide,
+// card-logic.js): laid out on the whole screen (.full) both ways, as it lands
+// going out, and drawn out of that one layout by the compositor alone, cut to
+// the rectangle on its path, its corner easing to square, its bar, buttons,
+// picture and save button moved with it and its outline drawn round it by its
+// cast. going back, where it lands is read off its place in the drawer before
+// it is laid out on the whole screen again. the old move eased its own left,
+// top, width and height on the page's thread, so where a frame took longer
+// than the screen's the box stood still while the shade went on fading.
 // turned round on its way, it goes back in the time it had spent, as the
 // picture does. it travels in the top layer both ways, over the shade, and
 // lands back in the drawer once it is there. with reduced motion it does not
@@ -11358,40 +11404,64 @@ function phoneMagicMove(from){
   const s = PB.el.style;
   if (s.visibility === "hidden") return;
   if (cardPictureStill(window)){ PB.el.animate([{ opacity: 0 }, { opacity: 1 }], phoneMagicTime()); return; }
-  if (!from || PB.el.classList.contains("full")) return;
-  let to;
-  if (PB.view.big) to = phoneMagicTravel();
-  else {
-    // on its way back: where it stands in the drawer, then up over the shade again to get there
-    PB.foot = PB.el.offsetHeight;
-    const r = PB.el.getBoundingClientRect(), c = getComputedStyle(PB.el);
-    PB.el.setAttribute("popover", "manual");
-    PB.el.classList.add("moving");
-    PB.el.showPopover();
-    Object.assign(s, { left: r.left + "px", top: r.top + "px" });
-    to = { box: { left: s.left, top: s.top, width: s.width, height: s.height, borderRadius: c.borderTopLeftRadius,
-      borderColor: c.borderTopColor, paddingTop: "0px", paddingBottom: "0px" }, grow: PB_HOME, close: PB_HOME };
-  }
+  if (!from) return;
   const time = { ...phoneMagicTime(from.part), fill: "forwards" };
-  const move = PB.move = PB.el.animate([from.box, to.box], time);
-  const parts = PB.moveParts = [PB_GROW.animate([from.grow, to.grow], time), PB_CROSS.animate([from.close, to.close], time)];
+  const glides = !!from.seen && boxGlides(phoneMagicParts());
+  if (!glides && PB.el.classList.contains("full")) return;
+  let move, parts;
+  if (glides){
+    let to = null;
+    if (!PB.view.big){
+      // on its way back: where it lands in the drawer, then up over the shade on the whole screen to get there
+      PB.foot = PB.el.offsetHeight;
+      to = boxLanded(PB.el, phoneMagicParts());
+      PB.el.classList.add("moving", "full");
+      phoneMagicLift(true);
+      phoneMagicPlaceBig();
+    }
+    [move, ...parts] = boxGlide(PB.el, phoneMagicParts(), from.seen, to, time);
+  } else {
+    let to;
+    if (PB.view.big) to = phoneMagicTravel();
+    else {
+      // on its way back: where it stands in the drawer, then up over the shade again to get there
+      PB.foot = PB.el.offsetHeight;
+      const r = PB.el.getBoundingClientRect(), c = getComputedStyle(PB.el);
+      PB.el.classList.add("moving");
+      phoneMagicLift(true);
+      Object.assign(s, { left: r.left + "px", top: r.top + "px" });
+      to = { box: { left: s.left, top: s.top, width: s.width, height: s.height, borderRadius: c.borderTopLeftRadius,
+        borderColor: c.borderTopColor, paddingTop: "0px", paddingBottom: "0px" }, grow: PB_HOME, close: PB_HOME };
+    }
+    move = PB.el.animate([from.box, to.box], time);
+    parts = [PB_GROW.animate([from.grow, to.grow], time), PB_CROSS.animate([from.close, to.close], time)];
+  }
+  PB.move = move;
+  PB.moveParts = parts;
   move.onfinish = () => {
     if (PB.move !== move) return;
     PB.move = null;
     if (PB.view.big) PB.el.classList.add("full");
     else phoneMagicLand();
     phoneMagicFit();
-    for (const a of [move, ...parts]) a.cancel();
+    phoneMagicMoveOff([move, ...parts]);
   };
 }
+// a move and its parts' moves let go, and the cast's outline with them
+function phoneMagicMoveOff(moves){
+  for (const a of moves) a.cancel();
+  if (PB.cast) PB.cast.style.filter = "";
+}
 // out of the top layer and back in its place in the drawer, a picture from
-// its words shown alone (view.solo) giving way to the words
+// its words shown alone (view.solo) giving way to the words. one that glided
+// back, laid out on the whole screen for the way, is fitted to the drawer again
 function phoneMagicLand(){
-  PB.el.classList.remove("moving");
-  try { PB.el.hidePopover(); } catch (e) {}
-  PB.el.removeAttribute("popover");
+  const full = PB.el.classList.contains("full");
+  PB.el.classList.remove("moving", "full");
+  phoneMagicLift(false);
   Object.assign(PB.el.style, { left: "", top: "" });
   PB.view.solo(null);
+  if (full) phoneMagicFit();
 }
 // how the box is drawn now, however far a move has got, which stops there
 // (at): one on its way back lands in the drawer at once. in the drawer its
@@ -11404,10 +11474,10 @@ function phoneMagicMoveStop(){
   const move = PB.move, still = cardPictureStill(window);
   const at = still ? null : move ? phoneMagicNow() : PB.el.classList.contains("full") ? phoneMagicTravel()
     : PB.el.getBoundingClientRect().width ? { ...phoneMagicNow(), grow: PB_HOME, close: PB_HOME } : null;
-  if (at) at.part = cardPictureTurn(move);
+  if (at){ at.part = cardPictureTurn(move); at.seen = boxSeen(PB.el, phoneMagicParts()); }
   if (!move) return at;
   PB.move = null;
-  for (const a of [move, ...PB.moveParts]) a.cancel();
+  phoneMagicMoveOff([move, ...PB.moveParts]);
   if (!PB.view.big) phoneMagicLand();
   return at;
 }
@@ -11423,9 +11493,10 @@ function phoneMagicBig(from){
   if (!shade.matches(":popover-open")) shade.showPopover();
   PB.el.setAttribute("popover", "manual");
   PB.view.expand(true);
-  PB.el.showPopover();
-  // one that does not travel (reduced motion, or not drawn or not yet seen) is the whole screen at once
-  if (!was || PB.view.waiting()) PB.el.classList.add("full");
+  phoneMagicLift(true);
+  // one that does not travel (reduced motion, or not drawn or not yet seen) is the
+  // whole screen at once, and a picture glides on its layout there (phoneMagicMove)
+  if (!was || PB.view.waiting() || boxGlides(phoneMagicParts())) PB.el.classList.add("full");
   phoneMagicPlaceBig();
   shade.animate([{ opacity: 0 }, { opacity: 1 }], phoneMagicTime(was ? was.part : 1));
   phoneMagicMove(was);
@@ -11442,8 +11513,7 @@ function phoneMagicSmall(glide){
   const was = phoneMagicMoveStop();
   PB.view.expand(false);
   PB.el.classList.remove("full");
-  try { PB.el.hidePopover(); } catch (e) {}
-  PB.el.removeAttribute("popover");
+  phoneMagicLift(false);
   Object.assign(PB.el.style, { left: "", top: "", width: "", height: "" });
   phoneMagicFit();
   if (glide) phoneMagicMove(was);

@@ -590,8 +590,8 @@ interface MagicBoxUnitPhoneShown {
   html?: string;
   [name: string]: unknown;
 }
-// the stand-in view the phone's box script runs on: what it draws, holds and makes, and
-// the page it shows
+// the stand-in view the phone's box script runs on: what it draws, holds and makes, the
+// page it shows, and the parts that would glide with the box (none: it shows no picture)
 interface MagicBoxUnitPhoneView {
   body: MagicBoxUnitPhoneBody;
   page: MagicBoxUnitPhoneShown | null;
@@ -604,6 +604,7 @@ interface MagicBoxUnitPhoneView {
   solo(): void;
   widgetSync(): void;
   keepOnly(): void;
+  parts: () => { moves: unknown[]; picture: null; rides: unknown[] };
 }
 // the agents' pages the stand-in view was asked for: the one held for the card's
 // settling, those made in order, those the test has let load, and the script's hooks
@@ -723,15 +724,17 @@ interface MagicBoxUnitBoardBigAnim {
   onfinish?: () => void;
 }
 // the board's MB as boardBig stands it in: the box, its lines to the card, its body
-// and shade, where the keys came from, the view's expand, and the move and the lines'
-// fade the page keeps on it as they play
+// and shade, where the keys came from, the view's expand and the parts that would glide
+// with the box (none: it shows no picture), and the move and the lines' fade the page
+// keeps on it as they play
 interface MagicBoxUnitBoardBigMB {
   el: { classList: MagicBoxUnitBoardBigClasses; style: Record<string, string>; contains: (x: unknown) => boolean; animate: (keys: unknown, opts: unknown) => unknown };
   line: { classList: MagicBoxUnitBoardBigClasses; animate: (keys: unknown, opts: unknown) => unknown };
   body: { style: Record<string, string>; querySelector: (sel: string) => unknown };
   shade: { style: Record<string, string> };
   came: { ta: MagicBoxUnitBoardBigField } | null;
-  view: { big: boolean; waiting: () => boolean; expand(on: boolean): void; solo: (img: unknown) => unknown };
+  view: { big: boolean; waiting: () => boolean; expand(on: boolean): void; solo: (img: unknown) => unknown;
+    parts: () => { moves: unknown[]; picture: null; rides: unknown[] } };
   move?: unknown;
   lineFade?: unknown;
 }
