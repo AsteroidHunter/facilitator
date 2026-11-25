@@ -54,7 +54,7 @@ checked: the signature (ad hoc, or by that identity), no hardened runtime (the r
 plist (with the texts macOS shows for Apple Events from the terminal's programs and
 for the Desktop, Documents and Downloads folders), the version Electron reports
 (the archive's `package.json`) against the board's, the icon (made again from
-`app/assets/m-icon-phone-512.png`, the squid at 90%, when that is newer), the menu bar item's two template
+`app/assets/m-icon-mac-1024.png` when that is newer), the menu bar item's two template
 images beside the archive (`trayTemplate.png` and `@2x`, made by
 `../shared/icon/make_tray.py` from `app/assets/m-splash-squid.png` when that is
 newer), the archive holding only `package.json` and `src/`, the status and find pages beside it,

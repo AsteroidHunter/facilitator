@@ -561,11 +561,9 @@ one script's cache never speeds up another's.
     <worktree>/data/.venv/bin/python3 desktop/shared/icon/make_icns.py
 
 `sips` makes 16, 32, 128, 256 and 512 points at 1x and 2x (16 to 1024 pixels) from
-the board's own mark as the phone app's icon draws it, `app/assets/m-icon-phone-512.png`
-(the squid at 90% of full width, `PHONE_ICON_SCALE` in
-`app/tools/squid-logo/build_logo.py`), into `build/facilitator.iconset`,
-and `iconutil` makes `build/facilitator.icns`. The 1024 px slot is scaled up from the
-512 px mark. `build/` is never committed, so a changed mark needs `build/` removed and
+`app/assets/m-icon-mac-1024.png`, the rounded tile with its shadow that
+`app/tools/squid-logo/build_logo.py` draws from the squid grid, into
+`build/facilitator.iconset`, and `iconutil` makes `build/facilitator.icns`. `build/` is never committed, so a changed mark needs `build/` removed and
 the icon made again before a build.
 
     <worktree>/data/.venv/bin/python3 desktop/shared/icon/make_tray.py

@@ -5,17 +5,15 @@ Run from the top of the repo (standard library only, about a minute):
 
     python3 app/tools/squid-logo/build_logo.py
 
-The source (app/assets/facilitator_logo_blank_v0.3.png) is pixel art, but its
-blocks are not on one regular grid: block edges sit at uneven spacings, the
-best lattice fits them only a little better than chance, and the head tip is
-slightly tilted. So there is no single block size and offset to snap to. Instead each output pixel is decided from
-the source pixels whose centres fall inside it, and is never a blend:
+The source (app/assets/squid-logo-grid.txt) is the squid drawn on a clean grid of
+blocks, one character per block: "." background, "o" orange, "#" black, "s" the
+eye shine. Each block is drawn CELL pixels square with MARGIN blocks of clear
+margin, and each output pixel is decided from the grid pixels whose centres fall
+inside it, and is never a blend:
 
-- ink if at least half of those source pixels have alpha 128 or more, else
-  background (transparent for the lockups and splash, the icon background for
-  the icons);
-- an ink pixel takes the palette colour most of its source pixels are closest
-  to: orange, black or the eye shine.
+- ink if at least half of those pixels are ink, else background (transparent for
+  the lockups and splash, the icon background for the icons);
+- an ink pixel takes the colour most of those pixels have: orange, black or shine.
 
 So every output has the background and at most three flat colours, and no edge
 pixel is a blend of two of them.
@@ -43,7 +41,11 @@ import zlib
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[2]
-SOURCE = APP / "assets" / "facilitator_logo_blank_v0.3.png"
+SOURCE = APP / "assets" / "squid-logo-grid.txt"
+SETUP_MARK = APP.parent / "desktop" / "electron" / "src" / "setup" / "mark.png"
+CELL = 30                           # grid pixels per block
+MARGIN = 2                          # blocks of clear margin round the squid
+CODES = {".": 0, "o": 1, "#": 2, "s": 3}
 
 ORANGE = (255, 156, 46)
 BLACK = (0, 0, 0)
@@ -51,11 +53,11 @@ SHINE = (255, 247, 176)
 PALETTE = (ORANGE, BLACK, SHINE)
 BACKGROUND = (252, 251, 249)        # the icons' own background
 
-# The squid's bounds in the source (alpha above 2; faint stray pixels reach the
-# corners, so "any alpha" would return the whole file), as the tests pin them.
-BOUNDS = (15, 29, 2103, 2046)       # x, y, width, height
-# The squid's solid extent (alpha 128 or more), used to centre and size the icons.
-SOLID = (18, 32, 2097, 2041)        # x, y, width, height
+# The squid's bounds and solid extent in the grid's pixels (x, y, width, height):
+# ink reaches all four edges of the grid, so both are its extent without the margin.
+# main() checks them against the grid it reads.
+BOUNDS = (60, 60, 2130, 2070)
+SOLID = BOUNDS
 WINDOW_SHARE = 0.893                # squid height over picture height in the lockups and splash
 
 # The Mac app's manifest and the favicon link share m-icon-192.png and
@@ -148,20 +150,30 @@ def write_png(w, h, pixels, channels):
             + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b""))
 
 
-def classify(w, h, rgba):
-    """One byte per source pixel: 0 background, 1 orange, 2 black, 3 shine."""
+def grid_kinds(rows, cell=CELL, margin=MARGIN):
+    """One byte per pixel of the grid drawn `cell` pixels to a block with `margin`
+    blocks of clear margin: 0 background, 1 orange, 2 black, 3 shine. Returns
+    (width, height, kinds). Refuses ragged rows, no rows and unknown characters."""
+    if not rows:
+        raise SystemExit("the squid grid has no rows")
+    if len({len(r) for r in rows}) != 1:
+        raise SystemExit("the squid grid's rows are not all the same length")
+    bad = sorted({c for r in rows for c in r} - set(CODES))
+    if bad:
+        raise SystemExit(f"the squid grid holds characters other than . o # s: {bad}")
+    cols = len(rows[0]) + 2 * margin
+    w, h = cols * cell, (len(rows) + 2 * margin) * cell
     kinds = bytearray(w * h)
-    for i in range(w * h):
-        if rgba[i * 4 + 3] < 128:
-            continue
-        r, g, b = rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]
-        best, which = None, 1
-        for k, (pr, pg, pb) in enumerate(PALETTE):
-            d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
-            if best is None or d < best:
-                best, which = d, k + 1
-        kinds[i] = which
-    return kinds
+    for j, row in enumerate(rows):
+        line = bytearray(w)
+        for i, ch in enumerate(row):
+            code = CODES[ch]
+            if code:
+                x = (margin + i) * cell
+                line[x:x + cell] = bytes([code]) * cell
+        for y in range((margin + j) * cell, (margin + j + 1) * cell):
+            kinds[y * w:(y + 1) * w] = line
+    return w, h, kinds
 
 
 def solid_extent(w, h, kinds):
@@ -445,8 +457,7 @@ def main(argv=None):
     parser.add_argument("--phone-scale", type=float, default=PHONE_ICON_SCALE,
                         help="the squid's drawn width in the phone app's icons, as a share of full size (default %(default)s)")
     phone_scale = parser.parse_args(argv).phone_scale
-    w, h, rgba = read_png(SOURCE)
-    kinds = classify(w, h, rgba)
+    w, h, kinds = grid_kinds(SOURCE.read_text(encoding="utf-8").split())
     found = solid_extent(w, h, kinds)
     if found != SOLID:
         raise SystemExit(f"the squid's solid extent is {found}, not {SOLID}: update SOLID and BOUNDS")
@@ -471,7 +482,8 @@ def main(argv=None):
     lockup = to_pixels(render(w, h, kinds, 192, 192, *frame_window(192)), 192, 192, None)
     replace_inline(APP / "index.html", lockup)
     replace_inline(APP / "m-gate.html", lockup)
-    print("wrote the inline lockups in index.html and m-gate.html")
+    SETUP_MARK.write_bytes(lockup)
+    print("wrote the inline lockups in index.html and m-gate.html, and the setup screen's mark.png")
 
     button = to_pixels(render(w, h, kinds, 123, 120, *frame_button(123, 120)), 123, 120, None)
     replace_inline(APP / "m.html", button)
