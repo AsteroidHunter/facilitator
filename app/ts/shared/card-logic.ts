@@ -16601,6 +16601,13 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // (the cover wears .mono, CSS #restarting.mono). The cover wears .on while it is up and .said while its words stand,
 // from when it comes up until it has faded, and the sheet moves both.
 //
+// The phone's reload fetches the new page first (pageReload, m-sw.js) and reloads only
+// when it has it, so the reload is answered at once and the cover's words stand until the
+// new page's globe is there. When the board does not give the page, reload answers false
+// and the cover says "Your board isn't answering" with "Trying again", asking again every
+// RELOAD_RETRY_MS, and the page does not reload into a wait. A reload that answers nothing
+// (the Mac's) is a reload that has been made.
+//
 // One screen at a time: while a screen of the page's own stands for the restart
 // (back: on the Mac, the update's progress and how it ended), the cover does not
 // come up, one that is up goes at once, with no wait for its second, and the page
@@ -16609,6 +16616,7 @@ const AWAY_READS = 2;
 const COVER_MIN_MS = 1000;
 const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
+const RELOAD_RETRY_MS = 3000;
 // the cover's words end with no "...": its spinner turns beside the second line for as long as
 // the cover stands, and a line that has motion beside it needs no dots to say it goes on
 const AWAY_WORDS = ["Your board isn't answering", "Trying again"];
@@ -16694,7 +16702,16 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     try { sessionStorage.setItem(o.kept, wanted); } catch (_) {}
     o.leaving?.();
     show(UPDATED_WORDS);
-    setTimeout(() => o.reload(), RELOAD_SAY_MS);
+    setTimeout(reloadTry, RELOAD_SAY_MS);
+  }
+  // the reload itself: when the page could not be had (reload says false), the cover says the
+  // board is not answering and the page tries again, for as long as the cover stands
+  async function reloadTry(){
+    let made: boolean | void = true;
+    try { made = await o.reload(); } catch (_) {}
+    if (made !== false) return;
+    show(offline() ? OFFLINE_WORDS : AWAY_WORDS);
+    setTimeout(reloadTry, RELOAD_RETRY_MS);
   }
   // the cover takes the touches that land on it, so nothing under it is pressed,
   // swiped or pulled, and it moves the focus nowhere, so a box that has the caret

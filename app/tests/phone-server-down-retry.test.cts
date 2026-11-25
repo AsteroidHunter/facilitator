@@ -647,6 +647,7 @@ async function runPageLink(clock: PhoneServerDownRetryClock) {
     "let downWhy = null; const macHost = null; const boardDrawn = () => __page.drawn;",
     functionText(html, "function downOffline(){", "m.html"),
     functionText(html, "function downFace(){", "m.html"),
+    functionText(html, "function pageReload(", "m.html"),
     functionText(html, "function schedulePoll(ms){", "m.html"),
     html.slice(from, to),
     functionText(html, "function resume(){", "m.html"),
@@ -660,7 +661,9 @@ async function runPageLink(clock: PhoneServerDownRetryClock) {
   const page: PhoneServerDownRetryLinkPage = { line, screen, nav, place, drawn: false, polls: [], reloads: 0, kept: new Map(), down: () => classes.has("down") };
   page.poll = () => new Promise(resolve => page.polls.push({ at: clock.now, resolve }));
   const context: PhoneServerDownRetryLinkContext = {
-    ...timerGlobals(clock), Promise, URLSearchParams, __page: page, navigator: nav,
+    ...timerGlobals(clock), Promise, URLSearchParams, AbortController, __page: page, navigator: nav,
+    // a phone with no worker to ask for the page: the page asks the board itself, which answers (or does not), and then reloads
+    fetch: async () => { if (page.boardGives === false) throw new TypeError("Failed to fetch"); return { ok: true }; },
     location: Object.assign(place, { reload: () => { page.reloads++; } }),
     sessionStorage: {
       getItem: key => (page.kept.has(key) ? page.kept.get(key)! : null),
@@ -732,6 +735,7 @@ test("m.html: a page the board turns away again before its first board says so o
   const { link } = page;
   // the first 401 opens the page again, as it always did, and brings no screen
   link.linkDown(link.openedAt, { status: 401 });
+  await clock.advance(0);
   assert.equal(page.reloads, 1);
   assert.equal(page.down(), false, "the first 401 brought the white screen up over the page's own reload");
   // refused again with no board drawn: the screen says the sign-in is not taken, and says how, with no count
@@ -803,6 +807,7 @@ test("m.html: a 401 is a sign-in that has ended and opens the page again, once, 
   page.drawn = true;
   // the board's door answers the open with the password page
   link.linkDown(link.openedAt, { status: 401 });
+  await clock.advance(0);
   assert.equal(page.reloads, 1, "a 401 did not open the page again");
   assert.equal(page.down(), false, "a 401 brought the white screen up");
   // refused again before a good reading: no second open, and the refusal is still an answer
@@ -816,6 +821,7 @@ test("m.html: a 401 is a sign-in that has ended and opens the page again, once, 
     "a good reading does not let the mark go");
   page.kept.clear();
   link.linkDown(clock.now, { status: 401 });
+  await clock.advance(0);
   assert.equal(page.reloads, 2, "a sign-in that ended again did not open the page again");
   // a 403 is the board refusing one request, not the sign-in: nothing opens again
   page.kept.clear();
@@ -823,4 +829,24 @@ test("m.html: a 401 is a sign-in that has ended and opens the page again, once, 
   link.linkDown(link.openedAt, { status: 403 });
   assert.equal(page.reloads, 2, "a 403 opened the page again");
   assert.equal(page.down(), false, "a 403 brought the white screen up");
+});
+
+test("m.html: a sign-in reload that could not get the page lets the mark go, so the next 401 tries again", async () => {
+  const clock = fakeClock();
+  const page = await runPageLink(clock);
+  const { link } = page;
+  page.drawn = true;
+  page.boardGives = false;
+  link.linkDown(link.openedAt, { status: 401 });
+  await clock.advance(0);
+  assert.equal(page.reloads, 0, "the page reloaded into a board that did not answer");
+  assert.equal(page.kept.size, 0, "the mark stayed though no open was made, so a later 401 would never try again");
+  page.boardGives = true;
+  link.linkDown(clock.now, { status: 401 });
+  await clock.advance(0);
+  assert.equal(page.reloads, 1, "the next 401 did not open the page again");
+  // and once it has, a refusal again is only an answer: no second open
+  link.linkDown(clock.now, { status: 401 });
+  await clock.advance(0);
+  assert.equal(page.reloads, 1);
 });

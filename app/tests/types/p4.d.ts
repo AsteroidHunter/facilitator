@@ -750,6 +750,8 @@ interface PhoneServerDownRetryLinkPage {
   down(): boolean;
   poll?: () => Promise<unknown>;
   link?: PhoneServerDownRetryLink;
+  // whether the board gives the page when the page asks for it itself, before it reloads (pageReload)
+  boardGives?: boolean;
 }
 // the vm context runPageLink() runs m.html's link rules in: the globals and the page
 // handed through as they are, and the fakes whose members take arguments

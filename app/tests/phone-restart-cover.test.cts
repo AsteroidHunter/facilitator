@@ -148,7 +148,12 @@ function fakes(kept = new Map<string, string>()){
   const page = {
     clock: c, kept, history, reloads: 0, body, cover, heading, brand, navigator,
     // the address the page is on: a phone reaches the board over the network, by a tailnet name
-    place: { hostname: "board.tail1234.ts.net", reload(){ page.reloads++; } },
+    place: { hostname: "board.tail1234.ts.net", href: "https://board.tail1234.ts.net/m", reload(){ page.reloads++; } },
+    // the page's own reload (pageReload, m-sw.js): it asks for the page first and reloads only when the board has given
+    // it, and says so, as a promise. what it says is the test's to set; the reload is made before the call returns, as a
+    // reload that is made at once is
+    reloadGives: true, asked: 0,
+    pageReload: () => { page.asked++; if (page.reloadGives) page.place.reload(); return Promise.resolve(page.reloadGives); },
     window: { addEventListener(type: string, fn: Listener){ (windowListeners[type] ||= []).push(fn); } },
     fireWindow(type: string){ for (const fn of windowListeners[type] || []) fn(event(type)); },
     on: () => cover().classList.contains("on"),
@@ -178,7 +183,7 @@ function fakes(kept = new Map<string, string>()){
 const FRAMES = ["|", "/", "-", "\\"];
 function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
   return {
-    macHost,
+    macHost, pageReload: () => page.pageReload(),
     navigator: page.navigator, window: page.window,
     markCovers(){},   // the body's mark for a full-screen overlay (markCovers, card-logic.js), which no test here reads
     h: (tag: string, cls?: string | null, text?: string) => node(tag, cls || "", text ?? ""),
@@ -689,6 +694,9 @@ test("the page's readings bring the cover up and down and reload it onto new fil
     // and the pop-ups and page checks a reading can carry, which these readings never do
     setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
     async fetch(url: string){
+      // the page's own reload (pageReload, which m.html's reading code carries) asks the board for the page itself, there being
+      // no worker here to ask, and the board gives it
+      if (url === page.place.href) return { ok: true };
       assert.match(url, /^\/m\/state\?/);
       const next = answers.shift();
       if (!next) throw new TypeError("Failed to fetch");
@@ -719,11 +727,12 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   page.clock.advance(5000);
   await read(reading("E2", "A"));
   assert.equal(on(), false, "the board answered and the cover stayed");
-  // new files with no restart: the lines, then one reload
+  // new files with no restart: the lines, then one reload, made once the board has given the page
   await read(reading("E2", "B"));
   assert.deepEqual(page.lines(), UPDATED);
   assert.equal(on(), true);
   page.clock.advance(1000);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(page.reloads, 1);
   await read(reading("E2", "B"));
   page.clock.advance(5000);
@@ -856,4 +865,62 @@ test("a new version heard while a reply box listens never reloads the page, and 
   page.clock.advance(5000);
   assert.equal(page.reloads, 0, "the page reloaded for a version once the listening was over");
   assert.equal(page.cover().classList.contains("on"), false);
+});
+
+// a reload that fetches the page first (pageReload) can find the board not giving it
+test("a reload that could not get the page leaves the cover on the board not answering and asks again, and reloads once it can", async () => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const { page, answered, codeSeen } = pageParts();
+  codeSeen("A");
+  page.reloadGives = false;
+  codeSeen("B");
+  assert.deepEqual(page.lines(), UPDATED, "the cover did not say the page was updated first");
+  page.clock.advance(1000);
+  await settle();
+  assert.equal(page.asked, 1, "the page was not asked for when the lines had stood their second");
+  assert.equal(page.reloads, 0, "the page reloaded into a board that did not give it");
+  assert.deepEqual(page.lines(), AWAY, "the cover did not say the board is not answering");
+  assert.equal(page.on(), true);
+  // it asks again every 3 seconds, and stays on those words
+  page.clock.advance(2999);
+  await settle();
+  assert.equal(page.asked, 1, "it asked again before 3 seconds");
+  page.clock.advance(1);
+  await settle();
+  assert.equal(page.asked, 2, "it did not ask again");
+  assert.deepEqual(page.lines(), AWAY);
+  // readings answered meanwhile do not take the cover away: the page has not reloaded yet
+  answered("E1");
+  page.clock.advance(1500);
+  assert.equal(page.on(), true, "the cover went before the page had reloaded");
+  // the device loses its connection: the words follow it, and come back with it
+  page.navigator.onLine = false;
+  page.fireWindow("offline");
+  assert.deepEqual(page.lines(), OFFLINE);
+  page.navigator.onLine = true;
+  page.fireWindow("online");
+  assert.deepEqual(page.lines(), AWAY);
+  // the board gives the page: the page reloads, once
+  page.reloadGives = true;
+  page.clock.advance(1500);
+  await settle();
+  assert.equal(page.reloads, 1, "the page did not reload when the board gave it");
+  page.clock.advance(60000);
+  await settle();
+  assert.equal(page.reloads, 1, "the page asked and reloaded again");
+  assert.equal(page.asked, 3);
+});
+
+test("a reload that answers nothing (the Mac's) is a reload made: the cover does not ask again", async () => {
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const { page, codeSeen } = pageParts();
+  codeSeen("A");
+  page.pageReload = () => { page.reloads++; return undefined as unknown as Promise<boolean>; };
+  codeSeen("B");
+  page.clock.advance(1000);
+  await settle();
+  const reloads = page.reloads;
+  page.clock.advance(60000);
+  await settle();
+  assert.equal(page.reloads, reloads, "a reload that was made was made again");
 });

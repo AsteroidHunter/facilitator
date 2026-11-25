@@ -615,7 +615,7 @@ test("on a loopback address nothing new is intercepted, and the navigation passe
 
 const CURTAIN = "<!doctype html><html><head><style>#loading{}</style></head><body><div id=\"loading\"></div>\n<script>/* the ball */</script>\n<!-- the curtain ends here -->";
 const REST = "\n<style>/* the page's sheet */</style><div id=\"page\">the board</div><script>/* the page */</script></body></html>";
-const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
+const text = (bytes: BufferSource | undefined) => new TextDecoder().decode(bytes);
 
 // a worker that has kept a page once, and the board's next answer to its open held in the test's hand
 async function holdingPageOne() {

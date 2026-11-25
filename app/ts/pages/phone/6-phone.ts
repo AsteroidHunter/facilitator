@@ -47,14 +47,15 @@ function pageBroken(){
     pageRetry = downRetry(document.querySelector("#serverdown .retry")!, async () => {
       if (document.hidden) return false;
       try {
-        for (const url of lostFiles.length ? lostFiles : [location.href]){
+        for (const url of lostFiles){
           const answer = await fetch(url, { cache: "no-store" });
           if (!answer.ok) return false;
           await answer.arrayBuffer();   // all of it: a line that drops again is not an answer
         }
       } catch (_) { return false; }
-      if (!boardDrawn()) location.reload();
-      return true;
+      // the page itself is asked for by the reload, which hears the board first and holds the
+      // page whole before it reloads; a board drawn in the meantime is not reloaded away
+      return pageReload(() => !boardDrawn(), true);
     });
     document.addEventListener("visibilitychange", () => { if (!document.hidden) pageRetry!.now(); });
     addEventListener("online", () => pageRetry!.now());
@@ -4980,6 +4981,48 @@ function downWords(screen: Element, mode: string){
   second.textContent = says[1];
   screen.classList.toggle("still", mode === "phone" || mode === "signin");
 }
+/* THE PAGE'S OWN RELOAD, FETCH FIRST. A copy of the function in m-sw.js that the worker's own
+   down screen runs, kept as the same text (tests/phone-page-reload.test.cts): change both.
+   The page that reloads itself (onto new files, out of the white screen, after its sign-in
+   ended) asks its worker for the page first, and reloads only when the worker has it from
+   the board, whole, with every file of it, so the reload is answered at once and the screen
+   is never blank in between. true once the page has been reloaded or was no longer wanted
+   (still() says so), false when the board did not give it: the screen says so and asks
+   again. See the function in m-sw.js for the rest. */
+function pageReload(still?: () => boolean, hearFirst?: boolean): Promise<boolean>{
+  const reload = () => { if (!still || still()) location.reload(); return true; };
+  const here = /^(localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
+  if (here && !hearFirst) return Promise.resolve(reload());
+  const worker = here ? null : navigator.serviceWorker?.controller;
+  // the worker's word: true or false once it has the board's answer, null when it said nothing
+  // within 3 seconds of being asked (no worker that knows to ask for a page); it watches the board itself
+  const ask = () => new Promise<boolean | null>(resolve => {
+    const channel = new MessageChannel();
+    let timer = setTimeout(() => finish(null), 3000);
+    const finish = (said: boolean | null) => { clearTimeout(timer); channel.port1.close(); resolve(said); };
+    channel.port1.onmessage = event => {
+      if (event.data?.ok !== undefined) return finish(!!event.data.ok);
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(false), 60000);
+    };
+    try { worker!.postMessage({ kind: "get-page", url: location.href }, [channel.port2]); } catch (error) { finish(null); }
+  });
+  return (async () => {
+    const got = worker ? await ask() : null;
+    if (got !== null) return got ? reload() : false;
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 8000);
+    try {
+      const answer = await fetch(location.href, { cache: "no-store", signal: stop.signal });
+      return answer.ok ? reload() : false;
+    } catch (error) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+      stop.abort();
+    }
+  })();
+}
 // a try is one reading, answered when the screen has gone with it
 const downCount = downRetry(document.querySelector("#serverdown .retry")!,
   () => document.hidden ? Promise.resolve(false) : poll().then(() => !document.body.classList.contains("down")));
@@ -4994,14 +5037,18 @@ function linkTouched(){
 // on the Mac, or 30 days unused. The page opens itself again, and the board
 // answers that open with the password page. The mark kept for this tab stops a
 // page that is refused again from opening itself over and over, and the next
-// good reading lets it go (readBoard)
+// good reading lets it go (readBoard). The open is fetched first (pageReload): the page
+// that comes back is the board's own answer, the password page, and reloads at once; when
+// the board does not give it the mark is let go, since no open was made
 const SIGNIN_RELOAD_MARK = "facilitator-signin-reload";
 function signinEnded(){
   try {
     if (sessionStorage.getItem(SIGNIN_RELOAD_MARK)) return false;
     sessionStorage.setItem(SIGNIN_RELOAD_MARK, "1");
   } catch (_) { return false; }
-  location.reload();
+  pageReload().then(reloaded => {
+    if (!reloaded) try { sessionStorage.removeItem(SIGNIN_RELOAD_MARK); } catch (_) {}
+  });
   return true;
 }
 function linkDown(asked: number, response: Response | null){
@@ -5314,7 +5361,7 @@ const restart = restartCover({
       if (!history.state?.phonePage) history.replaceState({ ...(history.state || {}), phonePage: "board" }, "");
     } catch (_) {}
   },
-  reload: () => location.reload(),
+  reload: () => pageReload(),
 });
 // the body says when one of the page's full-screen overlays is up (body.overlayup), for
 // the sent bubble's flight lowered under it in the sheet: the startup curtain, the sign
