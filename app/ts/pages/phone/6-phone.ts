@@ -3296,6 +3296,14 @@ document.getElementById("tv-done")!.addEventListener("click", () => setView("don
   }
 }
 document.getElementById("tikadd")!.addEventListener("click", e => { if (dockStill()) createCard(e); });
+// the click a swipe on the names ends with is not a tap on the name under it (suppressNamesClick, set by the
+// drawer's swipe below); a keyboard press has no detail and is never held back
+document.getElementById("tikhead")!.addEventListener("click", e => {
+  if (!suppressNamesClick || !e.detail) return;
+  suppressNamesClick = false;
+  e.stopPropagation();
+  e.preventDefault();
+}, true);
 // the card held in its place after a send (holdListOrder) takes its real place on
 // a tap in the list; the cards around the one on show are the new neighbours once it has
 installHeldOrder(document.getElementById("tickets"), () => {
@@ -3796,6 +3804,9 @@ page.addEventListener("click", e => {
 // card takes no touch then, and shuts the list. the card stays where it is
 // shown, with the ticket it was switched to
 let suppressCardDrawerClick = false;
+// a swipe along the row of names ends over the name it began on, and a mouse then clicks it:
+// that click is the end of the swipe and picks nothing
+let suppressNamesClick = false;
 page.addEventListener("click", e => {
   if (e.target === page && drawerOpen() && !suppressCardDrawerClick) closeDrawer();
 });
@@ -3818,6 +3829,9 @@ let cancelMenuDrag: (target: HTMLElement) => void;
   let panel: HTMLElement | null = null, x0 = 0, y0 = 0, at = 0, live = false, opening = false, decided = false, travel = 1, letGo = false;
   let samples: { x: number; t: number }[] = [], direction = 0;
   let onCard = false, vertical = false, touchUntil = -Infinity;
+  // the press began on the row of names with the list out and at rest: a sideways swipe turns the names
+  // over, as their arrows do, and never shuts the list
+  let namesSwipe = false;
   // Event time measures the finger even when the page is late answering it.
   const time: (e: Event) => number = e => Number.isFinite(e.timeStamp) ? e.timeStamp : performance.now();
   const sample = (x: number, t: number) => {
@@ -3858,7 +3872,8 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     // the card taking no touch until something else shut it
     if (live) return;
     suppressCardDrawerClick = false;
-    onCard = false; vertical = false;
+    suppressNamesClick = false;
+    onCard = false; vertical = false; namesSwipe = false;
     const out = menuOut();
     // a press on the circles (Settings, Text size) is their drag, never a pull
     if (target?.closest?.(".textsize")){ panel = null; return; }
@@ -3878,6 +3893,7 @@ let cancelMenuDrag: (target: HTMLElement) => void;
       const rect = cardPane.getBoundingClientRect();
       onCard = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
     }
+    namesSwipe = !!target?.closest?.("#tikhead") && out === tickets && tickets.classList.contains("drawer-settled");
     live = true; decided = false; letGo = false; x0 = x; y0 = y; at = opening ? 0 : 1;
     samples = [{ x, t }]; direction = 0;
   };
@@ -3897,6 +3913,7 @@ let cancelMenuDrag: (target: HTMLElement) => void;
       decided = true;
       if (onCard) suppressCardDrawerClick = true;
       if (vertical){ sample(y, t); return; }
+      if (namesSwipe){ sample(x, t); return; }   // the names turn at the release: nothing is pulled
       tracePhone("note", "drawer", { side: panel!.dataset.side, phase: "start" });
       document.body.classList.remove("menurelease");
       document.body.classList.add("menudrag");
@@ -3904,6 +3921,7 @@ let cancelMenuDrag: (target: HTMLElement) => void;
       travel = menuTravel(panel!) || 1;
     }
     if (vertical){ sample(y, t); return; }
+    if (namesSwipe){ sample(x, t); return; }
     if (panel === tickets) sample(x, t);
     const d = menuSign(panel!) * dx;
     at = Math.max(0, Math.min(1, (opening ? d : travel + d) / travel));
@@ -3923,6 +3941,19 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     }
     live = false;
     if (!decided) return;
+    if (namesSwipe){
+      // counted as the close swipe is: a flick, or a pull of LIST_COMMIT of the list's travel. right to left
+      // shows Deferred and Done, left to right Doing and Docked; a way with nothing further does nothing
+      if (e.type !== "touchcancel" && menuOut() === tickets){
+        const pull = samples[samples.length - 1].x - x0;
+        const side = flick() || (Math.abs(pull) >= LIST_COMMIT * (menuTravel(tickets) || 1) ? Math.sign(pull) : 0);
+        if (side){
+          suppressNamesClick = true;
+          pageTicketNames(side < 0 ? 1 : 0);
+        }
+      }
+      return;
+    }
     if (vertical){
       if (e.type !== "touchcancel" && menuOut() === tickets && menuAvailable(tickets) && flick() < 0)
         runMenu(tickets, 0, true);
