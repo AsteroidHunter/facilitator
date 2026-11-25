@@ -675,10 +675,22 @@ test("app install in the app's own board folder says there is nothing to install
 
 // the folder here stands in for a Uno board's cloned folder: the rebuild runs the same
 // steps (npm ci and the Electron download only when asked, then build:uno)
-test("the app's rebuild finds the node the install recorded where the board's PATH has none",
+test("the app's rebuild runs on the pinned node, not the one an old record names, where the board's PATH has none",
   { skip: !DARWIN }, async () => {
-    const tools = path.join(nest, "recorded-tools");
+    // the pinned Node as install_node leaves it in data/build-node, with node and npm that write down their calls
+    await mkdir(path.join(clone, "app", "agent_operator"), { recursive: true });
+    for (const name of ["fetch.py", "node.json"])
+      await copyFile(path.join(ROOT, "agent_operator", name), path.join(clone, "app", "agent_operator", name));
+    const pin = JSON.parse(await readFile(path.join(ROOT, "agent_operator", "node.json"), "utf8"));
+    const release = path.join(clone, "data", "build-node", pin.version, "node", `v${pin.version}`);
+    const tools = path.join(release, "bin");
     await mkdir(tools, { recursive: true });
+    await writeFile(path.join(release, "installed-node.sha256"), pin.sha256[`darwin-${process.arch}`] + "\n");
+    // an old record's node and npm, which must never run
+    const old = path.join(nest, "recorded-tools");
+    await mkdir(old, { recursive: true });
+    for (const name of ["node", "npm"])
+      await writeFile(path.join(old, name), '#!/bin/sh\necho "old $0 ran" >> "$RECORDED_CALLS"\nexit 97\n', { mode: 0o755 });
     await mkdir(path.join(clone, "desktop", "electron", "scripts"), { recursive: true });
     await mkdir(path.join(clone, "desktop", "electron", "node_modules"), { recursive: true });
     await writeFile(path.join(clone, "desktop", "electron", "scripts", "source.mjs"), "");
@@ -688,7 +700,7 @@ test("the app's rebuild finds the node the install recorded where the board's PA
     await writeFile(node, '#!/bin/sh\necho "node $*" >> "$RECORDED_CALLS"\necho \'{"source":"s","packages":"p"}\'\n', { mode: 0o755 });
     await writeFile(npm, '#!/bin/sh\necho "npm $* PATH=$PATH IDENTITY=$FACILITATOR_SIGN_IDENTITY" >> "$RECORDED_CALLS"\n', { mode: 0o755 });
     await writeFile(path.join(clone, "data", "desktop-app.json"),
-      JSON.stringify({ engine: "electron", bundle, node, npm, sign_identity: "Local Identity" }));
+      JSON.stringify({ engine: "electron", bundle, node: path.join(old, "node"), npm: path.join(old, "npm"), sign_identity: "Local Identity" }));
     const got = await py([
       "import importlib.util",
       `spec_ = importlib.util.spec_from_file_location('board_guard', ${JSON.stringify(path.join(ROOT, "..", "desktop", "shared", "board_guard.py"))})`,
@@ -710,8 +722,10 @@ test("the app's rebuild finds the node the install recorded where the board's PA
     assert.match(written[0], /^node .*source\.mjs$/);
     assert.equal(written.length, 2, written.join("\n"));
     assert.match(written[1], /^npm --prefix \S+ run build:uno PATH=/, "the rebuild is Uno's, and only that");
+    const record = JSON.parse(await readFile(path.join(clone, "data", "desktop-app.json"), "utf8"));
+    assert.deepEqual([record.node, record.npm, record.sign_identity], [node, npm, "Local Identity"], "the old record was not rewritten");
     for (const line of written.slice(1)) {
-      assert.match(line, new RegExp(`PATH=${tools}:`), "the recorded node's folder leads PATH");
+      assert.match(line, new RegExp(`PATH=${tools}:`), "the pinned node's folder leads PATH");
       assert.match(line, /IDENTITY=Local Identity$/);
     }
     await rm(path.join(clone, "desktop"), { recursive: true, force: true });
