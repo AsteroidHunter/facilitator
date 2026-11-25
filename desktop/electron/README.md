@@ -524,7 +524,7 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
 - Edit > Find (Command+F, which the board leaves to the browser): a small field over
   the window's top right corner; Return and Shift+Return step through the matches,
   since the board keeps Command+G; Escape closes it. The board's own card search has
-  no key (its magnifier opens it), so Command+F stays Find in page, as in Chrome, and
+  no key (the search bar in the top bar opens it), so Command+F stays Find in page, as in Chrome, and
   the search panel and the folder picker leave Command+F and J to the app.
 - A download the board makes itself (the token chart's picture, a `blob:` address)
   is saved into the Downloads folder under the name the board gives it, with Chrome's

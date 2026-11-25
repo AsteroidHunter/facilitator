@@ -38,7 +38,7 @@ test("the workspace pane paints nothing but keeps its 7px box, so the stage is f
   assert.match(html, /function frameLimits\(\)\{\s*const frame = document\.getElementById\("appframe"\)/);
 });
 
-test("the house, magnifier, speaker and squid are glass circles, and the pill a glass capsule at their height", () => {
+test("the house, speaker, bug and squid are glass circles, and the pill and the search bar glass capsules at their height", () => {
   const circles = rules("body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn)");
   assert.equal(decl(circles, "border-radius"), "50%");
   assert.equal(decl(circles, "width"), "32px"); assert.equal(decl(circles, "height"), "32px");
@@ -47,6 +47,10 @@ test("the house, magnifier, speaker and squid are glass circles, and the pill a 
   const pill = rules("body.focus #projpill");
   assert.equal(decl(pill, "height"), "32px");
   assert.equal(decl(pill, "border-radius"), "16px", "half its height: a capsule");
+  // the search bar takes the circles' glass and 32px height, and its own capsule corners over their 50%
+  const search = rules("body.focus #searchbtn");
+  assert.equal(decl(search, "border-radius"), "16px", "half the circles' height: a capsule");
+  assert.equal(decl(search, "height"), null, "the search bar keeps the circles' 32px height");
   // the lens and its joint are gone with the row of names
   assert.doesNotMatch(html, /projectlens|tabseat|seatjoin|LENS_CORNER/);
 });

@@ -15012,7 +15012,7 @@ function showRemoteFade(faded){
 }
 
 // ---- searching the cards ---------------------------------------------------------
-// the Mac board's search (the magnifier in its bar, index.html) asks the board's
+// the Mac board's search (the search bar in its top bar, index.html) asks the board's
 // GET /search as the words are typed and draws what it answers. what it works
 // out on the way is here, so it can be checked without a page: the route, the
 // matched words of a snippet and a title, the groups, and the search itself.

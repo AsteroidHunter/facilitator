@@ -1,4 +1,4 @@
-// The Mac board's card search, opened by the magnifier in the bar. What the
+// The Mac board's card search, opened by the search bar in the top bar. What the
 // panel works out runs from card-logic.js: the route it asks, the matched
 // words of a snippet and a title (counted as the board counts them), the
 // groups, and the search itself with its pause, its cancelled and dropped
@@ -407,7 +407,7 @@ const markedIn: (el: CardSearchPanelElement) => string[] = el => {
   return out;
 };
 
-test("the magnifier opens the panel with the field holding the keys and its words picked whole", () => {
+test("the search bar opens the panel with the field holding the keys and its words picked whole", () => {
   const p = page();
   assert.equal(p.list()[0].textContent, "Card titles and everything in them, in every project", "the calm empty state");
   p.open();
@@ -424,7 +424,7 @@ test("the magnifier opens the panel with the field holding the keys and its word
   assert.equal(p.calls.filter(c => c === "caret").length, 1);
 });
 
-test("Escape shuts it and gives the focus back to what held it before; a press outside or the magnifier again shuts it too", () => {
+test("Escape shuts it and gives the focus back to what held it before; a press outside or the search bar again shuts it too", () => {
   const p = page();
   // nothing held the focus: nothing holds it after
   p.open();
@@ -433,7 +433,7 @@ test("Escape shuts it and gives the focus back to what held it before; a press o
   assert.deepEqual([esc.prevented, esc.stopped], [true, true]);
   assert.equal(dom.active, null);
   assert.equal(p.ids.searchbtn.attributes["aria-expanded"], "false");
-  // a card's typing box held it, and the click on the magnifier moved it there on the way
+  // a card's typing box held it, and the click on the search bar moved it there on the way
   const composer = p.body.appendChild(element("textarea"));
   composer.focus();
   p.press(p.ids.searchbtn);
@@ -442,10 +442,10 @@ test("Escape shuts it and gives the focus back to what held it before; a press o
   assert.ok(dom.active === p.ids.searchq);
   p.key("Escape");
   assert.ok(dom.active === composer, "the typing box did not get the focus back");
-  // the keys reached the magnifier, and they go back to it
+  // the keys reached the search bar, and they go back to it
   p.ids.searchbtn.focus();
   p.open(); p.key("Escape");
-  assert.ok(dom.active === p.ids.searchbtn, "the magnifier did not get the focus back");
+  assert.ok(dom.active === p.ids.searchbtn, "the search bar did not get the focus back");
   // something that has left the page since gets nothing, and nothing holds the focus
   const gone = p.body.appendChild(element("textarea"));
   gone.focus();
@@ -669,21 +669,22 @@ const ruleOf: (selector: string) => string = selector => {
   return SHEET.slice(at + selector.length + 4, SHEET.indexOf("}", at)).replace(/\s+/g, " ").trim();
 };
 
-test("the magnifier is a glass circle in the bar just left of the speaker, drawn in the bar's own icon style", () => {
+test("the search bar is a glass capsule in the bar just left of the speaker, its words then the bar's own magnifier at the right end", () => {
   const order = ["homeico", "projpill", "boardname", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"].map(id => BAR.indexOf('id="' + id + '"'));
-  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order is not house, pill, magnifier, speaker, bug, squid");
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order is not house, pill, search bar, speaker, bug, squid");
   const tag = BAR.slice(order[3], BAR.indexOf("</button>", order[3]));
-  assert.match(tag, /^id="searchbtn" class="qn-glass" type="button" aria-label="Search cards" data-tip="Search Cards" aria-haspopup="dialog" aria-expanded="false"/);
+  assert.match(tag, /^id="searchbtn" class="qn-glass" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchpanel"><span id="searchwords">Search the board<\/span><svg/);
+  assert.doesNotMatch(tag, /aria-label|data-tip/, "the bar's own words name it, so it has no second name");
   // the speaker's and the bug's own drawing: 15px on the 24 unit box, 2 units of stroke, round ends
   const drawn = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
-  assert.ok(tag.includes(drawn + '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>'), "the magnifier is not Lucide's, drawn as the bar draws");
+  assert.ok(tag.includes(drawn + '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>'), "the search bar's magnifier is not Lucide's, drawn as the bar draws");
   assert.ok(BAR.slice(order[4]).includes(drawn), "the speaker's drawing moved");
-  // the circles' size, glass, hover and press, and the press script
+  // the circles' rule gives it the size, glass, hover and press, and the press script walks it
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn\)\{\s*flex:none; position:relative; box-sizing:border-box; width:32px; height:32px;\s*margin:0; padding:0; border-radius:50%;/);
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn\):hover\{color:var\(--ink\)\}/);
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
   assert.match(HTML, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"\]/);
-  // the four at the right stand evenly apart, the magnifier starting the run
+  // the four at the right stand evenly apart, the search bar starting the run
   assert.equal(ruleOf("body.focus .bar #searchbtn"), "margin-left:auto");
   assert.equal(ruleOf("body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn)"), "margin-left:3px");
   assert.doesNotMatch(SHEET, /body\.focus \.bar #chimebtn\{margin-left:auto\}/, "the speaker still pushes the right run");
@@ -714,7 +715,7 @@ test("the panel is the pill's list's glass, round, shade and timings, with no ac
   assert.doesNotMatch(between(HTML, "// ---- the search ---", "// ---- the fat caret"), /—/);
 });
 
-test("no key opens the search: the magnifier is its one way in, and the phone has none", () => {
+test("no key opens the search: the search bar is its one way in, and the phone has none", () => {
   const code = between(HTML, "// ---- the search ---", "// ---- the fat caret");
   assert.deepEqual([...HTML.matchAll(/openSearch\(\)/g)].length, 2, "openSearch is called from somewhere new");
   assert.match(code, /searchBtn\.addEventListener\("click", \(\) => \{ if \(searchOpen\) closeSearch\(\); else openSearch\(\); \}\);/);

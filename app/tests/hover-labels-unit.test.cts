@@ -71,7 +71,7 @@ test("the outline is one path: the chip, its rounded corners and the pointer kep
 // three words, each capitalised, then the key in brackets with Cmd, Ctrl,
 // Option and Shift written short and joined by " + "
 const LABELS = {
-  "index.html": ["Home (Cmd + 0)", "Projects", "Search Cards", "Mute Chime", "Unmute Chime", "Share Feedback",
+  "index.html": ["Home (Cmd + 0)", "Projects", "Mute Chime", "Unmute Chime", "Share Feedback",
     "Settings", "Doing And Docked", "Deferred And Done", "New Card (Cmd + T)", "Expand Box", "Close Box",
     "Close Project", "Stays Open", "Reopen Project", "New Page", "New Box", "Older Reply (Ctrl + Shift + Up)",
     "Newer Reply (Ctrl + Shift + Down)", "Attach File", "Send (Enter)", "Save Or Unsave", "Newest Message",

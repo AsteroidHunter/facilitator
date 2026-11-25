@@ -15,7 +15,7 @@ The Facilitator app shows the board in a Mac window of its own, with its own Doc
 - **The menu bar item.** The squid in the menu bar shows the board's state ("Board running on port 8877", "Starting the board", "The board was stopped", "The board could not start"), with Open Facilitator, Open at Login and Quit Facilitator.
 - **Phone setup.** The round phone button along the top of the board, and Settings, General, Phone app, open the installer's screen, after a question first for a phone not set up yet, with the steps that `facilitator bridge setup` and `facilitator bridge on` take in Terminal, ending with the QR code for the phone (see [Setting up the phone from the app](phone.md#setting-up-the-phone-from-the-app)).
 - **A terminal.** View > Show Terminal (Command + J) opens a terminal across the bottom of the window, with a real shell per project in that project's folder; a project whose folder is on one of your servers gets a shell on this Mac. Command + T opens a tab and Command + W closes it, as in Terminal.
-- **Find.** Edit > Find (Command + F) finds words on the page. The board's own card search is its magnifier.
+- **Find.** Edit > Find (Command + F) finds words on the page. The board's own card search is the search bar in its top bar.
 
 The first time the board's folder picker opens your Desktop, Documents or Downloads folder, macOS may ask once whether Facilitator may read it. Programs you run in its terminal may ask to control other apps. macOS remembers these answers for the app.
 
