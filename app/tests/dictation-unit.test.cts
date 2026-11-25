@@ -4116,7 +4116,9 @@ test("both pages lay the choice of model directly under the choice of provider, 
   // the models' names are long (up to 33 characters): the words keep room beside a field, and a name wraps inside
   // its field, in the wide layout and in the narrow one, where a name cut short would lose the word that tells
   // AssemblyAI-STT-3.7-Realtime-Agent from AssemblyAI-STT-3.7-Realtime
-  assert.ok(css.includes(".sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(140px, 1fr) auto;"), "the words keep their room");
+  // the words keep 140px, and give the field the 182px its longest name needs on two lines (with the 20px gap, 202px)
+  // when the box has less than 342px, which the Mac's page has in a window of 1143 to 1260px
+  assert.ok(css.includes(".sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid;\n  grid-template-columns:minmax(min(140px, 100% - 202px), 1fr) auto; column-gap:20px}"), "the words keep their room, until the field needs it");
   assert.ok(css.includes(".setpickname{grid-area:1 / 1; visibility:hidden; white-space:normal; overflow-wrap:break-word}"), "a long name wraps");
   assert.ok(css.includes(".setpicknames{display:grid; align-items:center}"), "and stands in the middle of its field");
 });

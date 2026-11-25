@@ -1550,11 +1550,13 @@
    its field filling the column with its chevron at the right. the words keep 140px, so a field
    of long names (the speech models' are up to 33 characters) takes what is left and wraps
    its name inside it, after a hyphen, and shows it whole, where a name cut short would lose
-   the word that tells one model from the next. a name wraps wherever its field is held to
-   a width, here and in the narrow layout below, and the names stand in the middle of the
-   field as it grows */
-.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(140px, 1fr) auto;
-  column-gap:20px}
+   the word that tells one model from the next. in a box under 342px wide the words give way,
+   to the box less 202px (the 20px gap and the 182px a field needs for the longest name on two
+   lines), and wrap to two lines themselves, so the field is never left with less. a name wraps
+   wherever its field is held to a width, here and in the narrow layout below, and the names
+   stand in the middle of the field as it grows */
+.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid;
+  grid-template-columns:minmax(min(140px, 100% - 202px), 1fr) auto; column-gap:20px}
 .sp-page:not([data-narrow]) .sp-box:has(> .setpickrow) > *{grid-column:1 / -1}
 .sp-page:not([data-narrow]) .sp-box > .setrow.setpickrow{display:grid; grid-template-columns:subgrid; align-items:center}
 .sp-page:not([data-narrow]) .sp-box > .setpickrow .setpick{justify-self:stretch; justify-content:space-between}
