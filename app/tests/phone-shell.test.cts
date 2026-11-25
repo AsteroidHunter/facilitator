@@ -50,6 +50,11 @@ async function create(title: string): Promise<string> {
   return result.body.id;
 }
 async function settle(ms = 250) { await new Promise(resolve => setTimeout(resolve, ms)); }
+// every sheet written in m.html, in order: the curtain's own at the head of the page (with the
+// root's measure), then the page's
+function sheetsOf(source: string) {
+  return [...source.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(found => found[1]).join("\n");
+}
 // a length at rest is fractional, and a rounded one can be off by up to a pixel
 function near(actual: number, expected: number, message: string, tolerance = 0.1) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message} (${actual}, not ${expected})`);
@@ -201,7 +206,7 @@ test("the installed shell asks the phone for a full-screen web view", async () =
 
 test("the installed display mode measures the root by the screen, a tab by its box", async () => {
   const source = await readFile(path.join(ROOT, "m.html"), "utf8");
-  const sheet = source.slice(source.indexOf("<style>"), source.indexOf("</style>"));
+  const sheet = sheetsOf(source);
   // A percentage on the root resolves against the box the web view first offers
   // the page, which in a home-screen app is the screen less the status bar. A
   // root that exactly fills that shorter box is what the web view settles to,
@@ -263,7 +268,7 @@ test("the start globe is centred on its own full-screen box", async () => {
 
 test("the card keeps the keyboard's room under its own foot, and nothing above it moves", async () => {
   const source = await readFile(path.join(ROOT, "m.html"), "utf8");
-  const sheet = source.slice(source.indexOf("<style>"), source.indexOf("</style>"));
+  const sheet = sheetsOf(source);
   // the pane stands in the page's own column: the clip box a whole-card lift
   // needed is gone, because nothing above the card's bottom edge moves any more
   assert.doesNotMatch(sheet, /#shelf\{/, "the clip box for a whole-card lift is still in the sheet");
