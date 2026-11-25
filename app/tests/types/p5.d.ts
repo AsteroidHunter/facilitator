@@ -140,8 +140,12 @@ interface PhoneWorkerPageCodeSandbox {
   URL: typeof URL;
   Promise: PromiseConstructor;
   Response: typeof Response;
+  Request: typeof Request;
   Headers: typeof Headers;
   AbortController: typeof AbortController;
+  ReadableStream: typeof ReadableStream;
+  TextEncoder: typeof TextEncoder;
+  TextDecoder: typeof TextDecoder;
   setTimeout(fn: (...args: any[]) => void, ms?: number, ...args: any[]): number;
   clearTimeout(id: number): void;
   AbortSignal: { timeout(ms: number): AbortSignal };

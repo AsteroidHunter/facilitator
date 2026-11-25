@@ -7,6 +7,12 @@
 // copy is never served in its place. The kept page is shown only on the board's own 304,
 // so offline and signed-out starts are what they were.
 //
+// A changed page goes out in two parts, the curtain at its head as soon as it is whole and
+// the rest once it is whole, and an answer that goes quiet for 8 seconds is the white screen
+// (as the whole page before the curtain, laid over the curtain after it). A page that is about
+// to reload itself asks the worker for the page first, and the reload that follows is answered
+// from what the worker then holds, once, with no ask of the board.
+//
 // The worker runs in node:vm against a fake board, a fake Cache API that keeps what it
 // is given between worker lives, and a clock this test moves by hand. No browser opens
 // and port 8877 is never touched.
@@ -121,7 +127,7 @@ async function loadWorker(board: Board, { storage = new Map() as Storage, origin
   const keyOf = (key: string | { url: string }) => new URL(typeof key === "string" ? key : key.url, origin + "/m-sw.js").pathname;
   const build = ({ status, headers, body }: Stored) => new Response(status === 304 ? null : body, { status, headers });
   const context: Record<string, unknown> = {
-    URL, Promise, Response, Request, Headers, AbortController, DOMException,
+    URL, Promise, Response, Request, Headers, AbortController, DOMException, ReadableStream, TextEncoder, TextDecoder,
     setTimeout: (...args: [(...args: any[]) => void, number?, ...any[]]) => clock.setTimeout(...args),
     clearTimeout: (id: number) => clock.clearTimeout(id),
     AbortSignal: { timeout: () => new AbortController().signal },
@@ -176,6 +182,13 @@ async function loadWorker(board: Board, { storage = new Map() as Storage, origin
                      waitUntil: (promise: Promise<unknown>) => { event.work.push(promise); } });
     return event;
   };
+  // a page's ask for the page first (pageReload): what the worker says over the port, and when it is done
+  const getPage = (url: string) => {
+    const replies: Record<string, unknown>[] = [], work: Promise<unknown>[] = [];
+    handlers.message({ data: { kind: "get-page", url }, ports: [{ postMessage: (message: Record<string, unknown>) => { replies.push(message); } }],
+                       waitUntil: (promise: Promise<unknown>) => { work.push(promise); } });
+    return { replies, finished: () => Promise.all(work) };
+  };
   const navigation = (route = "/m") => ({ url: origin + route, mode: "navigate", method: "GET" });
   const subresource = (route: string) => ({ url: origin + route, mode: "no-cors", method: "GET" });
   // an event's answer, once the worker has finished what it kept running past it
@@ -196,7 +209,7 @@ async function loadWorker(board: Board, { storage = new Map() as Storage, origin
     await settle(event);
     return { answer, text: await answer.clone().text() };
   };
-  return { handlers, clock, fetches, pending, control, storage, claimed, fire, navigation, subresource, open, file, settle, board };
+  return { handlers, clock, fetches, pending, control, storage, claimed, fire, navigation, subresource, open, file, settle, getPage, board };
 }
 
 type Worker = Awaited<ReturnType<typeof loadWorker>>;
@@ -385,7 +398,7 @@ test("a page that no list was sent for (loaded before this worker took over) has
   const got = await worker.file("/card-logic.js");
   assert.equal(got!.text, "// /card-logic.js one");
   assert.deepEqual(worker.fetches.map(asked => asked.path), ["/card-logic.js"]);
-  assert.equal(worker.fetches[0].init, undefined);
+  assert.equal(worker.fetches[0].request.url, ORIGIN + "/card-logic.js", "the file was not asked for as the page asked");
 });
 
 test("a file with a query, and anything that is not a kept file, is left to the browser", async () => {
@@ -527,7 +540,18 @@ test("with a kept page, no answer in 8 seconds, a failed request, or a 502, 503 
   assert.equal((await worker.open()).text, "<html>page one</html>");
 });
 
-test("a slow file download is waited for however long it takes, with no deadline of its own", async () => {
+// an answer whose body comes in pieces the test sends, and ends when the test says
+function trickle(headers: Record<string, string> = {}) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(c) { controller = c; } });
+  return {
+    response: new Response(stream, { status: 200, headers }),
+    send: (text: string) => controller.enqueue(new TextEncoder().encode(text)),
+    end: () => controller.close(),
+  };
+}
+
+test("a slow file download is waited for for as long as bytes keep coming, and given up on after 8 seconds of none", async () => {
   const files = await keptFiles();
   const worker = await loadWorker(fakeBoard(files));
   worker.control.mode = "manual";
@@ -537,13 +561,37 @@ test("a slow file download is waited for however long it takes, with no deadline
   event.answered.then(answer => { result = answer; });
   await worker.clock.advance(0);
   assert.equal(worker.fetches.length, 1);
-  assert.equal(worker.fetches[0].init, undefined, "the file was asked for with a deadline or a signal");
-  await worker.clock.advance(90_000);
-  assert.equal<Response | null>(result, null, "the worker gave up on a slow download");
-  assert.equal(worker.clock.pending(), 0, "a timer is running on the download");
-  worker.pending[0].resolve(worker.board.respond(ORIGIN + "/card-logic.js", null));
+  // the answer starts, then the rest takes a minute and a half, a piece every 5 seconds
+  const body = trickle({ etag: '"000000000002"' });
+  worker.pending[0].resolve(body.response);
+  let text = "";
+  for (let piece = 0; piece < 18; piece++) {
+    await worker.clock.advance(5000);
+    body.send(`// piece ${piece}\n`);
+    text += `// piece ${piece}\n`;
+    await worker.clock.advance(0);
+  }
+  assert.equal<Response | null>(result, null, "the worker gave up on a download that was still coming");
+  body.end();
   await worker.clock.advance(0);
-  assert.equal(await result!.text(), "// /card-logic.js one");
+  assert.equal(await result!.text(), text);
+  assert.equal(worker.clock.pending(), 0, "a timer is left running on the download");
+  // the same file, and the board goes quiet part way: the download fails, and no copy stands in for it
+  const quiet = worker.fire(worker.subresource("/card-logic.js"));
+  const failed = assert.rejects(quiet.answered!, /went quiet/);
+  await worker.clock.advance(0);
+  const second = trickle();
+  worker.pending[1].resolve(second.response);
+  await worker.clock.advance(0);
+  second.send("// a first piece\n");
+  await worker.clock.advance(7999);
+  await worker.clock.advance(1);
+  await failed;
+  // and an answer that never starts is given up on the same way
+  const silent = worker.fire(worker.subresource("/card-markdown.js"));
+  const never = assert.rejects(silent.answered!, /did not answer/);
+  await worker.clock.advance(8000);
+  await never;
 });
 
 test("on a loopback address nothing new is intercepted, and the navigation passes unchanged", async () => {
@@ -561,4 +609,316 @@ test("on a loopback address nothing new is intercepted, and the navigation passe
     assert.equal(worker.fetches[worker.fetches.length - 1].inm, null);
     assert.equal(worker.fetches.length, 2);
   }
+});
+
+// ---- a changed page in two parts, and the silence watch on the page itself ----
+
+const CURTAIN = "<!doctype html><html><head><style>#loading{}</style></head><body><div id=\"loading\"></div>\n<script>/* the ball */</script>\n<!-- the curtain ends here -->";
+const REST = "\n<style>/* the page's sheet */</style><div id=\"page\">the board</div><script>/* the page */</script></body></html>";
+const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
+
+// a worker that has kept a page once, and the board's next answer to its open held in the test's hand
+async function holdingPageOne() {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  const body = trickle({ "content-type": "text/html", etag: '"bbbbbbbbbbbb"', "x-phone-files": worker.board.list() });
+  worker.control.mode = "manual";
+  const event = worker.fire(worker.navigation());
+  await flush();
+  worker.pending[worker.pending.length - 1].resolve(body.response);
+  return { worker, body, event, answered: settled(event.answered!) };
+}
+
+test("a changed page goes out in two parts: the curtain as soon as it is whole, the rest once it is whole, and the page is kept when it has all come", async () => {
+  const { worker, body, event, answered } = await holdingPageOne();
+  // the curtain comes in two pieces and its marker is cut in the middle: nothing is answered until it is whole
+  body.send(CURTAIN.slice(0, 40));
+  await worker.clock.advance(5000);
+  body.send(CURTAIN.slice(40, CURTAIN.length - 10));
+  await worker.clock.advance(5000);
+  assert.equal(answered.done, false, "the page was answered before its curtain was whole");
+  body.send(CURTAIN.slice(CURTAIN.length - 10));
+  await worker.clock.advance(0);
+  assert.equal(answered.done, true, "the curtain was not forwarded when it was whole");
+  const answer = await event.answered!;
+  assert.equal(answer.status, 200);
+  const reader = answer.body!.getReader();
+  const first = await reader.read();
+  assert.equal(text(first.value), CURTAIN, "the first part is not the curtain up to its marker");
+  // the rest takes a while, a piece every 5 seconds, and goes out once, whole
+  const secondRead = reader.read(), second = settled(secondRead);
+  body.send(REST.slice(0, 30));
+  await worker.clock.advance(5000);
+  body.send(REST.slice(30, 60));
+  await worker.clock.advance(5000);
+  assert.equal(second.done, false, "a part of the rest went out before it was whole");
+  body.send(REST.slice(60));
+  body.end();
+  await worker.clock.advance(0);
+  assert.equal(second.done, true);
+  const rest = await secondRead;
+  assert.equal(rest.done, false);
+  assert.equal(text(rest.value), REST, "the rest did not go out whole, as one piece");
+  assert.equal((await reader.read()).done, true);
+  await worker.settle(event);
+  assert.equal(text(worker.storage.get(CODE)!.get("/m")!.body), CURTAIN + REST, "the whole page was not kept");
+  assert.equal(worker.storage.get(CODE)!.get("/m")!.headers["etag"], '"bbbbbbbbbbbb"');
+  assert.equal(worker.storage.get(CODE)!.get("/m")!.headers["content-encoding"], undefined, "a content-encoding was kept with plain bytes");
+  assert.equal(worker.clock.pending(), 0, "a timer is left running on the page");
+});
+
+test("a page that goes quiet before its curtain is whole is the white screen, whole; one that goes quiet after it gets the screen over the curtain, and is not kept", async () => {
+  // before the curtain is whole
+  const early = await holdingPageOne();
+  early.body.send(CURTAIN.slice(0, 40));
+  await early.worker.clock.advance(7999);
+  assert.equal(early.answered.done, false, "the screen came before 8 seconds of silence");
+  await early.worker.clock.advance(1);
+  assert.equal(early.answered.done, true);
+  const down = await early.event.answered!;
+  assert.equal(down.status, 503);
+  const downText = await down.text();
+  assert.ok(downText.includes("Your board isn't answering") && downText.startsWith("<!doctype html>"), "not the white screen as a whole page");
+  assert.ok(!downText.includes("the ball"), "a part of the page went out with the screen");
+  // after it
+  const late = await holdingPageOne();
+  late.body.send(CURTAIN + REST.slice(0, 20));
+  await late.worker.clock.advance(0);
+  const answer = await late.event.answered!;
+  const reader = answer.body!.getReader();
+  assert.equal(text((await reader.read()).value), CURTAIN);
+  const nextRead = reader.read(), next = settled(nextRead);
+  await late.worker.clock.advance(7999);
+  assert.equal(next.done, false, "the screen came before 8 seconds of silence");
+  await late.worker.clock.advance(1);
+  assert.equal(next.done, true);
+  const tail = text((await nextRead).value);
+  assert.ok(tail.includes("Your board isn't answering"), "the screen did not follow the curtain");
+  assert.ok(!tail.includes("the page's sheet"), "a part of the rest went out with the screen");
+});
+
+test("the screen laid over a curtain is the sheet and the body of the white screen, with the body marked, and it ends the page", async () => {
+  const { worker, body, event } = await holdingPageOne();
+  body.send(CURTAIN + REST.slice(0, 20));
+  await worker.clock.advance(0);
+  const reader = (await event.answered!).body!.getReader();
+  assert.equal(text((await reader.read()).value), CURTAIN);
+  const after = reader.read();
+  await worker.clock.advance(8000);
+  const tail = text((await after).value);
+  assert.ok(tail.startsWith("<style>"), "the screen does not begin with its sheet");
+  assert.ok(tail.includes('document.body.classList.add("down");'), "the body is not marked for the screen");
+  assert.ok(tail.includes('<div id="serverdown"') && tail.includes("Your board isn't answering") && tail.includes("Trying again"));
+  assert.ok(!tail.includes("<!doctype") && !tail.includes("<title>"), "a second document began in the middle of the first");
+  assert.equal((await reader.read()).done, true);
+  // the page that went quiet is not the kept one
+  await worker.settle(event);
+  assert.equal(text(worker.storage.get(CODE)!.get("/m")!.body), "<html>page one</html>", "a page that did not come whole was kept");
+});
+
+test("a page with no marker in it is answered whole or not at all", async () => {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  const body = trickle({ "content-type": "text/html", etag: '"bbbbbbbbbbbb"', "x-phone-files": worker.board.list() });
+  worker.control.mode = "manual";
+  const event = worker.fire(worker.navigation());
+  await flush();
+  worker.pending[worker.pending.length - 1].resolve(body.response);
+  const answered = settled(event.answered!);
+  body.send("<html>half a page");
+  await worker.clock.advance(5000);
+  assert.equal(answered.done, false, "half of a page with no curtain was forwarded");
+  body.send(" and the other half</html>");
+  body.end();
+  await worker.clock.advance(0);
+  assert.equal(await (await event.answered!).text(), "<html>half a page and the other half</html>");
+  // and when it goes quiet, nothing but the screen
+  const quiet = worker.fire(worker.navigation());
+  await flush();
+  const second = trickle({ "content-type": "text/html", etag: '"cccccccccccc"', "x-phone-files": worker.board.list() });
+  worker.pending[worker.pending.length - 1].resolve(second.response);
+  second.send("<html>half a page");
+  await worker.clock.advance(8000);
+  const down = await quiet.answered!;
+  assert.equal(down.status, 503);
+  assert.ok((await down.text()).includes("Your board isn't answering"));
+});
+
+// ---- a page that is about to reload itself asks for the page first ----
+
+const said = (replies: Record<string, unknown>[]) => replies.map(reply => ({ ...reply }));
+
+test("a page asks for the page first: the worker has it, every file that moved and the page's list, and the reload is answered from that, once, with no ask of the board", async () => {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  worker.board.page = { etag: '"bbbbbbbbbbbb"', body: "<html>page two</html>" };
+  worker.board.change("/card-logic.js", "// /card-logic.js two");
+  const before = worker.fetches.length;
+  const ask = worker.getPage(ORIGIN + "/m");
+  assert.deepEqual(said(ask.replies), [{ kind: "get-page", asked: true }], "the ask was not taken at once");
+  await ask.finished();
+  assert.deepEqual(said(ask.replies), [{ kind: "get-page", asked: true }, { kind: "get-page", ok: true }]);
+  assert.deepEqual(worker.fetches.slice(before).map(asked => asked.path), ["/m", "/card-logic.js"], "more than the page and the file that moved was asked of the board");
+  assert.equal(worker.fetches[before].inm, '"aaaaaaaaaaaa"', "the page was asked for without the mark of the one the worker holds");
+  assert.equal(text(worker.storage.get(CODE)!.get("/m")!.body), "<html>page two</html>", "the new page was not kept");
+  // the reload: answered at once with the board's answer, and no ask
+  const after = worker.fetches.length;
+  const reloaded = await worker.open();
+  assert.equal(reloaded.answer.status, 200);
+  assert.equal(reloaded.text, "<html>page two</html>");
+  assert.equal(worker.fetches.length, after, "the reload asked the board");
+  assert.equal((await worker.file("/card-logic.js"))!.text, "// /card-logic.js two", "the file that moved was not in hand for the reload");
+  assert.equal(worker.fetches.length, after, "a file was asked of the board by the reload");
+  // used once: the next open asks, with the mark of the page now kept
+  const next = await worker.open();
+  assert.equal(worker.fetches.length, after + 1);
+  assert.equal(worker.fetches[after].inm, '"bbbbbbbbbbbb"');
+  assert.equal(next.text, "<html>page two</html>");
+  assert.equal(worker.clock.pending(), 0);
+});
+
+test("a page whose copy the board says is current is answered from the copy for the reload, with its files in hand and nothing fetched but the page's mark", async () => {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  const before = worker.fetches.length;
+  const ask = worker.getPage(ORIGIN + "/m");
+  await ask.finished();
+  assert.deepEqual(said(ask.replies), [{ kind: "get-page", asked: true }, { kind: "get-page", ok: true }]);
+  assert.deepEqual(worker.fetches.slice(before).map(asked => asked.path), ["/m"]);
+  assert.equal(worker.board.answered[worker.board.answered.length - 1], 304);
+  const after = worker.fetches.length;
+  assert.equal((await worker.open()).text, "<html>page one</html>");
+  assert.equal(worker.fetches.length, after, "the reload asked the board");
+});
+
+test("a file that was never kept is fetched too, so the reload needs nothing from the board", async () => {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  const ask = worker.getPage(ORIGIN + "/m");   // a worker that holds nothing yet: the page is fetched whole, with every file
+  await ask.finished();
+  assert.deepEqual(said(ask.replies), [{ kind: "get-page", asked: true }, { kind: "get-page", ok: true }]);
+  assert.deepEqual(worker.fetches.map(asked => asked.path), ["/m", ...files]);
+  assert.equal(worker.fetches[0].inm, null);
+  const after = worker.fetches.length;
+  const start1 = await start(worker, files);
+  assert.deepEqual(start1.fetched, [], "the reload asked the board for something");
+  assert.equal(start1.page.text, "<html>page one</html>");
+  assert.equal(worker.fetches.length, after);
+});
+
+test("when the board does not give the page the worker says so, holds nothing, and the open that follows asks the board as it always did", async () => {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  // no answer at all in 8 seconds
+  worker.control.mode = "manual";
+  const silent = worker.getPage(ORIGIN + "/m");
+  await worker.clock.advance(7999);
+  assert.deepEqual(said(silent.replies), [{ kind: "get-page", asked: true }], "the worker answered before 8 seconds");
+  await worker.clock.advance(1);
+  await silent.finished();
+  assert.deepEqual(said(silent.replies), [{ kind: "get-page", asked: true }, { kind: "get-page", ok: false }]);
+  // a proxy's 502, and a failed request
+  for (const how of ["502", "fail"] as const) {
+    worker.control.mode = how;
+    const ask = worker.getPage(ORIGIN + "/m");
+    await ask.finished();
+    assert.deepEqual(said(ask.replies).at(-1), { kind: "get-page", ok: false }, how);
+  }
+  // a page that goes quiet in the middle of its body
+  worker.control.mode = "manual";
+  worker.board.page = { etag: '"bbbbbbbbbbbb"', body: "<html>page two</html>" };
+  const half = worker.getPage(ORIGIN + "/m");
+  await flush();
+  const body = trickle({ "content-type": "text/html", etag: '"bbbbbbbbbbbb"', "x-phone-files": worker.board.list() });
+  worker.pending[worker.pending.length - 1].resolve(body.response);
+  body.send("<html>page t");
+  await worker.clock.advance(8000);
+  await half.finished();
+  assert.deepEqual(said(half.replies).at(-1), { kind: "get-page", ok: false });
+  assert.equal(text(worker.storage.get(CODE)!.get("/m")!.body), "<html>page one</html>", "half a page was kept");
+  // a file that goes quiet: the page came, and the file that moved is asked for and never comes
+  worker.board.change("/card-logic.js", "// /card-logic.js two");
+  const mark = worker.pending.length;
+  const filesAsk = worker.getPage(ORIGIN + "/m");
+  const until = async (done: () => boolean) => { for (let k = 0; k < 50 && !done(); k++) await flush(); };
+  await until(() => worker.pending.length > mark);
+  worker.pending[mark].resolve(worker.board.respond(worker.pending[mark].url, '"aaaaaaaaaaaa"'));
+  await until(() => worker.pending.length > mark + 1);
+  assert.equal(new URL(worker.pending[mark + 1].url).pathname, "/card-logic.js");
+  await worker.clock.advance(8000);
+  await filesAsk.finished();
+  assert.deepEqual(said(filesAsk.replies).at(-1), { kind: "get-page", ok: false });
+  // nothing was held for the open: it asks the board
+  worker.control.mode = "board";
+  const before = worker.fetches.length;
+  await worker.open();
+  assert.equal(worker.fetches.length > before, true, "an open was answered from a page the worker never had whole");
+});
+
+test("a signed-out phone's reload is the board's own answer, the password page, and it takes the list away", async () => {
+  const files = await keptFiles();
+  const board = fakeBoard(files);
+  const worker = await loadWorker(board);
+  await start(worker, files);
+  board.signedIn = false;
+  const ask = worker.getPage(ORIGIN + "/m");
+  await ask.finished();
+  assert.deepEqual(said(ask.replies), [{ kind: "get-page", asked: true }, { kind: "get-page", ok: true }]);
+  assert.equal(keptKeys(worker).includes("/m-sw-kept/files"), false, "the list was left though the board turned the session away");
+  const after = worker.fetches.length;
+  const reloaded = await worker.open();
+  assert.equal(reloaded.text, "<html>sign in</html>");
+  assert.equal(worker.fetches.length, after);
+});
+
+test("what is held is for the address that asked, for 30 seconds, and goes with the worker; the Mac's own address and a stranger's are nothing to hold", async () => {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  worker.board.page = { etag: '"bbbbbbbbbbbb"', body: "<html>page two</html>" };
+  // another address asked for: the one open of /m is not it
+  await worker.getPage(ORIGIN + "/m?box=m12").finished();
+  const before = worker.fetches.length;
+  await worker.open("/m");
+  assert.equal(worker.fetches.length > before, true, "an open of another address was given the held page");
+  // and held for the address that asked, an open of it is not given it after 30 seconds
+  await worker.getPage(ORIGIN + "/m?box=m12#top").finished();
+  const held = worker.fetches.length;
+  await worker.clock.advance(29999);
+  await worker.clock.advance(1);
+  await worker.open("/m?box=m12");
+  assert.equal(worker.fetches.length > held, true, "a held page was given after 30 seconds");
+  assert.equal(worker.clock.pending(), 0);
+  // an address that is not the page's, and one of another origin, are answered as given and fetch nothing
+  const count = worker.fetches.length;
+  for (const url of [ORIGIN + "/state", "https://elsewhere.test/m", "not a url", undefined as unknown as string]) {
+    const ask = worker.getPage(url);
+    await ask.finished();
+    assert.deepEqual(said(ask.replies).at(-1), { kind: "get-page", ok: true }, String(url));
+  }
+  assert.equal(worker.fetches.length, count);
+  // the Mac's own address keeps nothing
+  const here = await loadWorker(fakeBoard(files), { origin: "http://127.0.0.1:8877" });
+  const ask = here.getPage("http://127.0.0.1:8877/m");
+  await ask.finished();
+  assert.deepEqual(said(ask.replies).at(-1), { kind: "get-page", ok: true });
+  assert.deepEqual(here.fetches, []);
+  assert.deepEqual(keptKeys(here), []);
+});
+
+test("two asks for the same page while one is out share the one fetch", async () => {
+  const files = await keptFiles();
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  const before = worker.fetches.length;
+  const first = worker.getPage(ORIGIN + "/m"), second = worker.getPage(ORIGIN + "/m");
+  await Promise.all([first.finished(), second.finished()]);
+  assert.deepEqual(said(first.replies).at(-1), { kind: "get-page", ok: true });
+  assert.deepEqual(said(second.replies).at(-1), { kind: "get-page", ok: true });
+  assert.equal(worker.fetches.length - before, 1, "the page was fetched twice");
 });

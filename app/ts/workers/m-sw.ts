@@ -9,18 +9,22 @@
    with the mark the copy is held by, and a 304 is the server saying so (see
    openPage). Without that answer, and only when the server cannot give one, the
    white "server down" screen (below) is put in its place, never the kept page.
-   Readings and commands always go straight to the server. The page open's wait
-   is on its first answer only: a Mac that has said nothing at all for 8 seconds
-   gets the down screen, and one that has started answering is waited for however
-   slow the rest of the page is, since a slow page is still a page.
+   Readings and commands always go straight to the server. A Mac that has said
+   nothing at all for 8 seconds gets the down screen, and so does one that has
+   started answering and then sends nothing for 8 seconds; one that keeps sending is
+   waited for however slow the page is, since a slow page is still a page. Nothing is
+   ever shown from the kept copy while the Mac has not answered. A changed page is
+   forwarded in two parts, the curtain at its head first and the rest once it has all
+   come (boardPage), and a page that is about to reload itself asks for the page first
+   (pageGet), so its reload is answered at once from what the worker already has.
 
    The app's own code (the page and the shared scripts, sheets and the squid in
    KEPT_FILES) is kept between starts, each under the mark of its bytes, in the
    cache CODE_CACHE. Every answer to the page's open lists the mark the server
    holds each file under now, and a file is answered from its kept copy exactly
    when the copy carries that mark. A file whose mark has moved, or that was
-   never kept, is asked of the server on that same start and waited for however
-   long it takes, and an older copy is never served in its place: the page runs
+   never kept, is asked of the server on that same start and waited for as long as
+   bytes keep coming, and an older copy is never served in its place: the page runs
    on the latest files or does not start (m.html then shows the down screen).
    The editor bundle and the white screen's font files below are kept too, as
    they always were, by the cache name.
@@ -106,11 +110,16 @@ const PUSH_LOG_DEADLINE_MS = 4000;
    a Mac that cannot be reached (Tailscale off, its Wi-Fi off, asleep) may
    never fail the request, it just never answers. Under the words the screen
    counts down to its next try, the same count m.html runs (downRetry below).
-   Each try asks for the page this screen stands in for, with the same time for
-   its answer to start, and only a page that comes back reloads the screen into
-   the app, so a broken page is never reloaded into over and over. */
+   Each try asks the worker for the page this screen stands in for (pageReload),
+   with the same time for its answer to start, and only a page that comes back
+   reloads the screen into the app, so a broken page is never reloaded into over
+   and over. The screen is also what is laid over a page's curtain when the Mac goes
+   quiet in the middle of the page (DOWN_TAIL). */
 const DOWN_STATUS = [502, 503, 504];
 const FIRST_ANSWER_MS = 8000;
+/* the line m.html has after the curtain's script: the curtain (its sheet, markup and the script
+   that draws its ball) is the head of the page, and boardPage forwards it as soon as it is whole */
+const CURTAIN_END = "<!-- the curtain ends here -->";
 const DOWN_WORDS = "Your board isn't answering";
 const DOWN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m6.5 8 3.5 3.5m0-3.5-3.5 3.5m7.5-3.5 3.5 3.5m0-3.5-3.5 3.5"/><path d="M8.5 17c1-1.2 2.2-1.8 3.5-1.8s2.5.6 3.5 1.8"/></svg>';
 const DOWN_RETRY = '<p class="retry" aria-live="off"><span class="spin" aria-hidden="true"></span>Trying again<span class="in"> in 3 seconds</span></p>';
@@ -118,14 +127,10 @@ const DOWN_MARKUP = '<div id="serverdown" role="alert"><div class="say"><p>' + D
 /* the page's first web font sheet, the one m.html asks for, so the words are in
    the same face; the worker answers it from the copy it keeps (FONTS) */
 const DOWN_FONTS = "/fonts/board.css";
-const DOWN_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#FFFFFF">
-<title>facilitator</title>
-<style>
+/* the screen in two parts: its sheet and its body (the markup and the script). the whole
+   page below is the two with a head round them, and the two alone, put after the curtain
+   of a page that went quiet part way, are the screen over it (DOWN_TAIL) */
+const DOWN_STYLE = `<style>
   :root{--ink:#211D17; --sans:"IBM Plex Sans", -apple-system, sans-serif; --mono:"IBM Plex Mono", ui-monospace, monospace; --root-h:100%}
   @media (display-mode:standalone){ :root{--root-h:100vh} }
   *{box-sizing:border-box}
@@ -171,10 +176,8 @@ const DOWN_PAGE = `<!doctype html>
     #serverdown .spin::before{animation:none}
     #serverdown .in, #serverdown .spin{transition:none}
   }
-</style>
-</head>
-<body class="down">
-${DOWN_MARKUP}
+</style>`;
+const DOWN_BODY = `${DOWN_MARKUP}
 <script>
   // an installed app on iOS is measured by the screen, as m.html does
   if (navigator.standalone) {
@@ -190,13 +193,15 @@ ${DOWN_MARKUP}
     document.head.appendChild(link);
   }
   // the count to each try, and at once when the phone wakes or comes back
-  // online. a try asks for this same page, as the reload would, with the same
-  // time for its answer to start; only a page that comes back is the app, so
-  // only then does the screen reload into it, still saying Trying again. the
-  // page's own words are not waited for: the reload asks for them again
+  // online. a try asks the worker for this same page, whole, with the same
+  // time for its answer to start, and only a page that comes back is the app, so
+  // only then does the screen reload into it, still saying Trying again, and the
+  // reload is answered at once from what the worker has. the page's own words are
+  // not waited for: the reload asks for them again
 ${downRetry}
 ${downWords}
 ${downOffline}
+${pageReload}
   // what the screen says follows the connection: the phone's own words while it has none. the
   // element is not named screen: a const of that name in this script stands in the way of the
   // page's global, which the installed app's line above reads (screen.height)
@@ -205,28 +210,27 @@ ${downOffline}
   face();
   addEventListener("online", face);
   addEventListener("offline", face);
-  const retry = downRetry(document.querySelector("#serverdown .retry"), async () => {
-    const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), ${FIRST_ANSWER_MS});
-    try {
-      const answer = await fetch(location.href, { cache: "no-store", signal: stop.signal });
-      if (!answer.ok) return false;
-      location.reload();
-      return true;
-    } catch (error) {
-      return false;   // still down: the count starts again
-    } finally {
-      clearTimeout(timer);
-      stop.abort();
-    }
-  });
+  const retry = downRetry(document.querySelector("#serverdown .retry"), () => pageReload());
   retry.start();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) retry.now(); });
   addEventListener("online", () => retry.now());
-</script>
+</script>`;
+const DOWN_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FFFFFF">
+<title>facilitator</title>
+${DOWN_STYLE}
+</head>
+<body class="down">
+${DOWN_BODY}
 </body>
 </html>
 `;
+// a page put after has no body marked down by its own head, and the sheet shows the screen for the mark
+const DOWN_TAIL = DOWN_STYLE + '\n<script>document.body.classList.add("down");</script>\n' + DOWN_BODY + "\n";
 
 function downPage() {
   return new Response(DOWN_PAGE, {
@@ -303,29 +307,306 @@ async function keptPage() {
   try { return await (await caches.open(CODE_CACHE)).match(KEPT_PAGE); } catch (error) { return undefined; }
 }
 
-async function keepPage(answer: Response) {
-  try { await (await caches.open(CODE_CACHE)).put(KEPT_PAGE, answer); } catch (error) {}
+async function keepPage(bytes: Bytes, headers: Record<string, string>) {
+  try { await (await caches.open(CODE_CACHE)).put(KEPT_PAGE, new Response(bytes, { headers })); } catch (error) {}
 }
 
-// What an open's answer says about the files kept: the list it brought is held
-// (and the page kept, when it is a page that came whole), and an answer with no
-// list takes the list away. Never decides what the open answers.
-async function keepAnswer(event: FetchEvent, answer: Response, held: Response | undefined) {
+// What an open's 304 says about the files kept: the list it brought is held, and an
+// answer with no list (or no page held to answer it with) takes the list away. Never
+// decides what the open answers. A changed page of the board's (a 200 with its mark
+// and its list) is not here: openPage holds its list itself and keeps the page once it
+// has it whole (boardPage).
+async function keepAnswer(answer: Response, held: Response | undefined) {
   let list: Map<string, string> | null = null;
   try {
-    const page = answer.status === 304 ? !!held : answer.status === 200 && !!answer.headers.get("etag");
-    list = page ? parseKeptList(answer.headers.get("x-phone-files")) : null;
+    list = answer.status === 304 && held ? parseKeptList(answer.headers.get("x-phone-files")) : null;
   } catch (error) {}
   if (!list) return dropKeptList();
   await holdKeptList(list);
-  try { if (answer.status === 200) event.waitUntil(keepPage(answer.clone())); } catch (error) {}
+}
+
+/* WHAT A DOWNLOAD MAY NOT DO IS GO QUIET. Once the Mac has started to answer, a body
+   that sends nothing for QUIET_MS ends the wait, as a Mac that says nothing at all for
+   FIRST_ANSWER_MS does: the same rule at the next step. A body that is still coming,
+   however slowly, is waited for, since a slow page is still a page, and the watch starts
+   again with every piece that arrives. quietly reads a body piece by piece under it. */
+const QUIET_MS = FIRST_ANSWER_MS;
+function quietly(answer: Response) {
+  const reader = answer.body!.getReader();
+  return {
+    // the next piece of the body, or null when none came within QUIET_MS or the read failed
+    async next(): Promise<ReadableStreamReadResult<Uint8Array> | null> {
+      let timer: number | null = null;
+      const quiet = new Promise<null>(resolve => { timer = setTimeout(resolve, QUIET_MS, null); });
+      try {
+        return await Promise.race([reader.read(), quiet]);
+      } catch (error) {
+        return null;
+      } finally {
+        clearTimeout(timer!);
+      }
+    },
+    end() { reader.cancel().catch(() => {}); },
+  };
+}
+
+const bytesOf = (text: string) => new TextEncoder().encode(text);
+
+function joinBytes(parts: Uint8Array[]): Bytes {
+  let size = 0;
+  for (const part of parts) size += part.length;
+  const whole = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    whole.set(part, at);
+    at += part.length;
+  }
+  return whole;
+}
+
+// where needle first stands in hay, or -1
+function findBytes(hay: Uint8Array, needle: Uint8Array): number {
+  const last = hay.length - needle.length;
+  search: for (let from = 0; from <= last; from++) {
+    for (let k = 0; k < needle.length; k++) if (hay[from + k] !== needle[k]) continue search;
+    return from;
+  }
+  return -1;
+}
+
+// a body whole, read under the silence watch; null when it went quiet or failed
+async function wholeBody(answer: Response): Promise<Bytes | null> {
+  if (!answer.body) return new Uint8Array(0);
+  const body = quietly(answer), parts: Uint8Array[] = [];
+  for (;;) {
+    const piece = await body.next();
+    if (piece === null) {
+      body.end();
+      return null;
+    }
+    if (piece.done) return joinBytes(parts);
+    parts.push(piece.value);
+  }
+}
+
+// What a page kept here, or held for the next open, carries of its answer: its type, its
+// mark and its list. Never how it travelled: the bytes in hand are the body whole and
+// plain, and a content-encoding or a content-length belongs to the bytes that were sent.
+function pageHeaders(answer: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const name of ["content-type", "etag", "x-phone-files"]) {
+    const value = answer.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
+  return headers;
+}
+
+/* A CHANGED PAGE, IN TWO PARTS. The curtain at the head of the page (the globe's markup and
+   the script that draws its ball, as far as CURTAIN_END) is forwarded as soon as it has
+   all come, so the phone has the globe to paint while the rest is still on its way, and
+   the rest follows once it has all come, whole, since a page cut off in the middle of a
+   tag or a script cannot be mended by what is added after it. A Mac that goes quiet
+   before the curtain is whole gets the down screen as the whole page; one that goes
+   quiet after it gets the down screen laid over the curtain (DOWN_TAIL). A page with no
+   marker in it (one from before the curtain came first) is the one piece, whole or not
+   at all. The page is kept for the next open once it is whole. */
+async function boardPage(event: FetchEvent, answer: Response) {
+  const body = quietly(answer), mark = bytesOf(CURTAIN_END);
+  const parts: Uint8Array[] = [];
+  let tail = new Uint8Array(0), total = 0, end = -1;
+  while (end < 0) {
+    const piece = await body.next();
+    if (piece === null) {
+      body.end();
+      return downPage();
+    }
+    if (piece.done) break;
+    const window = joinBytes([tail, piece.value]), at = findBytes(window, mark);
+    if (at >= 0) end = total - tail.length + at + mark.length;
+    parts.push(piece.value);
+    total += piece.value.length;
+    tail = window.slice(Math.max(0, window.length - (mark.length - 1)));
+  }
+  const headers = pageHeaders(answer);
+  const first = joinBytes(parts);
+  if (end < 0) {
+    event.waitUntil(keepPage(first, headers));
+    return new Response(first, { status: 200, headers });
+  }
+  const curtain = first.slice(0, end), rest: Uint8Array[] = [first.slice(end)];
+  let finished: () => void = () => {}, gone = false;
+  event.waitUntil(new Promise<void>(resolve => { finished = resolve; }));
+  // the rest, once it is whole, and the screen for a Mac that went quiet in the middle of it
+  async function follow(controller: ReadableStreamDefaultController<Uint8Array>) {
+    try {
+      for (;;) {
+        const piece = await body.next();
+        if (gone) return;
+        if (piece === null) {
+          body.end();
+          controller.enqueue(bytesOf(DOWN_TAIL));
+          controller.close();
+          return;
+        }
+        if (piece.done) break;
+        rest.push(piece.value);
+      }
+      const whole = joinBytes(rest);
+      controller.enqueue(whole);
+      controller.close();
+      await keepPage(joinBytes([curtain, whole]), headers);
+    } catch (error) {
+      try { controller.error(error); } catch (again) {}
+    } finally {
+      finished();
+    }
+  }
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(curtain);
+      follow(controller);
+    },
+    cancel() {
+      gone = true;
+      body.end();
+    },
+  });
+  return new Response(stream, { status: 200, headers });
+}
+
+/* A PAGE THE PAGE FETCHED FIRST. A page that is going to reload itself (pageReload,
+   below: onto new files, out of the white screen, after its sign-in ended) asks the
+   worker for the page now, and reloads only when the worker has it whole. The worker
+   asks the board exactly as an open does (with the mark of the page it holds), reads the
+   answer whole under the silence watch, keeps what an open keeps (the page, the list of
+   marks) and downloads every kept file whose copy is not the listed one. Then it holds
+   the board's answer for the next open of that address, once: the reload is answered at
+   once from it, with the globe in the first paint, where a reload that had to ask the
+   board first was blank for the whole trip and the download.
+   The held answer is the board's own answer to this session, seconds old, used once and
+   gone after HELD_MS and with the worker. It is the sign-in page when the board turned
+   the session away, so a signed-out phone is told so by the very reload that was the
+   board's answer. The Mac's own address keeps nothing, so nothing is held there. */
+const HELD_MS = 30000;
+let given: HeldPage | null = null;
+
+function giveOnce(url: string, page: PageAnswer) {
+  if (given) clearTimeout(given.timer);
+  const mine = { url, ...page, timer: setTimeout(() => { if (given === mine) given = null; }, HELD_MS) };
+  given = mine;
+}
+
+// the held answer for an open of this address, taken: it is never given twice
+function takeGiven(url: string): Response | null {
+  const held = given;
+  if (!held || !sameAddress(held.url, url)) return null;
+  given = null;
+  clearTimeout(held.timer);
+  try {
+    return new Response(held.bytes, { status: held.status, headers: held.headers });
+  } catch (error) {
+    return null;
+  }
+}
+
+// a kept file the board listed, downloaded now under the silence watch and kept: true when it is
+// in hand (or the board does not have it to give), false when the board did not answer
+async function getFile(cache: Cache, path: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const answer = await quietFetch(new Request(self.location.origin + path, { cache: "no-store", credentials: "same-origin", signal }));
+    if (DOWN_STATUS.includes(answer.status)) return false;
+    if (answer.status === 200 && answer.headers.get("etag")) await cache.put(path, answer);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+async function getPage(address: string): Promise<boolean> {
+  let timer: number | null = null;
+  const silence = new Promise<null>(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
+  const stop = new AbortController();
+  try {
+    const held = await Promise.race([keptPage(), silence]);
+    if (held === null) return false;
+    const mark = held?.headers.get("etag");
+    const answer = await Promise.race([
+      fetch(new Request(address, { headers: held && mark ? { "If-None-Match": mark } : {}, cache: "no-store",
+                                   credentials: "same-origin", redirect: "manual", signal: stop.signal })),
+      silence,
+    ]);
+    if (answer === null || DOWN_STATUS.includes(answer.status)) return false;
+    let page: PageAnswer | null = null;
+    let list: Map<string, string> | null = null;
+    if (answer.status === 304 && held) {
+      list = parseKeptList(answer.headers.get("x-phone-files"));
+      page = { status: 200, headers: pageHeaders(held), bytes: new Uint8Array(await held.clone().arrayBuffer()) };
+    } else if (answer.status === 200 && answer.headers.get("etag") && (list = parseKeptList(answer.headers.get("x-phone-files")))) {
+      const bytes = await wholeBody(answer);
+      if (bytes === null) return false;
+      page = { status: 200, headers: pageHeaders(answer), bytes };
+      await keepPage(bytes, page.headers);
+    } else {
+      // not the page: the sign-in page, a refusal, anything else the board says. it is held as it is,
+      // and takes the list away as an open's answer of it does
+      await dropKeptList();
+      if (answer.type !== "opaqueredirect" && ![0, 204, 205, 304].includes(answer.status)) {
+        const bytes = await wholeBody(answer);
+        if (bytes === null) return false;
+        const type = answer.headers.get("content-type");
+        page = { status: answer.status, headers: type === null ? {} : { "content-type": type }, bytes };
+      }
+    }
+    if (list) {
+      await holdKeptList(list);
+      const cache = await caches.open(CODE_CACHE);
+      const moved: string[] = [];
+      for (const [path, listed] of list) {
+        const have = await cache.match(path);
+        if (!have || etagMark(have.headers.get("etag")) !== listed) moved.push(path);
+      }
+      if ((await Promise.all(moved.map(path => getFile(cache, path, stop.signal)))).includes(false)) return false;
+    }
+    if (page) giveOnce(address, page);
+    return true;
+  } catch (error) {
+    return false;
+  } finally {
+    clearTimeout(timer!);
+    stop.abort();
+  }
+}
+
+// one fetch of a page at a time for an address: a second ask while one is out is given its answer
+let getting: { address: string; run: Promise<boolean> } | null = null;
+function pageGet(address: string): Promise<boolean> {
+  if (getting && sameAddress(getting.address, address)) return getting.run;
+  const mine = { address, run: getPage(address).finally(() => { if (getting === mine) getting = null; }) };
+  getting = mine;
+  return mine.run;
+}
+
+// A page's ask for the page (pageReload): answered at once that the worker has it in hand, and then,
+// when the board has given the page, or has not. An address that is not the page's own, or that is the
+// Mac's own, is nothing to fetch first: it is answered as given, for the page to reload as it always did.
+async function answerPageGet(address: unknown, port: MessagePort) {
+  let ok = true;
+  try {
+    const where = new URL(String(address));
+    if (where.origin === self.location.origin && where.pathname === "/m" && !LOOPBACK_HOST.test(where.hostname)) {
+      where.hash = "";
+      ok = await pageGet(where.href);
+    }
+  } catch (error) {}
+  port.postMessage({ kind: "get-page", ok });
 }
 
 // The page open, asked of the server every time. A failed request, a proxy's
 // 502, 503 or 504, or no answer at all within FIRST_ANSWER_MS gets the down
-// screen; every other answer is passed on as it came. The limit is on the answer
-// starting and is gone once it has: the body that follows is the browser's to
-// read, however slowly it comes. The request is passed on exactly as the
+// screen; every other answer is passed on as it came, but for a changed page of the
+// board's, which is forwarded in two parts and watched for silence (boardPage). The
+// limit is on the answer starting; once it has, the body that follows is waited for
+// for as long as bytes keep coming (QUIET_MS). The request is passed on exactly as the
 // navigation made it (a signal would make it a script's fetch, which the board
 // tells apart), so a request cut off here is left to settle on its own.
 //
@@ -334,27 +615,32 @@ async function keepAnswer(event: FetchEvent, answer: Response, held: Response | 
 // board answers 304 when nothing in the page has changed, and then the kept page
 // is the answer, as a 200; the same answer lists the marks of the files, which is
 // what keptFile reads next. A 200 that carries a mark is a page that changed: it
-// is the answer, loaded on this same start, and kept in place of the old one.
-// A 200 with no mark (the sign-in page) or any other answer is passed on and
-// keeps nothing, and as it brings no list it takes the list away (keepAnswer):
-// the kept copies are not served again until an open brings one. The kept page
-// is shown only on a 304: no answer, a failed request or a 502, 503 or 504 is the
-// down screen, so an app that is signed out or cannot reach its board is told so,
-// as it always was. A Mac's own address (LOOPBACK_HOST) keeps nothing and asks as
-// the navigation did.
+// is the answer, loaded on this same start, and kept in place of the old one once
+// it has come whole. A 200 with no mark (the sign-in page) or any other answer is
+// passed on and keeps nothing, and as it brings no list it takes the list away
+// (keepAnswer): the kept copies are not served again until an open brings one. The
+// kept page is shown only on a 304: no answer, a failed request or a 502, 503 or 504 is
+// the down screen, so an app that is signed out or cannot reach its board is told so,
+// as it always was, and nothing is shown from the kept copy while the board has not
+// answered. A Mac's own address (LOOPBACK_HOST) keeps nothing and asks as the
+// navigation did.
+//
+// The page the page fetched first for its own reload (pageGet) is the answer to the
+// open that follows it, once, and that open asks the board nothing.
 //
 // The one limit covers the Cache Storage calls of the open as well: a read of the
 // kept page that never finishes is the down screen at the limit, and a write of
-// the list that never finishes lets the answer through at the limit. The kept page
-// is written on the side (waitUntil), where nothing waits for it.
+// the list that never finishes lets the answer through at the limit.
 async function openPage(event: FetchEvent) {
   const request = event.request;
   const keeping = !LOOPBACK_HOST.test(new URL(request.url).hostname);
+  const heldAnswer = keeping ? takeGiven(request.url) : null;
+  if (heldAnswer) return heldAnswer;
   let timer: number | null = null;
   const silence = new Promise<null>(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
   try {
     let held: Response | undefined;
-    let answer;
+    let answer: Response | null;
     try {
       const read = keeping ? await Promise.race([keptPage(), silence]) : undefined;
       if (read === null) return downPage();
@@ -369,18 +655,52 @@ async function openPage(event: FetchEvent) {
     }
     if (answer === null || DOWN_STATUS.includes(answer.status)) return downPage();
     if (!keeping) return answer;
+    // a changed page of the board's: its list is held, and the page goes out in two parts
+    const list = answer.status === 200 && answer.body && answer.headers.get("etag") ? parseKeptList(answer.headers.get("x-phone-files")) : null;
+    if (list) {
+      try { await Promise.race([holdKeptList(list), silence]); } catch (error) {}
+      return await boardPage(event, answer);
+    }
     // what is kept never decides what the page open answers: a failure in it leaves the answer as it came
-    try { await Promise.race([keepAnswer(event, answer, held), silence]); } catch (error) {}
+    try { await Promise.race([keepAnswer(answer, held), silence]); } catch (error) {}
     return answer.status === 304 && held ? held : answer;
   } finally {
     clearTimeout(timer!);
   }
 }
 
+// A download under the silence watch: its answer must start within FIRST_ANSWER_MS and its
+// body must not go quiet for QUIET_MS, and it is handed on whole, as plain bytes. One that goes
+// quiet fails, as a download that fails does, and an older copy never stands in for it.
+async function quietFetch(request: Request): Promise<Response> {
+  const stop = new AbortController();
+  let timer: number | null = null;
+  const silence = new Promise<null>(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
+  let answer: Response | null;
+  try {
+    answer = await Promise.race([fetch(request, { signal: stop.signal }), silence]);
+  } finally {
+    clearTimeout(timer!);
+  }
+  if (answer === null) {
+    stop.abort();
+    throw new TypeError("the board did not answer");
+  }
+  if (!answer.body) return answer;
+  const bytes = await wholeBody(answer);
+  if (bytes === null) {
+    stop.abort();
+    throw new TypeError("the board went quiet");
+  }
+  const headers = new Headers(answer.headers);
+  for (const name of ["content-encoding", "content-length", "transfer-encoding"]) headers.delete(name);
+  return new Response(bytes, { status: answer.status, statusText: answer.statusText, headers });
+}
+
 // A kept file: from the copy when its mark is the one the board listed with this
-// start's open, otherwise from the board, however long that takes, and kept. An
-// older copy is never the answer, not even when the download fails, which is the
-// browser's failure to report as if the worker were not here. No list at all (a
+// start's open, otherwise from the board, for as long as bytes keep coming (quietFetch), and
+// kept. An older copy is never the answer, not even when the download fails or goes quiet,
+// which is the browser's failure to report as if the worker were not here. No list at all (a
 // page loaded before this worker took over) is every file asked of the board.
 async function keptFile(event: FetchEvent, path: string) {
   let cache: Cache | null = null;
@@ -390,7 +710,7 @@ async function keptFile(event: FetchEvent, path: string) {
     const have = mark ? await cache.match(path) : undefined;
     if (have && mark && etagMark(have.headers.get("etag")) === mark) return have;
   } catch (error) {}
-  const fresh = await fetch(event.request);
+  const fresh = await quietFetch(event.request);
   if (cache && fresh.status === 200 && fresh.headers.get("etag")) event.waitUntil(cache.put(path, fresh.clone()).catch(() => {}));
   return fresh;
 }
@@ -477,6 +797,56 @@ function downWords(screen: DownScreen, mode: string){
    nothing of it. */
 function downOffline(){
   return navigator.onLine === false && !/^(localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
+}
+/* THE PAGE'S OWN RELOAD, FETCH FIRST. Never run in the worker: the down screen above
+   carries its source, and m.html runs a copy of it, which tests/phone-page-reload.test.cts
+   holds to being the same text.
+
+   A page that reloads itself (onto new files, out of the white screen, after its sign-in
+   ended) used to be blank from the moment the reload began until the new page's first
+   paint: the trip to the board and the start of the download. So it asks its worker for the
+   page first (pageGet), and reloads only when the worker has it from the board, whole, with
+   every file of it. The reload is then answered at once, and the screen stands on its own
+   words until then. The answer is true once the page has been reloaded, or was no longer
+   wanted (still() says so), and false when the board did not give the page: the caller's
+   screen then says so and asks again, and a page never reloads into a wait. A page with
+   no worker to ask, or one from before this, asks the board itself with a fetch and reloads
+   once the board has answered. The Mac's own address reaches the board with no network
+   and the worker keeps nothing there, so it reloads as it always did, unless the caller
+   (the white screen, the page that did not start) says the board is to be heard first. */
+function pageReload(still?: () => boolean, hearFirst?: boolean): Promise<boolean>{
+  const reload = () => { if (!still || still()) location.reload(); return true; };
+  const here = /^(localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
+  if (here && !hearFirst) return Promise.resolve(reload());
+  const worker = here ? null : navigator.serviceWorker?.controller;
+  // the worker's word: true or false once it has the board's answer, null when it said nothing
+  // within 3 seconds of being asked (no worker that knows to ask for a page); it watches the board itself
+  const ask = () => new Promise<boolean | null>(resolve => {
+    const channel = new MessageChannel();
+    let timer = setTimeout(() => finish(null), 3000);
+    const finish = (said: boolean | null) => { clearTimeout(timer); channel.port1.close(); resolve(said); };
+    channel.port1.onmessage = event => {
+      if (event.data?.ok !== undefined) return finish(!!event.data.ok);
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(false), 60000);
+    };
+    try { worker!.postMessage({ kind: "get-page", url: location.href }, [channel.port2]); } catch (error) { finish(null); }
+  });
+  return (async () => {
+    const got = worker ? await ask() : null;
+    if (got !== null) return got ? reload() : false;
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 8000);
+    try {
+      const answer = await fetch(location.href, { cache: "no-store", signal: stop.signal });
+      return answer.ok ? reload() : false;
+    } catch (error) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+      stop.abort();
+    }
+  })();
 }
 
 // One transaction on the push record store; work gets the store and a setter
@@ -628,6 +998,12 @@ self.addEventListener("message", event => {
     event.ports[0].postMessage({ kind: "diagnostic-worker", cache: CACHE });
   // The page asks for the kept push records to be sent whenever it opens.
   if (event.data?.kind === "push-log-flush") event.waitUntil(pushLogFlush());
+  // A page that is about to reload itself asks for the page first (pageReload): it is told at once
+  // that the worker has taken the ask, and then whether the board gave the page
+  if (event.data?.kind === "get-page" && event.ports?.[0]) {
+    event.ports[0].postMessage({ kind: "get-page", asked: true });
+    event.waitUntil(answerPageGet(event.data.url, event.ports[0]));
+  }
 });
 
 self.addEventListener("fetch", event => {

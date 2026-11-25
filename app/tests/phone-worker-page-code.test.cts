@@ -1,15 +1,17 @@
 // The phone's service worker and the page's code: the worker never cuts a
-// download of the page's shared files off and never serves an older copy of one
-// in place of the Mac's, so what the app runs is the Mac's latest files or
-// nothing. (What it keeps by mark between starts, and how, is
+// download of the page's shared files off while it is arriving and never serves an
+// older copy of one in place of the Mac's, so what the app runs is the Mac's latest
+// files or nothing. (What it keeps by mark between starts, and how, is
 // phone-worker-kept-code.test.cts's; this file holds the rule that stands under
-// it: no deadline, nothing to fall back to.)
+// it: no total deadline, nothing to fall back to, and one watch, on silence.)
 //
 // Before the worker kept the page's code, it asked for card-markdown.js,
 // card-logic.js, compose-format.js and the sheet itself, gave all four 8 seconds
 // in total, and cut a download off even while it was arriving. A file it holds
-// no current copy of is now asked of the board with no deadline of its own, and
-// waited for however long it takes.
+// no current copy of is now asked of the board and waited for however slow it is
+// as long as bytes keep coming. A download that starts and then sends nothing for
+// 8 seconds, or whose answer does not start in 8 seconds, fails like one that
+// fails, so the page's guard shows its screen instead of the globe turning forever.
 //
 // The worker runs in node:vm on a clock this test moves by hand. No browser
 // opens and port 8877 is never touched.
@@ -64,7 +66,7 @@ async function loadWorker({ kept = new Map() }: { kept?: Map<string, Response | 
   const handlers = {} as PhoneWorkerPageCodeHandlers;
   const seen: PhoneWorkerPageCodeSeen = { fetches: [], timeouts: [], adds: [], addAll: 0, puts: [] };
   const context: PhoneWorkerPageCodeSandbox = {
-    URL, Promise, Response, Headers, AbortController,
+    URL, Promise, Response, Request, Headers, AbortController, ReadableStream, TextEncoder, TextDecoder,
     setTimeout: (...args) => clock.setTimeout(...args),
     clearTimeout: id => clock.clearTimeout(id),
     // any deadline the worker makes for itself comes through here
@@ -104,7 +106,18 @@ function askFor(handlers: PhoneWorkerPageCodeHandlers, pathname: string, mode = 
   return answered;
 }
 
-test("the page's code is asked of the Mac with no deadline, and an old copy with no mark is never served", async () => {
+// an answer whose body comes in pieces the test sends, and ends when the test says
+function trickle() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(c) { controller = c; } });
+  return {
+    response: new Response(stream, { status: 200 }),
+    send: (text: string) => controller.enqueue(new TextEncoder().encode(text)),
+    end: () => controller.close(),
+  };
+}
+
+test("the page's code is asked of the Mac, a download that keeps coming is waited for however slow, and an old copy with no mark is never served", async () => {
   const { handlers, clock, seen } = await loadWorker({
     // an old copy lying in the cache is no answer: nothing says it is current
     kept: new Map(PAGE_CODE.map(p => [p, new Response("// an old copy")])),
@@ -117,17 +130,47 @@ test("the page's code is asked of the Mac with no deadline, and an old copy with
     await clock.advance(0);
     const asked = seen.fetches[seen.fetches.length - 1];
     assert.equal(new URL((asked.request as { url: string }).url).pathname, pathname, "the Mac was not asked for the file");
-    assert.equal(asked.init, undefined, `${pathname} was asked for with a deadline or a signal`);
-    // the answer starts, then the rest takes more than a minute
-    await clock.advance(90_000);
-    assert.equal<Response | null>(result, null, `the worker gave up on ${pathname}`);
-    asked.resolve(new Response("// the Mac's file", { status: 200 }));
+    // the answer starts, then the rest takes a minute and a half, a piece every 5 seconds
+    const body = trickle();
+    asked.resolve(body.response);
+    let text = "";
+    for (let piece = 0; piece < 18; piece++) {
+      await clock.advance(5000);
+      const sent = `// piece ${piece}\n`;
+      body.send(sent);
+      text += sent;
+      await clock.advance(0);
+    }
+    assert.equal<Response | null>(result, null, `the worker gave up on ${pathname} while it was still coming`);
+    body.end();
     await clock.advance(0);
-    assert.equal(await result!.text(), "// the Mac's file", `${pathname} was answered with the old copy`);
+    assert.equal(await result!.text(), text, `${pathname} was answered with the old copy or a part of the file`);
   }
   assert.equal(seen.fetches.length, PAGE_CODE.length);
   assert.deepEqual(seen.timeouts, [], "the worker started a deadline of its own on the page's code");
   assert.equal(clock.pending(), 0, "a timer is still running on a download of the page's code");
+});
+
+test("a download of the page's code that goes quiet for 8 seconds, or whose answer never starts, fails, and the old copy is never served", async () => {
+  const { handlers, clock, seen } = await loadWorker({ kept: new Map([["/card-logic.js", new Response("// an old copy")]]) });
+  // the answer starts, a piece comes, then nothing
+  const quiet = askFor(handlers, "/card-logic.js")!;
+  const failed = assert.rejects(quiet, /went quiet/);
+  await clock.advance(0);
+  const body = trickle();
+  seen.fetches[0].resolve(body.response);
+  await clock.advance(0);
+  body.send("// the first piece\n");
+  await clock.advance(7999);
+  await clock.advance(1);
+  await failed;
+  // no answer at all
+  const silent = askFor(handlers, "/card-markdown.js")!;
+  const never = assert.rejects(silent, /did not answer/);
+  await clock.advance(7999);
+  await clock.advance(1);
+  await never;
+  assert.equal(clock.pending(), 0, "a timer is still running after the downloads failed");
 });
 
 test("a download of the page's code that fails is the browser's failure to report, never the old copy", async () => {
