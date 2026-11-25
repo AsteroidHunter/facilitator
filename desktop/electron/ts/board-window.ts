@@ -107,6 +107,10 @@ class BoardWindow {
     win.on("focus", () => this.tellFocus(true));
     win.on("blur", () => this.tellFocus(false));
     win.webContents.on("did-finish-load", () => this.tellFocus(win.isFocused()));
+    // the window keeps no page behind the one showing, so that Back (a mouse button, a swipe, the page's
+    // own history.back()) can never take it to the empty page it loads first: cleared as each page
+    // commits, a reload and the board's move to another address included
+    win.webContents.on("did-navigate", () => win.webContents.navigationHistory.clear());
     win.on("enter-full-screen", () => this.fullScreenChanged(true));
     win.on("leave-full-screen", () => this.fullScreenChanged(false));
     win.on("unresponsive", () => this.log({ kind: "window", event: "unresponsive", level: "error" }));
