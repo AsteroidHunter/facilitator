@@ -116,7 +116,9 @@ does not know /steps (an older one) gets today's lines instead
 (blocked_lines): one after the reply for each step, the first BLOCKED_SHOWN of
 them, then one line counting the rest. A Notice given to finish_card adds its
 line after the reply too, once: the line saying the agent runs in Manual mode,
-since auto mode is not available to it.
+since auto mode is not available to it, and the line saying a handoff could not
+be made (NO_HANDOFF_LINE, NO_DOC_LINE), which waits in the Notice until a reply
+is posted (Notice.add).
 
 Work an agent started in a turn that ends after the turn closed (a background
 command, a subagent) is told, when the agent wrote nothing about it that could
@@ -143,9 +145,11 @@ card it left unanswered is sent to it again, in a turn of its own, with a line
 saying so (folded_text; lanes.py).
 
 A conversation due for a handoff is asked, in one message with no card
-attached (handoff_text), to write its handoff doc with the person's handoff
-skill into the one file the operator names in the project's handoffs folder,
-starting it with the person's frontmatter, which links [[handover]] (lanes.py);
+attached (handoff_text), to write its handoff doc by Facilitator's own handoff
+instructions (the file handoff-instructions.md, which ships with the operator's
+files and which the message names by its path, so no skill of the person's
+stands in for it), into the one file the operator names in the project's handoffs
+folder, starting it with the person's frontmatter, which links [[handover]] (lanes.py);
 nothing it writes is posted. Workers it still runs then are first brought to a
 close (wind_down_text): the ones the agent expects to end soon run on, and
 their results are posted as any worker's; every other one commits its work,
@@ -158,8 +162,8 @@ operator answers the project's next card itself (start_failed_texts): the
 reason, as the refusal words it (agents.py's sentences for Node, the install
 and the sign-in each say what fixes them), and, for a failure the
 next try may get past, a line saying when that is. These are the only words of
-the operator's own that reach a card besides MANUAL_LINE, the request text and
-the blocked-step lines.
+the operator's own that reach a card besides MANUAL_LINE, NO_HANDOFF_LINE and
+NO_DOC_LINE, the request text and the blocked-step lines.
 
 `ask(text)` is any function that gives the text to the agent and returns what
 the turn gave back, once it has ended: an object with `stop_reason`,
@@ -375,6 +379,12 @@ NETWORK_NOTE = ("Your last turn on this card was cut off because the network dro
 
 # the line the first reply posted carries when the agent runs in Manual mode
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
+# the line the next reply of a project carries when a handoff that was due could not start (lanes.py,
+# Orchestrator.write_handoff), with why in words, and the line the first reply of an agent that started in a new
+# conversation after a switch to it carries when no handoff doc could be written for the switch (Lanes.switch_off)
+NO_HANDOFF_LINE = "Facilitator could not hand this conversation off to a new one (%s), so it goes on as it is."
+NO_DOC_LINE = ("Facilitator could not write a handoff doc for the switch of this project's agent (%s), so this "
+               "conversation starts without one.")
 
 # what an agent is told when work it started ends after its turn and nothing it wrote about it could be posted
 LATE_NOTE = ("Work you started for card %s ended after the turn you started it in closed:\n%s\n\nCheck the result. "
@@ -447,7 +457,8 @@ HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the 
                 "claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).")
 
 # what a conversation is asked in the operator's own turn to write its handoff doc (lanes.py, the handoff
-# turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
+# turn): Facilitator's handoff instructions (handoff-instructions.md, in the operator's own folder) are followed
+# to write the doc, into the one file the operator names in the project's
 # handoffs folder, with the person's frontmatter linking the folder's list of docs ([[handover]]). The turn
 # has an opening, which says why (HANDOFF_OPENING for a conversation due for a handoff, SWITCH_OPENING for one
 # the person's pick of the other agent moves), then, for a conversation with a code name, HANDOFF_NAME, then
@@ -461,13 +472,13 @@ SWITCH_OPENING = ("This message is from Facilitator's operator, not from a card.
                   "agent to %s in Facilitator's Settings, so the project's work moves to a new conversation on %s, "
                   "which starts from the handoff doc you write now. The new conversation receives the doc in its "
                   "first message, beside the project's cards, and knows nothing else of this conversation.\n\n")
-HANDOFF_RUN = ("Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
-               "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
-               "project's handoff docs and which you can write in:\n\n%s\n\n")
+HANDOFF_RUN = ("Follow Facilitator's handoff instructions, which are in the file %s, to write the doc. Read that "
+               "file first: it is Facilitator's own and is not a skill, so no skill of yours stands in for it. "
+               "Write the doc to exactly this file, in this project's own handoffs folder, which Facilitator keeps "
+               "for the project's handoff docs and which you can write in:\n\n%s\n\n")
 # the rules for the one file and its frontmatter, which the separate agent's message (separate_text) keeps as they are
-HANDOFF_FILE = ("- Write that one file. It does not exist yet; do not choose another name or folder, even where "
-                "the handoff skill names another place.\n"
-                "- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. "
+HANDOFF_FILE = ("- Write that one file. It does not exist yet; do not choose another name or folder.\n"
+                "- Start the doc with this YAML frontmatter. "
                 "Keep \"[[handover]]\" in its links: handover.md, in the same folder, lists the project's handoff "
                 "docs, and the operator adds this doc to it. Add a link in the same form for each other file the "
                 "doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very "
@@ -477,8 +488,9 @@ HANDOFF_FILE = ("- Write that one file. It does not exist yet; do not choose ano
 HANDOFF_TAIL = ("- In this turn, post nothing on any card, start no worker or background command, and ask the "
                 "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
                 "project's newest free Omni ticket or a new one, and the turn waits for the answer.\n"
-                "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
-                "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
+                "- Where Facilitator's handoff instructions, or anything you read for them, say to ask the person "
+                "(the frontmatter's importance, for one), make the choice yourself and write it into the doc; "
+                "never ask.\n"
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
 HANDOFF_BODY = HANDOFF_RUN + HANDOFF_FILE + HANDOFF_TAIL
 # a conversation due for a handoff is asked: its opening, the line that gives it its code name (%s, empty when
@@ -507,8 +519,9 @@ SEPARATE_SOURCES = ("Its last message is the operator's request that %(old_name)
                     "conversation as you need, from the end back, to know where the work stands.\n\n")
 SEPARATE_PARTIAL = ("It had started writing its doc in %s before its plan ran out; that file may be unfinished, and "
                     "you may use what it holds. ")
-SEPARATE_RUN = ("Run your handoff skill (the skill named handoff; its instructions are in %(skill)s) on what you "
-                "read, and write the doc to exactly this file, in this project's own handoffs folder, which you can "
+SEPARATE_RUN = ("Follow Facilitator's handoff instructions, which are in the file %(instructions)s, on what you "
+                "read. Read that file first: it is Facilitator's own and is not a skill, so no skill of yours stands "
+                "in for it. Write the doc to exactly this file, in this project's own handoffs folder, which you can "
                 "write in:\n\n%(path)s\n\n")
 SEPARATE_RULES = ("- The doc is %(old_name)s's handoff: name %(old_name)s as the conversation it hands on, and name "
                   "earlier conversations and workers by the code names it uses. In the description, say that a "
@@ -519,8 +532,8 @@ SEPARATE_RULES = ("- The doc is %(old_name)s's handoff: name %(old_name)s as the
                   "something is unclear, say so in the doc.\n"
                   "- In this turn, change no file but the doc, post nothing on any card, start no worker or "
                   "background command, and ask the person nothing: no one can answer you here, and a request for an "
-                  "OK is refused. Where the handoff skill, or a skill it calls, says to ask the person, make the "
-                  "choice yourself and write it into the doc.\n"
+                  "OK is refused. Where Facilitator's handoff instructions, or anything you read for them, say to ask "
+                  "the person, make the choice yourself and write it into the doc.\n"
                   "- Once the doc is written and checked, end your turn with its path as your last message.")
 
 # the one reply a card gets when both plans are used up during a switch (Lanes._elsewhere_doc): the old agent's plan and
@@ -1481,10 +1494,10 @@ def result_held_text(text):
     return first + "\n\n" + RESULT_HELD + ("\n\n" + rest if rest else "")
 
 
-def handoff_text(filled, threshold, skill, path, day, notes=(), name=None):
+def handoff_text(filled, threshold, instructions, path, day, notes=(), name=None):
     """The message, with no card attached, asking a conversation due for a
-    handoff to write its handoff doc with the person's handoff skill (whose
-    instructions are in the file skill) into the file path, with the person's
+    handoff to write its handoff doc by Facilitator's handoff instructions
+    (the file instructions) into the file path, with the person's
     frontmatter dated day (yyyymmdd): filled is how full its context window is
     and threshold the auto-handoff threshold, in whole percent. notes: (name,
     card, path) of each note a worker stopped for the handoff left, which the
@@ -1492,39 +1505,58 @@ def handoff_text(filled, threshold, skill, path, day, notes=(), name=None):
     the doc names it by as its author, and which it names earlier conversations
     and workers by (HANDOFF_NAME); none when it has none. Nothing the turn
     writes is posted."""
-    text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", skill, path, day, day)
+    text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", instructions, path, day,
+                           day)
     if notes:
         text += _notes_text(notes)
     return text
 
 
-def switch_text(new_label, skill, path, day, notes=(), name=None):
+def switch_text(new_label, instructions, path, day, notes=(), name=None):
     """The message, with no card attached, asking a conversation whose project
     the person's pick of the other agent moves (to new_label, the other
     agent's name for the person) to write its handoff doc: the same turn as
     handoff_text's, with the opening that says the person switched the
-    project's agent, so the other agent starts from the doc. skill, path, day,
+    project's agent, so the other agent starts from the doc. instructions, path, day,
     notes and name are as there."""
     text = SWITCH_OPENING % (new_label, new_label) + (HANDOFF_NAME % name + "\n\n" if name else "") \
-        + HANDOFF_BODY % (skill, path, day, day)
+        + HANDOFF_BODY % (instructions, path, day, day)
     if notes:
         text += _notes_text(notes)
     return text
 
 
-def separate_text(old_label, new_label, old_plan, words, old_name, transcript, size, lines, partial, skill, path,
-                  day):
+def separate_text(old_label, new_label, old_plan, words, old_name, transcript, size, lines, partial, instructions,
+                  path, day):
     """The message, with no card attached, asking a separate agent (a new session of the other agent's kind, started
     only for this, new_label) to write the handoff doc of a conversation (old_name, on old_label) that could not write
     it, since its plan (old_plan) has reached its usage limit, which old_label said in words. transcript is the file
     the conversation was read back into (size bytes, lines lines, oldest first), partial the file the old agent had
-    begun its own doc in, when it holds something (else None), skill the file of the handoff skill, path the one file
-    the doc goes in and day (yyyymmdd) the date of its frontmatter. Nothing the turn writes is posted."""
+    begun its own doc in, when it holds something (else None), instructions the file of Facilitator's handoff
+    instructions, path the one file the doc goes in and day (yyyymmdd) the date of its frontmatter. Nothing the
+    turn writes is posted."""
     fields = {"old_label": old_label, "new_label": new_label, "old_plan": old_plan, "words": words,
-              "old_name": old_name, "transcript": transcript, "size": size, "lines": lines, "skill": skill,
-              "path": path, "partial": SEPARATE_PARTIAL % partial if partial else ""}
+              "old_name": old_name, "transcript": transcript, "size": size, "lines": lines,
+              "instructions": instructions, "path": path, "partial": SEPARATE_PARTIAL % partial if partial else ""}
     return (SEPARATE_OPENING % fields + SEPARATE_SOURCES % fields + SEPARATE_RUN % fields
             + HANDOFF_FILE % (day, day) + SEPARATE_RULES % fields)
+
+
+def no_handoff_line(why):
+    """The line a project's next reply ends with when its conversation was due for a handoff and none could start
+    (NO_HANDOFF_LINE), why saying so in words."""
+    return NO_HANDOFF_LINE % _plain(why)
+
+
+def no_doc_line(why):
+    """The line the first reply of an agent that took over a project in a new conversation, with no handoff doc
+    from a switch, ends with (NO_DOC_LINE), why saying in words that no doc could be written."""
+    return NO_DOC_LINE % _plain(why)
+
+
+def _plain(why):
+    """why on one line, with no full stop at its end, so it reads inside the brackets of a line."""
+    return " ".join(str(why).split()).rstrip(".")
 
 
 def both_plans_out(old_plan, new_plan, new_label):
@@ -1583,21 +1615,32 @@ def wind_down_text(filled, threshold, workers, minutes, late, day):
 
 
 class Notice:
-    """One line the next reply posted carries at its end, once (MANUAL_LINE, say)."""
+    """The lines the next reply posted carries at its end, once each (MANUAL_LINE, NO_HANDOFF_LINE, NO_DOC_LINE),
+    one after another with a blank line between. A line is one paragraph: it holds no blank line."""
+
+    SEPARATOR = "\n\n"
 
     def __init__(self, line=""):
-        self._line = line
+        self._lines = [line] if line else []
         self._lock = threading.Lock()
 
     def line(self):
         with self._lock:
-            return self._line
+            return self.SEPARATOR.join(self._lines)
+
+    def add(self, line):
+        """line waits for the next reply posted, unless it waits already."""
+        with self._lock:
+            if line and line not in self._lines:
+                self._lines.append(line)
 
     def posted(self, line):
-        """A reply carrying line was posted: it is not added again."""
+        """A reply carrying line (what line() gave) was posted: those lines are not added again, and a line added
+        since stays."""
         with self._lock:
-            if self._line == line:
-                self._line = ""
+            for one in line.split(self.SEPARATOR) if line else ():
+                if one in self._lines:
+                    self._lines.remove(one)
 
 
 def take_card(board, lane, agent_name, wait_seconds=30, keep=None, take=True):

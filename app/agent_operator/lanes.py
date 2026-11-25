@@ -253,7 +253,9 @@ its name and ID, until that card is handed back (crash, or None), whether
 its next start opens a new conversation from a handoff (fresh, below, or None),
 where a handoff of its conversation stands (handoff, below, or None), the
 agent model setting a switch to the other agent could not get a handoff doc for
-(no_doc_for, below, only while it is so), the folder it was last told of while
+(no_doc_for, below, only while it is so) and why in words (no_doc_why, a short
+reason of the operator's own, kept until the other agent starts, whose first reply
+says it), the folder it was last told of while
 its project's folder has been renamed since (moved_from, or None), and its
 state (running, stopped, failed with the reason). It holds no key and no
 message text. A record written by an earlier operator, with the person's name
@@ -447,8 +449,12 @@ starts a fresh worker from each; the notes are made 0600 with the doc.
 The handoff turn and the doc. Once a handoff can go ahead, the conversation
 writes its handoff doc at the safe moment, in a turn of the operator's own
 (Orchestrator.write_handoff) on the listen thread, so the lane takes no card
-while it runs. The doc is written by the person's own handoff skill (its file,
-Lanes.handoff_skill, else HANDOFF_SKILL in the home folder) into the project's
+while it runs. The doc is written by Facilitator's own handoff instructions (the
+file handoff-instructions.md in the operator's own folder, one of its files
+that a server is given with the others, operator_link.OPERATOR_FILES;
+Lanes.handoff_instructions is a test's own file instead), which the message names by its
+path, for Claude Code and Codex alike, so no skill of the person's stands in for
+it and nothing is read in or written to a home folder for it, into the project's
 own handoffs folder in the operator's folder, handoffs/<lane> (handoff_folder;
 the board's data/operator/handoffs/<lane> on the Mac, and
 ~/.facilitator/operator/handoffs/<lane> on a server), which holds that
@@ -467,17 +473,22 @@ doc an earlier operator wrote there is read where it is, and listed nowhere.
 The operator names the file, one that does not exist yet
 (handoff-<date>-<lane>-<code name>-auto-<time>.md, local time, _doc_path), the
 turn tells the conversation its code name, asks for exactly that file and for
-the person's frontmatter with [[handover]] in its links, whatever the skill
-says (cards.handoff_text), and only that file counts. No handoff starts, with a
-line in the log once each time
-the conversation becomes due, when the agent was not given the folder (one that
+the person's frontmatter with [[handover]] in its links (cards.handoff_text),
+and only that file counts. No handoff starts, with a line in the log once each
+time the conversation becomes due, and with one line the project's next reply
+ends with, once (cards.NO_HANDOFF_LINE, through the agent's Notice), when the
+agent was not given the folder (one that
 offers no added folders, or a folder that could not be made), or with the
-skill's file missing (such a lane listens as any does), nor, for Claude Code,
+instructions' file missing (such a lane listens as any does; the conversation
+stays due, and its handoff goes ahead at its next safe moment once the file is
+there, as an update brings it), nor, for Claude Code,
 while the limits file (the Mac's, or on a paired server the server's own) shows
 the plan's five-hour or weekly window at
 or above HANDOFF_LIMIT_MARK percent (a window whose reset time has passed
 counts as none), or the plan's weekly Fable window, which a conversation on
-Fable alone reads: the conversation goes on as before. Before the turn goes,
+Fable alone reads: the conversation goes on as before, and that wait is silent,
+with a line in the log alone, for the person's standing rule for their plan
+is to start nothing new at 98. Before the turn goes,
 the record's handoff says writing, with the doc's path and the try counted.
 While it says so the agent counts as in the middle of a turn (mid_turn), as
 it does for a turn on a card: a newer operator waits to replace this one until
@@ -636,7 +647,7 @@ into one private file in the lane's handoffs folder, and one of the other kind
 (started the way any agent is, in a session of its own in the project's folder
 given the handoffs folder, the setting's model, Auto mode, its id a past
 conversation of the lane at once, so the board counts its tokens as board use)
-is asked to write the doc from that file with the handoff skill
+is asked to write the doc from that file by Facilitator's handoff instructions
 (cards.separate_text, _Helper.write_doc): it may read as much of the file as it
 needs, from the end back, and the doc has the 200 KB check of every doc. Each
 helper's program is recorded in the lane's pid fields while it runs (so the next
@@ -673,14 +684,19 @@ never got its first card (nothing to hand on), when no handoff goes ahead
 (HANDOFF_GOES_AHEAD), for a conversation started from a doc that has not
 answered its first card (its mark already carries that doc to the other agent),
 and when the doc cannot be written for a reason other than the old agent's own
-plan (no handoff skill or folder, a turn that errors, ends in no doc or an
+plan (no handoff instructions or folder, a turn that errors, ends in no doc or an
 unusable one, a passing rate limit, an agent program that ends in it, or a
 separate agent that fails the same way): the record then names the setting it
 could not switch for (no_doc_for), the handoff is as it was, the agent ends,
 and the lane's next card starts the other agent in a new conversation at once,
 which picks the old one up no more for that setting. A new conversation's
 record has no such field, and the old conversation drops it when it is picked
-up again because the setting went back. A switch never waits for a doc. The operator's own
+up again because the setting went back. A switch never waits for a doc. When
+the doc could not be written, or the old conversation could not be picked up to
+write it, the record keeps why in words (no_doc_why) until the other agent
+starts, and that agent's first reply ends with one plain line saying so
+(cards.NO_DOC_LINE, through its Notice), once; no line is added when there was
+nothing to hand on or no handoff goes ahead. The operator's own
 end in the turn is none of these: nothing is recorded, and the switch is tried
 again from the start.
 
@@ -1198,7 +1214,7 @@ HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or week
                                 # The mark is the person's own
                                 # standing rule for their plan: start nothing new at 98
 HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn under way is stopped at this percent
-HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
+HANDOFF_INSTRUCTIONS = "handoff-instructions.md"   # Facilitator's own handoff instructions, in the operator's folder
 HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane for its project's handoff docs
                                 # (handoff_folder), which can hold more of the project's files later
 HANDOFF_MOC = "handover.md"     # in each lane's handoffs folder: the list of its handoff docs (handoff_folder,
@@ -1737,6 +1753,9 @@ class Orchestrator:
             model, effort, mode = self._set_up(entry, self.model, self._effort(entry, self._follows, pick), None, pick)
             started = int(now())
             before = self.owner.record.get(self.lane) or {}
+            if previous is None and isinstance(before.get("no_doc_why"), str) and before["no_doc_why"]:
+                # a switch that could not get a handoff doc ends in this start, with no doc: the first reply says so
+                self.notice.add(cards.no_doc_line(before["no_doc_why"]))
             # the code name: the full id of its model, its effort, the date code of the day it starts and the number of
             # its model's class's conversation that day, one the project has not had
             self.name = agent_names.code_name(self.full_model, effort, local_time(started), _taken(before))
@@ -1826,8 +1845,9 @@ class Orchestrator:
             # it started meanwhile, which a restart is to tell it of
             fields = {name: entry.get(name) for name in OWN_FIELDS + ("folder",)}
             fields["workers"] = list(entry.get("workers") or [])      # the ones it started meanwhile, in memory
-            if before.get("no_doc_for") is not None:
-                fields["no_doc_for"] = None        # a new conversation has not failed to write a doc
+            if before.get("no_doc_for") is not None or before.get("no_doc_why") is not None:
+                # a new conversation has not failed to write a doc
+                fields["no_doc_for"] = fields["no_doc_why"] = None
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
@@ -2313,7 +2333,7 @@ class Orchestrator:
         if got != manual:
             raise acp.AcpError("it could not be put in %s mode or %s mode (it is in %s mode)" % (wanted, manual, got))
         if was != manual:
-            self.notice = cards.Notice(cards.MANUAL_LINE)
+            self.notice.add(cards.MANUAL_LINE)
         return manual
 
     def _put_mode(self, entry, mode_id):
@@ -5057,12 +5077,12 @@ class Orchestrator:
     def write_handoff(self):
         """At the safe moment of a due handoff, on the listen thread, with the
         lane taking no card (Lanes.hand_off): the conversation writes its
-        handoff doc with the person's handoff skill, in a turn of the
+        handoff doc by Facilitator's handoff instructions, in a turn of the
         operator's own, into the file the operator names in the project's
         handoffs folder. (path, text) of the doc once it is kept, with the
         record saying written, the doc made 0600 and listed in handover.md
         (Lanes.list_doc); None when no turn went (nothing is due, no handoffs
-        folder, no skill, the plan's limit near), the doc was refused, which
+        folder, no instructions, the plan's limit near), the doc was refused, which
         rolled the handoff back (_handoff_back), or workers still run, which
         are brought to a close first (_wind_down). The doc's message names the
         notes the workers stopped for the handoff left (marks' notes), for the
@@ -5074,7 +5094,7 @@ class Orchestrator:
             tries = marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0
             since = marks["since"] if _whole(marks.get("since")) else int(now())
             notes = _notes(marks)
-        handoffs, skill, why = self._handoff_places()
+        handoffs, instructions, why = self._handoff_places()
         near = self._limit_near() if why is None else None
         if near is not None:
             why = "the Claude plan's %s limit is at %d%%, at or above %d%%" % (LIMIT_NAMES.get(near[0], near[0]),
@@ -5092,6 +5112,10 @@ class Orchestrator:
         if why is not None:
             if why not in self._handoff_skips:
                 self._handoff_skips.add(why)
+                if near is None:
+                    # the project's next reply says so, once. The plan's limit near is the person's own standing
+                    # rule (start nothing new at HANDOFF_LIMIT_MARK) and stays silent, with its line in the log
+                    self.notice.add(cards.no_handoff_line(why))
                 self.owner.note("a handoff of lane %s did not start: %s; its conversation goes on" % (self.lane, why))
             return None
         tries += 1
@@ -5101,12 +5125,12 @@ class Orchestrator:
                 return None         # due no more since: a compaction, or a raised threshold
             self._record_own(handoff={"stage": "writing", "since": int(now()), "doc": path, "tries": tries,
                                       "notes": notes})
-        self.owner.note("asked the agent of lane %s to write its handoff doc with the handoff skill (try %d)"
-                        % (self.lane, tries))
+        self.owner.note("asked the agent of lane %s to write its handoff doc by Facilitator's handoff instructions "
+                        "(try %d)" % (self.lane, tries))
         left = [(one["name"], one["card"], one["path"]) for one in notes if os.path.isfile(one["path"])]
         tag = _HandoffTurn()
         try:
-            turn = self.client.start_prompt(cards.handoff_text(filled, percent, skill, path, _day(now()), left,
+            turn = self.client.start_prompt(cards.handoff_text(filled, percent, instructions, path, _day(now()), left,
                                                                name=self.name), tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, tries, "the turn could not be sent (%s)" % _short(problem))
@@ -5153,7 +5177,7 @@ class Orchestrator:
         """The agent model setting moved the project to agent, the other one,
         and nothing of this conversation runs (Lanes.switch_off, on the listen
         thread, the lane taking no card): the conversation writes the handoff
-        doc the other agent starts from, with the person's handoff skill, in a
+        doc the other agent starts from, by Facilitator's handoff instructions, in a
         turn of the operator's own, as write_handoff's. The plan's marks do not
         apply to it: a limit left is enough (_handoff_wait). Returns
         ("kept", path, text) with the record saying written (with switch: agent)
@@ -5161,12 +5185,12 @@ class Orchestrator:
         answered with its own usage-limit error (acp.plan_used_up), the record
         still saying writing, for the caller to put back (_switch_back);
         ("failed", why) with the handoff put back as it was, for a turn that
-        could not go (no folder, no skill, a turn that could not be sent) or
+        could not go (no folder, no instructions, a turn that could not be sent) or
         did not end in a doc, or one whose program ended; None when the
         operator ended meanwhile, which puts the handoff back too. The record
         says writing for the whole turn (the stage mid_turn names), and holds
         what the handoff was before (before) to put back."""
-        handoffs, skill, why = self._handoff_places()
+        handoffs, instructions, why = self._handoff_places()
         path = _doc_path(handoffs, self.lane, self.name, now()) if why is None else None
         if why is None and path is None:
             why = "no free name for its doc in the project's handoffs folder"
@@ -5181,13 +5205,13 @@ class Orchestrator:
             self._record_own(handoff={"stage": "writing", "since": since, "doc": path, "tries": 1, "switch": agent,
                                       "before": before})
         label = (self.table.get(agent) or {}).get("label") or agent
-        self.owner.note("asked the agent of lane %s to write its handoff doc with the handoff skill, since the agent "
-                        "model setting moves the project to %s" % (self.lane, label))
+        self.owner.note("asked the agent of lane %s to write its handoff doc by Facilitator's handoff instructions, "
+                        "since the agent model setting moves the project to %s" % (self.lane, label))
         left = [(one["name"], one["card"], one["path"]) for one in notes if os.path.isfile(one["path"])]
         tag = _HandoffTurn()
         try:
-            turn = self.client.start_prompt(cards.switch_text(label, skill, path, _day(now()), left, name=self.name),
-                                            tag=tag)
+            turn = self.client.start_prompt(cards.switch_text(label, instructions, path, _day(now()), left,
+                                                              name=self.name), tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, 1, "the turn could not be sent (%s)" % _short(problem))
             self._fail(str(problem))
@@ -5321,7 +5345,7 @@ class Orchestrator:
                             "nothing was posted for them" % (len(turn.blocked), self.lane))
 
     def _handoff_places(self):
-        """(the lane's handoffs folder, the handoff skill's file, None) when a
+        """(the lane's handoffs folder, the handoff instructions' file, None) when a
         handoff doc can be written for this conversation: its session was
         opened with the folder (_directories), which is still there or is made
         again in the same place; (None, None, why) when it cannot."""
@@ -5332,10 +5356,10 @@ class Orchestrator:
             return None, None, why
         if handoffs != self.handoffs:
             return None, None, "the project's handoffs folder is not the one its session was opened with"
-        skill = _skill_file(self.owner)
-        if not os.path.isfile(skill):
-            return None, None, "the handoff skill is not installed"
-        return handoffs, skill, None
+        instructions = _instructions_file(self.owner)
+        if not os.path.isfile(instructions):
+            return None, None, "Facilitator's handoff instructions are missing"
+        return handoffs, instructions, None
 
     def _limit_near(self, mark=HANDOFF_LIMIT_MARK):
         """(window, percent used) of the Claude plan's five-hour or weekly
@@ -6165,13 +6189,14 @@ class _Helper(Orchestrator):
         doc of the old conversation, old (its record entry), which its own agent could not write, because its plan's
         usage limit is reached (words is what that agent said), from the file transcript the conversation was read
         back into (size bytes, lines lines; Lanes._elsewhere_doc, _Helper.read_back). partial is the file the old
-        agent began its own doc in, when it holds something, else None. It runs the person's handoff skill and
+        agent began its own doc in, when it holds something, else None. It follows Facilitator's handoff
+        instructions and
         writes the one file the message names (cards.separate_text), which is read as any handoff turn's doc is
         (_handoff_doc). The turn has the time limit of any handoff turn and no plan mark; a request for the person's
         OK is refused at once (_refuse). The session's id is a past conversation of the lane at once
         (_count_session). Returns ("kept", path, text); ("out", words) when this agent's own usage-limit error
         (acp.plan_used_up) refused the turn too, so both plans are used up; ("failed", why) for anything else (no
-        skill or folder, a program that would not start, a turn that was refused, stopped, did not end well or
+        instructions or folder, a program that would not start, a turn that was refused, stopped, did not end well or
         wrote no usable doc); None when the operator ended. The program is always ended."""
         outcome = None
         try:
@@ -6193,7 +6218,7 @@ class _Helper(Orchestrator):
         self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
         self._count_session()
         self._set_up(entry, "", self._effort(entry, self._follows, pick), None, pick)
-        handoffs, skill, why = self._handoff_places()
+        handoffs, instructions, why = self._handoff_places()
         if why is not None:
             return "failed", why
         path = _doc_path(handoffs, self.lane, old.get("name"), now())
@@ -6202,9 +6227,10 @@ class _Helper(Orchestrator):
         old_entry = table.get(old.get("agent")) or {}
         old_label = old_entry.get("label") or old.get("agent")
         text = cards.separate_text(old_label, entry.get("label") or self.agent, old_entry.get("plan") or old_label,
-                                   words, old.get("name"), transcript, size, lines, partial, skill, path, _day(now()))
+                                   words, old.get("name"), transcript, size, lines, partial, instructions, path,
+                                   _day(now()))
         self.owner.note("asked a separate %s agent to write the handoff doc of lane %s from its saved conversation, "
-                        "with the handoff skill" % (self._label(table), self.lane))
+                        "by Facilitator's handoff instructions" % (self._label(table), self.lane))
         tag = _HandoffTurn()
         try:
             turn = self.client.start_prompt(text, tag=tag)
@@ -6642,16 +6668,14 @@ def _owner_only(path):
         os.close(fd)
 
 
-def _skill_file(owner):
-    """The file of the person's handoff skill: the Lanes' own handoff_skill when
-    set (a test's), else HANDOFF_SKILL in the home folder the Lanes' agents
-    get (environ's HOME)."""
-    given = getattr(owner, "handoff_skill", None)
+def _instructions_file(owner):
+    """The file of Facilitator's handoff instructions: the Lanes' own handoff_instructions when set (a test's),
+    else HANDOFF_INSTRUCTIONS in the operator's own folder, which an update brings with the operator's files. No
+    home folder is read: a skill of the person's own can never stand in for it."""
+    given = getattr(owner, "handoff_instructions", None)
     if given:
         return str(given)
-    environ = getattr(owner, "environ", None)
-    home = (environ if environ is not None else os.environ).get("HOME") or os.path.expanduser("~")
-    return os.path.join(home, *HANDOFF_SKILL)
+    return str(HERE / HANDOFF_INSTRUCTIONS)
 
 
 def _doc_path(folder, lane, name, at):
@@ -6832,7 +6856,7 @@ class Lanes:
         self._queued = False            # a run asked for while a retry of updates ran: set out when it ends
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
                                         # (agent_names.HANDOFF_DEFAULT until one comes)
-        self.handoff_skill = None       # the handoff skill's file, or None for HANDOFF_SKILL in the home folder
+        self.handoff_instructions = None    # the handoff instructions' file, or None for HANDOFF_INSTRUCTIONS in HERE
         # the lists of cards with work running, told to the board (see the top of this file); all of it guarded by
         # _live_cv, whose lock is taken alone and never while _lock or an Orchestrator's lock is held by the thread
         self._live_cv = threading.Condition()
@@ -7804,7 +7828,7 @@ class Lanes:
                 ended = self._elsewhere_doc(mine, agent, outcome[1])
                 return ended
             why = outcome[1]
-            self.record.update(mine.lane, no_doc_for=setting)
+            self.record.update(mine.lane, no_doc_for=setting, no_doc_why=_short(why))
             self.note("the agent of lane %s could not write its handoff doc for the switch (%s), so the other agent "
                       "starts with no doc at the lane's next card" % (mine.lane, why))
             ended = self.moved_off(mine, agent)
@@ -7893,7 +7917,7 @@ class Lanes:
                     self.record.update(lane, handoff=before)
                     self._held_off[lane] = now()
                 else:
-                    self.record.update(lane, handoff=before, no_doc_for=setting)
+                    self.record.update(lane, handoff=before, no_doc_for=setting, no_doc_why=_short(outcome[1]))
             self._elsewhere.discard(lane)
             self._loading.pop(lane, None)
         if kept:
@@ -8080,12 +8104,14 @@ class Lanes:
                     raise
                 self.note("could not pick the conversation of lane %s up to write its handoff doc for the switch (%s); "
                           "the other agent starts with no doc" % (lane, " ".join(str(refused).split())))
+                self.record.update(lane, no_doc_why="its conversation could not be picked up again: %s"
+                                   % _short(refused))
             entry = self.record.get(lane)
         if entry is not None and self._unusable(entry) is None and not self._moved_on(entry):
-            if entry.get("no_doc_for") is not None:
+            if entry.get("no_doc_for") is not None or entry.get("no_doc_why") is not None:
                 # the conversation goes on, so the switch it could not write a doc for is over: a later switch to
                 # that setting has it write the doc again
-                self.record.update(lane, no_doc_for=None)
+                self.record.update(lane, no_doc_for=None, no_doc_why=None)
             if self._pick_up(entry, real, project, top):
                 return
         self._start(lane, self.agent or "", (self.model or "").strip(), real, project)

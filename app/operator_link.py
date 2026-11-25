@@ -130,13 +130,15 @@ OPERATOR_DIR = "app/agent_operator/"
 # lanes.py also reads the board's own rule for a model's class from agent_names.py, which the
 # setup program puts beside the operator's files on a server (AGENT_NAMES)
 AGENT_NAMES = "app/agent_names.py"
-# with them, every module lanes.py imports, the prompt explain.py reads, and what the agent copies
+# with them, every module lanes.py imports, the prompt explain.py reads, the handoff instructions lanes.py names
+# in the message that asks for a handoff doc (handoff-instructions.md: Facilitator's own, so a server needs
+# nothing of the person's in a home folder), and what the agent copies
 # are installed from: the pinned Node release, and each agent's pinned package.json and
 # package-lock.json (never an .npmrc, which only a builder's own npm reads when a lockfile is made again)
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
-    "door.py", "steps.py", "explain.py", "explain-prompt.txt", "node.json", "agents/claude/package.json",
-    "agents/claude/package-lock.json",
+    "door.py", "steps.py", "explain.py", "explain-prompt.txt", "handoff-instructions.md", "node.json",
+    "agents/claude/package.json", "agents/claude/package-lock.json",
     "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP, UPDATER)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
           ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/magic.py",

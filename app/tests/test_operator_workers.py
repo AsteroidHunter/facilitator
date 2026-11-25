@@ -101,7 +101,7 @@ FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))
 LATER = FIXED + 3600
 DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nWhere the work stands.\n"
-ASKED = "Run your handoff skill"
+ASKED = "Follow Facilitator's handoff instructions"
 
 
 class Workers(unittest.TestCase):
@@ -115,9 +115,9 @@ class Workers(unittest.TestCase):
             cls.board.start()
             cls.allowed = cls.board.home / "allowed"
             cls.allowed.mkdir()
-            cls.skill = cls.root / "skills" / "handoff" / "SKILL.md"
+            cls.skill = cls.root / "operator-files" / "handoff-instructions.md"
             cls.skill.parent.mkdir(parents=True)
-            cls.skill.write_text("---\nname: handoff\n---\n\nA stand-in for the handoff skill.\n")
+            cls.skill.write_text("A stand-in for Facilitator's handoff instructions.\n")
             cls.folder = cls.board.data / "operator"
             cls.folder.mkdir(mode=0o700)
             (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
@@ -878,7 +878,7 @@ class Workers(unittest.TestCase):
         mine, lane, folder = self.started(name, FAKE_ACP_HANDOFF="write", FAKE_ACP_HANDOFF_TEXT=DOC,
                                           FAKE_ACP_HANDOFF_NOTES="1",
                                           FAKE_ACP_WIND=json.dumps(wind or {"stop": ["beta"]}), **env)
-        mine.handoff_skill = str(self.skill)
+        mine.handoff_instructions = str(self.skill)
         return mine, lane, folder
 
     def stage(self, lane):

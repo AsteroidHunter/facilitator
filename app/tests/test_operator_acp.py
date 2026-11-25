@@ -938,7 +938,7 @@ class PlanLimit(FakeAgent):
     def handoff_error(self, client):
         """The error the handoff turn (a prompt asking for the skill and a doc's path) was refused with."""
         with self.assertRaises(acp.AcpError) as raised:
-            client.prompt("Run your handoff skill and write the doc to exactly this file:\n\n%s" % (self.dir / "doc.md"))
+            client.prompt("Follow Facilitator's handoff instructions and write the doc to exactly this file:\n\n%s" % (self.dir / "doc.md"))
         return raised.exception
 
     def dispatched(self, error):

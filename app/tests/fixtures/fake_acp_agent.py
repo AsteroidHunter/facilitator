@@ -228,7 +228,7 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            is over, "Worker result: done." arrives with no prompt open, as a
                            worker's result does
   FAKE_ACP_HANDOFF         how it answers the operator's handoff turn (a prompt holding the words
-                           "Run your handoff skill" and a line that is an absolute path ending
+                           "Follow Facilitator's handoff instructions" and a line that is an absolute path ending
                            .md, the file to write): "write" writes FAKE_ACP_HANDOFF_TEXT (or a
                            short doc) there, mode 644, and ends its turn with the path as its last
                            message; "empty" writes an empty file; "big" writes 200 KB and one
@@ -837,7 +837,7 @@ def resume_trouble():
     return said.get("how")
 
 
-HANDOFF_ASKED = "Run your handoff skill"
+HANDOFF_ASKED = "Follow Facilitator's handoff instructions"
 HANDOFF_DECIDE = "make the choice yourself"     # the handoff turn's words that a skill's question is not asked
 HANDOFF_DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nWhere the work stands, from the fake agent.\n"
 

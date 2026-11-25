@@ -84,7 +84,7 @@ What it does besides is asked for with environment variables:
                            data codexErrorInfo "other"), "limit" the usage limit ("usageLimitExceeded").
                            Then the same words are answered as usual
   FAKE_CODEX_HANDOFF       how it answers the operator's handoff turn (a prompt holding the words
-                           "Run your handoff skill"), the program going on: "out" is the error the
+                           "Follow Facilitator's handoff instructions"), the program going on: "out" is the error the
                            adapter gives when the plan's usage limit stopped the turn, as it comes to
                            the client (dist/index.js 37908, 38042): code -32603, the message "Internal
                            error" and the data {"message": "You've hit your usage limit.",
@@ -160,7 +160,7 @@ PERMISSIONS = {
               {"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"}],
 }
 COUNT = [0]
-HANDOFF_ASKED = "Run your handoff skill"
+HANDOFF_ASKED = "Follow Facilitator's handoff instructions"
 # FAKE_CODEX_HANDOFF's modes that end the handoff turn in an error, and the codexErrorInfo each gives
 HANDOFF_ERRORS = {"out": "usageLimitExceeded", "ratelimit": "rateLimitExceeded"}
 HANDOFF_ASK = [{"optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once"},

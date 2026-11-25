@@ -727,9 +727,9 @@ class Pairing(unittest.TestCase):
         got = set(operator_link.OPERATOR_FILES)
         want = {"app/agent_operator/" + n for n in (
             "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
-            "door.py", "steps.py", "explain.py", "explain-prompt.txt", "node.json", "agents/claude/package.json",
-            "agents/claude/package-lock.json", "agents/codex/package.json", "agents/codex/package-lock.json", "pair.py",
-            "update.py")} | {"app/agent_names.py"}
+            "door.py", "steps.py", "explain.py", "explain-prompt.txt", "handoff-instructions.md", "node.json",
+            "agents/claude/package.json", "agents/claude/package-lock.json", "agents/codex/package.json",
+            "agents/codex/package-lock.json", "pair.py", "update.py")} | {"app/agent_names.py"}
         self.assertEqual(got, want)
         self.assertTrue(got <= set(operator_link.BUNDLE))
         self.assertFalse([f for f in operator_link.BUNDLE if f.endswith(".npmrc")])

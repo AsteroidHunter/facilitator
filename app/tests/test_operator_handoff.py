@@ -135,9 +135,18 @@ the person's):
             doc's name and the next one when it is taken; the doc's checks; the
             plan limit's mark, for Claude Code alone, and its Fable window for
             a conversation on Fable alone; each reason a handoff does
-            not start said once; a project whose agent has no handoffs folder,
-            or with no skill, listening as any does; a left handoff of an
-            earlier operator read as due
+            not start said once in the log, and on the project's next reply
+            once (the plan's limit alone is silent); a project whose agent has
+            no handoffs folder, or with no handoff instructions, listening as
+            any does; a left handoff of an earlier operator read as due
+  shipped   Facilitator's handoff instructions are a file of the operator's
+            own (handoff-instructions.md), in the files a paired server is
+            given; the turn's message names that file for Claude Code and
+            Codex alike, never a skill, and no skill in a home folder is read;
+            a conversation that skipped its handoff for the file's absence is
+            still due, and hands off once the file is there
+  nodoc     a switch that gets no handoff doc starts the other agent with its
+            first reply ending in one plain line saying why, once
 
 The new conversation from the doc (HANDOFF_GOES_AHEAD on, as above):
 
@@ -152,7 +161,7 @@ The new conversation from the doc (HANDOFF_GOES_AHEAD on, as above):
             answered once, after the turn: by the new conversation, after the
             doc, when the doc is kept, and by the old one when the turn rolls
             back
-  decides   where the handoff skill, or the frontmatter skill it calls, says to
+  decides   where the instructions, or anything the agent reads for them, say to
             ask the person, the turn has the agent decide and write its choice;
             without that line the stand-in asks, on an Omni ticket, and the turn
             waits
@@ -298,12 +307,14 @@ import calendar
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import urllib.request
 from pathlib import Path
@@ -331,7 +342,7 @@ HANDOFF = ("Handoff from the previous conversation.\n\nThe release checklist is 
            "the new icon on Tuesday. Nothing is running.")
 DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nThe icon is approved; the release notes wait on the person.\n"
 PREVIOUS_WORDS = "has ended, and this one continues its work"    # in the line that names the previous conversation
-ASKED = "Run your handoff skill"        # how the handoff turn's message asks for the doc (cards.HANDOFF_NOTE)
+ASKED = "Follow Facilitator's handoff instructions"        # how the handoff turn's message asks for the doc (cards.HANDOFF_NOTE)
 SERVER = {}
 # an agent whose turns end while its workers go on, as the Claude agent's do (it takes background subagents): the
 # listen calls of its due turns hand over no card (Orchestrator._turns_end_of_themselves)
@@ -369,10 +380,11 @@ class Handoff(unittest.TestCase):
             cls.board.start()
             cls.allowed = cls.board.home / "allowed"
             cls.allowed.mkdir()
-            # a stand-in for the person's handoff skill, which the turn names; the stand-in agent never reads it
-            cls.skill = cls.root / "skills" / "handoff" / "SKILL.md"
+            # a stand-in for Facilitator's handoff instructions, which the turn names; the stand-in agent never
+            # reads it (the real file is the operator's own, in its folder: one test below reads that one)
+            cls.skill = cls.root / "operator-files" / "handoff-instructions.md"
             cls.skill.parent.mkdir(parents=True)
-            cls.skill.write_text("---\nname: handoff\n---\n\nA stand-in for the handoff skill.\n")
+            cls.skill.write_text("A stand-in for Facilitator's handoff instructions.\n")
             cls.folder = cls.board.data / "operator"
             cls.folder.mkdir(mode=0o700)
             (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
@@ -424,7 +436,7 @@ class Handoff(unittest.TestCase):
                            note=notes.append, session_meta={"marker": "meta"})
         mine.notes = notes
         # the stand-in skill, never the one in the home folder of whoever runs the tests
-        mine.handoff_skill = str(self.skill)
+        mine.handoff_instructions = str(self.skill)
         self.addCleanup(mine.close_all)
         return mine
 
@@ -600,7 +612,7 @@ class Handoff(unittest.TestCase):
         self.goes_ahead()
         self.use(1000)
         mine, lane, folder = self.started(name, entry, wait=2, FAKE_ACP_HANDOFF=how, FAKE_ACP_HANDOFF_TEXT=DOC, **env)
-        mine.handoff_skill = str(self.skill)
+        mine.handoff_instructions = str(self.skill)
         return mine, lane, folder, self.handoffs_of(lane)
 
     def due_now(self, lane, words="words that make it due"):
@@ -1384,7 +1396,7 @@ class Handoff(unittest.TestCase):
         self.use(150000)
         # short listen calls, so the top of the listen loop, where the safe moment is taken, comes often
         mine, lane, _ = self.started("alone", wait=1, FAKE_ACP_HANDOFF="write")
-        mine.handoff_skill = str(self.skill)
+        mine.handoff_instructions = str(self.skill)
         one = mine._running[lane]
         cuts = []
         cut = one.api.cut
@@ -1448,8 +1460,8 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.prompts_seen()[-2].startswith("Card %s:" % card))
         # nothing of it is posted on any card, the blocked step included
         self.assertEqual(self.posts(), {**before, card: 1})
-        self.assertEqual(self.said(mine, "asked the agent of lane %s to write its handoff doc with the handoff skill "
-                                         "(try 1)" % lane), 1)
+        self.assertEqual(self.said(mine, "asked the agent of lane %s to write its handoff doc by Facilitator's handoff "
+                                         "instructions (try 1)" % lane), 1)
         self.assertEqual(self.said(mine, "the agent of lane %s wrote its handoff doc (%s, %d bytes)"
                                    % (lane, doc.name, len(DOC.encode()))), 1)
         self.assertEqual(self.said(mine, "auto mode blocked 1 step(s) in the handoff turn of lane %s" % lane), 1)
@@ -1687,7 +1699,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.said(mine, "a handoff of lane %s did not start: %s; its conversation goes on"
                                                 % (lane, why)), 15), mine.notes)
         card = self.say(lane, "Next", "words after the moment")
-        self.assertEqual(self.reply_of(card), "ECHO: words after the moment")
+        # nothing on the screen said so before: the next reply ends with one plain line saying why, once
+        self.assertEqual(self.reply_of(card), "ECHO: words after the moment\n\n" + lanes.cards.no_handoff_line(why))
+        again = self.say(lane, "After", "words after the line")
+        self.assertEqual(self.reply_of(again), "ECHO: words after the line")
         self.assertEqual(self.handoff_prompts(), [])
         self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 0))
         self.assertFalse(handoffs.exists())
@@ -2090,18 +2105,18 @@ class Handoff(unittest.TestCase):
         """The operator of the next run of the program, its handoff able to go ahead."""
         mine = self.generation(FAKE_ACP_HANDOFF_TEXT=DOC, **env)
         mine.wait_seconds = 2
-        mine.handoff_skill = str(self.skill)
+        mine.handoff_instructions = str(self.skill)
         for thread in mine.reload():
             thread.join(60)
         return mine
 
     def test_a_due_handoff_that_could_not_start_is_written_at_the_next_operator_start_and_the_next_card_starts_the_new_conversation(self):
         mine, lane, folder, _ = self.writes("due-restart")
-        mine.handoff_skill = str(self.root / "no-skill.md")
+        mine.handoff_instructions = str(self.root / "no-skill.md")
         self.due_now(lane)
-        self.assertTrue(until(lambda: self.said(mine, "did not start: the handoff skill is not installed"), 15))
+        self.assertTrue(until(lambda: self.said(mine, "did not start: Facilitator's handoff instructions are missing"), 15))
         mine.close_all()
-        # the skill is there again: the new operator brings the agent back and the doc is written with no card
+        # the instructions are there again: the new operator brings the agent back and the doc is written with no card
         again = self.again(FAKE_ACP_HANDOFF="write")
         self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), again.notes))
         self.assertTrue(until(lambda: again.running() == [], 15), again.notes)
@@ -2241,11 +2256,11 @@ class Handoff(unittest.TestCase):
 
     def test_a_due_handoff_whose_folder_is_renamed_is_written_at_once_in_the_new_folder(self):
         mine, lane, folder, handoffs = self.writes("rename-due")
-        mine.handoff_skill = str(self.root / "no-skill.md")
+        mine.handoff_instructions = str(self.root / "no-skill.md")
         self.due_now(lane)
-        self.assertTrue(until(lambda: self.said(mine, "did not start: the handoff skill is not installed"), 15))
-        # the skill is there again, and nothing of the agent runs: the folder's rename brings it back with no card
-        mine.handoff_skill = str(self.skill)
+        self.assertTrue(until(lambda: self.said(mine, "did not start: Facilitator's handoff instructions are missing"), 15))
+        # the instructions are there again, and nothing of the agent runs: the folder's rename brings it back with no card
+        mine.handoff_instructions = str(self.skill)
         new = folder.parent / "rename-due-renamed"
         folder.rename(new)
         with mock.patch.object(lanes, "now", lambda: LATER):
@@ -2508,7 +2523,7 @@ class Handoff(unittest.TestCase):
         notes = []
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
                            note=notes.append, session_meta={"marker": "meta"}, limits_file=str(limits))
-        mine.notes, mine.wait_seconds, mine.handoff_skill = notes, 2, str(self.skill)
+        mine.notes, mine.wait_seconds, mine.handoff_instructions = notes, 2, str(self.skill)
         self.addCleanup(mine.close_all)
         mine.start(lane, "claude", "", model, str(folder), name)
         return mine, lane, folder, self.handoffs_of(lane), limits
@@ -2659,7 +2674,7 @@ class Handoff(unittest.TestCase):
         self.goes_ahead()
         self.use(1000)
         mine = self.generation(FAKE_ACP_HANDOFF="write", FAKE_ACP_HANDOFF_TEXT=DOC, FAKE_ACP_HANDOFF_SECONDS="2")
-        mine.wait_seconds, mine.handoff_skill = 2, str(self.skill)
+        mine.wait_seconds, mine.handoff_instructions = 2, str(self.skill)
         pair = []
         for name in ("pair-a", "pair-b"):
             lane, folder = self.lane(name)
@@ -2789,7 +2804,7 @@ class Handoff(unittest.TestCase):
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
                            note=notes.append, session_meta={"marker": "meta"},
                            limits_file=str(limits) if limits else None)
-        mine.notes, mine.wait_seconds, mine.handoff_skill = notes, 2, str(self.skill)
+        mine.notes, mine.wait_seconds, mine.handoff_instructions = notes, 2, str(self.skill)
         self.addCleanup(mine.close_all)
         return mine
 
@@ -3058,7 +3073,10 @@ class Handoff(unittest.TestCase):
         # the next card starts the other agent right away, from no doc; the old conversation stays a past one
         self.use(20000)
         card = self.next_card(mine, lane, folder, "words for the other agent")
-        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        # its first reply ends with one plain line saying why there was no doc, the reason the log gave
+        self.assertTrue(kept["no_doc_why"])
+        self.assertEqual(self.reply_of(card),
+                         "ECHO: words for the other agent\n\n" + lanes.cards.no_doc_line(kept["no_doc_why"]))
         first = self.prompts_seen()[-1]
         self.assertNotIn(PREVIOUS_WORDS, first)
         told = self.told_of(lane)
@@ -3066,9 +3084,12 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.picked_up(), [])      # the old conversation was not picked up again
         self.assertTrue(until(lambda: self.entry(lane)["session"] == self.SESSIONS[new], 10), self.entry(lane))
         done = self.entry(lane)
-        self.assertEqual((done["agent"], done["past_sessions"], done.get("no_doc_for")),
-                         (new, [self.SESSIONS[old]], None))     # a new conversation's record has no such field
+        self.assertEqual((done["agent"], done["past_sessions"], done.get("no_doc_for"), done.get("no_doc_why")),
+                         (new, [self.SESSIONS[old]], None, None))     # a new conversation's record has no such field
         self.assertEqual(self.posts()[card], 1)
+        # once: the next reply of the new conversation carries no such line
+        again = self.say(lane, "Third", "words after the first reply")
+        self.assertEqual(self.reply_of(again), "ECHO: words after the first reply")
         return mine, lane
 
     def test_an_old_agent_that_writes_no_file_is_ended_and_the_other_agent_starts_with_no_doc(self):
@@ -3081,20 +3102,115 @@ class Handoff(unittest.TestCase):
         mine, lane = self.failed_switch("switch-none-codex", "codex", codex={"FAKE_CODEX_HANDOFF": "none"})
         self.assertEqual(len(self.handoff_prompts()), 1)
 
-    def test_an_old_agent_with_no_handoff_skill_is_switched_with_no_turn_and_no_doc(self):
+    def test_an_old_agent_with_no_handoff_instructions_is_switched_with_no_turn_and_no_doc(self):
         mine, lane, folder, handoffs = self.duo("switch-no-skill")
-        mine.handoff_skill = str(self.root / "no-such-skill" / "SKILL.md")
+        mine.handoff_instructions = str(self.root / "no-such-file" / "handoff-instructions.md")
         mine.follow(self.ASKS["claude"])
         self.assertTrue(until(lambda: mine.running() == [], 30), (self.entry(lane), mine.notes))
         self.assertEqual(self.handoff_prompts(), [])
         self.assertEqual((self.entry(lane)["state"], self.entry(lane)["no_doc_for"], self.entry(lane).get("handoff")),
                          ("off", self.ASKS["claude"], None))
-        self.assertTrue(self.said(mine, "the switch doc of lane %s was not written (the handoff skill is not "
-                                        "installed)" % lane), mine.notes)
+        self.assertTrue(self.said(mine, "the switch doc of lane %s was not written (Facilitator's handoff instructions "
+                                        "are missing)" % lane), mine.notes)
         card = self.next_card(mine, lane, folder, "words for the other agent")
-        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        # nothing on the screen said so before: the other agent's first reply ends with one plain line saying why
+        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent\n\n" + lanes.cards.no_doc_line(
+            "Facilitator's handoff instructions are missing"))
         self.assertEqual(self.entry(lane)["agent"], "codex")
         self.assertEqual(self.picked_up(), [])
+
+    # -- Facilitator's own handoff instructions: the turn names the file the operator ships, never a skill
+    def home_with_skills(self):
+        """A home folder that holds a handoff skill of the person's for each agent, which the turn never reads."""
+        home = tempfile.mkdtemp(prefix="home-", dir=str(self.root))
+        for where in (".claude", ".agents"):
+            skill = Path(home, where, "skills", "handoff", "SKILL.md")
+            skill.parent.mkdir(parents=True)
+            skill.write_text("A handoff skill of the person's own.\n")
+        return home
+
+    def names_the_shipped_file(self, prompt, home):
+        shipped = str(lanes.HERE / "handoff-instructions.md")
+        self.assertIn("Follow Facilitator's handoff instructions, which are in the file %s, to write the doc" % shipped,
+                      prompt)
+        for other in ("skill named handoff", "SKILL.md", home, "handoff skill"):
+            self.assertNotIn(other, prompt)
+
+    def test_a_threshold_handoff_turn_names_the_shipped_file_when_the_home_folder_holds_a_skill_of_its_own(self):
+        mine, lane, folder, handoffs = self.writes("shipped-threshold")
+        mine.handoff_instructions = None        # no file of a test's: the operator's own, which ships with it
+        home = self.home_with_skills()
+        with mock.patch.dict(os.environ, {"HOME": home}), mock.patch.object(lanes, "now", lambda: LATER):
+            self.due_now(lane)
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), (self.entry(lane), mine.notes))
+        asked = self.handoff_prompts()
+        self.assertEqual(len(asked), 1)
+        self.names_the_shipped_file(asked[0], home)
+        self.assertEqual(self.doc_of(handoffs, lane).read_text(), DOC)
+
+    def shipped_switch(self, old):
+        mine, lane, folder, handoffs = self.duo("shipped-" + old, old)
+        mine.handoff_instructions = None
+        home = self.home_with_skills()
+        with mock.patch.dict(os.environ, {"HOME": home}), mock.patch.object(lanes, "now", lambda: LATER):
+            mine.follow(self.ASKS[old])
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes))
+        asked = self.handoff_prompts()
+        self.assertEqual(len(asked), 1)
+        self.names_the_shipped_file(asked[0], home)
+        self.assertEqual(self.doc_of(handoffs, lane, self.OLD_NAMES[old]).read_text(), DOC)
+
+    def test_a_switch_turn_names_the_shipped_file_for_claude_code(self):
+        self.shipped_switch("claude")
+
+    def test_a_switch_turn_names_the_shipped_file_for_codex_too(self):
+        self.shipped_switch("codex")
+
+    def test_a_handoff_that_cannot_start_ends_the_projects_next_reply_with_one_plain_line_once(self):
+        mine, lane, folder, handoffs = self.writes("silent-never")
+        mine.handoff_instructions = str(self.root / "no-such-file" / "handoff-instructions.md")
+        self.due_now(lane)
+        self.assertTrue(until(lambda: self.said(mine, "did not start: Facilitator's handoff instructions are missing"), 15))
+        # still due: nothing was written, and the conversation goes on as it was
+        self.assertEqual((self.stage(lane), self.tries(lane), self.handoff_prompts()), ("due", 0, []))
+        line = lanes.cards.no_handoff_line("Facilitator's handoff instructions are missing")
+        self.assertEqual(line, "Facilitator could not hand this conversation off to a new one (Facilitator's handoff "
+                               "instructions are missing), so it goes on as it is.")
+        card = self.say(lane, "Next", "words after the skipped handoff")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the skipped handoff\n\n" + line)
+        # told once, not on every reply
+        again = self.say(lane, "After", "words after the line")
+        self.assertEqual(self.reply_of(again), "ECHO: words after the line")
+        self.assertEqual(self.said(mine, "did not start"), 1)
+
+    def test_a_conversation_that_skipped_its_handoff_for_want_of_the_file_hands_off_at_its_next_quiet_moment_once_it_is_there(self):
+        mine, lane, folder, handoffs = self.writes("skipped-then-there")
+        mine.handoff_instructions = str(self.root / "no-such-file" / "handoff-instructions.md")
+        self.due_now(lane)
+        self.assertTrue(until(lambda: self.said(mine, "did not start: Facilitator's handoff instructions are missing"), 15))
+        self.assertEqual(self.stage(lane), "due")
+        # an update brought the file: the conversation is still due and its handoff goes ahead when it is next quiet
+        mine.handoff_instructions = str(self.skill)
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            card = self.say(lane, "Next", "words after the file came")
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes))
+        self.assertEqual(self.board.card(card).get("reply"), "ECHO: words after the file came\n\n"
+                         + lanes.cards.no_handoff_line("Facilitator's handoff instructions are missing"))
+        self.assertEqual(self.doc_of(handoffs, lane).read_text(), DOC)
+        self.assertEqual(len(self.handoff_prompts()), 1)
+
+    def test_the_wait_while_the_plans_usage_is_at_the_mark_stays_silent_on_every_reply(self):
+        limits = self.root / "silent-limits.json"
+        limits.write_text(json.dumps({"seven_day": {"used_percentage": 98, "resets_at": time.time() + 3600}}))
+        mine, lane, folder, handoffs = self.duo("silent-limit", limits=limits)
+        self.due_now(lane)
+        self.assertTrue(until(lambda: self.said(mine, "did not start: the Claude plan's weekly limit is at 98%"), 15),
+                        mine.notes)
+        for words in ("words while it waits", "more words while it waits"):
+            card = self.say(lane, "Waiting", words)
+            self.assertEqual(self.reply_of(card), "ECHO: " + words)       # no line: the log alone says it
+        self.assertEqual((self.stage(lane), self.handoff_prompts()), ("due", []))
+        self.assertEqual(mine._running[lane].notice.line(), "")
 
     def test_an_old_agent_that_only_met_a_rate_limit_is_switched_with_no_doc_as_any_failure_is(self):
         # no false firing: a passing rate limit is no sign that the plan has run out, so no separate agent starts
@@ -3447,8 +3563,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.said(mine, "the other agent starts with no doc"), mine.notes)
         self.assertEqual(self.posts(), before)
         self.use(20000)
+        self.assertTrue(kept["no_doc_why"])
         card = self.next_card(mine, lane, folder, "words for the other agent")
-        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        self.assertEqual(self.reply_of(card),
+                         "ECHO: words for the other agent\n\n" + lanes.cards.no_doc_line(kept["no_doc_why"]))
         first = self.prompts_seen()[-1]
         self.assertNotIn(PREVIOUS_WORDS, first)
         told = self.told_of(lane)
@@ -3479,8 +3597,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.said(mine, "the other agent starts with no doc"), mine.notes)
         self.assertEqual((self.entry(lane)["handoff"], self.conversations(handoffs), self.picked_up()), (None, [], []))
         self.assertFalse(self.codex_sessions.exists())          # no separate agent was started
+        why = self.entry(lane)["no_doc_why"]
+        self.assertIn("its agent offers no session/load", why)
         card = self.next_card(mine, lane, folder, "words for the other agent")
-        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent\n\n" + lanes.cards.no_doc_line(why))
         self.assertEqual((self.entry(lane)["agent"], self.entry(lane)["session"]), ("codex", "fake-codex-1"))
 
     def test_a_request_for_an_ok_in_the_separate_agent_is_refused_at_once_and_posts_nothing(self):
@@ -3636,7 +3756,7 @@ class Owner:
         self.handoff_percent = None
         self.calls = []
         self.home = str(folder)         # the home folder every project folder is inside
-        self.handoff_skill = None
+        self.handoff_instructions = None
         self.limits_file = None
         self.environ = None
 
@@ -3661,8 +3781,8 @@ class Moment(unittest.TestCase):
         # it (Orchestrator._directories), and the handoff skill
         self.project = self.root / "demo"
         self.project.mkdir(parents=True)
-        self.owner.handoff_skill = self.root / "SKILL.md"
-        self.owner.handoff_skill.write_text("A stand-in for the handoff skill.\n")
+        self.owner.handoff_instructions = self.root / "SKILL.md"
+        self.owner.handoff_instructions.write_text("A stand-in for Facilitator's handoff instructions.\n")
         self.mine = lanes.Orchestrator(self.owner, "demo", "fake", "demo-opus-20261110_000000Z", "",
                                        str(self.project), "demo")
         self.mine.handoffs, _ = lanes.handoff_folder(self.owner.folder, "demo", "demo", LATER)
@@ -4282,6 +4402,8 @@ class Moment(unittest.TestCase):
         self.assertEqual(said, ["a handoff of lane demo did not start: the Claude plan's weekly Fable limit is at 98%, "
                                 "at or above 98%; its conversation goes on"])
         self.assertEqual(self.owner.record.get("demo")["handoff"]["tries"], 0)
+        # the wait while the plan's usage is at the mark is silent: the log says it, no reply does
+        self.assertEqual(claude.notice.line(), "")
 
     def test_each_reason_a_handoff_does_not_start_goes_to_the_log_once(self):
         limits = self.root / "claude-limits.json"
@@ -4296,10 +4418,10 @@ class Moment(unittest.TestCase):
             for _ in range(2):
                 self.assertIsNone(claude.write_handoff())
             self.owner.limits_file = None
-            skill, self.owner.handoff_skill = self.owner.handoff_skill, self.root / "no-skill.md"
+            skill, self.owner.handoff_instructions = self.owner.handoff_instructions, self.root / "no-skill.md"
             for _ in range(2):
                 self.assertIsNone(claude.write_handoff())
-            self.owner.handoff_skill = skill
+            self.owner.handoff_instructions = skill
             shutil.rmtree(str(claude.handoffs))
             Path(claude.handoffs).write_text("a file, not a folder")
             for _ in range(2):
@@ -4309,10 +4431,15 @@ class Moment(unittest.TestCase):
             for _ in range(2):
                 self.assertIsNone(claude.write_handoff())
         said = [n for n in self.owner.notes if "did not start" in n]
-        self.assertEqual(said, ["a handoff of lane demo did not start: %s; its conversation goes on" % why for why in (
-            "the Claude plan's weekly limit is at 99%, at or above 98%", "the handoff skill is not installed",
-            "something other than a folder is in the place of %s" % (self.owner.folder / "handoffs" / "demo"),
-            "its agent offers no added folders for a session, so it was not given the project's handoffs folder")])
+        whys = ("the Claude plan's weekly limit is at 99%, at or above 98%",
+                "Facilitator's handoff instructions are missing",
+                "something other than a folder is in the place of %s" % (self.owner.folder / "handoffs" / "demo"),
+                "its agent offers no added folders for a session, so it was not given the project's handoffs folder")
+        self.assertEqual(said, ["a handoff of lane demo did not start: %s; its conversation goes on" % why
+                                for why in whys])
+        # every reason but the plan's limit is told on the project's next reply, once each, in plain words
+        self.assertEqual(claude.notice.line(), "\n\n".join(lanes.cards.no_handoff_line(why) for why in whys[1:]))
+        self.assertEqual(claude.notice.line().count("Facilitator could not hand this conversation off"), 3)
         self.assertEqual(self.owner.record.get("demo")["handoff"]["stage"], "due")
         self.assertEqual(self.owner.record.get("demo")["handoff"]["tries"], 0)
 
@@ -4331,7 +4458,7 @@ class Moment(unittest.TestCase):
             given, self.mine.handoffs = self.mine.handoffs, None        # a session opened without it
             self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
             self.mine.handoffs = given
-            self.owner.handoff_skill = self.root / "no-skill.md"
+            self.owner.handoff_instructions = self.root / "no-skill.md"
             self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
 
     def test_a_left_handoff_an_earlier_operator_wrote_is_due_when_picked_up_with_its_tries_and_a_written_one_is_left_to_its_steps(self):
@@ -4745,35 +4872,153 @@ class Switching(unittest.TestCase):
 
 # -- the text the old agent is sent ------------------------------------------------------
 
-GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nYour code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).\n\nRun your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) and write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder, even where the handoff skill names another place.\n- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
-GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nRun your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) and write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder, even where the handoff skill names another place.\n- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
+GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nYour code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
+GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
+
+
+class ShippedInstructions(unittest.TestCase):
+    """Facilitator's own handoff instructions: the file the handoff message names, which ships with the operator."""
+
+    FILE = Path(lanes.__file__).resolve().parent / "handoff-instructions.md"
+    REL = "app/agent_operator/handoff-instructions.md"
+
+    def text(self):
+        return self.FILE.read_text(encoding="utf-8")
+
+    def test_the_file_is_one_of_the_operators_files_a_paired_server_is_given_and_is_placed_in_its_folder(self):
+        import operator_link
+        import update
+        self.assertEqual(lanes.HERE / lanes.HANDOFF_INSTRUCTIONS, self.FILE)
+        self.assertTrue(self.FILE.is_file())
+        self.assertIn(self.REL, operator_link.OPERATOR_FILES)
+        self.assertIn(self.REL, operator_link.BUNDLE)
+        files = operator_link.bundle(HERE.parent.parent)
+        self.assertEqual(files[self.REL], [self.text(), 0o600])
+        # an update (and a pairing) puts it flat in the operator's folder, where the operator's HERE is
+        self.assertTrue(update.operator_class(self.REL))
+        self.assertEqual(update.placed(self.REL, Path("/skill"), Path("/operator")),
+                         Path("/operator") / lanes.HANDOFF_INSTRUCTIONS)
+
+    def test_the_text_is_the_two_passes_nearly_word_for_word_with_exactly_three_things_left_out(self):
+        text = self.text()
+        for words in ("produce a handoff (catch-up) doc in two passes: first you write the doc, then you review it "
+                      "yourself.",
+                      "Run both passes in the same agent and context; do not spawn a fresh, zero-context agent to "
+                      "do the verification.",
+                      "## First pass: write", "## Second pass: verify",
+                      "Keep it descriptive, not prescriptive: describe where things actually stand rather than "
+                      "dictating what the next agent should do.",
+                      "that agent can pick up exactly where the current conversation is leaving off. Write in a "
+                      "clear, conversational manner. Be succinct, but do not drop information.",
+                      "Factual accuracy is paramount here: any falsehood in this doc would ruin the subsequent coding "
+                      "session, so verify with the utmost care.",
+                      "make sure nothing was invented or misstated. In particular: if the user did not opine on or "
+                      "approve something, do not claim they did. Check carefully for factual correctness.",
+                      "Hold the doc to two standards:", "Fix anything that falls short before finishing."):
+            self.assertIn(words, text)
+        # the two standards are a numbered list of two
+        self.assertEqual([line[:3] for line in text.splitlines() if re.match(r"\d+\. ", line)], ["1. ", "2. "])
+        # left out: the line placing the doc in the project's internal folder, the frontmatter skill's reference, and
+        # the skill's own frontmatter with its trigger; the operator names the file and gives the frontmatter
+        for gone in ("internal", "frontmatter", "YAML", "convention", "/handoff", "name: handoff", "description:",
+                     "---", "skill"):
+            self.assertNotIn(gone, text)
+        self.assertTrue(text.startswith("These instructions produce"))
+        # nothing of a person's or a machine's: no home path, address or link, and nothing of the account
+        # the tests run under, its login or a word of its full name (five letters or more)
+        try:
+            import pwd
+            account = pwd.getpwuid(os.getuid())
+            own = [account.pw_name, *re.split(r"[\s,]+", account.pw_gecos)]
+        except (ImportError, KeyError):
+            import getpass
+            own = [getpass.getuser()]
+        for personal in ("/users/", "/home/", "@", "http", "~", *(w.lower() for w in own if len(w) >= 5)):
+            self.assertNotIn(personal, text.lower())
+
+    def test_the_message_names_the_file_as_facilitators_handoff_instructions_never_as_a_skill(self):
+        path = str(self.FILE)
+        for text in (lanes.cards.handoff_text(75, 67, path, "/h/doc.md", "20261106"),
+                     lanes.cards.switch_text("Codex", path, "/h/doc.md", "20261106"),
+                     lanes.cards.switch_text("Claude Code", path, "/h/doc.md", "20261106"),
+                     lanes.cards.separate_text(*SEPARATE_ARGS, None, path, "/h/doc.md", "20261106")):
+            self.assertIn("Follow Facilitator's handoff instructions, which are in the file %s" % path, text)
+            self.assertIn("it is Facilitator's own and is not a skill, so no skill of yours stands in for it", text)
+            for old in ("skill named handoff", "handoff skill", "Run your handoff", "SKILL.md", ".claude", ".agents"):
+                self.assertNotIn(old, text)
+
+    def test_the_operator_names_its_own_file_and_asks_no_home_folder_for_a_skill(self):
+        with tempfile.TemporaryDirectory() as home:
+            for where in (".claude", ".agents"):
+                skill = Path(home, where, "skills", "handoff", "SKILL.md")
+                skill.parent.mkdir(parents=True)
+                skill.write_text("A skill of the home folder.\n")
+            owner = types.SimpleNamespace(environ={"HOME": home}, handoff_instructions=None)
+            asked = mock.Mock(side_effect=AssertionError("a home folder was asked"))
+            with mock.patch.dict(os.environ, {"HOME": home}), mock.patch("os.path.expanduser", asked):
+                self.assertEqual(lanes._instructions_file(owner), str(self.FILE))
+                self.assertEqual(lanes._instructions_file(types.SimpleNamespace()), str(self.FILE))
+            asked.assert_not_called()
+            self.assertFalse(hasattr(lanes, "HANDOFF_SKILL"))
+            owner.handoff_instructions = "/t/own.md"        # a test's own file
+            self.assertEqual(lanes._instructions_file(owner), "/t/own.md")
+
+
+class NoticeLines(unittest.TestCase):
+    """The lines a reply ends with, once each (cards.Notice), and the words of the two this change adds."""
+
+    def test_lines_wait_in_order_once_each_and_a_posted_line_leaves_one_added_since(self):
+        cards = lanes.cards
+        notice = cards.Notice(cards.MANUAL_LINE)
+        notice.add(cards.no_handoff_line("why"))
+        notice.add(cards.no_handoff_line("why"))
+        notice.add("")
+        told = notice.line()
+        self.assertEqual(told, cards.MANUAL_LINE + "\n\n" + cards.no_handoff_line("why"))
+        notice.add("A line that came meanwhile.")
+        notice.posted(told)
+        self.assertEqual(notice.line(), "A line that came meanwhile.")
+        notice.posted("")
+        notice.posted("A line that came meanwhile.")
+        self.assertEqual(notice.line(), "")
+        self.assertEqual(cards.Notice().line(), "")
+
+    def test_the_two_lines_are_one_plain_sentence_each_with_the_reason_in_brackets_and_no_full_stop_before_it_ends(self):
+        self.assertEqual(
+            lanes.cards.no_handoff_line("its session was opened without the project's handoffs folder."),
+            "Facilitator could not hand this conversation off to a new one (its session was opened without the "
+            "project's handoffs folder), so it goes on as it is.")
+        self.assertEqual(
+            lanes.cards.no_doc_line("no file was written\nat the path its turn named"),
+            "Facilitator could not write a handoff doc for the switch of this project's agent (no file was written at "
+            "the path its turn named), so this conversation starts without one.")
 
 
 class SwitchText(unittest.TestCase):
     def test_the_threshold_handoffs_text_is_unchanged_byte_for_byte(self):
-        # guard: GOLDEN_WITH and GOLDEN_WITHOUT are what cards.handoff_text gave before the opening and the body
-        # were split, for a conversation with a code name and a worker's note, and for one with neither
-        self.assertEqual(lanes.cards.handoff_text(75, 67, "/s/SKILL.md", "/h/doc.md", "20261106",
+        # guard: GOLDEN_WITH and GOLDEN_WITHOUT are what cards.handoff_text gives, for a conversation with a code name
+        # and a worker's note, and for one with neither (the text of the file that ships is its own test, below)
+        self.assertEqual(lanes.cards.handoff_text(75, 67, "/s/handoff-instructions.md", "/h/doc.md", "20261106",
                                                   [("w", "mc1", "/h/worker.md")], name="haiku-default-irm-06-1"), GOLDEN_WITH)
-        self.assertEqual(lanes.cards.handoff_text(80, 67, "/s/SKILL.md", "/h/doc.md", "20261106"), GOLDEN_WITHOUT)
+        self.assertEqual(lanes.cards.handoff_text(80, 67, "/s/handoff-instructions.md", "/h/doc.md", "20261106"), GOLDEN_WITHOUT)
 
     def test_the_switch_text_says_where_the_work_moves_and_shares_the_threshold_texts_body(self):
-        threshold = lanes.cards.handoff_text(75, 67, "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-default-irm-06-1")
-        switch = lanes.cards.switch_text("Codex", "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-default-irm-06-1")
+        threshold = lanes.cards.handoff_text(75, 67, "/s/handoff-instructions.md", "/h/doc.md", "20261106", name="haiku-default-irm-06-1")
+        switch = lanes.cards.switch_text("Codex", "/s/handoff-instructions.md", "/h/doc.md", "20261106", name="haiku-default-irm-06-1")
         self.assertEqual(switch.split("\n\n")[0] + "\n\n" + switch.split("\n\n")[1],
                          "This message is from Facilitator's operator, not from a card. The person switched this "
                          "project's agent to Codex in Facilitator's Settings, so the project's work moves to a new "
                          "conversation on Codex, which starts from the handoff doc you write now. The new "
                          "conversation receives the doc in its first message, beside the project's cards, and knows "
                          "nothing else of this conversation.\n\n" + lanes.cards.HANDOFF_NAME % "haiku-default-irm-06-1")
-        marker = "Run your handoff skill"
+        marker = "Follow Facilitator's handoff instructions"
         self.assertEqual(switch[switch.index(marker):], threshold[threshold.index(marker):])
         self.assertNotIn("context window", switch)
         self.assertNotIn("threshold", switch.split(marker)[0])
 
     def test_the_switch_text_names_the_notes_workers_left_and_has_no_name_line_without_a_name(self):
         notes = [("opus-irm-15-1/sonnet-irm-15-2", "mc1", "/h/worker-1.md")]
-        text = lanes.cards.switch_text("Claude Code", "/s/SKILL.md", "/h/doc.md", "20261106", notes)
+        text = lanes.cards.switch_text("Claude Code", "/s/handoff-instructions.md", "/h/doc.md", "20261106", notes)
         self.assertNotIn("Your code name is", text)
         self.assertTrue(text.endswith(lanes.cards.HANDOFF_NOTES % "- opus-irm-15-1/sonnet-irm-15-2, for card mc1: "
                                                                   "/h/worker-1.md"))
@@ -4805,8 +5050,9 @@ def separate_expected(partial=None):
         "began from one, its first message holds it. That file, the earlier docs and the project's own files are your "
         "only sources: read as much of the conversation as you need, from the end back, to know where the work "
         "stands.\n\n"
-        "Run your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) on what you read, and "
-        "write the doc to exactly this file, in this project's own handoffs folder, which you can write in:\n\n"
+        "Follow Facilitator's handoff instructions, which are in the file /s/handoff-instructions.md, on what you "
+        "read. Read that file first: it is Facilitator's own and is not a skill, so no skill of yours stands in for "
+        "it. Write the doc to exactly this file, in this project's own handoffs folder, which you can write in:\n\n"
         "/h/doc.md\n\n" + shared +
         "- The doc is haiku-default-irm-06-1's handoff: name haiku-default-irm-06-1 as the conversation it hands on, and name earlier "
         "conversations and workers by the code names it uses. In the description, say that a separate Codex agent wrote "
@@ -4815,8 +5061,9 @@ def separate_expected(partial=None):
         "or asked for something the conversation does not show them saying; where something is unclear, say so in the "
         "doc.\n"
         "- In this turn, change no file but the doc, post nothing on any card, start no worker or background command, "
-        "and ask the person nothing: no one can answer you here, and a request for an OK is refused. Where the handoff "
-        "skill, or a skill it calls, says to ask the person, make the choice yourself and write it into the doc.\n"
+        "and ask the person nothing: no one can answer you here, and a request for an OK is refused. Where "
+        "Facilitator's handoff instructions, or anything you read for them, say to ask the person, make the choice "
+        "yourself and write it into the doc.\n"
         "- Once the doc is written and checked, end your turn with its path as your last message.")
 
 
@@ -4824,11 +5071,11 @@ class SeparateText(unittest.TestCase):
     """The words of the separate agent's message and of the reply when both plans are used up."""
 
     def test_the_separate_agents_message_is_the_plans_words_with_the_shared_file_and_frontmatter_rules(self):
-        text = lanes.cards.separate_text(*SEPARATE_ARGS, None, "/s/SKILL.md", "/h/doc.md", "20261106")
+        text = lanes.cards.separate_text(*SEPARATE_ARGS, None, "/s/handoff-instructions.md", "/h/doc.md", "20261106")
         self.assertEqual(text, separate_expected())
 
     def test_a_partial_doc_is_named_inside_a_sentence_never_on_a_line_of_its_own(self):
-        text = lanes.cards.separate_text(*SEPARATE_ARGS, "/h/handoff-part.md", "/s/SKILL.md", "/h/doc.md", "20261106")
+        text = lanes.cards.separate_text(*SEPARATE_ARGS, "/h/handoff-part.md", "/s/handoff-instructions.md", "/h/doc.md", "20261106")
         self.assertEqual(text, separate_expected("/h/handoff-part.md"))
         lines = text.splitlines()
         self.assertNotIn("/h/handoff-part.md", lines)
@@ -5212,7 +5459,7 @@ class Elsewhere(unittest.TestCase):
         self.project = self.root / "demo"
         self.project.mkdir()
         self.skill = self.root / "SKILL.md"
-        self.skill.write_text("A stand-in for the handoff skill.\n")
+        self.skill.write_text("A stand-in for Facilitator's handoff instructions.\n")
         for patch in (mock.patch.object(lanes, "now", lambda: LATER),):
             patch.start()
             self.addCleanup(patch.stop)
@@ -5221,7 +5468,7 @@ class Elsewhere(unittest.TestCase):
                                         "codex": {"label": "Codex", "plan": "ChatGPT", "limit_error": "codex"}},
                                  note=self.notes.append)
         self.lanes.setting = "gpt-6-astra"          # the setting asks for Codex, which this conversation is not on
-        self.lanes.handoff_skill = str(self.skill)
+        self.lanes.handoff_instructions = str(self.skill)
         self.handoffs, _ = lanes.handoff_folder(self.folder, "demo", "Demo", LATER)
         self.partial = Path(self.handoffs) / "handoff-partial.md"
         self.before = {"stage": "due", "since": 5, "doc": None, "tries": 2}

@@ -1073,11 +1073,16 @@ class Operator(unittest.TestCase):
         except lanes.Refusal:
             pass
 
-    def answered(self, lane, title):
+    # why the old agent wrote no handoff doc for a switch here (its stand-in writes no file), which the other agent's
+    # first reply ends with, in one plain line
+    NO_DOC = lanes.cards.no_doc_line("no file was written at the path its turn named")
+
+    def answered(self, lane, title, line=None):
+        """A card the agent answers, with line (if any) ending its reply."""
         card = self.board.new_card(lane, title)
         self.board.say(card, "words of " + title)
-        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40), "ECHO: words of " + title,
-                         self.notes[-8:])
+        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40),
+                         "ECHO: words of " + title + ("\n\n" + line if line else ""), self.notes[-8:])
         return card
 
     def model_seen(self, agent, card):
@@ -1154,7 +1159,7 @@ class Operator(unittest.TestCase):
         self.pick("gpt-6-astra")
         self.assertTrue(until(lambda: lane not in self.lanes.running(), 20), self.notes[-5:])
         self.assertEqual(self.entry(lane)["state"], "off")
-        second = self.answered(lane, "Second")
+        second = self.answered(lane, "Second", self.NO_DOC)
         after = self.entry(lane)
         self.assertEqual((after["agent"], after["model"], after["follows"], after["effort"]),
                          ("codex", "6 Astra", "gpt-6-astra", "xhigh"))
@@ -1223,7 +1228,7 @@ class Operator(unittest.TestCase):
         self.pick_all(harness="codex")
         self.assertTrue(until(lambda: lane not in self.lanes.running(), 20), self.notes[-5:])
         self.assertEqual(self.entry(lane)["state"], "off")
-        second = self.answered(lane, "Second")
+        second = self.answered(lane, "Second", self.NO_DOC)
         after = self.entry(lane)
         self.assertEqual((after["agent"], after["model"], after["follows"]), ("codex", "6 Astra", "|codex|"))
         self.assertEqual(self.model_seen("codex", second), "gpt-6-astra")
