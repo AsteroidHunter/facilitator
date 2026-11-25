@@ -106,12 +106,13 @@ test("the floor the engine sets, and floor and fit at the floor and at the large
     const needs = floor.floor_w * (PORTRAIT_ASPECT + 0.06);
     const tallest = Math.max(...displays.map(a => a.height - frame[1]));
     out.d = { displays, titleBar: frame[1], tallestContent: tallest, portraitNeedsMoreThan: needs,
-              narrowPortraitBelow: atFloor.leftMid.right * (PORTRAIT_FLOOR + MODE_HYST) };
+              narrowPortraitBelow: atFloor.leftMid.right * (PORTRAIT_FLOOR - MODE_HYST) };
     if (tallest > needs) {
       const area = displays.find(a => a.height - frame[1] === tallest);
-      await h.within(app.evaluate((electron, a) => {
-        globalThis.facilitatorTest.boardWindow().setBounds({ x: a.x, y: a.y, width: floor.floor_w, height: a.height });
-      }, area), 5000);
+      // the function runs in the app's main process, so the width goes in with the area
+      await h.within(app.evaluate((electron, { a, width }) => {
+        globalThis.facilitatorTest.boardWindow().setBounds({ x: a.x, y: a.y, width, height: a.height });
+      }, { a: area, width: floor.floor_w + frame[0] }), 5000);
       await h.sleep(300);
       await settledFit(board, (await h.windowFacts(app)).content);
       const phone = await h.waitFor(() => board.evaluate(() =>

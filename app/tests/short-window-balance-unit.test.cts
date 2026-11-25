@@ -13,7 +13,7 @@ const HTML = fs.readFileSync(path.join(process.env.MAC_PHONE_SOURCE_ROOT || path
 
 interface Bounds { top: number; right: number; bottom: number; any: boolean }
 interface Fit { scale: number; tx: number; ty: number; mode: string }
-type Fitter = (w: number, h: number, all: Bounds, card: Bounds) => Fit;
+type Fitter = (w: number, h: number, all: Bounds, card: Bounds, right?: Bounds) => Fit;
 
 const BAR = 41;          // STAGE_BAR, checked against the page below
 const INSET = 6;         // the frame's inner foot sits this far above the window's bottom
@@ -30,7 +30,7 @@ function machine(balanced: boolean): Fitter {
   assert.match(HTML, new RegExp(`STAGE_BAR = ${BAR};`), "the bar's height changed: update BAR");
   let source = extractFitStage();
   if (!balanced) {
-    const cut = source.replace(/\n\s*if \(cardBox\.any\)\{[\s\S]*?\n {4}\}\n/, "\n");
+    const cut = source.replace(/\n\s*if \(cardBox\.any\)\{[\s\S]*?\n {2}\}\n/, "\n");
     assert.notEqual(cut, source, "the balance block was not found in fitStage");
     source = cut;
   }
@@ -53,9 +53,9 @@ function machine(balanced: boolean): Fitter {
     function applyRespNav(){} function seatPagePill(){} function magicSync(){}
   `;
   const tail = `
-    return (w, h, all, mainBox) => {
+    return (w, h, all, mainBox, right) => {
       innerWidth = w; innerHeight = h;
-      bounds = { all, main: mainBox, leftmid: { ...all, right: mainBox.right }, right: { top: 0, right: 1, bottom: 1, any: false } };
+      bounds = { all, main: mainBox, leftmid: { ...all, right: mainBox.right }, right: right || { top: 0, right: 1, bottom: 1, any: false } };
       fitStage();
       return { scale: stageScale, tx: stageTx, ty: stageTy, mode: respMode };
     };
@@ -108,5 +108,19 @@ test("at every height the board only rises, and a raised board is balanced or at
       const even = Math.abs(above(got, CARD) - below(got, CARD, h)) < 1e-9;
       assert.ok(even || Math.abs(got.ty + ALL.top * got.scale) < 1e-9, `${h} is balanced or at the bar`);
     }
+  }
+});
+
+test("the two-pane view, with the right column shown, is balanced the same way", () => {
+  const shipped = machine(true), plain = machine(false);
+  const all: Bounds = { ...ALL, right: 1400 };
+  const right: Bounds = { top: 30, right: 1400, bottom: 700, any: true };
+  for (const [w, h] of [[1000, 865], [900, 800]]) {
+    const got = shipped(w, h, all, CARD, right), was = plain(w, h, all, CARD, right);
+    assert.equal(got.mode, "twopane", `${w}x${h} is the two-pane view`);
+    assert.ok(below(was, CARD, h) < above(was, CARD), `${w}x${h} starts with less room under the card`);
+    assert.equal(got.scale, was.scale, `${w}x${h} keeps its size`);
+    assert.equal(got.tx, was.tx, `${w}x${h} keeps its sideways place`);
+    assert.ok(Math.abs(above(got, CARD) - below(got, CARD, h)) < 1e-9, `${w}x${h} is balanced`);
   }
 });
