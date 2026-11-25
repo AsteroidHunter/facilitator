@@ -189,6 +189,8 @@ interface PhoneDrawerFitAnimation {
   finished: Promise<unknown>;
   cancel(): void;
   land(): void;
+  // set to null by the page once it puts the run away
+  timeline?: unknown;
 }
 // a class change the stand-in class lists of phone-drawer-fit.test.cts record for
 // the page's mutation observers

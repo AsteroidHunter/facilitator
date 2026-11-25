@@ -2075,7 +2075,11 @@ test("control shift period does for the box what control shift comma does for th
   assert.deepEqual(ends(part("window")!, "transform"), ["translate3d(0px, 120px, 0px)", "translate3d(0px, 90px, 0px)"]);
   assert.deepEqual(ends(part("card")!, "transform"), ["translate(0px, 120px)", "translate(0px, 90px)"]);
   assert.ok(["drawer", "window", "card"].every(name => !part(name)!.opts.delay), "the card glides from the moment the box sets out");
+  const crossed = live();
   await finishAll();
+  // the crossing put away for good once it is in: cancelled, then off the page's timeline,
+  // which Safari otherwise keeps every one of, keyframes and all, for as long as the page is open
+  assert.ok(crossed.length > 0 && crossed.every(a => a.cancelled && a.timeline === null), "the crossing's keyframes were kept");
   assert.ok(!classes.has("swapface") && classes.has("boxface"), "the list was left on show once the box was in");
   assert.equal(live().length, 0, "something was left playing");
   assert.deepEqual(calls, ["settled"], "the drawer was not settled once the box was in");

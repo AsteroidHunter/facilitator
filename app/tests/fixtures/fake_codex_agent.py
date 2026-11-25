@@ -110,7 +110,8 @@ starts a subagent as the pinned adapter reports a spawn_agent (a call "Start sub
 worker" whose rawInput is {agentThreadId, agentPath: /root/worker, activityKind: started},
 then its completed update) and ends its turn; FAKE_CODEX_LATE_DELAY seconds later (0.5 by
 default) the subagent's end comes with no prompt open ("Complete subagent worker", naming the
-thread). A prompt with lines that hold "(path /root/NAME)" is a message to carry those
+thread). FAKE_CODEX_CARRY_ONLY_CARDS "1": the operator's message that tells of cut-off subagents carries none on
+(only a card's text that lists them does). A prompt with lines that hold "(path /root/NAME)" is a message to carry those
 subagents on: for each, a call "Interact with subagent NAME" (activityKind interacted, the
 thread child-thread-NAME, as followup_task reports it) and its completed update, then the turn
 ends with "Carried on: NAME." and, later as above, each one's end. A prompt that holds "say
@@ -563,6 +564,13 @@ def prompt(ident, text, session):
         reply(ident, {"stopReason": "end_turn"})
         return
     carried = [line.split("(path ", 1)[1].split(")", 1)[0] for line in text.splitlines() if "(path /root/" in line]
+    if carried and os.environ.get("FAKE_CODEX_CARRY_ONLY_CARDS") == "1" \
+            and text.startswith("This message is from Facilitator's operator"):
+        # the message that tells of cut-off subagents carries none on; a card's text listing them does
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
+                "content": {"type": "text", "text": "Not carrying on yet."}})
+        reply(ident, {"stopReason": "end_turn"})
+        return
     if carried:
         names = [path.rstrip("/").rsplit("/", 1)[-1] for path in carried]
         for path, name in zip(carried, names):

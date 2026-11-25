@@ -686,6 +686,7 @@ class Rules(unittest.TestCase):
             [{"lane": "a", "state": "running", "working": ["c"]}],
             [{"lane": "a", "state": "running", "working": []}, {"lane": "b", "state": "running", "workers": [{"card": "c"}]}],
             [{"lane": "a", "state": "running", "cut_off_workers": [{"card": "c", "name": "n"}]}],
+            [{"lane": "a", "state": "running", "workers": [{"card": "c", "name": "n", "ended": "completed"}]}],
             [{"lane": "a", "state": "running", "handoff": {"stage": "writing"}}],
             [{"lane": "a", "state": "running", "handoff": {"stage": "done"}}],
             [{"lane": "a", "state": "stopped", "working": ["c"]}, {"lane": 3, "state": "running", "working": ["c"]}, "odd"],
@@ -726,6 +727,17 @@ class Rules(unittest.TestCase):
                 self.assertEqual(agent_operator.in_a_turn({**server, "mac": True}), ["mac"])
         finally:
             shutil.rmtree(str(root), ignore_errors=True)
+
+    def test_a_lane_whose_record_holds_only_an_ended_worker_whose_result_waits_counts_as_at_work(self):
+        folder = Path(tempfile.mkdtemp(prefix="su-rule-"))
+        try:
+            ended = {"card": "c", "name": "n", "id": "a1", "ended": "completed"}
+            (folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [
+                {"lane": "a", "state": "running", "working": [], "workers": [ended], "cut_off_workers": []}]}))
+            self.assertEqual(update.mid_turn(folder), ["a"])
+            self.assertEqual(lanes.mid_turn(folder), ["a"])
+        finally:
+            shutil.rmtree(str(folder), ignore_errors=True)
 
     def test_the_update_reads_the_word_by_the_macs_own_rule(self):
         root = Path(tempfile.mkdtemp(prefix="su-word-")).resolve()

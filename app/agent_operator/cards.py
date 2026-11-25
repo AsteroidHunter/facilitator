@@ -308,6 +308,8 @@ CUT_OFF_ITEM = {"claude": "- %s (agent ID %s)", "codex": "- %s (path %s)"}
 CUT_OFF_NO_ID = {"claude": "- %s (its agent ID is in the result of the call that started it)",
                  "codex": "- %s (its path is in the result of the call that started it)"}
 CUT_OFF_GONE_ITEM = "- %s"
+# a worker of the earlier conversation that had ended, whose result was not posted (lanes.py _gone_ended)
+CUT_OFF_GONE_ENDED_ITEM = "- %s (it had already ended, and what that conversation wrote about it was not posted)"
 CUT_OFF_UNNAMED = {"claude": "the workers you started for it (each one's agent ID is in the result of the call that "
                              "started it)",
                    "codex": "the workers you started for it (each one's path is in the result of the call that "
@@ -378,6 +380,14 @@ MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any s
 LATE_NOTE = ("Work you started for card %s ended after the turn you started it in closed:\n%s\n\nCheck the result. "
              "What you write in answer to this message is posted on card %s, unless you post on that card yourself.")
 LATE_WORK = "- %s (%s)"
+# the same, for work that ended before Facilitator quit (or the agent stopped), whose result was not posted
+# (lanes.py _restore_ended): the cause, and each worker with its agent ID
+LATE_RESTART_NOTE = ("This message is from Facilitator's operator, not from a card. {Cause} after work you started "
+                     "for card %s ended and before what you wrote about it was posted:\n%s\n\nCheck the result: "
+                     "your report on it may not be in your conversation, so look at what each worker left (its "
+                     "branch, files and commits). What you write in answer to this message is posted on card %s, "
+                     "unless you post on that card yourself.")
+LATE_RESTART_WORK = "- %s (%s; agent ID %s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
 # above a message for a card sent while the agent's turns on other cards are still open (lanes.py, several messages in
@@ -1042,11 +1052,15 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
     finish whatever it was doing for the card there itself (CUT_OFF_OWN_TURN).
     gone: the conversation that started them could not be picked up again, so
     the agent cannot reach them: it is told only their names and the card's
-    title (when the board shows it), to check what each left. cause: what stopped the agent
+    title (when the board shows it), to check what each left; one that had
+    ended with what was written about it not posted (ended_unposted) says so
+    on its line. cause: what stopped the agent
     (cause_words), None for a real quit, which is the only time the words say Facilitator quit."""
     if gone:
-        names = [str(one.get("name") if isinstance(one, dict) else one).strip() for one in workers or ()]
-        listed = "\n".join(CUT_OFF_GONE_ITEM % name for name in names if name) or CUT_OFF_UNNAMED[_kind(agent)]
+        items = [(str(one.get("name") if isinstance(one, dict) else one).strip(),
+                  CUT_OFF_GONE_ENDED_ITEM if isinstance(one, dict) and one.get("ended_unposted") else CUT_OFF_GONE_ITEM)
+                 for one in workers or ()]
+        listed = "\n".join(item % name for name, item in items if name) or CUT_OFF_UNNAMED[_kind(agent)]
         named = ' ("%s")' % " ".join(str(title).split())[:200] if title else ""
         return _say(CUT_OFF_GONE_FOR, cause) % (card, named, listed, card)
     lines = _worker_lines(workers, agent)
@@ -1420,12 +1434,21 @@ def new_omni(board, lane, op):
     return made["id"]
 
 
-def late_text(card, works):
+def late_text(card, works, restarted=False, cause=None):
     """The message, with no card attached, telling an agent that work it started
     for card ended after the turn it started it in closed: the card the agent
     tied it to (the runbook's /worker-card call), else the card of that turn.
-    works: (title, status) for each, status completed or failed."""
-    lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status in works]
+    works: (title, status) for each, status completed or failed, and for a
+    restarted one an agent ID as a third item. restarted: the work ended
+    before a restart (or the agent's stop) and what the agent wrote about it
+    was not posted (LATE_RESTART_NOTE); cause is what stopped the agent
+    (cause_words), None for a quit."""
+    if restarted:
+        lines = [LATE_RESTART_WORK % (w[0] or LATE_UNNAMED, LATE_STATUS.get(w[1], w[1]), w[2])
+                 if len(w) > 2 and w[2] else LATE_WORK % (w[0] or LATE_UNNAMED, LATE_STATUS.get(w[1], w[1]))
+                 for w in works]
+        return _say(LATE_RESTART_NOTE, cause) % (card, "\n".join(lines), card)
+    lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status, *_ in works]
     return LATE_NOTE % (card, "\n".join(lines), card)
 
 
