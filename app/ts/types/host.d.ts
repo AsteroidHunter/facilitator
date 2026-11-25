@@ -211,6 +211,7 @@ type RowTick = (typed?: unknown) => void;
 // (titleLimit, titleScrolled)
 interface CardTitle extends HTMLElement {
   titleLimited?: boolean;
+  titleHold?: number;
 }
 
 // every card's parts by its id (els)

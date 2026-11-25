@@ -10532,6 +10532,7 @@ function fitTitle(t: HTMLElement | null | undefined){
   const s = t.style, top = t.scrollTop || 0;
   s.removeProperty("font-size");
   s.removeProperty("line-height");
+  for (const p of TITLE_ELLIPSIS) s.removeProperty(p);
   const cs = getComputedStyle(t), base = parseFloat(cs.fontSize), ratio = parseFloat(cs.lineHeight) / base;
   let fit = { size: base, over: false };
   if (base > 0 && ratio > 0 && titleLines(t) > TITLE_LINES){
@@ -10552,10 +10553,19 @@ function fitTitle(t: HTMLElement | null | undefined){
   if (card && fit.size < base) card.style.setProperty("--title-size", fit.size + "px");
   else if (card) card.style.removeProperty("--title-size");
   if (!fit.over){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
+  // the phone shows every line of a title while it is renamed, so no box holds it
+  // to two; at rest the cut ends in an ellipsis (the Mac keeps its own cut)
+  if (!keyboardTitle && t.isContentEditable){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
   s.setProperty("max-height", TITLE_LINES * titlePitch(t) + "px");
   s.setProperty("overflow", "hidden");
+  if (!keyboardTitle){
+    s.setProperty("display", "-webkit-box");
+    s.setProperty("-webkit-box-orient", "vertical");
+    s.setProperty("-webkit-line-clamp", String(TITLE_LINES));
+  }
   t.scrollTop = t.isContentEditable ? top : 0;
 }
+const TITLE_ELLIPSIS = ["display", "-webkit-box-orient", "-webkit-line-clamp"];
 
 // the line of a title the caret (the moving end of a selection) stands on, by the
 // line starts tops, or -1 when it is not in the title or has no box
@@ -10720,7 +10730,11 @@ function titleRoomAt(t: HTMLElement, text: string, r?: AbstractRange | null){
   const taken = document.createRange();
   taken.setStart(r.startContainer, r.startOffset);
   taken.setEnd(r.endContainer, r.endOffset);
-  return titleRoom(part => titleFitsCards(t, r, part), text, taken.toString().length);
+  // on the phone a title longer than the limit takes typing again, up to the length
+  // it had when the rename began (titleHold)
+  const hold = keyboardTitle ? undefined : (t as CardTitle).titleHold, rest = t.textContent.length - taken.toString().length;
+  return titleRoom(part => titleFitsCards(t, r, part) || (hold != null && rest + part.length <= hold),
+    text, taken.toString().length);
 }
 
 // the typing limit, on beforeinput in a title being renamed: what would put words
@@ -10741,6 +10755,16 @@ function titleLimit(e: InputEvent, t: HTMLElement){
   if (room) document.execCommand("insertText", false, room);
 }
 
+// the phone's keyboard sends the Return a title has just taken on to whatever holds the
+// focus once the key's handler is over, and the title's Enter moves the focus to the
+// reply box, so the reply box would take it as a new line. the line break that follows
+// the key is refused, for the moment it takes to arrive
+function swallowEnterInput(){
+  const refuse = (e: Event) => { if (/^insert(LineBreak|Paragraph)$/.test((e as InputEvent).inputType)) e.preventDefault(); };
+  document.addEventListener("beforeinput", refuse, true);
+  setTimeout(() => document.removeEventListener("beforeinput", refuse, true), 100);
+}
+
 // a just-created card: the cursor starts in the title; Enter saves the name
 // and drops the cursor into the message input. keepOnLeave is the Mac board's new
 // card: with no name typed the box stays open when the window itself loses the focus
@@ -10758,6 +10782,7 @@ function editTitle(id: string, opts?: { fromClick?: boolean; keepOnLeave?: boole
   // asks for none. the keyboard reads this as the focus arrives, so it comes first
   t.setAttribute("writingsuggestions", "false");
   if (old === "…") t.textContent = "";
+  t.titleHold = keyboardTitle ? undefined : t.textContent.length;
   // a title cut at its second line keeps its two line box while it is renamed and
   // scrolls in it to the caret; what would be typed or pasted is held to two lines
   fitTitle(t);
@@ -10815,7 +10840,10 @@ function editTitle(id: string, opts?: { fromClick?: boolean; keepOnLeave?: boole
     if (controlShiftEnter(e)){ commit(); el.ta.focus(); return; }
     // the name keeps the keys it is typed with; a command of the page's goes on
     if (!pageChord(e)) e.stopPropagation();
-    if (e.key === "Enter" && !e.altKey){ e.preventDefault(); commit(); el.ta.focus(); }
+    if (e.key === "Enter" && !e.altKey){
+      e.preventDefault(); commit(); el.ta.focus();
+      if (!keyboardTitle) swallowEnterInput();
+    }
     else if (keyboardTitle && e.key === "Tab"){ e.preventDefault(); commit(); if (e.shiftKey) cardStop(el); else el.ta.focus(); }
     else if (e.key === "Escape"){
       if (!old && !t.textContent.trim()) commit();
