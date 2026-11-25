@@ -977,10 +977,13 @@ interface DictationWiring {
   use(provider: string): void;
 }
 // GET /speech's answer: the provider in use and each provider with whether a key is
-// kept for it and whether the provider has refused it since
+// kept for it and whether the provider has refused it since, its live speech to text
+// models (its own list, in speech_to_text.py) and the one picked. A board that has no
+// models answers neither field
 interface SpeechProviders {
   provider: string;
-  providers: { value: string; title: string; key: boolean; refused: boolean }[];
+  providers: { value: string; title: string; key: boolean; refused: boolean;
+               model?: string; models?: { value: string; name: string }[] }[];
 }
 // the Speech to text item in Settings (settings): the key's field, its two buttons and
 // the line under the item's name
@@ -994,6 +997,10 @@ interface SpeechSettingsParts {
   // takes a choice
   help?: HTMLElement;
   pick?(choose: (value: string) => void): SettingsPickApi;
+  // the choice of the provider's model under it (settingsPick), made the same way, and
+  // its row, which is put away while the board lists no model for the provider
+  pickModel?(choose: (value: string) => void): SettingsPickApi;
+  modelRow?: HTMLElement;
 }
 interface SpeechSettingsOptions {
   fetch?(url: string, init?: RequestInit): Promise<Response>;

@@ -9,7 +9,8 @@ AssemblyAI's documentation describes them:
                     itself, no Bearer), and otherwise 401. check_answer, when
                     set, is the status answered to every check.
   /v3/ws            the streaming socket, written with wsproto. It checks the
-                    Authorization header and the query (speech_model, encoding,
+                    Authorization header and the query (speech_model, which must
+                    be one of MODELS, AssemblyAI's own list, encoding,
                     sample_rate). A wrong key is accepted and then answered as
                     AssemblyAI answers it: an Error message and a close with
                     code 1008. It sends Begin, checks every piece of audio is
@@ -56,6 +57,10 @@ from wsproto.connection import ConnectionState
 from wsproto.events import (AcceptConnection, BytesMessage, CloseConnection, Ping, RejectConnection,
                             RejectData, Request, TextMessage)
 
+# the models AssemblyAI's documentation lists for the streaming socket
+# (https://www.assemblyai.com/docs/streaming/select-the-speech-model.md), written out here and
+# not read from the board, so a model the board sends that AssemblyAI does not list is refused
+MODELS = ("assemblyai-stt-3-7-realtime-agent", "assemblyai-stt-3-7-realtime", "universal-3-6-pro")
 QUERY = {"speech_model": ["universal-3-6-pro"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"]}
 BYTES_PER_MS = 32           # 16 kHz, 16-bit, one channel
 LEAST_MS, MOST_MS = 20, 1000
@@ -204,11 +209,12 @@ class FakeAssemblyAI:
             record["ended"] = True
             return
         writer.write(ws.send(AcceptConnection()))
+        asked = record["query"].get("speech_model", [""])[0]
         writer.write(ws.send(TextMessage(data=json.dumps(
             {"type": "Begin", "id": "00000000-0000-0000-0000-000000000000", "expires_at": 0,
-             "configuration": {"model": "universal-3-6-pro"}}))))
+             "configuration": {"model": asked}}))))
         await writer.drain()
-        if not record["key_ok"] or record["query"] != QUERY:
+        if not record["key_ok"] or asked not in MODELS or record["query"] != {**QUERY, "speech_model": [asked]}:
             # as AssemblyAI answers a key it does not take: accepted, then an Error and a close with 1008
             code, text = (1008, "Unauthorized Connection: Invalid API key") if not record["key_ok"] \
                 else (3006, "Invalid Message: bad query")

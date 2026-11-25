@@ -7378,6 +7378,8 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
     note: document.getElementById("setspeechnote")!,
     help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
     pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),
+    pickModel: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechmodel")!, { choose }),
+    modelRow: document.getElementById("setspeechmodelrow")!,
   }, { changed: () => { poll(); } }) : null;
   if (item){
     document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", () => item.read());

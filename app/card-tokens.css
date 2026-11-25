@@ -1557,6 +1557,9 @@
    under the words, the width of the box, as the feedback box does under its own */
 .sp-page[data-narrow] .setrow.setpickrow{flex-direction:column; align-items:stretch; gap:10px}
 .sp-page[data-narrow] .setpickrow .setpick{justify-content:space-between}
+/* a pick row put away (the Speech to text model row, while the board lists no model for the
+   provider shown) stays away, whatever display the rules above give a pick row */
+.sp-page .sp-box > .setrow.setpickrow[hidden]{display:none}
 /* a value that is only shown stands where a control would, in the sub ink,
    and words with nothing to click are not drawn as clickable */
 .sp-pane .setrow .setvalue{flex:none; max-width:60%; font:14px/1.35 var(--sans); color:var(--sub);

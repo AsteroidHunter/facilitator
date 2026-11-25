@@ -1336,11 +1336,15 @@ Endpoints:
                                way). Asked as POST /feedback is, body capped at
                                65536 bytes; the log line holds the outcome only
   GET  /speech              -> {provider, providers: [{value, title, key,
-                               refused}]}: the speech to text providers
-                               Settings lists (speech_to_text.PROVIDERS), the
-                               one in use, and for each whether a key is kept
-                               and whether the provider refused it during a
-                               session. Never a key. The speech routes are
+                               refused, model, models: [{value, name}]}]}: the
+                               speech to text providers Settings lists
+                               (speech_to_text.PROVIDERS), the one in use, and
+                               for each whether a key is kept, whether the
+                               provider refused it during a session, its live
+                               models (the list is the provider's own, in
+                               speech_to_text.py) and the one picked: the model
+                               saved when the provider still lists it, else its
+                               first. Never a key. The speech routes are
                                answered to a page on this Mac (naming its own
                                origin to write) and to the signed-in phone; an
                                agent's call is a 403 and the agent door lets
@@ -1363,8 +1367,20 @@ Endpoints:
                                no-key} when none is kept for it, and 400 for
                                any other body or a provider that is not one.
                                The reading's speech field names it at once
+  POST /speech/model        -> body = {"provider": "<name>", "model": "<value>"}:
+                               the model the provider's listening runs on from
+                               now on, a value of the provider's list (GET
+                               /speech): {ok}. It needs no key kept, so a model
+                               can be picked before the key is added, and each
+                               provider's pick is kept apart from the others'.
+                               400 for any other body, a provider that is not
+                               one, or a model its list does not have. Sessions
+                               already open go on with the model they began with.
+                               A model a provider no longer lists reads as its
+                               first, so a retired pick never stops listening
   POST /speech/start?box=B&hold=1&audio=opus -> {session, resend: true, hold: 120, audio: "opus"}:
-                               listening starts for card B, its connection to
+                               listening starts for card B, on the provider in
+                               use and its model, its connection to
                                the provider made in the background (a failure
                                comes back on the next answer). resend says this
                                board holds late pieces, waits for the pieces
@@ -20906,7 +20922,10 @@ def _post_spotify_session(q: Query, text: str):
 # in the answers (speech_to_text.py, which also says what is kept: no audio
 # and no words). The key is kept in settings.json beside the Spotify sign-in,
 # under "speech": {provider, keys: {provider: key}, refused: {provider: when
-# the provider refused that key mid-session}}, readable only by this account, and leaves this Mac
+# the provider refused that key mid-session}, models: {provider: the model
+# picked}}, readable only by this account. models, there only once a model is
+# picked, holds no secret and is kept even with no key (a pick made before the
+# key is added stays). The keys leave this Mac
 # only for the provider it is for: no answer, log line, error or reading
 # carries it, and nothing is started with it on a command line. The pages
 # learn that speech to text is on from the speech field of /state and
@@ -20919,6 +20938,7 @@ def _post_spotify_session(q: Query, text: str):
 # write, and the phone comes signed in through its gate. They are async, so a
 # session's connection to the provider lives on the board's own loop.
 SPEECH_KEY = re.compile(r"[\x21-\x7e]{1,512}")    # visible ASCII, no spaces: what a header can carry
+SPEECH_MODEL = re.compile(r"[A-Za-z0-9._-]{1,64}")      # a model's value as a provider writes it
 SPEECH_KEY_BODY_MAX = 4096
 SPEECH_PIECE_MAX = 64 * 1024        # bytes of audio in one piece: about 2 s at 16 kHz
 SPEECH_SEQ_MAX = 10 ** 6
@@ -20926,16 +20946,35 @@ SPEECH_SESSION = re.compile(r"[0-9a-f]{32}")
 SPEECH_STAMP_MAX = 64
 
 
+def _speech_models(raw, names) -> dict:
+    """The models a section names, as {provider name: model value}: each entry
+    whose provider is one in PROVIDERS and whose value is a short word. An
+    entry that is not one is left out and costs the section nothing, since
+    the keys beside it must never be lost to a bad pick. A value its provider
+    no longer lists is kept as it is (the provider's first is used in its
+    place, speech_to_text.model_of) in case a later release lists it again."""
+    if not isinstance(raw, dict):
+        return {}
+    return {name: model for name, model in raw.items()
+            if name in names and isinstance(model, str) and SPEECH_MODEL.fullmatch(model)}
+
+
 def _speech_kept(raw) -> dict | None:
     """The speech section of settings.json as it may be kept, or None: a
     provider named in PROVIDERS, keys mapping provider names to keys, and
-    refused mapping provider names to when each refused its key. A section of
-    any other shape reads as none, and the rest of the file as it is."""
+    refused mapping provider names to when each refused its key, and, once a
+    model has been picked, models mapping provider names to the model picked
+    (_speech_models). A section with no key at all is kept only for its models,
+    and its provider is then "". A section of any other shape reads as none,
+    and the rest of the file as it is."""
     names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
-    if not isinstance(raw, dict) or raw.get("provider") not in names:
+    if not isinstance(raw, dict):
         return None
     keys, refused = raw.get("keys"), raw.get("refused", {})
     if not isinstance(keys, dict) or not isinstance(refused, dict):
+        return None
+    models = _speech_models(raw.get("models"), names)
+    if raw.get("provider") not in names and not (raw.get("provider") == "" and not keys and models):
         return None
     if any(name not in names or not isinstance(key, str) or not SPEECH_KEY.fullmatch(key)
            for name, key in keys.items()):
@@ -20943,14 +20982,16 @@ def _speech_kept(raw) -> dict | None:
     if any(name not in names or not isinstance(when, str) or len(when) > SPEECH_STAMP_MAX
            for name, when in refused.items()):
         return None
-    return {"provider": raw["provider"], "keys": dict(keys), "refused": dict(refused)}
+    return {"provider": raw["provider"], "keys": dict(keys), "refused": dict(refused),
+            **({"models": models} if models else {})}
 
 
 def _speech_store() -> dict | None:
     """A copy of the kept speech section, or None."""
     with _settings_lock:
         kept = _settings_file().get("speech")
-        return {**kept, "keys": dict(kept["keys"]), "refused": dict(kept["refused"])} if kept else None
+        return ({**kept, "keys": dict(kept["keys"]), "refused": dict(kept["refused"]),
+                 "models": dict(kept.get("models", {}))} if kept else None)
 
 
 def _speech_reading() -> dict | None:
@@ -20967,19 +21008,20 @@ def _speech_reading() -> dict | None:
 
 def _speech_change(change) -> bool:
     """change(section) on a copy of the kept section ({provider: "", keys: {},
-    refused: {}} when none is kept), saved when it returns the section and
-    left alone when it returns None. A section left with no key goes from the
-    file whole, so the file is as an old board wrote it. Whether it saved."""
+    refused: {}, models: {}} when none is kept), saved when it returns the
+    section and left alone when it returns None. A section left with no key and
+    no model goes from the file whole, and one with no model has no models
+    field, so the file is as an old board wrote it. Whether it saved."""
     with _settings_lock:
         store = _settings_file()
         kept = store.get("speech") or {"provider": "", "keys": {}, "refused": {}}
         section = change({"provider": kept["provider"], "keys": dict(kept["keys"]),
-                          "refused": dict(kept["refused"])})
+                          "refused": dict(kept["refused"]), "models": dict(kept.get("models", {}))})
         if section is None:
             return False
         new = {k: v for k, v in store.items() if k != "speech"}
-        if section["keys"]:
-            new["speech"] = section
+        if section["keys"] or section["models"]:
+            new["speech"] = {k: v for k, v in section.items() if k != "models" or v}
         _save_settings(new)
         return True
 
@@ -21002,6 +21044,17 @@ def _speech_use(name: str) -> bool:
         section["provider"] = name
         return section
     return _speech_change(use)
+
+
+def _speech_pick_model(name: str, model: str) -> bool:
+    """The model for provider name set to model, a value its provider lists,
+    kept with or without a key. Whether the file changed."""
+    def pick(section):
+        if section["models"].get(name) == model:
+            return None
+        section["models"][name] = model
+        return section
+    return _speech_change(pick)
 
 
 def _speech_forget(name: str) -> bool:
@@ -21110,12 +21163,15 @@ def _speech_piece(q: Query) -> tuple[str, int, int | None] | None:
 
 async def _get_speech(q: Query, _):
     """The providers Settings lists, and whether each has a key kept and
-    whether it refused it. Never a key."""
-    kept = await run_in_threadpool(_speech_store) or {"provider": "", "keys": {}, "refused": {}}
+    whether it refused it, with each one's models (its own list) and the one
+    picked. Never a key."""
+    kept = await run_in_threadpool(_speech_store) or {"provider": "", "keys": {}, "refused": {}, "models": {}}
     names = speech_to_text.PROVIDERS
     return 200, {"provider": kept["provider"] or next(iter(names)),
                  "providers": [{"value": name, "title": provider.title, "key": name in kept["keys"],
-                                "refused": name in kept["refused"]}
+                                "refused": name in kept["refused"],
+                                "model": speech_to_text.model_of(provider, kept["models"].get(name)),
+                                "models": [{"value": value, "name": label} for value, label in provider.models]}
                                for name, provider in names.items()]}
 
 
@@ -21176,6 +21232,29 @@ async def _post_speech_provider(q: Query, body: bytes):
     return 200, {"ok": True}
 
 
+async def _post_speech_model(q: Query, body: bytes):
+    """{"provider", "model"}: the model the provider's listening runs on, a
+    value of the provider's list. Answers {ok}; 400 for any other body, a
+    provider that is not one, or a model the provider's list does not have.
+    No key is needed, so a model can be picked before the key is added.
+    Sessions already open go on with the model they began with."""
+    try:
+        rec = json.loads(body) if body else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or set(rec) != {"provider", "model"}:
+        return 400, {"error": "bad request"}
+    name, model = rec["provider"], rec["model"]
+    provider = speech_to_text.PROVIDERS.get(name) if isinstance(name, str) else None
+    if provider is None:
+        return 400, {"error": "unknown provider"}
+    if not isinstance(model, str) or model not in [value for value, _ in provider.models]:
+        return 400, {"error": "unknown model"}
+    if await run_in_threadpool(_speech_pick_model, name, model):
+        _info("speechkey", provider=name, change="model", model=model)
+    return 200, {"ok": True}
+
+
 async def _post_speech_start(q: Query, _):
     """A session opened on the provider in use, for the card named box:
     {session, resend: true}, and hold: 120 (the seconds it waits for audio) when
@@ -21196,8 +21275,10 @@ async def _post_speech_start(q: Query, _):
     # Mac is on the board's own computer, where the size costs nothing) and only when this board
     # can decode it; every other page, and an older board, is on PCM
     opus = q.one("audio") == "opus" and q.gated and opus_audio is not None and opus_audio.available()
-    sid, kind = _speech.start(speech_to_text.PROVIDERS[kept["provider"]], kept["keys"][kept["provider"]],
-                              box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm")
+    provider = speech_to_text.PROVIDERS[kept["provider"]]
+    sid, kind = _speech.start(provider, kept["keys"][kept["provider"]],
+                              box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm",
+                              model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])))
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
@@ -24142,6 +24223,7 @@ ROUTES = [
     Route("/speech", _speech_route(_get_speech, write=False), methods=["GET"]),
     Route("/speech/key", _speech_route(_post_speech_key, SPEECH_KEY_BODY_MAX), methods=["POST"]),
     Route("/speech/provider", _speech_route(_post_speech_provider, SPEECH_KEY_BODY_MAX), methods=["POST"]),
+    Route("/speech/model", _speech_route(_post_speech_model, SPEECH_KEY_BODY_MAX), methods=["POST"]),
     Route("/speech/start", _speech_route(_post_speech_start), methods=["POST"]),
     Route("/speech/audio", _speech_route(_post_speech_audio, SPEECH_PIECE_MAX), methods=["POST"]),
     Route("/speech/end", _speech_route(_post_speech_end, SPEECH_PIECE_MAX), methods=["POST"]),

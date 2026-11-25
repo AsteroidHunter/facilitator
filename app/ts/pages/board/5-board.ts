@@ -11397,6 +11397,8 @@ activityStart();
     note: document.getElementById("setspeechnote")!,
     help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
     pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),
+    pickModel: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechmodel")!, { choose }),
+    modelRow: document.getElementById("setspeechmodelrow")!,
   }, { changed: () => poll() }) : null;
   // Default orchestrator, Harness, Model and Effort: what the agents the board starts run on, for every
   // project (the agentharness, agentmodel and agenteffort settings, which the operators follow), each a

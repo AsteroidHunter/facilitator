@@ -2616,6 +2616,10 @@ for (const type of ["gesturestart", "gesturechange"])
           <div class="setlabel" id="setspeechprovlabel"><span>Speech to text service</span></div>
           <button type="button" id="setspeechprov" class="setfield setpick" aria-labelledby="setspeechprovlabel setspeechprovname"></button>
         </div>
+        <div class="setrow setpickrow" id="setspeechmodelrow">
+          <div class="setlabel" id="setspeechmodellabel"><span>Speech to text model</span></div>
+          <button type="button" id="setspeechmodel" class="setfield setpick" aria-labelledby="setspeechmodellabel setspeechmodelname"></button>
+        </div>
         <div class="setrow setspeech">
           <label class="setlabel" for="setspeechkey"><span>Speech to text</span>
             <small class="sethelp">Hold a reply box while the keyboard is down, or hold the space bar, to talk into it. Your voice goes through your Mac to Cartesia.</small>
@@ -10126,6 +10130,8 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
     note: document.getElementById("setspeechnote"),
     help: document.querySelector(".setspeech .sethelp"),
     pick: choose => settingsPick(document.getElementById("setspeechprov"), { choose }),
+    pickModel: choose => settingsPick(document.getElementById("setspeechmodel"), { choose }),
+    modelRow: document.getElementById("setspeechmodelrow"),
   }, { changed: () => { poll(); } }) : null;
   if (item){
     document.querySelector('#setpage .sp-item[data-section="editor"]')?.addEventListener("click", () => item.read());

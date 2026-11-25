@@ -8,8 +8,9 @@ the board asks of Cartesia (speech_to_text.Cartesia):
                           with Cartesia's JSON error. check_answer, when set,
                           is (status, error_code) answered to every check.
   /stt/turns/websocket    the turn endpoint, written with wsproto. It checks
-                          X-API-Key and the query (model, encoding, sample
-                          rate, version and turn end), refuses a wrong key at
+                          X-API-Key and the query (model, which must be one of
+                          MODELS, Cartesia's own list, encoding, sample rate,
+                          version and turn end), refuses a wrong key at
                           the handshake with a 401 as Cartesia's HTTP errors
                           do, then answers the audio it is sent from a script.
 
@@ -51,6 +52,11 @@ from wsproto.events import (AcceptConnection, BytesMessage, CloseConnection, Pin
                             RejectData, Request, TextMessage)
 
 VERSION = "2026-08-14"
+# the models Cartesia's documentation lists for the turn endpoint
+# (https://docs.cartesia.ai/api-reference/stt/turns/websocket.md: "ink-2 or ink-preview"), written
+# out here and not read from the board, so a model the board sends that Cartesia does not list is
+# refused
+MODELS = ("ink-2", "ink-preview")
 QUERY = {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
          "cartesia_version": [VERSION], "turn_end_timeout_ms": ["2000"]}
 UNAUTHORIZED = {"error_code": None, "title": "Unauthorized", "message": "Invalid API key.",
@@ -185,7 +191,8 @@ class FakeCartesia:
         self.sessions.append(record)
         if self.accept_delay:
             await asyncio.sleep(self.accept_delay)
-        if not record["key_ok"] or record["query"] != QUERY:
+        asked = record["query"].get("model", [""])[0]
+        if not record["key_ok"] or asked not in MODELS or record["query"] != {**QUERY, "model": [asked]}:
             status = 401 if not record["key_ok"] else 400
             payload = json.dumps(UNAUTHORIZED if status == 401 else
                                  {**UNAUTHORIZED, "title": "Bad request", "message": "Bad query."}).encode()

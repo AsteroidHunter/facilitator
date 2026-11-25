@@ -1511,7 +1511,7 @@ class StandIn:
     def __init__(self, last=(), delay=0.0):
         self.last, self.delay, self.streams = list(last), delay, []
 
-    def open(self, key):
+    def open(self, key, model=None):
         self.streams.append(StandInStream(self.last, self.delay))
         return self.streams[-1]
 

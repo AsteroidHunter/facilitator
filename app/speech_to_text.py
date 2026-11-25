@@ -24,9 +24,18 @@ A provider is one entry in PROVIDERS, with
 
   name, title       its name in settings.json and on the routes, and the
                     name a page shows for it
+  models            its live speech to text models, as ((value, name), ...):
+                    the value its connection is opened with, in the
+                    provider's own words, and the name a page shows for it.
+                    The first is the one used until a person picks another
+                    (the model the board used before there was a choice), so
+                    a provider's list is the only place its models are named:
+                    the routes, the Mac page and the phone's drawer all read it
+                    (GET /speech), and model_of gives the one a session runs
   check_key(key)    "ok", or the kind below the provider answered with, asked
                     with a call that makes no audio and costs nothing
-  open(key)         a Stream, its connection already being made
+  open(key, model)  a Stream, its connection already being made, on the model
+                    (a value of models, never anything else)
 
 A Stream takes audio (send) from the moment it is made, holding what comes
 before its connection is open; it is told when no more is coming (finish, its
@@ -41,8 +50,8 @@ own words: refused (the provider does not take the key), no-credit (the
 account has run out), unreachable (the provider could not be reached, answered
 with a server error or dropped the connection) and failed (anything else).
 
-Adding a provider is one adapter class here with check_key and open, its
-stand-in in the tests, and one row in PROVIDERS.
+Adding a provider is one adapter class here with its models, check_key and
+open, its stand-in in the tests, and one row in PROVIDERS.
 """
 
 from __future__ import annotations
@@ -90,6 +99,23 @@ def _error_code(body) -> str | None:
         return None
     code = said.get("error_code") if isinstance(said, dict) else None
     return code if isinstance(code, str) and ERROR_CODE.fullmatch(code) else None
+
+
+def default_model(provider) -> str | None:
+    """The model a provider's sessions run until a person picks another: the
+    first its models name. None for a provider that lists none."""
+    models = getattr(provider, "models", ())
+    return models[0][0] if models else None
+
+
+def model_of(provider, saved) -> str | None:
+    """The model a session on provider runs: the one saved when the provider
+    still lists it, and otherwise its default, so a model a provider has
+    retired (or one never saved) is never opened."""
+    for value, _ in getattr(provider, "models", ()):
+        if value == saved:
+            return value
+    return default_model(provider)
 
 
 def key_mark(key: str) -> str:
@@ -160,7 +186,7 @@ class Stream:
 
 
 # ---- Cartesia ------------------------------------------------------------------------
-# Ink 2 on the turn endpoint (Cartesia's Realtime STT, Auto): it ends each
+# The turn endpoint (Cartesia's Realtime STT, Auto): the model ends each
 # phrase itself after a pause, sends the phrase as it grows in turn.update
 # (the whole phrase so far, never revising what it already sent), and the
 # finished phrase in turn.end. turn.start, turn.eager_end, turn.resume and
@@ -168,6 +194,18 @@ class Stream:
 # sends {"type": "close"} and reads until Cartesia closes the socket, since
 # the last of the audio is only heard then.
 # https://docs.cartesia.ai/api-reference/stt/turns/websocket.md
+#
+# The models this endpoint takes are ink-2 (stable) and ink-preview (Cartesia's
+# newest, a preview that "can change without notice"), and both send the
+# same turn events, the words in the same transcript field (ink-preview adds
+# word timestamps and detected languages, which are not read), so the one
+# adapter runs either, on the same query. ink-whisper is not listed: it is
+# not a model of this endpoint but of the manual one (/stt/websocket), which
+# sends transcript deltas and wants a finalize command, and so would need a
+# reading loop of its own.
+# https://docs.cartesia.ai/build-with-cartesia/stt/latest.md
+# https://docs.cartesia.ai/build-with-cartesia/stt/older-models.md
+# https://docs.cartesia.ai/use-the-api/stt/compare-endpoints.md
 #
 # The key is checked by minting an access token (POST /access-token, with the
 # stt grant, for CARTESIA_CHECK_SECONDS): it needs a key Cartesia takes, makes
@@ -185,7 +223,6 @@ class Stream:
 # anything else failed.
 CARTESIA_URL = "https://api.cartesia.ai"    # FACILITATOR_SPEECH_CARTESIA_URL replaces it; only tests set it
 CARTESIA_VERSION = "2026-08-14"
-CARTESIA_MODEL = "ink-2"
 # the pause, in milliseconds, after which Cartesia ends a phrase. Each phrase
 # comes back finished, with its own capital and full stop, so its least, 640,
 # cut sentences up at every short pause; about 2 seconds keeps a sentence
@@ -241,16 +278,18 @@ def _check_call(request: urllib.request.Request) -> str:
 class Cartesia:
     name = "cartesia"
     title = "Cartesia"
+    # (value, name): ink-2 first, which is what the board used before there was a choice
+    models = (("ink-2", "Ink 2"), ("ink-preview", "Ink Preview"))
 
     @staticmethod
     def base() -> str:
         return (os.environ.get("FACILITATOR_SPEECH_CARTESIA_URL") or CARTESIA_URL).rstrip("/")
 
-    def socket_url(self) -> str:
+    def socket_url(self, model: str | None = None) -> str:
         base = self.base()
         scheme, _, rest = base.partition("://")
         return (("wss" if scheme == "https" else "ws") + "://" + rest + "/stt/turns/websocket"
-                + f"?model={CARTESIA_MODEL}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
+                + f"?model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
                 + f"&cartesia_version={CARTESIA_VERSION}&turn_end_timeout_ms={CARTESIA_TURN_END_MS}")
 
     async def check_key(self, key: str) -> str:
@@ -263,16 +302,16 @@ class Cartesia:
             headers={"Authorization": "Bearer " + key, "Cartesia-Version": CARTESIA_VERSION,
                      "Content-Type": "application/json"}))
 
-    def open(self, key: str) -> Stream:
+    def open(self, key: str, model: str | None = None) -> Stream:
         stream = Stream()
-        stream._task = asyncio.ensure_future(self._run(stream, key))
+        stream._task = asyncio.ensure_future(self._run(stream, key, model))
         return stream
 
-    async def _run(self, stream: Stream, key: str) -> None:
+    async def _run(self, stream: Stream, key: str, model: str | None = None) -> None:
         connection = None
         try:
             try:
-                connection = await ws_client.connect(self.socket_url(), [("X-API-Key", key)],
+                connection = await ws_client.connect(self.socket_url(model), [("X-API-Key", key)],
                                                      timeout=CONNECT_TIMEOUT)
             except ws_client.Refused as refused:
                 stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status,
@@ -348,22 +387,42 @@ class Cartesia:
 
 
 # ---- AssemblyAI ----------------------------------------------------------------------
-# Universal-3.6 Pro on its v3 streaming socket. A Turn message holds the
-# phrase heard so far in its transcript, each one replacing the one before
-# for the same turn_order; end_of_turn marks the phrase finished, and for this
-# model that final comes formatted (turn_is_formatted), with its own capitals
-# and punctuation, so format_turns, which is for the older Universal Streaming
-# model, is not sent. Begin, SpeechStarted and Heartbeat say nothing the pages
-# draw. When the audio is all sent the board sends ForceEndpoint, which ends
-# the phrase being heard at once with its final, then Terminate, which
-# flushes what is left and is answered by Termination, after which AssemblyAI
-# closes the socket with 1000; the board reads until Termination, since
-# closing sooner drops the last words. A session is billed for as long as its
-# socket is open, so one dropped before that (the key removed, the board
-# stopping) is sent Terminate too.
-# https://www.assemblyai.com/docs/streaming/universal-3-pro
+# The v3 streaming socket, on the model the person picked (speech_model; the
+# three models it lists are below). A Turn message holds the phrase heard so
+# far in its transcript, each one replacing the one before for the same
+# turn_order; end_of_turn marks the phrase finished, and the final comes
+# formatted (turn_is_formatted always matches end_of_turn), with its own
+# capitals and punctuation, so format_turns, which is for the older Universal
+# Streaming model, is not sent. Begin, SpeechStarted and Heartbeat say nothing
+# the pages draw. When the audio is all sent the board sends ForceEndpoint,
+# which ends the phrase being heard at once with its final, then Terminate,
+# which flushes what is left and is answered by Termination, after which
+# AssemblyAI closes the socket with 1000; the board reads until Termination,
+# since closing sooner drops the last words. A session is billed for as long
+# as its socket is open, so one dropped before that (the key removed, the
+# board stopping) is sent Terminate too.
+# https://www.assemblyai.com/docs/streaming/select-the-speech-model.md
 # https://assemblyai.com/docs/streaming/api-spec/streaming-websocket.md
 # https://www.assemblyai.com/docs/streaming/message-sequence
+#
+# The models are the three AssemblyAI's documentation lists for this socket
+# (select-the-speech-model): universal-3-6-pro, the one the board used before
+# there was a choice; assemblyai-stt-3-7-realtime-agent, "the most accurate
+# model for voice agents"; and assemblyai-stt-3-7-realtime, for notetakers and
+# ambient transcription. All three take the same query, the same audio pieces,
+# the same Turn, ForceEndpoint, Terminate and Termination messages and the same
+# error codes, so the one adapter runs any of them with no change in what it
+# sends; the differences AssemblyAI documents do nothing here
+# (https://assemblyai.com/docs/streaming/turn-detection.md): manual mode, which
+# only the agent model takes, is not asked for; on assemblyai-stt-3-7-realtime a
+# ForceEndpoint sent with no turn in progress gets no reply and, as on any
+# model, Terminate ends the session, which is what the board waits for; an
+# empty final (background noise on that model, or the empty final a
+# ForceEndpoint gets on the agent model when no word was said since the last
+# final) is read as no words; and its first partial comes later (about 0.8 s
+# after speech starts). The older Universal-Streaming models are not listed:
+# AssemblyAI replaced them with assemblyai-stt-3-7-realtime, and they used
+# format_turns, which this adapter does not send.
 #
 # Audio goes in pieces of 20 to 1000 ms (50 to 100 ms recommended): a piece
 # outside that closes the session with 3007, so the audio the board is handed
@@ -394,7 +453,6 @@ class Cartesia:
 # Cartesia's is, and a connection that simply stops is unreachable.
 ASSEMBLYAI_STREAM_URL = "https://streaming.assemblyai.com"   # FACILITATOR_SPEECH_ASSEMBLYAI_URL replaces both; only tests set it
 ASSEMBLYAI_TOKEN_URL = "https://token.assemblyai.com"
-ASSEMBLYAI_MODEL = "universal-3-6-pro"
 ASSEMBLYAI_CHUNK = AUDIO_RATE * 2 // 10         # bytes in 100 ms of audio
 ASSEMBLYAI_CHUNK_LEAST = AUDIO_RATE * 2 // 20   # bytes in 50 ms: the shortest last piece sent
 ASSEMBLYAI_CHECK_SECONDS = 10                   # the life of the temporary token the key check mints
@@ -420,6 +478,11 @@ def _assemblyai_kind(code, said) -> str:
 class AssemblyAI:
     name = "assemblyai"
     title = "AssemblyAI"
+    # (value, name), the names as AssemblyAI's documentation gives them; the one the board used
+    # before there was a choice first
+    models = (("universal-3-6-pro", "Universal-3.6 Pro Realtime"),
+              ("assemblyai-stt-3-7-realtime-agent", "AssemblyAI-STT-3.7-Realtime-Agent"),
+              ("assemblyai-stt-3-7-realtime", "AssemblyAI-STT-3.7-Realtime"))
 
     @staticmethod
     def _hosts() -> tuple[str, str]:
@@ -427,10 +490,10 @@ class AssemblyAI:
         one = os.environ.get("FACILITATOR_SPEECH_ASSEMBLYAI_URL")
         return ((one.rstrip("/"),) * 2) if one else (ASSEMBLYAI_STREAM_URL, ASSEMBLYAI_TOKEN_URL)
 
-    def socket_url(self) -> str:
+    def socket_url(self, model: str | None = None) -> str:
         scheme, _, rest = self._hosts()[0].partition("://")
         return (("wss" if scheme == "https" else "ws") + "://" + rest + "/v3/ws"
-                + f"?speech_model={ASSEMBLYAI_MODEL}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}")
+                + f"?speech_model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}")
 
     async def check_key(self, key: str) -> str:
         return await asyncio.to_thread(self._check, key)
@@ -441,17 +504,17 @@ class AssemblyAI:
             data=json.dumps({"product": "streaming", "expires_in_seconds": ASSEMBLYAI_CHECK_SECONDS}).encode(),
             headers={"Authorization": key, "Content-Type": "application/json"}))
 
-    def open(self, key: str) -> Stream:
+    def open(self, key: str, model: str | None = None) -> Stream:
         stream = Stream()
-        stream._task = asyncio.ensure_future(self._run(stream, key))
+        stream._task = asyncio.ensure_future(self._run(stream, key, model))
         return stream
 
-    async def _run(self, stream: Stream, key: str) -> None:
+    async def _run(self, stream: Stream, key: str, model: str | None = None) -> None:
         connection = None
         told = {"terminate": False}     # whether Terminate has been sent
         try:
             try:
-                connection = await ws_client.connect(self.socket_url(), [("Authorization", key)],
+                connection = await ws_client.connect(self.socket_url(model), [("Authorization", key)],
                                                      timeout=CONNECT_TIMEOUT)
             except ws_client.Refused as refused:
                 stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status)
@@ -703,8 +766,10 @@ class Sessions:
         self._closing: set = set()
 
     def start(self, provider, key: str, box: str, hold: bool = False,
-              audio: str = "pcm") -> tuple[str | None, str | None]:
+              audio: str = "pcm", model: str | None = None) -> tuple[str | None, str | None]:
         """(the new session's id, None), or (None, busy) with MOST_SESSIONS open.
+        model: the provider's model the session runs on (model_of), and the
+        provider's default when none is given.
         hold: the page keeps every piece until it is answered (see above).
         audio: "opus" when the page sends Opus packets; the session takes them
         only if a decoder can be made, and otherwise takes PCM, which the page
@@ -718,8 +783,9 @@ class Sessions:
             except Exception:
                 decoder = None
         sid = secrets.token_hex(16)
+        model = model_of(provider, model)
         try:
-            stream = provider.open(key)
+            stream = provider.open(key, model)
         except BaseException:
             if decoder is not None:
                 decoder.close()
@@ -728,6 +794,7 @@ class Sessions:
         stream.on_fail = lambda kind, fields, s=session: self._failed(s, kind, fields)
         self.open[sid] = session
         self.note("info", "speechstart", box, provider=provider.name,
+                  **({"model": model} if model else {}),
                   **({"audio": "opus"} if decoder is not None else {}))
         if self._reaper is None or self._reaper.done():
             self._reaper = asyncio.ensure_future(self._reap())

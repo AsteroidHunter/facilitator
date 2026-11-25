@@ -2037,6 +2037,13 @@
   // one with none shows its field, and the board puts it in use once it keeps
   // the key. The page's own help line and field name are Cartesia's, and a
   // provider with words of its own (SETTINGS_WORDS) has them put in their place.
+  // Under the choice of provider is the choice of its model (pickModel), a list that
+  // is the provider's own (GET /speech, each provider's models) and so changes with
+  // the provider chosen, with the model picked for it shown. A model chosen is kept by
+  // the board for that provider (POST /speech/model), with or without a key, and is
+  // the one a typing box listens with; a pick the board did not take is put back.
+  // Nothing about a model is written here: a provider added to the board shows its
+  // own list with no change to a page.
   function settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions) {
     const ask = options && options.fetch ? options.fetch : (url: string, init?: RequestInit) => fetch(url, init);
     const W = SETTINGS_WORDS;
@@ -2045,6 +2052,7 @@
     let provider = "cartesia", asked = 0;
     let listed: SpeechProviders["providers"] = [];
     let picking: SettingsPickApi | null = null;
+    let pickingModel: SettingsPickApi | null = null;
     // a line of the item: the provider's own when it has one, the page's otherwise
     const word = (name: string) => W[name + "-" + provider] || W[name];
     const show = (kept: boolean, refused: boolean, said: string) => {
@@ -2053,6 +2061,15 @@
       parts.note.textContent = said || (kept ? (refused ? word("refusedLater") : W.added) : "");
       if (parts.help) parts.help.textContent = helpBase.replace(W.sentTo, word("sentTo"));
       parts.input.placeholder = W["placeholder-" + provider] || fieldBase;
+    };
+    // the models of the provider shown, with the one picked, in the choice under the provider's
+    // (its row is put away when the board lists none for it)
+    const showModels = () => {
+      const entry = listed.find(p => p.value === provider);
+      const models = entry && Array.isArray(entry.models)
+        ? entry.models.filter(m => m && typeof m.value === "string" && typeof m.name === "string") : [];
+      if (parts.modelRow) parts.modelRow.hidden = !models.length;
+      if (pickingModel) pickingModel.show(models.map(m => ({ value: m.value, name: m.name })), entry ? entry.model : "");
     };
     // what the board keeps, shown, with what to say in place of the usual line
     const readSaying = (said: string) => {
@@ -2064,6 +2081,7 @@
           if (typeof answer.provider === "string" && answer.provider) provider = answer.provider;
           listed = answer.providers;
           if (picking) picking.show(listed.map(p => ({ value: p.value, name: p.title })), provider);
+          showModels();
           const entry = listed.find(p => p.value === provider);
           show(!!(entry && entry.key), !!(entry && entry.refused), said);
         }, () => {});
@@ -2081,6 +2099,7 @@
       provider = value;
       const entry = listed.find(p => p.value === value);
       show(!!(entry && entry.key), !!(entry && entry.refused), "");
+      showModels();
       if (!(entry && entry.key)) return;
       ask("/speech/provider", { method: "POST", body: JSON.stringify({ provider: value }) })
         .then(r => r.ok, () => false)
@@ -2090,6 +2109,24 @@
         });
     };
     if (parts.pick) picking = parts.pick(choose);
+    // a model chosen: shown at once, kept by the board for the provider shown (the board is not read
+    // again, which would put back the provider in use over one shown without a key), and put back
+    // when the board does not take it
+    const chooseModel = (value: string) => {
+      const name = provider;
+      const entry = listed.find(p => p.value === name);
+      if (!entry) return;
+      const before = entry.model;
+      entry.model = value;
+      ask("/speech/model", { method: "POST", body: JSON.stringify({ provider: name, model: value }) })
+        .then(r => r.ok, () => false)
+        .then(ok => {
+          if (ok) return;
+          entry.model = before;
+          if (provider === name) showModels();
+        });
+    };
+    if (parts.pickModel) pickingModel = parts.pickModel(chooseModel);
     const add = () => {
       const key = parts.input.value.trim();
       if (!key || parts.add.disabled) return;
