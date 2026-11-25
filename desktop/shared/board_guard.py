@@ -562,6 +562,8 @@ class Guard:
                 return "wait", "port-foreign"
             return "refuse", "other-board" if board else "port-foreign"
         if bridge:
+            if all(cli.server_identity(held) is not None for held in bridge):
+                return "wait", "start-timeout"          # this board's server took both ports between the two looks
             return "refuse", "bridge-port-held"
         alive = self.board_process_alive()
         if alive is None:

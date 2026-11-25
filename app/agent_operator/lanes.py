@@ -270,7 +270,8 @@ rename that came before it was told) and the first message after the pick-up
 says so (cards.MOVED_FOLDER). A running agent whose lane is named another
 folder, or no folder, works from a path that is gone or doubtful, so it is
 ended at once, as the operator's own end ends it, with the record still saying
-it ran: with a turn, a worker or a request open it is brought back at once in
+it ran: with a turn, a worker or a request open, or a handoff doc still to be
+written, it is brought back at once in
 the folder named, on the same conversation, as a reload brings one back (its
 cut card handed again, its workers named as stopped), or, with no folder named,
 held until a later answer names one; one with nothing open is recorded off and
@@ -368,7 +369,10 @@ next moment when the agent's turn has ended and nothing of the agent runs is the
 safe moment, however much waits on the board, so a person writing on cards
 never keeps a due handoff from going ahead (an agent just started is first
 handed a card, the one that started it or the one a crash or a restart hands
-it again, and the moment is looked for from that turn's end). A turn already
+it again, and the moment is looked for from that turn's end; one brought back
+with no card to hand it, for a doc still to be written, say, waits for none:
+the cards that waited for the lane when it listens are taken first, as after a
+doc try that rolled back, and the moment comes at once after them). A turn already
 running is never cut: the handoff waits for it to end. It is looked for at the
 top of each listen call, after the agent model setting, and no listen call is
 opened for it, since that would hand the old conversation a waiting card; the
@@ -703,7 +707,10 @@ stopped may be refused, which the new worker the agent starts covers (Workers,
 below).
 
 When the operator starts again (reload), every agent the record says was running
-with a turn open or a request for the person's OK waiting is brought back (an
+with a turn open or a request for the person's OK waiting, or with a handoff doc
+still to be written (due, winding or writing, of a conversation that is not a new
+one from a handoff that has not answered yet, and not a switch doc's: _doc_owed),
+is brought back, so the doc is written with no card (an
 agent the record says was running with nothing open is recorded off instead, and
 starts on its next card, which saves the memory of agents nobody is talking to
 after a restart of the Mac): its program is started, initialized, and given its conversation
@@ -1691,7 +1698,10 @@ class Orchestrator:
         self._handed_one = False        # a card was handed to the agent since it started (_hand_over)
         self._backed = False            # a doc try rolled back since the safe moment was last taken (_handoff_back)
         self._catch_up = 0              # cards still to take before a due handoff is tried again: those that waited
-                                        # when a doc try rolled back (_moment)
+                                        # when a doc try rolled back (_moment), or when the agent was brought back
+                                        # (_back_cards)
+        self._back_cards = False        # brought back at the operator's start (Lanes._reload_one): the cards
+                                        # waiting for the lane go before a doc still to be written (_listen)
         self._moment_said = False       # the log says the safe moment came, since the conversation became due
         self._block_said = None         # (what the log last said blocks a due handoff's safe moment, when it said it,
                                         # when it last looked: acp.clock), None once nothing blocks or nothing is due
@@ -2621,6 +2631,12 @@ class Orchestrator:
             self._wake_up()     # before any card, on this thread, so a card that comes meanwhile waits for it
         if self._cut_off or self._cut_off_workers:
             self._take_up_again()
+        if self._back_cards:
+            self._back_cards = False
+            if self._handoff_step() == "due":
+                # brought back with a doc still to be written: the cards that waited for the lane meanwhile are
+                # answered first, each as any card is, and the doc is asked at the first moment after them
+                self._catch_up = self._waiting_cards()
         while not self.stopping.is_set():
             if not self._follow():
                 return      # it ended: the agent model setting asks for the other agent
@@ -2651,8 +2667,9 @@ class Orchestrator:
                 fails += 1
                 continue
             if self._catch_up:
-                # the cards that waited when a doc try rolled back, taken before the next try (_listen_wait):
-                # one fewer for each card taken, and none once a call with no claim held finds nothing waiting
+                # the cards that waited when a doc try rolled back, or when the agent was brought back, taken
+                # before the next try (_listen_wait): one fewer for each card taken, and none once a call with no
+                # claim held finds nothing waiting
                 if claim is not None:
                     self._catch_up -= 1
                     self._looked = False        # its turn runs: the next moment may come at its end
@@ -4928,10 +4945,11 @@ class Orchestrator:
             self._say_what_blocks(step, [("_handed_one", "False (no card handed to the agent since it started)")])
             return short, False, True
         if self._catch_up:
-            # a doc try rolled back: the cards that waited then go first, each as any card does (_listen), the
-            # calls waiting as long as any, so a card held back while the person may still be writing comes too
+            # a doc try rolled back, or the agent was brought back: the cards that waited then go first, each as
+            # any card does (_listen), the calls waiting as long as any, so a card held back while the person may
+            # still be writing comes too
             self._say_what_blocks(step, [("_catch_up", "%d card(s) to take first, that waited when a doc try "
-                                                       "rolled back" % self._catch_up)])
+                                                       "rolled back or the agent was brought back" % self._catch_up)])
             return wait, False, True
         if not self._nothing_running(hold=False, workers_ok=step == "due"):
             self._looked = False
@@ -4941,7 +4959,14 @@ class Orchestrator:
             return short, False, not (can and kept and self._turns_end_of_themselves()) or self._claims_owed()
         self._block_said = None
         if self._looked and (self._looked == "late" or not self._winding_late()):
-            return wait, False, True
+            # workers winding down for the doc: look again soon, so the doc and the "stop now" message come
+            # within seconds of the last worker's end, not up to a whole call later; with none left running (a
+            # doc held back by the plan's mark, say) the calls wait as any
+            marks = self._own().get("handoff")
+            with self._ask_lock:
+                running = bool(self._workers)
+            winding = running and isinstance(marks, dict) and marks.get("stage") == "winding"
+            return (short if winding else wait), False, True
         return 0, True, True
 
     def _turns_end_of_themselves(self):
@@ -4995,6 +5020,13 @@ class Orchestrator:
         it (_settling). False when the agent ended (its handoff went ahead)."""
         if self._handoff_step() is None:
             self._looked = False
+            return True
+        holds = getattr(self.owner, "holds", None)
+        if callable(holds) and not holds(self):
+            # brought back at the operator's start: its listen loop runs before Lanes keeps it among the running
+            # (_reload_one), and the handoff goes ahead only for one kept there; looked for again in a moment
+            self._looked = False
+            self.stopping.wait(0.05)
             return True
         if not self._settling.acquire(blocking=False):
             return True         # the quiet watch is deciding whether the agent goes off
@@ -6356,6 +6388,15 @@ def _stage(entry):
     return marks.get("stage") if isinstance(marks, dict) else None
 
 
+def _doc_owed(entry):
+    """Whether a record entry's handoff doc is still to be written (stage due, winding or writing, of a conversation
+    that is not a new one from a handoff that has not answered yet): the agent is brought back at an operator's start
+    to write it with no card, as one with open work is; not a switch doc's."""
+    marks = entry.get("handoff") if isinstance(entry, dict) else None
+    return (_first_turn(entry) is None and _stage(entry) in ("due", "winding", "writing")
+            and not marks.get("switch"))      # a switch doc (the agent model setting moved the lane) is written at its start
+
+
 def _whole(number):
     return isinstance(number, int) and not isinstance(number, bool)
 
@@ -6933,11 +6974,12 @@ class Lanes:
             running = [e for e in self.record.all() if e.get("state") == "running"
                        and e["lane"] not in self._running and e["lane"] not in self._starting
                        and e["lane"] not in self._held]
-            # one with a turn cut off, or a request waiting for the person's OK, is brought back to finish
-            # it; one with nothing open is recorded off, and starts on its next card
+            # one with a turn cut off, a request waiting for the person's OK, or a handoff doc still to be
+            # written is brought back to finish it; one with nothing open is recorded off, and starts on its
+            # next card
             todo = [e for e in running if e.get("working") or e.get("asking") or e.get("workers")
                     or e.get("cut_off_workers") or (_first_turn(e) or {}).get("workers")
-                    or (_first_turn(e) or {}).get("cut_off_workers")]
+                    or (_first_turn(e) or {}).get("cut_off_workers") or _doc_owed(e)]
             for e in running:
                 if e not in todo:
                     self.record.update(e["lane"], state="off", reason=None)
@@ -7236,6 +7278,11 @@ class Lanes:
                 mine._pending = dict(own)
                 if own.get("introduced") is False:
                     previous, _ = self._fresh_text(lane, _marks(entry))
+            # brought back with no card to hand it: a handoff doc still to be written goes ahead at once (a cut-off
+            # card's turn still ends first, and so do the cards waiting for the lane when it listens; a request
+            # waiting for the person's OK waits for the answer card)
+            mine._handed_one = not entry.get("asking")
+            mine._back_cards = True
             with self._lock:
                 self._loading[lane] = mine
             try:
@@ -7375,7 +7422,7 @@ class Lanes:
             entry = self.record.get(lane)
             if entry is None or entry.get("state") != "running":
                 return
-            if not (entry.get("working") or entry.get("asking") or entry.get("workers")):
+            if not (entry.get("working") or entry.get("asking") or entry.get("workers") or _doc_owed(entry)):
                 self._moved_record(lane, entry, folder)
                 self.record.update(lane, state="off", reason=None)
             elif folder is None:
@@ -7445,6 +7492,11 @@ class Lanes:
             self.note("the auto-handoff threshold is %d%% of a conversation's context window" % percent)
             for one in mine:
                 one.rejudge()
+
+    def holds(self, mine):
+        """Whether mine is the running agent of its lane (_reload_one keeps it there once it listens)."""
+        with self._lock:
+            return self._running.get(mine.lane) is mine
 
     def hand_off(self, mine):
         """The safe moment of a step of mine's handoff (Orchestrator._moment,

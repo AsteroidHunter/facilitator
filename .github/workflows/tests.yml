@@ -52,10 +52,16 @@ jobs:
           # commits with git show, which a one-commit checkout does not have
           fetch-depth: 0
 
+      - name: Read the pinned Node release
+        # the release the app and its agents run on, app/agent_operator/node.json,
+        # so one file moves the app, the builds and these runs together
+        id: pin
+        run: python3 -I -c 'import json; print("version=" + json.load(open("app/agent_operator/node.json"))["version"])' >> "$GITHUB_OUTPUT"
+
       - name: Set up Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: ${{ steps.pin.outputs.version }}
           package-manager-cache: false
 
       - name: Set up uv

@@ -168,6 +168,9 @@ before(async () => {
   source = patch(source, "FIRST_REQUEST_TIMEOUT = 15.0", `FIRST_REQUEST_TIMEOUT = ${FIRST_REQUEST_S}`);
   source = patch(source, "BODY_READ_TIMEOUT = 30.0", `BODY_READ_TIMEOUT = ${BODY_READ_S}`);
   source = patch(source, "WAIT_SLOTS = 32", `WAIT_SLOTS = ${WAIT_SLOTS}`);
+  // and the shared seats are WAIT_SLOTS alone, without the room _wait_slots makes for many
+  // projects, so the seats test below fills the shared seats and not only one project's
+  source = patch(source, "max(WAIT_SLOTS, WAITS_PER_PROJECT * len(LANES) + 8)", "WAIT_SLOTS");
   // these cases are about the transport, not the typing hold
   // (typing-hold.test.cjs), so a message sent here is free to go out at once
   source = patch(source, "TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");

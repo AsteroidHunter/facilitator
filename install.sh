@@ -21,7 +21,7 @@ DEV_FLAG=''
 if [ "$#" -eq 1 ] && { [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
   printf 'usage: ./install.sh [--dev]\n\n'
   printf 'Installs Facilitator on this Mac.\n\n'
-  printf '  --dev   also install what the test suite needs (needs node and npm)\n'
+  printf '  --dev   also install what the test suite needs (downloads the Node the app is pinned to)\n'
   exit 0
 elif [ "$#" -eq 1 ] && [ "$1" = "--dev" ]; then
   DEV_FLAG=1

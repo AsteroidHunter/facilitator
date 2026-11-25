@@ -461,6 +461,30 @@ while True:
 """
 
 
+# the board of a restart: the phone's port first, its own port three seconds later
+STANDIN_BRIDGE_FIRST = """import json, os, threading, time
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+port = int(os.environ["FACILITATOR_TEST_PORT"])
+BODY = json.dumps({body}).encode()
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(BODY)))
+        self.end_headers()
+        self.wfile.write(BODY)
+    def log_message(self, *args):
+        pass
+bridge = ThreadingHTTPServer(("127.0.0.1", port + 1), H)
+threading.Thread(target=bridge.serve_forever, daemon=True).start()
+time.sleep(3)
+main = ThreadingHTTPServer(("127.0.0.1", port), H)
+threading.Thread(target=main.serve_forever, daemon=True).start()
+while True:
+    time.sleep(1)
+"""
+
+
 class BoardGuardCases(Case):
 
     def test_g01_incompatible_board(self):
@@ -597,6 +621,27 @@ class BoardGuardCases(Case):
         self.sockets.append(listen_plain(info["port"] + 1))
         run = self.guard(info)
         run.wait_event("refused", START_WAIT, reason="bridge-port-held")
+        self.assertNotIn("starting", run.names())
+
+    def test_g09b_bridge_port_taken_first_by_the_board(self):
+        # beside G9: a restarted board can take the phone's port before its own, and the
+        # guard, looking at the two ports one after the other, sees only the phone's held.
+        # That is this board's own server still starting, not another program: it waits
+        info = self.fixture()
+        self.standin(info, STANDIN_BRIDGE_FIRST.format(body=BOARD_BODY))
+        board = Path(info["board"])
+        server = subprocess.Popen([python_of(info), str(board / "app" / "server.py")], cwd=str(board / "app"),
+                                  env=fixtures.server_env(info), stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.popens.append(server)
+        self.assertTrue(wait_until(lambda: not fixtures.port_binds(info["port"] + 1), 10),
+                        "the stand-in did not take the phone's port")
+        self.assertTrue(fixtures.port_binds(info["port"]), "the stand-in took the board's port with it")
+        run = self.guard(info)
+        _, ready = run.wait_event("ready", START_WAIT, mode="attached")
+        self.assertTrue(ready["verified"])
+        self.assertEqual(ready["pid"], server.pid)
+        self.assertNotIn("refused", run.names())
         self.assertNotIn("starting", run.names())
 
     def test_g10_server_exited(self):
