@@ -4951,6 +4951,7 @@ if (MB.el){
   // the green button expands the box and puts it back (magicBig). what held
   // the focus as it was pressed is where the focus goes back to
   MB.shade = document.getElementById("mbshade")!;
+  MB.cast = document.getElementById("mbcast");
   MB.grow = MB.el.querySelector(".mbgrow")!;
   MB.grow.addEventListener("pointerdown", () => { MB.pressFrom = document.activeElement; }, true);
   MB.grow.addEventListener("click", e => {
@@ -5409,9 +5410,9 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number, to?: B
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
   magicLineFade(lines, time);
-  const parts = MB.view!.parts();
+  const parts = magicParts();
   let move: Animation;
-  if (magicGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
+  if (boxGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
   else {
     magicFrameHold(true);
     // no strength in the last frame: the box's own (held or not, .big)
@@ -5425,9 +5426,10 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number, to?: B
     magicPlace();
   };
 }
-// whether the box glides (boxGlide): it shows a picture alone, drawn
-function magicGlides(parts: BoxParts){
-  return !!parts.picture && !!parts.picture.naturalWidth;
+// the parts of the box that glide with it (the view's parts, boxGlide), and its
+// cast, which draws its outline on the way (#mbcast)
+function magicParts(): BoxParts {
+  return { ...MB.view!.parts(), cast: MB.cast };
 }
 // where the box is drawn now, however far a move has got, which stops there:
 // its rectangle in the stage's pixels and its strength (at), and it and its
@@ -5440,16 +5442,18 @@ function magicMoveStop(){
   if (!cardPictureStill(window) && MB.el.classList.contains("on")){
     const cs = getComputedStyle(MB.el);
     at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity },
-      seen: boxSeen(MB.el, MB.view!.parts()), part: cardPictureTurn(MB.move) };
+      seen: boxSeen(MB.el, magicParts()), part: cardPictureTurn(MB.move) };
   }
   magicMoveOff();
   return at;
 }
-// the move and its parts' moves let go, so the box stands as it is laid out
+// the move and its parts' moves let go, so the box stands as it is laid out,
+// and its cast's outline comes off
 function magicMoveOff(){
   if (MB.move){ MB.move.cancel(); MB.move = null; }
   for (const part of MB.moveParts || []) part.cancel();
   MB.moveParts = [];
+  if (MB.cast) MB.cast.style.filter = "";
   magicFrameHold(false);
   MB.el.classList.remove("moving");
 }
@@ -5534,15 +5538,16 @@ function magicSmall(){
   // the caret of a field under it comes back where it is once the shade has gone
   MB.bigDown = setTimeout(() => { document.body.classList.remove("mbup"); queueFatCaret(); }, BIG_MS);
   magicPlace();
+  magicFocusBack();
   // a picture glides back (magicMove): where it lands is read off its place
-  // beside the card, and it is laid out expanded again for the way
+  // beside the card, as it will stand there with the keys gone back where they
+  // were (boxLanded), and it is laid out expanded again for the way
   let to = null;
-  const parts = MB.view!.parts();
-  if (was && magicGlides(parts) && s.visibility !== "hidden" && !cardPictureStill(window)){
-    to = boxSeen(MB.el, parts);
+  const parts = magicParts();
+  if (was && boxGlides(parts) && s.visibility !== "hidden" && !cardPictureStill(window)){
+    to = boxLanded(MB.el, parts);
     Object.assign(s, big);
   }
-  magicFocusBack();
   magicMove(was, lines, to);
   if (!MB.move) MB.view!.solo(null);
 }

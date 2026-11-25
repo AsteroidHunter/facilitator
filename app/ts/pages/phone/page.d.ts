@@ -56,7 +56,7 @@ interface MagicFetch {
 // made for it on the line after it), the card and revision it shows, the last fetch asked, each card's fetch, whether it is drawn, whether
 // it is held to come out once it can, the fetch the cards beside it wait for, the picture
 // on show, and around its expanding: its move on the way, its foot in the drawer, the
-// focus it goes back to and the one the press came from, the shade and its timer, and
+// focus it goes back to and the one the press came from, the shade, its cast and the shade's timer, and
 // the most it may be tall
 interface PhoneMagicBox {
   el: HTMLElement;
@@ -74,9 +74,11 @@ interface PhoneMagicBox {
   bigFrom?: Element | null;
   pressFrom?: Element | null;
   shade?: HTMLElement;
+  // its cast, which draws its outline as it glides (boxGlide, #mbcast)
+  cast?: HTMLElement;
   shadeDown?: number;
   cap?: number;
-  // its two buttons' moves, beside the box's own (phoneMagicMove)
+  // its two buttons' moves beside the box's own, or as it glides its parts' (phoneMagicMove)
   moveParts?: Animation[];
 }
 
@@ -89,13 +91,14 @@ interface DrawerChange extends MutationRecord {
 
 // the phone's magic box as one frame of its move between the drawer and the whole screen
 // (phoneMagicNow, phoneMagicTravel): its rectangle, its corner, its edge line's colour and
-// its padding, where its two buttons stand, and the share of the whole time the next move
-// takes (phoneMagicMoveStop)
+// its padding, where its two buttons stand, the share of the whole time the next move
+// takes, and it and its parts as they are drawn, for a glide (boxSeen) (phoneMagicMoveStop)
 interface PhoneMagicFrame {
   box: { left: string; top: string; width: string; height: string; borderRadius: string; borderColor: string; paddingTop: string; paddingBottom: string };
   grow: { left: string };
   close: { left: string };
   part?: number;
+  seen?: BoxSeen;
 }
 
 // the white "server down" screen's count to its next try (downRetry): started, stopped,

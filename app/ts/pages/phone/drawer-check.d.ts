@@ -29,6 +29,10 @@ type PhoneDrawerReal = {
   CARD_PICTURE_EASE: typeof CARD_PICTURE_EASE;
   cardPictureStill: typeof cardPictureStill;
   cardPictureTurn: typeof cardPictureTurn;
+  boxSeen: typeof boxSeen;
+  boxLanded: typeof boxLanded;
+  boxGlides: typeof boxGlides;
+  boxGlide: typeof boxGlide;
   imeKey: typeof imeKey;
   cardShortcut: typeof cardShortcut;
   poll: typeof poll;

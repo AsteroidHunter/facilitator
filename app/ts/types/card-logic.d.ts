@@ -57,18 +57,25 @@ interface CardPictureView {
 }
 // the parts of a magic box that are moved on their own as it glides (boxGlide, the
 // view's parts): its bar and the bar's two buttons, the picture it shows alone, and
-// the buttons that ride on that picture's top right corner (its save button)
+// the buttons that ride on that picture's top right corner (its save button); and the
+// page's cast for it, which draws its outline on the way (a filter on the cast round a
+// copy of the box, its one child), none where the page has none
 interface BoxParts {
   moves: HTMLElement[];
   picture: HTMLImageElement | null;
   rides: HTMLElement[];
+  cast?: HTMLElement | null;
 }
-// a magic box as it is drawn on the screen (boxSeen): its rectangle, the radius of its
-// corners in its own pixels, its strength, where each of its moving parts stands, and
-// where its picture is drawn (null with none)
+// a magic box as it is drawn on the screen (boxSeen): its inside's rectangle (within its
+// edge line), the radius of that inside's corners in its own pixels, its outline (its
+// edge line and shadow as drop shadows, boxLook, or none) and how strongly that is drawn
+// (0 for none), its strength, where each of its moving parts stands, and where its
+// picture is drawn (null with none)
 interface BoxSeen {
   box: PictureRect;
   round: number;
+  look: string;
+  outline: number;
   opacity: string;
   parts: Map<Element, PictureRect>;
   picture: PictureRect | null;

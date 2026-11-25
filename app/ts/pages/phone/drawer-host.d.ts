@@ -32,6 +32,10 @@ interface PhoneDrawerHost {
   CARD_PICTURE_EASE: "cubic-bezier(0.25, 1, 0.5, 1)";
   cardPictureStill: (win: Window) => boolean;
   cardPictureTurn: (going: Animation | null | undefined) => number;
+  boxSeen: (box: HTMLElement, parts: BoxParts) => BoxSeen;
+  boxLanded: (box: HTMLElement, parts: BoxParts) => BoxSeen;
+  boxGlides: (parts: BoxParts) => boolean;
+  boxGlide: (box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen | null, time: KeyframeAnimationOptions) => Animation[];
   imeKey: (e: KeyboardEvent) => boolean;
   cardShortcut: (event: KeyboardEvent, scope?: string) => { action: "diagnostic" | "navigate" | "plainNavigate" | "drawerWalk" | "cardsDrawer" | "boxDrawer" | "history" | "place" | "magicJump" | "create" | "tab" | "home" | "cardTrail" | "escape" | "enter" | "unfold" | "advance" | "random" | "sectionChord" | "sectionKey" | "drawerSection" | "bubble" | "responseScroll"; value: string | number | true; } | null;
   poll: () => Promise<void | null>;

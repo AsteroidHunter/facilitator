@@ -61,7 +61,7 @@ interface MacMagicMeasure {
 // is being read) and each page's height at a width, a page being measured, the height
 // the card's next page stands at until it says its own, its view and body, its move,
 // its parts' moves and its line's fade, whether the pointer is over it, the moment Tab was last pressed,
-// where the keys were before it took them, its shade and its expand button, the focus a
+// where the keys were before it took them, its shade, its cast and its expand button, the focus a
 // press came from, the watch on its words' size, around its expanding (the focus it goes
 // back to, whether it was held, the shade's timer), and its scroller for control+S
 interface MacMagicBox extends RiseBox {
@@ -85,6 +85,8 @@ interface MacMagicBox extends RiseBox {
   back?: MaybeElement | null;
   came?: KeysCame | null;
   shade?: HTMLElement;
+  // its cast, which draws its outline as it glides (boxGlide, #mbcast)
+  cast?: HTMLElement | null;
   grow?: HTMLElement;
   pressFrom?: Element | null;
   words?: ResizeObserver;
