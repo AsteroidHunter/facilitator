@@ -20,7 +20,9 @@ function between(start: string, end: string) {
   return HTML.slice(at, to);
 }
 const MENUS = between('const page = document.getElementById("page");', "// the list's fades, the board's own");
-const CSS = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
+// the page's own sheet is the last style in the file: the curtain's comes first, and an old copy has just the one
+const SHEET_AT = HTML.lastIndexOf("<style>");
+const CSS = HTML.slice(SHEET_AT, HTML.indexOf("</style>", SHEET_AT)).replace(/\/\*[\s\S]*?\*\//g, "");
 
 // ---- the stylesheet, read the way the existing drawer tests read it ------------
 function rule(selector: string) {

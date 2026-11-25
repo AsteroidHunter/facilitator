@@ -15,6 +15,9 @@ function between(start: string, end: string) {
   assert.ok(at >= 0 && to > at, `missing source between ${start} and ${end}`);
   return HTML.slice(at, to);
 }
+// the page's own sheet is the last style in the file: the curtain's comes first, and an old copy has just the one
+const SHEET_AT = HTML.lastIndexOf("<style>");
+const PAGE_SHEET = HTML.slice(SHEET_AT, HTML.indexOf("</style>", SHEET_AT));
 
 function element(id: string): PhoneHomeDrawerElement {
   const classes = new Set<string>(), properties = new Map<string, string>(), handlers: Record<string, ((e: PhoneHomeDrawerEvent) => void)[]> = {};
@@ -160,7 +163,7 @@ test("a load straight onto Home draws the two buttons off with no fade, and a sw
 });
 
 test("the row draws a switched off button in the board's off fade, eased on its own clock", () => {
-  const css = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = PAGE_SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
   assert.ok(/#dock \.dockbtn\[aria-disabled="true"\]\{opacity:var\(--chipoff\); cursor:default\}/.test(css));
   const row = css.match(/#dock \.dockbtn\{[^}]*\}/)![0];
   assert.match(row, /opacity \.5s var\(--gentle\)/, "the fade runs on the row's .5s and the board's gentle curve");
@@ -242,7 +245,7 @@ test("restoring Home at startup also discards any retained drawer state", () => 
 });
 
 test("Home hides the ticket window and cancels the pane's slide without waiting for transitionend", () => {
-  const css = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = PAGE_SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
   assert.ok(/body\.home #tikwin\{display:none\}/.test(css), "Home removes the ticket window immediately");
   assert.ok(/body\.home #pane\{transform:none; transition:margin-bottom var\(--kb-anim\)\}/.test(css), "Home cancels the pane's slide");
   assert.ok(/body\.home #dockbed > i\{transition:none\}/.test(css), "Home resets the drawer's dock backing immediately");
@@ -317,7 +320,7 @@ test("project ticket taps, pulls, thresholds and settings swaps retain their beh
 
 // Read fade targets from the real CSS and fractions from the real handlers.
 // This checks drag values and transition wiring, not rendered animation frames.
-const drawerCSS = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
+const drawerCSS = PAGE_SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
 function drawerRule(selector: string) {
   const declarations: Record<string, string> = {};
   for (const [, selectors, body] of drawerCSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

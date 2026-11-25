@@ -108,7 +108,7 @@ async function startPage({ loaded = ALL, hidden = false }: { loaded?: Record<str
     fire: (type, event) => listeners.window[type](event),
   };
   const context: PhonePageGuardContext = {
-    Promise, Error, RegExp, URLSearchParams, ...loaded,
+    Promise, Error, RegExp, URLSearchParams, AbortController, ...loaded,
     setTimeout: (...args: Parameters<typeof clock.setTimeout>) => clock.setTimeout(...args),
     clearTimeout: id => clock.clearTimeout(id),
     Date: class extends Date { static override now() { return clock.now; } },
@@ -131,6 +131,7 @@ async function startPage({ loaded = ALL, hidden = false }: { loaded?: Record<str
   const script = [
     functionText(html, "function downRetry(line, ask){"),
     functionText(html, "function downWords(screen, mode){"),
+    functionText(html, "function pageReload(still, hearFirst){"),
     html.slice(from, to),
     "let drewBoard = false;",
   ].join("\n");
@@ -188,10 +189,23 @@ test("the screen reloads only when the lost file comes through whole, and tries 
   await page.clock.advance(800);
   assert.equal(page.reloads, 0, "half a file was taken for the file");
 
-  // the Mac answers whole
+  // the file comes through whole, and the page itself is asked for (the reload hears the board
+  // first): the board does not give it, and the screen stays and tries again
   (await next()).resolve(whole);
   await page.clock.advance(0);
-  assert.equal(page.reloads, 1, "the file came through and the app was not reopened");
+  assert.equal(page.tries.at(-1)!.url, "https://board.test/m?box=1.1", "the page was not asked for before the reload");
+  page.tries.at(-1)!.resolve({ ok: false, status: 503 });
+  await page.clock.advance(800);
+  assert.equal(page.reloads, 0, "the page was reloaded without the board giving it");
+  assert.equal(page.down(), true);
+
+  // the Mac answers whole, the file and then the page
+  (await next()).resolve(whole);
+  await page.clock.advance(0);
+  assert.equal(page.reloads, 0, "the app was reopened before the page came");
+  page.tries.at(-1)!.resolve({ ok: true, status: 200 });
+  await page.clock.advance(0);
+  assert.equal(page.reloads, 1, "the file and the page came through and the app was not reopened");
   const tries = page.tries.length;
   await page.clock.advance(60_000);
   assert.equal(page.tries.length, tries, "the screen went on trying after the app was reopened");

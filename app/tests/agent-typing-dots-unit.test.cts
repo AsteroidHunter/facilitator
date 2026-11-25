@@ -734,9 +734,11 @@ function px(expression: string, names: Record<string, number> = {}){
   return Function("return (" + plain + ")")() as number;
 }
 
-// the phone's own sheet, the style in m.html's head, which the shared sheet is read after
+// the phone's own sheet, the page's style in m.html's head (the second one: the first is the
+// curtain's, which comes first in the file), which the shared sheet is read after
 const PHONE = fs.readFileSync(path.join(APP, "m.html"), "utf8");
-const PHONE_SHEET = PHONE.slice(PHONE.indexOf("<style>"), PHONE.indexOf("</style>"));
+const PHONE_SHEET_AT = PHONE.indexOf("<style>", PHONE.indexOf("</style>"));
+const PHONE_SHEET = PHONE.slice(PHONE_SHEET_AT, PHONE.indexOf("</style>", PHONE_SHEET_AT));
 
 test("the sign stands in a row of its own, in the chosen measures: 22 under the bubble, its gap over the typing row's line, and in from the seat's left", () => {
   const tag = px(declared(rule(".answered"), "--answ-tag"));

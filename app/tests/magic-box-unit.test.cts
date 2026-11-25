@@ -1051,7 +1051,8 @@ test("the Mac's box has the card's face, edge and shadow; the phone's has no box
   // corners (in the phone's units, as its card is), and the faint shadow the board's
   // box wears while its card is the one worked in (--shade-lighter), which on the
   // phone, where the box is only read, is always
-  const sty = code(phone.slice(0, phone.indexOf("</style>")));
+  // the page's own sheet is the last style: the curtain's comes first in the file
+  const sty = code(phone.slice(phone.lastIndexOf("<style>"), phone.lastIndexOf("</style>")));
   const dress = sty.match(/\n  #mbface\{background:var\(--card\); ([^}]*)\}/);
   assert.ok(dress, "the phone's box has no face");
   assert.match(dress[1], /^border:var\(--edge\) solid var\(--line\); border-radius:var\(--mb-round\);\s*box-shadow:0 3px 14px rgba\(60,45,20,\.10\), 0 1px 2px rgba\(60,45,20,\.06\)$/);
@@ -2806,7 +2807,7 @@ test("a site that will not be framed stays a square when expanded on the Mac, as
 });
 
 test("expanded on the phone, the box is the whole screen: square corners, no edge or shadow, its buttons where they stood, laid out as the move's last frame draws it", () => {
-  const page = read("m.html"), sty = code(page.slice(0, page.indexOf("</style>")));
+  const page = read("m.html"), sty = code(page.slice(page.lastIndexOf("<style>"), page.lastIndexOf("</style>")));
   // nothing is eased as a registered number: the move eases the box's own rectangle (phoneMagicMove)
   assert.ok(!/--mb-full/.test(page), "no number eased through the box");
   // on the way, what it holds is cut to the box's corners, which ease to square on their own

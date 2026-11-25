@@ -768,7 +768,8 @@ test("the sheet's width is the picked 40.9% of the window, and everything in it 
 
 test("the phone's feedback box is set at 16px, so iOS does not zoom the page when it is tapped; the Mac's stays 14px", () => {
   assert.match(TOKENS, /\.fbta\{[^}]*font:14px\/1\.35 var\(--sans\)/, "the shared box moved off its 14px");
-  const css = PHONE.slice(0, PHONE.indexOf("</style>"));
+  // the page's own sheet is the last style: the curtain's comes first in the file
+  const css = PHONE.slice(PHONE.lastIndexOf("<style>"), PHONE.lastIndexOf("</style>"));
   const rule = /(?:^|[\s}])#fbta\{([^}]*)\}/.exec(css);
   assert.ok(rule, "the phone has no rule for the box");
   const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule[1]);

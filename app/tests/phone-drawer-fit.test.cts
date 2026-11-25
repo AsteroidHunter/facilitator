@@ -19,10 +19,13 @@ function between(start: string, end: string, optional = false) {
   assert.ok(at >= 0 && to > at, `missing source between ${start} and ${end}`);
   return HTML.slice(at, to);
 }
+// the page's own sheet is the last style in the file: the curtain's comes first, and an old copy has just the one
+const SHEET_AT = HTML.lastIndexOf("<style>");
+const PAGE_SHEET = HTML.slice(SHEET_AT, HTML.indexOf("</style>", SHEET_AT));
 const MENUS = between('const page = document.getElementById("page");', "// the list's fades, the board's own");
 const FIT = between("// what the section on show leaves spare", "// The keyboard pick belongs only to this drawer", true);
 const PANE = HTML.match(/function drawerPane\(\)\{[\s\S]*?\n\}/)![0];
-const CSS = between("<style>", "</style>").replace(/\/\*[\s\S]*?\*\//g, "");
+const CSS = PAGE_SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
 function rule(selector: string) {
   const declarations: Record<string, string> = {};
   for (const [, selectors, body] of CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

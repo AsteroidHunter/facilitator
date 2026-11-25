@@ -380,8 +380,11 @@ test("signed in, /m carries the shared card sheet's own text in place of its lin
   assert.equal(served.text, file.replace(SHEET_LINK, () => inline).replace(HOME_LINK, () => homeInline),
     "the served page differs from the file by more than the two links");
   const at = served.text.indexOf(inline);
-  assert.ok(at > 0 && at < served.text.indexOf("</head>"), "the sheet is not in the head");
-  assert.ok(at < served.text.indexOf('<div id="loading"'), "the sheet comes after the curtain");
+  // the curtain is the first of the page and the sheet follows its end marker, ahead of the page's markup
+  const curtainEnd = served.text.indexOf("<!-- the curtain ends here -->");
+  assert.ok(curtainEnd > served.text.indexOf('<div id="loading"'), "the curtain has no end marker");
+  assert.ok(at > curtainEnd, "the sheet comes before the end of the curtain");
+  assert.ok(at < served.text.indexOf('<div id="page">'), "the sheet comes after the page's markup");
   // the unguarded local port serves the same page
   assert.equal((await request(port, "/m")).text, served.text);
   // and every other reader of the sheet is as it was
