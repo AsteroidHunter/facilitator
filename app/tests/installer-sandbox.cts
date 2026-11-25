@@ -112,9 +112,19 @@ async function sandbox({ download = "ready", python = "system", uv = "present",
     await fs.copyFile(path.join(root, "tests", name), path.join(app, "tests", name));
   }
 
+  // the program's own download code and its pin, as a downloaded program holds them
+  await fs.mkdir(path.join(app, "agent_operator"));
+  for (const file of ["fetch.py", "node.json"]) await fs.copyFile(path.join(root, "agent_operator", file), path.join(app, "agent_operator", file));
   if (node) {
-    await script(path.join(tools, "node"), "#!/bin/sh\nexit 0\n");
-    await script(path.join(tools, "npm"), `#!/bin/sh
+    // the pinned Node as install_node leaves it in data/build-node, with a node and npm that
+    // write down what they were asked: no node on PATH is ever the one run, and nothing is downloaded
+    const pin = JSON.parse(await fs.readFile(path.join(app, "agent_operator", "node.json"), "utf8"));
+    const machine = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch}`;
+    const pinned = path.join(repo, "data", "build-node", pin.version, "node", `v${pin.version}`);
+    await fs.mkdir(path.join(pinned, "bin"), { recursive: true });
+    await fs.writeFile(path.join(pinned, "installed-node.sha256"), pin.sha256[machine] + "\n");
+    await script(path.join(pinned, "bin", "node"), "#!/bin/sh\nexit 0\n");
+    await script(path.join(pinned, "bin", "npm"), `#!/bin/sh
 echo "npm $*" >> "${log}"
 echo "npm ran in $PWD" >> "${log}"
 if [ "$1" = ci ]; then
@@ -123,9 +133,10 @@ if [ "$1" = ci ]; then
   printf '{"name":"puppeteer-core","version":"%s"}' "$pinned" > node_modules/puppeteer-core/package.json
 fi
 `);
+    // a node and npm on PATH that must never run
+    for (const name of ["node", "npm"]) await script(path.join(tools, name), `#!/bin/sh\necho "${name} on PATH ran" >> "${log}"\nexit 97\n`);
   }
 
-  await fs.mkdir(path.join(app, "agent_operator"));
   await fs.writeFile(path.join(app, "agent_operator", "agent_operator.py"), `import sys
 with open(${JSON.stringify(log)}, "a") as calls:
     calls.write(" ".join(sys.argv[1:sys.argv.index("--folder")]) + "\\n")
@@ -241,7 +252,9 @@ if [ -n "$out" ]; then cat "${path.join(dir, "served-installer.sh")}" > "$out"; 
   }
 
   const env = { HOME: home, SHELL: "/bin/zsh", TERM: "xterm-256color", LANG: "en_US.UTF-8",
-    PATH: `${tools}:/usr/bin:/bin` };
+    PATH: `${tools}:/usr/bin:/bin`,
+    // a Node download goes nowhere: with no pinned Node in place it fails at once
+    FACILITATOR_NODE_BASE: "http://127.0.0.1:9/dist/" };
   const calls = async () => (await fs.readFile(log, "utf8")).split("\n").filter(Boolean);
   return {
     dir, home, repo, app, data, tools, env, calls,

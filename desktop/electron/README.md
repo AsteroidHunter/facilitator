@@ -392,8 +392,8 @@ The app's code is written in TypeScript in `ts/`, the same tree as `src/`
 `ts/measure/hook.mts` for `measure/hook.mjs`. Each JavaScript file is its source with
 the types deleted, committed beside it, so a build, a launch and `facilitator restart`
 need no TypeScript, and the archive leaves `ts/` out. Edit the source, then
-`node tools/typescript/build.mts` writes the JavaScript and
-`node tools/typescript/check.mts` checks it (`tools/typescript/README.md`). The unit
+`./facilitator node tools/typescript/build.mts` writes the JavaScript and
+`./facilitator node tools/typescript/check.mts` checks it (`tools/typescript/README.md`). The unit
 tests are TypeScript too (`tests/unit/*.test.cts`), which Node runs as they are, and so
 are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts`).
 

@@ -68,6 +68,7 @@ APP = HERE.parent
 TOP = APP.parent
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(APP / "agent_operator"))
 import scratch_board  # noqa: E402
 import uno  # noqa: E402
 
@@ -227,7 +228,7 @@ class Fixture:
         self.make_board(self.board)
         self.env = {"PATH": "%s:/usr/bin:/bin" % self.on_path, "HOME": str(self.home), "TMPDIR": str(self.tmp),
                     "LANG": "en_US.UTF-8", "UNO_TEST_LOG": str(self.log), "UNO_TEST_APPS": str(self.apps),
-                    "UNO_TEST_BUNDLE": str(self.bundle)}
+                    "UNO_TEST_BUNDLE": str(self.bundle), "FACILITATOR_NODE_PIN": str(self.pin)}
 
     def clean(self):
         shutil.rmtree(self.root, ignore_errors=True)
@@ -241,11 +242,15 @@ class Fixture:
             (self.on_path / name).write_text('#!/bin/sh\necho "$0 $*" >> "%s"\nexit 97\n' % self.caught)
             (self.on_path / name).chmod(0o755)
         script(self.on_path / "open", RECORDER)
-        # named by absolute path in the board's record: the node and npm the build uses
+        # named by absolute path in the board's record, as an install from before the
+        # pinned Node recorded the Homebrew ones: they must never run, and the record
+        # is rewritten to name the pinned ones
         self.tools = self.root / "recorded tools"
         self.tools.mkdir()
-        self.node = script(self.tools / "node", NODE)
-        self.npm = script(self.tools / "npm", RECORDER)
+        for name in ("node", "npm"):
+            (self.tools / name).write_text('#!/bin/sh\necho "$0 $*" >> "%s"\nexit 97\n' % self.caught)
+            (self.tools / name).chmod(0o755)
+        self.old_node, self.old_npm = self.tools / "node", self.tools / "npm"
 
     def make_checkout(self):
         self.checkout = self.root / "Projects" / "facilitator clone"
@@ -291,7 +296,8 @@ class Fixture:
         (data / "state.json").write_text('{"boxes": [{"id": "m1", "title": "the board\'s card"}]}')
         (data / "run.config.json").write_text(json.dumps({"port": self.port}))
         (data / "desktop-app.json").write_text(json.dumps({"engine": "electron", "bundle": str(self.bundle),
-                                                           "node": str(self.node), "npm": str(self.npm)}))
+                                                           "node": str(self.old_node), "npm": str(self.old_npm)}))
+        self.make_pinned(board)
         venv = data / ".venv"
         (venv / "bin").mkdir(parents=True)
         (venv / "bin" / "python3").symlink_to(sys.executable)
@@ -300,6 +306,23 @@ class Fixture:
                                          f"version = {PYTHON_BUILD}\nexecutable = {python / 'python3.14'}\n"
                                          f"command = {python / 'python3'} -m venv --without-pip "
                                          f"--system-site-packages {venv}\n")
+
+    def make_pinned(self, board):
+        """The pinned Node as install_node leaves it in the board's data/build-node, its
+        node and npm the recording stand-ins, with a pin file of this test's own."""
+        import fetch
+        shutil.copytree(APP / "agent_operator", board / "app" / "agent_operator",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        machine = "%s-%s" % fetch.this_machine()
+        version = fetch.node_pin()[0]
+        wanted = "ab" * 32
+        self.pin = self.root / "pin.json"
+        self.pin.write_text(json.dumps({"version": version, "sha256": {machine: wanted}}))
+        folder = board / "data" / "build-node" / version / "node" / ("v" + version)
+        (folder / "bin").mkdir(parents=True)
+        self.node = script(folder / "bin" / "node", NODE)
+        self.npm = script(folder / "bin" / "npm", RECORDER)
+        (folder / fetch.NODE_STAMP).write_text(wanted + "\n")
 
     def run(self, *args, env=None):
         argv = [sys.executable, "-I", "-B", "-c", DRIVER, str(self.board), *args]
@@ -438,6 +461,7 @@ class UnoCommand(unittest.TestCase):
         record = json.loads((f.board / "data" / "desktop-app.json").read_text())
         self.assertEqual(record, {"engine": "electron", "bundle": "/Applications/Facilitator Uno.app",
                                   "node": str(f.node), "npm": str(f.npm)})
+        self.assertNotIn(str(f.tools), json.dumps(record))
         self.assertIn("Facilitator Uno is in /Applications.", done.stdout)
         self.assertNotIn("build:test", done.stdout + done.stderr)
         self.assertEqual(f.outside(), before)

@@ -222,6 +222,15 @@
       reload shows them. The Mac board starts this same command when the
       person says yes to its update pop-up.
       Ends with the old and new version.
+  facilitator node|npm|npx [ARGUMENTS...]
+      run node, npm or npx of the Node release pinned in
+      app/agent_operator/node.json, the one the app and its agents run on and
+      the only one every build, check and test run here uses, with the same
+      arguments, in the folder you are in. The release is downloaded into
+      data/build-node the first time (only from nodejs.org, its SHA-256
+      checked against node.json's before anything is unpacked), so no Node
+      needs to be on the Mac. A node on PATH is never used. For the TypeScript
+      tools and the tests: facilitator node --test app/tests/NAME.test.cts
 
 The program lives in app/ inside the checkout, and everything the board writes
 lives in data/ beside it, which git ignores. Reads data/run.config.json:
@@ -1302,31 +1311,124 @@ def app_layout():
         return False
 
 
-def recorded_tool(name):
-    """A tool the install recorded in data/desktop-app.json (node, npm), when it
-    is still an executable file; else None."""
-    path = (read_desktop_app() or {}).get(name)
-    return path if isinstance(path, str) and os.path.isabs(path) and os.access(path, os.X_OK) else None
+def load_fetch():
+    """app/agent_operator/fetch.py, the operator's download code, as a module; None
+    for a program that does not hold it."""
+    path = HERE / "agent_operator" / "fetch.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("facilitator_node_fetch", str(path))
+    module = importlib.util.module_from_spec(spec)
+    wrote = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = wrote
+    return module
+
+
+def build_node_home():
+    """The folder the pinned Node's builds are unpacked under: data/build-node of
+    the folder this command is in. In a git worktree, which has no data/ of its
+    own, that of the checkout it belongs to, so a worktree and its checkout use one
+    Node. Each release has a folder of its own, so a branch that moves the pin
+    never removes the release another checkout uses."""
+    where = DATA
+    try:
+        link = CLONE / ".git"
+        if link.is_file():
+            said = link.read_text().strip()
+            if said.startswith("gitdir:"):
+                common = Path(said[len("gitdir:"):].strip()).parent.parent
+                if common.name == ".git":
+                    where = common.parent / "data"
+    except OSError:
+        pass
+    return where / "build-node"
+
+
+PINNED = {}
+
+
+def pinned_tools():
+    """(node, npm, why) of the Node release pinned in app/agent_operator/node.json,
+    the one the app and its agents run on and the only one anything this command
+    builds, checks or tests runs on, npm included. It is downloaded here the first
+    time (agent_operator/fetch.py install_node: only from nodejs.org, its SHA-256
+    checked against node.json's before anything is unpacked, no other address and no
+    fallback), with no node needed on the Mac. A node or npm on PATH is never used.
+    node and npm are None, and why says it, when the release could not be had. The
+    record in data/desktop-app.json is made to name these two."""
+    if "tools" in PINNED:
+        return PINNED["tools"]
+    fetch = load_fetch()
+    if fetch is None:
+        PINNED["tools"] = (None, None, "this program holds no download code for the pinned Node")
+        return PINNED["tools"]
+    source = os.environ.get("FACILITATOR_NODE_PIN")      # a test's own pin
+    try:
+        pin = fetch.node_pin(source) if source else fetch.node_pin()
+        home = build_node_home() / pin[0]
+        program = fetch.node_program(home, pin=pin)
+        if program is None:
+            print(f"Downloading Node {pin[0]}, the release this app is built on", file=sys.stderr, flush=True)
+            program = fetch.install_node(home, base=os.environ.get("FACILITATOR_NODE_BASE") or None, pin=pin)
+    except fetch.FetchError as stop:
+        PINNED["tools"] = (None, None, f"the pinned Node could not be had ({stop})")
+        return PINNED["tools"]
+    npm = program.parent / "npm"
+    if not os.access(str(npm), os.X_OK):
+        PINNED["tools"] = (None, None, "the pinned Node holds no npm")
+        return PINNED["tools"]
+    PINNED["tools"] = (str(program), str(npm), None)
+    return PINNED["tools"]
+
+
+def keep_record_on_pinned(node, npm):
+    """Rewrite data/desktop-app.json when it names another node or npm than the
+    pinned ones, as an install of an older version recorded the ones on PATH. Only
+    those two keys change, and only when the record has them; the record is
+    replaced whole and stays readable only by this account."""
+    record = read_desktop_app()
+    if not record or not any(k in record for k in ("node", "npm")):
+        return
+    want = dict(record, **{k: v for k, v in (("node", node), ("npm", npm)) if k in record})
+    if want == record:
+        return
+    try:
+        tmp = DESKTOP_APP.with_name(DESKTOP_APP.name + ".tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(want) + "\n")
+        os.chmod(str(tmp), 0o600)
+        os.replace(str(tmp), str(DESKTOP_APP))
+    except OSError:
+        pass
 
 
 def app_node():
-    """The node the app is built with: the recorded one first, then PATH's."""
-    return recorded_tool("node") or shutil.which("node")
+    """The node the app is built with: the pinned one, and no other."""
+    return pinned_tools()[0]
 
 
 def app_npm():
-    """The npm the app is built with: the recorded one first, then PATH's (and
-    only with a node, as find_node_tools has it)."""
-    return recorded_tool("npm") or (find_node_tools() if app_node() else None)
+    """The npm the app is built with: the pinned release's own. Asked for by what
+    makes a build, so it is also where an old record is made to name the pinned
+    node and npm (never in a dry run, which only looks)."""
+    node, npm, _ = pinned_tools()
+    if npm:
+        keep_record_on_pinned(node, npm)
+    return npm
 
 
 def app_tool_env():
-    """The environment for a build of the app: the recorded node's folder first
+    """The environment for a build of the app: the pinned node's folder first
     on PATH, since the build's scripts run node by name, and the recorded
-    signing identity when this shell names none. None when there is nothing to add."""
+    signing identity when this shell names none."""
     record = read_desktop_app() or {}
     env = dict(os.environ)
-    node = recorded_tool("node")
+    node = pinned_tools()[0]
     if node:
         env["PATH"] = os.path.dirname(node) + os.pathsep + env.get("PATH", "")
     identity = record.get("sign_identity")
@@ -1343,7 +1445,7 @@ def app_fingerprints_now():
     if not script.is_file():
         return None, "this checkout has no desktop/electron"
     if not node:
-        return None, "node was not found"
+        return None, pinned_tools()[2]
     try:
         done = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=60, check=False,
                               env=app_tool_env())
@@ -1387,7 +1489,7 @@ def build_new_copy(packages_changed):
     once built, else the lines that say why not."""
     npm = app_npm()
     if not npm:
-        return ["node and npm were not found."]
+        return [pinned_tools()[2][0].upper() + pinned_tools()[2][1:] + "."]
     project = str(APP_PROJECT)
     steps = []
     if packages_changed or not (APP_PROJECT / "node_modules").is_dir():
@@ -1406,7 +1508,7 @@ def app_install_step(verb, folder):
     None once done, else the lines that say why not."""
     node = app_node()
     if not node:
-        return ["node was not found."]
+        return [pinned_tools()[2][0].upper() + pinned_tools()[2][1:] + "."]
     done = run_held([node, str(APP_PROJECT / "scripts" / "build.mjs"), verb, str(folder), "--kind", "uno"], CLONE, app_tool_env())
     return None if done.returncode == 0 else held_lines("build", done.stdout, done.stderr)
 
@@ -3879,7 +3981,7 @@ INSTALL_HELP = """usage: ./install.sh [--dev]
 
 Installs Facilitator on this Mac.
 
-  --dev   also install what the test suite needs (needs node and npm)"""
+  --dev   also install what the test suite needs (downloads the Node the app is pinned to)"""
 UNINSTALL_HELP = """usage: facilitator uninstall [--keep-data | --delete-data]
 
 Remove what install made: data/.venv, app/tests/node_modules, generated
@@ -4349,9 +4451,9 @@ def ensure_config():
 
 
 def find_node_tools():
-    """The npm to use for the test packages, or None when node or npm is missing."""
-    npm = shutil.which("npm")
-    return npm if shutil.which("node") and npm else None
+    """The npm to use for the test packages: the pinned Node's own, got here when it
+    is not yet. None when it could not be (pinned_tools says why)."""
+    return pinned_tools()[1]
 
 
 def ensure_test_packages(npm):
@@ -4368,7 +4470,7 @@ def ensure_test_packages(npm):
         ok("Test packages found.")
         return
     print("Installing the packages the tests need.")
-    done = run_held([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], TESTS_DIR)
+    done = run_held([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], TESTS_DIR, app_tool_env())
     if done.returncode != 0:
         sys.exit(problem("npm could not install the test packages.",
                          *held_lines("npm", done.stdout, done.stderr),
@@ -4400,8 +4502,8 @@ def cmd_install(args):
     _after_intro = True
     npm = find_node_tools() if dev else None
     if dev and not npm:
-        sys.exit(problem("--dev needs node and npm, and they were not found.",
-                         "Install Node.js, then run ./install.sh --dev again."))
+        sys.exit(problem("--dev needs the pinned Node and its npm, and " + pinned_tools()[2] + ".",
+                         "Check the network, then run ./install.sh --dev again."))
     make_data()
     previous = read_install_record()
     before = {name: artifact_path(name).exists() for name in INSTALL_ARTIFACTS}
@@ -4503,8 +4605,8 @@ def cmd_app(args):
         return
     npm, node, env = app_npm(), app_node(), app_tool_env()
     if not npm:
-        sys.exit(problem("facilitator app install needs node and npm, and they were not found.",
-                         "Install Node.js, then run facilitator app install again."))
+        sys.exit(problem("facilitator app install needs the pinned Node and its npm, and " + pinned_tools()[2] + ".",
+                         "Check the network, then run facilitator app install again."))
     project = APP_PROJECT
     if not (project / "package.json").is_file():
         sys.exit(problem(f"{UNO_CHECKOUT} has no desktop/electron to build Facilitator Uno from."))
@@ -6146,12 +6248,12 @@ def uno_copy(board):
     the same program already there), else the reason it did not."""
     node = app_node()
     if not node:
-        return "node was not found"
+        return pinned_tools()[2]
     script = APP_PROJECT / "scripts" / "uno-program.mjs"
     if not script.is_file():
         return f"{script} is not there"
     # a git hook's own variables would point the script's git at another repository
-    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env = {name: value for name, value in app_tool_env().items() if not name.startswith("GIT_")}
     try:
         done = subprocess.run([node, str(script), str(CLONE), str(board)], cwd=str(board), env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
@@ -6167,6 +6269,19 @@ def uno_copy(board):
         if isinstance(said, dict) and said.get("step") == "error" and said.get("error"):
             return str(said["error"])
     return f"node ended with status {done.returncode}"
+
+
+def cmd_node(args):
+    """facilitator node|npm|npx ...: the pinned Node's own program, run as it is, with
+    its folder first on PATH. Ends with that program's exit status."""
+    name = args[0]
+    node, npm, why = pinned_tools()
+    if not node:
+        sys.exit(problem(f"facilitator {name} needs the pinned Node, and {why}.", "Check the network, then try again."))
+    program = {"node": node, "npm": npm, "npx": os.path.join(os.path.dirname(node), "npx")}[name]
+    keep_record_on_pinned(node, npm)
+    sys.stdout.flush()
+    os.execve(program, [program, *args[1:]], app_tool_env())
 
 
 def cmd_uno_program(args):
@@ -6638,6 +6753,8 @@ def run_command(args):
         cmd_old_board(args)
     elif cmd == "_uno-program":
         cmd_uno_program(args)
+    elif cmd in ("node", "npm", "npx"):
+        cmd_node(args)
     elif cmd == "_update-steps" and os.environ.get("FACILITATOR_INTERNAL_UPDATE") == "1":
         cmd_update_steps(args)
     else:

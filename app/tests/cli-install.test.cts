@@ -121,6 +121,8 @@ function stubs({ uv = true, node = true, brew = false, up = false, uvSays = "uv 
     "BREW = '/fake/brew'",
     `WHICH = {'uv': ${uv ? "UV" : "None"}, 'node': ${node ? "'/fake/node'" : "None"}, 'npm': ${node ? "NPM" : "None"}, 'brew': ${brew ? "BREW" : "None"}, 'curl': '/fake/curl', 'sha256sum': ${tool(sha256sum)}, 'shasum': ${tool(shasum)}}`,
     "cli.shutil.which = lambda name: WHICH.get(name)",
+    // the node and npm every step runs are the pinned release's, got by pinned_tools, never PATH's
+    `cli.pinned_tools = lambda: ${node ? "('/fake/pinned/node', NPM, None)" : "(None, None, 'the pinned Node could not be had (no network)')"}`,
     `UVSTATE = {'uv': ${uv ? "UV" : "None"}, 'says': ${JSON.stringify(uvSays + "\n")}}`,
     "cli.find_uv = lambda: UVSTATE['uv']",
     // /Applications, where uninstall also looks for an app, is a folder of the fake home's
@@ -408,7 +410,7 @@ test("a normal install after a --dev one keeps the test packages and does not to
 test("install --dev without node or npm stops before anything is built", async () => {
   const dir = await freshClone();
   const res = await run(dir, stubs({ node: false }) + "\n" + snapshot("cli.cmd_install(['install', '--dev'])"));
-  assert.equal(String(res.exit).trim(), "⚠ --dev needs node and npm, and they were not found.\n  Install Node.js, then run ./install.sh --dev again.");
+  assert.equal(String(res.exit).trim(), "⚠ --dev needs the pinned Node and its npm, and the pinned Node could not be had (no network).\n  Check the network, then run ./install.sh --dev again.");
   assert.equal(res.calls.length, 0, "something ran before the check: " + JSON.stringify(res.calls));
   assert.deepEqual([res.files.venv, res.files.run_config, res.files.seed, res.files.node_modules], [false, false, false, false]);
 });
@@ -446,7 +448,7 @@ test("install takes --dev and nothing else", async () => {
   const help = await run(dir, stubs() + "\n" + snapshot("cli.cmd_install(['install', '--help'])"));
   assert.equal(help.exit, null);
   assert.match(help.out, /^usage: \.\/install\.sh \[--dev\]\n/);
-  assert.equal(help.out, "usage: ./install.sh [--dev]\n\nInstalls Facilitator on this Mac.\n\n  --dev   also install what the test suite needs (needs node and npm)\n");
+  assert.equal(help.out, "usage: ./install.sh [--dev]\n\nInstalls Facilitator on this Mac.\n\n  --dev   also install what the test suite needs (downloads the Node the app is pinned to)\n");
   assert.doesNotMatch(help.out, /when node is present/);
   assert.equal(help.calls.length, 0);
 });
