@@ -775,6 +775,113 @@ const cardPictureStill = win => !!win.matchMedia?.("(prefers-reduced-motion: red
 function cardPictureTurn(going){
   return going && going.playState === "running" ? Math.min(1, Math.max(0.4, (going.currentTime || 0) / CARD_PICTURE_MS)) : 1;
 }
+
+// ---- a magic box glided between its two places -----------------------------------
+// a magic box showing a picture alone, on its way between its place and its
+// expanded one, on both pages (magicMove, index.html; phoneMagicMove, m.html), is
+// moved the way a card's picture opens (openCardPicture): laid out once, at the
+// larger of its two places, and drawn on every frame of the way out of that one
+// layout by the compositor alone. its outline is a clip cut out of it, its corners
+// rounded as they are drawn, moved with its top left corner (a translate) along
+// the path from the rectangle it was drawn in to the one it lands in; its bar and
+// the bar's buttons are moved to where they stand on the way, its picture is moved
+// and scaled from where it was drawn to where it lands, and its save button rides
+// on the picture's top right corner. each is eased between its two ends on the
+// same time and curve, and each a straight blend of them, so all of them stay on
+// the one rectangle's path on every frame. nothing is laid out or painted again on
+// the way, so the browser draws every frame itself, on the clock the shade fades
+// on: the box's own left, top, width and height, eased on the page's thread, laid
+// it out and painted it again at every size, and where a frame of that took longer
+// than the screen's the box stood still for three or four of them at a time while
+// the shade went on fading. cut out of the larger layout, it wears that
+// layout's edge line along its top and left on the way, and no shadow
+const boxPx = (v) => Math.round(v * 1000) / 1000 + "px";
+// a picture's rectangle on the screen as it is drawn: its element's box with the
+// picture fitted in it as its object-fit has it (contain, or scale-down, centred),
+// any transform on it (a zoom, a glide on its way) counted in. null for one not drawn
+function boxPictureRect(img) {
+  const r = img.getBoundingClientRect(), W = img.offsetWidth, H = img.offsetHeight, w = img.naturalWidth, h = img.naturalHeight;
+  if (!W || !H || !w || !h) return null;
+  const fit = getComputedStyle(img).objectFit, q = r.width / W;
+  const s = fit === "scale-down" ? Math.min(W / w, H / h, 1) : fit === "contain" ? Math.min(W / w, H / h) : 0;
+  return s ? { x: r.left + (W - w * s) / 2 * q, y: r.top + (H - h * s) / 2 * q, w: w * s * q, h: h * s * q }
+    : { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+// how far in from each edge a box on its way is cut, and its corners' radius, in its
+// own pixels, read off its clip as it is drawn now; null for a box with none
+function boxCut(box){
+  const m = /^inset\((.*)\)$/.exec(getComputedStyle(box).clipPath);
+  if (!m) return null;
+  const [edges, round = "0"] = m[1].split(" round ");
+  const [t, r = t, b = t, l = r] = edges.trim().split(/\s+/).map(parseFloat);
+  return { t, r, b, l, round: parseFloat(round) || 0 };
+}
+// where a box and its parts are drawn now, however far a glide has got
+function boxSeen(box, parts) {
+  const r = box.getBoundingClientRect(), k = r.width / box.offsetWidth || 1, cs = getComputedStyle(box);
+  const c = boxCut(box) || { t: 0, r: 0, b: 0, l: 0, round: parseFloat(cs.borderTopLeftRadius) || 0 };
+  const seen = { box: { x: r.left + c.l * k, y: r.top + c.t * k, w: r.width - (c.l + c.r) * k, h: r.height - (c.t + c.b) * k },
+    round: c.round, opacity: cs.opacity, parts: new Map(), picture: parts.picture && boxPictureRect(parts.picture) };
+  for (const el of parts.moves){
+    const p = el.getBoundingClientRect();
+    seen.parts.set(el, { x: p.left, y: p.top, w: p.width, h: p.height });
+  }
+  return seen;
+}
+// the box glided from where it was drawn (from) to where it lands (to, or, with none,
+// the place it is laid out at now, where it then simply stands), on the layout it has
+// now with nothing moving it, on the time and curve given: its animations, the box's
+// first, each held at its last frame until the page lets them go as the box lands
+function boxGlide(box, parts, from, to, time){
+  const laid = boxSeen(box, parts), k = laid.box.w / box.offsetWidth || 1, img = parts.picture, at = laid.picture;
+  const el = img && at ? img.getBoundingClientRect() : null, d = (v) => boxPx(v / k);
+  // a part's place against what it moves with: the bar's buttons with the bar, the bar with the box
+  const holder = (part) => parts.moves.find(m => m !== part && m.contains(part)) || box;
+  const place = (s, part) => {
+    const p = s.parts.get(part), h = holder(part), q = h === box ? s.box : s.parts.get(h);
+    return p && q ? { x: p.x - q.x, y: p.y - q.y } : null;
+  };
+  // the picture as a state draws it: one not shown alone then (a lone picture in a
+  // box's words, shown alone as the box expands) fitted in that state's body as it
+  // is fitted in the body it is laid out in
+  const pictureIn = (s) => {
+    if (s.picture || !img || !at) return s.picture;
+    const b = img.parentElement.getBoundingClientRect();
+    const room = { x: s.box.x + b.left - laid.box.x, y: s.box.y + b.top - laid.box.y,
+      w: s.box.w - laid.box.w + b.width, h: s.box.h - laid.box.h + b.height };
+    const f = Math.min(room.w / img.naturalWidth, room.h / img.naturalHeight);
+    return { x: room.x + (room.w - img.naturalWidth * f) / 2, y: room.y + (room.h - img.naturalHeight * f) / 2,
+      w: img.naturalWidth * f, h: img.naturalHeight * f };
+  };
+  const frame = (s) => {
+    const shift = { x: s.box.x - laid.box.x, y: s.box.y - laid.box.y };
+    const keys = new Map([[box, { transform: "translate(" + d(shift.x) + ", " + d(shift.y) + ")",
+      clipPath: "inset(0px " + d(laid.box.w - s.box.w) + " " + d(laid.box.h - s.box.h) + " 0px round " + boxPx(s.round) + ")" }]]);
+    for (const part of parts.moves){
+      const p = place(s, part), q = place(laid, part);
+      const v = p && q ? { x: p.x - q.x, y: p.y - q.y } : { x: 0, y: 0 };
+      keys.set(part, { transform: "translate(" + d(v.x) + ", " + d(v.y) + ")" });
+    }
+    const pic = pictureIn(s);
+    if (img && at && el && pic){
+      const f = pic.w / at.w;
+      keys.set(img, { transform: "translate(" + d(pic.x - el.left - shift.x - f * (at.x - el.left)) + ", " +
+        d(pic.y - el.top - shift.y - f * (at.y - el.top)) + ") scale(" + f + ")" });
+      for (const ride of parts.rides) keys.set(ride, { transform: "translate(" + d(pic.x + pic.w - at.x - at.w - shift.x) + ", " +
+        d(pic.y - at.y - shift.y) + ")" });
+    }
+    return keys;
+  };
+  // its strength from what it was drawn at to its own where it lands, which it has
+  // now (laid): both ends are given, so the compositor can run it (a missing end
+  // is the page's to work out, on its own thread)
+  // a part that stays where it is laid out the whole way (the board's bar, at the
+  // box's top left corner) is not moved at all
+  const a = frame(from), b = frame(to || laid), held = { ...time, fill: "forwards" }, still = "translate(0px, 0px)";
+  return [...a.keys()].filter(part => part === box || a.get(part).transform !== still || b.get(part).transform !== still)
+    .map(part => part.animate(part === box ? [{ ...a.get(part), opacity: from.opacity }, { ...b.get(part), opacity: laid.opacity }]
+      : [a.get(part), b.get(part)], held));
+}
 const cardPictureZoomed = z => z.at.w > z.to.w + 0.5;
 // the copy at r, kept in the room: across and down, a picture smaller than the
 // room stands centred in it, and a larger one never brings an edge in past the
@@ -13733,10 +13840,8 @@ function magicView(el, hooks = {}){
   // nothing, and never puts the box back. it is worked out in the box's own
   // pixels, the board's stage scale counted out, and moved by a transform from
   // its top left corner (card-tokens.css) whose shift is a share of its own
-  // size (zoomTransform), so as the box shrinks back to its place the zoomed
-  // picture shrinks with it on its way to its fit, and never slides away. a
-  // box on its way (hooks.moving) takes none of it, so the click that expanded
-  // it is never the first of two
+  // size (zoomTransform). a box on its way (hooks.moving) takes none of it, so
+  // the click that expanded it is never the first of two
   const z = { img: null, to: null, at: null, grow: null, touch: null, drag: null, tapped: null, pinch: null };
   const zoomPic = () => view.big && !(hooks.moving && hooks.moving()) ? view.body.querySelector(":scope > .mbimg") : null;
   const zoomed = () => !!z.at && z.at.w > z.to.w + 0.5;
@@ -13749,7 +13854,7 @@ function magicView(el, hooks = {}){
   };
   const zoomStart = img => {
     if (z.img === img && z.to) return;
-    zoomOff(false);
+    zoomOff();
     Object.assign(z, { img, to: zoomFit(img) });
     z.at = z.to;
   };
@@ -13816,23 +13921,20 @@ function magicView(el, hooks = {}){
     }
     z.tapped = { t: Date.now(), x, y };
   };
-  // back to its fit and let go: at once, or with glide carried there from
-  // where it stands, as the box shrinks on the same time and curve
-  function zoomOff(glide){
+  // back to its fit and let go, at once: a box going back to its place carries
+  // the picture there from where the zoom had it as it glides (boxGlide)
+  function zoomOff(){
     const img = z.img;
     if (!img) return;
-    const from = z.grow ? zoomNow(img) : img.style.transform;
     if (z.grow){ z.grow.cancel(); z.grow = null; }
     Object.assign(z, { img: null, to: null, at: null, touch: null, drag: null, tapped: null, pinch: null });
     img.style.transform = "";
     img.classList.remove("zoomed", "dragging");
-    if (glide && from && from !== "none" && !cardPictureStill(window))
-      z.grow = img.animate([{ transform: from }, { transform: "none" }], { duration: CARD_PICTURE_MS, easing: CARD_PICTURE_EASE });
   }
   // the box laid out at another size, the window's or its own on the way
   // back, lets go of a zoom, as the full-screen picture does
   function zoomResized(){
-    if (z.img && (z.img.offsetWidth !== z.to.W || z.img.offsetHeight !== z.to.H)) zoomOff(false);
+    if (z.img && (z.img.offsetWidth !== z.to.W || z.img.offsetHeight !== z.to.H)) zoomOff();
   }
   const zoomOn = (type, fn) => view.body.addEventListener(type, e => {
     const img = zoomPic();
@@ -13944,7 +14046,7 @@ function magicView(el, hooks = {}){
   // hidden and drawing nothing, and shown again as it was when its card comes
   // back
   view.clear = () => {
-    zoomOff(false);
+    zoomOff();
     copyDone(false);
     saves = [];
     if (view.page) keep(view.page);
@@ -14659,7 +14761,9 @@ function magicView(el, hooks = {}){
   // width is kept, and is the box's again as it comes back, until the page
   // says another; on the phone the height it was laid out at (--mb-page) comes
   // back with it. a picture zoomed in it goes back to its fit, carried there
-  // as the box shrinks, and expanded again it opens fitted. words that are
+  // from where the zoom has it by the box's glide as the box shrinks (boxGlide,
+  // which reads it before this lets the zoom go), and expanded again it opens
+  // fitted. words that are
   // one picture and nothing else open on it shown alone (view.solo), as a tap
   // on it opens them, so it stands in one place from the first frame: shown
   // in the words it sat at their top, and the first tap on it moved it to the
@@ -14670,7 +14774,7 @@ function magicView(el, hooks = {}){
     on = !!on;
     if (on === view.big) return;
     view.big = on;
-    zoomOff(!on);
+    zoomOff();
     el.classList.toggle("big", on);
     if (on && !view.alone){ const lone = lonePicture(); if (lone) view.solo(lone); }
     saveSet();
@@ -14711,7 +14815,7 @@ function magicView(el, hooks = {}){
   let stand = null;
   view.solo = img => {
     const b = view.body, words = b.querySelector(".mbtext"), was = view.alone;
-    zoomOff(false);
+    zoomOff();
     if (was){
       if (z.grow){ z.grow.cancel(); z.grow = null; }
       saveDrop(was);
@@ -14746,6 +14850,16 @@ function magicView(el, hooks = {}){
     if (view.big || hooks.expand(back)) return true;
     if (words && !was) view.solo(null);
     return false;
+  };
+  // the parts of the box that move on their own as it glides between its place
+  // and its expanded one (boxGlide): its bar and the bar's two buttons, the
+  // picture it shows alone, and that picture's save button, which rides on its
+  // top right corner, placed now for the layout the box has
+  view.parts = () => {
+    saveSet();
+    const picture = view.body.querySelector(":scope > .mbimg");
+    return { moves: [view.bar, ...view.bar.querySelectorAll(":scope > :is(.mbclose, .mbgrow)")], picture,
+      rides: picture ? saves.filter(save => save.img === picture).map(save => save.button) : [] };
   };
   // the person's input in the page shown, which the board never hears from a
   // sealed frame, counts toward the active minutes (hooks.input). No word the
