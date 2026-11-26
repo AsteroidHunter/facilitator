@@ -1028,6 +1028,8 @@ interface DictationApi {
   FLUSH_MS: number;
   CHECK_MS: number;
   WARM_MS: number;
+  CARET_FADE_MS: number;
+  CARET_BACK_MS: number;
   SPARE_MS: number;
   PACKET_MAX: number;
   LINES: Record<string, string>;
