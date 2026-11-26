@@ -161,6 +161,7 @@ class Workers(unittest.TestCase):
                            note=notes.append)
         mine.notes = notes
         mine.wait_seconds = 2
+        mine.handoff_percent = lanes.agent_names.HANDOFF_DEFAULT     # the board's threshold has come: none saved
         self.addCleanup(mine.close_all)
         return mine
 

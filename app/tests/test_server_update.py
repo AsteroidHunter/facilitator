@@ -362,7 +362,7 @@ class OperatorChange(Server):
 
     def test_a_worker_a_cut_off_worker_and_a_handoff_turn_each_hold_it(self):
         for held in ({"workers": [{"card": "c1", "name": "w"}]}, {"cut_off_workers": [{"card": "c1", "name": "w"}]},
-                     {"handoff": {"stage": "writing"}}, {"working": ["c1"]}):
+                     {"handoff": {"stage": "writing"}}, {"handoff": {"stage": "winding"}}, {"working": ["c1"]}):
             with self.subTest(held=sorted(held)):
                 self.events, self.sleeps, self.running = [], [], True
                 self.install({"app/agent_operator/agent_operator.py": self.old_version()})
@@ -688,6 +688,8 @@ class Rules(unittest.TestCase):
             [{"lane": "a", "state": "running", "cut_off_workers": [{"card": "c", "name": "n"}]}],
             [{"lane": "a", "state": "running", "workers": [{"card": "c", "name": "n", "ended": "completed"}]}],
             [{"lane": "a", "state": "running", "handoff": {"stage": "writing"}}],
+            [{"lane": "a", "state": "running", "handoff": {"stage": "winding"}}],
+            [{"lane": "a", "state": "running", "handoff": {"stage": "due"}}],
             [{"lane": "a", "state": "running", "handoff": {"stage": "done"}}],
             [{"lane": "a", "state": "stopped", "working": ["c"]}, {"lane": 3, "state": "running", "working": ["c"]}, "odd"],
         ]

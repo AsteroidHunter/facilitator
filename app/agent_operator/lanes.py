@@ -351,8 +351,9 @@ past conversation from then on.
 
 When a handoff is due, and the safe moment. The board's answer to each poll
 carries the auto-handoff threshold the person picked in Settings (handoff: a
-percent, agent_names.handoff_percent; agent_names.HANDOFF_DEFAULT until one
-comes), which the operator keeps (Lanes.follow_handoff). A conversation is due
+percent, agent_names.handoff_percent), which the operator keeps
+(Lanes.follow_handoff). Until the first one comes nothing is judged: the
+operator has no threshold of its own. A conversation is due
 whenever its agent's usage report says it is at or above that percent of its
 context window (used of size; a report with no positive size says nothing), not
 only when it crosses the threshold: one already above it when the operator
@@ -362,8 +363,10 @@ last one. The record's handoff says so ({stage: "due", since, doc: None, tries:
 0}), written once while it stays due. A due conversation whose report falls
 under the threshold is due no more, with a line in the log: its agent compacted
 it, or the threshold was raised, which clears it at once for a running agent and
-at the next look for one picked up again. The safe moment is the first moment
-after that when nothing of the agent runs, by the test going off uses
+at the next look for one picked up again. Only a merely due one is: a handoff
+that is winding (its workers paused, their notes in the record) or writing its
+doc is kept, whatever the threshold or a compaction says. The safe moment is
+the first moment after that when nothing of the agent runs, by the test going off uses
 (Orchestrator._nothing_running) with no quiet time, workers running and their
 own steps left out (they are brought to a close first, below). Cards and
 reminders waiting for the lane do not hold it back: once a handoff is due, the
@@ -1469,10 +1472,12 @@ def mid_turn(folder):
     work: running, with a turn open on a card, a worker running, workers a quit
     cut off that the agent has not been told of in a turn that ended yet, or the
     handoff turn under way (the record's handoff says writing: that turn has
-    no card, and the card turn that made the conversation due has ended),
-    which a restart would end. Read off the file, so another process can ask
-    it: the next version of the operator, deciding whether it may replace this
-    one, which it does only once none is named."""
+    no card, and the card turn that made the conversation due has ended), or
+    its workers paused for the handoff (winding: their notes are in the record
+    and the doc is not yet asked for), which a restart would end. Read off the
+    file, so another process can ask it: the next version of the operator,
+    deciding whether it may replace this one, which it does only once none is
+    named (update.mid_turn holds the same rule for a server's update)."""
     try:
         data = json.loads((Path(folder) / RECORD_FILE).read_text())
     except (OSError, ValueError):
@@ -1480,7 +1485,8 @@ def mid_turn(folder):
     items = data.get("agents") if isinstance(data, dict) else None
     return [e["lane"] for e in items or []
             if isinstance(e, dict) and isinstance(e.get("lane"), str) and e.get("state") == "running"
-            and (e.get("working") or e.get("workers") or e.get("cut_off_workers") or _stage(e) == "writing")]
+            and (e.get("working") or e.get("workers") or e.get("cut_off_workers")
+                 or _stage(e) in ("winding", "writing"))]
 
 
 # ---- one orchestrator -----------------------------------------------------------------
@@ -4829,7 +4835,10 @@ class Orchestrator:
                 self.owner.note("a handoff is due for lane %s: its conversation is at %d%% of its context window "
                                 "(%d of %d tokens), at or above the auto-handoff threshold of %d%%"
                                 % (self.lane, _percent_of(use), use["used"], use["size"], percent))
-            elif not over and stage in ("due", "winding"):
+            elif not over and stage == "due":
+                # only a handoff that is merely due is dropped. One that is winding has paused workers and
+                # their notes in the record, and one that is writing is writing its doc: a compaction or a
+                # raised threshold ends neither (the doc is written, the new conversation starts with the notes)
                 self._record_own(handoff=None)
                 if why == "compacted":
                     self._record_own(told=None)     # the next card says its code name again
@@ -4894,12 +4903,16 @@ class Orchestrator:
         marks = self._own().get("handoff")
         stage = marks.get("stage") if isinstance(marks, dict) else None
         if stage == "written" and _switch_unwanted(self.owner, marks):
+            if _threshold(self.owner) is None:
+                return None         # whether the kept doc is still due is judged once the board's threshold comes
             # the setting went back before the conversation ended for its switch doc: the doc is not used
             self._unswitch(marks)
             marks = self._own().get("handoff")
             stage = marks.get("stage") if isinstance(marks, dict) else None
         if stage in ("written", "fresh due"):
             return stage
+        if stage in ("due", "winding") and _threshold(self.owner) is None:
+            return None         # no safe moment is taken for a doc before the board's threshold has come
         return "due" if stage in ("due", "winding") and self._handoff_due() else None
 
     def _unswitch(self, marks):
@@ -5101,6 +5114,8 @@ class Orchestrator:
                                                                             near[1], HANDOFF_LIMIT_MARK)
         use = self._own().get("usage")
         percent = _threshold(self.owner)
+        if percent is None:
+            return None         # the board's threshold has not come: the doc is asked for when it has
         filled = _percent_of(use) if _over(use, percent) is not None else percent
         workers = self._running_workers()
         if why is None and workers:
@@ -6345,8 +6360,11 @@ def _switch_unwanted(owner, marks):
 
 def _unswitched(marks, usage, owner):
     """The handoff once a kept switch doc (marks) is not used: due again, with its tries, when the
-    conversation's last usage report (usage) is at or above the threshold, else none."""
-    if not _over(usage, _threshold(owner)):
+    conversation's last usage report (usage) is at or above the threshold, else none. While the board's
+    threshold has not come, one with a usage report is due again too, so it is judged by that threshold
+    once it comes (_judge drops the mark of one under it), never by a value of the operator's own."""
+    percent = _threshold(owner)
+    if not _over(usage, 0 if percent is None else percent):
         return None
     return {"stage": "due", "since": int(now()), "doc": None,
             "tries": marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0}
@@ -6505,8 +6523,9 @@ def _notes(marks):
 
 def _over(use, percent):
     """Whether a usage report (use: {used, size}) is at or above percent of its
-    context window; None when it cannot say (no report, or no positive size)."""
-    if not isinstance(use, dict):
+    context window; None when it cannot say (no report, no positive size, or
+    no threshold yet: percent None)."""
+    if not isinstance(use, dict) or not _whole(percent):
         return None
     used, size = use.get("used"), use.get("size")
     if not _whole(used) or not _whole(size) or size <= 0 or used < 0:
@@ -6520,10 +6539,15 @@ def _percent_of(use):
 
 
 def _threshold(owner):
-    """The auto-handoff threshold the Lanes follows, in percent:
-    the one the board sent last, else agent_names.HANDOFF_DEFAULT."""
+    """The auto-handoff threshold the Lanes follows, in percent: the one the
+    board sent last, or None until the board has sent one. The operator never
+    stands in a value of its own (a built-in one has dropped a person's saved
+    threshold's handoff once, when a newer operator started before the board's
+    answer came): until the threshold is known, nothing is judged by it
+    (_over says None for it), no handoff is started or left, and one under way
+    is kept as the record has it."""
     percent = getattr(owner, "handoff_percent", None)
-    return percent if _whole(percent) else agent_names.HANDOFF_DEFAULT
+    return percent if _whole(percent) else None
 
 
 def handoff_folder(folder, lane, project, at):
@@ -6855,7 +6879,7 @@ class Lanes:
         self._quietly = False           # the thread of _finishing is a retry of updates, which the board is not told of
         self._queued = False            # a run asked for while a retry of updates ran: set out when it ends
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
-                                        # (agent_names.HANDOFF_DEFAULT until one comes)
+                                        # (None until one comes: nothing is judged by it before)
         self.handoff_instructions = None    # the handoff instructions' file, or None for HANDOFF_INSTRUCTIONS in HERE
         # the lists of cards with work running, told to the board (see the top of this file); all of it guarded by
         # _live_cv, whose lock is taken alone and never while _lock or an Orchestrator's lock is held by the thread
@@ -7506,12 +7530,16 @@ class Lanes:
         in percent (agent_names.handoff_percent: a value outside its range
         is the default). Kept for the agents (see the top of this file); when it
         changed, each running agent's conversation is judged by it at once on
-        its last usage report (Orchestrator.rejudge); the safe moment of one it
-        makes due is looked for at the top of its next listen call."""
+        its last usage report (Orchestrator.rejudge), and so is each one being
+        started or brought back (_loading; never a _Helper, which judges no
+        usage), whose reports before the first threshold came were judged by
+        none; the safe moment of one it makes due is looked for at the top of
+        its next listen call."""
         percent = agent_names.handoff_percent(value)
         with self._lock:
             changed, self.handoff_percent = percent != self.handoff_percent, percent
-            mine = list(self._running.values())
+            mine = list(self._running.values()) + [one for one in self._loading.values()
+                                                   if not isinstance(one, _Helper)]
         if changed:
             self.note("the auto-handoff threshold is %d%% of a conversation's context window" % percent)
             for one in mine:

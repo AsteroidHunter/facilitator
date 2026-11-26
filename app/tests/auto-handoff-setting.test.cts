@@ -2,7 +2,7 @@
 // the phone's settings drawer, under Effort, for how full a conversation's context window
 // is, in percent, when the operator hands it off to a new conversation. It takes a whole
 // number from 10 to 80, and it is the board's autohandoff setting: the number's digits,
-// absent for the default, 67 (agent_names.py holds the same range, for the board and the
+// absent for the default, 33 (agent_names.py holds the same range, for the board and the
 // operator). The rows are read from each page's #setsrc; handoffField is card-logic.js's
 // own, run in a vm over a fake input that records what each event's default was let do;
 // and each page's own wiring is run in a vm with the store, the board and the elements
@@ -73,10 +73,10 @@ test("the setting is one of the board's settings, kept and refused to agents as 
   assert.match(server, /if q\.agent and HANDOFF_SETTING in changes:/);
 });
 
-test("the range is agent_names.py's, 10 to 80 with the default, 67, and the list of choices is gone", () => {
+test("the range is agent_names.py's, 10 to 80 with the default, 33, and the list of choices is gone", () => {
   const names = readFileSync(path.join(ROOT, "agent_names.py"), "utf8");
-  assert.match(names, /HANDOFF_DEFAULT = 67\nHANDOFF_LOWEST = 10\nHANDOFF_HIGHEST = 80\n/);
-  assert.match(LOGIC, /const HANDOFF_DEFAULT = "67";\nconst HANDOFF_LOWEST = 10;\nconst HANDOFF_HIGHEST = 80;\n/);
+  assert.match(names, /HANDOFF_DEFAULT = 33\nHANDOFF_LOWEST = 10\nHANDOFF_HIGHEST = 80\n/);
+  assert.match(LOGIC, /const HANDOFF_DEFAULT = "33";\nconst HANDOFF_LOWEST = 10;\nconst HANDOFF_HIGHEST = 80;\n/);
   assert.doesNotMatch(names, /HANDOFF_CHOICES/);
   assert.doesNotMatch(LOGIC, /HANDOFF_PERCENTS|handoffPick|% of context/);
   for (const page of [MAC, PHONE]) assert.doesNotMatch(page, /handoffPick|% of context/);
@@ -148,15 +148,15 @@ function field() {
 test("the field shows the saved number, the default for none and for anything outside 10 to 80", () => {
   const f = field();
   const shown = (value: string | null | undefined) => { f.row.show(value); return f.input.value; };
-  assert.equal(shown(null), "67");
-  assert.equal(shown(undefined), "67");
+  assert.equal(shown(null), "33");
+  assert.equal(shown(undefined), "33");
   assert.equal(shown("55"), "55");
   assert.equal(shown("10"), "10");
   assert.equal(shown("80"), "80");
   assert.equal(shown("45"), "45", "a value the old list saved shows as it was");
   // a value saved under the old range, 1 to 99, outside the new one shows the default
   for (const wrong of ["1", "7", "07", "9", "81", "85", "90", "99", "0", "100", "150", "", "abc", "5.5", "-5", " 50"]) {
-    assert.equal(shown(wrong), "67", `${JSON.stringify(wrong)} is not the default`);
+    assert.equal(shown(wrong), "33", `${JSON.stringify(wrong)} is not the default`);
   }
   assert.deepEqual(f.saved, [], "showing a value saved one");
 });
@@ -195,7 +195,7 @@ test("a paste holding anything but digits, or more than two digits, is refused",
   assert.equal(f.input.value, "59");
 });
 
-test("Enter, Tab and a press elsewhere save a number from 10 to 80 as its digits, and 67 as none", () => {
+test("Enter, Tab and a press elsewhere save a number from 10 to 80 as its digits, and 33 as none", () => {
   const f = field();
   f.row.show(null);
   f.clear(); f.type("55"); f.enter();
@@ -203,7 +203,7 @@ test("Enter, Tab and a press elsewhere save a number from 10 to 80 as its digits
   assert.equal(f.input.value, "55");
   f.clear(); f.type("40"); f.blur();         // Tab, or a press anywhere else
   assert.deepEqual(f.saved, ["55", "40"]);
-  f.clear(); f.type("67"); f.enter();
+  f.clear(); f.type("33"); f.enter();
   assert.deepEqual(f.saved, ["55", "40", null], "the default is not saved as none");
   f.clear(); f.type("10"); f.enter();
   assert.equal(f.input.value, "10");

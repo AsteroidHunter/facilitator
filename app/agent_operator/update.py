@@ -304,7 +304,8 @@ def operator_class(rel):
 def mid_turn(folder):
     """The lanes of the agents the record in this folder says are in the middle of work: running, with a
     turn open on a card (which a request for the person's OK holds open), a worker running, workers a quit
-    cut off, or the handoff turn under way. The same rule as lanes.mid_turn, which the operator's own
+    cut off, or a handoff under way (winding: its workers paused for it; or writing: its turn). The same
+    rule as lanes.mid_turn, which the operator's own
     folder holds in a version this may be run before; it reads agents.json in the OPERATOR's folder,
     where a server keeps it."""
     try:
@@ -317,7 +318,7 @@ def mid_turn(folder):
         if not isinstance(e, dict) or not isinstance(e.get("lane"), str) or e.get("state") != "running":
             continue
         marks = e.get("handoff")
-        writing = isinstance(marks, dict) and marks.get("stage") == "writing"
+        writing = isinstance(marks, dict) and marks.get("stage") in ("winding", "writing")
         if e.get("working") or e.get("workers") or e.get("cut_off_workers") or writing:
             found.append(e["lane"])
     return found

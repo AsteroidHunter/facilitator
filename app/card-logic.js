@@ -13030,7 +13030,7 @@ function orchestratorPicks(buttons,
 // an empty field included, puts the saved number back with nothing saved. show takes the
 // value as the board keeps it; one that comes while the number is being changed waits
 // for the change to be saved or put back
-const HANDOFF_DEFAULT = "67";
+const HANDOFF_DEFAULT = "33";
 const HANDOFF_LOWEST = 10;
 const HANDOFF_HIGHEST = 80;
 const HANDOFF_DIGITS = 2;
