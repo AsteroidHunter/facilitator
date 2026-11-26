@@ -916,10 +916,11 @@
   // around each day, and 7-day bins counted back from the last day, each with
   // its median and its 1 sigma range. The band's window and the bins leave
   // gap days out, so they do not dive at a gap's edge. A bin's dot stands in
-  // the middle of its days outside gaps; a bin cut by a gap keeps its dot
-  // only with 4 or more days outside it, so no dot is a median of a day or
-  // two, and a bin wholly in a gap has none. The 7-day blocks themselves are
-  // kept for the ticks
+  // the middle of its days outside gaps; a bin cut by a gap, or by the
+  // picture's first day (the first block counted back is often short), keeps
+  // its dot only with 4 or more days, so no dot is a median of a day or two
+  // and none crowds the next, and a bin wholly in a gap has none. The 7-day
+  // blocks themselves are kept for the ticks
   function spreadOf(S: TokenSeries): SpreadSeries {
     const { vals, gap } = S;
     const pct: (list: number[]) => TokenSpread = list => { const s = [...list].sort((a, b) => a - b); return { lo: quantile(s, LO_Q), mid: quantile(s, 0.5), hi: quantile(s, HI_Q) }; };
@@ -934,10 +935,19 @@
       const a = Math.max(0, end - BIN), use = [];
       for (let k = a; k < end; k++) if (!gap[k]) use.push(k);
       S.blocks.unshift(a);
-      const cut = use.length < end - a;
+      const cut = use.length < BIN;
       if (use.length && (!cut || use.length >= 4))
         S.bins.unshift({ a, b: end - 1, u0: use[0], u1: use[use.length - 1], at: (use[0] + use[use.length - 1]) / 2,
                          ...pct(use.map(k => vals[k])) });
+    }
+    // a board used on too few days for any of that (first started a day or
+    // three ago) still has one dot, the last block's, so the dots are never
+    // an empty chart
+    if (!S.bins.length) {
+      const a = Math.max(0, vals.length - BIN), use: number[] = [];
+      for (let k = a; k < vals.length; k++) if (!gap[k] && vals[k] > 0) use.push(k);
+      if (use.length) S.bins.push({ a, b: vals.length - 1, u0: use[0], u1: use[use.length - 1], at: (use[0] + use[use.length - 1]) / 2,
+                                    ...pct(use.map(k => vals[k])) });
     }
     return S as SpreadSeries;
   }
@@ -957,8 +967,9 @@
   const LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const longDate: (date: string) => string = date => { const p = parts(date); return `${LONG[p.m - 1]} ${p.d}`; };
   const shortDate: (date: string) => string = date => { const p = parts(date); return `${MONTHS[p.m - 1]} ${p.d}`; };
-  // two days, short: "Oct 6 to 12", or "Sep 29 to Oct 5" across a month
-  const shortRange = (a: string, b: string) => (parts(a).m === parts(b).m ? `${shortDate(a)} to ${parts(b).d}` : `${shortDate(a)} to ${shortDate(b)}`);
+  // two days, short: "Oct 6 to 12", or "Sep 29 to Oct 5" across a month, or
+  // one day alone: "Nov 25"
+  const shortRange = (a: string, b: string) => (a === b ? shortDate(a) : parts(a).m === parts(b).m ? `${shortDate(a)} to ${parts(b).d}` : `${shortDate(a)} to ${shortDate(b)}`);
   const spanWords: (S: { first: string | null; last: string | null }) => string = S => `${longDate(S.first!)} to ${longDate(S.last!)}, ${parts(S.last!).y}`;
   // the content's own high point, for a note: the busiest day, the highest
   // 7-day average, the bin with the highest median
@@ -979,6 +990,139 @@
     const reach = Math.max(0, ...highs.filter(([i]) => xAt(i) >= x0 && xAt(i) <= x1).map(([, v]) => v));
     const need = reach / (1 - (labelBottom - top) / (base - top));
     return need >= axis.top ? niceAxis(need) : axis;
+  }
+  // ---- where the Poster line's marks stand -----------------------------------
+  // The marks are the tag on the day Facilitator was first started (a pill at
+  // the top and a line down to the floor), the quiet start's note at the foot
+  // (a stem, a dot and two lines of words) and the high point's note (two
+  // lines of words, with a leader down to its ring). Wherever the data puts
+  // them, no mark's line or words meet another mark's line or words, the data,
+  // or the edge of the plot. The rule that holds for any data:
+  //  - the tag is never moved off its day, only held inside the plot's width;
+  //  - the high point's note stands beside its ring on the ring's own side of
+  //    the tag's line, so its leader never crosses that line. It tries, in
+  //    order, left and right of the ring at the top, then left and right of it
+  //    under the tag; of those free of every mark, the one that asks the axis
+  //    for least room wins, and the axis is raised to give it that room (the
+  //    data sinks, the marks stay);
+  //  - where the ring's side has no room at all (the tag stands within a
+  //    note's width of the plot's edge, the ring beyond it), the note stands
+  //    under the tag on the other side of its line with no leader, the ring
+  //    and the date in its words saying which day it is; a ring on the tag's
+  //    line has no leader either, the line leads to it;
+  //  - the quiet start's stem takes the day nearest the middle of the quiet
+  //    days that clears the tag's line (in the weekly dots, the quiet week's
+  //    dot nearest it, the stem stopping over the dot), and its words start
+  //    right of the stem, or right of the tag's line where that stands within
+  //    them. The words stand at the foot, or, where the days under them reach
+  //    higher (busy days straight after the quiet ones), lifted over those
+  //    days on a taller stem, up to the top row (or under the tag where it
+  //    stands over them); the axis is raised only for what lifting cannot
+  //    give. Where the high point's ring stands under the lifted words and its
+  //    note finds no place beside it, the words go to the top row and the
+  //    note stands under them, beside its ring; failing that too, the words
+  //    stay at the foot and the axis rises for them (the old way, which sinks
+  //    the data, so only the last resort)
+  function boxesMeet(a: NoteBox, b: NoteBox, pad = 0) { return a.x0 < b.x1 + pad && a.x1 > b.x0 - pad && a.y0 < b.y1 + pad && a.y1 > b.y0 - pad; }
+  const posterTops = (S: SpreadSeries, c: string, g: PictureFrame) => (c === "dots"
+    ? S.bins.flatMap(b => [[g.xAt(b.at) - 9, g.yAt(b.hi) - 9], [g.xAt(b.at) + 9, g.yAt(b.hi) - 9]])
+    : S.vals.map((v, i) => [g.xAt(i), g.yAt(Math.max(S.band[i].hi, S.avg[i]))]));
+  // sizes in: tagW the pill's width, nw the widest line of the high note's
+  // words, qw that of the quiet note's
+  function posterMarks({ S, c, x0, x1, top, base, tagW, nw, qw }: PosterMarksInput): PosterMarks {
+    const xAt = xMap(x0, x1, 0, S.n - 1), highs = highsOf(S, c), tagY = top + 6;
+    let tag: PosterTag | null = null;
+    if (S.install >= 0) {
+      const x = Math.round(xAt(S.install)) + 0.5, px0 = Math.min(Math.max(x - tagW / 2, x0 - 20), x1 - tagW);
+      tag = { x, x0: px0, x1: px0 + tagW, y0: tagY, y1: tagY + 28, line: { x0: x - 0.5, x1: x + 0.5, y0: tagY + 26, y1: base } };
+    }
+    const hi = highOf(S, c), noted = hi.v > 0, hx = xAt(hi.i), under = tag ? tag.y1 + 26 : top + 50;
+    // the quiet start: the first 13 days never reached half a million a day.
+    // Its stem keeps off the high point's ring (a year quiet throughout)
+    let spot: QuietTry | null = null, onWeek = false;
+    const quietDays = S.vals.slice(0, 13);
+    if (S.n >= 13 && Math.max(...quietDays) < 5e5) {
+      const weeks = c === "dots" ? S.bins.filter(b => b.at <= 12).map(b => b.at) : [];
+      onWeek = weeks.length > 0;
+      const order = (weeks.length ? weeks : quietDays.map((_, i) => i).filter(i => !S.gap[i])).sort((a, b) => Math.abs(a - 6) - Math.abs(b - 6));
+      const tries = (order.length ? order : [6]).map(d => {
+        const ax = xAt(d); let tx = ax - 6, clash = false;
+        if ((tag && Math.abs(ax - tag.x) < 8) || (noted && Math.abs(ax - hx) < 12)) return null;
+        if (tag && tag.x > tx - 8 && tag.x < tx + qw + 8) { if (tag.x < ax) tx = tag.x + 8; else clash = true; }
+        return { d, ax, tx, clash };
+      }).filter(Boolean) as QuietTry[];
+      spot = tries.find(t => !t.clash) || (tries[0] && { ...tries[0], tx: tag!.x + 8 }) || null;
+    }
+    const frame: (axisTop: number) => PosterFrame = axisTop => ({ xAt, yAt: v => base - v / axisTop * (base - top), top, base });
+    // the axis: room under the tag for the data to stay below it
+    let start = niceAxis(peakOf(S, c));
+    if (tag) start = roomFor(start, highs, xAt, tag.x0 - 13, tag.x1 + 13, tag.y1 + 15, top, base);
+    // the quiet words' place over the axis given, and the axis they leave: lifted
+    // over the days under them as far as they need, in the top row whatever those
+    // days ("top"), or held at the foot with the axis raised for them ("foot", the
+    // last resort, as it sinks the data)
+    const quietAt = (axis: TokenAxis, how: string): { axis: TokenAxis; quiet: PosterQuiet | null } => {
+      if (!spot) return { axis, quiet: null };
+      const w0 = spot.tx, w1 = spot.tx + qw, low = base - 66;
+      const roof = (tag && tag.x0 < w1 + 6 && tag.x1 > w0 - 6 ? tag.y1 + 11 : top - 7) + 36;
+      const lift = (a: TokenAxis) => Math.min(low, ...posterTops(S, c, frame(a.top)).filter(([x]) => x >= w0 - 6 && x <= w1 + 6).map(([, y]) => y - 20));
+      let y1 = how === "top" ? roof : how === "foot" ? low : lift(axis);
+      if (how === "foot") axis = roomFor(axis, highs, xAt, w0 - 6, w1 + 6, low + 20, top, base);
+      else if (y1 <= roof) { y1 = roof; axis = roomFor(axis, highs, xAt, w0 - 6, w1 + 6, roof + 20, top, base); }
+      const sx = Math.round(spot.ax);
+      return { axis, quiet: { ...spot, ay: onWeek ? null : base - 4, stem: { x0: sx, x1: sx + 1, y0: y1 + 2, y1: onWeek ? base - 12 : base - 6 },
+                              words: { x0: w0, x1: w1, y0: y1 - 36, y1 } } };
+    };
+    const onLine = !!tag && Math.abs(hx - tag.x) < 12;
+    // every mark placed, the quiet words as asked
+    const place = (how: string) => {
+      const q = quietAt(start, how), quiet = q.quiet;
+      let axis = q.axis;
+      const fixed: [NoteBox, number][] = [];
+      if (tag) fixed.push([tag, 6], [tag.line, 8]);
+      if (quiet) fixed.push([quiet.stem, 6], [quiet.words, 6]);
+      const plan: (axisTop: number) => { g: PosterFrame; hy: number; made: PosterSpotMade[] } = axisTop => {
+        const g = frame(axisTop), hy = g.yAt(hi.v), tops = posterTops(S, c, g);
+        const spots: PosterSpot[] = [];
+        for (const ny of [top + 8, under]) for (const side of [-1, 1]) spots.push({ side, ny, apart: false });
+        if (tag) for (const side of [-1, 1]) spots.push({ side, ny: under, apart: true });
+        const made: PosterSpotMade[] = spots.map(sp => {
+          const { side, ny } = sp, y0 = ny - 15, y1 = ny + 27;
+          let bx0: number, bx1: number;
+          if (sp.apart) { bx1 = side < 0 ? tag!.x - 10 : tag!.x + 10 + nw; bx0 = bx1 - nw; } else { bx0 = side < 0 ? hx - 14 - nw : hx + 14; bx1 = bx0 + nw; }
+          const box = { x0: bx0, x1: bx1, y0, y1 }, leader: NoteBox[] = [];
+          if (!sp.apart && !onLine && hy - 7 > ny + 2)
+            leader.push({ x0: side < 0 ? hx - 9 : hx, x1: side < 0 ? hx : hx + 9, y0: ny - 0.5, y1: ny + 0.5 }, { x0: hx - 0.5, x1: hx + 0.5, y0: ny, y1: hy - 7 });
+          const valid = bx0 >= x0 && bx1 <= x1 && fixed.every(([r, pad]) => !boxesMeet(box, r, pad) && leader.every(l => !boxesMeet(l, r, 3)));
+          const clear = valid && tops.every(([x, y]) => x < bx0 - 4 || x > bx1 + 4 || y > y1 + 10);
+          return { ...sp, box, leader, valid, clear, align: side < 0 ? "right" : "left",
+                   nx: sp.apart ? (side < 0 ? bx1 : bx0) : (side < 0 ? hx - 14 : hx + 14) };
+        });
+        return { g, hy, made };
+      };
+      let note: PosterNote | null = null;
+      if (noted) {
+        let p = plan(axis.top);
+        // beside the ring first; across the tag's line only where no place beside it is free
+        const beside = p.made.some(m => m.valid && !m.apart), valids = p.made.filter(m => m.valid && (!beside || !m.apart));
+        if (valids.length) {
+          const room: (m: PosterSpotMade) => TokenAxis = m => roomFor(axis, highs, xAt, m.box.x0 - 13, m.box.x1 + 13, m.box.y1 + 19, top, base);
+          const need: (m: PosterSpotMade) => number = m => (m.clear ? axis.top : room(m).top);
+          const best = valids.reduce((a, b) => (need(b) < need(a) ? b : a));
+          if (!best.clear) { axis = room(best); p = plan(axis.top); }
+          const pool = p.made.filter(m => m.valid && (!beside || !m.apart));
+          note = pool.find(m => m.clear) || pool[0] || null;
+        }
+        if (note) note = { ...note, hx, hy: p.hy };
+      }
+      return { axis, quiet, note };
+    };
+    // the words lifted, unless that leaves the high point's note no place beside its
+    // ring, where the words in the top row, then at the foot, are tried
+    const tries = [place("lift")];
+    if (spot && noted && (!tries[0].note || tries[0].note.apart)) tries.push(place("top"), place("foot"));
+    const r = tries.find(t => t.note && !t.note.apart) || tries.find(t => t.note) || tries[0];
+    return { axis: r.axis, g: frame(r.axis.top), tag, quiet: r.quiet, note: r.note, hx, words: hi.words };
   }
   // the heatmap's days, January 1 to the last day, one column per week with
   // Sunday on top as the screen draws it, coloured by the board's own scale.
@@ -1163,26 +1307,40 @@
         ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
         this.head(L, R);
         run(this.keyRow(c).map(it => (typeof it === "string" ? " " + it : it)), L, 101, SUB, F(400, 17));
-        const top = 134, base = 484, x0 = L + 2, x1 = R - 2, xAt = xMap(x0, x1, 0, S.n - 1);
+        // the daily columns stand inside the plot: the first and last days' are
+        // held in by half a column, which is wide where the days are few
+        const inset = c === "daily" ? Math.max(0, (R - L - 4) / Math.max(1, S.n - 1) * M.colWidth / 2 - 2) : 0;
+        const top = 134, base = 484, x0 = L + 2 + inset, x1 = R - 2 - inset, xAt = xMap(x0, x1, 0, S.n - 1);
         let axis = niceAxis(peakOf(S, c));
-        // the install label stands left of its line at the top; the axis makes room for it
+        // the install label stands left of its line at the top, or right of it
+        // where the left has no room clear of the counts named at the gridlines'
+        // start (a board first started on the first day shown), a row lower
+        // where it would start under the top count's name; the axis makes room
+        // for it
+        let markLeft = true, drop = 0;
         if (S.install >= 0) {
           const x = xAt(S.install), w = Math.max(widthOf(INSTALLED, F(500, 13)), widthOf(longDate(S.shown[S.install].date), F(400, 13)));
-          axis = roomFor(axis, highsOf(S, c), xAt, x - 12 - w, x - 4, top + 36, top, base);
+          markLeft = x - 8 - w >= L + 48;
+          drop = !markLeft && x + 8 < L + 48 ? 16 : 0;
+          axis = markLeft ? roomFor(axis, highsOf(S, c), xAt, x - 12 - w, x - 4, top + 36, top, base)
+                          : roomFor(axis, highsOf(S, c), xAt, x + 4, x + 12 + w, top + 36 + drop, top, base);
         }
         const g: EditorialFrame = { xAt, yAt: v => base - v / axis.top * (base - top), base, step: (x1 - x0) / Math.max(1, S.n - 1) };
-        // gridlines, each named where it starts, the floor a shade stronger
+        // gridlines, the floor a shade stronger, then the install day's line,
+        // then each gridline's count named where it starts, with a halo, so the
+        // line passes behind a name where it runs by them
         for (const t of axis.ticks) {
           const y = Math.round(g.yAt(t)) + 0.5;
           ctx.fillStyle = t ? "#E4DED5" : "#B9B1A5"; ctx.fillRect(L, y - 0.5, R - L, 1);
-          if (t) put(compact(t), L, y - 7, SUB, F(400, 14));
         }
+        const x = S.install >= 0 ? Math.round(g.xAt(S.install)) + 0.5 : 0;
+        if (S.install >= 0) { ctx.fillStyle = rgba(INK, 0.3); ctx.fillRect(x - 0.5, top - 6, 1, base - top + 6); }
+        for (const t of axis.ticks) if (t) haloed(compact(t), L, Math.round(g.yAt(t)) + 0.5 - 7, SUB, F(400, 14), "left");
         // the day Facilitator was installed, named at the top
         if (S.install >= 0) {
-          const x = Math.round(g.xAt(S.install)) + 0.5;
-          ctx.fillStyle = rgba(INK, 0.3); ctx.fillRect(x - 0.5, top - 6, 1, base - top + 6);
-          haloed(INSTALLED, x - 8, top + 6, INK, F(500, 13), "right");
-          haloed(longDate(S.shown[S.install].date), x - 8, top + 23, SUB, F(400, 13), "right");
+          const tx = markLeft ? x - 8 : x + 8, align = markLeft ? "right" : "left";
+          haloed(INSTALLED, tx, top + 6 + drop, INK, F(500, 13), align);
+          haloed(longDate(S.shown[S.install].date), tx, top + 23 + drop, SUB, F(400, 13), align);
         }
         this.draw(S, c, g);
         // months along the floor
@@ -1214,9 +1372,10 @@
     // ---- Lab: two axes only, the left and the floor, with ticks inward and
     // the floor set a little under zero so a day at zero is still seen,
     // numbers in Plex Mono, the axis named up the side, and a legend of short
-    // names in whichever top corner the data leaves empty, or, where neither
-    // is, with the axis raised to make room for it, so it never covers the
-    // data whatever its shape
+    // names in whichever top corner the data leaves empty (or just past the
+    // install label), or, where none is, with the axis raised to make room
+    // for it, so it never covers the data or the install label whatever their
+    // shape and place
     const lab: LabLook = {
       draw(S, c, g) {
         const runs = runDays(S);
@@ -1275,15 +1434,20 @@
         // left of it
         const markW = S.install >= 0 ? Math.max(widthOf(INSTALLED, F(500, 12.5)), widthOf(shortDate(S.last!) + ", 2026", F(400, 12, MONO))) : 0;
         const markRight = instX + 11 + markW <= R;
-        const clearOfMark: (lx: number) => boolean = lx => (markRight ? lx > instX + 150 || lx + lw < instX - 4 : lx > instX + 4 || lx + lw < instX - 11 - markW);
+        const clearOfMark: (lx: number) => boolean = lx => (markRight ? lx > instX + 11 + markW + 4 || lx + lw < instX - 4 : lx > instX + 4 || lx + lw < instX - 11 - markW - 4);
         const fits = (lx: number, axisTop: number) => reach(lx) / axisTop < 1 - need / (base - top) && clearOfMark(lx);
         // the axis is fitted to the highest thing drawn, the days' dots included
         const peak = Math.max(0, ...highs.map(([, v]) => v));
-        let axis = niceAxis(peak), lx = fx0 + 16;
-        if (!fits(lx, axis.top)) {
-          const right = R - 8 - lw;
-          if (fits(right, axis.top)) lx = right;
-          else axis = niceAxis(Math.max(peak, reach(lx) / (1 - need / (base - top))));
+        // the legend's places: the top left corner, the top right, and just past
+        // the install label where that is inside the plot. Where none is free
+        // of the data, the first clear of the install label is taken and the
+        // axis raised for it, so the legend never covers the label either
+        const past = markRight ? instX + 11 + markW + 14 : instX - 11 - markW - 14 - lw;
+        const places = [fx0 + 16, R - 8 - lw, ...(S.install >= 0 && past >= fx0 + 16 && past <= R - 8 - lw ? [past] : [])];
+        let axis = niceAxis(peak), lx = places.find(p => fits(p, axis.top));
+        if (lx == null) {
+          lx = places.find(clearOfMark) ?? places[0];
+          axis = niceAxis(Math.max(peak, reach(lx) / (1 - need / (base - top))));
         }
         // the install label stands at the top beside its line; the axis makes room for it too
         if (S.install >= 0)
@@ -1418,104 +1582,59 @@
         run(this.keys(c).map((it, i) => (typeof it === "string" && i ? " " + it : it)), L, 186, SUB, F(400, 15));
 
         const top = 226, base = 528, x0 = L, x1 = R - 40;
-        const xAt = xMap(x0, x1, 0, S.n - 1);
-        // the install tag's place, which does not hang on the counts
-        const tagY = top + 6, tagFont = F(600, 13.5);
-        let tagBox: { x: number; x0: number; x1: number; y1: number } | null = null;
-        if (S.install >= 0) {
-          const x = Math.round(xAt(S.install)) + 0.5, tw = widthOf(INSTALLED, tagFont) + 30;
-          tagBox = { x, x0: x - tw / 2, x1: x + tw / 2, y1: tagY + 28 };
-        }
-        // the high point's note: at the top of the chart to the left of the point,
-        // else to its right, else under the install tag, whichever is first clear
-        // of the tag and of the data. A point just after the install day (a
-        // board first started not long ago) has the tag's line between it and
-        // those places, so last comes a place under the tag on the far side of
-        // its line, the leader running across to the point (side 2). Where none
-        // is clear, the axis is raised until the note is, so it reads whatever
-        // shape the year has
-        const hi = highOf(S, c), nf = [F(600, 14), F(400, 14)];
-        const nw = Math.max(widthOf(hi.words[0], nf[0]), widthOf(hi.words[1], nf[1]));
-        const under = tagBox ? tagBox.y1 + 26 : top + 50;
-        const plan: (axisTop: number) => PosterPlan = axisTop => {
-          const g: PosterFrame = { xAt, yAt: v => base - v / axisTop * (base - top), top, base }, hx = xAt(hi.i), tops = this.tops(S, c, g);
-          const box = ([side, ny]: number[]) => (side === 2
-            ? { x0: tagBox!.x < hx ? tagBox!.x - 10 - nw : tagBox!.x + 10, x1: tagBox!.x < hx ? tagBox!.x - 10 : tagBox!.x + 10 + nw, y0: ny - 15, y1: ny + 27 }
-            : { x0: side < 0 ? hx - 14 - nw : hx + 14, x1: side < 0 ? hx - 14 : hx + 14 + nw, y0: ny - 15, y1: ny + 27 });
-          const inside: (b: NoteBox) => boolean = b => b.x0 >= x0 && b.x1 <= x1;
-          // clear of the tag, and of its line down to the floor
-          const offTag: (b: NoteBox) => boolean = b => !(tagBox && ((b.x0 < tagBox.x1 + 8 && b.x1 > tagBox.x0 - 8 && b.y0 < tagBox.y1 + 4) ||
-                                           (tagBox.x > b.x0 - 6 && tagBox.x < b.x1 + 6)));
-          const clear: (b: NoteBox) => boolean = b => inside(b) && offTag(b) && tops.every(([x, y]) => x < b.x0 - 4 || x > b.x1 + 4 || y > b.y1 + 10);
-          const spots = [[-1, top + 8], [1, top + 8], [-1, under], [1, under], ...(tagBox ? [[2, under]] : [])];
-          return { g, hx, box, spot: spots.find(sp => clear(box(sp))),
-                   first: spots.find(sp => inside(box(sp)) && offTag(box(sp))) || spots.find(sp => inside(box(sp))) || spots[0] };
-        };
-        // a high point of zero (no use, or weeks whose median day is a day off) has no note
-        const noted = hi.v > 0;
-        // the tag itself keeps clear of the data under it first
-        let axis = niceAxis(peakOf(S, c));
-        if (tagBox) axis = roomFor(axis, highsOf(S, c), xAt, tagBox.x0 - 13, tagBox.x1 + 13, tagBox.y1 + 15, top, base);
-        let p = plan(axis.top);
-        if (noted && !p.spot) {
-          const b = p.box(p.first);
-          axis = roomFor(axis, highsOf(S, c), xAt, b.x0 - 13, b.x1 + 13, b.y1 + 19, top, base);
-          p = plan(axis.top);
-          p.spot = p.spot || p.first;
-        }
-        const g = p.g;
+        const tagFont = F(600, 13.5), nf = [F(600, 14), F(400, 14)], qf = [F(600, 14), F(400, 14)];
+        // where every mark stands (posterMarks): the tag on the install day, the quiet start's
+        // note and the high point's note keep clear of one another, of the data and of the
+        // plot's edges whatever the year looks like
+        const hiWords = highOf(S, c).words;
+        const end = S.n >= 13 ? S.shown[12].date : S.last!;
+        const quietWords = `${shortDate(S.first!)} to ${S.n >= 13 && parts(end).m === parts(S.first!).m ? parts(end).d : shortDate(end)}`;
+        const m = posterMarks({ S, c, x0, x1, top, base, tagW: widthOf(INSTALLED, tagFont) + 30,
+          nw: Math.max(widthOf(hiWords[0], nf[0]), widthOf(hiWords[1], nf[1])),
+          qw: Math.max(widthOf(quietWords, qf[0]), widthOf("under 500K a day", qf[1])) });
+        const g = m.g, axis = m.axis, tag = m.tag;
         // gridlines, dashed, named in the right margin
         ctx.save(); ctx.setLineDash([2, 5]); ctx.strokeStyle = "#D6CDBF"; ctx.lineWidth = 1;
         for (const t of axis.ticks) if (t) { const y = Math.round(g.yAt(t)) + 0.5; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1 + 6, y); ctx.stroke(); }
         ctx.restore();
         for (const t of axis.ticks) if (t) put(compact(t), R, Math.round(g.yAt(t)) + 5, SUB, F(500, 14), "right");
         // the install day, a tag (the squid stays only at the top right)
-        if (tagBox) { ctx.fillStyle = rgba(INK, 0.35); ctx.fillRect(tagBox.x - 0.5, tagY + 26, 1, base - tagY - 26); }
+        if (tag) { ctx.fillStyle = rgba(INK, 0.35); ctx.fillRect(tag.line.x0, tag.line.y0, 1, tag.line.y1 - tag.line.y0); }
         this.draw(S, c, g);
         ctx.fillStyle = INK; ctx.fillRect(x0, base, x1 - x0, 1.5);
-        if (tagBox) {
-          ctx.fillStyle = PAPER; ctx.beginPath(); ctx.roundRect(tagBox.x0, tagY, tagBox.x1 - tagBox.x0, 28, 14); ctx.fill();
+        if (tag) {
+          ctx.fillStyle = PAPER; ctx.beginPath(); ctx.roundRect(tag.x0, tag.y0, tag.x1 - tag.x0, 28, 14); ctx.fill();
           ctx.strokeStyle = "#DCCFC0"; ctx.lineWidth = 1; ctx.stroke();
-          put(INSTALLED, tagBox.x0 + 15, tagY + 19, INK, tagFont);
+          put(INSTALLED, tag.x0 + 15, tag.y0 + 19, INK, tagFont);
         }
         // months under the floor
-        for (const m of S.months) {
-          const x = Math.round(g.xAt(m.i)) + 0.5;
+        for (const mo of S.months) {
+          const x = Math.round(g.xAt(mo.i)) + 0.5;
           ctx.fillStyle = INK; ctx.fillRect(x - 0.5, base, 1, 7);
-          put(m.label, x + 5, base + 25, SUB, F(500, 15));
+          put(mo.label, x + 5, base + 25, SUB, F(500, 15));
         }
-        // the quiet start: the first 13 days never reached half a million a day.
-        // The note points at the day nearest the middle of them that is not in a gap
-        const quiet = S.vals.slice(0, 13), qmax = Math.max(...quiet);
-        if (S.n >= 13 && qmax < 5e5) {
-          const near = quiet.map((_, i) => i).filter(i => !S.gap[i]).sort((a, b) => Math.abs(a - 6) - Math.abs(b - 6))[0] ?? 6;
-          const ax = g.xAt(near), ay = base - 4;
-          ctx.fillStyle = INK; ctx.fillRect(Math.round(ax), base - 64, 1, 58);
-          ctx.beginPath(); ctx.arc(ax + 0.5, ay, 3, 0, 7); ctx.fill();
-          const end = S.shown[12].date, words = parts(end).m === parts(S.first!).m ? parts(end).d : shortDate(end);
-          put(`${shortDate(S.first!)} to ${words}`, ax - 6, base - 88, INK, F(600, 14));
-          put("under 500K a day", ax - 6, base - 70, SUB, F(400, 14));
+        // the quiet start: the first 13 days never reached half a million a day. The note
+        // points at the day nearest the middle of them that is not in a gap, or, in the
+        // weekly dots, stops over that week's dot; its words wear a halo where a gridline
+        // runs behind them
+        if (m.quiet) {
+          const q = m.quiet;
+          ctx.fillStyle = INK; ctx.fillRect(q.stem.x0, q.stem.y0, 1, q.stem.y1 - q.stem.y0);
+          if (q.ay != null) { ctx.beginPath(); ctx.arc(q.ax + 0.5, q.ay, 3, 0, 7); ctx.fill(); }
+          haloed(quietWords, q.tx, q.words.y0 + 14, INK, qf[0], "left");
+          haloed("under 500K a day", q.tx, q.words.y0 + 32, SUB, qf[1], "left");
         }
-        // the high point and its note, in the place planned above, with a leader down to it
-        if (!noted) return;
-        const [side, ny] = p.spot!, hx = p.hx, hy = g.yAt(hi.v);
-        ctx.fillStyle = INK;
-        // a note across the tag's line reaches over to the point, then up or down to it
-        const across = side === 2, b = p.box(p.spot!), left = b.x1 <= hx;
-        if (across) {
-          const near = left ? b.x1 + 4 : b.x0 - 4;
-          ctx.fillRect(Math.min(near, hx), ny - 0.5, Math.abs(hx - near), 1);
-          if (Math.abs(hy - ny) > 9) ctx.fillRect(hx - 0.5, Math.min(ny, hy + 7), 1, Math.abs(hy - ny) - 7);
-        } else if (hy - 7 > ny + 2) { ctx.fillRect(side < 0 ? hx - 9 : hx, ny - 0.5, 9, 1); ctx.fillRect(hx - 0.5, ny, 1, hy - 7 - ny); }
-        ctx.beginPath(); ctx.arc(hx, hy, 5, 0, 7); ctx.fillStyle = PAPER; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
-        const nx = across ? (left ? b.x1 : b.x0) : side < 0 ? hx - 14 : hx + 14, align = (across ? left : side < 0) ? "right" : "left";
-        haloed(hi.words[0], nx, ny + 4, INK, nf[0], align);
-        haloed(hi.words[1], nx, ny + 22, SUB, nf[1], align);
-      },
-      // the top of what is drawn at each place across, for the notes to keep clear of
-      tops(S, c, g) {
-        if (c === "dots") return S.bins.flatMap(b => [[g.xAt(b.at) - 9, g.yAt(b.hi) - 9], [g.xAt(b.at) + 9, g.yAt(b.hi) - 9]]);
-        return S.vals.map((v, i) => [g.xAt(i), g.yAt(Math.max(S.band[i].hi, S.avg[i]))]);
+        // the high point and its note, in the place planned, with a leader down to it
+        const n = m.note, hy = g.yAt(highOf(S, c).v), hx = m.hx;
+        if (highOf(S, c).v > 0) {
+          ctx.fillStyle = INK;
+          if (n) for (const l of n.leader) ctx.fillRect(l.x0, l.y0, l.x1 - l.x0, l.y1 - l.y0);
+          ctx.beginPath(); ctx.arc(hx, hy, 5, 0, 7); ctx.fillStyle = PAPER; ctx.fill(); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
+          if (n) {
+            haloed(hiWords[0], n.nx, n.ny + 4, INK, nf[0], n.align);
+            haloed(hiWords[1], n.nx, n.ny + 22, SUB, nf[1], n.align);
+          }
+        }
       },
       // the heatmap's days are squares, as in the other two looks
       heat(days) {
@@ -2494,7 +2613,7 @@
     PALETTE, LINE, AVG_LINE, YEAR, WEEKS, FETCH_DAYS, VIEW_H, MIN_STEP,
     compact, longDay, scale, rolling, niceAxis, geometry, yearWeeks, totalLine, yearStart, fetchDays,
     useStart, pictureStart, MIN_SILENCE, MIN_SHOWN, GAP_DAYS, MARK_AFTER, averageOf, seriesOf, spreadOf,
-    fullness, calmOf, FULL_DAYS, FULL_EVEN, screenMarks, pictureMarks,
+    fullness, calmOf, posterMarks, FULL_DAYS, FULL_EVEN, screenMarks, pictureMarks,
     SHAPES, SHAPE_OF, PIC_SCALE, DICE, LOOK_NAMES, SHOW_NAMES, LOOK, lookOf, paintLook, pictureCanvas,
     pictureName, pictureCount, PICTURES_KEY, picture, overlay, nextLook, sharePicture, ROLL_MS, SHOT_TITLES, SHOT_NOTE_MS,
     SHOT_GLIDE_MS, SHOT_GLIDE_EASE, SHOT_STILL_MS, SHOT_COVER_MS, SHOT_COVER_EASE,

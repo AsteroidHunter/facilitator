@@ -1761,22 +1761,77 @@ interface PosterFrame extends PictureFrame {
   top: number;
   base: number;
 }
-// a note's box on a Poster line (plan's box): its edges
+// a mark's box on a Poster line (posterMarks): its edges
 interface NoteBox {
   x0: number;
   x1: number;
   y0: number;
   y1: number;
 }
-// where Poster's high point note goes at an axis (plan): the frame, the point's place
-// across, a spot's box, the first spot clear of everything, and the first spot to try
-// when none is
-interface PosterPlan {
+// what posterMarks places the Poster line's marks in: the series and what it shows,
+// the plot's edges, the tag's width, and the widest line of each note's words
+interface PosterMarksInput {
+  S: SpreadSeries;
+  c: string;
+  x0: number;
+  x1: number;
+  top: number;
+  base: number;
+  tagW: number;
+  nw: number;
+  qw: number;
+}
+// the install day's tag: its line's place across, its pill's box and its line's box
+interface PosterTag extends NoteBox {
+  x: number;
+  line: NoteBox;
+}
+// a day the quiet start's stem may take: the day, its place across, where its words
+// start, and whether they would stand across the tag's line
+interface QuietTry {
+  d: number;
+  ax: number;
+  tx: number;
+  clash: boolean;
+}
+// the quiet start's note: its day, its dot's height (none in the weekly dots, where
+// the stem stops over the week's own dot), its stem and its words
+interface PosterQuiet extends QuietTry {
+  ay: number | null;
+  stem: NoteBox;
+  words: NoteBox;
+}
+// a place the high point's note may stand: left or right, its height, and whether it
+// stands across the tag's line from its ring
+interface PosterSpot {
+  side: number;
+  ny: number;
+  apart: boolean;
+}
+// that place worked out: the note's box, its leader, whether it meets no mark and is
+// inside the plot, whether it is clear of the data too, and where its words start
+interface PosterSpotMade extends PosterSpot {
+  box: NoteBox;
+  leader: NoteBox[];
+  valid: boolean;
+  clear: boolean;
+  align: CanvasTextAlign;
+  nx: number;
+}
+// the place chosen, with its ring's place
+interface PosterNote extends PosterSpotMade {
+  hx?: number;
+  hy?: number;
+}
+// where the Poster line's marks stand (posterMarks)
+interface PosterMarks {
+  axis: TokenAxis;
   g: PosterFrame;
+  tag: PosterTag | null;
+  quiet: PosterQuiet | null;
+  note: PosterNote | null;
   hx: number;
-  box: (spot: number[]) => NoteBox;
-  spot: number[] | undefined;
-  first: number[];
+  words: string[];
 }
 // a look of the pictures (looks): its line picture of a series and what it shows, and
 // its heatmap of the days
@@ -1804,14 +1859,13 @@ interface LabLook extends PictureLookPainter {
   legend(c: string): [(x: number, y: number) => void, string][];
   head(L: number, R: number): void;
 }
-// the Poster look: its shading by height, its marks, its keys, its head over the year's
-// total, and the top of what is drawn at each place across
+// the Poster look: its shading by height, its marks, its keys, and its head over the
+// year's total
 interface PosterLook extends PictureLookPainter {
   shade(top: number, base: number, alpha?: number): CanvasGradient;
   draw(S: SpreadSeries, c: string, g: PosterFrame): void;
   keys(c: string): (string | PictureKey)[];
   head(tot: number, L: number, R: number): void;
-  tops(S: SpreadSeries, c: string, g: PictureFrame): number[][];
 }
 // a picture made in the overlay (overlay's made): its file, its address, and once it
 // is saved, its file's name
@@ -1895,6 +1949,7 @@ interface TokenWidgetsApi {
   spreadOf(S: TokenSeries): SpreadSeries;
   fullness(vals: number[]): { used: number; even: number };
   calmOf(vals: number[]): number;
+  posterMarks(o: PosterMarksInput): PosterMarks;
   FULL_DAYS: number[];
   FULL_EVEN: number[];
   screenMarks(calm: number): ScreenMarks;
