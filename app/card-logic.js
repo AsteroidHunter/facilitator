@@ -1585,8 +1585,11 @@ function standGate(real){
     if (made) return real(url.replace(named[1], encodeURIComponent(made)), init);
     const route = url.split("?")[0];
     if (route === "/title"){
-      const name = init && typeof init.body === "string" ? init.body : "";
-      standKeep(stand, kept => { kept.name = name; });
+      // a made-up name (editTitle) comes with no words and pick=: kept as the name, marked as the
+      // board's to give, so it goes up as that once the card is made (standLanded)
+      const pick = /[?&]pick=([^&]*)/.exec(url);
+      const name = init && typeof init.body === "string" ? init.body : pick ? decodeURIComponent(pick[1]) : "";
+      standKeep(stand, kept => { kept.name = name; if (pick) kept.madeUp = true; else delete kept.madeUp; });
       if (name && standHooks.named) standHooks.named(stand, name);   // its ticket shows the name at once
       return Promise.resolve(standOk());
     }
@@ -1638,9 +1641,15 @@ function standLanded(stand, real){
   const later = standKept(stand);
   standForget(stand);
   if (typeof later.name === "string"){
-    fetch("/title?box=" + encodeURIComponent(real), later.name ? { method: "POST", body: later.name } : { method: "POST" })
+    // a made-up name is asked of the board as its own to give (pick=), a typed one goes as the words
+    const madeUp = !!later.madeUp && !!later.name;
+    fetch("/title?box=" + encodeURIComponent(real) + (madeUp ? "&pick=" + encodeURIComponent(later.name) : ""),
+      later.name && !madeUp ? { method: "POST", body: later.name } : { method: "POST" })
       .then(() => poll()).catch(() => {});
   }
+  // and a made-up name shown on the stand-in stays on the board's card until the board has named it
+  const shown = madeUpShown.get(stand);
+  if (shown !== undefined){ madeUpShown.delete(stand); madeUpShown.set(real, shown); }
   // a card sent on before it was made keeps its place in the list (holdListOrder) under the board's id
   const held = typeof heldOrder === "undefined" ? null : heldOrder?.cards.get(stand);
   if (held){ heldOrder.cards.delete(stand); heldOrder.cards.set(real, { ...held, id: real }); }
@@ -1688,6 +1697,51 @@ function standMark(age, kind){
   retry.innerHTML = SENT_RETRY;
   badge.appendChild(retry);
   age.appendChild(badge);
+}
+// a made-up name for a card left nameless: naming a new card walked away from (editTitle)
+// gives it a made-up name that no card wears yet. the page picks it and shows it at once,
+// and asks the board for that one (POST /title with no words and pick=, which the board
+// keeps while no card wears it, and otherwise picks another), so the name never waits on
+// the network. picked by the board alone, it came only once the board had answered the
+// card being made, then this ask, then a reading, and on a slow network a card made a
+// moment before stood nameless for seconds. it is here, beside the stand-ins, because a
+// stand-in keeps the one it was given until the board makes the card (standGate,
+// standLanded). kept character for character with server.py FAIRY_NAMES
+const MADE_UP_NAMES = [
+  "Thistledown Pixie Waltz", "Mossbank Sprite Parade", "Glowworm Court Jester",
+  "Dewdrop Troll Picnic", "Bramble Elf Sonata", "Foxglove Gnome Errand",
+  "Toadstool Fae Council", "Willow Wisp Detour", "Acorn Imp Heist",
+  "Fernshade Nixie Riddle", "Clover Brownie Feast", "Pondlight Kelpie Drift",
+  "Twilight Boggart Shuffle", "Honeymead Dryad Toast", "Frostbell Goblin March",
+  "Starlit Selkie Crossing", "Buttercup Ogre Nap", "Silverfern Faun Prank",
+  "Mushroom Hobgoblin Tea", "Cobweb Banshee Lullaby", "Riverbed Undine Chorus",
+];
+// the made-up names this page shows on cards the board has not named yet: card id -> name. a
+// reading taken before the board had the name brings the card still nameless, and does not take
+// the name off it (holdNamesPass); the board's own title ends the hold, as does a name typed
+const madeUpShown = new Map();
+function madeUpName(){
+  const boxes = typeof lastState === "undefined" || !lastState || !Array.isArray(lastState.boxes) ? [] : lastState.boxes;
+  const worn = new Set(boxes.map(b => b.title || ""));
+  for (const name of madeUpShown.values()) worn.add(name);
+  const free = MADE_UP_NAMES.filter(n => !worn.has(n));
+  const from = free.length ? free : MADE_UP_NAMES;
+  return from[Math.floor(Math.random() * from.length)];
+}
+// the card shows the name now, and its record says so too, so a pass drawn from the record before
+// the next reading draws the same name
+function madeUpHold(id, name){
+  madeUpShown.set(id, name);
+  const rec = typeof lastState === "undefined" ? null : stateBoxOf(id);
+  if (rec && !rec.title) rec.title = name;
+}
+function holdNamesPass(state){
+  for (const [id, name] of [...madeUpShown]){
+    if (isStandIn(id)) continue;   // a stand-in carries its name in its own record (standKeep)
+    const b = state.boxes.find(x => x.id === id);
+    if (!b || b.title) madeUpShown.delete(id);   // the card is gone, or the board has named it
+    else b.title = name;
+  }
 }
 // The card on screen stands raised, wearing its drop shadow, for as long as it
 // is open: on load, on a switch of project, card or page, and after the home
@@ -10273,6 +10327,7 @@ let flagDrawing = false;   // a pass is running; a repaint asked for inside it i
 function holdFlags(state){
   if (!state || !Array.isArray(state.boxes)) return state;
   const asked = state.fetchedAt || 0;
+  holdNamesPass(state);   // and a made-up name the page shows stays on its card (madeUpShown)
   flagDrawing = true;
   try { holdFlagsPass(state, asked); holdSendsPass(state, asked); holdPinsPass(state, asked); } finally { flagDrawing = false; }
   return state;
@@ -10977,12 +11032,18 @@ function editTitle(id, opts){
       // focus is leaving the title, by Tab, Enter or a click away, and a name
       // crossing into or out of Omni sweeps the card over in the same moment
       omniRetitleCard(id, old, name);
+      madeUpShown.delete(standReal(id));   // a name typed over a made-up one is the card's
       handMadeTyped(id);
       fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
         .then(() => poll()).catch(() => {});
     } else if (!name && !old){
-      // naming walked away from: the server hands out a whimsical name
-      fetch("/title?box=" + encodeURIComponent(id), { method: "POST" })
+      // naming walked away from: a made-up name, shown at once, and the board asked to give the
+      // card that one (madeUpName)
+      const made = madeUpName();
+      t.textContent = made;
+      if (el.tocTitle) el.tocTitle.textContent = made;
+      madeUpHold(standReal(id), made);
+      fetch("/title?box=" + encodeURIComponent(id) + "&pick=" + encodeURIComponent(made), { method: "POST" })
         .then(() => poll()).catch(() => {});
     } else t.textContent = old;
     fitTitle(t);
