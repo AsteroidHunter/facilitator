@@ -71,6 +71,15 @@
  * A soft sound plays when the microphone turns on, the moment it listens, and
  * another when it turns off, however the listening ends (cues, playCue). The
  * page's sound switch, the one that mutes its reply chime, silences both.
+ *
+ * The box's caret is not shown while it listens. It stands where the listening began,
+ * behind the faint words drawn at it, and jumps to the end of each phrase as it lands, so
+ * from the moment the record button comes up until the last words are in, the box's row
+ * wears data-caret="away" and each page's css, or script, fades the caret out with the
+ * record button's own fade (CARET_FADE_MS), and wears "back" for CARET_BACK_MS after
+ * it, the caret fading in again where the last words left it (caretAway, caretHome).
+ * A phone page that holds its own caret back as the row returns to its typing look
+ * (.nocaret) lets it fade in as that ends.
  */
 (function installDictation(root, factory) {
   const api = factory();
@@ -156,6 +165,14 @@
   // listening is over
   const WARM_MS = 100;
   const SPARE_MS = 1000;
+  // the box's caret fades out and back in as the record button's own two do (.18s, on
+  // --gentle, in each page's css). Its row keeps data-caret="back" for CARET_BACK_MS after
+  // the last words have landed, and the fade home is declared for as long as it does: a
+  // rule that takes the fade away takes a running fade with it, and the phone holds its
+  // own caret back for about half a second as the row goes back to its typing look
+  // (.nocaret), a release that fades only while the row still wears the mark
+  const CARET_FADE_MS = 180;
+  const CARET_BACK_MS = 1000;
   // the audio thread's half (dictation-worklet.js), and the name it registers
   const WORKLET_URL = "/dictation-worklet.js";
   const WORKLET_NAME = "dictation-capture";
@@ -1669,7 +1686,9 @@
       // the record button's ring, while a piece is stuck and while the last words come
       loading: (to, look) => loading(to, look),
       listens: on => {
-        if (!on) sounds.settle();
+        // the listening is over, its words in the box and its faint ones gone: the caret
+        // comes back, where they left it
+        if (!on) { sounds.settle(); caretHome(); }
         if (page.listens) page.listens(on);
       },
       provider: () => using,
@@ -1786,7 +1805,34 @@
       paintFill(recButton, fillLevel(voice));
       fillFrame = win.requestAnimationFrame(fillNext);
     }
+    // The caret: the row of the box that listens (the large card's and the phone's .compose,
+    // the small card's .mcompose) wears data-caret="away" from the moment the record button
+    // comes up until the listening is over and the last words are in, then "back" for
+    // CARET_BACK_MS, then nothing. What it hides, and how it fades, is each page's own
+    // (the css beside the record button's, the Mac's block in its script): this file only
+    // says when. A box with no row to mark (a test's) is left as it is
+    let caretRow: Element | null = null, caretTimer = 0;
+    function caretClear() {
+      if (caretTimer) clock.cancel(caretTimer);
+      caretTimer = 0;
+      if (caretRow) caretRow.removeAttribute("data-caret");
+      caretRow = null;
+    }
+    function caretAway(to: DictationTarget) {
+      caretClear();
+      const row = to.ta && typeof to.ta.closest === "function" ? to.ta.closest(".compose, .mcompose") : null;
+      if (!row) return;
+      caretRow = row;
+      row.setAttribute("data-caret", "away");
+    }
+    function caretHome() {
+      if (!caretRow) return;
+      caretRow.setAttribute("data-caret", "back");
+      if (caretTimer) clock.cancel(caretTimer);
+      caretTimer = clock.wait(CARET_BACK_MS, () => { caretTimer = 0; caretClear(); });
+    }
     function record(to: DictationTarget, rec: boolean) {
+      if (rec) caretAway(to);
       if (fillFrame) { win.cancelAnimationFrame(fillFrame); fillFrame = 0; }
       if (recButton) {
         recButton.classList.remove("rec");
@@ -2164,7 +2210,7 @@
 
   return {
     HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
-    WAKE_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    WAKE_MS, CARET_FADE_MS, CARET_BACK_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
     line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, opusEncoder, session, wire, settings,
   };
 });
