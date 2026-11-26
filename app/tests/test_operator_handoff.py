@@ -1453,7 +1453,7 @@ class Handoff(unittest.TestCase):
         # one turn of the operator's own, after the card's: the skill named, and exactly that file, with the
         # person's frontmatter linking the folder's list of docs
         asked = self.handoff_prompts()
-        self.assertEqual(asked, [lanes.cards.handoff_text(75, 67, str(self.skill), str(doc),
+        self.assertEqual(asked, [lanes.cards.handoff_text(75, agent_names.HANDOFF_DEFAULT, str(self.skill), str(doc),
                                                           time.strftime("%Y%m%d", at), name=name)])
         # the writer is told its code name, and to name itself as the doc's author and others by theirs
         self.assertIn("Your code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc's description, "
