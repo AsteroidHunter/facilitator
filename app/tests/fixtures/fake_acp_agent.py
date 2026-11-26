@@ -329,7 +329,8 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            object whose "stop" lists workers it stops with their note written to
                            the file the message names for each (task_notification, stopped), and
                            whose "noted" lists workers it has write their note and then end
-                           (completed), with a cycle of their own; the others run on
+                           (completed), with a cycle of their own, and whose "bare" lists workers
+                           it stops without any note (stopped); the others run on
 
 With FAKE_ACP_WORKERS it also acts as an agent that tells the board which card a subagent is
 for (POST /worker-card, the runbook's call), with the board at FAKE_ACP_BOARD and its key in
@@ -1425,6 +1426,9 @@ def wind_down(ident, text):
         with open(note, "w") as f:
             f.write("---\nstatus: active\n---\n\nWhere %s stopped.\n" % name)
         if name in plan.get("stop", []):
+            end_task(name, "stopped")
+    for name in plan.get("bare", []):
+        if name in TASKS:
             end_task(name, "stopped")
     update({"sessionUpdate": "agent_message_chunk", "messageId": "wd",
             "content": {"type": "text", "text": "Wound the workers down."}})

@@ -449,6 +449,11 @@ WIND_DOWN_WORKER = "- %s, started for card %s: note to %s"
 HANDOFF_NOTES = ("\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and "
                  "say that the next conversation starts a fresh worker from each note:\n%s")
 HANDOFF_NOTES_ITEM = "- %s, for card %s: %s"
+# a worker stopped for the handoff that left no note: it is named too, so the next conversation hears of it
+HANDOFF_NO_NOTE = ("\n\nWorkers you stopped for this handoff were stopped before they wrote a note. Name each in the "
+                   "doc with its card, and say that the next conversation starts a fresh worker for its work from the "
+                   "card and from what the worker left (its branch, files and commits):\n%s")
+HANDOFF_NO_NOTE_ITEM = "- %s, for card %s"
 UNKNOWN_CARD = "not known"      # in place of a card id, for a worker whose card the operator could not tell
 
 # the line of that message that tells the writer its code name (agent_names.py)
@@ -1583,6 +1588,17 @@ WOKEN_TIE = ("For each one whose card is still open, start a fresh worker from t
              "/worker-card call made first still wins.")
 WOKEN_CALL = ("For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
               "from the note, as the handoff doc says.")
+# a stopped worker that left no note: only the card and what the worker left say where its work stands, so nothing
+# can tie a fresh worker to the card by a file name: every agent calls /worker-card first
+WOKEN_NONE = ("\n\nWorkers the previous conversation stopped for the handoff were stopped before they wrote a note:\n%s"
+              "\n\nFor each one whose card is still open, read the card and check what the worker left (its branch, "
+              "files and commits), call /worker-card for that card first, then start a fresh worker for that work. "
+              "Where what the worker left and the card or the board differ, the card and the board are right. "
+              "Leave alone a worker whose card is done or whose work the person stopped.")
+# a conversation the next card started, not the wake (the wake was skipped, failed or lost to a restart): the same
+# list goes inside that card's first message, after the handoff doc
+CARD_NOTES = ("This part is from Facilitator's operator, not from the handoff doc. The work stopped for the handoff "
+              "did not start again before this message.")
 
 
 def woken_text(notes=(), agent="claude"):
@@ -1591,15 +1607,47 @@ def woken_text(notes=(), agent="claude"):
     worker stopped for the handoff left, as (name, card, path), with what to do
     for each (WOKEN_NOTES): for Codex (agent "codex") the call first
     (WOKEN_CALL), for Claude Code the note's file name in the brief (WOKEN_TIE).
+    A worker that was stopped before it wrote a note has no path (None): it is
+    listed apart, with the card and what the worker left to go by (WOKEN_NONE).
     It is only made when there are notes."""
-    listed = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) for name, card, place in notes)
-    return WOKEN + WOKEN_NOTES % (listed, WOKEN_CALL if agent == "codex" else WOKEN_TIE)
+    return WOKEN + _woken_lists(notes, agent)
+
+
+def card_notes_text(notes=(), agent="claude"):
+    """What goes into the first message of a conversation a card started from a
+    handoff, after the doc, when workers stopped for the handoff left notes and
+    no message of their own woke the conversation (CARD_NOTES): the same lists
+    woken_text makes, as (name, card, path) each. "" when there are none."""
+    return CARD_NOTES + _woken_lists(notes, agent) if notes else ""
+
+
+def _woken_lists(notes, agent):
+    """The lists of a message about workers stopped for a handoff, each beginning with a blank line: the notes
+    left (WOKEN_NOTES) and the workers stopped with none (WOKEN_NONE)."""
+    kept = [one for one in notes if one[2]]
+    bare = [one for one in notes if not one[2]]
+    text = ""
+    if kept:
+        listed = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) for name, card, place in kept)
+        text += WOKEN_NOTES % (listed, WOKEN_CALL if agent == "codex" else WOKEN_TIE)
+    if bare:
+        text += WOKEN_NONE % "\n".join(HANDOFF_NO_NOTE_ITEM % (name, card or UNKNOWN_CARD) for name, card, _ in bare)
+    return text
 
 
 def _notes_text(notes):
-    """What the message adds when workers stopped for the handoff left notes (HANDOFF_NOTES)."""
-    return HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
-                                     for name, card, place in notes)
+    """What the message adds when workers stopped for the handoff left notes (HANDOFF_NOTES), or were stopped before
+    they wrote one, which is a path of None (HANDOFF_NO_NOTE)."""
+    text = ""
+    kept = [one for one in notes if one[2]]
+    bare = [one for one in notes if not one[2]]
+    if kept:
+        text += HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
+                                          for name, card, place in kept)
+    if bare:
+        text += HANDOFF_NO_NOTE % "\n".join(HANDOFF_NO_NOTE_ITEM % (name, card or UNKNOWN_CARD)
+                                            for name, card, _ in bare)
+    return text
 
 
 def wind_down_text(filled, threshold, workers, minutes, late, day):
