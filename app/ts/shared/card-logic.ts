@@ -7704,6 +7704,24 @@ function sentFrom(b: HostBox | null | undefined){
     ...(via[i] === "dictation" ? { via: via[i] } : {}),
     ...(ops[i] ? { op: ops[i] } : {}), ...(refs[i] ? { refs: refs[i] } : {}) })));
 }
+// the panel's list less the messages a new answer was given (b.answered), matched
+// by their words, each once, from the oldest down, as turnStays matches them. a
+// reading asked before this page's own last send landed may not draw the panel
+// from the board's list, which knows nothing of that send, but the answer it
+// brings is drawn, and the panel of the messages it was given over it: those
+// leave the sent panel with it, or they stood twice, over the answer and under
+// it, until the next reading
+function sentUnanswered<T extends PanelMessage>(items: T[], b: TurnBox | null | undefined): T[]{
+  const batch = b && b.replyKind === "agent" && Array.isArray(b.answered) ? b.answered : null;
+  if (!batch || !batch.length) return items;
+  const given = new Map<string, number>();
+  for (const m of batch){ const text = answeredText(m); given.set(text, (given.get(text) || 0) + 1); }
+  return items.filter(m => {
+    const text = answeredText(m), left = given.get(text) || 0;
+    if (left) given.set(text, left - 1);
+    return !left;
+  });
+}
 // the mark's own motion, which the sheet draws (card-tokens.css): a word comes
 // in over the send's run (--answ-come), and one giving way to another goes out
 // over half of it first. data-tag is where the board's record has the panel,

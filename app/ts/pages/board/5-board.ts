@@ -3877,6 +3877,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     const el = els[b.id];
     if (!el) continue;
     const rawReply = replyFull(b);
+    const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
     // words for it, a turning symbol and a word (sentTyping in card-logic.js), drawn
     // first, so an answer that has landed leaves it standing for its page turn
@@ -3944,9 +3945,13 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     // where each of those messages stands with the agent (sentFrom). a pass
     // bringing the same list touches no dom at all, and a reading asked for
     // before this page's own last send landed knows nothing of it and may not
-    // take it away
+    // take it away, though a new answer it brings takes the messages it was
+    // given with it (sentUnanswered)
     if (!waits && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
       el.sentItems = sentFrom(b);
+      syncSent(el, el.sentItems);
+    } else if (!waits && answerNew){
+      el.sentItems = sentUnanswered(el.sentItems, b);
       syncSent(el, el.sentItems);
     }
     // and the panel over the answer: the reply the card is showing, and the
@@ -8777,6 +8782,7 @@ function renderMiniCards(state: BoardReading){
     const shortReply = replyShort(b);
     // the sign while the card's agent writes, drawn before a page turn, as on the large card
     sentTyping(el, agentTypingOn(state, b), b);
+    const answerNew = el.reply.dataset.raw !== shortReply;
     const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
       ? turnBegin(el, b) : null;
     const waits = turn === TURN_WAIT;
@@ -8791,6 +8797,9 @@ function renderMiniCards(state: BoardReading){
     if (!waits) syncAnswered(el, liveAnswered(b), null);
     if (!waits && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
       el.sentItems = sentFrom(b);
+      syncSent(el, el.sentItems);
+    } else if (!waits && answerNew){
+      el.sentItems = sentUnanswered(el.sentItems || [], b);
       syncSent(el, el.sentItems);
     }
     turnGo(el, turn);
