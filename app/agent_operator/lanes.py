@@ -475,7 +475,9 @@ project's internal folder (<folder>-internal), nor is anything in one moved: a
 doc an earlier operator wrote there is read where it is, and listed nowhere.
 The operator names the file, one that does not exist yet
 (handoff-<date>-<lane>-<code name>-auto-<time>.md, local time, _doc_path), the
-turn tells the conversation its code name, asks for exactly that file and for
+turn tells the conversation its code name, that the new conversation is given
+only the doc it writes and none of the project's earlier ones, which stay in the
+folder (cards.HANDOFF_EARLIER), asks for exactly that file and for
 the person's frontmatter with [[handover]] in its links (cards.handoff_text),
 and only that file counts. No handoff starts, with a line in the log once each
 time the conversation becomes due, and with one line the project's next reply
@@ -549,11 +551,16 @@ blocked steps go to the log), it turns no card green, a request for the
 person's OK in it is asked on an Omni ticket as any request with no card's
 turn is, and work it started that ends after it tied to no card is only logged.
 Its end_turn moves the record to the new conversation, as a first card's does.
-No wake is made, and the next card starts the new conversation as before, when
-a start is already under way (a card's), the board does not trust the folder,
-the lane is held off after a failed start, the Node is not ready, or, for
-Claude Code, the plan's five-hour or weekly window is at HANDOFF_LIMIT_MARK or
-above; nor for a switch doc (below). When something of the agent ran
+When that turn is answered and a worker it started is tied to no card (no call,
+and a brief that names no note, or one the operator cannot read) while a note's
+card has no worker tied to it, the agent is told once, in a message of the
+same kind (cards.untied_text, Orchestrator._check_ties): each such worker by
+its ID and each such note, for the agent to tie the ones it judges are for those
+cards with /worker-card/move. No wake is made, and the next card starts the new
+conversation as before, when a start is already under way (a card's), the board
+does not trust the folder, the lane is held off after a failed start, the Node
+is not ready, or, for Claude Code, the plan's five-hour or weekly window is at
+HANDOFF_LIMIT_MARK or above; nor for a switch doc (below). When something of the agent ran
 between the doc and the end, the record's handoff stays written, the agent
 takes cards again, and the conversation is ended for that doc, read again from
 its file, at its next safe moment.
@@ -1503,7 +1510,8 @@ class _Hand:
     holds was not answered by the agent itself). mine is None for a message
     with no claim (workers the restart cut off, or work that ended after its
     turn), and card is None too for the one message that names no card at all
-    (the first message of a conversation woken after its handoff, _wake_up);
+    (the first message of a conversation woken after its handoff, _wake_up,
+    whose wake is True);
     result is the _Result such a message's answer is posted as (_tell_late), else None;
     workers are the record's cut-off workers (cut_off_workers) this hand-over or message tells of,
     which the record lets go once its turn has ended."""
@@ -1518,6 +1526,7 @@ class _Hand:
         self.resend = False
         self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
         self.recorded = True    # its turn is open in the record; not for a message that only tells (_tell_filed)
+        self.wake = False       # the first message of a conversation woken after its handoff (_wake_up)
         self.sent = 0           # the number of the last message sent for it, in the order the operator sent them
         self.finished = False
         self.bound = threading.Event()
@@ -1733,6 +1742,7 @@ class Orchestrator:
                                         # been renamed since and the next message is to say so (_take_move)
         self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
         self._handoffs_why = None       # why its session was opened without it, or None
+        self._wake_left = ()            # (name, card, path) of the notes its first message after a handoff listed
 
     # -- starting
     def start(self, table, previous=None, wake=None):
@@ -2525,6 +2535,8 @@ class Orchestrator:
             lead = (lead + "\n\n" + moved) if lead else moved
         hand = _Hand({"box": None}, None, lead + "\n\n" + text if lead else text)
         hand.recorded = False       # no card's turn is open in the record
+        hand.wake = True            # once it is answered, a worker it started that no card was named for is told of
+        self._wake_left = tuple(left)
         with self._handed_lock:
             self._open_hands.add(hand)
         try:
@@ -2542,6 +2554,51 @@ class Orchestrator:
         thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _check_ties(self, hand):
+        """The first message of a conversation woken after its handoff (_wake_up) was answered: a worker it started that
+        is tied to no card (no /worker-card call, and a brief that names no note, or one the operator cannot read,
+        Codex's, say) would have its result posted on no card and turn none green. When a note's card has no worker
+        tied to it besides, the agent is told of those workers and notes, once, in a message with no card attached
+        (cards.untied_text), and ties each worker it judges is for one of them with /worker-card/move. Nothing is told
+        when every note's card has a worker, or no worker is untied (one the agent started for no card, a build the
+        doc promised, say, needs none). The text sent, or None."""
+        left, self._wake_left = self._wake_left, ()
+        notes = [one for one in left if isinstance(one[1], str) and one[1]]
+        if not notes or self.stopping.is_set():
+            return None
+        with self._ask_lock:
+            running = list(self._workers.items())
+        loose, tied = [], set()
+        for key, one in running:
+            card = self._card_for(key, one.get("id"), one["tag"], wait=True)
+            if card is None:
+                if one["tag"] is hand:
+                    loose.append((one.get("name"), one.get("path") or one.get("id")))
+            else:
+                tied.add(card)
+                tied |= self._also_cards(key, one)
+        waiting = [one for one in notes if one[1] not in tied]
+        loose = [one for one in loose if one[1]]
+        if not loose or not waiting or self.stopping.is_set():
+            return None
+        text = cards.untied_text(loose, waiting)
+        told = _Hand({"box": None}, None, text)
+        told.recorded = False
+        with self._handed_lock:
+            self._open_hands.add(told)
+        try:
+            turn = self._prompt(told, told.text)
+        except acp.AcpError as problem:
+            self._finished(told)
+            self._fail(str(problem))
+            return None
+        self.owner.note("told an agent that %d worker(s) it started right after its handoff are tied to no card, "
+                        "while %d note(s) have no worker (lane %s)" % (len(loose), len(waiting), self.lane))
+        thread = threading.Thread(target=self._finish_told, args=(told, turn), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        return text
 
     def _let_go(self, hand):
         """The turn that told the agent of cut-off workers ended: the record
@@ -2607,6 +2664,8 @@ class Orchestrator:
                                     "posted for them" % (len(steps), self.lane))
                 if turn.stop_reason == "end_turn":
                     self._answered()        # a conversation started from a handoff: the record moves to it
+                    if hand.wake:
+                        self._check_ties(hand)
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
@@ -3933,14 +3992,22 @@ class Orchestrator:
         for LATE_SECONDS, then the agent is told (_wake). tag is the hand-over
         of the turn the call was started in, when known: the work's card, but
         for a Codex subagent's (its thread, agentThreadId) that the agent tied
-        to a card (_named_card, never waited for here). The Claude agent's
-        workers are followed by their own ends (_worker_ended)."""
+        to a card (_named_card, never waited for here); nothing is told or posted
+        for one stopped for a handoff that left its note (_note_of). The Claude
+        agent's workers are followed by their own ends (_worker_ended)."""
         if (self.table.get(self.agent) or {}).get("late_work") != agents.LATE_WAKE:
             return
         card = tag.card if isinstance(tag, _Hand) else None
         raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
         thread = raw.get("agentThreadId")
         if isinstance(thread, str) and thread:
+            note = self._note_of("thread " + thread)
+            if note is not None and os.path.isfile(note):
+                # a Codex subagent's end comes only as late work, so the check a Claude Code worker's end makes
+                # (_worker_ended) is made here: stopped for the handoff, with its note left, nothing is posted
+                self.owner.note("a Codex subagent stopped for the handoff left its note, so nothing is posted for it "
+                                "(lane %s)" % self.lane)
+                return
             card = self._named_card("thread " + thread, thread, wait=False) or card
         if card is None and isinstance(tag, _Hand):
             # work of the message with no card that woke a conversation after its handoff (_wake_up), tied to no
@@ -4400,7 +4467,8 @@ class Orchestrator:
         # so the record lists the worker as ended until that result settles (_record_workers)
         why, result = None, None
         if gone is not None and gone.get("kind") == "thread":
-            why = ""    # a Codex subagent: its result comes through late work (_late), as for any step it started
+            why = ""    # a Codex subagent: its result comes through late work (_late), which leaves one stopped for
+                        # the handoff with its note unposted, as for any step it started
         elif status in STOPPED:
             why = "a worker was stopped, so nothing is posted for it (lane %s)" % self.lane
         else:

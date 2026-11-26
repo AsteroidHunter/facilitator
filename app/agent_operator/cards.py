@@ -456,6 +456,10 @@ HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the 
                 "conversations and workers by their code names (a worker's begins with its conversation's, as in "
                 "claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).")
 
+# what the writer is told of the project's earlier handoff docs: the new conversation is given the one doc, not them
+HANDOFF_EARLIER = ("It is not given the project's earlier handoff docs either; they stay in the handoffs folder, which "
+                   "handover.md lists.")
+
 # what a conversation is asked in the operator's own turn to write its handoff doc (lanes.py, the handoff
 # turn): Facilitator's handoff instructions (handoff-instructions.md, in the operator's own folder) are followed
 # to write the doc, into the one file the operator names in the project's
@@ -467,11 +471,12 @@ HANDOFF_OPENING = ("This message is from Facilitator's operator, not from a card
                    "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
                    "to a new conversation, which starts from the handoff doc you write now. The new conversation "
                    "receives the doc in its first message, beside the project's cards, and knows nothing else of "
-                   "this conversation.\n\n")
+                   "this conversation. " + HANDOFF_EARLIER + "\n\n")
 SWITCH_OPENING = ("This message is from Facilitator's operator, not from a card. The person switched this project's "
                   "agent to %s in Facilitator's Settings, so the project's work moves to a new conversation on %s, "
                   "which starts from the handoff doc you write now. The new conversation receives the doc in its "
-                  "first message, beside the project's cards, and knows nothing else of this conversation.\n\n")
+                  "first message, beside the project's cards, and knows nothing else of this conversation. "
+                  + HANDOFF_EARLIER + "\n\n")
 HANDOFF_RUN = ("Follow Facilitator's handoff instructions, which are in the file %s, to write the doc. Read that "
                "file first: it is Facilitator's own and is not a skill, so no skill of yours stands in for it. "
                "Write the doc to exactly this file, in this project's own handoffs folder, which Facilitator keeps "
@@ -1594,6 +1599,28 @@ def woken_text(notes=(), agent="claude"):
     It is only made when there are notes."""
     listed = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) for name, card, place in notes)
     return WOKEN + WOKEN_NOTES % (listed, WOKEN_CALL if agent == "codex" else WOKEN_TIE)
+
+
+# what a conversation started right after a handoff is told, once its first message (WOKEN) was answered, when workers it
+# started then are tied to no card while a note's card has no worker (lanes.py, Orchestrator._check_ties): the call that
+# ties a worker to a card is the agent's own, so it gets the facts and says which worker is for which note
+UNTIED = ("This message is from Facilitator's operator, not from a card. Workers you started in your last turn are "
+          "tied to no card, so what they write is posted on no card and no card turns green for them:\n%s\n\n"
+          "These notes' cards have no worker tied to them yet:\n%s\n\n"
+          "Tie each worker that is for one of those cards with the /worker-card/move call (the runbook's \"Agents the "
+          "operator starts\"), naming the worker by the ID above. A worker that is for no card needs nothing. Nothing "
+          "you write in this turn is posted on any card.")
+UNTIED_WORKER = "- %s, worker ID %s"
+
+
+def untied_text(workers, notes):
+    """The message, with no card attached, that tells a conversation started right after a handoff of the workers it
+    started in its first message that are tied to no card (UNTIED): workers is (name, ID) of each, ID being what the
+    /worker-card/move call names it by (a Claude Code worker's agent ID, for Codex the subagent's path), and notes
+    (name, card, path) of each note whose card has no worker tied to it."""
+    listed = "\n".join(UNTIED_WORKER % (name or "a worker", ident) for name, ident in workers)
+    left = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) for name, card, place in notes)
+    return UNTIED % (listed, left)
 
 
 def _notes_text(notes):

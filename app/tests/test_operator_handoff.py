@@ -4780,6 +4780,51 @@ class NoCard(unittest.TestCase):
         self.assertTrue(until(lambda: told == [True], 5))
 
 
+class CodexStopped(unittest.TestCase):
+    """A Codex subagent stopped for the handoff that left its note gets nothing posted on its card, as a Claude Code
+    worker does (Orchestrator._worker_ended): a Codex subagent's end comes as late work (_late), which checks the note
+    too."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-codexstop-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.owner = Owner(self.root)
+        project = self.root / "demo"
+        project.mkdir()
+        self.note = self.root / "worker-1.md"
+        self.note.write_text("where the work is\n")
+        self.mine = lanes.Orchestrator(self.owner, "demo", "codex", "gpt-6-astra-xhigh-irm-06-1", "", str(project),
+                                       "demo")
+        self.mine.table = {"codex": {"late_work": lanes.agents.LATE_WAKE}}
+        self.mine.client = TagClient()
+        self.card = lanes._Hand({"box": "c1"}, None, "a message about a card")
+        self.owner.record.put({"lane": "demo", "handoff": {
+            "stage": "winding", "since": 1, "doc": None, "tries": 0, "late": False, "notes": [
+                {"key": "thread T1", "card": "c1", "name": "beta", "path": str(self.note)},
+                {"key": "thread T3", "card": "c3", "name": "gamma", "path": str(self.root / "worker-3.md")}]}})
+        self.mine._wake = lambda: None
+
+    @staticmethod
+    def ended(thread):
+        return {"sessionUpdate": "tool_call_update", "toolCallId": "call_" + thread, "status": "completed",
+                "title": "Complete subagent", "rawInput": {"agentThreadId": thread, "agentPath": "/root/" + thread,
+                                                           "activityKind": "completed"}}
+
+    def test_a_subagent_stopped_for_the_handoff_that_left_its_note_has_nothing_told_or_posted(self):
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+        self.assertTrue(any("stopped for the handoff left its note" in n for n in self.owner.notes), self.owner.notes)
+
+    def test_a_subagent_with_no_note_is_told_of_as_before(self):
+        self.mine._late(self.ended("T2"), self.card)
+        self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
+
+    def test_a_subagent_told_to_stop_whose_note_was_never_written_is_told_of_as_before(self):
+        # the note's file is not there (T3): its end is posted as any worker's is, as for a Claude Code worker
+        self.mine._late(self.ended("T3"), self.card)
+        self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
+
+
 # -- the lane's switch to the other agent, with its parts scripted ---------------------------
 
 class Switching(unittest.TestCase):
@@ -5013,8 +5058,8 @@ class Switching(unittest.TestCase):
 
 # -- the text the old agent is sent ------------------------------------------------------
 
-GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nYour code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
-GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
+GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation. It is not given the project\'s earlier handoff docs either; they stay in the handoffs folder, which handover.md lists.\n\nYour code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
+GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation. It is not given the project\'s earlier handoff docs either; they stay in the handoffs folder, which handover.md lists.\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
 
 
 class ShippedInstructions(unittest.TestCase):
@@ -5151,11 +5196,23 @@ class SwitchText(unittest.TestCase):
                          "project's agent to Codex in Facilitator's Settings, so the project's work moves to a new "
                          "conversation on Codex, which starts from the handoff doc you write now. The new "
                          "conversation receives the doc in its first message, beside the project's cards, and knows "
-                         "nothing else of this conversation.\n\n" + lanes.cards.HANDOFF_NAME % "haiku-default-irm-06-1")
+                         "nothing else of this conversation. It is not given the project's earlier handoff docs "
+                         "either; they stay in the handoffs folder, which handover.md lists.\n\n"
+                         + lanes.cards.HANDOFF_NAME % "haiku-default-irm-06-1")
         marker = "Follow Facilitator's handoff instructions"
         self.assertEqual(switch[switch.index(marker):], threshold[threshold.index(marker):])
         self.assertNotIn("context window", switch)
         self.assertNotIn("threshold", switch.split(marker)[0])
+
+    def test_both_texts_tell_the_writer_the_new_conversation_is_given_none_of_the_earlier_docs(self):
+        # the doc it writes is all the new conversation reads of the project's handoff history: an earlier doc is not
+        # in its first message, so a line that only points to one drops what it holds (the Nov 12 and Nov 24 docs)
+        said = "It is not given the project's earlier handoff docs either; they stay in the handoffs folder, which " \
+               "handover.md lists."
+        for text in (lanes.cards.handoff_text(75, 33, "/s/handoff-instructions.md", "/h/doc.md", "20261106"),
+                     lanes.cards.switch_text("Codex", "/s/handoff-instructions.md", "/h/doc.md", "20261106")):
+            self.assertEqual(text.count(said), 1)
+            self.assertLess(text.index(said), text.index("Follow Facilitator's handoff instructions"))
 
     def test_the_switch_text_names_the_notes_workers_left_and_has_no_name_line_without_a_name(self):
         notes = [("opus-irm-15-1/sonnet-irm-15-2", "mc1", "/h/worker-1.md")]
