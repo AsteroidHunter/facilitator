@@ -2581,6 +2581,40 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   assert.match(mark, /pointer-events:none/);
 });
 
+// a reading asked before a page's own last send landed may not draw the sent panel
+// from the board's list, but the new answer it brings is drawn, with the panel of
+// the messages it was given over it. those messages leave the sent panel with it, or
+// they stood twice, over the answer and under it, until the next reading
+test("a new answer a reading brings takes the messages it was given out of a sent list that reading may not replace", () => {
+  const { context } = sandbox();
+  const items = [{ text: "Invented ok.", stage: "read" }, { text: "Invented typed.", saved: "Invented saved.", stage: "read" },
+    { text: "Invented ok.", stage: "sent" }, { text: "Invented later.", stage: "local" }];
+  const answer = { id: "c1", replyKind: "agent", answered: [{ text: "Invented ok.", ts: 1 }, { text: "Invented saved.", ts: 2 }] };
+  // matched by the words the board keeps, each once, from the oldest down: a later
+  // message with the same words is not the one answered, and stays
+  assert.deepEqual(JSON.parse(JSON.stringify(context.sentUnanswered(items, answer))),
+    [{ text: "Invented ok.", stage: "sent" }, { text: "Invented later.", stage: "local" }]);
+  // a send still on its way, or held for its words or files, is not one the board has,
+  // so it is in no answer: it stays whatever its words, and takes nothing from the count
+  assert.deepEqual(JSON.parse(JSON.stringify(context.sentUnanswered(
+    [{ text: "Invented ok.", stage: "local" }, { text: "Invented ok.", stage: "sent" }], answer))),
+    [{ text: "Invented ok.", stage: "local" }]);
+  // a note over the answer, or an answer whose batch the board could not state, takes nothing
+  assert.equal(context.sentUnanswered(items, { ...answer, replyKind: "note" }), items);
+  assert.equal(context.sentUnanswered(items, { ...answer, answered: null }), items);
+  // the phone's card, the desktop's card and its small card each take them out on a
+  // new answer, from the list the guard keeps, and draw the panel
+  for (const [where, text, raw] of [["the phone", PHONE, "rawReply"], ["the desktop", DESKTOP, "rawReply"],
+      ["the small card", DESKTOP, "shortReply"]] satisfies [string, string, string][])
+    assert.ok(text.includes("const answerNew = el.reply.dataset.raw !== " + raw + ";"), where + " does not tell a new answer");
+  assert.match(PHONE, /\} else if \(!waits && answerNew\)\{\n\s*\/\/[^\n]*\n\s*el\.sentItems = sentUnanswered\(el\.sentItems, b\);\s*drawSent\(el, b\.id\);/,
+    "the phone's card keeps the messages a new answer was given under it");
+  assert.match(DESKTOP, /\} else if \(!waits && answerNew\)\{\s*el\.sentItems = sentUnanswered\(el\.sentItems, b\);\s*syncSent\(el, el\.sentItems\);/,
+    "the desktop's card keeps the messages a new answer was given under it");
+  assert.match(DESKTOP, /\} else if \(!waits && answerNew\)\{\s*el\.sentItems = sentUnanswered\(el\.sentItems \|\| \[\], b\);\s*syncSent\(el, el\.sentItems\);/,
+    "the small card keeps the messages a new answer was given under it");
+});
+
 test("a send is faded from the press, Delivered once the board answers, and taken out again if the board does not", () => {
   const { context } = sandbox();
   const el = fullCard("c1");
