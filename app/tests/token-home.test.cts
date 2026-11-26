@@ -1748,8 +1748,8 @@ test("pressing the button saves the chart on show in its first look, the Poster 
   assert.deepEqual(seen.states, ["busy", "done", "idle"], "the spinner, then the check, then the download icon again");
   assert.equal(seen.busyAria, "true");
   assert.deepEqual(seen.spinWait, [500], "the spinner stays at least half a second");
-  assert.deepEqual(seen.doneWait.filter(ms => ms !== 2500), [1500], "the check stays a moment");
-  assert.ok(seen.doneWait.includes(2500), "and the title note stays 2.5 seconds");
+  assert.deepEqual(seen.doneWait!.filter(ms => ms !== 2500), [1500], "the check stays a moment");
+  assert.ok(seen.doneWait!.includes(2500), "and the title note stays 2.5 seconds");
   assert.equal(seen.asked, 1, "the first name is read once, for the one press that counts");
   assert.deepEqual(seen.canvases, [[3600, 1800]], "3x of 1200 x 600 for the line, once for the two presses");
   assert.deepEqual(seen.clicked, [["facilitator_20261016_Robin.png", "blob:x"]], "a download, named for the day and Robin");

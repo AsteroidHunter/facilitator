@@ -1777,7 +1777,7 @@
     // rolls, and comes back only for the next press of the download button
     let noteTimer = null;
     const hush = () => { stop(noteTimer); noteTimer = null; title.classList.add("gone"); };
-    const note_ = text => {
+    const note_ = (text) => {
       stop(noteTimer);
       title.textContent = text;
       title.classList.remove("gone");
