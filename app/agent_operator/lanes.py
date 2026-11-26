@@ -631,6 +631,8 @@ takes cards again, and the conversation is ended for that doc, read again from
 its file, at its next safe moment, unless a message reached it meanwhile: the
 doc cannot hold what it did for that message, so the handoff goes back to due
 with its tries and notes, and a new doc is written (Orchestrator._doc_aged).
+The message that gives an Omni ticket the claim of the person's answer to a
+request of the doc's own turn is not one: the doc holds that.
 
 A handoff that fails half way. A stage is written before each step, so the
 record says where a handoff stood when the operator restarted, the app quit or
@@ -1608,6 +1610,7 @@ class _Hand:
         self.note_cards = []    # the cards of the notes the wake message lists: where its blocked steps are posted
         self.turns = []
         self.taken = []         # blocked steps earlier turns left for the card, taken for this one's post
+        self.passed = False     # it only gives the card the claim of answers already passed on to the agent (_route)
         self.superseded = False
         self.resend = False
         self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
@@ -3089,7 +3092,8 @@ class Orchestrator:
         A message for a card sent while turns on other cards are open opens with the lines
         naming the cards the agent's turn may hold (_bundled). Each message is numbered in the
         order sent (hand.sent)."""
-        self._doc_aged()
+        if not getattr(hand, "passed", False):
+            self._doc_aged()
         with self._sending:
             lead = self._bundled(hand)
             self._sent += 1
@@ -3104,7 +3108,9 @@ class Orchestrator:
         or written, it did not end for its doc since something of it ran first (Lanes._doc_ended). Whatever it does
         now, its doc cannot hold, so the handoff is due again at once and a new doc is written at its next safe
         moment, never the old one (Lanes.doc_aged). Not for a switch doc, which its own steps see to, nor for a
-        conversation that is ending."""
+        conversation that is ending, nor for a message that only gives a card the claim of answers already passed on
+        (_Hand.passed): the safe moment waits for those (_nothing_running), so with the doc kept they are the
+        answers to the doc turn's own requests, which the doc holds."""
         aged = getattr(self.owner, "doc_aged", None)
         if aged is None or self.stopping.is_set():
             return
@@ -3214,7 +3220,7 @@ class Orchestrator:
                     return False
         return True
 
-    def _hand_over(self, claim, text=None):
+    def _hand_over(self, claim, text=None, passed=False):
         """Send the card to the agent now, whatever the agent is still doing, and
         have a thread of its own wait for the turn's end and post the answer.
         The card is marked as handed over anew before the prompt goes, so an
@@ -3223,7 +3229,8 @@ class Orchestrator:
         the board keeps the claim through it. text is what to send when it is
         not the card as it was claimed. A result for the card that was not
         posted, or now will not be, since these words came first, is said
-        under the card's first line (_take_held)."""
+        under the card's first line (_take_held). passed: the claim only
+        holds answers already passed on to the agent (_route)."""
         card = claim["box"]
         text = text if text is not None else cards.prompt_text(claim)
         if self._take_held(card):
@@ -3242,6 +3249,7 @@ class Orchestrator:
             if claim.get("ack"):
                 self._kept = (mine, claim["ack"])
             hand = _Hand(claim, mine, text)
+            hand.passed = passed
             hand.workers = self._carried.pop(card, [])      # the cut-off workers this hand-over tells of
             self._open_hands.add(hand)
         self._work_event("turn", "started", card)
@@ -3915,7 +3923,7 @@ class Orchestrator:
                     self._bind(keep, claim)
                 else:
                     self._hand_over(claim, cards.answered_text(claim, [(answer.title, answer.number, answer.name)
-                                                                       for answer in early]))
+                                                                       for answer in early]), passed=True)
                 _go_on(hands, keep)
                 return True
             if head and asking is not None:
