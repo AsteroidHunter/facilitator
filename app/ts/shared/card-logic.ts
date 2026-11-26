@@ -1585,8 +1585,11 @@ function standGate(real: typeof fetch): typeof fetch{
     if (made) return real(url.replace(named[1], encodeURIComponent(made)), init);
     const route = url.split("?")[0];
     if (route === "/title"){
-      const name = init && typeof init.body === "string" ? init.body : "";
-      standKeep(stand, kept => { kept.name = name; });
+      // a made-up name (editTitle) comes with no words and pick=: kept as the name, marked as the
+      // board's to give, so it goes up as that once the card is made (standLanded)
+      const pick = /[?&]pick=([^&]*)/.exec(url);
+      const name = init && typeof init.body === "string" ? init.body : pick ? decodeURIComponent(pick[1]) : "";
+      standKeep(stand, kept => { kept.name = name; if (pick) kept.madeUp = true; else delete kept.madeUp; });
       if (name && standHooks.named) standHooks.named(stand, name);   // its ticket shows the name at once
       return Promise.resolve(standOk());
     }
@@ -1637,10 +1640,18 @@ function standLanded(stand: string, real: string){
   }
   const later = standKept(stand);
   standForget(stand);
+  // a made-up name is asked of the board as its own to give (pick=), a typed one goes as the words
+  const madeUp = typeof later.name === "string" && !!later.madeUp && !!later.name;
   if (typeof later.name === "string"){
-    fetch("/title?box=" + encodeURIComponent(real), later.name ? { method: "POST", body: later.name } : { method: "POST" })
+    fetch("/title?box=" + encodeURIComponent(real) + (madeUp ? "&pick=" + encodeURIComponent(later.name) : ""),
+      later.name && !madeUp ? { method: "POST", body: later.name } : { method: "POST" })
       .then(() => poll()).catch(() => {});
   }
+  // and a made-up name shown on the stand-in stays on the board's card until the board has named it,
+  // the one kept with the stand-in too, for a page loaded again since it was shown
+  const shown = madeUpShown.get(stand) ?? (madeUp ? later.name : undefined);
+  madeUpShown.delete(stand);
+  if (shown !== undefined) madeUpShown.set(real, shown);
   // a card sent on before it was made keeps its place in the list (holdListOrder) under the board's id
   const held = typeof heldOrder === "undefined" ? null : heldOrder?.cards.get(stand);
   if (held){ heldOrder!.cards.delete(stand); heldOrder!.cards.set(real, { ...held, id: real }); }
@@ -1688,6 +1699,58 @@ function standMark(age: Element, kind: string){
   retry.innerHTML = SENT_RETRY;
   badge.appendChild(retry);
   age.appendChild(badge);
+}
+// a made-up name for a card left nameless: naming a new card walked away from (editTitle)
+// gives it a made-up name that no card wears yet. the page picks it and shows it at once,
+// and asks the board for that one (POST /title with no words and pick=, which the board
+// keeps while no card wears it, and otherwise picks another), so the name never waits on
+// the network. picked by the board alone, it came only once the board had answered the
+// card being made, then this ask, then a reading, and on a slow network a card made a
+// moment before stood nameless for seconds. it is here, beside the stand-ins, because a
+// stand-in keeps the one it was given until the board makes the card (standGate,
+// standLanded). kept character for character with server.py FAIRY_NAMES
+const MADE_UP_NAMES = [
+  "Thistledown Pixie Waltz", "Mossbank Sprite Parade", "Glowworm Court Jester",
+  "Dewdrop Troll Picnic", "Bramble Elf Sonata", "Foxglove Gnome Errand",
+  "Toadstool Fae Council", "Willow Wisp Detour", "Acorn Imp Heist",
+  "Fernshade Nixie Riddle", "Clover Brownie Feast", "Pondlight Kelpie Drift",
+  "Twilight Boggart Shuffle", "Honeymead Dryad Toast", "Frostbell Goblin March",
+  "Starlit Selkie Crossing", "Buttercup Ogre Nap", "Silverfern Faun Prank",
+  "Mushroom Hobgoblin Tea", "Cobweb Banshee Lullaby", "Riverbed Undine Chorus",
+];
+// the made-up names this page shows on cards the board has not named yet: card id -> name. a
+// reading taken before the board had the name brings the card still nameless, and does not take
+// the name off it (holdNamesPass); the board's own title ends the hold, as does a name typed
+const madeUpShown = new Map<string, string>();
+function madeUpName(){
+  const boxes = typeof lastState === "undefined" || !lastState || !Array.isArray(lastState.boxes) ? [] : lastState.boxes;
+  const worn = new Set<string>(boxes.map(b => b.title || ""));
+  for (const name of madeUpShown.values()) worn.add(name);
+  const free = MADE_UP_NAMES.filter(n => !worn.has(n));
+  const from = free.length ? free : MADE_UP_NAMES;
+  return from[Math.floor(Math.random() * from.length)];
+}
+// the card records this page wrote a held name into. a pass over one of them again (flagRepaint
+// draws the record held) brings no word of the board's, and is not read as the board naming the card
+const madeUpWritten = new WeakSet<object>();
+// the card shows the name now, and its record says so too, so a pass drawn from the record before
+// the next reading draws the same name. a stand-in's record is given it by the page that draws the
+// stand-ins (standGate, standHooks.named), which draws its ticket with it
+function madeUpHold(id: string, name: string){
+  madeUpShown.set(id, name);
+  if (isStandIn(id)) return;
+  const rec = typeof lastState === "undefined" ? null : stateBoxOf(id);
+  if (rec && !rec.title){ rec.title = name; madeUpWritten.add(rec); }
+}
+function holdNamesPass(state: HostState){
+  for (const [id, name] of [...madeUpShown]){
+    // a stand-in carries its name in its own record (standKeep); one dropped, or named by the reader, lets it go
+    if (isStandIn(id)){ if (standKept(id).name !== name) madeUpShown.delete(id); continue; }
+    const b = state.boxes.find(x => x.id === id);
+    if (b && madeUpWritten.has(b)) continue;
+    if (!b || b.title) madeUpShown.delete(id);   // the card is gone, or the board has named it
+    else { b.title = name; madeUpWritten.add(b); }
+  }
 }
 // The card on screen stands raised, wearing its drop shadow, for as long as it
 // is open: on load, on a switch of project, card or page, and after the home
@@ -6483,7 +6546,8 @@ function sentExactScale(node: Element, rect: { width: number; height: number }){
 // box's own easing where the box changes with the words, all from the change's
 // start. A word both hold that stands where it stood is drawn by now alone,
 // and one that has moved along its own line slides there on now from where it
-// stood, on its own offset (position:relative, which lays nothing out again).
+// stood, drawn by a span of its own (.sentslide) set in now beside it, which
+// lays nothing out again.
 // A word that goes and the one in its place roll, as a flip-board letter
 // does: the one going slides up out of its line while the one coming slides
 // up into it from below, each cut off at the line's top and foot, so the two
@@ -6507,7 +6571,9 @@ function sentExactScale(node: Element, rect: { width: number; height: number }){
 // messages of each copy, inside its own cut, was up and out and now up and
 // in, by the taller of the two. Answers the animations, each named "reword",
 // every one on one clock from the change's start, and how long the change
-// runs (total)
+// runs (total). Every one moves a transform and nothing else, so the
+// compositor runs it when the page is too busy to: a page that is busy at that
+// moment shows the change on its way and in, never stopped halfway
 // a send whose saved words the page worked out at the press changes in the
 // air from this moment of its flight, its typed words already off the typing
 // row, over SENT_SWAP_MS, so the change is in by 280ms, well before the
@@ -6582,7 +6648,7 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
             out.push({ node:child as Text, at:m.index, text:m[0], lines:rects.length, block:blockOf(child),
               top:rects.length ? rects[0].top : 0, bottom:rects.length ? rects[0].bottom : 0 });
           }
-        } else if (child.nodeType === 1 && !child.matches!(".answmark, svg, .sentroll")) walk(child);
+        } else if (child.nodeType === 1 && !child.matches!(".answmark, svg, .sentroll, .sentslide")) walk(child);
       }
     };
     if (measures) for (const row of copy.querySelectorAll(".answmsg")) walk(row);
@@ -6748,6 +6814,20 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     }
     if (item.in) item.in.one.word!.style.visibility = "hidden";
   }
+  // a word that has moved along its own line is drawn by a span of its own set
+  // in now beside it, whose word stays laid out unseen under it
+  const slides = items.filter(item => item.slide);
+  for (const item of slides){
+    const word = item.slide!.word, one = item.shift = document.createElement("span");
+    one.className = "sentslide";
+    one.textContent = word.textContent;
+    Object.assign(one.style, { left:"0px", top:"0px" });
+    word.parentNode!.insertBefore(one, word.nextSibling);
+    const style = decorated(word);
+    if (style) Object.assign(one.style, { textDecorationLine:style.textDecorationLine, textDecorationStyle:style.textDecorationStyle,
+      textDecorationColor:style.textDecorationColor, textDecorationThickness:style.textDecorationThickness, textUnderlineOffset:style.textUnderlineOffset });
+    word.style.visibility = "hidden";
+  }
   // where each box and each word in it stands as set down, read all at once
   for (const item of rolls){
     const place = item.inWas ? inA : inB, r = item.box!.getBoundingClientRect();
@@ -6759,6 +6839,13 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
       one.dy = (glyph.top - r.top) / place.s.y;
     }
   }
+  for (const item of slides){
+    const r = item.shift!.getBoundingClientRect();
+    item.set = inB.at(item.shift!);
+    range!.selectNodeContents(item.shift!.firstChild!);
+    const glyph = range!.getBoundingClientRect();
+    item.glyph = { x:(glyph.left - r.left) / inB.s.x, y:(glyph.top - r.top) / inB.s.y };
+  }
   // the moves: a box rides its place and ends a space before the next word on
   // its line; the words in it roll by the line's height
   for (const line of lines) line.items.sort((p, q) => (p.x0 + p.x1) - (q.x0 + q.x1) || p.n! - q.n!);
@@ -6766,20 +6853,32 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     const { line } = item as { line: SentRollLine }, next = line.items[line.items.indexOf(item) + 1];
     const edge: (f: number) => number = f => next ? next.x0 + (next.x1 - next.x0) * f - space + .5 : right;
     const left: (f: number) => number = f => item.x0 + (item.x1 - item.x0) * f - lead;
-    const box = item.box!;
-    Object.assign(box.style, { top:px(line.top - item.set!.y), height:px(line.height) });
-    go(box, [0, 1].map(f => ({ left:px(left(f) - item.set!.x), width:px(Math.max(0, edge(f) - left(f))) })));
+    // all of it moves by transform, which the compositor draws on its own, so
+    // a page too busy to run its scripts for a while still shows each frame of
+    // the change in its place and never stops halfway (left, top and width,
+    // which the page itself lays out again every frame, stopped with it, the
+    // words of a line left half rolled over the line above it). the box is
+    // as wide as its two ends need and stands at the left of both; only its
+    // right edge, the cut a space before the next word, is moved, by sliding
+    // the whole box and taking the slide off the words in it again, so
+    // nothing is cut at its left, where the words begin a lead in from where
+    // the box began
+    const box = item.box!, reach = [0, 1].map(f => left(f) + Math.max(0, edge(f) - left(f)));
+    const lo = Math.min(left(0), left(1)), room = Math.max(...reach) - lo + 2;
+    const slid = reach.map(end => end - room - lo);
+    Object.assign(box.style, { left:px(lo - item.set!.x), top:px(line.top - item.set!.y), width:px(room), height:px(line.height) });
+    go(box, slid.map(x => ({ transform:"translateX(" + px(x) + ")" })));
     for (const one of item.spans!){
-      const y = one.word.box.y - line.top - one.dy!;
-      one.span.style.left = px(lead - one.dx!);
-      go(one.span, one.side === "out" ? [{ top:px(y) }, { top:px(y - line.height) }] : [{ top:px(y + line.height) }, { top:px(y) }]);
+      const y = one.word.box.y - line.top - one.dy!, by = one.side === "out" ? [0, -line.height] : [line.height, 0];
+      Object.assign(one.span.style, { left:px(lead - one.dx!), top:px(y) });
+      go(one.span, [0, 1].map(f => ({ transform:"translate(" + px(left(f) - lo - slid[f]) + "," + px(by[f]) + ")" })));
     }
   }
   was.style.visibility = "hidden";
-  for (const { slide } of items){
-    if (!slide) continue;
-    slide.word.style.position = "relative";
-    go(slide.word, [{ left:px(slide.dx), top:px(slide.dy) }, { left:"0px", top:"0px" }]);
+  for (const item of slides){
+    const { word, dx, dy } = item.slide!, one = item.shift!, to = inB.at(word);
+    Object.assign(one.style, { left:px(to.x - item.set!.x - item.glyph!.x), top:px(to.y - item.set!.y - item.glyph!.y) });
+    go(one, [{ transform:"translate(" + px(dx) + "," + px(dy) + ")" }, { transform:"translate(0px,0px)" }]);
   }
   return { runs, total:length };
 }
@@ -7703,6 +7802,29 @@ function sentFrom(b: HostBox | null | undefined){
   return noted.concat(texts.map((text, i) => ({ text, stage: states[i] || "", ...(by[i] ? { by: by[i] } : {}),
     ...(via[i] === "dictation" ? { via: via[i] } : {}),
     ...(ops[i] ? { op: ops[i] } : {}), ...(refs[i] ? { refs: refs[i] } : {}) })));
+}
+// the panel's list less the messages a new answer was given (b.answered), matched
+// by their words, each once, from the oldest down, as turnStays matches them. a
+// reading asked before this page's own last send landed may not draw the panel
+// from the board's list, which knows nothing of that send, but the answer it
+// brings is drawn, and the panel of the messages it was given over it: those
+// leave the sent panel with it, or they stood twice, over the answer and under
+// it, until the next reading. a send of this page's the board has not confirmed
+// (local: on its way, or held for its last words or its files) stays whatever
+// its words: an answer this page can trust holds only messages the board has, so
+// the same words there are another message, and one taken away mid flight was
+// lost to the send that lands it (sentLanded) or gives it its words (sentFill)
+function sentUnanswered<T extends PanelMessage>(items: T[], b: TurnBox | null | undefined): T[]{
+  const batch = b && b.replyKind === "agent" && Array.isArray(b.answered) ? b.answered : null;
+  if (!batch || !batch.length) return items;
+  const given = new Map<string, number>();
+  for (const m of batch){ const text = answeredText(m); given.set(text, (given.get(text) || 0) + 1); }
+  return items.filter(m => {
+    if (m.stage === "local") return true;
+    const text = answeredText(m), left = given.get(text) || 0;
+    if (left) given.set(text, left - 1);
+    return !left;
+  });
 }
 // the mark's own motion, which the sheet draws (card-tokens.css): a word comes
 // in over the send's run (--answ-come), and one giving way to another goes out
@@ -10273,6 +10395,7 @@ let flagDrawing = false;   // a pass is running; a repaint asked for inside it i
 function holdFlags<S extends HostState>(state: S): S{
   if (!state || !Array.isArray(state.boxes)) return state;
   const asked = state.fetchedAt || 0;
+  holdNamesPass(state);   // and a made-up name the page shows stays on its card (madeUpShown)
   flagDrawing = true;
   try { holdFlagsPass(state, asked); holdSendsPass(state, asked); holdPinsPass(state, asked); } finally { flagDrawing = false; }
   return state;
@@ -10977,12 +11100,18 @@ function editTitle(id: string, opts?: { fromClick?: boolean; keepOnLeave?: boole
       // focus is leaving the title, by Tab, Enter or a click away, and a name
       // crossing into or out of Omni sweeps the card over in the same moment
       omniRetitleCard(id, old, name);
+      madeUpShown.delete(standReal(id));   // a name typed over a made-up one is the card's
       handMadeTyped(id);
       fetch("/title?box=" + encodeURIComponent(id), { method: "POST", body: name })
         .then(() => poll()).catch(() => {});
     } else if (!name && !old){
-      // naming walked away from: the server hands out a whimsical name
-      fetch("/title?box=" + encodeURIComponent(id), { method: "POST" })
+      // naming walked away from: a made-up name, shown at once, and the board asked to give the
+      // card that one (madeUpName)
+      const made = madeUpName();
+      t.textContent = made;
+      if (el.tocTitle) el.tocTitle.textContent = made;
+      madeUpHold(standReal(id), made);
+      fetch("/title?box=" + encodeURIComponent(id) + "&pick=" + encodeURIComponent(made), { method: "POST" })
         .then(() => poll()).catch(() => {});
     } else t.textContent = old;
     fitTitle(t);

@@ -1634,6 +1634,8 @@ interface SentRollItem {
   x0: number;
   x1: number;
   slide?: { word: HTMLElement; dx: number; dy: number };
+  shift?: HTMLSpanElement;
+  glyph?: { x: number; y: number };
   out?: SentRollSide;
   in?: SentRollSide;
   host?: HTMLElement | null;
@@ -1816,9 +1818,10 @@ interface AlertTune {
 }
 
 // what was done to a card the board has not made yet, kept with the page until it is (standHold,
-// card-logic.js): a Done, a pin or a flag, and the name typed ("" when the naming was walked away from)
+// card-logic.js): a Done, a pin or a flag, and the name typed, or the made-up name shown when the naming
+// was walked away from (madeUp: the board is asked to give that one, madeUpName)
 type StandLater = { kind: "close" | "flag" | "pin"; id: string; args: (string | boolean)[] };
-type StandKept = { name?: string; later?: StandLater[] };
+type StandKept = { name?: string; madeUp?: boolean; later?: StandLater[] };
 // what the page that draws the stand-ins hands card-logic.js (standHooks): drop a stand-in left empty, draw the
 // name typed in one on its ticket, and say whether messages typed to a card are still going up
 type StandHooks = { drop?: (stand: string) => void; named?: (stand: string, name: string) => void; busy?: (real: string) => boolean };

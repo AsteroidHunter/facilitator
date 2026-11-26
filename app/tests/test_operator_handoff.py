@@ -290,6 +290,24 @@ one direction and the one-off in the other):
               a real helper on a scripted client, one the operator ends before its program starts never starts it,
               and one it ends while the program starts ends that program at once, nothing sent to it either way
 
+Before the doc is asked for (BeforeTheDoc, with the clock moved and a scripted client):
+
+  background  a due handoff held only by the agent's own background command, monitor or process is told to the
+              agent once it has been seen running a minute, with the ID that stops each, told again to stop now 10
+              minutes later and every 10 minutes after, and asks for the doc once none runs; work that ends at once
+              costs no message; workers running too are told first; the doc is never asked for while it runs
+  workers     a worker that started after the others were told is told at once and the others are not told again;
+              one that ignores "stop now" is told again every 10 minutes; late and new workers get their own
+              messages one after the other; the log says which workers the doc waits for and when each was told; a
+              record with no told counts its workers told when they were wound
+  refused     a message to workers, or about background work, that the agent refused (a dropped network, a Mac that
+              slept) told nothing: it is sent again once the network is back, not after the 10 minutes
+  held        a doc held back by the plan's limit mark is looked for again by time with the usage file read anew, so
+              it is asked for when the window resets or a lower usage is written, with no card; a doc turn a dropped
+              network cut off is asked for again once the network is back; any other refusal waits for work as before
+  quit        an agent brought back while its workers were being stopped is told of the handoff and each worker's
+              note, not to carry the workers on (test_operator_workers.py runs it through a restart)
+
 A newer operator and the handoff turn:
 
   waits     while the handoff turn runs, the turn of the card that made it due
@@ -3990,7 +4008,10 @@ class Owner:
         return False
 
 
-class Moment(unittest.TestCase):
+class MomentCase(unittest.TestCase):
+    """The setUp and helpers of the tests of the safe moment (Moment) and of what comes before the doc
+    (BeforeTheDoc)."""
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-moment-", dir="/tmp")).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
@@ -4020,6 +4041,8 @@ class Moment(unittest.TestCase):
     def due(self):
         return ((self.owner.record.get("demo") or {}).get("handoff") or {}).get("stage") == "due"
 
+
+class Moment(MomentCase):
     def test_the_rule_is_at_or_above_the_threshold_of_a_positive_size(self):
         self.report(65999)          # just under 33 percent of 200000
         self.assertFalse(self.due())
@@ -4863,6 +4886,505 @@ class Moment(unittest.TestCase):
         self.assertEqual(self.owner.record.get("demo")["handoff"], {"stage": "due", "since": 7, "doc": None, "tries": 3})
 
 
+# -- everything up to the doc being asked for: background work, workers that were told, holds that only time lifts -----
+
+AGAIN = getattr(lanes, "HANDOFF_AGAIN", 60)     # seconds before a held moment is looked for again by time
+
+NETWORK_DOWN = acp.AcpError(
+    "the agent refused the request: Internal error: API Error: Can't reach the API server — check your internet "
+    "or DNS (ENOTFOUND)", code=acp.INTERNAL_ERROR,
+    said="Internal error: API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)")
+
+
+class TurnClient(DetailClient):
+    """A DetailClient that takes the operator's own turns: each text sent is kept in sent, and the turn ends as errors
+    say (a list, one for each turn sent: an error the agent answers with, or None for a turn that ends well). A turn
+    that asks for the handoff doc writes it at the path the message names."""
+
+    def __init__(self):
+        super().__init__()
+        self.sent, self.tasks, self.errors = [], [], []
+        self.background_subagents = True
+
+    def own_tasks(self, workers=True):
+        return [one for one in self.tasks if workers or not one.get("worker")]
+
+    def start_prompt(self, text, tag=None):
+        self.sent.append(text)
+        error = self.errors.pop(0) if self.errors else None
+        turn = acp.Turn(tag)
+        turn.error, turn.stop_reason = error, "end_turn"
+        if error is None and ASKED in text:
+            path = re.search(r"^(/\S+\.md)$", text, re.M).group(1)
+            Path(path).write_text(DOC)
+        turn.done.set()
+        return turn
+
+    def cancel(self):
+        pass
+
+
+class BeforeTheDoc(MomentCase):
+    """What a due handoff does before it asks for the doc, with the clock moved and the agent's client scripted
+    (TurnClient): it tells the agent of the background commands that hold its safe moment, asks again of the workers
+    that ignore the stop or start after it, sends again what a dropped network refused, and looks for its moment
+    again when only time lifts what held it back (the plan's limit mark, a dropped network)."""
+
+    def setUp(self):
+        super().setUp()
+        self.wall, self.mono = [LATER], [5000.0]
+        for patch in (mock.patch.object(lanes, "now", lambda: self.wall[0]),
+                      mock.patch.object(acp, "clock", lambda: self.mono[0]),
+                      mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def hand_off(mine):
+            self.owner.calls.append(mine._off_now)
+            mine.write_handoff()
+            return False
+
+        self.owner.hand_off = hand_off
+        self.owner.list_doc = lambda lane, path: None
+        self.mine.client = self.client = TurnClient()
+
+    def tick(self, seconds):
+        self.wall[0] += seconds
+        self.mono[0] += seconds
+
+    def command(self, ident="bx7", name="tail -F build.log"):
+        return {"id": ident, "call": "toolu_" + ident, "tag": None, "name": name, "worker": None}
+
+    def stage(self):
+        return (self.owner.record.get("demo") or {}).get("handoff") or {}
+
+    def winding(self, notes, **more):
+        self.report(150000)
+        self.owner.record.update("demo", handoff={**self.stage(), "stage": "winding", "wound": int(self.wall[0]),
+                                                  "late": False, "notes": notes, **more})
+
+    def note(self, key, name, told, path=None):
+        return {"key": key, "card": "m1", "name": name, "path": str(path or self.root / ("note-%s.md" % key)),
+                "told": told}
+
+    def run_worker(self, key, name):
+        self.mine._workers[key] = {"name": name, "tag": None, "id": "id-" + key}
+
+    # -- the agent's own background work holds the moment: it is told what runs, once, and again if it still does
+    def test_a_background_command_that_holds_the_safe_moment_is_told_to_the_agent_and_told_again_to_stop_now(self):
+        self.report(150000)
+        self.client.tasks = [self.command()]
+        self.client.work = [{"pid": 4242, "parent": 4200, "parent_command": "/bin/zsh -c source snapshot.sh",
+                             "started": self.wall[0] - 300, "command": "tail -n +1 -F build.log"}]
+        # seen running: not told at once, for what ends at once costs no message
+        self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))      # it still runs: the moment is taken to tell it
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(self.owner.calls, [], "the doc is not asked for while it runs")
+        self.assertEqual(len(self.client.sent), 1)
+        told = self.client.sent[0]
+        self.assertIn("This message is from Facilitator's operator, not from a card.", told)
+        self.assertIn('"tail -F build.log" (a background command or monitor of yours, task ID bx7)', told)
+        self.assertIn("- process 4242, started", told)
+        self.assertIn("tail -n +1 -F build.log", told)
+        self.assertIn("One you expect to end within 10 minutes: let it run.", told)
+        self.assertIn("The handoff doc is asked for once none of it runs", told)
+        self.assertEqual(self.stage()["stage"], "due")      # nothing is paused: a compaction ends it as before
+        self.assertTrue([n for n in self.owner.notes if "background command(s) or process(es) to a close" in n])
+        # told once: the lane goes on taking cards, and nothing more is sent within the 10 minutes
+        for _ in range(3):
+            self.tick(lanes.HANDOFF_BLOCK_GAP)
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+        self.assertEqual(len(self.client.sent), 1)
+        # still running 10 minutes after it was told: told again, to stop now
+        self.tick(lanes.HANDOFF_FINISH)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertIn("These were given 10 minutes to end and are still running. Stop each one now", self.client.sent[1])
+        # and every 10 minutes after that, as often as it takes, with when it was asked, the agent seeing to each
+        self.tick(lanes.HANDOFF_FINISH)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 3)
+        self.assertIn("These were asked to stop 10 minutes ago and are still running, so the handoff doc still waits "
+                      "for them. Check on each one", self.client.sent[2])
+        self.assertNotIn("Stop each one now", self.client.sent[2])
+        # once it ends, the doc is asked for at the next safe moment
+        self.client.tasks, self.client.work = [], []
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(self.owner.calls, [True])
+        self.assertEqual(self.stage()["stage"], "written")
+
+    def test_background_work_that_ends_by_itself_within_a_minute_costs_no_message(self):
+        self.report(150000)
+        self.client.tasks = [self.command()]
+        self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+        self.tick(lanes.HANDOFF_BLOCK_GAP - 1)
+        self.client.tasks = []
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))     # the moment, for the doc
+        self.assertEqual(self.client.sent, [])
+
+    def test_work_that_is_a_workers_or_a_turns_or_held_by_the_plan_limit_is_not_told_as_background_work(self):
+        self.report(150000)
+        self.client.tasks = [self.command()]
+        self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.run_worker("k1", "alpha")      # a worker runs: it is brought to a close first, as it is while a command runs
+        self.assertEqual(self.mine._listen_wait()[:2], (0, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        self.assertIn("These workers are still running", self.client.sent[0])
+        self.assertNotIn("task ID bx7", self.client.sent[0])
+        self.client.sent.clear()
+        self.mine._workers.clear()
+        self.client.turns = 1               # a turn is open: nothing is told, as before
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))
+        self.client.turns = 0
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", False):     # a handoff that does not go ahead says nothing
+            self.assertEqual(self.mine._listen_wait()[:2], (lanes.WAIT_SECONDS, False))
+        self.assertEqual(self.client.sent, [])
+
+    def test_a_message_about_background_work_the_agent_refused_is_sent_again_when_the_network_is_back(self):
+        self.report(150000)
+        self.client.tasks = [self.command()]
+        self.client.errors = [NETWORK_DOWN]
+        self.mine.table = {"fake": {"group_check": True, "limit_error": "claude", "server": ("127.0.0.1", 9)}}
+        up = [False]
+        with mock.patch.object(lanes, "reachable", lambda server: up[0]):
+            self.mine._listen_wait()
+            self.tick(lanes.HANDOFF_BLOCK_GAP)
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+            self.assertEqual(len(self.client.sent), 1)      # refused: it told the agent nothing
+            self.assertTrue([n for n in self.owner.notes if "refused the turn that brings its background work" in n])
+            self.tick(AGAIN)
+            self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))     # the network is down
+            up[0] = True
+            self.tick(AGAIN)
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+            self.assertEqual(len(self.client.sent), 2)
+            self.assertEqual(self.client.sent[1], self.client.sent[0])
+
+    # -- workers told to stop: one that ignores it, or starts after it, is asked again
+    def test_a_worker_that_started_after_the_others_were_told_is_told_at_once_and_the_others_are_not_told_again(self):
+        self.winding([self.note("k1", "alpha", int(self.wall[0]) - 30)], late=False)
+        self.run_worker("k1", "alpha")
+        self.run_worker("k2", "beta")
+        self.assertTrue(self.mine._winding_late())      # a worker with no note: its message is owed
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        told = self.client.sent[0]
+        self.assertIn("- beta, started for card", told)
+        self.assertNotIn("- alpha,", told)
+        self.assertIn("A worker you expect to finish within 10 minutes: let it run.", told)
+        notes = {one["key"]: one for one in self.stage()["notes"]}
+        self.assertEqual(notes["k2"]["told"], int(self.wall[0]))
+        self.assertEqual(notes["k1"]["told"], int(self.wall[0]) - 30)
+        self.assertFalse(self.mine._winding_late())
+        # and the log says what the doc waits for
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.mine._listen_wait()
+        said = [n for n in self.owner.notes if "workers_told_to_stop" in n]
+        self.assertTrue(said, self.owner.notes[-3:])
+        self.assertIn("alpha", said[-1])
+        self.assertIn("beta", said[-1])
+
+    def test_a_worker_that_ignores_the_stop_now_message_is_told_again_every_ten_minutes(self):
+        self.winding([self.note("k1", "alpha", int(self.wall[0]) - lanes.HANDOFF_FINISH - 5)], late=True)
+        self.run_worker("k1", "alpha")
+        for round_ in range(1, 4):
+            self.assertTrue(self.mine._winding_late(), round_)
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+            self.assertEqual(len(self.client.sent), round_)
+            if round_ == 1:
+                self.assertIn("These workers were given 10 minutes to finish and are still running. Stop each one "
+                              "now", self.client.sent[-1])
+            else:
+                # asked to stop before: the facts, with when, and the agent checks on each, since one may be at
+                # just what it was asked, its commit or its note
+                self.assertIn("These workers were asked to stop 10 minutes ago and are still running, so the handoff "
+                              "doc still waits for them. Check on each one: one still committing its work or writing "
+                              "its note", self.client.sent[-1])
+                self.assertNotIn("Stop each one now", self.client.sent[-1])
+            self.assertIn("- alpha, started for card m1: note to %s" % (self.root / "note-k1.md"), self.client.sent[-1])
+            self.assertFalse(self.mine._winding_late())
+            self.tick(lanes.HANDOFF_FINISH - 1)
+            self.assertFalse(self.mine._winding_late())
+            self.tick(1)
+
+    def test_workers_told_late_and_workers_not_told_yet_get_their_own_messages_one_after_the_other(self):
+        self.winding([self.note("k1", "alpha", int(self.wall[0]) - lanes.HANDOFF_FINISH - 5)], late=False)
+        self.run_worker("k1", "alpha")
+        self.run_worker("k2", "beta")
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        self.assertIn("Stop each one now", self.client.sent[0])
+        self.assertIn("- alpha,", self.client.sent[0])
+        self.assertNotIn("- beta,", self.client.sent[0])
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))     # beta is told next, at once
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertIn("- beta,", self.client.sent[1])
+        self.assertIn("A worker you expect to finish within 10 minutes", self.client.sent[1])
+
+    def test_the_log_says_what_the_doc_waits_for_as_any_block_not_at_every_listen_call(self):
+        # while workers wind down the listen calls come every HANDOFF_LISTEN seconds: the line is said when it
+        # changes, and the same line again only every HANDOFF_BLOCK_EVERY (the log keeps 256 KB)
+        self.winding([self.note("k1", "alpha", int(self.wall[0]) - 30)], late=False)
+        self.run_worker("k1", "alpha")
+        self.mine._looked = True        # the moment was taken for them: they were told
+        for _ in range(10):
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+            self.tick(lanes.HANDOFF_LISTEN)
+        said = [n for n in self.owner.notes if "workers_told_to_stop" in n]
+        self.assertEqual(len(said), 1, said)
+        self.run_worker("k2", "beta")       # a change is said at the next look
+        self.mine._looked = True
+        self.mine._say_what_blocks("due", self.mine._winding_blocks)
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.mine._say_what_blocks("due", self.mine._winding_blocks)
+        said = [n for n in self.owner.notes if "workers_told_to_stop" in n]
+        self.assertEqual(len(said), 2, said)
+        self.assertIn("beta, not told yet", said[-1])
+
+    def test_a_later_run_of_a_worker_that_was_told_is_the_same_worker_and_is_not_told_as_a_new_one(self):
+        # the agent stops a worker that waits on its own background work, or has one write its note, with
+        # SendMessage: Claude Code tells that run by a call of its own, so a key of its own, with the worker's ID
+        self.report(150000)
+        self.run_worker("k1", "alpha")
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        path = self.stage()["notes"][0]["path"]
+        self.assertEqual(self.stage()["notes"][0]["id"], "id-k1")
+        del self.mine._workers["k1"]
+        self.mine._workers["toolu_send"] = {"name": "alpha", "tag": None, "id": "id-k1"}
+        self.assertFalse(self.mine._winding_late())
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1, "no message about a new worker, with a note file of its own")
+        self.assertEqual(len(self.stage()["notes"]), 1)
+        # its time counts from when the worker was told, and the stop now names the same note
+        self.tick(lanes.HANDOFF_FINISH)
+        self.assertTrue(self.mine._winding_late())
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertIn("Stop each one now", self.client.sent[1])
+        self.assertIn("- alpha, started for card", self.client.sent[1])
+        self.assertIn("note to %s" % path, self.client.sent[1])
+
+    def test_processes_a_told_background_command_starts_later_cost_no_message_of_their_own(self):
+        # a test run in the background starts a process for each file: each is that command's, told with it
+        self.report(150000)
+        shell = {"pid": 4242, "parent": 4200, "parent_command": "claude", "started": self.wall[0] - 30,
+                 "command": "/bin/zsh -c npm test"}
+        self.client.work = [shell]
+        self.mine._listen_wait()
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        for pid in (4300, 4301, 4302):
+            self.client.work = [shell, {"pid": pid, "parent": 4242, "parent_command": "/bin/zsh -c npm test",
+                                        "started": self.wall[0], "command": "node --test file-%d.test.cts" % pid}]
+            for _ in range(2):
+                self.tick(lanes.HANDOFF_BLOCK_GAP)
+                self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))
+        self.assertEqual(len(self.client.sent), 1)
+        # a process of a branch of its own is told of as it is
+        self.client.work = [shell, {"pid": 5000, "parent": 4200, "parent_command": "claude", "started": self.wall[0],
+                                    "command": "sleep 1700"}]
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))     # seen: not told at once
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertIn("- process 5000, started", self.client.sent[1])
+        self.assertNotIn("- process 4242,", self.client.sent[1])
+
+    def test_a_record_an_earlier_operator_left_with_no_told_counts_its_workers_told_when_they_were_wound(self):
+        notes = [{"key": "k1", "card": "m1", "name": "alpha", "path": str(self.root / "n1.md")}]
+        self.winding(notes, late=False, wound=int(self.wall[0]) - 60)
+        self.run_worker("k1", "alpha")
+        self.assertFalse(self.mine._winding_late())
+        self.tick(lanes.HANDOFF_FINISH)
+        self.assertTrue(self.mine._winding_late())
+
+    # -- the message to the workers is refused (a dropped network, a Mac that slept): it is sent again
+    def test_a_stop_message_the_agent_refused_is_sent_again_when_the_network_is_back_not_ten_minutes_after(self):
+        self.mine.table = {"fake": {"group_check": True, "limit_error": "claude", "server": ("127.0.0.1", 9)}}
+        self.client.errors = [NETWORK_DOWN]
+        self.report(150000)
+        self.run_worker("k1", "alpha")
+        up = [False]
+        with mock.patch.object(lanes, "reachable", lambda server: up[0]):
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+            self.assertEqual(len(self.client.sent), 1)
+            self.assertTrue([n for n in self.owner.notes if "refused the turn that brings its workers" in n])
+            self.assertTrue(self.mine._winding_late(), "it told the agent nothing, so the message is still owed")
+            self.tick(AGAIN)
+            self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))     # the network is down
+            self.assertEqual(len(self.client.sent), 1)
+            up[0] = True
+            self.tick(AGAIN)
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        again = self.client.sent[1]
+        self.assertIn("A worker you expect to finish within 10 minutes: let it run.", again)
+        self.assertNotIn("Stop each one now", again)
+        self.assertFalse(self.mine._winding_late())
+
+    def test_a_stop_now_message_the_agent_refused_is_sent_again_as_stop_now(self):
+        self.mine.table = {"fake": {"group_check": True, "limit_error": "claude", "server": ("127.0.0.1", 9)}}
+        self.winding([self.note("k1", "alpha", int(self.wall[0]) - lanes.HANDOFF_FINISH - 5)], late=False)
+        self.run_worker("k1", "alpha")
+        self.client.errors = [NETWORK_DOWN]
+        with mock.patch.object(lanes, "reachable", lambda server: True):
+            self.assertTrue(self.mine._moment())
+            self.assertEqual(len(self.client.sent), 1)
+            self.assertTrue(self.mine._winding_late())
+            self.tick(AGAIN)
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertIn("Stop each one now", self.client.sent[1])
+
+    # -- the plan's limit mark held the doc back: only time lifts it, so it is looked for again
+    def claude_lane(self, windows, **entry):
+        limits = self.root / "claude-limits.json"
+        limits.write_text(json.dumps(windows))
+        self.owner.limits_file = str(limits)
+        claude = lanes.Orchestrator(self.owner, "demo", "claude", "demo-opus-20261110_000000Z", "",
+                                    str(self.project), "demo")
+        claude.handoffs = self.mine.handoffs
+        claude.client = self.client
+        claude.table = {"claude": {"group_check": True, "limit_error": "claude", **entry}}
+        claude._listening = claude._handed_one = True
+        claude._usage({"sessionUpdate": "usage_update", "used": 150000, "size": 200000})
+        return claude, limits
+
+    def test_a_doc_held_back_by_the_plans_limit_is_asked_for_when_the_window_resets_with_no_card(self):
+        claude, limits = self.claude_lane({"seven_day": {"used_percentage": 99, "resets_at": self.wall[0] + 600}})
+        self.assertEqual(claude._listen_wait(), (0, True, True))
+        self.assertTrue(claude._moment())
+        self.assertEqual(self.client.sent, [])
+        self.assertEqual(self.stage()["stage"], "due")
+        # nothing of the agent runs and the usage file changes only while an agent works: it is read again by time,
+        # the listen call ending when that is due
+        self.assertEqual(claude._listen_wait(), (AGAIN + 1, False, True))
+        self.tick(AGAIN)
+        self.assertEqual(claude._listen_wait()[:2], (0, True))      # still at 99 percent: looked at, held again
+        self.assertTrue(claude._moment())
+        self.assertEqual(self.client.sent, [])
+        self.tick(600)                                              # the window's reset time passed
+        self.assertEqual(claude._listen_wait(), (0, True, True))
+        self.assertTrue(claude._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        self.assertIn(ASKED, self.client.sent[0])
+        self.assertEqual(self.stage()["stage"], "written")
+        self.assertEqual(len([n for n in self.owner.notes if "did not start" in n]), 1)     # said once
+
+    def test_a_doc_held_back_by_the_plans_limit_is_asked_for_when_a_lower_usage_is_written_with_no_card(self):
+        claude, limits = self.claude_lane({"five_hour": {"used_percentage": 99, "resets_at": self.wall[0] + 7200}})
+        self.assertTrue(claude._moment())
+        self.assertEqual(self.client.sent, [])
+        limits.write_text(json.dumps({"five_hour": {"used_percentage": 3, "resets_at": self.wall[0] + 7200}}))
+        self.tick(AGAIN)
+        self.assertEqual(claude._listen_wait(), (0, True, True))
+        self.assertTrue(claude._moment())
+        self.assertEqual(len(self.client.sent), 1)
+
+    # -- the doc turn was cut off by a dropped network: it is asked for again when the network is back
+    def test_a_doc_turn_a_dropped_network_cut_off_is_asked_for_again_when_the_network_is_back_with_no_card(self):
+        claude, _ = self.claude_lane({}, server=("127.0.0.1", 9))
+        self.client.errors = [NETWORK_DOWN]
+        up = [False]
+        with mock.patch.object(lanes, "reachable", lambda server: up[0]):
+            self.assertEqual(claude._listen_wait(), (0, True, True))
+            self.assertTrue(claude._moment())
+            self.assertEqual(len(self.client.sent), 1)
+            self.assertEqual(self.stage(), {"stage": "due", "since": LATER, "doc": None, "tries": 1})
+            for _ in range(3):      # while the network is down it is not tried, and the lane takes its cards
+                self.tick(AGAIN)
+                self.assertEqual(claude._listen_wait()[:2], (AGAIN + 1, False))
+            self.assertEqual(len(self.client.sent), 1)
+            up[0] = True
+            self.tick(AGAIN)
+            self.assertEqual(claude._listen_wait(), (0, True, True))
+            self.assertTrue(claude._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertEqual(self.stage()["stage"], "written")
+        self.assertEqual(self.stage()["tries"], 2)
+
+    def test_a_doc_turn_refused_for_any_other_reason_is_not_looked_for_again_until_something_ran(self):
+        claude, _ = self.claude_lane({})
+        self.client.errors = [acp.AcpError("the agent refused the request: Internal error: something broke",
+                                           code=acp.INTERNAL_ERROR, said="Internal error: something broke")]
+        self.assertTrue(claude._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        self.tick(5 * AGAIN)
+        self.assertEqual(claude._listen_wait(), (lanes.WAIT_SECONDS, False, True))
+        self.assertEqual(len(self.client.sent), 1)
+
+    # -- an agent brought back while its workers were being stopped is told of the handoff, not to carry them on
+    def test_a_conversation_brought_back_mid_stop_is_told_of_the_handoff_and_the_notes_and_judges_each_worker(self):
+        note = self.root / "worker-a.md"
+        self.winding([self.note("k1", "alpha", int(self.wall[0]) - 60, note)], late=False)
+        claude, _ = self.claude_lane({})
+        workers = [{"card": "m1", "name": "alpha", "id": "a1", "call": "toolu_w1"},
+                   {"card": "m1", "name": "beta", "id": "a2", "call": "toolu_w2"}]
+        self.assertIsNone(claude._cut_off_handoff([], "m1"))
+        handoff = claude._cut_off_handoff(workers, "m1")
+        self.assertIsNotNone(handoff)
+        notes, day, minutes = handoff
+        self.assertEqual(minutes, 10)
+        self.assertEqual([(n[0], n[1], n[2]) for n in notes[:1]], [("alpha", "m1", str(note))])
+        self.assertEqual(notes[1][:2], ("beta", "m1"))
+        self.assertTrue(notes[1][2].startswith(str(self.mine.handoffs)), notes[1])
+        self.assertEqual([n[3] for n in notes], [False, False])
+        recorded = {one["name"]: one for one in self.stage()["notes"]}
+        self.assertEqual(recorded["beta"]["path"], notes[1][2])             # the new note is kept in the record
+        self.assertEqual({one["told"] for one in self.stage()["notes"]}, {int(self.wall[0])})
+        text = lanes.cards.workers_cut_off_text("m1", workers, "claude", handoff=handoff)
+        self.assertIn("workers you started for card m1 were running", text)
+        self.assertIn("- alpha (agent ID a1)", text)
+        self.assertIn("This conversation is due for a handoff", text)
+        self.assertIn("- alpha, for card m1: %s (not written yet)" % note, text)
+        self.assertIn("created: %s" % day, text)
+        # a worker it let run on to finish may be carried on, by the usual rules; every other one stays stopped
+        self.assertIn("- A worker you let run on, expecting it to finish within 10 minutes: you may carry it on", text)
+        self.assertIn("- Every other worker: leave it stopped and start no new worker in its place. If its note is "
+                      "not written yet, write it now", text)
+        self.assertIn("To carry a worker on:\n- If you stopped it yourself", text)
+        self.assertIn("SendMessage", text)
+        self.assertNotIn("For each worker in the list:", text)
+        self.assertIn("The handoff doc is asked for once no worker runs.", text)
+        # the worker's later run, the one carried on, is the same worker: told when this message told it
+        record = {one["name"]: one for one in self.stage()["notes"]}
+        self.assertEqual(record["beta"]["id"], "a2")
+        claude._workers["toolu_resumed"] = {"name": "alpha", "tag": None, "id": "a1"}
+        self.assertFalse(claude._winding_late())
+        # a conversation whose handoff is not winding is told as before
+        self.owner.record.update("demo", handoff={"stage": "due", "since": 1, "doc": None, "tries": 0})
+        self.assertIsNone(claude._cut_off_handoff(workers, "m1"))
+        self.assertIn("SendMessage", lanes.cards.workers_cut_off_text("m1", workers, "claude"))
+
+
 # -- the message with no card that wakes a conversation after its handoff, with a scripted client --------------
 
 class TagClient:
@@ -4916,6 +5438,85 @@ class NoCard(unittest.TestCase):
         self.mine._late({"toolCallId": "t2", "title": "a build", "status": "completed"}, self.card)
         self.assertEqual(self.mine._late_work, [("c1", "a build", "completed")])
         self.assertTrue(until(lambda: told == [True], 5))
+
+
+class CodexStopped(unittest.TestCase):
+    """A Codex subagent stopped for the handoff that left its note gets nothing posted on its card, as a Claude Code
+    worker does (Orchestrator._worker_ended): a Codex subagent's end comes as late work (_late), which checks the note
+    too."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-codexstop-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.owner = Owner(self.root)
+        project = self.root / "demo"
+        project.mkdir()
+        self.note = self.root / "worker-1.md"
+        self.note.write_text("where the work is\n")
+        self.mine = lanes.Orchestrator(self.owner, "demo", "codex", "gpt-6-astra-xhigh-irm-06-1", "", str(project),
+                                       "demo")
+        self.mine.table = {"codex": {"late_work": lanes.agents.LATE_WAKE}}
+        self.mine.client = TagClient()
+        self.card = lanes._Hand({"box": "c1"}, None, "a message about a card")
+        self.owner.record.put({"lane": "demo", "handoff": {
+            "stage": "winding", "since": 1, "doc": None, "tries": 0, "late": False, "notes": [
+                {"key": "thread T1", "card": "c1", "name": "beta", "path": str(self.note)},
+                {"key": "thread T3", "card": "c3", "name": "gamma", "path": str(self.root / "worker-3.md")}]}})
+        self.mine._wake = lambda: None
+
+    @staticmethod
+    def ended(thread):
+        return {"sessionUpdate": "tool_call_update", "toolCallId": "call_" + thread, "status": "completed",
+                "title": "Complete subagent", "rawInput": {"agentThreadId": thread, "agentPath": "/root/" + thread,
+                                                           "activityKind": "completed"}}
+
+    def test_a_subagent_stopped_for_the_handoff_that_left_its_note_has_nothing_told_or_posted(self):
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+        self.assertTrue(any("stopped for the handoff left its note" in n for n in self.owner.notes), self.owner.notes)
+
+    def test_a_subagent_with_no_note_is_told_of_as_before(self):
+        self.mine._late(self.ended("T2"), self.card)
+        self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
+
+    def started(self, thread):
+        self.mine._record_workers = lambda reconcile=True: None
+        self.mine._live = lambda: None
+        self.mine._report_workers = lambda: None
+        self.mine._worker_started("thread " + thread, {"name": "beta", "tag": self.card, "id": thread, "call": None,
+                                                       "path": "/root/" + thread, "kind": "thread"})
+        return self.mine._thread_runs["thread " + thread]
+
+    def written(self, at):
+        self.note.write_text("where the work is\n")
+        os.utime(self.note, (at, at))
+
+    def test_a_subagent_run_again_after_its_note_was_written_is_told_of_as_before(self):
+        # Codex keeps the thread for a later run (a followup the agent sent once the note was written): that run's end
+        # is a result, as a Claude Code worker's later run, which has a key of its own, is
+        self.written(time.time() - 60)
+        self.started("T1")
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
+
+    def test_a_subagent_run_again_that_writes_its_note_again_has_nothing_told_or_posted(self):
+        # carried on while its handoff was winding, it is asked to stop again, and writes its note again
+        self.written(time.time() - 60)
+        self.written(self.started("T1") + 1)
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+
+    def test_a_subagent_that_writes_its_note_in_the_run_that_ends_has_nothing_told_or_posted(self):
+        # the run the message to stop it reached (or carried on, when it had ended) writes the note, then ends
+        self.note.unlink()
+        self.written(self.started("T1") + 1)
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+
+    def test_a_subagent_told_to_stop_whose_note_was_never_written_is_told_of_as_before(self):
+        # the note's file is not there (T3): its end is posted as any worker's is, as for a Claude Code worker
+        self.mine._late(self.ended("T3"), self.card)
+        self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
 
 
 # -- the lane's switch to the other agent, with its parts scripted ---------------------------
@@ -5151,8 +5752,8 @@ class Switching(unittest.TestCase):
 
 # -- the text the old agent is sent ------------------------------------------------------
 
-GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nYour code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
-GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
+GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation. It is not given the project\'s earlier handoff docs either; they stay in the handoffs folder, which handover.md lists.\n\nYour code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
+GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation. It is not given the project\'s earlier handoff docs either; they stay in the handoffs folder, which handover.md lists.\n\nFollow Facilitator\'s handoff instructions, which are in the file /s/handoff-instructions.md, to write the doc. Read that file first: it is Facilitator\'s own and is not a skill, so no skill of yours stands in for it. Write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder.\n- Start the doc with this YAML frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where Facilitator\'s handoff instructions, or anything you read for them, say to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
 
 
 class ShippedInstructions(unittest.TestCase):
@@ -5289,11 +5890,27 @@ class SwitchText(unittest.TestCase):
                          "project's agent to Codex in Facilitator's Settings, so the project's work moves to a new "
                          "conversation on Codex, which starts from the handoff doc you write now. The new "
                          "conversation receives the doc in its first message, beside the project's cards, and knows "
-                         "nothing else of this conversation.\n\n" + lanes.cards.HANDOFF_NAME % "haiku-default-irm-06-1")
+                         "nothing else of this conversation. It is not given the project's earlier handoff docs "
+                         "either; they stay in the handoffs folder, which handover.md lists.\n\n"
+                         + lanes.cards.HANDOFF_NAME % "haiku-default-irm-06-1")
         marker = "Follow Facilitator's handoff instructions"
         self.assertEqual(switch[switch.index(marker):], threshold[threshold.index(marker):])
         self.assertNotIn("context window", switch)
         self.assertNotIn("threshold", switch.split(marker)[0])
+
+    def test_both_texts_tell_the_writer_the_new_conversation_is_given_none_of_the_earlier_docs(self):
+        # the doc it writes is all the new conversation reads of the project's handoff history: an earlier doc is not
+        # in its first message, so a line that only points to one drops what it holds (the Nov 12 and Nov 24 docs)
+        said = "It is not given the project's earlier handoff docs either; they stay in the handoffs folder, which " \
+               "handover.md lists."
+        for text in (lanes.cards.handoff_text(75, 33, "/s/handoff-instructions.md", "/h/doc.md", "20261106"),
+                     lanes.cards.switch_text("Codex", "/s/handoff-instructions.md", "/h/doc.md", "20261106")):
+            self.assertEqual(text.count(said), 1)
+            self.assertLess(text.index(said), text.index("Follow Facilitator's handoff instructions"))
+        # so is the separate agent that writes the doc from the saved conversation when the plan's limit stopped it
+        separate = lanes.cards.separate_text(*SEPARATE_ARGS, None, "/s/handoff-instructions.md", "/h/doc.md", "20261106")
+        self.assertEqual(separate.count("It is not given the project's earlier handoff docs either."), 1)
+        self.assertLess(separate.index("It is not given"), separate.index("Follow Facilitator's handoff instructions"))
 
     def test_the_switch_text_names_the_notes_workers_left_and_has_no_name_line_without_a_name(self):
         notes = [("opus-irm-15-1/sonnet-irm-15-2", "mc1", "/h/worker-1.md")]
@@ -5319,7 +5936,7 @@ def separate_expected(partial=None):
         "(Claude Code said: \"You've hit your limit \u00b7 resets 3pm\"). You are a separate Codex agent, started only "
         "to write that doc in its place, and you were not in that conversation. A new Codex conversation takes the "
         "project's work over: it receives the doc you write in its first message, beside the project's cards, and "
-        "knows nothing else of haiku-default-irm-06-1.\n\n"
+        "knows nothing else of haiku-default-irm-06-1. It is not given the project's earlier handoff docs either.\n\n"
         "Claude Code read the conversation back from its saved file into this file, oldest first, with the newest "
         "part at the end (4096 bytes in 120 lines):\n\n/h/conversation-haiku-default-irm-06-1-20261106-221351.txt\n\n"
         "Its last message is the operator's request that haiku-default-irm-06-1 write this doc, which the plan's limit stopped. "

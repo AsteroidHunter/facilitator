@@ -3877,6 +3877,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     const el = els[b.id];
     if (!el) continue;
     const rawReply = replyFull(b);
+    const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
     // words for it, a turning symbol and a word (sentTyping in card-logic.js), drawn
     // first, so an answer that has landed leaves it standing for its page turn
@@ -3944,9 +3945,13 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     // where each of those messages stands with the agent (sentFrom). a pass
     // bringing the same list touches no dom at all, and a reading asked for
     // before this page's own last send landed knows nothing of it and may not
-    // take it away
+    // take it away, though a new answer it brings takes the messages it was
+    // given with it (sentUnanswered)
     if (!waits && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
       el.sentItems = sentFrom(b);
+      syncSent(el, el.sentItems);
+    } else if (!waits && answerNew){
+      el.sentItems = sentUnanswered(el.sentItems, b);
       syncSent(el, el.sentItems);
     }
     // and the panel over the answer: the reply the card is showing, and the
@@ -8777,6 +8782,7 @@ function renderMiniCards(state: BoardReading){
     const shortReply = replyShort(b);
     // the sign while the card's agent writes, drawn before a page turn, as on the large card
     sentTyping(el, agentTypingOn(state, b), b);
+    const answerNew = el.reply.dataset.raw !== shortReply;
     const turn = el.reply.dataset.raw !== undefined && el.reply.dataset.raw !== shortReply
       ? turnBegin(el, b) : null;
     const waits = turn === TURN_WAIT;
@@ -8791,6 +8797,9 @@ function renderMiniCards(state: BoardReading){
     if (!waits) syncAnswered(el, liveAnswered(b), null);
     if (!waits && (state.fetchedAt || 0) >= (el.sendGuard || 0)){
       el.sentItems = sentFrom(b);
+      syncSent(el, el.sentItems);
+    } else if (!waits && answerNew){
+      el.sentItems = sentUnanswered(el.sentItems || [], b);
       syncSent(el, el.sentItems);
     }
     turnGo(el, turn);
@@ -12177,6 +12186,25 @@ addEventListener("keydown", e => {
   document.body.append(bar, lift);
   const cells = [bar, lift];
   const hide = () => { for (const el of cells) el.classList.remove("on"); };
+  // while speech to text listens in a reply box (dictation.js marks its row
+  // data-caret="away" from the moment the record button comes up until the last
+  // words have landed) the block stands aside: it fades out as the button comes
+  // up, stays out while the words come in, and fades in again where the last words
+  // left the caret, on the record button's own fade (.18s on --gentle). the block
+  // stands behind the faint words and jumps to the end of each phrase that lands,
+  // which a caret is better not shown doing. the fade is an animation of both
+  // layers' opacity, which holds through the block being laid again at each phrase
+  // (place shows it anew, and a css transition does not run on a block that was
+  // just shown), and its own end state is the opacity place sets; with reduced
+  // motion the two swap at once
+  const FADE_MS = 180, GENTLE = "cubic-bezier(.42,.06,.38,1)";
+  let aside = false, fades: Animation[] = [];
+  function stand(away: boolean){
+    for (const fade of fades) fade.cancel();
+    const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    fades = cells.map(el => el.animate([{ opacity: away ? 1 : 0 }, { opacity: away ? 0 : 1 }],
+      { duration: still ? 0 : FADE_MS, easing: GENTLE, fill: away ? "forwards" : "none" }));
+  }
   // the magic box expanded over the board (magicBig), on its way there and
   // back, and until its shade has gone (body.mbup), stands over every field on
   // the stage but its own, and the block, laid on the page over all of them,
@@ -12811,6 +12839,8 @@ addEventListener("keydown", e => {
   let raf = 0, px = 0, py = 0;
   function place(){
     raf = 0;
+    const away = !!cur && cur.isConnected && !!cur.closest('[data-caret="away"]');
+    if (away !== aside){ aside = away; stand(away); }
     if (!cur || !cur.isConnected){ cur = null; hide(); return; }
     if (underBox(cur)){ hide(); return; }
     // the search field's block rides its panel's opening: it is laid again on
@@ -12902,6 +12932,9 @@ addEventListener("keydown", e => {
     cur = null; queue();
   });
   document.addEventListener("selectionchange", queue);
+  // the row of the box that listens marks itself and unmarks itself (dictation.js)
+  new MutationObserver(() => queue()).observe(document.body,
+    { subtree: true, attributes: true, attributeFilter: ["data-caret"] });
   document.addEventListener("input", queue, true);
   document.addEventListener("keyup", queue, true);
   document.addEventListener("scroll", queue, true);

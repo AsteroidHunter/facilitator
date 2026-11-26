@@ -392,6 +392,18 @@ function titleBox(typed = "") {
   };
 }
 
+// walking away from the name: the box shows a made-up name at once, and the board is asked, with no
+// words, to give the card that one (pick=, madeUpName in card-logic.js)
+function walkedAway(t: ReturnType<typeof titleBox>) {
+  assert.equal(t.posts.length, 1);
+  const [{ url, body }] = t.posts;
+  assert.equal(body, undefined, "walking away still sends no words");
+  const pick = /^\/title\?box=7&pick=([^&]+)$/.exec(url);
+  assert.ok(pick, url);
+  assert.equal(decodeURIComponent(pick![1]), t.title.textContent, "the name asked for is the one shown");
+  assert.match(t.title.textContent, /^[A-Z][a-z]+ [A-Z][a-z]+ [A-Z][a-z]+$/);
+}
+
 test("the Mac board's new card keeps its empty name box open when the window loses focus", () => {
   const t = titleBox();
   t.edit({ keepOnLeave: true });
@@ -413,7 +425,7 @@ test("the reader's own action still closes that name box, as before", () => {
   t.windowReturns();
   t.clickAway();
   assert.equal(t.title.isContentEditable, false);
-  assert.deepEqual(t.posts.map(p => [p.url, p.body]), [["/title?box=7", undefined]], "walking away asks the board for its name, as before");
+  walkedAway(t);   // walking away asks the board for its name, as before
   const enter = titleBox();
   enter.edit({ keepOnLeave: true });
   enter.title.onkeydown!({ key: "Enter", altKey: false, preventDefault() {}, stopPropagation() {}, isComposing: false });
@@ -431,7 +443,7 @@ test("a name already typed is kept when the window loses focus, and a box not ma
   other.edit();
   other.windowLeaves();
   assert.equal(other.title.isContentEditable, false, "a box opened another way changed");
-  assert.deepEqual(other.posts.map(p => [p.url, p.body]), [["/title?box=7", undefined]]);
+  walkedAway(other);
 });
 
 test("the Mac board asks for the kept box where it lands the caret in a new card, and nowhere else", () => {

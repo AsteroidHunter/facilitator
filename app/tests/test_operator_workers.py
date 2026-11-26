@@ -61,6 +61,9 @@ folder.
             nothing, and the doc and the next conversation's first message name
             its note; a request for an OK in that turn is asked on an Omni
             ticket and the turn waits
+  held up   a due handoff held only by the agent's own background command is told to the agent, with the ID
+            that stops it, and the doc is asked for once it ends; workers quit on while being stopped for the
+            handoff are told of the handoff and their notes, never to carry them on
   filed     a result, or a reply, posted on a card the person put in Done while
             the agent worked is told to the agent once, in a message with no card
             attached that names the section and the call that brings the card
@@ -1047,6 +1050,60 @@ class Workers(unittest.TestCase):
         self.assertNotIn("- alpha, for card %s" % alpha, asked)
         notes = {one["key"]: one for one in self.entry(lane)["handoff"]["notes"]}
         self.assertEqual(sorted(one["name"] for one in notes.values() if one.get("stopped")), ["beta"])
+
+    def test_a_background_command_that_holds_the_due_handoff_is_told_to_the_agent_which_then_ends_it(self):
+        # the agent's own background command (Claude Code's list of live tasks holds it) held the safe moment with
+        # no limit: nothing told the agent, which never learned a handoff waited. Now it is told what runs, with the
+        # ID that stops it, and the doc is asked for once it ends
+        mine, lane, _ = self.handing_off("bg-command")
+        with mock.patch.object(lanes, "HANDOFF_BLOCK_GAP", 1):
+            tests = self.say(lane, "Tests", "please start a background command called tests")
+            self.assertEqual(self.reply_of(tests), "ECHO: please start a background command called tests")
+            self.assertTrue(until(lambda: self.settled(lane), 10))
+            self.usage.write_text(json.dumps({"used": 150000, "size": 200000}))
+            due = self.say(lane, "Due", "words that make it due")
+            self.assertEqual(self.reply_of(due), "ECHO: words that make it due")
+            self.assertTrue(until(lambda: [p for p in self.prompts_seen() if "runs in the background here" in p], 30),
+                            mine.notes[-10:])
+            told = [p for p in self.prompts_seen() if "runs in the background here" in p][0]
+            self.assertIn('- "tests" (a background command or monitor of yours, task ID ', told)
+            self.assertIn("One you expect to end within 10 minutes: let it run.", told)
+            self.assertEqual(self.stage(lane), "due")
+            time.sleep(2)
+            self.assertEqual([p for p in self.prompts_seen() if ASKED in p], [], "no doc while the command runs")
+            self.assertEqual(len([p for p in self.prompts_seen() if "runs in the background here" in p]), 1)
+            self.end("tests", cycle=False)      # the agent stopped it
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), mine.notes[-10:]))
+        self.assertEqual(len([p for p in self.prompts_seen() if ASKED in p]), 1)
+
+    def test_a_quit_while_workers_are_being_stopped_for_the_handoff_tells_the_agent_of_the_handoff_and_the_notes(self):
+        # Nov 16: the old conversation was brought back with the usual message to carry its workers on, which said
+        # nothing of the handoff or of the notes, and the stop was not repeated until the 10 minutes had passed. Now
+        # it is told of the handoff and each one's note, and judges as it did when first told: one it let run on to
+        # finish may be carried on, by the usual rules, and every other one stays stopped, its note written
+        mine, lane, _ = self.handing_off("quit-winding", {"stop": []}, FAKE_ACP_CARRY_ONLY_CARDS="1")
+        alpha, beta = self.due_with_workers(mine, lane)
+        wound = self.logged("wind_down")[0]
+        notes = {name: next(l for l in wound.splitlines() if l.startswith("- %s, " % name)).split("note to ", 1)[1]
+                 for name in ("alpha", "beta")}
+        mine.close_all()                    # Facilitator quits while its workers run
+        again = self.generation(FAKE_ACP_CARRY_ONLY_CARDS="1", FAKE_ACP_HANDOFF="write", FAKE_ACP_HANDOFF_TEXT=DOC,
+                                FAKE_ACP_HANDOFF_NOTES="1", FAKE_ACP_WIND=json.dumps({"stop": []}))
+        again.handoff_instructions = str(self.skill)
+        for thread in again.reload():
+            thread.join(60)
+        told = lambda card: [p for p in self.prompts_seen() if "workers you started for card %s were running" % card in p]
+        for card, name in ((alpha, "alpha"), (beta, "beta")):
+            self.assertTrue(until(lambda: told(card), 40), (again.notes[-10:], self.prompts_seen()[-4:]))
+            text = told(card)[0]
+            self.assertIn("This conversation is due for a handoff", text)
+            self.assertIn("- %s, for card %s: %s (not written yet)" % (name, card, notes[name]), text)
+            self.assertIn("- A worker you let run on, expecting it to finish within 10 minutes: you may carry it on",
+                          text)
+            self.assertIn("- Every other worker: leave it stopped and start no new worker in its place.", text)
+            self.assertIn("The handoff doc is asked for once no worker runs.", text)
+        # the doc is asked for once the turns that tell it end
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), again.notes[-10:]))
 
     # -- quit order
     def order_after_end(self, name, entry, end=None):

@@ -3916,7 +3916,9 @@ def _lane_word(project: str) -> str:
     return project if project in BUILTIN_LANES else "project"
 
 
-# names for unnamed cards, handed out without repeats among live cards
+# names for unnamed cards, handed out without repeats among live cards. kept
+# character for character with card-logic.js MADE_UP_NAMES, from which a page
+# picks the one it shows at once (pick= on POST /title)
 FAIRY_NAMES = (
     "Thistledown Pixie Waltz", "Mossbank Sprite Parade", "Glowworm Court Jester",
     "Dewdrop Troll Picnic", "Bramble Elf Sonata", "Foxglove Gnome Errand",
@@ -18952,10 +18954,13 @@ def _post_title(q: Query, text: str):
         _note_title_row(_title_rows_now(), {"kind": "title", "box": bid, "text": box["title"]})
         if not text:
             # naming was abandoned: hand out a whimsical name no live
-            # card is already wearing
+            # card is already wearing. the page already shows the one it
+            # picked (pick=, madeUpName in card-logic.js), so that one is
+            # kept while it is free
             used = {b["title"] for b in _state["boxes"]}
             free = [n for n in FAIRY_NAMES if n not in used]
-            box["title"] = random.choice(free or FAIRY_NAMES)
+            pick = q.one("pick")
+            box["title"] = pick if pick in free else random.choice(free or FAIRY_NAMES)
         else:
             box["title"] = _entered_title(box.get("project", "facilitator"), text)
         _op_here()

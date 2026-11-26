@@ -11,6 +11,11 @@
 // its list then carries the message while the phone still has the send out,
 // and the panel draws that message once, not beside the phone's own copy of it.
 //
+// And a reading asked before a send lands can bring the agent's answer to the
+// message before it (path D): the answer and the panel over it, which holds that
+// message, are drawn from it, and the sent panel under the answer, which the
+// reading may not draw, lets that message go, so it never stands twice.
+//
 // The board is a small fixture board (phone-board-fixture.cjs) on a free port
 // pair, with an agent claiming and confirming over its real routes. The page is
 // m.html's own code for readings, sends, receipts and the pass over a card,
@@ -42,7 +47,7 @@ before(async () => {
   logic = await readFile(path.join(ROOT, "card-logic.js"), "utf8");
   const state = boardState({ cards: 6, dir: outer });
   // one card to a lane for each case, so each agent's claim is the card sent to
-  const lanes: Record<string, string> = { m1: "facilitator", m2: "pastureland", m3: "tokens" };
+  const lanes: Record<string, string> = { m1: "facilitator", m2: "pastureland", m3: "tokens", m5: "hayloft" };
   for (const b of state.boxes) b.project = lanes[b.id] || "wiki";
   board = await startBoard(outer, {
     state,
@@ -115,6 +120,7 @@ function page(): PhoneSentCatchUpPage{
     paintSectionChips(){}, setCardSpinner(){}, cardSpinning: () => false, syncPhoneHistory(){},
     // and of a send landing
     sentCursesRead(){}, undone(){}, schedulePhoneAdvance(){}, phoneEnterAgain: null, clearPhoneEnterAgain(){},
+    pendText: (_rec: unknown, words: string) => words,   // the words of a send still waiting on its files: none here
     letGoTitleCatch(){}, drawCreatePending(){}, drawerNote(){},
     // what the panel is drawn from, the phone's own copies of its sends out included
     drawSent(el, id){ shown[id] = [...ctx.sentOf(el, id)].map((m: PhoneSentCatchUpSentItem) => [m.text, ctx.SENT_TAGS[m.stage] || m.stage]); },
@@ -136,7 +142,9 @@ function page(): PhoneSentCatchUpPage{
     line(logic, "const RETRY_MIN_MS") + line(logic, "function backoffMs(") + line(logic, "const OP_CERTAIN_MS") +
     line(logic, "const OP_TRY_MS") + block(logic, "function newOpId(") + line(logic, "function replyFull(") +
     between(logic, "// ---- a card made before the board has it", "// The card on screen stands raised") +
-    block(logic, "function sentFrom(") + line(logic, "const SENT_TAGS") + "globalThis.SENT_TAGS = SENT_TAGS;\n" +
+    // the panel's list, out of the board's reading, and what follows it there, the words a message is matched by
+    line(logic, "const ANSWERED_JOINERS") + line(logic, "const ANSWERED_TAIL") + block(logic, "function answeredText(") +
+    between(logic, "function sentFrom(", "// the mark's own motion") + line(logic, "const SENT_TAGS") + "globalThis.SENT_TAGS = SENT_TAGS;\n" +
     block(html, "function sentOf(") + block(html, "function opBadge(") + "globalThis.sentOf = sentOf;\n" +
     block(html, "function drawCard(") + between(html, "function syncSentPhone(", "// ---- reading the board") +
     between(html, 'const OPS_KEY = "pendops";', "// ---- sending and making") +
@@ -276,5 +284,51 @@ test("path C: a reading asked before a send and built after the board has it dra
   // and the readings after
   await p.read();
   assert.deepEqual(copies(), [[text, "Delivered"]]);
+  assert.deepEqual(p.problems, []);
+});
+
+test("path D: an answer brought by a reading asked before the next send landed leaves its message only over the answer", async () => {
+  const p = page();
+  p.build("m5");
+  // an answer on the card before this one: the board's first answer on a card from
+  // before it kept answered batches says unknown, and every one after it is exact
+  await post("/reply?box=m5", "Invented earlier answer on the card.");
+  await p.read();
+  const first = "Invented first message, the one the agent answers.";
+  const second = "Invented second message, sent as the answer comes.";
+  // the first message is sent, lands, and the agent takes it
+  p.mintOp("send", { box: "m5", text: first });
+  p.runOps("send:m5");
+  for (let i = 0; i < 200 && p.ops().length; i++) await pause(5);
+  assert.equal(p.ops().length, 0, "the first send did not land");
+  await agentReads("hayloft", "m5");
+  await p.read();
+  assert.equal(mark(p, "m5", first), "Read", `the first message is not drawn as read: ${JSON.stringify(p.shown.m5)}`);
+  // a reading is asked, and a slow link holds it back
+  p.hold();
+  const crossing = p.poll();
+  await pause(5);
+  // the agent answers the first message, and the second send lands while that reading is still out
+  await post("/reply?box=m5", "Invented answer to the first message.");
+  p.mintOp("send", { box: "m5", text: second });
+  p.runOps("send:m5");
+  for (let i = 0; i < 200 && p.ops().length; i++) await pause(5);
+  assert.equal(p.ops().length, 0, "the second send did not land");
+  // the reading reaches the page with the answer in it: asked before the second send
+  // landed, it may not draw the sent panel, but its answer and the panel over it are
+  // drawn, and they hold the first message
+  p.release();
+  await crossing;
+  const held = p.held("m5");
+  assert.equal(held.replyKind, "agent");
+  assert.deepEqual((held.answered || []).map(m => m.text), [first], "the reading's answer was not given the first message");
+  assert.equal(mark(p, "m5", first), undefined,
+    `the first message stands under its answer as well as over it: ${JSON.stringify(p.shown.m5)}`);
+  assert.equal(mark(p, "m5", second), "Delivered", `the second send left the panel: ${JSON.stringify(p.shown.m5)}`);
+  // and the readings after draw the board's own list
+  await p.settle();
+  await p.read();
+  assert.equal(mark(p, "m5", first), undefined);
+  assert.ok(mark(p, "m5", second), `the second message left the panel: ${JSON.stringify(p.shown.m5)}`);
   assert.deepEqual(p.problems, []);
 });
