@@ -457,6 +457,7 @@ HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the 
                 "claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).")
 
 # what the writer is told of the project's earlier handoff docs: the new conversation is given the one doc, not them
+# (SEPARATE_OPENING says the first half, as SEPARATE_SOURCES names where they are)
 HANDOFF_EARLIER = ("It is not given the project's earlier handoff docs either; they stay in the handoffs folder, which "
                    "handover.md lists.")
 
@@ -514,7 +515,7 @@ SEPARATE_OPENING = ("This message is from Facilitator's operator, not from a car
                     "You are a separate %(new_label)s agent, started only to write that doc in its place, and you "
                     "were not in that conversation. A new %(new_label)s conversation takes the project's work over: "
                     "it receives the doc you write in its first message, beside the project's cards, and knows "
-                    "nothing else of %(old_name)s.\n\n"
+                    "nothing else of %(old_name)s. It is not given the project's earlier handoff docs either.\n\n"
                     "%(old_label)s read the conversation back from its saved file into this file, oldest first, with "
                     "the newest part at the end (%(size)d bytes in %(lines)d lines):\n\n%(transcript)s\n\n")
 SEPARATE_SOURCES = ("Its last message is the operator's request that %(old_name)s write this doc, which the plan's "
@@ -1604,8 +1605,9 @@ def woken_text(notes=(), agent="claude"):
 # what a conversation started right after a handoff is told, once its first message (WOKEN) was answered, when workers it
 # started then are tied to no card while a note's card has no worker (lanes.py, Orchestrator._check_ties): the call that
 # ties a worker to a card is the agent's own, so it gets the facts and says which worker is for which note
-UNTIED = ("This message is from Facilitator's operator, not from a card. Workers you started in your last turn are "
-          "tied to no card, so what they write is posted on no card and no card turns green for them:\n%s\n\n"
+UNTIED = ("This message is from Facilitator's operator, not from a card. Workers you started for this conversation's "
+          "first message, the one that listed the handoff's notes, are tied to no card, so what they write is "
+          "posted on no card and no card turns green for them:\n%s\n\n"
           "These notes' cards have no worker tied to them yet:\n%s\n\n"
           "Tie each worker that is for one of those cards with the /worker-card/move call (the runbook's \"Agents the "
           "operator starts\"), naming the worker by the ID above. A worker that is for no card needs nothing. Nothing "

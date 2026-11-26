@@ -556,11 +556,13 @@ and a brief that names no note, or one the operator cannot read) while a note's
 card has no worker tied to it, the agent is told once, in a message of the
 same kind (cards.untied_text, Orchestrator._check_ties): each such worker by
 its ID and each such note, for the agent to tie the ones it judges are for those
-cards with /worker-card/move. No wake is made, and the next card starts the new
-conversation as before, when a start is already under way (a card's), the board
-does not trust the folder, the lane is held off after a failed start, the Node
-is not ready, or, for Claude Code, the plan's five-hour or weekly window is at
-HANDOFF_LIMIT_MARK or above; nor for a switch doc (below). When something of the agent ran
+cards with /worker-card/move; a turn Claude Code ended as it took the next
+message in is checked once the turns that went on ended. No wake is made, and
+the next card starts the new conversation as before, when a start is already
+under way (a card's), the board does not trust the folder, the lane is held off
+after a failed start, the Node is not ready, or, for Claude Code, the plan's
+five-hour or weekly window is at HANDOFF_LIMIT_MARK or above; nor for a switch
+doc (below). When something of the agent ran
 between the doc and the end, the record's handoff stays written, the agent
 takes cards again, and the conversation is ended for that doc, read again from
 its file, at its next safe moment.
@@ -1743,6 +1745,7 @@ class Orchestrator:
         self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
         self._handoffs_why = None       # why its session was opened without it, or None
         self._wake_left = ()            # (name, card, path) of the notes its first message after a handoff listed
+        self._run_past_note = set()     # keys of Codex subagents run again after their handoff note was written (_late)
 
     # -- starting
     def start(self, table, previous=None, wake=None):
@@ -2555,18 +2558,23 @@ class Orchestrator:
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _check_ties(self, hand):
+    def _check_ties(self, hand, turn=None):
         """The first message of a conversation woken after its handoff (_wake_up) was answered: a worker it started that
         is tied to no card (no /worker-card call, and a brief that names no note, or one the operator cannot read,
         Codex's, say) would have its result posted on no card and turn none green. When a note's card has no worker
         tied to it besides, the agent is told of those workers and notes, once, in a message with no card attached
         (cards.untied_text), and ties each worker it judges is for one of them with /worker-card/move. Nothing is told
         when every note's card has a worker, or no worker is untied (one the agent started for no card, a build the
-        doc promised, say, needs none). The text sent, or None."""
+        doc promised, say, needs none). A turn Claude Code ended as it took the next message into its model turn
+        (acp.Turn.folded_into) is answered in the turns that went on, so they end first: a worker it starts for a note
+        there is counted, not a note's card it has not got to yet. The text sent, or None."""
         left, self._wake_left = self._wake_left, ()
         notes = [one for one in left if isinstance(one[1], str) and one[1]]
         if not notes or self.stopping.is_set():
             return None
+        if not self._wait_turns(getattr(turn, "folded_into", None) or ()):
+            return None
+        self._reconcile()
         with self._ask_lock:
             running = list(self._workers.items())
         loose, tied = [], set()
@@ -2665,7 +2673,7 @@ class Orchestrator:
                 if turn.stop_reason == "end_turn":
                     self._answered()        # a conversation started from a handoff: the record moves to it
                     if hand.wake:
-                        self._check_ties(hand)
+                        self._check_ties(hand, turn)
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
@@ -3993,7 +4001,8 @@ class Orchestrator:
         of the turn the call was started in, when known: the work's card, but
         for a Codex subagent's (its thread, agentThreadId) that the agent tied
         to a card (_named_card, never waited for here); nothing is told or posted
-        for one stopped for a handoff that left its note (_note_of). The Claude
+        for one stopped for a handoff that left its note (_note_of), unless it
+        was run again after the note was written (_worker_started). The Claude
         agent's workers are followed by their own ends (_worker_ended)."""
         if (self.table.get(self.agent) or {}).get("late_work") != agents.LATE_WAKE:
             return
@@ -4002,9 +4011,11 @@ class Orchestrator:
         thread = raw.get("agentThreadId")
         if isinstance(thread, str) and thread:
             note = self._note_of("thread " + thread)
-            if note is not None and os.path.isfile(note):
+            if note is not None and os.path.isfile(note) and "thread " + thread not in self._run_past_note:
                 # a Codex subagent's end comes only as late work, so the check a Claude Code worker's end makes
-                # (_worker_ended) is made here: stopped for the handoff, with its note left, nothing is posted
+                # (_worker_ended) is made here: stopped for the handoff, with its note left, nothing is posted. One
+                # the agent ran again after its note was written keeps its thread, so that run's end is a result, as
+                # a Claude Code worker's later run, which has a key of its own, is
                 self.owner.note("a Codex subagent stopped for the handoff left its note, so nothing is posted for it "
                                 "(lane %s)" % self.lane)
                 return
@@ -4382,7 +4393,9 @@ class Orchestrator:
         a worker for the card the agent named for it, else the card of the
         turn it was started in, which the record keeps (workers) with its ID,
         so a restart tells the agent of it. A Codex subagent (kind thread) is
-        one too: it counts as work, and the record names its thread and path."""
+        one too: it counts as work, and the record names its thread and path;
+        one that starts when its handoff note is already written was run again
+        after it stopped for the handoff, so its end is posted (_late)."""
         with self._ask_lock:
             # a run of a worker that paused (acp.PAUSED) told by a call of its own replaces the paused one
             for other in [k for k, one in self._workers.items() if k != key and one.get("paused")
@@ -4390,6 +4403,10 @@ class Orchestrator:
                 del self._workers[other]
             self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
             self._workers[key]["kind"] = info.get("kind") or "task"
+        if info.get("kind") == "thread":
+            note = self._note_of(key)
+            if note is not None and os.path.isfile(note):
+                self._run_past_note.add(key)    # run again after its handoff note was written: its end is posted (_late)
         self._record_workers()
         self._live()
         self._report_workers()

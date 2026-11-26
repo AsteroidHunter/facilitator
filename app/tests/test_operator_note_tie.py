@@ -332,6 +332,32 @@ class Untied(unittest.TestCase):
         told = mine._check_ties(hand)
         self.assertIn("- beta, worker ID a1", told)
 
+    def test_a_wake_turn_that_went_on_in_the_next_messages_turn_is_checked_once_that_one_ended(self):
+        # Claude Code took a card that came meanwhile into the wake's model turn (acp.Turn.folded_into): a worker it
+        # starts for a note in the turn that goes on is counted, and that note's card is not named as having none
+        mine, _, hand = self.wake()
+        self.start(mine, hand, "thread T1", "Build the parser.", "T1", "/root/beta")
+        later = lanes._Hand({"box": "m9"}, None, "a card that came meanwhile")
+        folded = SimpleNamespace(done=threading.Event())
+        found = []
+        checking = threading.Thread(target=lambda: found.append(mine._check_ties(
+            hand, SimpleNamespace(stop_reason="end_turn", folded_into=[folded]))), daemon=True)
+        checking.start()
+        time.sleep(0.3)
+        self.assertEqual(self.sent, [])         # nothing is told while the turn that goes on runs
+        self.start(mine, later, "thread T2", "Carry on from " + NOTE_ONE, "T2", "/root/one")
+        folded.done.set()
+        checking.join(5)
+        self.assertEqual(found, [lanes.cards.untied_text([("beta", "/root/beta")], [("two", "m2", FOLDER + NOTE_TWO)])])
+        self.assertEqual(self.sent, found)
+
+    def test_the_message_names_the_turn_the_workers_were_started_in_not_the_last_one(self):
+        # it may reach the agent after a card's turn, so it names the wake's message, not "your last turn"
+        text = lanes.cards.untied_text([("beta", "a1")], [("one", "m1", FOLDER + NOTE_ONE)])
+        self.assertIn("Workers you started for this conversation's first message, the one that listed the handoff's "
+                      "notes, are tied to no card", text)
+        self.assertNotIn("last turn", text)
+
     def test_the_end_of_the_wakes_turn_makes_the_check_and_no_other_turns_end_does(self):
         mine, _, hand = self.wake()
         self.start(mine, hand, "thread T1", "Build the parser.", "T1", "/root/beta")

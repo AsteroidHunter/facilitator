@@ -4819,6 +4819,28 @@ class CodexStopped(unittest.TestCase):
         self.mine._late(self.ended("T2"), self.card)
         self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
 
+    def started(self, thread):
+        self.mine._record_workers = lambda reconcile=True: None
+        self.mine._live = lambda: None
+        self.mine._report_workers = lambda: None
+        self.mine._worker_started("thread " + thread, {"name": "beta", "tag": self.card, "id": thread, "call": None,
+                                                       "path": "/root/" + thread, "kind": "thread"})
+
+    def test_a_subagent_run_again_after_its_note_was_written_is_told_of_as_before(self):
+        # Codex keeps the thread for a later run (a followup the agent sent once the note was written): that run's end
+        # is a result, as a Claude Code worker's later run, which has a key of its own, is
+        self.started("T1")
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
+
+    def test_a_subagent_run_again_before_its_note_was_written_has_nothing_told_or_posted(self):
+        # the message to stop it carried an ended thread on: it writes its note in that run, which stays unposted
+        self.note.unlink()
+        self.started("T1")
+        self.note.write_text("where the work is\n")
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+
     def test_a_subagent_told_to_stop_whose_note_was_never_written_is_told_of_as_before(self):
         # the note's file is not there (T3): its end is posted as any worker's is, as for a Claude Code worker
         self.mine._late(self.ended("T3"), self.card)
@@ -5213,6 +5235,10 @@ class SwitchText(unittest.TestCase):
                      lanes.cards.switch_text("Codex", "/s/handoff-instructions.md", "/h/doc.md", "20261106")):
             self.assertEqual(text.count(said), 1)
             self.assertLess(text.index(said), text.index("Follow Facilitator's handoff instructions"))
+        # so is the separate agent that writes the doc from the saved conversation when the plan's limit stopped it
+        separate = lanes.cards.separate_text(*SEPARATE_ARGS, None, "/s/handoff-instructions.md", "/h/doc.md", "20261106")
+        self.assertEqual(separate.count("It is not given the project's earlier handoff docs either."), 1)
+        self.assertLess(separate.index("It is not given"), separate.index("Follow Facilitator's handoff instructions"))
 
     def test_the_switch_text_names_the_notes_workers_left_and_has_no_name_line_without_a_name(self):
         notes = [("opus-irm-15-1/sonnet-irm-15-2", "mc1", "/h/worker-1.md")]
@@ -5238,7 +5264,7 @@ def separate_expected(partial=None):
         "(Claude Code said: \"You've hit your limit \u00b7 resets 3pm\"). You are a separate Codex agent, started only "
         "to write that doc in its place, and you were not in that conversation. A new Codex conversation takes the "
         "project's work over: it receives the doc you write in its first message, beside the project's cards, and "
-        "knows nothing else of haiku-default-irm-06-1.\n\n"
+        "knows nothing else of haiku-default-irm-06-1. It is not given the project's earlier handoff docs either.\n\n"
         "Claude Code read the conversation back from its saved file into this file, oldest first, with the newest "
         "part at the end (4096 bytes in 120 lines):\n\n/h/conversation-haiku-default-irm-06-1-20261106-221351.txt\n\n"
         "Its last message is the operator's request that haiku-default-irm-06-1 write this doc, which the plan's limit stopped. "
