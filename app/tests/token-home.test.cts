@@ -698,6 +698,7 @@ test("the box stands in the home page's wide part, the charts fill it and scroll
   assert.equal([...inPanel.matchAll(/transition:[^;}]*(opacity|left|transform)/g)].length, 3);
   assert.deepEqual([...inShot.matchAll(/transition:[^;}]*/g)].map(m => m[0]).filter(t => /opacity|transform/.test(t)),
     ["transition:opacity .2s ease-out, transform .26s var(--gentle)",
+     "transition:opacity .22s var(--gentle)",
      "transition:color .18s, transform .5s var(--gentle), --qn-tint .5s var(--gentle), --qn-edge .5s var(--gentle)",
      "transition:color .18s, transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)"]);
   assert.match(rule(".tk-layer"), /transition:opacity \.22s var\(--gentle\)/);
@@ -1747,7 +1748,8 @@ test("pressing the button saves the chart on show in its first look, the Poster 
   assert.deepEqual(seen.states, ["busy", "done", "idle"], "the spinner, then the check, then the download icon again");
   assert.equal(seen.busyAria, "true");
   assert.deepEqual(seen.spinWait, [500], "the spinner stays at least half a second");
-  assert.deepEqual(seen.doneWait, [1500], "the check stays a moment");
+  assert.deepEqual(seen.doneWait!.filter(ms => ms !== 2500), [1500], "the check stays a moment");
+  assert.ok(seen.doneWait!.includes(2500), "and the title note stays 2.5 seconds");
   assert.equal(seen.asked, 1, "the first name is read once, for the one press that counts");
   assert.deepEqual(seen.canvases, [[3600, 1800]], "3x of 1200 x 600 for the line, once for the two presses");
   assert.deepEqual(seen.clicked, [["facilitator_20261016_Robin.png", "blob:x"]], "a download, named for the day and Robin");
@@ -1849,17 +1851,18 @@ function send(node: El, type: string, fields: Record<string, unknown> = {}) {
   return e;
 }
 function openShot(extra: Record<string, unknown> = {}, doc = shotPage()) {
-  const timers: [() => void, number][] = [], revoked: string[] = [], made: string[] = [], kept: string[] = [], shared: [string, string | null | undefined][] = [];
+  const timers: [() => void, number][] = [], notes: [() => void, number][] = [], revoked: string[] = [], made: string[] = [], kept: string[] = [], shared: [string, string | null | undefined][] = [];
   const { W } = widgets({ URL: { createObjectURL: b => "blob:" + b.id, revokeObjectURL: url => revoked.push(url) } });
   let luck = 0;
   const shot = W.overlay(doc, { blob: { size: 1, id: "first" }, name: "facilitator_20261020_Robin.png", kind: "line", saved: true,
     make: async (k, p) => { made.push(`${k}-${p}`); return { size: 2, id: `${k}-${p}` }; },
     keep: async blob => { kept.push(blob.id); return { outcome: "downloaded", name: "facilitator_20261020_Robin_2.png" }; },
     share: async (blob, name) => { shared.push([blob.id, name]); return "shared"; },
-    later: (fn, ms) => { timers.push([fn, ms]); return timers.length; }, cancel: () => {},
+    later: (fn, ms) => { (ms === 2500 ? notes : timers).push([fn, ms]); return timers.length + notes.length; }, cancel: () => {},
     random: () => ((luck = (luck * 7 + 3) % 10) / 10), ...extra });
   const run = () => timers.splice(0).map(([fn, ms]) => { fn(); return ms; });
-  return { W, doc, shot, timers, revoked, made, kept, shared, run, veil: doc.body.children[0], box: shot.box };
+  const fade = () => notes.splice(0).map(([fn, ms]) => { fn(); return ms; });
+  return { W, doc, shot, timers, notes, fade, revoked, made, kept, shared, run, veil: doc.body.children[0], box: shot.box };
 }
 
 test("the overlay is the board's glass over the settings page's veil: Chart downloaded!, the pill and the cross, the picture let in flat, then the dice, the download button and Share", () => {
@@ -2381,4 +2384,30 @@ test("Open in Finder and its route are gone, and the phone's door has nothing of
   assert.doesNotMatch(SERVER, /picture\/reveal|_post_picture_reveal|_picture_saved|PICTURE_REVEAL_BODY/);
   assert.doesNotMatch(read("bridge_gate.py"), /picture\/reveal/);
   assert.ok(!fs.existsSync(path.join(ROOT, "tests", "picture-reveal.test.cjs")));
+});
+
+test("the overlay's title note fades out by itself after 2.5 seconds, goes at once with a roll of the die, and comes back only for the next press of the download button", async () => {
+  const gone = (o: ReturnType<typeof openShot>) => walk(o.box).find(n => n.className.includes("tk-shot-title"))!.classList.contains("gone");
+  const title = (o: ReturnType<typeof openShot>) => walk(o.box).find(n => n.className.includes("tk-shot-title"))!;
+  const timed = openShot();
+  assert.ok(!gone(timed), "the note shows when the overlay opens");
+  assert.deepEqual(timed.timers.map(t => t[1]), [], "no other timer");
+  assert.deepEqual(timed.notes.map(t => t[1]), [2500], "one timer, 2.5 seconds");
+  assert.equal(timed.run().length, 0);
+  assert.ok(!gone(timed), "not before its wait");
+  timed.fade();
+  assert.ok(gone(timed), "the note fades out once the wait is over");
+  const rolled = openShot();
+  assert.ok(!gone(rolled));
+  rolled.shot.dice.click();
+  assert.ok(gone(rolled), "a roll takes the note away at once, before its wait is over");
+  await settle();
+  rolled.run(); await settle(); rolled.run();
+  assert.ok(gone(rolled), "and it stays away after the roll");
+  rolled.shot.keep.click();
+  await settle(); rolled.run(); await settle();
+  assert.ok(!gone(rolled), "the next press of the download button shows it again");
+  assert.equal(title(rolled).textContent, "Chart downloaded!");
+  assert.deepEqual(rolled.fade().slice(-1), [2500]);
+  assert.ok(gone(rolled), "and it fades out again");
 });

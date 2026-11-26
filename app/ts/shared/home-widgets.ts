@@ -1712,6 +1712,7 @@
   // the card bar's cross (MAGIC_CROSS in card-logic.js)
   const SHOT_CROSS = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3333" ' +
     'stroke-linecap="round" aria-hidden="true"><path d="M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"></path></svg>';
+  const SHOT_NOTE_MS = 2500;                    // the title note stays this long, then fades out
   const SHOT_FADE = 320;                        // the veil's .26s fade out, and a little over
   const SHOT_WORDS = { share: "Could not share the picture.", save: "Could not save the picture.",
                        draw: "Could not draw that chart." };
@@ -1772,6 +1773,16 @@
     box.tabIndex = -1;
     const head = el("div", "tk-shot-head");
     const title = el("div", "tk-shot-title", saved ? SHOT_TITLES.saved : SHOT_TITLES.ready);
+    // the title is a note: it fades out by itself, goes at once when the dice
+    // rolls, and comes back only for the next press of the download button
+    let noteTimer: number | null = null;
+    const hush = () => { stop(noteTimer); noteTimer = null; title.classList.add("gone"); };
+    const note_ = (text: string) => {
+      stop(noteTimer);
+      title.textContent = text;
+      title.classList.remove("gone");
+      noteTimer = wait(() => { noteTimer = null; title.classList.add("gone"); }, SHOT_NOTE_MS);
+    };
     const pill = el("div", "tk-pill tk-shot-kinds");
     pill.setAttribute("role", "group");
     pill.setAttribute("aria-label", "Chart");
@@ -1836,6 +1847,7 @@
     const timers = new Set<number>();
     const wait = (fn: () => void, ms: number) => { const id = later(() => { timers.delete(id); fn(); }, ms); timers.add(id); return id; };
     const stop: (id: number | null) => void = id => { if (id == null) return; cancel(id); timers.delete(id); };
+    noteTimer = wait(() => { noteTimer = null; title.classList.add("gone"); }, SHOT_NOTE_MS);
     // the pictures made while it is up, by chart and look, each with its
     // address and, once saved, its file's name
     const made = new Map<string, ShotEntry>(), urls: string[] = [];
@@ -1994,6 +2006,7 @@
       if (!shown || rolling) return;
       rolling = true;
       say("");
+      hush();
       const k = at.kind, p = nextLook(bags, k, at.pick, random), mine = ++asked;
       const ours = () => shown && mine === asked;
       dice.classList.add("rolling");
@@ -2038,6 +2051,7 @@
           }
           e.name = file;
           if (current() === e) {
+            note_(outcome === "downloaded" ? SHOT_TITLES.saved : SHOT_TITLES.ready);
             mark("done");
             keptTimer = wait(() => { keptTimer = null; mark("idle"); }, DONE_MS);
           }
@@ -2482,7 +2496,7 @@
     useStart, pictureStart, MIN_SILENCE, MIN_SHOWN, GAP_DAYS, MARK_AFTER, averageOf, seriesOf, spreadOf,
     fullness, calmOf, FULL_DAYS, FULL_EVEN, screenMarks, pictureMarks,
     SHAPES, SHAPE_OF, PIC_SCALE, DICE, LOOK_NAMES, SHOW_NAMES, LOOK, lookOf, paintLook, pictureCanvas,
-    pictureName, pictureCount, PICTURES_KEY, picture, overlay, nextLook, sharePicture, ROLL_MS, SHOT_TITLES,
+    pictureName, pictureCount, PICTURES_KEY, picture, overlay, nextLook, sharePicture, ROLL_MS, SHOT_TITLES, SHOT_NOTE_MS,
     SHOT_GLIDE_MS, SHOT_GLIDE_EASE, SHOT_STILL_MS, SHOT_COVER_MS, SHOT_COVER_EASE,
     heatmapModel, heatmapSvg, heatPin, heatTip, drawHeatmap,
     lineModel, lineSvg, linePin, lineTip, drawLine,

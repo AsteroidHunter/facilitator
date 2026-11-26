@@ -257,6 +257,9 @@
    panel's own heatmap or line pill */
 .tk-shot-head{flex:none; display:flex; align-items:center; gap:10px; min-height:26px}
 .tk-shot-title{flex:1; min-width:0; font:600 14px/18px var(--sans); color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+/* the title is a note: it fades out by itself (home-widgets.js) on the check's fade */
+.tk-shot-title{transition:opacity .22s var(--gentle)}
+.tk-shot-title.gone{opacity:0}
 .tk-shot-kinds{flex:none}
 .tk-shot-x{--shot-pink:#FF7A72; position:relative; flex:none; display:grid; place-items:center;
   width:17px; height:17px; padding:0; border:none; border-radius:50%;

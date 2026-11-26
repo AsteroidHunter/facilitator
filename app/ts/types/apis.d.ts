@@ -1918,6 +1918,7 @@ interface TokenWidgetsApi {
   sharePicture(win: Window | null, blob: Blob, name: string): Promise<string>;
   ROLL_MS: number;
   SHOT_TITLES: Record<string, string>;
+  SHOT_NOTE_MS: number;
   SHOT_GLIDE_MS: number;
   SHOT_GLIDE_EASE: string;
   SHOT_STILL_MS: number;
