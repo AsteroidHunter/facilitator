@@ -493,8 +493,10 @@ waited for, as in the handoff turn below; a worker's own request is asked on
 its card as any worker's. The record's handoff says winding, with each note's worker,
 card and file (notes), and the conversation takes cards again meanwhile, past
 the threshold. No result is posted for a worker that ended stopped, or that
-left its note. Once no worker runs and their results are posted, the next safe
-moment asks for the doc, naming each note that is there with its card
+left its note in the run that ended (_noted_in_run: a run the agent carried on
+after its note was written, which ends with no new note, is a result). Once no
+worker runs and their results are posted, the next safe moment asks for the
+doc, naming each note that is there with its card
 (cards.handoff_text's notes), so the doc names them and the next conversation
 starts a fresh worker from each; the notes are made 0600 with the doc.
 
@@ -1814,7 +1816,7 @@ class Orchestrator:
         self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
         self._handoffs_why = None       # why its session was opened without it, or None
         self._wake_left = ()            # (name, card, path) of the notes its first message after a handoff listed
-        self._thread_runs = {}          # a Codex subagent's key -> when its latest run started (time.time(), _late)
+        self._run_starts = {}           # a worker's key -> when its latest run started (time.time(), _noted_in_run)
 
     # -- starting
     def start(self, table, previous=None, wake=None):
@@ -4510,17 +4512,17 @@ class Orchestrator:
         a worker for the card the agent named for it, else the card of the
         turn it was started in, which the record keeps (workers) with its ID,
         so a restart tells the agent of it. A Codex subagent (kind thread) is
-        one too: it counts as work, and the record names its thread and path,
-        and when the run started is kept, for its end (_noted_in_run)."""
+        one too: it counts as work, and the record names its thread and path.
+        When each run started is kept, for its end (_noted_in_run)."""
         with self._ask_lock:
             # a run of a worker that paused (acp.PAUSED) told by a call of its own replaces the paused one
             for other in [k for k, one in self._workers.items() if k != key and one.get("paused")
                           and info.get("id") and one.get("id") == info.get("id")]:
                 del self._workers[other]
+                self._run_starts.pop(other, None)
             self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
             self._workers[key]["kind"] = info.get("kind") or "task"
-        if info.get("kind") == "thread":
-            self._thread_runs[key] = time.time()    # its note, if any, counts for its end once written since (_late)
+        self._run_starts[key] = time.time()     # its note, if any, counts for its end once written since
         self._record_workers()
         self._live()
         self._report_workers()
@@ -4575,7 +4577,7 @@ class Orchestrator:
         """A worker ended (on the client's reader thread), matched by the
         exact id of the call that started it (acp.py). Nothing is posted for
         one that was stopped (STOPPED), nor for one stopped for a handoff that
-        left its note (_note_of); for any other, what the agent writes about
+        left its note (_noted_in_run); for any other, what the agent writes about
         it is to be posted on its card: the agent's own cycle that answers its
         end (_cycle_ended), else a message telling the agent of it once it is
         quiet (_settle_ends). The card's last reply is read at once, on a
@@ -4603,8 +4605,10 @@ class Orchestrator:
         elif status in STOPPED:
             why = "a worker was stopped, so nothing is posted for it (lane %s)" % self.lane
         else:
-            note = self._note_of(key)
-            if note is not None and os.path.isfile(note):
+            # a later run of the worker (one a SendMessage call carried on) has a key of its own: its note is the one
+            # named for the worker's ID, and counts if it was written in this run
+            note = self._note_of(key, (gone or {}).get("id") or info.get("id"))
+            if note is not None and self._noted_in_run(key, note):
                 why = "a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)" % self.lane
         if why is None:
             task = info.get("id") or info.get("task")
@@ -4629,6 +4633,8 @@ class Orchestrator:
             if not gone.get("reported"):
                 self._work_event("worker", "started", card, ident)
             self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED else "finished")
+        if gone is not None and gone.get("kind") != "thread":
+            self._run_starts.pop(key, None)     # a later run has a key of its own; a Codex subagent's keeps it (_late)
         if result is None:
             if why:
                 self.owner.note(why)
@@ -5534,16 +5540,17 @@ class Orchestrator:
         return "kept", path, text
 
     def _noted_in_run(self, key, note):
-        """Whether the handoff note file note, named for the Codex subagent key, was written in the run of it that
-        just ended: the file is there and was changed since that run started (_worker_started), or that start is
-        not known. A Codex subagent keeps its thread for every run, so a run the agent carried on after the note
-        was written that ends with no new note is a result, posted as a Claude Code worker's later run is; one asked
-        to stop again that writes its note again is not."""
+        """Whether the handoff note file note, named for the worker key, was written in the run of it that just
+        ended: the file is there and was changed since that run started (_worker_started), or that start is not
+        known. A worker the agent carries on after its note was written (a Codex subagent in its thread, a Claude Code
+        worker in a run of its own, found by its ID: _note_for) has the note of its earlier run: a run that ends with
+        no new note is a result, posted as any worker's is; one asked to stop again that writes its note again is
+        not."""
         try:
             written = os.path.getmtime(note)
         except OSError:
             return False
-        started = self._thread_runs.get(key)
+        started = self._run_starts.get(key)
         return started is None or written >= started
 
     def _running_workers(self):
@@ -5553,11 +5560,12 @@ class Orchestrator:
             return [(key, one["name"], self._card_for(key, one.get("id"), one["tag"], wait=False))
                     for key, one in self._workers.items()]
 
-    def _note_of(self, key):
+    def _note_of(self, key, ident=None):
         """The note file named for the worker key at the handoff (the record's
-        handoff notes), or None."""
-        marks = self._own().get("handoff")
-        return next((one["path"] for one in _notes(marks) if one.get("key") == key), None)
+        handoff notes), or, for a run of it under a key of its own, the one named
+        for the worker's earlier run, found by its ID ident (_note_for), or None."""
+        one = _note_for(_notes(self._own().get("handoff")), key, ident)
+        return one["path"] if one else None
 
     def _winding_late(self):
         """Whether a message to workers is owed a due conversation: a worker runs that has no note yet (the first

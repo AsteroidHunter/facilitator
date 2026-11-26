@@ -5347,7 +5347,7 @@ class CodexStopped(unittest.TestCase):
         self.mine._report_workers = lambda: None
         self.mine._worker_started("thread " + thread, {"name": "beta", "tag": self.card, "id": thread, "call": None,
                                                        "path": "/root/" + thread, "kind": "thread"})
-        return self.mine._thread_runs["thread " + thread]
+        return self.mine._run_starts["thread " + thread]
 
     def written(self, at):
         self.note.write_text("where the work is\n")
@@ -5379,6 +5379,109 @@ class CodexStopped(unittest.TestCase):
         # the note's file is not there (T3): its end is posted as any worker's is, as for a Claude Code worker
         self.mine._late(self.ended("T3"), self.card)
         self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
+
+
+class ClaudeLaterRuns(unittest.TestCase):
+    """A Claude Code worker stopped for the handoff that left its note gets nothing posted on its card, in whichever
+    run of it the note was written (Orchestrator._worker_ended). A run the agent carries on with SendMessage, or one that
+    takes a paused run's place, has a key of its own and the worker's ID, so its note is found by that ID (_note_for),
+    and it counts only if it was written since that run started (_noted_in_run); a run that ends with no new note is
+    a result, posted as any worker's is."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-claudelater-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.owner = Owner(self.root)
+        project = self.root / "demo"
+        project.mkdir()
+        self.note = self.root / "worker-1.md"
+        self.mine = lanes.Orchestrator(self.owner, "demo", "claude", "claude-opus-5-5-xhigh-irm-06-1", "", str(project),
+                                       "demo")
+        self.mine.client = TagClient()
+        self.card = lanes._Hand({"box": "c1"}, None, "a message about a card")
+        self.owner.record.put({"lane": "demo", "handoff": {
+            "stage": "winding", "since": 1, "doc": None, "tries": 0, "late": False, "notes": [
+                {"key": "toolu_1", "card": "c1", "name": "beta", "path": str(self.note), "id": "a1", "told": 1},
+                {"key": "toolu_3", "card": "c3", "name": "gamma", "path": str(self.root / "worker-3.md"), "id": "a3",
+                 "told": 1}]}})
+        self.mine._record_workers = lambda reconcile=True: None
+        self.mine._live = lambda: None
+        self.mine._report_workers = lambda: None
+        self.mine._read_ref = lambda result: None
+        self.mine._settle_ends = lambda: None
+
+    def info(self, key, ident):
+        return {"name": "beta", "tag": self.card, "id": ident, "task": ident, "run": "run-" + key, "call": "toolu_1",
+                "path": None, "kind": "task", "prompt": None}
+
+    def start(self, key, ident="a1"):
+        """A run of the worker starts (a first run under the Agent call's key, a later one under a SendMessage
+        call's); a time at or after its start."""
+        self.mine._worker_started(key, self.info(key, ident))
+        return time.time()
+
+    def end(self, key, ident="a1", status="completed"):
+        self.mine._worker_ended(key, self.info(key, ident), status)
+
+    def written(self, at):
+        self.note.write_text("where the work is\n")
+        os.utime(self.note, (at, at))
+
+    def posted(self):
+        return [one.key for one in self.mine._results]
+
+    def kept(self):
+        return any("left its note, so nothing is posted" in n for n in self.owner.notes)
+
+    def test_a_run_that_writes_its_note_under_its_own_key_has_nothing_posted(self):
+        self.written(self.start("toolu_1") + 1)
+        self.end("toolu_1")
+        self.assertEqual(self.posted(), [])
+        self.assertTrue(self.kept(), self.owner.notes)
+
+    def test_a_worker_told_to_stop_whose_note_was_never_written_is_posted_as_before(self):
+        self.start("toolu_3", "a3")
+        self.end("toolu_3", "a3")
+        self.assertEqual(self.posted(), ["toolu_3"])
+
+    def test_a_worker_the_handoff_never_named_is_posted_as_before(self):
+        self.written(time.time() - 60)      # the note of another worker, which ended before
+        self.start("toolu_9", "a9")
+        self.end("toolu_9", "a9")
+        self.assertEqual(self.posted(), ["toolu_9"])
+
+    def test_a_paused_run_the_agent_sent_on_to_write_its_note_has_nothing_posted(self):
+        # the worker waits on background work and pauses; the agent has it write its note with SendMessage, a run
+        # under a key of its own that takes the paused one's place
+        self.start("toolu_1")
+        self.end("toolu_1", status=acp.PAUSED)
+        self.assertEqual(self.posted(), [])
+        self.written(self.start("toolu_send") + 1)
+        self.assertNotIn("toolu_1", self.mine._workers)
+        self.end("toolu_send")
+        self.assertEqual(self.posted(), [])
+        self.assertTrue(self.kept(), self.owner.notes)
+
+    def test_a_run_carried_on_after_its_note_that_stops_again_with_its_note_has_nothing_posted(self):
+        # stopped for the handoff with its note, then carried on, its handoff still winding: asked to stop again, it
+        # writes its note again in this run
+        self.written(self.start("toolu_send") + 1)      # the first run's note file, written again in this run
+        self.end("toolu_send")
+        self.assertEqual(self.posted(), [])
+        self.assertTrue(self.kept(), self.owner.notes)
+
+    def test_a_run_carried_on_after_its_note_that_finishes_with_no_new_note_is_posted(self):
+        # the note is from the run before: this run's end is the worker's result
+        self.written(time.time() - 60)
+        self.start("toolu_send")
+        self.end("toolu_send")
+        self.assertEqual(self.posted(), ["toolu_send"])
+        self.assertFalse(self.kept(), self.owner.notes)
+
+    def test_the_start_of_a_run_that_ended_is_not_kept(self):
+        self.start("toolu_send")
+        self.end("toolu_send")
+        self.assertNotIn("toolu_send", self.mine._run_starts)
 
 
 # -- the lane's switch to the other agent, with its parts scripted ---------------------------
