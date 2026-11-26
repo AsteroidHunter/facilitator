@@ -4825,19 +4825,31 @@ class CodexStopped(unittest.TestCase):
         self.mine._report_workers = lambda: None
         self.mine._worker_started("thread " + thread, {"name": "beta", "tag": self.card, "id": thread, "call": None,
                                                        "path": "/root/" + thread, "kind": "thread"})
+        return self.mine._thread_runs["thread " + thread]
+
+    def written(self, at):
+        self.note.write_text("where the work is\n")
+        os.utime(self.note, (at, at))
 
     def test_a_subagent_run_again_after_its_note_was_written_is_told_of_as_before(self):
         # Codex keeps the thread for a later run (a followup the agent sent once the note was written): that run's end
         # is a result, as a Claude Code worker's later run, which has a key of its own, is
+        self.written(time.time() - 60)
         self.started("T1")
         self.mine._late(self.ended("T1"), self.card)
         self.assertEqual(self.mine._late_work, [("c1", "Complete subagent", "completed")])
 
-    def test_a_subagent_run_again_before_its_note_was_written_has_nothing_told_or_posted(self):
-        # the message to stop it carried an ended thread on: it writes its note in that run, which stays unposted
+    def test_a_subagent_run_again_that_writes_its_note_again_has_nothing_told_or_posted(self):
+        # carried on while its handoff was winding, it is asked to stop again, and writes its note again
+        self.written(time.time() - 60)
+        self.written(self.started("T1") + 1)
+        self.mine._late(self.ended("T1"), self.card)
+        self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+
+    def test_a_subagent_that_writes_its_note_in_the_run_that_ends_has_nothing_told_or_posted(self):
+        # the run the message to stop it reached (or carried on, when it had ended) writes the note, then ends
         self.note.unlink()
-        self.started("T1")
-        self.note.write_text("where the work is\n")
+        self.written(self.started("T1") + 1)
         self.mine._late(self.ended("T1"), self.card)
         self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
 

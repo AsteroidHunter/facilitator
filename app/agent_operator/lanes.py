@@ -1745,7 +1745,7 @@ class Orchestrator:
         self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
         self._handoffs_why = None       # why its session was opened without it, or None
         self._wake_left = ()            # (name, card, path) of the notes its first message after a handoff listed
-        self._run_past_note = set()     # keys of Codex subagents run again after their handoff note was written (_late)
+        self._thread_runs = {}          # a Codex subagent's key -> when its latest run started (time.time(), _late)
 
     # -- starting
     def start(self, table, previous=None, wake=None):
@@ -4001,8 +4001,8 @@ class Orchestrator:
         of the turn the call was started in, when known: the work's card, but
         for a Codex subagent's (its thread, agentThreadId) that the agent tied
         to a card (_named_card, never waited for here); nothing is told or posted
-        for one stopped for a handoff that left its note (_note_of), unless it
-        was run again after the note was written (_worker_started). The Claude
+        for one stopped for a handoff that left its note in the run that ended
+        (_note_of, _noted_in_run). The Claude
         agent's workers are followed by their own ends (_worker_ended)."""
         if (self.table.get(self.agent) or {}).get("late_work") != agents.LATE_WAKE:
             return
@@ -4011,11 +4011,9 @@ class Orchestrator:
         thread = raw.get("agentThreadId")
         if isinstance(thread, str) and thread:
             note = self._note_of("thread " + thread)
-            if note is not None and os.path.isfile(note) and "thread " + thread not in self._run_past_note:
+            if note is not None and self._noted_in_run("thread " + thread, note):
                 # a Codex subagent's end comes only as late work, so the check a Claude Code worker's end makes
-                # (_worker_ended) is made here: stopped for the handoff, with its note left, nothing is posted. One
-                # the agent ran again after its note was written keeps its thread, so that run's end is a result, as
-                # a Claude Code worker's later run, which has a key of its own, is
+                # (_worker_ended) is made here: stopped for the handoff, with its note left, nothing is posted
                 self.owner.note("a Codex subagent stopped for the handoff left its note, so nothing is posted for it "
                                 "(lane %s)" % self.lane)
                 return
@@ -4393,9 +4391,8 @@ class Orchestrator:
         a worker for the card the agent named for it, else the card of the
         turn it was started in, which the record keeps (workers) with its ID,
         so a restart tells the agent of it. A Codex subagent (kind thread) is
-        one too: it counts as work, and the record names its thread and path;
-        one that starts when its handoff note is already written was run again
-        after it stopped for the handoff, so its end is posted (_late)."""
+        one too: it counts as work, and the record names its thread and path,
+        and when the run started is kept, for its end (_noted_in_run)."""
         with self._ask_lock:
             # a run of a worker that paused (acp.PAUSED) told by a call of its own replaces the paused one
             for other in [k for k, one in self._workers.items() if k != key and one.get("paused")
@@ -4404,9 +4401,7 @@ class Orchestrator:
             self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
             self._workers[key]["kind"] = info.get("kind") or "task"
         if info.get("kind") == "thread":
-            note = self._note_of(key)
-            if note is not None and os.path.isfile(note):
-                self._run_past_note.add(key)    # run again after its handoff note was written: its end is posted (_late)
+            self._thread_runs[key] = time.time()    # its note, if any, counts for its end once written since (_late)
         self._record_workers()
         self._live()
         self._report_workers()
@@ -5355,6 +5350,19 @@ class Orchestrator:
             _owner_only(one["path"])        # the notes it names are this account's alone too
         self.owner.list_doc(self.lane, path)
         return "kept", path, text
+
+    def _noted_in_run(self, key, note):
+        """Whether the handoff note file note, named for the Codex subagent key, was written in the run of it that
+        just ended: the file is there and was changed since that run started (_worker_started), or that start is
+        not known. A Codex subagent keeps its thread for every run, so a run the agent carried on after the note
+        was written that ends with no new note is a result, posted as a Claude Code worker's later run is; one asked
+        to stop again that writes its note again is not."""
+        try:
+            written = os.path.getmtime(note)
+        except OSError:
+            return False
+        started = self._thread_runs.get(key)
+        return started is None or written >= started
 
     def _running_workers(self):
         """[(key, name, card)] of each worker running now, oldest first."""
