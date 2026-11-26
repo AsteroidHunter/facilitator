@@ -1640,16 +1640,18 @@ function standLanded(stand, real){
   }
   const later = standKept(stand);
   standForget(stand);
+  // a made-up name is asked of the board as its own to give (pick=), a typed one goes as the words
+  const madeUp = typeof later.name === "string" && !!later.madeUp && !!later.name;
   if (typeof later.name === "string"){
-    // a made-up name is asked of the board as its own to give (pick=), a typed one goes as the words
-    const madeUp = !!later.madeUp && !!later.name;
     fetch("/title?box=" + encodeURIComponent(real) + (madeUp ? "&pick=" + encodeURIComponent(later.name) : ""),
       later.name && !madeUp ? { method: "POST", body: later.name } : { method: "POST" })
       .then(() => poll()).catch(() => {});
   }
-  // and a made-up name shown on the stand-in stays on the board's card until the board has named it
-  const shown = madeUpShown.get(stand);
-  if (shown !== undefined){ madeUpShown.delete(stand); madeUpShown.set(real, shown); }
+  // and a made-up name shown on the stand-in stays on the board's card until the board has named it,
+  // the one kept with the stand-in too, for a page loaded again since it was shown
+  const shown = madeUpShown.get(stand) ?? (madeUp ? later.name : undefined);
+  madeUpShown.delete(stand);
+  if (shown !== undefined) madeUpShown.set(real, shown);
   // a card sent on before it was made keeps its place in the list (holdListOrder) under the board's id
   const held = typeof heldOrder === "undefined" ? null : heldOrder?.cards.get(stand);
   if (held){ heldOrder.cards.delete(stand); heldOrder.cards.set(real, { ...held, id: real }); }
@@ -1728,19 +1730,26 @@ function madeUpName(){
   const from = free.length ? free : MADE_UP_NAMES;
   return from[Math.floor(Math.random() * from.length)];
 }
+// the card records this page wrote a held name into. a pass over one of them again (flagRepaint
+// draws the record held) brings no word of the board's, and is not read as the board naming the card
+const madeUpWritten = new WeakSet();
 // the card shows the name now, and its record says so too, so a pass drawn from the record before
-// the next reading draws the same name
+// the next reading draws the same name. a stand-in's record is given it by the page that draws the
+// stand-ins (standGate, standHooks.named), which draws its ticket with it
 function madeUpHold(id, name){
   madeUpShown.set(id, name);
+  if (isStandIn(id)) return;
   const rec = typeof lastState === "undefined" ? null : stateBoxOf(id);
-  if (rec && !rec.title) rec.title = name;
+  if (rec && !rec.title){ rec.title = name; madeUpWritten.add(rec); }
 }
 function holdNamesPass(state){
   for (const [id, name] of [...madeUpShown]){
-    if (isStandIn(id)) continue;   // a stand-in carries its name in its own record (standKeep)
+    // a stand-in carries its name in its own record (standKeep); one dropped, or named by the reader, lets it go
+    if (isStandIn(id)){ if (standKept(id).name !== name) madeUpShown.delete(id); continue; }
     const b = state.boxes.find(x => x.id === id);
+    if (b && madeUpWritten.has(b)) continue;
     if (!b || b.title) madeUpShown.delete(id);   // the card is gone, or the board has named it
-    else b.title = name;
+    else { b.title = name; madeUpWritten.add(b); }
   }
 }
 // The card on screen stands raised, wearing its drop shadow, for as long as it

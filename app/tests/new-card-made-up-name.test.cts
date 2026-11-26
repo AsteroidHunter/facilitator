@@ -65,7 +65,14 @@ function page() {
   sandbox["window"] = sandbox;   // the stand-ins' gate wraps window.fetch, which is fetch
   const ctx = vm.createContext(sandbox);
   vm.runInContext(LOGIC, ctx, { filename: "card-logic.js" });
-  vm.runInContext("standHooks.named = (stand, name) => named.push(stand + ' ' + name);", Object.assign(ctx, { named }));
+  // the pages' own hook (standNamed in m.html, its twin in index.html): a stand-in record already
+  // wearing the name is left as it is and its ticket is not drawn again
+  vm.runInContext(`standHooks.named = (stand, name) => {
+    const rec = lastState.boxes.find(b => b.id === stand);
+    if (!rec || rec.title === name) return;
+    rec.title = name;
+    named.push(stand + ' ' + name);
+  };`, Object.assign(ctx, { named }));
   const run = <T,>(code: string): T => vm.runInContext(code, ctx);
   return { ctx, run, sent, named, title, store,
     // the name box opens on the new card, and lets go with nothing typed in it
@@ -97,6 +104,12 @@ test("a reading taken before the board had the name does not take it off the car
   const early = { boxes: [{ id: "m1", title: "Acorn Imp Heist" }, { id: "m9", title: "" }] };
   p.run<(s: object) => object>("holdFlags")(early);
   assert.equal(early.boxes[1].title, shown, "the card read still nameless keeps the name the page shows");
+  // the reading held drawn again (flagRepaint, after a tap on any card) wears the name the page wrote
+  // into it, which is no word of the board's: the hold stays for the next reading
+  p.run<(s: object) => object>("holdFlags")(early);
+  const again = { boxes: [{ id: "m1", title: "Acorn Imp Heist" }, { id: "m9", title: "" }] };
+  p.run<(s: object) => object>("holdFlags")(again);
+  assert.equal(again.boxes[1].title, shown, "a redraw of the reading held ended the hold");
   const named = { boxes: [{ id: "m1", title: "Acorn Imp Heist" }, { id: "m9", title: "Willow Wisp Detour" }] };
   p.run<(s: object) => object>("holdFlags")(named);
   assert.equal(named.boxes[1].title, "Willow Wisp Detour", "the board's own title is the card's");
@@ -116,6 +129,28 @@ test("a name typed after a made-up one is the card's, and goes up as the words",
   const early = { boxes: [{ id: "m9", title: "" }] };
   p.run<(s: object) => object>("holdFlags")(early);
   assert.equal(early.boxes[0].title, "", "no made-up name is held over a typed one");
+});
+
+test("a page loaded again before the card was made still holds the made-up name kept with the stand-in", () => {
+  const p = page();
+  p.walkAway();
+  const shown = p.title.textContent;
+  p.run("madeUpShown.clear()");   // what a reload forgets: the stand-in's kept name stays (standKeep)
+  p.run(`standLanded(${JSON.stringify(STAND)}, "m9")`);
+  assert.deepEqual(p.sent, [{ url: "/title?box=m9&pick=" + encodeURIComponent(shown), body: undefined }]);
+  const early = { boxes: [{ id: "m9", title: "" }] };
+  p.run<(s: object) => object>("holdFlags")(early);
+  assert.equal(early.boxes[0].title, shown, "the card read still nameless keeps the name kept with its stand-in");
+});
+
+test("a stand-in dropped before it was made lets its made-up name go", () => {
+  const p = page();
+  p.walkAway();
+  const shown = p.title.textContent;
+  assert.equal(p.run("madeUpShown.size"), 1);
+  p.run(`standForget(${JSON.stringify(STAND)})`);   // what the pages' drop does (dropCreate, macDropCreate)
+  p.run<(s: object) => object>("holdFlags")({ boxes: [{ id: "m1", title: "Acorn Imp Heist" }] });
+  assert.equal(p.run("madeUpShown.size"), 0, `"${shown}" is still kept from the next made-up name`);
 });
 
 test("the page's made-up names are the board's, name for name", () => {
