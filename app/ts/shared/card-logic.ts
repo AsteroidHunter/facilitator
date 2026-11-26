@@ -6483,7 +6483,8 @@ function sentExactScale(node: Element, rect: { width: number; height: number }){
 // box's own easing where the box changes with the words, all from the change's
 // start. A word both hold that stands where it stood is drawn by now alone,
 // and one that has moved along its own line slides there on now from where it
-// stood, on its own offset (position:relative, which lays nothing out again).
+// stood, drawn by a span of its own (.sentslide) set in now beside it, which
+// lays nothing out again.
 // A word that goes and the one in its place roll, as a flip-board letter
 // does: the one going slides up out of its line while the one coming slides
 // up into it from below, each cut off at the line's top and foot, so the two
@@ -6507,7 +6508,9 @@ function sentExactScale(node: Element, rect: { width: number; height: number }){
 // messages of each copy, inside its own cut, was up and out and now up and
 // in, by the taller of the two. Answers the animations, each named "reword",
 // every one on one clock from the change's start, and how long the change
-// runs (total)
+// runs (total). Every one moves a transform and nothing else, so the
+// compositor runs it when the page is too busy to: a page that is busy at that
+// moment shows the change on its way and in, never stopped halfway
 // a send whose saved words the page worked out at the press changes in the
 // air from this moment of its flight, its typed words already off the typing
 // row, over SENT_SWAP_MS, so the change is in by 280ms, well before the
@@ -6582,7 +6585,7 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
             out.push({ node:child as Text, at:m.index, text:m[0], lines:rects.length, block:blockOf(child),
               top:rects.length ? rects[0].top : 0, bottom:rects.length ? rects[0].bottom : 0 });
           }
-        } else if (child.nodeType === 1 && !child.matches!(".answmark, svg, .sentroll")) walk(child);
+        } else if (child.nodeType === 1 && !child.matches!(".answmark, svg, .sentroll, .sentslide")) walk(child);
       }
     };
     if (measures) for (const row of copy.querySelectorAll(".answmsg")) walk(row);
@@ -6748,6 +6751,20 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     }
     if (item.in) item.in.one.word!.style.visibility = "hidden";
   }
+  // a word that has moved along its own line is drawn by a span of its own set
+  // in now beside it, whose word stays laid out unseen under it
+  const slides = items.filter(item => item.slide);
+  for (const item of slides){
+    const word = item.slide!.word, one = item.shift = document.createElement("span");
+    one.className = "sentslide";
+    one.textContent = word.textContent;
+    Object.assign(one.style, { left:"0px", top:"0px" });
+    word.parentNode!.insertBefore(one, word.nextSibling);
+    const style = decorated(word);
+    if (style) Object.assign(one.style, { textDecorationLine:style.textDecorationLine, textDecorationStyle:style.textDecorationStyle,
+      textDecorationColor:style.textDecorationColor, textDecorationThickness:style.textDecorationThickness, textUnderlineOffset:style.textUnderlineOffset });
+    word.style.visibility = "hidden";
+  }
   // where each box and each word in it stands as set down, read all at once
   for (const item of rolls){
     const place = item.inWas ? inA : inB, r = item.box!.getBoundingClientRect();
@@ -6759,6 +6776,13 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
       one.dy = (glyph.top - r.top) / place.s.y;
     }
   }
+  for (const item of slides){
+    const r = item.shift!.getBoundingClientRect();
+    item.set = inB.at(item.shift!);
+    range!.selectNodeContents(item.shift!.firstChild!);
+    const glyph = range!.getBoundingClientRect();
+    item.glyph = { x:(glyph.left - r.left) / inB.s.x, y:(glyph.top - r.top) / inB.s.y };
+  }
   // the moves: a box rides its place and ends a space before the next word on
   // its line; the words in it roll by the line's height
   for (const line of lines) line.items.sort((p, q) => (p.x0 + p.x1) - (q.x0 + q.x1) || p.n! - q.n!);
@@ -6766,20 +6790,32 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     const { line } = item as { line: SentRollLine }, next = line.items[line.items.indexOf(item) + 1];
     const edge: (f: number) => number = f => next ? next.x0 + (next.x1 - next.x0) * f - space + .5 : right;
     const left: (f: number) => number = f => item.x0 + (item.x1 - item.x0) * f - lead;
-    const box = item.box!;
-    Object.assign(box.style, { top:px(line.top - item.set!.y), height:px(line.height) });
-    go(box, [0, 1].map(f => ({ left:px(left(f) - item.set!.x), width:px(Math.max(0, edge(f) - left(f))) })));
+    // all of it moves by transform, which the compositor draws on its own, so
+    // a page too busy to run its scripts for a while still shows each frame of
+    // the change in its place and never stops halfway (left, top and width,
+    // which the page itself lays out again every frame, stopped with it, the
+    // words of a line left half rolled over the line above it). the box is
+    // as wide as its two ends need and stands at the left of both; only its
+    // right edge, the cut a space before the next word, is moved, by sliding
+    // the whole box and taking the slide off the words in it again, so
+    // nothing is cut at its left, where the words begin a lead in from where
+    // the box began
+    const box = item.box!, reach = [0, 1].map(f => left(f) + Math.max(0, edge(f) - left(f)));
+    const lo = Math.min(left(0), left(1)), room = Math.max(...reach) - lo + 2;
+    const slid = reach.map(end => end - room - lo);
+    Object.assign(box.style, { left:px(lo - item.set!.x), top:px(line.top - item.set!.y), width:px(room), height:px(line.height) });
+    go(box, slid.map(x => ({ transform:"translateX(" + px(x) + ")" })));
     for (const one of item.spans!){
-      const y = one.word.box.y - line.top - one.dy!;
-      one.span.style.left = px(lead - one.dx!);
-      go(one.span, one.side === "out" ? [{ top:px(y) }, { top:px(y - line.height) }] : [{ top:px(y + line.height) }, { top:px(y) }]);
+      const y = one.word.box.y - line.top - one.dy!, by = one.side === "out" ? [0, -line.height] : [line.height, 0];
+      Object.assign(one.span.style, { left:px(lead - one.dx!), top:px(y) });
+      go(one.span, [0, 1].map(f => ({ transform:"translate(" + px(left(f) - lo - slid[f]) + "," + px(by[f]) + ")" })));
     }
   }
   was.style.visibility = "hidden";
-  for (const { slide } of items){
-    if (!slide) continue;
-    slide.word.style.position = "relative";
-    go(slide.word, [{ left:px(slide.dx), top:px(slide.dy) }, { left:"0px", top:"0px" }]);
+  for (const item of slides){
+    const { word, dx, dy } = item.slide!, one = item.shift!, to = inB.at(word);
+    Object.assign(one.style, { left:px(to.x - item.set!.x - item.glyph!.x), top:px(to.y - item.set!.y - item.glyph!.y) });
+    go(one, [{ transform:"translate(" + px(dx) + "," + px(dy) + ")" }, { transform:"translate(0px,0px)" }]);
   }
   return { runs, total:length };
 }
