@@ -1045,7 +1045,9 @@ class Workers(unittest.TestCase):
 
     def test_a_quit_while_workers_are_being_stopped_for_the_handoff_tells_the_agent_of_the_handoff_and_the_notes(self):
         # Nov 16: the old conversation was brought back with the usual message to carry its workers on, which said
-        # nothing of the handoff or of the notes, and the stop was not repeated until the 10 minutes had passed
+        # nothing of the handoff or of the notes, and the stop was not repeated until the 10 minutes had passed. Now
+        # it is told of the handoff and each one's note, and judges as it did when first told: one it let run on to
+        # finish may be carried on, by the usual rules, and every other one stays stopped, its note written
         mine, lane, _ = self.handing_off("quit-winding", {"stop": []}, FAKE_ACP_CARRY_ONLY_CARDS="1")
         alpha, beta = self.due_with_workers(mine, lane)
         wound = self.logged("wind_down")[0]
@@ -1062,10 +1064,11 @@ class Workers(unittest.TestCase):
             self.assertTrue(until(lambda: told(card), 40), (again.notes[-10:], self.prompts_seen()[-4:]))
             text = told(card)[0]
             self.assertIn("This conversation is due for a handoff", text)
-            self.assertIn("Do not carry any of them on and start no new worker.", text)
             self.assertIn("- %s, for card %s: %s (not written yet)" % (name, card, notes[name]), text)
-            self.assertIn("The handoff doc is asked for next.", text)
-            self.assertNotIn("SendMessage", text)
+            self.assertIn("- A worker you let run on, expecting it to finish within 10 minutes: you may carry it on",
+                          text)
+            self.assertIn("- Every other worker: leave it stopped and start no new worker in its place.", text)
+            self.assertIn("The handoff doc is asked for once no worker runs.", text)
         # the doc is asked for once the turns that tell it end
         self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), again.notes[-10:]))
 

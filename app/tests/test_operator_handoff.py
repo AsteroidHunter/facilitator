@@ -4865,11 +4865,14 @@ class BeforeTheDoc(MomentCase):
         self.assertTrue(self.mine._moment())
         self.assertEqual(len(self.client.sent), 2)
         self.assertIn("These were given 10 minutes to end and are still running. Stop each one now", self.client.sent[1])
-        # and every 10 minutes after that, as often as it takes
+        # and every 10 minutes after that, as often as it takes, with when it was asked, the agent seeing to each
         self.tick(lanes.HANDOFF_FINISH)
         self.assertEqual(self.mine._listen_wait(), (0, True, True))
         self.assertTrue(self.mine._moment())
         self.assertEqual(len(self.client.sent), 3)
+        self.assertIn("These were asked to stop 10 minutes ago and are still running, so the handoff doc still waits "
+                      "for them. Check on each one", self.client.sent[2])
+        self.assertNotIn("Stop each one now", self.client.sent[2])
         # once it ends, the doc is asked for at the next safe moment
         self.client.tasks, self.client.work = [], []
         self.tick(lanes.HANDOFF_BLOCK_GAP)
@@ -4965,8 +4968,17 @@ class BeforeTheDoc(MomentCase):
             self.assertEqual(self.mine._listen_wait(), (0, True, True))
             self.assertTrue(self.mine._moment())
             self.assertEqual(len(self.client.sent), round_)
-            self.assertIn("These workers were given 10 minutes to finish and are still running. Stop each one now",
-                          self.client.sent[-1])
+            if round_ == 1:
+                self.assertIn("These workers were given 10 minutes to finish and are still running. Stop each one "
+                              "now", self.client.sent[-1])
+            else:
+                # asked to stop before: the facts, with when, and the agent checks on each, since one may be at
+                # just what it was asked, its commit or its note
+                self.assertIn("These workers were asked to stop 10 minutes ago and are still running, so the handoff "
+                              "doc still waits for them. Check on each one: one still committing its work or writing "
+                              "its note", self.client.sent[-1])
+                self.assertNotIn("Stop each one now", self.client.sent[-1])
+            self.assertIn("- alpha, started for card m1: note to %s" % (self.root / "note-k1.md"), self.client.sent[-1])
             self.assertFalse(self.mine._winding_late())
             self.tick(lanes.HANDOFF_FINISH - 1)
             self.assertFalse(self.mine._winding_late())
@@ -4986,6 +4998,84 @@ class BeforeTheDoc(MomentCase):
         self.assertEqual(len(self.client.sent), 2)
         self.assertIn("- beta,", self.client.sent[1])
         self.assertIn("A worker you expect to finish within 10 minutes", self.client.sent[1])
+
+    def test_the_log_says_what_the_doc_waits_for_as_any_block_not_at_every_listen_call(self):
+        # while workers wind down the listen calls come every HANDOFF_LISTEN seconds: the line is said when it
+        # changes, and the same line again only every HANDOFF_BLOCK_EVERY (the log keeps 256 KB)
+        self.winding([self.note("k1", "alpha", int(self.wall[0]) - 30)], late=False)
+        self.run_worker("k1", "alpha")
+        self.mine._looked = True        # the moment was taken for them: they were told
+        for _ in range(10):
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+            self.tick(lanes.HANDOFF_LISTEN)
+        said = [n for n in self.owner.notes if "workers_told_to_stop" in n]
+        self.assertEqual(len(said), 1, said)
+        self.run_worker("k2", "beta")       # a change is said at the next look
+        self.mine._looked = True
+        self.mine._say_what_blocks("due", self.mine._winding_blocks)
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.mine._say_what_blocks("due", self.mine._winding_blocks)
+        said = [n for n in self.owner.notes if "workers_told_to_stop" in n]
+        self.assertEqual(len(said), 2, said)
+        self.assertIn("beta, not told yet", said[-1])
+
+    def test_a_later_run_of_a_worker_that_was_told_is_the_same_worker_and_is_not_told_as_a_new_one(self):
+        # the agent stops a worker that waits on its own background work, or has one write its note, with
+        # SendMessage: Claude Code tells that run by a call of its own, so a key of its own, with the worker's ID
+        self.report(150000)
+        self.run_worker("k1", "alpha")
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        path = self.stage()["notes"][0]["path"]
+        self.assertEqual(self.stage()["notes"][0]["id"], "id-k1")
+        del self.mine._workers["k1"]
+        self.mine._workers["toolu_send"] = {"name": "alpha", "tag": None, "id": "id-k1"}
+        self.assertFalse(self.mine._winding_late())
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1, "no message about a new worker, with a note file of its own")
+        self.assertEqual(len(self.stage()["notes"]), 1)
+        # its time counts from when the worker was told, and the stop now names the same note
+        self.tick(lanes.HANDOFF_FINISH)
+        self.assertTrue(self.mine._winding_late())
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertIn("Stop each one now", self.client.sent[1])
+        self.assertIn("- alpha, started for card", self.client.sent[1])
+        self.assertIn("note to %s" % path, self.client.sent[1])
+
+    def test_processes_a_told_background_command_starts_later_cost_no_message_of_their_own(self):
+        # a test run in the background starts a process for each file: each is that command's, told with it
+        self.report(150000)
+        shell = {"pid": 4242, "parent": 4200, "parent_command": "claude", "started": self.wall[0] - 30,
+                 "command": "/bin/zsh -c npm test"}
+        self.client.work = [shell]
+        self.mine._listen_wait()
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 1)
+        for pid in (4300, 4301, 4302):
+            self.client.work = [shell, {"pid": pid, "parent": 4242, "parent_command": "/bin/zsh -c npm test",
+                                        "started": self.wall[0], "command": "node --test file-%d.test.cts" % pid}]
+            for _ in range(2):
+                self.tick(lanes.HANDOFF_BLOCK_GAP)
+                self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))
+        self.assertEqual(len(self.client.sent), 1)
+        # a process of a branch of its own is told of as it is
+        self.client.work = [shell, {"pid": 5000, "parent": 4200, "parent_command": "claude", "started": self.wall[0],
+                                    "command": "sleep 1700"}]
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait()[:2], (lanes.HANDOFF_LISTEN, False))     # seen: not told at once
+        self.tick(lanes.HANDOFF_BLOCK_GAP)
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        self.assertEqual(len(self.client.sent), 2)
+        self.assertIn("- process 5000, started", self.client.sent[1])
+        self.assertNotIn("- process 4242,", self.client.sent[1])
 
     def test_a_record_an_earlier_operator_left_with_no_told_counts_its_workers_told_when_they_were_wound(self):
         notes = [{"key": "k1", "card": "m1", "name": "alpha", "path": str(self.root / "n1.md")}]
@@ -5114,7 +5204,7 @@ class BeforeTheDoc(MomentCase):
         self.assertEqual(len(self.client.sent), 1)
 
     # -- an agent brought back while its workers were being stopped is told of the handoff, not to carry them on
-    def test_a_conversation_brought_back_mid_stop_is_told_to_write_the_notes_and_not_to_carry_the_workers_on(self):
+    def test_a_conversation_brought_back_mid_stop_is_told_of_the_handoff_and_the_notes_and_judges_each_worker(self):
         note = self.root / "worker-a.md"
         self.winding([self.note("k1", "alpha", int(self.wall[0]) - 60, note)], late=False)
         claude, _ = self.claude_lane({})
@@ -5123,7 +5213,8 @@ class BeforeTheDoc(MomentCase):
         self.assertIsNone(claude._cut_off_handoff([], "m1"))
         handoff = claude._cut_off_handoff(workers, "m1")
         self.assertIsNotNone(handoff)
-        notes, day = handoff
+        notes, day, minutes = handoff
+        self.assertEqual(minutes, 10)
         self.assertEqual([(n[0], n[1], n[2]) for n in notes[:1]], [("alpha", "m1", str(note))])
         self.assertEqual(notes[1][:2], ("beta", "m1"))
         self.assertTrue(notes[1][2].startswith(str(self.mine.handoffs)), notes[1])
@@ -5135,11 +5226,21 @@ class BeforeTheDoc(MomentCase):
         self.assertIn("workers you started for card m1 were running", text)
         self.assertIn("- alpha (agent ID a1)", text)
         self.assertIn("This conversation is due for a handoff", text)
-        self.assertIn("Do not carry any of them on and start no new worker.", text)
         self.assertIn("- alpha, for card m1: %s (not written yet)" % note, text)
         self.assertIn("created: %s" % day, text)
-        self.assertIn("The handoff doc is asked for next.", text)
-        self.assertNotIn("SendMessage", text)
+        # a worker it let run on to finish may be carried on, by the usual rules; every other one stays stopped
+        self.assertIn("- A worker you let run on, expecting it to finish within 10 minutes: you may carry it on", text)
+        self.assertIn("- Every other worker: leave it stopped and start no new worker in its place. If its note is "
+                      "not written yet, write it now", text)
+        self.assertIn("To carry a worker on:\n- If you stopped it yourself", text)
+        self.assertIn("SendMessage", text)
+        self.assertNotIn("For each worker in the list:", text)
+        self.assertIn("The handoff doc is asked for once no worker runs.", text)
+        # the worker's later run, the one carried on, is the same worker: told when this message told it
+        record = {one["name"]: one for one in self.stage()["notes"]}
+        self.assertEqual(record["beta"]["id"], "a2")
+        claude._workers["toolu_resumed"] = {"name": "alpha", "tag": None, "id": "a1"}
+        self.assertFalse(claude._winding_late())
         # a conversation whose handoff is not winding is told as before
         self.owner.record.update("demo", handoff={"stage": "due", "since": 1, "doc": None, "tries": 0})
         self.assertIsNone(claude._cut_off_handoff(workers, "m1"))

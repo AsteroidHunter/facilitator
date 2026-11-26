@@ -439,8 +439,11 @@ end within HANDOFF_FINISH and stops every other, as it judges; nothing is cut
 off by the operator, and nothing of the turn is posted. A command is told of
 once it has been seen running for HANDOFF_BLOCK_GAP seconds (what ends at once
 costs no message), told of again, to stop now, HANDOFF_FINISH after, and again
-every HANDOFF_FINISH after that while it runs; one that starts later is told of
-as it is. The operator keeps this in memory (_bg_told): the commands end with the
+every HANDOFF_FINISH after that while it runs, then with when it was asked and
+the agent seeing to each (cards.BACKGROUND_AGAIN); one that starts later is told
+of as it is. A process is known by the first process of its branch, so what a
+command told of starts later (a test run's next file) is that command's. The
+operator keeps this in memory (_bg_told, _bg_late): the commands end with the
 agent's program. Workers running at the same time are told first, which the
 background work does not hold back. A message the agent refused is sent again
 (below, "Holds only time lifts"). The conversation takes cards again meanwhile.
@@ -472,10 +475,15 @@ the person's frontmatter (where the work is, what is done, what is left and
 the next step). How near done a worker is, is the agent's own judgement, the
 only one that knows the work; the operator bounds it: each worker is told when
 it first runs at a safe moment, the record keeping when (told, in its note's
-entry); one still running HANDOFF_FINISH after it was told is told to stop now,
-and again every HANDOFF_FINISH after that for as long as it runs, and one that
-started after the others were told is told at once, as they were, though they
-are not told again (_winding_late says one is owed). While the doc waits for
+entry, with the worker's ID); one still running HANDOFF_FINISH after it was told
+is told to stop now, and again every HANDOFF_FINISH after that for as long as it
+runs, then with when it was asked and the agent seeing to each, since one may
+still be at its commit or its note (cards.WIND_DOWN_AGAIN), and one that started
+after the others were told is told at once, as they were, though they are not
+told again (_winding_late says one is owed). A later run of a worker (one a
+SendMessage call carries on, or one that takes a paused run's place, told by a
+call of its own) is the same worker, by its ID (_note_for), and is not told as
+a new one. While the doc waits for
 workers the log says which, and when each was told (once every
 HANDOFF_BLOCK_EVERY seconds, or when it changes). A message the agent refused (a
 dropped network, a Mac that slept) told no worker: it is sent again at the next
@@ -622,13 +630,14 @@ conversation, picked up again, is ended for the same doc at its next safe
 moment, and the lane's next start tries the new conversation again. The
 operator's own end at any stage posts nothing and counts no failure, as for any
 agent: the stage stays, and goes on when the agent is brought back. One that
-comes back while its workers were being stopped (winding) is not told, as for
-workers any quit cut off, to carry them on: it is told the conversation is due
-for a handoff, that they are not to be carried on, which note each one's is (the
-note named for it, or a new one for a worker that started after the others were
-told: Orchestrator._cut_off_handoff, cards.CUT_OFF_HANDOFF), that each one not
-written yet is to be written now, and that the doc is asked for next. That
-message counts as the stop, told now. A switch of
+comes back while its workers were being brought to a close (winding) is told,
+with the workers any quit cut off, that the conversation is due for a handoff and
+which note each one's is (the note named for it, or a new one for a worker that
+started after the others were told: Orchestrator._cut_off_handoff,
+cards.CUT_OFF_HANDOFF), and judges as it did when first told: it may carry on,
+by the usual rules, a worker it let run on to finish within HANDOFF_FINISH, and
+leaves every other one stopped, writing each note not written yet; the doc is
+asked for once no worker runs. That message counts as the stop, told now. A switch of
 the agent model setting to the
 other agent ends the conversation before the safe moment (above), once it has
 written its switch doc (below); with a doc kept, the new conversation on the other agent starts from
@@ -1785,6 +1794,7 @@ class Orchestrator:
         self._look_net = False          # ... and only once the agent's own servers can be reached again
         self._bg_told = {}              # key of each background command, monitor or process of the agent's that a due
                                         # handoff told it of -> when (acp.clock), until it ends (_tell_background)
+        self._bg_late = set()           # ... those of them it was last told of to stop now
         self._bg_seen = {}              # the same keys -> when each was first seen running (acp.clock)
         self._bg_looked = None          # when the listen loop last looked at the agent's background work (acp.clock)
         self._handoff_skips = set()     # why a handoff did not start, as the log said, since the conversation became due
@@ -2528,14 +2538,17 @@ class Orchestrator:
             self._tell_workers_cut_off(card, workers, titles.get(card), True, cause=cause)
 
     def _cut_off_handoff(self, workers, card=None):
-        """(notes, day) for the messages that tell the agent of workers a quit cut off (cards.workers_cut_off_text,
-        workers_paragraph, crash_text), when this conversation's handoff was winding, so they were being stopped for it
-        (the record's handoff says winding), else None. notes is (name, card, note file, whether it is written) for
-        each of workers (the record's cut-off workers: name, card, ...): the note the handoff named for it, or, for a
-        worker with none (it started after the others were told), a new one, which the record keeps. The agent is not
-        told to carry them on: it writes each missing note, and the handoff goes on. The workers count as told now,
-        so the message to stop is not sent again for HANDOFF_FINISH, and a worker it starts all the same has no note
-        and is told at once (_wind_down). card: the card of a worker that names none."""
+        """(notes, day, minutes) for the messages that tell the agent of workers a quit cut off
+        (cards.workers_cut_off_text, workers_paragraph, crash_text), when this conversation's handoff was winding, so
+        they were being brought to a close for it (the record's handoff says winding), else None. notes is (name,
+        card, note file, whether it is written) for each of workers (the record's cut-off workers: name, card, id,
+        ...): the note the handoff named for it (by its ID, else its name), or, for a worker with none (it started
+        after the others were told), a new one, which the record keeps. The agent is told of the handoff and the
+        notes, and judges as it did when it was first told (cards.CUT_OFF_HANDOFF): it carries on a worker it let
+        run on, expecting it to finish within minutes (HANDOFF_FINISH), and leaves every other one stopped, writing
+        each missing note; the handoff goes on. The workers count as told now, so the message to stop is not sent
+        again for HANDOFF_FINISH; one carried on is a later run of the same worker (_note_for), and one started
+        afresh has no note and is told at once (_wind_down). card: the card of a worker that names none."""
         if not workers or self.handoffs is None:
             return None
         found, at = [], int(now())
@@ -2547,24 +2560,28 @@ class Orchestrator:
             taken = [one["path"] for one in notes]
             for one in workers:
                 name = one.get("name") if isinstance(one, dict) else str(one)
+                ident = one.get("id") if isinstance(one, dict) else None
                 mine = one.get("card") if isinstance(one, dict) and one.get("card") else card
-                note = next((n for n in notes if n.get("name") == name and n.get("card") == mine), None) \
+                note = (next((n for n in notes if n.get("id") == ident), None) if ident else None) \
+                    or next((n for n in notes if n.get("name") == name and n.get("card") == mine), None) \
                     or next((n for n in notes if n.get("name") == name), None)
                 if note is None:
                     path = _note_path(self.handoffs, self.lane, now(), taken)
                     if path is None:
                         continue
                     taken.append(path)
-                    note = {"key": "cut off %s" % (one.get("id") or name if isinstance(one, dict) else name),
-                            "card": mine, "name": name, "path": path}
+                    note = {"key": "cut off %s" % (ident or name), "card": mine, "name": name, "path": path,
+                            "id": ident}
                     notes.append(note)
-                note["told"] = at
+                elif ident and not note.get("id"):
+                    note["id"] = ident      # a note an earlier operator named: the run carried on is known by it
+                note["told"], note["late"] = at, False
                 found.append((note.get("name") or "a worker", note.get("card"), note["path"],
                               os.path.isfile(note["path"])))
             if not found:
                 return None
             self._record_own(handoff={**marks, "notes": notes, "wound": at, "late": False})
-        return found, _day(now())
+        return found, _day(now()), HANDOFF_FINISH // 60
 
     def _tell_workers_cut_off(self, card, workers, title, gone, held_open=False, cause=None):
         """Tell the agent, with no card attached, that Facilitator quit while
@@ -5073,7 +5090,7 @@ class Orchestrator:
             self._looked = False
             self._block_said = None
             self._look_at, self._look_net = None, False
-            self._bg_looked, self._bg_seen, self._bg_told = None, {}, {}
+            self._bg_looked, self._bg_seen, self._bg_told, self._bg_late = None, {}, {}, set()
             return wait, False, True
         can = HANDOFF_GOES_AHEAD and (step != "due" or self._handoff_places()[2] is None)
         short = min(wait, HANDOFF_LISTEN) if can else wait
@@ -5098,7 +5115,6 @@ class Orchestrator:
             with self._handed_lock:
                 kept = self._kept is not None
             return short, False, not (can and kept and self._turns_end_of_themselves()) or self._claims_owed()
-        self._block_said = None
         if self._looked and (self._looked == "late" or not self._winding_late()):
             # workers winding down for the doc: look again soon, so the doc and the "stop now" message come
             # within seconds of the last worker's end, not up to a whole call later; with none left running (a
@@ -5108,8 +5124,12 @@ class Orchestrator:
                 running = bool(self._workers)
             winding = running and isinstance(marks, dict) and marks.get("stage") == "winding"
             if winding:
+                # what the doc waits for is said as any block is: when it changes, and else every HANDOFF_BLOCK_EVERY
                 self._say_what_blocks(step, self._winding_blocks)
+            else:
+                self._block_said = None
             return (short if winding else self._until_look(wait)), False, True
+        self._block_said = None
         return 0, True, True
 
     def _look_later(self, network=False):
@@ -5455,13 +5475,13 @@ class Orchestrator:
             return False
         self._reconcile()
         with self._ask_lock:
-            keys = list(self._workers)
-        if not keys:
+            running = [(key, one.get("id")) for key, one in self._workers.items()]
+        if not running:
             return False
-        notes = {one["key"]: one for one in _notes(marks)}
+        notes = _notes(marks)
         at = int(now())
-        for key in keys:
-            told = _told_at(notes.get(key), marks)
+        for key, ident in running:
+            told = _told_at(_note_for(notes, key, ident), marks)
             if told is None or at - told >= HANDOFF_FINISH:
                 return True
         return False
@@ -5470,12 +5490,12 @@ class Orchestrator:
         """What a handoff waiting on the workers it told to stop says in the log (_say_what_blocks): each worker
         still running, the card it is for, and when it was last told."""
         marks = self._own().get("handoff")
-        notes = {one["key"]: one for one in _notes(marks)}
+        notes = _notes(marks)
         with self._ask_lock:
-            running = [(key, one.get("name") or key) for key, one in self._workers.items()]
-        rows = ['[%s, %s]' % (acp.one_line(name, 40), ("told to stop at %s" % _clock_of(_told_at(notes.get(key), marks)))
-                              if _told_at(notes.get(key), marks) is not None else "not told yet")
-                for key, name in running]
+            running = [(one.get("name") or key, _told_at(_note_for(notes, key, one.get("id")), marks))
+                       for key, one in self._workers.items()]
+        rows = ['[%s, %s]' % (acp.one_line(name, 40), "told to stop at %s" % _clock_of(told) if told is not None
+                              else "not told yet") for name, told in running]
         return [("workers_told_to_stop", "%d running: %s" % (len(rows), _rows(rows)))] if rows else []
 
     def _wind_down(self, marks, workers, handoffs, filled, percent):
@@ -5486,28 +5506,37 @@ class Orchestrator:
         worker's are, and to stop every other one at a clean point, each
         writing a note to a file the operator names for it in the project's
         handoffs folder (_note_path); nothing of the turn is posted, and the
-        record's handoff says winding, with each note's worker, card, file and
-        the time it was told (told). The agent takes cards again after it, and
-        the doc is asked for at the first safe moment with no worker running.
-        Each worker is told once, when it first runs at the moment; one still
-        running HANDOFF_FINISH after it was told is told to stop now, and again
-        every HANDOFF_FINISH after, as often as it takes; one that started
-        after the others were told is told at once, as the others were. A
-        message the agent refused (a dropped network, say) did not tell any:
-        it is sent again in HANDOFF_AGAIN seconds (_look_later). Workers all
-        told within their time are not told again."""
-        notes = {one["key"]: one for one in _notes(marks)}
-        listed, taken = [], [one["path"] for one in notes.values()]
+        record's handoff says winding, with each note's worker, card, file, ID,
+        the time it was told (told) and whether that was to stop now (late).
+        The agent takes cards again after it, and the doc is asked for at the
+        first safe moment with no worker running. Each worker is told once,
+        when it first runs at the moment; one still running HANDOFF_FINISH
+        after it was told is told to stop now, and one still running
+        HANDOFF_FINISH after that is told so again, with when it was asked,
+        every HANDOFF_FINISH for as long as it runs, the agent seeing to each
+        (cards.WIND_DOWN_AGAIN); one that started after the others were told
+        is told at once, as the others were. A later run of a worker (its
+        ID) is that worker (_note_for). A message the agent refused (a
+        dropped network, say) did not tell any: it is sent again in
+        HANDOFF_AGAIN seconds (_look_later). Workers all told within their
+        time are not told again."""
+        notes = _notes(marks)
+        listed, taken = [], [one["path"] for one in notes]
         at = int(now())
         fresh, overdue = [], []
+        with self._ask_lock:
+            ids = {key: one.get("id") for key, one in self._workers.items()}
         for key, name, card in workers:
-            one = notes.get(key)
+            one = _note_for(notes, key, ids.get(key))
             if one is None:
                 path = _note_path(handoffs, self.lane, now(), taken)
                 if path is None:
                     continue
                 taken.append(path)
-                one = notes[key] = {"key": key, "card": card, "name": name, "path": path, "told": None}
+                one = {"key": key, "card": card, "name": name, "path": path, "told": None, "id": ids.get(key)}
+                notes.append(one)
+            elif any(one is other for other in fresh + overdue):
+                continue        # two runs of one worker the list holds at once: it is named once
             told = _told_at(one, marks)
             if told is None:
                 fresh.append(one)
@@ -5518,22 +5547,25 @@ class Orchestrator:
         if not listed:
             self._say_what_blocks("due", self._winding_blocks)     # the doc waits for these, and the log says so
             return
+        # asked to stop before, and still running: the message says when, and leaves the agent to see to each
+        again = (at - max(_told_at(one, marks) for one in overdue)) // 60 \
+            if late and all(one.get("late") for one in overdue) else None
         tries = marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0
         since = marks["since"] if _whole(marks.get("since")) else int(now())
-        before = {one["key"]: one.get("told") for one in listed}
+        before = {one["key"]: dict(one) for one in listed}
         with self._handoff_lock:
             now_marks = self._own().get("handoff")
             if not (isinstance(now_marks, dict) and now_marks.get("stage") in ("due", "winding")):
                 return
             for one in listed:
-                one["told"] = at
+                one["told"], one["late"] = at, late
             self._record_own(handoff={"stage": "winding", "since": since, "doc": None, "tries": tries,
-                                      "wound": at, "late": late, "notes": list(notes.values())})
+                                      "wound": at, "late": late, "notes": notes})
         self.owner.note("asked the agent of lane %s to bring its %d running worker(s) to a close before its handoff%s"
                         % (self.lane, len(listed), ", now" if late else ""))
         tag = _HandoffTurn()
         text = cards.wind_down_text(filled, percent, [(one["name"], one["card"], one["path"]) for one in listed],
-                                    HANDOFF_FINISH // 60, late, _day(now()))
+                                    HANDOFF_FINISH // 60, late, _day(now()), again)
         try:
             turn = self.client.start_prompt(text, tag=tag)
         except acp.AcpError as problem:
@@ -5556,16 +5588,13 @@ class Orchestrator:
             self._looked = False        # the workers that started later are told next, at once
 
     def _untold(self, before):
-        """The message to workers was refused: each worker named in before ({key: when it was told before, or None})
-        is as it was before it, in the record's handoff, so it is told again."""
+        """The message to workers was refused: each worker's note entry named in before ({key: the entry as it was
+        before it}) is put back as it was, in the record's handoff, so it is told again."""
         with self._handoff_lock:
             marks = self._own().get("handoff")
             if not (isinstance(marks, dict) and marks.get("stage") == "winding"):
                 return
-            notes = _notes(marks)
-            for one in notes:
-                if one["key"] in before:
-                    one["told"] = before[one["key"]]
+            notes = [before.get(one["key"], one) for one in _notes(marks)]
             self._record_own(handoff={**marks, "notes": notes})
 
     def _background(self):
@@ -5592,9 +5621,12 @@ class Orchestrator:
         if (self.table.get(self.agent) or {}).get("group_check"):
             details = getattr(client, "new_process_details", None)
             if callable(details):
-                work = details(workers=True)
-                for one in sorted(work or [], key=lambda w: (w.get("started") or 0, w.get("pid") or 0)):
-                    found.append(("pid %s" % one.get("pid"), cards.BACKGROUND_PROCESS % (
+                work = details(workers=True) or []
+                parents = {one.get("pid"): one.get("parent") for one in work}
+                for one in sorted(work, key=lambda w: (w.get("started") or 0, w.get("pid") or 0)):
+                    # keyed by the first process of its branch: what a command told of starts later (a test run's
+                    # next file, say) is that command's, and costs no message of its own
+                    found.append(("pid %s" % _branch_head(one.get("pid"), parents), cards.BACKGROUND_PROCESS % (
                         one.get("pid"), _clock_of(one.get("started")), acp.masked(one.get("command"), BLOCK_SHOWN),
                         acp.masked(one.get("parent_command"), 40))))
             elif client.new_processes():
@@ -5629,6 +5661,7 @@ class Orchestrator:
         items = self._background()
         self._bg_seen = {key: self._bg_seen.get(key, at) for key, _ in items}
         self._bg_told = {key: told for key, told in self._bg_told.items() if key in self._bg_seen}
+        self._bg_late &= set(self._bg_told)
         overdue = [one for one in items if one[0] in self._bg_told and at - self._bg_told[one[0]] >= HANDOFF_FINISH]
         fresh = [one for one in items if one[0] not in self._bg_told and at - self._bg_seen[one[0]] >= HANDOFF_BLOCK_GAP]
         if overdue:
@@ -5639,7 +5672,8 @@ class Orchestrator:
         """At the safe moment of a due handoff held only by the agent's own background work (_owed_while_busy), in a
         turn of the operator's own with no card attached, the agent is told what still runs, each with the ID that
         stops it, and that the handoff doc is asked for once none of it runs: it lets run on what it expects to end
-        within HANDOFF_FINISH, and stops every other, as it judges; late, each one still running stops now. Nothing of
+        within HANDOFF_FINISH, and stops every other, as it judges; late, each one still running stops now, and one
+        told so before that still runs is told so again, with when it was asked (cards.BACKGROUND_AGAIN). Nothing of
         the turn is posted. The agent takes cards again after it. A message the agent refused (a dropped network,
         say) told it nothing: it is sent again in HANDOFF_AGAIN seconds (_look_later)."""
         handoffs, instructions, why = self._handoff_places()
@@ -5652,16 +5686,21 @@ class Orchestrator:
         use = self._own().get("usage")
         filled = _percent_of(use) if _over(use, percent) is not None else percent
         at = acp.clock()
-        before = {key: self._bg_told.get(key) for key, _ in items}
-        for key, _ in items:
+        keys = list(dict.fromkeys(key for key, _ in items))
+        # told to stop now before, and still running: the message says when, and leaves the agent to see to each
+        again = int(at - max(self._bg_told[key] for key in keys)) // 60 \
+            if late and all(key in self._bg_late for key in keys) else None
+        before = {key: (self._bg_told.get(key), key in self._bg_late) for key in keys}
+        for key in keys:
             self._bg_told[key] = at
+            (self._bg_late.add if late else self._bg_late.discard)(key)
         self.owner.note("asked the agent of lane %s to bring its %d background command(s) or process(es) to a close "
                         "before its handoff%s" % (self.lane, len(items), ", now" if late else ""))
         lines = [line for _, line in items[:BLOCK_ROWS]]
         if len(items) > BLOCK_ROWS:
             lines.append(cards.BACKGROUND_MORE % (len(items) - BLOCK_ROWS))
         tag = _HandoffTurn()
-        text = cards.background_text(filled, percent, lines, HANDOFF_FINISH // 60, late)
+        text = cards.background_text(filled, percent, lines, HANDOFF_FINISH // 60, late, again)
         try:
             turn = self.client.start_prompt(text, tag=tag)
         except acp.AcpError as problem:
@@ -5674,11 +5713,12 @@ class Orchestrator:
                 return
             self.owner.note("the agent of lane %s refused the turn that brings its background work to a close (%s); "
                             "it is sent again" % (self.lane, _short(turn.error)))
-            for key, told in before.items():
+            for key, (told, was_late) in before.items():
                 if told is None:
                     self._bg_told.pop(key, None)
                 else:
                     self._bg_told[key] = told
+                (self._bg_late.add if was_late else self._bg_late.discard)(key)
             self._look_later(network=self._network_dropped(turn.error))
         elif turn.blocked:
             self.owner.note("auto mode blocked %d step(s) in the turn that brings the background work of lane %s to a "
@@ -6851,6 +6891,28 @@ def _notes(marks):
     found = marks.get("notes") if isinstance(marks, dict) else None
     return [dict(one) for one in found or [] if isinstance(one, dict) and isinstance(one.get("path"), str)
             and isinstance(one.get("key"), str)]
+
+
+def _branch_head(pid, parents):
+    """The first process of the branch pid is in, among the processes parents ({pid: its parent's pid}) holds:
+    up from pid while its parent is one of them."""
+    for _ in range(len(parents)):
+        parent = parents.get(pid)
+        if parent is None or parent not in parents or parent == pid:
+            break
+        pid = parent
+    return pid
+
+
+def _note_for(notes, key, ident):
+    """The entry of notes (the record's handoff notes) named for the running worker key, whose ID (Claude Code's
+    task, Codex's thread) is ident: its own, else the one named for the same worker's earlier run. A run that a
+    SendMessage call carries on, or one that takes a paused run's place, is told by a call of its own, under a key
+    of its own, and is the same worker, told when that one was. None when there is neither."""
+    one = next((one for one in notes if one.get("key") == key), None)
+    if one is None and ident:
+        one = next((one for one in notes if one.get("id") == ident), None)
+    return one
 
 
 def _told_at(one, marks):
