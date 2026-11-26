@@ -339,6 +339,36 @@ CUT_OFF_END = ("End your turn once each worker is on its way. Nothing you write 
                "worker. Only if a job cannot go on at all, post on card %s yourself what happened and what is left, "
                "with the two calls the runbook gives for a reply.")
 CUT_OFF_CARD_END = "When a worker ends, what you write is posted on this card, as for any worker."
+# the frontmatter a worker's note starts with (a day, twice), in the messages that ask for notes
+NOTE_FRONTMATTER = ("Start each note with this YAML frontmatter, and set importance to one of ultra high, very "
+                    "high, high, medium, low or very low, and description to one or two plain sentences saying which "
+                    "work it holds:\n\n---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\n"
+                    "status: active\nimportance:\ndescription:\n---")
+# what comes before the rules above (carry each on) for workers a quit cut off while this conversation's
+# handoff was winding, so they were being brought to a close for it (lanes.py, Orchestrator._cut_off_handoff): the
+# agent judges as it did when it was first told, carrying on only one it let run on to finish (the rules above then
+# say how), and writing the note of every other one where it is not written yet, for the next conversation
+CUT_OFF_HANDOFF = ("This conversation is due for a handoff, so the project's work moves to a new conversation, which "
+                   "cannot reach these workers, and you were bringing them to a close for it when they stopped. "
+                   "These are the notes named for them:\n\n%s\n\n"
+                   "- A worker you let run on, expecting it to finish within %d minutes: you may carry it on, as "
+                   "below. What you write about its result when it ends is posted on its card, as for any worker, "
+                   "and the handoff doc is asked for once no worker runs.\n"
+                   "- Every other worker: leave it stopped and start no new worker in its place. If its note is not "
+                   "written yet, write it now from what you know of that worker's job and what it left (its branch, "
+                   "files and commits), holding where its work is, what is done, what is left and the next step, so "
+                   "that a fresh worker can carry on from the note alone. Leave a note that is written as it is. The "
+                   "next conversation starts a fresh worker from each note, and nothing about a worker stopped this "
+                   "way is posted on its card.\n\n"
+                   + NOTE_FRONTMATTER +
+                   "\n\nTo carry a worker on:\n%s")
+CUT_OFF_HANDOFF_ITEM = "- %s, for card %s: %s (%s)"
+CUT_OFF_HANDOFF_WRITTEN = "written"
+CUT_OFF_HANDOFF_MISSING = "not written yet"
+CUT_OFF_HANDOFF_END = ("End your turn once each worker you carry on is on its way and each other one's note is "
+                       "written. Nothing you write in answer to this message is posted. The handoff doc is asked for "
+                       "once no worker runs.")
+CUT_OFF_HANDOFF_CARD_END = "Then answer the card as asked above."
 # added for a card with a turn of the agent's still open at the quit, which the lane did not hold (the agent had
 # answered the card itself and went on, or was writing what a message with no card attached asked, a worker's
 # result say, which the operator would have posted)
@@ -421,11 +451,7 @@ RESULT_HELD = ("What you wrote about work you started for this card, which ended
 WIND_DOWN = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of its "
              "context window, at or above the auto-handoff threshold of %d%%, so the project's work moves to a new "
              "conversation, which cannot reach the workers you started. These workers are still running:\n\n%s\n\n"
-             "%s\n\n"
-             "Start each note with this YAML frontmatter, and set importance to one of ultra high, very high, high, "
-             "medium, low or very low, and description to one or two plain sentences saying which work it holds:"
-             "\n\n---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: active\nimportance:\n"
-             "description:\n---\n\n"
+             "%s\n\n" + NOTE_FRONTMATTER + "\n\n"
              "- In this turn, post nothing on any card, start no new worker or background command, and ask the "
              "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
              "project's newest free Omni ticket or a new one, and the turn waits for the answer.\n"
@@ -444,7 +470,48 @@ WIND_DOWN_LATE = ("These workers were given %d minutes to finish and are still r
                   "holding where its work is (branch and files), what is done, what is left and the next step, so "
                   "that a fresh worker can carry on from the note alone. Then stop it. Nothing about a worker "
                   "stopped this way is posted on its card.")
+# a stop now said again (each HANDOFF_FINISH after the last, for as long as they run): the facts, and the agent sees
+# to each, since one may be doing just what it was asked, its commit or its note
+WIND_DOWN_AGAIN = ("These workers were asked to stop %d minutes ago and are still running, so the handoff doc still "
+                   "waits for them. Check on each one: one still committing its work or writing its note to the note "
+                   "file listed for it above can finish that; stop any other one at a clean point, with its work "
+                   "committed and a short note written to that file, holding where its work is (branch and files), "
+                   "what is done, what is left and the next step, so that a fresh worker can carry on from the note "
+                   "alone. Nothing about a worker stopped this way is posted on its card.")
 WIND_DOWN_WORKER = "- %s, started for card %s: note to %s"
+# what a conversation due for a handoff is told while background work of its own still runs and nothing else of it does
+# (lanes.py, Orchestrator._tell_background): the new conversation cannot reach it, and the handoff doc is asked for
+# once none of it runs. The agent decides what to stop, and what a long-running one is still needed for
+BACKGROUND = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of its "
+              "context window, at or above the auto-handoff threshold of %d%%, so the project's work moves to a new "
+              "conversation, which cannot reach what runs in the background here. The handoff doc is asked for once "
+              "none of it runs, and these are still running:\n\n%s\n\n"
+              "%s\n\n"
+              "- In this turn, post nothing on any card, start no new worker or background command, and ask the "
+              "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
+              "project's newest free Omni ticket or a new one, and the turn waits for the answer.\n"
+              "- End your turn once each one has been dealt with. Cards reach you again meanwhile, and Facilitator "
+              "asks for the doc once nothing of yours runs; going past the auto-handoff threshold until then is "
+              "expected.")
+BACKGROUND_SOON = ("Bring each one to a close before the handoff:\n"
+                   "- One you expect to end within %d minutes: let it run.\n"
+                   "- Every other one: stop it, a background command or monitor with the tool that stops a "
+                   "background task (its ID is above), and a process with no ID by ending it. If you still need what "
+                   "it was doing or watching, take note of where that stands first, for the handoff doc.")
+BACKGROUND_LATE = ("These were given %d minutes to end and are still running. Stop each one now, a background "
+                   "command or monitor with the tool that stops a background task (its ID is above), and a process "
+                   "with no ID by ending it. If you still need what it was doing or watching, take note of where that "
+                   "stands first, for the handoff doc.")
+# the same, said again (as WIND_DOWN_AGAIN)
+BACKGROUND_AGAIN = ("These were asked to stop %d minutes ago and are still running, so the handoff doc still waits "
+                    "for them. Check on each one: one that did not stop with the tool that stops a background task "
+                    "(its ID is above) may need its process ended, and one you still need holds the handoff until it "
+                    "ends. If you still need what one was doing or watching, take note of where that stands first, "
+                    "for the handoff doc.")
+BACKGROUND_TASK = '- "%s" (a background command or monitor of yours, task ID %s)'
+BACKGROUND_CALL = '- %s (a tool call of yours that is still open, ID %s, started %s)'
+BACKGROUND_PROCESS = '- process %s, started %s: %s, run by %s'
+BACKGROUND_MORE = "- and %d more"
 # added to the handoff doc's message when workers stopped for the handoff left notes
 HANDOFF_NOTES = ("\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and "
                  "say that the next conversation starts a fresh worker from each note:\n%s")
@@ -1051,13 +1118,24 @@ def _worker_lines(workers, agent):
     return lines
 
 
-def _worker_rules(agent, cause=None):
+def _worker_rules(agent, cause=None, handoff=None):
     """What the agent does for each worker in a list: carry it on, or start a new one on the same job. cause: what
-    stopped the agent (cause_words), None for a real quit."""
-    return _say(CUT_OFF_RULES_FOR[_kind(agent)], cause) % (_say(CARRY_ON_FOR, cause), _say(NEW_WORKER_FOR, cause))
+    stopped the agent (cause_words), None for a real quit. handoff: (notes, day, minutes) when the workers were being
+    brought to a close for the conversation's handoff when they were cut off, notes (name, card, note file, whether
+    it is written) of each: one the agent let run on to finish within minutes may be carried on by the rules, and
+    every other one stays stopped, its missing note written (CUT_OFF_HANDOFF)."""
+    rules = _say(CUT_OFF_RULES_FOR[_kind(agent)], cause) % (_say(CARRY_ON_FOR, cause), _say(NEW_WORKER_FOR, cause))
+    if handoff is not None:
+        notes, day, minutes = handoff
+        listed = "\n".join(CUT_OFF_HANDOFF_ITEM % (name, card or UNKNOWN_CARD, place,
+                                                   CUT_OFF_HANDOFF_WRITTEN if written else CUT_OFF_HANDOFF_MISSING)
+                           for name, card, place, written in notes)
+        # the rules for carrying a worker on, without their first line ("For each worker in the list:")
+        return CUT_OFF_HANDOFF % (listed, minutes, day, day, rules.split("\n", 1)[1])
+    return rules
 
 
-def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open=False, cause=None):
+def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open=False, cause=None, handoff=None):
     """The message, with no card attached, telling the agent that Facilitator quit
     while workers it started for the card were running, which stopped them
     (workers: {name, id, call, path} of each, as the record keeps them; none
@@ -1074,7 +1152,10 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
     title (when the board shows it), to check what each left; one that had
     ended with what was written about it not posted (ended_unposted) says so
     on its line. cause: what stopped the agent
-    (cause_words), None for a real quit, which is the only time the words say Facilitator quit."""
+    (cause_words), None for a real quit, which is the only time the words say Facilitator quit. handoff: (notes,
+    day, minutes) when the workers were being brought to a close for the conversation's handoff (_worker_rules):
+    the handoff and its notes come first, the rules then say how to carry on one the agent let run on, and the end
+    of the message is the handoff's."""
     if gone:
         items = [(str(one.get("name") if isinstance(one, dict) else one).strip(),
                   CUT_OFF_GONE_ENDED_ITEM if isinstance(one, dict) and one.get("ended_unposted") else CUT_OFF_GONE_ITEM)
@@ -1084,33 +1165,41 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
         return _say(CUT_OFF_GONE_FOR, cause) % (card, named, listed, card)
     lines = _worker_lines(workers, agent)
     listed = "\n".join(lines) if lines else CUT_OFF_UNNAMED[_kind(agent)]
-    parts = [_say(CUT_OFF_OPEN_FOR, cause) % card, listed, _worker_rules(agent, cause), CUT_OFF_END % card]
+    parts = [_say(CUT_OFF_OPEN_FOR, cause) % card, listed, _worker_rules(agent, cause, handoff),
+             CUT_OFF_HANDOFF_END if handoff is not None else CUT_OFF_END % card]
     if held_open:
         parts.append(_say(CUT_OFF_OWN_TURN_FOR, cause) % card)
     return "\n\n".join(parts)
 
 
-def workers_paragraph(workers, agent, cause=None):
+def workers_paragraph(workers, agent, cause=None, handoff=None):
     """The paragraph that goes inside the hand-over of a card the lane still
     holds, when workers the agent started for it were cut off too (the rest
-    is again_text's): the list and the same rules as workers_cut_off_text."""
+    is again_text's): the list and the same rules as workers_cut_off_text
+    (handoff as there)."""
     listed = "\n".join(_worker_lines(workers, agent))
     first = CUT_OFF_CARD if not cause or cause == QUIT else _say(CUT_OFF_CARD_FOR, cause)
-    return "\n\n".join([first, listed, _worker_rules(agent, cause), CUT_OFF_CARD_END])
+    return "\n\n".join([first, listed, _worker_rules(agent, cause, handoff),
+                         CUT_OFF_HANDOFF_CARD_END if handoff is not None else CUT_OFF_CARD_END])
 
 
-def crash_text(claim, reason, subagents=(), agent="claude", cause=None):
+def crash_text(claim, reason, subagents=(), agent="claude", cause=None, handoff=None):
     """The prompt for a card handed straight back after the agent's program
     stopped while it worked on it: the card as prompt_text gives it, then
     CRASH_NOTE with why it stopped, and the workers that stopped with it, each on
     a line of its own with its ID, and the rules for carrying each on
     (workers_cut_off_text), when there were any. subagents: {name, id, path} of
-    each, or a name alone, as a record an earlier operator left has them."""
+    each, or a name alone, as a record an earlier operator left has them.
+    handoff: (notes, day, minutes) when they were being brought to a close for
+    the conversation's handoff (_worker_rules)."""
     note = CRASH_NOTE % reason if not cause or cause == QUIT else _say(FAILED_NOTE, cause)
     text = prompt_text(claim) + "\n\n" + note
     lines = _worker_lines(subagents, agent)
     if lines:
-        text += "\n\n" + "\n\n".join([CUT_OFF_CRASH, "\n".join(lines), _worker_rules(agent, cause)])
+        parts = [CUT_OFF_CRASH, "\n".join(lines), _worker_rules(agent, cause, handoff)]
+        if handoff is not None:
+            parts.append(CUT_OFF_HANDOFF_CARD_END)
+        text += "\n\n" + "\n\n".join(parts)
     return text
 
 
@@ -1631,16 +1720,33 @@ def _notes_text(notes):
                                      for name, card, place in notes)
 
 
-def wind_down_text(filled, threshold, workers, minutes, late, day):
+def wind_down_text(filled, threshold, workers, minutes, late, day, again=None):
     """The message, with no card attached, telling a conversation due for a
     handoff that workers it started still run: workers is (name, card, note
     file) of each; the ones it expects to end within minutes run on, and every
     other one writes its note and stops (WIND_DOWN_SOON), or, late, each one
-    still running stops now (WIND_DOWN_LATE). The notes take the person's
+    still running stops now (WIND_DOWN_LATE), or, again (the minutes since
+    they were asked to stop now), they were asked to stop that long ago and
+    the agent sees to each (WIND_DOWN_AGAIN). The notes take the person's
     frontmatter dated day (yyyymmdd). Nothing the turn writes is posted."""
     listed = "\n".join(WIND_DOWN_WORKER % (name, card or UNKNOWN_CARD, place) for name, card, place in workers)
-    rule = WIND_DOWN_LATE % minutes if late else WIND_DOWN_SOON % minutes
+    rule = WIND_DOWN_AGAIN % again if again is not None else WIND_DOWN_LATE % minutes if late \
+        else WIND_DOWN_SOON % minutes
     return WIND_DOWN % (filled, threshold, listed, rule, day, day)
+
+
+def background_text(filled, threshold, items, minutes, late, again=None):
+    """The message, with no card attached, telling a conversation due for a
+    handoff that background work of its own still runs and nothing else does:
+    items is one line (BACKGROUND_TASK, BACKGROUND_CALL, BACKGROUND_PROCESS) for
+    each; the ones it expects to end within minutes run on and it stops every
+    other one (BACKGROUND_SOON), or, late, each one still running stops now
+    (BACKGROUND_LATE), or, again (the minutes since it was asked to stop now),
+    it was asked that long ago and the agent sees to each (BACKGROUND_AGAIN).
+    Nothing the turn writes is posted."""
+    rule = BACKGROUND_AGAIN % again if again is not None else BACKGROUND_LATE % minutes if late \
+        else BACKGROUND_SOON % minutes
+    return BACKGROUND % (filled, threshold, "\n".join(items), rule)
 
 
 class Notice:

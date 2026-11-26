@@ -1634,6 +1634,8 @@ interface SentRollItem {
   x0: number;
   x1: number;
   slide?: { word: HTMLElement; dx: number; dy: number };
+  shift?: HTMLSpanElement;
+  glyph?: { x: number; y: number };
   out?: SentRollSide;
   in?: SentRollSide;
   host?: HTMLElement | null;

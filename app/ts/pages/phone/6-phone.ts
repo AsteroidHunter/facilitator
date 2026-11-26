@@ -713,6 +713,7 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
     const rawReply = replyFull(b);
+    const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
     // words for it, a turning symbol and a word, as on the desktop and with the
     // same word for the same answer (sentTyping in card-logic.js), drawn first, so
@@ -755,6 +756,10 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     if (!waits && !stale){
       syncSentPhone(el, b);
       el.sentDrawnAt = state.fetchedAt || 0;   // the reading the panel stands on (sentCatchUp)
+    } else if (!waits && answerNew){
+      // but the new answer it brings is drawn, and the messages it was given leave the panel with it
+      el.sentItems = sentUnanswered(el.sentItems, b);
+      drawSent(el, b.id);
     }
     // and the panel over the answer: the reply the card is showing, and the
     // messages the board recorded that reply was given. while an older page is
