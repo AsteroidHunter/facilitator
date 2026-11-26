@@ -582,6 +582,26 @@ Endpoints:
                                nothing. Takes op= like the other agent writes
   POST /unsettle?box=ID&agent=NAME -> take the mark off, or a held one, the card
                                waiting on the person again as it did before
+  POST /nest?box=ID&under=ID&agent=NAME -> hang a card under another card of its
+                               project, or move it from the card it hangs
+                               under to another: the join an agent's asks for::
+                               makes (see question cards), stored the same way
+                               and drawn the same on the Mac and the phone, a
+                               card under one card at a time. 403 for a page, a
+                               card of another project or one that is not the
+                               key's (through a server's door); 400 for a card
+                               not on the board or one hung under itself; 409
+                               for a card in Done, for a parent that is itself
+                               hung under a card (a loop too) and for a card
+                               with cards hung under it (the pages draw one
+                               level), for a parent of another project. Asking
+                               for what already is changes nothing. {ok, id,
+                               nested, under, moved, from, apart: true while
+                               either card is out of Doing, so the two stand
+                               apart}. Takes op= like the other agent writes
+  POST /unnest?box=ID&agent=NAME -> take a card out from under the card it hangs
+                               under, as Done does: {ok, id, nested: false, from};
+                               a card that hangs under none answers unchanged
   POST /pin?box=ID&v=1|0    -> pin a card to the top of its project's ticket list,
                                or unpin it (v=1 pins, v=0 unpins). A pin is the
                                reader's own mark, kept on the card by the board
@@ -4059,7 +4079,7 @@ LANE_ROUTES = {
     "/ack": "project", "/fresh": "project", "/unread": "project", "/create": "project",
     "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
     "/testing": "box", "/settle": "box", "/unsettle": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
-    "/context": "box", "/link": "from",
+    "/context": "box", "/link": "from", "/nest": "box", "/unnest": "box",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box", "/magic/check-page": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
@@ -6226,6 +6246,16 @@ def _section_name(card: dict) -> str:
 # card stepped in under the card it asks about while both are in Doing. Nothing
 # else reads the time, and /links, /links/all and the graph are unchanged.
 #
+# nesting by call. The person's own words never nest a card (only an agent's
+# asks for:: does) and only Done un-nested one, so the lane's agent has POST /nest
+# to hang a card under another card of its project, or move it under a
+# different one, and POST /unnest to take it out, when the person asks. Both
+# keep exactly what asks for:: keeps, the link's asked time (_ask_link, _end_asks),
+# so every reading and both pages draw the join as they draw a question card's,
+# and Done ends it as before. The pages draw one level, so a card is hung under
+# a card that hangs under none and that has no card of its own hung under it
+# (_nest_refused); a Done card hangs under nothing, as the join ends there.
+#
 # settled cards. A card whose last reply leaves the person nothing to do there
 # sits yellow and lifts its place in Doing for nothing: the board cannot tell
 # that a reply needs nothing, and a question card the person answered on the
@@ -6415,25 +6445,40 @@ def _asked_set(link: dict) -> bool:
     return _a_time(link.get("asked"))
 
 
+def _ask_link(box: dict, dst: str, ts: float, agent: str, log: bool = True) -> bool:
+    """Stamp box's link to the card with id dst as asked at ts: box now hangs
+    under that card. False when box has no link to it (made first by
+    _link_refs or _add_link). Writes the "ask" row unless log is False, for a
+    caller that writes a row of its own (_post_nest). Caller holds _lock and
+    saves."""
+    link = next((l for l in _card_links(box) if l["to"] == dst), None)
+    if link is None:
+        return False
+    link["asked"] = ts
+    if log:
+        _log("ask", box["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
+    return True
+
+
 def _ask_links(box: dict, refs: dict, asked: set, ts: float, agent: str) -> None:
     """An agent's reply on box asked the person about each card named after
     asks for::: stamp the link to it (made just before by _link_refs) as asked
     now. Caller holds _lock and saves."""
     for title in sorted(asked):
         dst = refs.get(title)
-        link = next((l for l in _card_links(box) if l["to"] == dst), None) if dst else None
-        if link is None:
-            continue
-        link["asked"] = ts
-        _log("ask", box["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
+        if dst:
+            _ask_link(box, dst, ts, agent)
 
 
-def _end_asks(box: dict) -> None:
-    """The question card box is marked Done: the join to every card it asks
-    about ends for good. Caller holds _lock and saves."""
+def _end_asks(box: dict) -> bool:
+    """The question card box is marked Done, or taken out from under its card
+    (POST /unnest): the join to every card it asks about ends for good. True
+    when a join was there to end. Caller holds _lock and saves."""
+    ended = False
     for link in _card_links(box):
-        link.pop("asked", None)
-        link.pop("answered", None)
+        ended = link.pop("asked", None) is not None or ended
+        ended = link.pop("answered", None) is not None or ended
+    return ended
 
 
 # ---- cards named in messages --------------------------------------------------------
@@ -18587,6 +18632,132 @@ def _post_unlink(q: Query, text: str):
         return 200, {"ok": True, "removed": True}
 
 
+def _nest_parent(card: dict) -> str | None:
+    """The id of the card this one hangs under (see question cards), read as the
+    pages read it (_asks_reading), None for a card that hangs under none and for
+    a card in Done, where the join has ended. Caller holds _lock."""
+    if card.get("done"):
+        return None
+    reading = _asks_reading(card)
+    return reading["asks"]["to"] if reading else None
+
+
+def _nest_name(card: dict) -> str:
+    """A card as a refusal names it: its title in [[ ]], or its id for a card with none."""
+    title = str(card.get("title") or "").strip()
+    return f"[[{title}]]" if title else card["id"]
+
+
+def _nest_cards(q: Query, hung: bool):
+    """(card, parent, agent name, refusal) for /nest and /unnest: an agent's call
+    naming one card by box= and, for /nest (hung), the card to hang it under by
+    under=. Both must be cards of one project, and through a server's door of
+    that server's key alone (_off_lane, the gate's own check again). The refusal
+    is the whole answer, or None. Caller holds _lock."""
+    if not q.agent:
+        return None, None, "", (403, {"error": AGENT_ONLY})
+    bid, pid = q.one("box"), q.one("under")
+    if not bid or (hung and not pid):
+        return None, None, "", (400, {"error": "name the card" + (" and the card to hang it under: box=ID&under=ID"
+                                                                 if hung else ": box=ID")})
+    if _off_lane(q, *((bid, pid) if hung else (bid,))):
+        return None, None, "", (403, {"error": "this key is for another project"})
+    card = _box(bid)
+    if card is None:
+        return None, None, "", (400, {"error": f"no card {bid} on the board"})
+    lane = card.get("project", "facilitator")
+    given = q.one("project")
+    if given and given != lane:
+        return None, None, "", (403, {"error": f"card {bid} belongs to project {lane}, not {given}: an agent "
+                                               "nests only the cards of its own project"})
+    name = _agent_cut(q.one("agent"))
+    if not hung:
+        return card, None, name, None
+    if pid == bid:
+        return None, None, "", (400, {"error": "a card cannot hang under itself"})
+    parent = _box(pid)
+    if parent is None:
+        return None, None, "", (400, {"error": f"no card {pid} on the board"})
+    if parent.get("project", "facilitator") != lane:
+        return None, None, "", (409, {"error": f"{_nest_name(parent)} is in project {parent.get('project', 'facilitator')}"
+                                               f", not {lane}: a card hangs only under a card of its own project"})
+    return card, parent, name, None
+
+
+def _nest_refused(card: dict, parent: dict) -> str:
+    """The words a 409 refuses /nest with, else "": the card is in Done, the
+    card to hang it under already hangs under this card or under another one, or
+    this card has cards hung under it. The pages draw one level, so a card under
+    a card that hangs under another, or one with cards of its own under it, would
+    be stored and drawn as an ordinary card. Caller holds _lock."""
+    if card.get("done"):
+        return (f"{_nest_name(card)} is in Done: the join to a card ends when a card is marked Done, so a card "
+                "in Done hangs under none")
+    above = _nest_parent(parent)
+    if above == card["id"]:
+        return (f"{_nest_name(parent)} already hangs under {_nest_name(card)}: this would make a loop. Take "
+                f"{_nest_name(parent)} out first (POST /unnest)")
+    if above:
+        grand = _box(above)
+        return (f"{_nest_name(parent)} itself hangs under {_nest_name(grand)}, and the board draws one level: hang "
+                f"the card under {_nest_name(grand)}, or take {_nest_name(parent)} out first (POST /unnest)")
+    kids = [b for b in _state["boxes"] if b is not card and _nest_parent(b) == card["id"]]
+    if kids:
+        titles = ", ".join(_nest_name(b) for b in kids[:3]) + (" and more" if len(kids) > 3 else "")
+        return (f"{_nest_name(card)} has cards hung under it ({titles}), and the board draws one level: take "
+                "those out or move them first (POST /unnest or POST /nest)")
+    return ""
+
+
+def _post_nest(q: Query, text: str):
+    # a card hung under another card of its project, or moved under a different
+    # one (see question cards): the join an agent's asks for:: makes, stored the
+    # same way (the link's asked time) and drawn the same on the Mac and the
+    # phone. The same parent again is answered as it stands. Only an agent asks;
+    # a server's key hangs two cards of its own project and no others
+    with _lock:
+        card, parent, name, refused = _nest_cards(q, True)
+        if refused:
+            return refused
+        bid, pid = card["id"], parent["id"]
+        why = _nest_refused(card, parent)
+        if why:
+            return 409, {"error": why}
+        was = _nest_parent(card)
+        apart = not (_section_name(card) == "doing" and _section_name(parent) == "doing")
+        if was == pid:
+            return 200, {"ok": True, "id": bid, "nested": True, "under": pid, "unchanged": True, "apart": apart}
+        now = time.time()
+        _end_asks(card)   # a card hangs under one card: any other join it held lets go
+        _add_link(card, pid, name, now)
+        _ask_link(card, pid, now, name, log=False)
+        _log("nest", bid, "", log_fields={"to": pid, **({"was": was} if was else {})},
+             to=pid, agent=name, **({"was": was} if was else {}))
+        _op_here()
+        _save()
+        return 200, {"ok": True, "id": bid, "nested": True, "under": pid, "moved": was is not None,
+                     "from": was, "apart": apart}
+
+
+def _post_unnest(q: Query, text: str):
+    # a card taken out from under the card it hangs under (see question cards),
+    # the way Done takes it out: its joins end (_end_asks) and the links stay.
+    # A card that hangs under none is answered as it stands
+    with _lock:
+        card, _parent, name, refused = _nest_cards(q, False)
+        if refused:
+            return refused
+        bid = card["id"]
+        was = _nest_parent(card)
+        if not _end_asks(card):
+            return 200, {"ok": True, "id": bid, "nested": False, "unchanged": True}
+        _log("unnest", bid, "", log_fields={"to": was} if was else None,
+             agent=name, **({"to": was} if was else {}))
+        _op_here()
+        _save()
+        return 200, {"ok": True, "id": bid, "nested": False, "from": was}
+
+
 def _get_links(q: Query, _):
     """One card's links both ways: the cards it links to and the cards linking
     to it, each oldest link first, with the other card's title and section as
@@ -24172,6 +24343,8 @@ ROUTES = [
     Route("/context", _state_endpoint(_with_op(_post_context, "context"), "text"), methods=["POST"]),
     Route("/link", _state_endpoint(_with_op(_post_link, "link"), "text"), methods=["POST"]),
     Route("/unlink", _state_endpoint(_post_unlink, "text"), methods=["POST"]),
+    Route("/nest", _state_endpoint(_with_op(_post_nest, "nest"), "text"), methods=["POST"]),
+    Route("/unnest", _state_endpoint(_with_op(_post_unnest, "unnest"), "text"), methods=["POST"]),
     Route("/props", _state_endpoint(_with_op(_post_props, "props"), "text"), methods=["POST"]),
     Route("/tag", _state_endpoint(_with_op(_post_tag, "tag"), "text"), methods=["POST"]),
     Route("/untag", _state_endpoint(_with_op(_post_untag, "untag"), "text"), methods=["POST"]),

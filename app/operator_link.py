@@ -209,7 +209,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from project=, from the card box= names, from the two cards a
-# link joins ("link", from= and to=), or the key's own lane
+# link joins ("link", from= and to=) or a nest joins ("nest", box= and under=),
+# or the key's own lane
 # ("own", which the route is handed with the lane and answers for that lane
 # alone: /titles, the lane's titles).
 # /note and /progress only answer that they were removed and change nothing;
@@ -257,7 +258,9 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # and sets and reads a card's branch and status (/props, by the card) and reads its
 # earlier messages (/thread, by the card),
 # and links two of its lane's cards and takes a link away (/link and /unlink, "link": from= and to=
-# each one card of the lane), reads one card's links (/links, by the card) and all its lane's
+# each one card of the lane), hangs one of its lane's cards under another or takes it out
+# from under it (/nest, "nest": box= and under= each one card of the lane, and /unnest, by
+# the card), reads one card's links (/links, by the card) and all its lane's
 # (/links/all, handed the lane), and searches its lane's cards (/search, handed the lane: the route
 # answers that lane's cards alone and refuses a lane= that names another, and section=bin),
 # and opens a file the person attached to one of its lane's cards (GET /uploads/NAME, by the
@@ -293,6 +296,7 @@ AGENT_ROUTES = {
     ("POST", "/done"): "box", ("POST", "/dock"): "box", ("POST", "/close"): "box",
     ("GET", "/props"): "box", ("POST", "/props"): "box", ("GET", "/thread"): "box",
     ("POST", "/link"): "link", ("POST", "/unlink"): "link", ("GET", "/links"): "box",
+    ("POST", "/nest"): "nest", ("POST", "/unnest"): "box",
     ("GET", "/links/all"): "own", ("GET", "/search"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
@@ -2030,9 +2034,10 @@ class RemoteGate:
             ok = True   # the route reads the lane it is handed and nothing else
         elif rule == "project":
             ok = query.get("project") == [lane]
-        elif rule == "link":
-            # a link joins two cards: from= and to= each once, each a card of the key's lane
-            ends = [query.get(name) or [] for name in ("from", "to")]
+        elif rule in ("link", "nest"):
+            # a link joins two cards (from= and to=) and a nest hangs one under another (box= and
+            # under=): each once, each a card of the key's lane
+            ends = [query.get(name) or [] for name in (("from", "to") if rule == "link" else ("box", "under"))]
             ok = all(len(end) == 1 for end in ends)
             if ok:
                 ok = [await self._in_thread(self.board.box_lane, end[0]) for end in ends] == [lane, lane]
