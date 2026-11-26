@@ -495,11 +495,13 @@ its card as any worker's. The record's handoff says winding, with each note's wo
 card and file (notes), and the conversation takes cards again meanwhile, past
 the threshold. No result is posted for a worker that ended stopped, or that
 left its note in the run that ended (_noted_in_run: a run the agent carried on
-after its note was written, which ends with no new note, is a result); a worker
-that was stopped is marked so in its note's entry (stopped, _note_stopped), a
-later run of it too, found by its ID, and a Codex subagent the agent
-interrupted, cancelled or shut down (THREAD_STOPPED), so it is named even when
-it wrote no note. Once no worker runs and their results are posted, the next
+after its note was written, which ends with no new note, is a result; a pause
+is no end, so the run that goes on after it counts from the run that paused); a
+worker that was stopped is marked so in its note's entry (stopped,
+_note_stopped), a later run of it too, found by its ID, and a Codex subagent the
+agent interrupted, cancelled or shut down (THREAD_STOPPED), so it is named even
+when it wrote no note, and a later run that ends on its own takes the mark
+away. Once no worker runs and their results are posted, the next
 safe moment asks for the doc, naming each note that is there with its card
 (cards.handoff_text's notes), so the doc names them and the next conversation
 starts a fresh worker from each; a worker stopped before it wrote its note is
@@ -1842,6 +1844,7 @@ class Orchestrator:
         self._handoffs_why = None       # why its session was opened without it, or None
         self._wake_left = ()            # (name, card, path) of the notes its first message after a handoff listed
         self._run_starts = {}           # a worker's key -> when its latest run started (time.time(), _noted_in_run)
+        self._paused_runs = {}          # a paused worker's ID -> when the run that paused started (_worker_started)
 
     # -- starting
     def start(self, table, previous=None, wake=None, notes=None):
@@ -4577,7 +4580,9 @@ class Orchestrator:
         turn it was started in, which the record keeps (workers) with its ID,
         so a restart tells the agent of it. A Codex subagent (kind thread) is
         one too: it counts as work, and the record names its thread and path.
-        When each run started is kept, for its end (_noted_in_run)."""
+        When each run started is kept, for its end (_noted_in_run); a pause is
+        no end, so the run that goes on after it (its wake, or one the agent
+        sends on) keeps the start of the run that paused."""
         with self._ask_lock:
             # a run of a worker that paused (acp.PAUSED) told by a call of its own replaces the paused one
             for other in [k for k, one in self._workers.items() if k != key and one.get("paused")
@@ -4586,7 +4591,8 @@ class Orchestrator:
                 self._run_starts.pop(other, None)
             self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
             self._workers[key]["kind"] = info.get("kind") or "task"
-        self._run_starts[key] = time.time()     # its note, if any, counts for its end once written since
+        # its note, if any, counts for its end once written since
+        self._run_starts[key] = self._paused_runs.pop(info.get("id"), None) or time.time()
         self._record_workers()
         self._live()
         self._report_workers()
@@ -4654,6 +4660,8 @@ class Orchestrator:
             with self._ask_lock:
                 if key in self._workers:
                     self._workers[key]["paused"] = True
+                    if self._workers[key].get("id") and key in self._run_starts:
+                        self._paused_runs[self._workers[key]["id"]] = self._run_starts[key]
             self.owner.note("a worker paused to wait on background work of its own, so nothing is posted until it "
                             "ends (lane %s)" % self.lane)
             return
@@ -4674,9 +4682,12 @@ class Orchestrator:
         else:
             # a later run of the worker (one a SendMessage call carried on) has a key of its own: its note is the one
             # named for the worker's ID, and counts if it was written in this run
-            note = self._note_of(key, (gone or {}).get("id") or info.get("id"))
+            ident = (gone or {}).get("id") or info.get("id")
+            note = self._note_of(key, ident)
             if note is not None and self._noted_in_run(key, note):
                 why = "a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)" % self.lane
+            # it ended on its own: an earlier run's stop (one a quit cut off, say) no longer holds (_note_list)
+            self._note_stopped(key, ident, False)
         if why is None:
             task = info.get("id") or info.get("task")
             with self._bind_lock:
@@ -4702,6 +4713,7 @@ class Orchestrator:
             self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED else "finished")
         if gone is not None and gone.get("kind") != "thread":
             self._run_starts.pop(key, None)     # a later run has a key of its own; a Codex subagent's keeps it (_late)
+        self._paused_runs.pop((gone or {}).get("id") or info.get("id"), None)     # its real end: no run goes on
         if result is None:
             if why:
                 self.owner.note(why)
@@ -5639,8 +5651,9 @@ class Orchestrator:
         return one["path"] if one else None
 
     def _note_stopped(self, key, ident=None, stopped=True):
-        """The worker key, whose ID is ident, was stopped (stopped), or, for a Codex subagent, whose thread is the
-        same for every run, ended on its own. When a note was named for it at the handoff (the record's handoff
+        """The worker key, whose ID is ident, was stopped (stopped), or ended on its own: a later run of it (a Codex
+        subagent's, whose thread is the same for every run, or a Claude Code worker's, under a key of its own) says
+        whether the worker was stopped in the end. When a note was named for it at the handoff (the record's handoff
         notes), its own or its earlier run's (_note_for), the note says so: the next conversation is told of the
         worker even when it was stopped before it wrote the note (_note_list), and a worker that ended on its own
         is not."""

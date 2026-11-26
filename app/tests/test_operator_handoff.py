@@ -5657,6 +5657,56 @@ class ClaudeLaterRuns(unittest.TestCase):
         self.end("toolu_send")
         self.assertNotIn("toolu_send", self.mine._run_starts)
 
+    def paused_with_its_note(self):
+        """The worker writes its note and ends while a command of its own still runs: a pause, no end. The time
+        a later run of it starts."""
+        first = self.start("toolu_1")
+        self.written(first + 1)
+        self.end("toolu_1", status=acp.PAUSED)
+        return first + 60
+
+    def test_the_wake_of_a_paused_run_that_left_its_note_has_nothing_posted(self):
+        # the command ends and Claude Code wakes the worker in a run under the same key, which ends with no new note
+        with mock.patch.object(lanes.time, "time", return_value=self.paused_with_its_note()):
+            self.start("toolu_1")
+        self.end("toolu_1")
+        self.assertEqual(self.posted(), [])
+        self.assertTrue(self.kept(), self.owner.notes)
+
+    def test_a_paused_run_that_left_its_note_sent_on_by_the_agent_with_no_new_note_has_nothing_posted(self):
+        # asked to stop now, the agent sends the paused worker on (SendMessage): the subagent's start takes the paused
+        # run's place first (_subagent_started), then the run counts as a worker; it ends with its note as it was
+        with mock.patch.object(lanes.time, "time", return_value=self.paused_with_its_note()):
+            self.mine._subagent_started("toolu_send", self.info("toolu_send", "a1"))
+            self.start("toolu_send")
+        self.end("toolu_send")
+        self.assertEqual(self.posted(), [])
+        self.assertTrue(self.kept(), self.owner.notes)
+
+    def test_a_run_carried_on_after_its_note_that_pauses_and_wakes_with_no_new_note_is_posted(self):
+        # the note is from the run before: a pause keeps this run's start, so its real end is still a result
+        self.written(time.time() - 60)
+        at = self.start("toolu_send") + 60
+        self.end("toolu_send", status=acp.PAUSED)
+        with mock.patch.object(lanes.time, "time", return_value=at):
+            self.start("toolu_send")
+        self.end("toolu_send")
+        self.assertEqual(self.posted(), ["toolu_send"])
+
+    def notes_told(self):
+        return lanes._note_list(lanes._notes(self.owner.record.get("demo")["handoff"]))
+
+    def test_a_worker_stopped_before_its_note_then_carried_on_to_its_end_is_no_longer_named_as_stopped(self):
+        # a quit cut it off while it was let run on (Claude Code then reports it stopped), and the agent carried it on:
+        # it ended on its own and its result is posted, so the next conversation is not told to start it afresh
+        self.start("toolu_3", "a3")
+        self.end("toolu_3", "a3", status="stopped")
+        self.assertEqual(self.notes_told(), [("gamma", "c3", None)])
+        self.start("toolu_send", "a3")
+        self.end("toolu_send", "a3")
+        self.assertEqual(self.posted(), ["toolu_send"])
+        self.assertEqual(self.notes_told(), [])
+
 
 # -- the lane's switch to the other agent, with its parts scripted ---------------------------
 
