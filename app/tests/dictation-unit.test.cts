@@ -2741,6 +2741,164 @@ test("the page is told a listening is open from its hold until its words have la
   }
 });
 
+// the row of a reply box, as the page holds it: only its data-caret mark
+function fakeRow() {
+  let mark: string | null = null;
+  const row: any = {
+    setAttribute: (name: string, value: string) => { if (name === "data-caret") mark = String(value); },
+    removeAttribute: (name: string) => { if (name === "data-caret") mark = null; },
+    getAttribute: (name: string) => (name === "data-caret" ? mark : null),
+    get: () => mark,
+  };
+  return row;
+}
+// a reply box that can say which row it is in, the large card's .compose or the small card's .mcompose
+function boxIn(row: any) {
+  return { selectionStart: 4, selectionEnd: 4, value: "abc ",
+    closest: (sel: string) => (sel === ".compose, .mcompose" ? row : null) };
+}
+
+test("the caret fades out as the record button comes up, stays out while the words land, and fades back in once the last words are in", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const row = fakeRow();
+    let posts = 0;
+    const seen: [boolean, string | null, string[]][] = [];
+    const page: any = fakePage({ platform, ta: boxIn(row),
+      reply: (url: string) => {
+        if (url.startsWith("/speech/audio")) {
+          posts++;
+          if (posts === 1) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+          if (posts === 2) return { status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }] } };
+          return { status: 200, data: { events: [] } };
+        }
+        if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "final", text: "And the rest.", n: 3 }], done: true } };
+        return undefined;
+      },
+      hooks: { listens: (on: boolean) => { seen.push([on, row.get(), page.compose.words()]); } } });
+    page.wiring.setOn(true);
+    assert.equal(row.get(), null, platform + ": a box that is not listening has its caret");
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    assert.deepEqual(seen, [[true, null, []]], platform + ": the hold itself has not brought the record button up");
+    await settle();
+    assert.ok(has(page.clip, "rec"), platform + ": the record button is up");
+    assert.equal(row.get(), "away", platform + ": and the caret is out");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(page.compose.faint().at(-1), "the plan", platform + ": the faint words stand at the box");
+    assert.equal(row.get(), "away", platform + ": still out while words stream in");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.deepEqual(page.compose.words(), ["The plan works."], platform + ": a phrase landed");
+    assert.equal(row.get(), "away", platform + ": a phrase landing does not bring the caret back");
+    // let go: the ring turns while the last words come, and the caret stays out
+    page.keyup(key(" "));
+    assert.equal(row.get(), "away", platform + ": the caret is not back before the last words are in");
+    assert.deepEqual(page.compose.words(), ["The plan works."], platform + ": which have not come");
+    await settle();
+    // the last words are in and the faint words gone when the caret is let back, then it keeps its fade
+    assert.deepEqual(page.compose.words(), ["The plan works.", "And the rest."], platform);
+    assert.deepEqual(seen.map(s => s[0]), [true, false], platform + ": the page was told once at each end");
+    assert.deepEqual(seen[1], [false, "back", ["The plan works.", "And the rest."]],
+      platform + ": the caret is let back once the last words have landed, where they left it");
+    assert.equal(page.compose.faint().at(-1), null, platform + ": the faint words are gone");
+    assert.ok(!has(page.clip, "rec") && !has(page.clip, "coming"), platform + ": and so is the record button's ring");
+    page.clock.advance(D.CARET_BACK_MS - 1);
+    assert.equal(row.get(), "back", platform + ": the fade home takes CARET_BACK_MS");
+    page.clock.advance(1);
+    assert.equal(row.get(), null, platform + ": then the row wears no mark");
+  }
+});
+
+test("a hold that listened for nothing, or a microphone refused, takes the caret away from nothing", async () => {
+  // refused: the record button never came up
+  const row = fakeRow();
+  const refused = fakePage({ ta: boxIn(row), getUserMedia: async () => { throw Object.assign(new Error("no"), { name: "NotAllowedError" }); } });
+  refused.wiring.setOn(true);
+  refused.keydown(key(" "));
+  refused.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(row.get(), null, "refused: the caret was never taken");
+  refused.clock.advance(D.CARET_BACK_MS * 2);
+  assert.equal(row.get(), null);
+  // a hold that ended while the microphone opened
+  const quick = fakeRow();
+  const opening = fakePage({ ta: boxIn(quick) });
+  opening.wiring.setOn(true);
+  opening.keydown(key(" "));
+  opening.clock.advance(D.HOLD_MS);
+  opening.keyup(key(" "));
+  await settle();
+  opening.clock.advance(D.OPEN_MS);
+  await settle();
+  assert.equal(quick.get(), null, "a hold that heard nothing: the caret is as it was");
+});
+
+test("a new listening takes the caret before the last one's fade home is over, and the small card's row is marked too", async () => {
+  const row = fakeRow();
+  const page = fakePage({ ta: boxIn(row) });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(row.get(), "away");
+  page.keyup(key(" "));
+  await settle();
+  assert.equal(row.get(), "back");
+  page.clock.advance(D.CARET_BACK_MS / 2);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(row.get(), "away", "the second hold has the caret out again");
+  // the old fade's timer does not clear the new listening's mark
+  page.clock.advance(D.CARET_BACK_MS);
+  assert.equal(row.get(), "away");
+  page.keyup(key(" "));
+  await settle();
+  assert.equal(row.get(), "back");
+  page.clock.advance(D.CARET_BACK_MS);
+  assert.equal(row.get(), null);
+  // the Mac's small card has no record button and its row is its own class: the mark is the same
+  const mini = fakeRow(), to = { box: "f1", ta: boxIn(mini) as any };
+  const small: DictationPage = {
+    platform: "mac", focusedBox: () => to, clipBox: () => null, recordButton: () => null,
+    shown: () => "f1", note: () => {},
+  };
+  const run = fakePage({ page: small });
+  run.wiring.setOn(true);
+  run.keydown(key(" "));
+  run.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(mini.get(), "away", "the small card's caret is out while it listens");
+  run.keyup(key(" "));
+  await settle();
+  assert.equal(mini.get(), "back");
+});
+
+test("both pages fade the caret with the record button's own fade, the phone's css only for a row that wears the mark, the Mac's block by script", () => {
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const fade = "." + String(D.CARET_FADE_MS / 1000).replace(/^0\./, "") + "s";
+  assert.equal(fade, ".18s", "the record button's fade");
+  assert.ok(phone.includes(".clipbtn svg:not(.recring){transition:opacity " + fade + " var(--gentle)}"), "the record button's own fade");
+  assert.ok(phone.includes(".compose[data-caret] textarea, .compose[data-caret] .cm-content{transition:caret-color " + fade + " var(--gentle)}"),
+    "the phone's caret fades on the same time and curve, in the field and in the editor");
+  assert.ok(phone.includes('.compose[data-caret="away"] textarea, .compose[data-caret="away"] .cm-content{caret-color:transparent}'),
+    "and is clear while the row is away");
+  assert.equal(phone.split("transition:caret-color").length, 2, "no other rule of the phone's gives the caret a transition, so the keyboard's .nocaret is as it was");
+  assert.match(phone, /\.bottombar\.nocaret \.compose textarea, \.bottombar\.nocaret \.compose \.cm-content\{caret-color:transparent\}/);
+  assert.match(phone, /@media \(prefers-reduced-motion: reduce\)\{ \.compose\[data-caret\] textarea, \.compose\[data-caret\] \.cm-content\{transition:none\} \}/);
+  // the Mac's block: both layers faded as an animation on the record button's time and curve
+  assert.match(mac, /const FADE_MS = 180, GENTLE = "cubic-bezier\(\.42,\.06,\.38,1\)";/);
+  assert.ok(mac.includes("--gentle:cubic-bezier(.42,.06,.38,1)") || fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8").includes("--gentle:cubic-bezier(.42,.06,.38,1)"),
+    "the curve is --gentle's");
+  assert.ok(mac.includes("const away = !!cur && cur.isConnected && !!cur.closest('[data-caret=\"away\"]');"), "the block reads the row's mark");
+  assert.ok(mac.includes('{ duration: still ? 0 : FADE_MS, easing: GENTLE, fill: away ? "forwards" : "none" }'), "out holds, in ends in the block's own opacity");
+  assert.ok(mac.includes('attributeFilter: ["data-caret"]'), "the block is laid again when the mark changes");
+});
+
 test("the phrase goes in a space apart from a word before it, through the field, as the reader's own change", () => {
   const saved = (globalThis as any).document;
   (globalThis as any).document = { activeElement: null };

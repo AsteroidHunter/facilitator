@@ -1617,6 +1617,20 @@
   .clipbtn:is(.rec, .coming) svg:not(.recring){opacity:0}
   .clipbtn.rec::after{opacity:1}
   @media (prefers-reduced-motion: reduce){ .clipbtn svg:not(.recring), .clipbtn::after{transition:none} }
+  /* the caret of the reply box that listens: its row (dictation.js) wears
+     data-caret="away" from the moment the record button comes up until the last words
+     have landed, and "back" for the fade home. the caret stands behind the faint words
+     and jumps to the end of each phrase that lands, so it fades out as the button
+     comes up, stays out while the words come in, and fades in again where they left
+     it, on the record button's own .18s and --gentle. a browser that does not animate
+     a caret's colour swaps it at once. the fade is declared only while the row wears
+     the mark, so the caret the keyboard's rise takes away (.nocaret) goes and comes as
+     it always did, but for the second after a listening (CARET_BACK_MS): the page holds
+     the caret back for about half of it as the row returns to its typing look, and
+     that release fades in with the rest */
+  .compose[data-caret] textarea, .compose[data-caret] .cm-content{transition:caret-color .18s var(--gentle)}
+  .compose[data-caret="away"] textarea, .compose[data-caret="away"] .cm-content{caret-color:transparent}
+  @media (prefers-reduced-motion: reduce){ .compose[data-caret] textarea, .compose[data-caret] .cm-content{transition:none} }
   /* while speech to text is armed a finger held on a reply box without the caret
      listens (dictation.js). the phone's own long press there, its menu, is kept
      off the box, and while the finger holds it the box can be neither typed in
