@@ -379,13 +379,13 @@ class AcpClosed(AcpError):
 
 # What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
 # answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
-# sessionFailure capability. Claude Code's (claude-agent-acp 0.112.0): code -32603 and the message
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.113.0): code -32603 and the message
 # "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
 # SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10843 of claude-agent-sdk 0.3.331), copied exactly below;
 # a pin change that alters that list is a one-line update here, and test_operator_acp.py fails whenever the
 # pinned SDK is not the one named in CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, so no pin moves without a re-check
 # of the list. Its errorKind "rate_limit" alone is not
-# definite, since a passing 429 gives it too. Codex's (codex-acp 2.12.0): code -32603 and, in the error's
+# definite, since a passing 429 gives it too. Codex's (codex-acp 2.12.1): code -32603 and, in the error's
 # data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
 # bar on the home page is no sign either: with usage credits an agent keeps working past it.
 INTERNAL_ERROR = -32603
@@ -429,7 +429,7 @@ def plan_used_up(kind, error):
 # 10 times over about 3 minutes and then answers the prompt with code -32603 and "Internal error: " followed by
 # its own words, so the words are matched after that start, anywhere in the message, once a usage limit's have
 # been ruled out. Only connection words are here: a certificate, a malformed answer and a passing 429 are not a
-# dropped network. Codex (codex-acp 2.10.0 to 2.12.0, same code; @openai/codex 0.171.0) mostly never fails a
+# dropped network. Codex (codex-acp 2.10.0 to 2.12.1, same code; @openai/codex 0.172.0) mostly never fails a
 # turn on a dead network: a connection it cannot make is retried with no end (feature
 # unbounded_connection_retries, on by default). A retryable error that outlasts its five retries ends the turn
 # differently: the adapter sends a retry notice per retry (session_info_update, _meta.codex.error.willRetry,
@@ -442,7 +442,7 @@ def plan_used_up(kind, error):
 # whenever the pinned codex-acp is not the one named in CODEX_CUT_OFF_CHECKED_ACP. A pin change that alters
 # Claude Code's words is a one-line update here, and test_operator_acp.py fails whenever the pinned SDK is
 # not the one named in CLAUDE_NETWORK_WORDS_CHECKED_SDK.
-CODEX_CUT_OFF_CHECKED_ACP = "2.12.0"
+CODEX_CUT_OFF_CHECKED_ACP = "2.12.1"
 CLAUDE_NETWORK_WORDS_CHECKED_SDK = "0.3.331"
 CLAUDE_NETWORK_WORDS = (
     "Unable to connect to API",
