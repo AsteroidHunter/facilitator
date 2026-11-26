@@ -1747,9 +1747,11 @@ def untied_text(workers, notes):
     """The message, with no card attached, that tells a conversation started right after a handoff of the workers it
     started in its first message that are tied to no card (UNTIED): workers is (name, ID) of each, ID being what the
     /worker-card/move call names it by (a Claude Code worker's agent ID, for Codex the subagent's path), and notes
-    (name, card, path) of each note whose card has no worker tied to it."""
+    (name, card, path) of each note whose card has no worker tied to it, a path of None for a worker stopped before
+    it wrote its note, which is named with its card alone (HANDOFF_NO_NOTE_ITEM)."""
     listed = "\n".join(UNTIED_WORKER % (name or "a worker", ident) for name, ident in workers)
-    left = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) for name, card, place in notes)
+    left = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) if place
+                     else HANDOFF_NO_NOTE_ITEM % (name, card or UNKNOWN_CARD) for name, card, place in notes)
     return UNTIED % (listed, left)
 
 

@@ -5185,6 +5185,22 @@ class BeforeTheDoc(MomentCase):
         self.assertIn("- alpha, started for card", self.client.sent[1])
         self.assertIn("note to %s" % path, self.client.sent[1])
 
+    def test_a_later_run_of_a_told_worker_stopped_before_its_note_is_named_as_stopped(self):
+        # the run that takes a paused worker's place, or one SendMessage carries on, has a key of its own and the
+        # worker's ID: stopped before it wrote its note, its note entry was not found by that key, so the doc
+        # message and the wake left the worker out
+        self.report(150000)
+        self.run_worker("k1", "alpha")
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+        self.assertTrue(self.mine._moment())
+        del self.mine._workers["k1"]
+        self.mine._workers["toolu_send"] = {"name": "alpha", "tag": None, "id": "id-k1"}
+        self.mine._worker_ended("toolu_send", {"name": "alpha", "tag": None, "task": "id-k1", "run": None,
+                                               "id": "id-k1", "call": None}, "stopped")
+        notes = lanes._notes(self.stage())
+        self.assertEqual([(one["key"], one.get("stopped")) for one in notes], [("k1", True)])
+        self.assertEqual([(name, path) for name, _, path in lanes._note_list(notes)], [("alpha", None)])
+
     def test_processes_a_told_background_command_starts_later_cost_no_message_of_their_own(self):
         # a test run in the background starts a process for each file: each is that command's, told with it
         self.report(150000)
@@ -5512,6 +5528,26 @@ class CodexStopped(unittest.TestCase):
         self.written(self.started("T1") + 1)
         self.mine._late(self.ended("T1"), self.card)
         self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+
+    def ends(self, thread, how):
+        self.mine._worker_ended("thread " + thread, {"name": "beta", "tag": self.card, "task": None, "run": None,
+                                                     "id": thread, "call": None, "path": "/root/" + thread,
+                                                     "kind": "thread"}, how)
+        return lanes._notes(self.owner.record.get("demo")["handoff"])
+
+    def test_a_subagent_the_agent_stopped_before_it_wrote_its_note_is_named_as_stopped(self):
+        # Codex's adapter ends a subagent the agent stopped as interrupted, cancelled or shut down, never as Claude
+        # Code's stopped, so its note entry was not marked stopped and the doc message and the wake left it out
+        for how in ("interrupted", "cancelled", "shutdown"):
+            self.started("T3")
+            notes = self.ends("T3", how)
+            self.assertEqual([one.get("stopped") for one in notes], [None, True], how)
+            self.assertEqual(lanes._note_list(notes), [("beta", "c1", str(self.note)), ("gamma", "c3", None)], how)
+            # Codex keeps the thread for a later run: one that then ends on its own, its result told, is no stop
+            self.started("T3")
+            notes = self.ends("T3", "completed")
+            self.assertEqual([one.get("stopped") for one in notes], [None, False], how)
+            self.assertEqual(lanes._note_list(notes), [("beta", "c1", str(self.note))], how)
 
     def test_a_subagent_told_to_stop_whose_note_was_never_written_is_told_of_as_before(self):
         # the note's file is not there (T3): its end is posted as any worker's is, as for a Claude Code worker

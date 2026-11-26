@@ -1051,6 +1051,21 @@ class Workers(unittest.TestCase):
         notes = {one["key"]: one for one in self.entry(lane)["handoff"]["notes"]}
         self.assertEqual(sorted(one["name"] for one in notes.values() if one.get("stopped")), ["beta"])
 
+    def test_a_codex_subagent_stopped_without_its_note_is_named_in_the_doc_message(self):
+        # Codex's adapter ends a subagent the agent stopped as interrupted, never as Claude Code's stopped: it was
+        # left out of the doc message, so the next conversation never heard of it
+        mine, lane, _ = self.handing_off("thread-bare", {"bare": ["gamma"]})
+        gamma = self.say(lane, "Thread job", "please start a thread worker called gamma")
+        self.assertEqual(self.reply_of(gamma), "ECHO: please start a thread worker called gamma")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.usage.write_text(json.dumps({"used": 150000, "size": 200000}))
+        due = self.say(lane, "Due", "words that make it due")
+        self.assertEqual(self.reply_of(due), "ECHO: words that make it due")
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), mine.notes[-10:]))
+        asked = [p for p in self.prompts_seen() if ASKED in p][-1]
+        self.assertIn(cards.HANDOFF_NO_NOTE % (cards.HANDOFF_NO_NOTE_ITEM % ("gamma", gamma)), asked)
+        self.assertEqual(self.rows(gamma), ["ECHO: please start a thread worker called gamma"])
+
     def test_a_background_command_that_holds_the_due_handoff_is_told_to_the_agent_which_then_ends_it(self):
         # the agent's own background command (Claude Code's list of live tasks holds it) held the safe moment with
         # no limit: nothing told the agent, which never learned a handoff waited. Now it is told what runs, with the

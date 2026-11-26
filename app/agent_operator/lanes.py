@@ -495,7 +495,9 @@ its card as any worker's. The record's handoff says winding, with each note's wo
 card and file (notes), and the conversation takes cards again meanwhile, past
 the threshold. No result is posted for a worker that ended stopped, or that
 left its note; a worker that was stopped is marked so in its note's entry
-(stopped, _note_stopped), so it is named even when it wrote no note. Once no
+(stopped, _note_stopped), a later run of it too, found by its ID, and a Codex
+subagent the agent interrupted, cancelled or shut down (THREAD_STOPPED), so it
+is named even when it wrote no note. Once no
 worker runs and their results are posted, the next safe
 moment asks for the doc, naming each note that is there with its card
 (cards.handoff_text's notes), so the doc names them and the next conversation
@@ -1259,6 +1261,8 @@ WORK_ID_MAX = 200               # characters of a worker's id or name in one fac
 LIVE_CLOSE = 3                  # seconds each empty list told at the operator's end may take (Lanes.close_all)
 RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
 STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
+THREAD_STOPPED = ("interrupted", "cancelled", "shutdown")   # and how a Codex subagent the agent stopped ends
+                                                            # (acp.SUBAGENT_ENDS, SUBAGENT_ENDS_SHOWN)
 HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
                                 # each one still running is asked to stop (_wind_down)
 OWN_POSTS_KEPT = 500            # the operator's own posts with no claim kept for a result's check (_own_ref)
@@ -4652,10 +4656,12 @@ class Orchestrator:
         why, result = None, None
         if gone is not None and gone.get("kind") == "thread":
             why = ""    # a Codex subagent: its result comes through late work (_late), which leaves one stopped for
-                        # the handoff with its note unposted, as for any step it started
+                        # the handoff with its note unposted, as for any step it started. Its thread is the same for
+                        # every run, so its last end says whether it was stopped
+            self._note_stopped(key, gone.get("id"), status in THREAD_STOPPED)
         elif status in STOPPED:
             why = "a worker was stopped, so nothing is posted for it (lane %s)" % self.lane
-            self._note_stopped(key)
+            self._note_stopped(key, (gone or {}).get("id") or info.get("id"))
         else:
             note = self._note_of(key)
             if note is not None and os.path.isfile(note):
@@ -5617,17 +5623,19 @@ class Orchestrator:
         marks = self._own().get("handoff")
         return next((one["path"] for one in _notes(marks) if one.get("key") == key), None)
 
-    def _note_stopped(self, key):
-        """The worker key was stopped. When a note was named for it at the handoff (the record's handoff notes), the
-        note says so: the next conversation is told of the worker even when it was stopped before it wrote the note
-        (_note_list), and a worker that ended on its own is not."""
+    def _note_stopped(self, key, ident=None, stopped=True):
+        """The worker key, whose ID is ident, was stopped (stopped), or, for a Codex subagent, whose thread is the
+        same for every run, ended on its own. When a note was named for it at the handoff (the record's handoff
+        notes), its own or its earlier run's (_note_for), the note says so: the next conversation is told of the
+        worker even when it was stopped before it wrote the note (_note_list), and a worker that ended on its own
+        is not."""
         with self._handoff_lock:
             marks = self._own().get("handoff")
             notes = _notes(marks)
-            one = next((n for n in notes if n.get("key") == key), None)
-            if one is None or one.get("stopped") is True:
+            one = _note_for(notes, key, ident)
+            if one is None or one.get("stopped", False) is stopped:
                 return
-            one["stopped"] = True
+            one["stopped"] = stopped
             self._record_own(handoff={**marks, "notes": notes})
 
     def _winding_late(self):
@@ -5721,10 +5729,10 @@ class Orchestrator:
             now_marks = self._own().get("handoff")
             if not (isinstance(now_marks, dict) and now_marks.get("stage") in ("due", "winding")):
                 return
-            stopped = {one["key"] for one in _notes(now_marks) if one.get("stopped") is True}
-            for one in notes:       # a worker stopped since the marks were read stays marked so
+            stopped = {one["key"]: one["stopped"] for one in _notes(now_marks) if "stopped" in one}
+            for one in notes:       # a worker's end since the marks were read stays as it was marked (_note_stopped)
                 if one["key"] in stopped:
-                    one["stopped"] = True
+                    one["stopped"] = stopped[one["key"]]
             for one in listed:
                 one["told"], one["late"] = at, late
             self._record_own(handoff={"stage": "winding", "since": since, "doc": None, "tries": tries,
