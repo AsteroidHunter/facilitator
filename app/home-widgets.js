@@ -1061,13 +1061,15 @@
     let note = null;
     if (noted) {
       let p = plan(axis.top);
-      const valids = p.made.filter(m => m.valid);
+      // beside the ring first; across the tag's line only where no place beside it is free
+      const beside = p.made.some(m => m.valid && !m.apart), valids = p.made.filter(m => m.valid && (!beside || !m.apart));
       if (valids.length) {
         const room = m => roomFor(axis, highs, xAt, m.box.x0 - 13, m.box.x1 + 13, m.box.y1 + 19, top, base);
         const need = m => (m.clear ? axis.top : room(m).top);
         const best = valids.reduce((a, b) => (need(b) < need(a) ? b : a));
         if (!best.clear) { axis = room(best); p = plan(axis.top); }
-        note = p.made.find(m => m.valid && m.clear) || p.made.find(m => m.valid) || null;
+        const pool = p.made.filter(m => m.valid && (!beside || !m.apart));
+        note = pool.find(m => m.clear) || pool[0] || null;
       }
       if (note) note = { ...note, hx, hy: p.hy };
     }

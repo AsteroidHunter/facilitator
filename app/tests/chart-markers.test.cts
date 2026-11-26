@@ -116,3 +116,15 @@ test('the painted Poster line: no leader runs across the tag line, on a full yea
     for (const s of stripes) assert.ok(!(s[1] < line[1] + 1 && s[1] + s[3] > line[1]), `${name}: a leader crosses the tag line`);
   }
 });
+
+// a ring with room on its own side of the tag's line keeps its note beside it,
+// with its leader, even where a place across the line would need no taller axis
+test('the high note stands beside its ring whenever the ring\'s side has room', () => {
+  for (const name of ['a full year: installed in August, the high point after it', 'installed on the very first day shown', 'no install day']) {
+    const S = seriesFor(CASES[name]);
+    const r = W.posterMarks({ S, c: 'band', x0: X0, x1: X1, top: TOP, base: BASE, tagW: 160, nw: 165, qw: 110 });
+    assert.ok(r.note && !r.note.apart, `${name}: the note stands across the tag line, away from its ring`);
+    assert.ok(Math.abs((r.note.align === 'right' ? r.note.box.x1 : r.note.box.x0) - r.note.hx) <= 14, `${name}: the note is not beside its ring`);
+    assert.ok(r.note.leader.length, `${name}: the note has no leader`);
+  }
+});
