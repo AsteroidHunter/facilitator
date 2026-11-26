@@ -403,7 +403,7 @@ class Quiet(unittest.TestCase):
     # -- handoff
     def test_a_due_agent_reaches_its_safe_moment_and_still_goes_off_when_no_handoff_follows(self):
         usage = self.root / ("usage-%d.json" % Quiet.count)
-        usage.write_text(json.dumps({"used": 150000, "size": 200000}))     # 75 percent: due at the default, 67
+        usage.write_text(json.dumps({"used": 150000, "size": 200000}))     # 75 percent: due at the default, 33
         lane, folder = self.lane("due-quiet")
         mine = self.generation(FAKE_ACP_USAGE=str(usage))
         mine.wait_seconds = 1       # short listen calls, so the top of the listen loop, where the moment is taken, comes often

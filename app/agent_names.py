@@ -276,7 +276,7 @@ def setting_parts(text) -> tuple:
 # conversation off to a new one (lanes.py). Settings takes a whole number from
 # HANDOFF_LOWEST to HANDOFF_HIGHEST (handoffField in card-logic.js, the same
 # range); the value saved is its digits, and none saved is the default
-HANDOFF_DEFAULT = 67
+HANDOFF_DEFAULT = 33
 HANDOFF_LOWEST = 10
 HANDOFF_HIGHEST = 80
 
