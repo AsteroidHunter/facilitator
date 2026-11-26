@@ -20089,7 +20089,8 @@ HANDOFF_SETTING = "autohandoff"
 def _handoff_now() -> int | None:
     """The auto-handoff threshold as the operators are sent it, in percent: the
     saved number, or the default for none or any other value; None for a copy
-    of the board without agent_names.py, whose operators keep their own default."""
+    of the board without agent_names.py, whose operators then judge no
+    conversation by any threshold: they have none of their own."""
     with _settings_lock:
         value = _settings_file()["values"].get(HANDOFF_SETTING)
     try:

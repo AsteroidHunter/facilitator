@@ -2606,6 +2606,7 @@ class Handoff(unittest.TestCase):
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
                            note=notes.append, session_meta={"marker": "meta"}, limits_file=str(limits))
         mine.notes, mine.wait_seconds, mine.handoff_instructions = notes, 2, str(self.skill)
+        mine.handoff_percent = agent_names.HANDOFF_DEFAULT      # the board's threshold has come: none saved
         self.addCleanup(mine.close_all)
         mine.start(lane, "claude", "", model, str(folder), name)
         return mine, lane, folder, self.handoffs_of(lane), limits
@@ -2887,6 +2888,7 @@ class Handoff(unittest.TestCase):
                            note=notes.append, session_meta={"marker": "meta"},
                            limits_file=str(limits) if limits else None)
         mine.notes, mine.wait_seconds, mine.handoff_instructions = notes, 2, str(self.skill)
+        mine.handoff_percent = agent_names.HANDOFF_DEFAULT      # the board's threshold has come: none saved
         self.addCleanup(mine.close_all)
         return mine
 
@@ -3835,7 +3837,7 @@ class Owner:
         self.folder = Path(folder) / "operator"     # the operator's folder, where the handoffs folders are
         self.folder.mkdir(mode=0o700, exist_ok=True)
         self.notes = []
-        self.handoff_percent = None
+        self.handoff_percent = agent_names.HANDOFF_DEFAULT      # the board's threshold has come: none saved
         self.calls = []
         self.home = str(folder)         # the home folder every project folder is inside
         self.handoff_instructions = None
@@ -3881,16 +3883,65 @@ class Moment(unittest.TestCase):
         return ((self.owner.record.get("demo") or {}).get("handoff") or {}).get("stage") == "due"
 
     def test_the_rule_is_at_or_above_the_threshold_of_a_positive_size(self):
-        self.report(133999)
+        self.report(65999)          # just under 33 percent of 200000
         self.assertFalse(self.due())
         with mock.patch.object(lanes, "now", lambda: LATER):
-            self.report(134000)
+            self.report(66000)
         self.assertEqual(self.owner.record.get("demo")["handoff"],
                          {"stage": "due", "since": LATER, "doc": None, "tries": 0})
         for used, size in ((10, 0), (10, -1), (10, True), (True, 200000), (-1, 200000)):
             self.mine._judge({"used": used, "size": size}, "compacted")
             self.assertTrue(self.due(), (used, size))       # such a report says nothing
-        self.assertFalse(lanes._over(None, 67) or lanes._over({"used": 1}, 67))
+        self.assertFalse(lanes._over(None, 33) or lanes._over({"used": 1}, 33))
+
+    def test_nothing_is_judged_and_no_doc_waits_for_its_moment_before_the_boards_threshold_comes(self):
+        self.owner.handoff_percent = None           # an operator that started before the board's poll answer
+        self.report(190000)
+        self.report(1000)
+        self.assertNotIn("handoff", self.owner.record.get("demo"))
+        for stage in ("due", "winding"):
+            marks = {"stage": stage, "since": 1, "doc": None, "tries": 0}
+            self.owner.record.update("demo", handoff=marks)
+            self.mine.rejudge()
+            self.assertIsNone(self.mine._handoff_step())
+            self.assertEqual(self.owner.record.get("demo")["handoff"], marks)      # kept as the record has it
+        self.assertEqual(self.owner.notes, [])
+        self.owner.handoff_percent = 80             # the board's answer: the conversation, at 0.5 percent, is under it
+        self.mine.rejudge()
+        self.assertEqual(self.owner.record.get("demo")["handoff"]["stage"], "winding")      # a winding one is kept
+        self.owner.record.update("demo", handoff={"stage": "due", "since": 1, "doc": None, "tries": 0})
+        self.mine.rejudge()
+        self.assertIsNone(self.owner.record.get("demo")["handoff"])         # a merely due one is dropped
+
+    def test_the_first_threshold_judges_a_conversation_still_being_brought_back(self):
+        # its usage reports came before the board's first answer, which judged none, and it is not among the
+        # running yet: the threshold judges it as it comes all the same. A helper, which judges no usage, is not
+        folder = self.root / "lanes"
+        folder.mkdir(mode=0o700)
+        notes = []
+        owner = lanes.Lanes(str(folder), "http://127.0.0.1:9", self.root / "agent.key", note=notes.append)
+        owner.record.put({"lane": "demo", "name": "demo-opus-20261110_000000Z", "agent": "fake", "state": "running",
+                          "usage": {"used": 70000, "size": 200000}})
+        coming = lanes.Orchestrator(owner, "demo", "fake", "demo-opus-20261110_000000Z", "", str(self.project), "demo")
+        helper = lanes._Helper(owner, "other", "fake", None, "", str(self.project), "other")
+        owner._loading.update(demo=coming, other=helper)
+        with mock.patch.object(lanes, "now", lambda: LATER), \
+                mock.patch.object(helper, "rejudge", side_effect=AssertionError("a helper was judged")):
+            owner.follow_handoff(33)
+        self.assertEqual(owner.record.get("demo")["handoff"], {"stage": "due", "since": LATER, "doc": None, "tries": 0})
+        self.assertIn("a handoff is due for lane demo: its conversation is at 35% of its context window (70000 of "
+                      "200000 tokens), at or above the auto-handoff threshold of 33%", notes)
+
+    def test_a_switch_doc_not_used_before_the_boards_threshold_comes_leaves_a_conversation_with_a_report_due(self):
+        self.owner.handoff_percent = None
+        marks = {"stage": "written", "since": 1, "doc": "/x.md", "tries": 2, "switch": "codex"}
+        low = {"used": 1000, "size": 200000}
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            self.assertEqual(lanes._unswitched(marks, low, self.owner),
+                             {"stage": "due", "since": LATER, "doc": None, "tries": 2})     # judged once it comes
+        self.assertIsNone(lanes._unswitched(marks, None, self.owner))       # no report: nothing to judge
+        self.owner.handoff_percent = agent_names.HANDOFF_DEFAULT
+        self.assertIsNone(lanes._unswitched(marks, low, self.owner))
 
     def test_a_handoff_further_on_than_due_is_left_to_its_own_steps(self):
         self.owner.record.update("demo", handoff={"stage": "writing", "since": 1, "doc": None, "tries": 1})
@@ -4569,7 +4620,7 @@ class Moment(unittest.TestCase):
             self.mine.rejudge()
             self.report(1000)                           # and so is a compaction
             self.assertEqual(self.mine._handoff_step(), stage)
-            self.owner.handoff_percent = None
+            self.owner.handoff_percent = agent_names.HANDOFF_DEFAULT
         self.owner.record.update("demo", handoff={"stage": "writing", "since": 1, "doc": None, "tries": 1})
         self.assertIsNone(self.mine._handoff_step())
         # a handoff an earlier operator left (after three tries) is due again, with its tries, at the next look

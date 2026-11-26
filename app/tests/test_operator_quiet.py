@@ -105,6 +105,7 @@ class Quiet(unittest.TestCase):
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
                            note=notes.append, session_meta={"marker": "meta"})
         mine.notes = notes
+        mine.handoff_percent = lanes.agent_names.HANDOFF_DEFAULT     # the board's threshold has come: none saved
         self.addCleanup(mine.close_all)
         return mine
 
