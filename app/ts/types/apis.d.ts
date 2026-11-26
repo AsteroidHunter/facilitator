@@ -1792,9 +1792,10 @@ interface QuietTry {
   tx: number;
   clash: boolean;
 }
-// the quiet start's note: its day, its dot's height, its stem and its words
+// the quiet start's note: its day, its dot's height (none in the weekly dots, where
+// the stem stops over the week's own dot), its stem and its words
 interface PosterQuiet extends QuietTry {
-  ay: number;
+  ay: number | null;
   stem: NoteBox;
   words: NoteBox;
 }
