@@ -2594,6 +2594,11 @@ test("a new answer a reading brings takes the messages it was given out of a sen
   // message with the same words is not the one answered, and stays
   assert.deepEqual(JSON.parse(JSON.stringify(context.sentUnanswered(items, answer))),
     [{ text: "Invented ok.", stage: "sent" }, { text: "Invented later.", stage: "local" }]);
+  // a send still on its way, or held for its words or files, is not one the board has,
+  // so it is in no answer: it stays whatever its words, and takes nothing from the count
+  assert.deepEqual(JSON.parse(JSON.stringify(context.sentUnanswered(
+    [{ text: "Invented ok.", stage: "local" }, { text: "Invented ok.", stage: "sent" }], answer))),
+    [{ text: "Invented ok.", stage: "local" }]);
   // a note over the answer, or an answer whose batch the board could not state, takes nothing
   assert.equal(context.sentUnanswered(items, { ...answer, replyKind: "note" }), items);
   assert.equal(context.sentUnanswered(items, { ...answer, answered: null }), items);

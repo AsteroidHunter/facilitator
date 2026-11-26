@@ -7710,13 +7710,18 @@ function sentFrom(b: HostBox | null | undefined){
 // from the board's list, which knows nothing of that send, but the answer it
 // brings is drawn, and the panel of the messages it was given over it: those
 // leave the sent panel with it, or they stood twice, over the answer and under
-// it, until the next reading
+// it, until the next reading. a send of this page's the board has not confirmed
+// (local: on its way, or held for its last words or its files) stays whatever
+// its words: an answer this page can trust holds only messages the board has, so
+// the same words there are another message, and one taken away mid flight was
+// lost to the send that lands it (sentLanded) or gives it its words (sentFill)
 function sentUnanswered<T extends PanelMessage>(items: T[], b: TurnBox | null | undefined): T[]{
   const batch = b && b.replyKind === "agent" && Array.isArray(b.answered) ? b.answered : null;
   if (!batch || !batch.length) return items;
   const given = new Map<string, number>();
   for (const m of batch){ const text = answeredText(m); given.set(text, (given.get(text) || 0) + 1); }
   return items.filter(m => {
+    if (m.stage === "local") return true;
     const text = answeredText(m), left = given.get(text) || 0;
     if (left) given.set(text, left - 1);
     return !left;
