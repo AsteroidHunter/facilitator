@@ -927,9 +927,11 @@
    in that layer (card-logic.js: sentRoll): a box set beside the word, as tall
    as its line and cut there, riding the word's place, and in it the word
    going and the word coming, one over the other, each placed by the script.
-   both take the word's own lettering from the line they stand in */
+   both take the word's own lettering from the line they stand in. a word that
+   only slides along its line is drawn the same way, by a span (.sentslide)
+   set beside it. all of it moves by transform alone, on the compositor */
 .sentroll{position:absolute; overflow:hidden; pointer-events:none; transition:none}
-.sentroll > span{position:absolute; left:0; top:0; white-space:pre; text-indent:0; overflow-wrap:normal; transition:none}
+.sentroll > span, .sentslide{position:absolute; left:0; top:0; white-space:pre; text-indent:0; overflow-wrap:normal; pointer-events:none; transition:none}
 /* the earlier of two bubbles falling into the later one (card-logic.js:
    sentMerge). the joined bubble is laid out and hidden, and this layer inside
    it draws the merge in its own px: a grey face cut each frame by a clip path
