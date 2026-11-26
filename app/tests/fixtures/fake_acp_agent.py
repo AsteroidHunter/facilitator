@@ -260,6 +260,8 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
   FAKE_ACP_HANDOFF_SECONDS seconds the handoff turn waits before it answers as FAKE_ACP_HANDOFF says
   FAKE_ACP_HANDOFF_NOTES   "1": the doc it writes ends with each line of the prompt that names a
                            worker's note (a line holding "worker-" and ".md"), as a doc that names them
+  FAKE_ACP_HANDOFF_OPEN_ONCE "1": FAKE_ACP_HANDOFF=open leaves its tool call in progress in its first
+                           handoff turn only; later ones write the doc as "write" does
 
   FAKE_ACP_WORKERS         a folder: it runs subagents in the background as the Claude agent does for
                            a client that takes them, and tells their tasks in Claude Code's own
@@ -329,7 +331,8 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            object whose "stop" lists workers it stops with their note written to
                            the file the message names for each (task_notification, stopped), and
                            whose "noted" lists workers it has write their note and then end
-                           (completed), with a cycle of their own; the others run on
+                           (completed), with a cycle of their own, and whose "bare" lists workers
+                           it stops without any note (stopped); the others run on
 
 With FAKE_ACP_WORKERS it also acts as an agent that tells the board which card a subagent is
 for (POST /worker-card, the runbook's call), with the board at FAKE_ACP_BOARD and its key in
@@ -793,6 +796,7 @@ def cancel_queued():
 
 BLOCKED_IDS = [0]      # tool call ids are unique across turns, as the Claude agent's are
 SPAWN_IDS = [0]
+HANDOFF_OPENED = [0]   # handoff turns that left their tool call open (FAKE_ACP_HANDOFF_OPEN_ONCE)
 
 
 def blocked(n, title, shapes, parent=None):
@@ -949,8 +953,9 @@ def handoff_turn(ident, path, text=""):
         os.symlink(beside, path)
     update({"sessionUpdate": "agent_message_chunk", "messageId": "hm",
             "content": {"type": "text", "text": "Wrote the handoff doc.\n\n" + path}})
-    if how == "open":
+    if how == "open" and not (os.environ.get("FAKE_ACP_HANDOFF_OPEN_ONCE") == "1" and HANDOFF_OPENED[0]):
         # in the turn, so it is open when the turn ends
+        HANDOFF_OPENED[0] += 1
         update({"sessionUpdate": "tool_call", "toolCallId": "tbg", "title": "Run a build", "kind": "execute",
                 "status": "in_progress"})
     update(usage(1234))
@@ -1425,6 +1430,9 @@ def wind_down(ident, text):
         with open(note, "w") as f:
             f.write("---\nstatus: active\n---\n\nWhere %s stopped.\n" % name)
         if name in plan.get("stop", []):
+            end_task(name, "stopped")
+    for name in plan.get("bare", []):
+        if name in TASKS:
             end_task(name, "stopped")
     update({"sessionUpdate": "agent_message_chunk", "messageId": "wd",
             "content": {"type": "text", "text": "Wound the workers down."}})

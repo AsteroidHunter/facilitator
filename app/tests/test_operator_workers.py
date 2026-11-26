@@ -1018,6 +1018,54 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.reply_of(card), "ECHO: words after the handoff")
         self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
 
+    def test_a_worker_stopped_without_its_note_is_named_in_the_doc_message_and_the_wake_message(self):
+        # a worker stopped before it wrote a note was left out of both and nothing was said of it anywhere: the next
+        # conversation never heard of it. It is named with its card in each, with no note file to start from, and the
+        # operator posts nothing on its card
+        mine, lane, _ = self.handing_off("bare", {"bare": ["beta"]})
+        alpha, beta = self.due_with_workers(mine, lane)
+        self.end("alpha", text="Alpha's result.")
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), mine.notes[-10:]))
+        asked = [p for p in self.prompts_seen() if ASKED in p][-1]
+        self.assertIn("- beta, for card %s" % beta, asked)
+        self.assertIn(cards.HANDOFF_NO_NOTE % (cards.HANDOFF_NO_NOTE_ITEM % ("beta", beta)), asked)
+        self.assertNotIn("left these notes", asked)
+        self.assertTrue(until(lambda: any("started right after" in p for p in self.prompts_seen()), 40), mine.notes[-8:])
+        wake = next(p for p in self.prompts_seen() if "started right after" in p)
+        self.assertIn(cards.HANDOFF_NO_NOTE_ITEM % ("beta", beta), wake)
+        self.assertIn("were stopped before they wrote a note", wake)
+        self.assertIn("call /worker-card for that card first", wake)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 40), mine.notes[-5:])
+        self.assertEqual(self.rows(beta), ["ECHO: please start a background worker called beta"])
+
+    def test_a_worker_that_ended_on_its_own_with_its_result_posted_is_not_named_as_stopped(self):
+        # the other worker of the handoff: it finished within its time, so its result was posted, and it left no note
+        mine, lane, _ = self.handing_off("bare-finished", {"bare": ["beta"]})
+        alpha, beta = self.due_with_workers(mine, lane)
+        self.end("alpha", text="Alpha's result.")
+        self.rows_are(alpha, ["ECHO: please start a background worker called alpha", "Alpha's result."])
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), mine.notes[-10:]))
+        asked = [p for p in self.prompts_seen() if ASKED in p][-1]
+        self.assertIn("- beta, for card %s" % beta, asked)
+        self.assertNotIn("- alpha, for card %s" % alpha, asked)
+        notes = {one["key"]: one for one in self.entry(lane)["handoff"]["notes"]}
+        self.assertEqual(sorted(one["name"] for one in notes.values() if one.get("stopped")), ["beta"])
+
+    def test_a_codex_subagent_stopped_without_its_note_is_named_in_the_doc_message(self):
+        # Codex's adapter ends a subagent the agent stopped as interrupted, never as Claude Code's stopped: it was
+        # left out of the doc message, so the next conversation never heard of it
+        mine, lane, _ = self.handing_off("thread-bare", {"bare": ["gamma"]})
+        gamma = self.say(lane, "Thread job", "please start a thread worker called gamma")
+        self.assertEqual(self.reply_of(gamma), "ECHO: please start a thread worker called gamma")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.usage.write_text(json.dumps({"used": 150000, "size": 200000}))
+        due = self.say(lane, "Due", "words that make it due")
+        self.assertEqual(self.reply_of(due), "ECHO: words that make it due")
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), mine.notes[-10:]))
+        asked = [p for p in self.prompts_seen() if ASKED in p][-1]
+        self.assertIn(cards.HANDOFF_NO_NOTE % (cards.HANDOFF_NO_NOTE_ITEM % ("gamma", gamma)), asked)
+        self.assertEqual(self.rows(gamma), ["ECHO: please start a thread worker called gamma"])
+
     def test_a_background_command_that_holds_the_due_handoff_is_told_to_the_agent_which_then_ends_it(self):
         # the agent's own background command (Claude Code's list of live tasks holds it) held the safe moment with
         # no limit: nothing told the agent, which never learned a handoff waited. Now it is told what runs, with the

@@ -278,6 +278,16 @@ class Untied(unittest.TestCase):
         self.assertFalse(self.hands[0].wake)
         self.assertTrue(any("tied to no card, while 2 note(s) have no worker" in n for n in owner.notes), owner.notes)
 
+    def test_a_worker_stopped_before_it_wrote_its_note_is_named_with_its_card_alone(self):
+        # the wake listed it with no note file (a path of None): the message names it with its card, never "None"
+        mine, _, hand = self.wake()
+        mine._wake_left = (("one", "m1", FOLDER + NOTE_ONE), ("bare", "m3", None))
+        self.start(mine, hand, "thread T1", "Build the parser.", "T1", "/root/beta")
+        told = mine._check_ties(hand)
+        self.assertIn("- one, for card m1: " + FOLDER + NOTE_ONE, told)
+        self.assertIn("- bare, for card m3\n", told)
+        self.assertNotIn("None", told)
+
     def test_it_is_told_only_once(self):
         mine, _, hand = self.wake()
         self.start(mine, hand, "thread T1", "Build the parser.", "T1", "/root/beta")
