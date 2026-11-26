@@ -2369,11 +2369,24 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.entry(lane)["handoff"], writing)
         # one due again with the notes of workers it stopped (its doc turn rolled back, its doc was lost) still owes
         # them to the new conversation: a compaction or a raised threshold keeps it too
+        (self.root / "n.md").write_text("A worker's note.\n")
         again = {"stage": "due", "since": FIXED, "doc": None, "tries": 2, "notes": notes}
         agent._record_own(handoff=dict(again))
         agent._judge({"used": 20000, "size": 200000}, "compacted")
         agent._judge({"used": 20000, "size": 200000}, "threshold")
         self.assertEqual(self.entry(lane)["handoff"], again)
+        # and so does a worker stopped before it wrote its note
+        bare = [{"key": "worker-2", "card": "c2", "name": "worker-demo-2", "path": str(self.root / "none.md"),
+                 "stopped": True}]
+        again = {"stage": "due", "since": FIXED, "doc": None, "tries": 2, "notes": bare}
+        agent._record_own(handoff=dict(again))
+        agent._judge({"used": 20000, "size": 200000}, "compacted")
+        self.assertEqual(self.entry(lane)["handoff"], again)
+        # an entry of a worker that ended on its own, its result posted and no note left, owes nothing: dropped
+        done = [{"key": "worker-3", "card": "c3", "name": "worker-demo-3", "path": str(self.root / "none.md")}]
+        agent._record_own(handoff={"stage": "due", "since": FIXED, "doc": None, "tries": 2, "notes": done})
+        agent._judge({"used": 20000, "size": 200000}, "compacted")
+        self.assertIsNone(self.entry(lane)["handoff"])
         # a merely due handoff is still dropped
         agent._record_own(handoff={"stage": "due", "since": FIXED, "doc": None, "tries": 0})
         agent._judge({"used": 70000, "size": 200000}, "threshold")
@@ -2900,8 +2913,11 @@ class Handoff(unittest.TestCase):
         self.assertEqual(sessions, ["fake-session-3", "fake-session-4"])
 
     # -- ran
-    def test_a_conversation_that_ran_again_after_its_doc_ends_for_that_doc_at_its_next_safe_moment(self):
-        mine, lane, folder, handoffs = self.writes("ran-again", "open", FAKE_ACP_BACKGROUND="1")
+    def test_a_conversation_that_ran_again_after_its_doc_and_took_a_card_writes_a_new_doc_and_ends_for_it(self):
+        # it went on after its doc, since something of it ran when it was to end, and answered a card that doc cannot
+        # hold: ending for that doc would leave the answer out of the new conversation, as for one picked up again
+        mine, lane, folder, handoffs = self.writes("ran-again", "open", FAKE_ACP_BACKGROUND="1",
+                                                   FAKE_ACP_HANDOFF_OPEN_ONCE="1")
         with mock.patch.object(lanes, "now", lambda: LATER):
             self.due_now(lane)
             self.assertTrue(until(lambda: self.said(mine, "the conversation of lane %s did not end for its handoff "
@@ -2910,12 +2926,18 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.entry(lane)["handoff"], {"stage": "written", "since": LATER, "doc": str(doc), "tries": 1})
         self.assertEqual(mine.running(), [lane])
         self.assertEqual(self.logged("closed"), [])
-        # it takes cards: the open call ends, and at the next safe moment it ends for the same doc
+        # it takes cards: the card is answered, the handoff is due again with its tries, and the open call's end is
+        # the safe moment of a second doc, which the conversation ends for
         card = self.say(lane, "End", "end the call")
         self.assertEqual(self.reply_of(card), "ECHO: end the call")
+        self.assertTrue(self.said(mine, "its conversation is at work again since its handoff doc was kept, which the "
+                                        "doc does not hold"), mine.notes)
         self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), mine.notes)
-        self.assertEqual(len(self.handoff_prompts()), 1)
-        self.assertEqual((self.entry(lane)["fresh"]["doc"], self.entry(lane)["handoff"]["doc"]), (str(doc), str(doc)))
+        self.assertEqual(len(self.handoff_prompts()), 2)
+        newer = self.entry(lane)["handoff"]["doc"]
+        self.assertNotEqual(newer, str(doc))
+        self.assertEqual((self.entry(lane)["fresh"]["doc"], self.entry(lane)["handoff"]["tries"]), (newer, 2))
+        self.assertTrue(doc.exists())       # nothing is deleted
         self.assertEqual(self.logged("closed"), ["fake-session-1"])
         self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
         self.use(20000)

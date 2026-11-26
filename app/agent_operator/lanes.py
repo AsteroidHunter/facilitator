@@ -551,7 +551,7 @@ file name in its brief, which ties that worker to the note's card, a
 reports a spawned worker by its thread and path alone, is asked to call
 /worker-card first, as before (cards.woken_text, Orchestrator._wake_up). That turn holds no
 claim and is not recorded as a card's turn: nothing of it is posted (its
-blocked steps go to the log), it turns no card green, a request for the
+blocked steps go under the cards of its notes, below), it turns no card green, a request for the
 person's OK in it is asked on an Omni ticket as any request with no card's
 turn is, and work it started that ends after it tied to no card is only logged.
 Its end_turn moves the record to the new conversation, as a first card's does.
@@ -568,7 +568,9 @@ mode blocks in the wake's turn, which has no card, is shown under the card of
 each note it lists (_finish_told). When something of the agent ran
 between the doc and the end, the record's handoff stays written, the agent
 takes cards again, and the conversation is ended for that doc, read again from
-its file, at its next safe moment.
+its file, at its next safe moment, unless a message reached it meanwhile: the
+doc cannot hold what it did for that message, so the handoff goes back to due
+with its tries and notes, and a new doc is written (Orchestrator._doc_aged).
 
 A handoff that fails half way. A stage is written before each step, so the
 record says where a handoff stood when the operator restarted, the app quit or
@@ -591,7 +593,10 @@ stopped and rolls back with no try counted. A new
 conversation that cannot start, or that fails before it answered, counts a
 try of the handoff, and the mark stays, whatever the count; the previous
 conversation, picked up again, is ended for the same doc at its next safe
-moment, and the lane's next start tries the new conversation again. The
+moment when no message reached it, and the lane's next start tries the new
+conversation again. Its first message (a card's, most often) clears the mark
+and makes the handoff due again with its tries and notes, since the doc cannot
+hold what it does from there, so a new doc is written (Orchestrator._doc_aged). The
 operator's own end at any stage posts nothing and counts no failure, as for any
 agent: the stage stays, and goes on when the agent is brought back. A switch of
 the agent model setting to the
@@ -2904,15 +2909,17 @@ class Orchestrator:
         return turn
 
     def _doc_aged(self):
-        """A message goes to this conversation while its record's handoff says fresh due: it ended for its doc once
-        and was picked up again, since the new conversation could not start (Lanes._start_from). Whatever it does
+        """A message goes to this conversation while its record's handoff says its doc is kept: fresh due, it ended
+        for its doc once and was picked up again, since the new conversation could not start (Lanes._start_from),
+        or written, it did not end for its doc since something of it ran first (Lanes._doc_ended). Whatever it does
         now, its doc cannot hold, so the handoff is due again at once and a new doc is written at its next safe
-        moment, never the old one (Lanes.doc_aged)."""
+        moment, never the old one (Lanes.doc_aged). Not for a switch doc, which its own steps see to, nor for a
+        conversation that is ending."""
         aged = getattr(self.owner, "doc_aged", None)
-        if aged is None:
+        if aged is None or self.stopping.is_set():
             return
         marks = self._own().get("handoff")
-        if isinstance(marks, dict) and marks.get("stage") == "fresh due":
+        if isinstance(marks, dict) and marks.get("stage") in ("fresh due", "written") and not marks.get("switch"):
             aged(self.lane)
 
     @staticmethod
@@ -4882,13 +4889,14 @@ class Orchestrator:
                 self.owner.note("a handoff is due for lane %s: its conversation is at %d%% of its context window "
                                 "(%d of %d tokens), at or above the auto-handoff threshold of %d%%"
                                 % (self.lane, _percent_of(use), use["used"], use["size"], percent))
-            elif not over and stage == "due" and not _notes(marks):
+            elif not over and stage == "due" and not _note_list(_notes(marks)):
                 # only a handoff that is merely due is dropped. One that is winding has paused workers and
                 # their notes in the record, one that is writing is writing its doc, and one that is due again
                 # with the notes of workers it stopped (its doc turn rolled back, or its doc was lost, or the
                 # new conversation could not start) still owes them to the new conversation: a compaction or a
                 # raised threshold ends none of them (the doc is written, the new conversation starts with the
-                # notes)
+                # notes). Entries of workers that ended on their own, with no note and their result posted,
+                # owe nothing (_note_list), so they keep no handoff due
                 self._record_own(handoff=None)
                 if why == "compacted":
                     self._record_own(told=None)     # the next card says its code name again
@@ -8390,14 +8398,21 @@ class Lanes:
         self.note("the handoff of lane %s did not go ahead: %s; it is tried again (try %d done)" % (lane, why, tries))
 
     def doc_aged(self, lane):
-        """The lane's conversation, picked up again after its new conversation could not start (the record's handoff
-        says fresh due), is given a message: its handoff doc can no longer hold what it does from here, so the
-        handoff goes back to due with its tries and the notes of its stopped workers kept, the mark of the new
-        conversation cleared (_drop_fresh), and a new doc is written at its next safe moment. Nothing for a
-        handoff that says anything else."""
-        if _stage(self.record.get(lane) or {}) == "fresh due":
+        """The lane's conversation is given a message after its handoff doc was kept: picked up again after its new
+        conversation could not start (the record's handoff says fresh due), or going on since something of it ran
+        when it was to end for the doc (written). Its doc can no longer hold what it does from here, so the handoff
+        goes back to due with its tries and the notes of its stopped workers kept, the mark of the new conversation
+        cleared (_drop_fresh), and a new doc is written at its next safe moment. Nothing for a handoff that says
+        anything else, or for a switch doc."""
+        marks = (self.record.get(lane) or {}).get("handoff")
+        if not isinstance(marks, dict) or marks.get("switch"):
+            return
+        if marks.get("stage") == "fresh due":
             self._drop_fresh(lane, "its conversation, picked up again, is at work again, which its handoff doc does "
                                    "not hold")
+        elif marks.get("stage") == "written":
+            self._drop_fresh(lane, "its conversation is at work again since its handoff doc was kept, which the doc "
+                                   "does not hold")
 
     def _end_written(self, entry):
         """A lane whose conversation's handoff doc was kept (stage written) but
