@@ -5787,8 +5787,10 @@ function fitAnswered(panel){
   // the sheet's own cut to say
   // a bubble with a square at the head of its row (a file of a message that has not gone yet that the
   // page cannot draw as the bubble will, answeredPending) is never cut: the square and its ring are
-  // what it is there to show, and they stand whole. any other bubble is cut as it will be once sent
-  const pending = !!panel.querySelector(".answmsg[data-pend] > .answfiles");
+  // what it is there to show, and they stand whole. any other bubble is cut as it will be once sent.
+  // the square is looked for in the bubble's own rows only: a motion lays a copy of the bubble inside
+  // it, and a square in that copy is not the bubble's
+  const pending = !!clip.querySelector(":scope > .answstack > .answmsg[data-pend] > .answfiles");
   const more = !pending && (line > 0 ? end > cut + line / 2 : end > cut + 1);
   let stop = 0;
   if (more){
@@ -8213,7 +8215,12 @@ function sentReword(el, panel, was){
     if (fill) panel.style.setProperty("background", fill);
     else panel.style.removeProperty("background");
     if (panel.sentReword === run) panel.sentReword = null;
-    if (quiet !== true) sentCoalesce(el);
+    // a cut taken while the layer stood over the bubble may not be the one it needs now: it is taken
+    // again, and the room told as the observer tells it when the height changed
+    if (quiet !== true){
+      if (fitAnswered(panel) && panel.answRoom) panel.answRoom();
+      else sentCoalesce(el);
+    }
   };
   // the bubble is itself again the frame after the run's last one is drawn
   const clock = runs[0];
