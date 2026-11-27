@@ -996,7 +996,11 @@ the worker or anything below it for a minute (acp.WAKE_GAP, the time Claude Code
 gives itself to wake a waiting worker), which ends it as completed, once, and has the
 agent told as for any end no cycle answered, measured against the card's last reply
 as it was when the worker paused (_read_pause), so the result the agent posted itself
-in the meantime is not posted a second time. A later run of a worker, in the
+in the meantime is not posted a second time. A result waiting to be posted or told
+whose card has had another reply since its worker ended (none of the operator's own)
+can never be posted, so it is let go at once, and its card's green ends: the board's
+answer to each list of cards with work running names each card's last reply
+(replies_seen). A later run of a worker, in the
 background or in front, replaces the entry of its earlier one (the same ID): one
 the agent carries on in front of its turn is that turn's, and nothing is posted for
 the earlier one. A
@@ -4159,6 +4163,33 @@ class Orchestrator:
         live.discard(asking)
         return live
 
+    def replies_seen(self, replies):
+        """The board's answer to a list of cards with work running names the last reply of each card it took
+        (replies, {card: the reply's id}; an older board names none, and nothing changes). A result still pending
+        for a worker's end (its card's last reply read, ref) whose card has had a reply since that is none of the
+        operator's own posts (_own_chain) can never be posted, by _post_result's rule, and the agent is not told of
+        it either: it is let go at once, "answered", so the green of its card ends with the next list. A result
+        being told of (woken), one whose card is not known yet (later) and one whose ref is not read are left
+        alone, and so is a card the operator itself is posting on just now (the next list looks again)."""
+        if not isinstance(replies, dict):
+            return
+        with self._results_cv:
+            held = [r for r in self._results if r.state == "pending" and r.key is not None and r.later is None
+                    and r.ref_ready.is_set() and isinstance(r.ref, str) and isinstance(replies.get(r.card), str)]
+        gone = []
+        for result in held:
+            lock = self._card_lock(result.card)
+            if not lock.acquire(blocking=False):
+                continue
+            try:
+                if replies[result.card] not in self._own_chain(result.card, result.ref):
+                    gone.append(result)
+            finally:
+                lock.release()
+        if gone and self._settle(gone, "answered"):
+            self.owner.note("a card had another reply after its worker ended, so nothing more is told or posted for "
+                            "it (lane %s)" % self.lane)
+
     def live_turns(self):
         """The cards a turn of this agent is open on now (a hand-over not finished, a message with no claim
         included), as the board is told them beside the list of cards with work running, for the rules'
@@ -5025,12 +5056,18 @@ class Orchestrator:
         worker's result, a request for an OK or lines for blocked steps are
         no reply the result gives way to. A reply anyone else posted stops the
         move, so the result is not posted after it."""
-        seen = set()
+        return self._own_chain(card, ref)[-1]
+
+    def _own_chain(self, card, ref):
+        """ref and each reply the operator itself posted on the card after it, one after the other (_own_ref
+        gives the last)."""
+        chain, seen = [ref], set()
         with self._own_lock:
             while (card, ref) in self._own_posts and ref not in seen:
                 seen.add(ref)
                 ref = self._own_posts[(card, ref)]
-        return ref
+                chain.append(ref)
+        return chain
 
     def _post_result(self, card, text, ref, results):
         """Post text, what the agent wrote about work for the card that ended
@@ -9673,6 +9710,12 @@ class Lanes:
                 self.note("could not tell the board which cards have work running (%s, lane %s); trying again"
                           % (problem, lane))
             return False
+        replies_seen = getattr(mine, "replies_seen", None) if known and isinstance(said, dict) else None
+        if replies_seen is not None:
+            try:
+                replies_seen(said.get("replies"))   # a result whose card had another reply since is let go
+            except Exception:
+                pass
         with self._live_cv:
             self._live_fails.pop(lane, None)
             # the board took these facts (or does not know them: an older board, which hears of none)

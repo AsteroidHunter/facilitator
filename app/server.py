@@ -513,7 +513,11 @@ Endpoints:
                                an event whose n is not above the last taken
                                being one already taken. Answers {"ok": true,
                                "cards": [the ids it took: cards of the lane on
-                               the board, sorted]}, or {"ok": true, "stale":
+                               the board, sorted], "replies": {each id it
+                               took: that card's last reply's id, "" for a
+                               card with none}}, which lets the operator see
+                               that a card had another reply after its
+                               worker ended, or {"ok": true, "stale":
                                true} for the same run with a seq no higher
                                than the last one taken, which changes
                                nothing. A lane that has had a list is listed:
@@ -17996,7 +18000,9 @@ def _post_live_work(q: Query, text: str):
     other card of the lane gets its flag lowered, and the sweep that follows
     ends the green of each, handing over the turn a reply deferred under it.
     Ids that are not on the board, are of another lane or are in the Bin are
-    left alone. A list is kept for the lane with its run and seq (_live_work);
+    left alone. The answer names the last reply of each card it took
+    (replies), for the operator to see that a result it waits to post can no
+    longer be. A list is kept for the lane with its run and seq (_live_work);
     one of the same run with a seq no higher than the last taken is stale and
     changes nothing, so a message that arrives late or twice cannot undo a
     newer one. Saved once, and only when something moved: the operator sends
@@ -18071,7 +18077,8 @@ def _post_live_work(q: Query, text: str):
         if moved:
             _op_here()
             _save()
-        return 200, {"ok": True, "cards": sorted(taken)}
+        replies = {bid: (_box(bid) or {}).get("reply_id", "") for bid in taken}
+        return 200, {"ok": True, "cards": sorted(taken), "replies": replies}
 
 
 def _worker_card_fields(q: Query):

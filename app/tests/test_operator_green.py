@@ -282,7 +282,7 @@ class BoardSide(unittest.TestCase):
         self.assertEqual(self.page("POST", "/bin", "box=m5")[0], 200)
         # m2 is named, with a card of another lane, one that is not on the board and one in the Bin
         status, said = self.live(["m5", "m404", "m3", "m2", "m4"])
-        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m2"]}))
+        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m2"], "replies": {"m2": ""}}))
         self.assertEqual(self.colour("m2"), ("working", True))
         # m1's flag came down: its deferred turn is the person's now, and the push is queued
         b = self.card("m1")
@@ -294,22 +294,40 @@ class BoardSide(unittest.TestCase):
         self.assertTrue(self.flag("m4"))
         self.assertEqual(self.colour("m4"), ("working", True))
         # a later list that names nothing lowers the card that was raised
-        self.assertEqual(self.live([]), (200, {"ok": True, "cards": []}))
+        self.assertEqual(self.live([]), (200, {"ok": True, "cards": [], "replies": {}}))
         self.assertEqual(self.colour("m2"), ("new", False))
+
+    def test_the_answer_names_the_last_reply_of_each_card_it_took(self):
+        self.reply("m1", b"First")
+        self.reply("m2", b"Second")
+        first, second = S._box("m1")["reply_id"], S._box("m2")["reply_id"]
+        self.assertTrue(first and second and first != second)
+        # m3 is of another lane, m404 is not on the board: neither is named
+        status, said = self.live(["m1", "m2", "m3", "m404"])
+        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m1", "m2"],
+                                                "replies": {"m1": first, "m2": second}}))
+        # a card that was answered again names its newer reply
+        self.reply("m1", b"Third")
+        status, said = self.live(["m1"])
+        self.assertEqual(said["replies"], {"m1": S._box("m1")["reply_id"]})
+        self.assertNotEqual(said["replies"]["m1"], first)
+        # a stale list says nothing of replies
+        self.assertEqual(self.live(["m1"], seq=1), (200, {"ok": True, "stale": True}))
 
     def test_the_list_is_saved_only_when_it_changes_something(self):
         self.assertEqual(self.live(["m1"])[0], 200)
         rev = json.loads(S.STATE_PATH.read_text())["rev"]
-        self.assertEqual(self.live(["m1"]), (200, {"ok": True, "cards": ["m1"]}))
+        self.assertEqual(self.live(["m1"]), (200, {"ok": True, "cards": ["m1"], "replies": {"m1": ""}}))
         self.assertEqual(json.loads(S.STATE_PATH.read_text())["rev"], rev, "a list that changed nothing saved the board")
         self.assertEqual(self.live([])[0], 200)
         self.assertGreater(json.loads(S.STATE_PATH.read_text())["rev"], rev)
 
     def test_one_lost_message_is_mended_by_the_next(self):
-        self.assertEqual(self.live(["m1", "m2"], seq=1), (200, {"ok": True, "cards": ["m1", "m2"]}))
+        self.assertEqual(self.live(["m1", "m2"], seq=1),
+                         (200, {"ok": True, "cards": ["m1", "m2"], "replies": {"m1": "", "m2": ""}}))
         self.assertEqual((self.flag("m1"), self.flag("m2")), (True, True))
         # the message that took m2 off was lost: the next one, which names m1 only, does
-        self.assertEqual(self.live(["m1"], seq=3), (200, {"ok": True, "cards": ["m1"]}))
+        self.assertEqual(self.live(["m1"], seq=3), (200, {"ok": True, "cards": ["m1"], "replies": {"m1": ""}}))
         self.assertEqual((self.flag("m1"), self.flag("m2")), (True, False))
 
     def test_a_lower_or_repeated_seq_of_the_same_run_is_stale_and_a_new_run_is_taken(self):
@@ -317,9 +335,10 @@ class BoardSide(unittest.TestCase):
         for seq in (4, 5, 1):
             self.assertEqual(self.live(["m2"], seq=seq), (200, {"ok": True, "stale": True}), seq)
             self.assertEqual((self.flag("m1"), self.flag("m2")), (True, False), "a stale list changed a card")
-        self.assertEqual(self.live(["m2"], seq=6), (200, {"ok": True, "cards": ["m2"]}))
+        self.assertEqual(self.live(["m2"], seq=6), (200, {"ok": True, "cards": ["m2"], "replies": {"m2": ""}}))
         # another run starts its own count
-        self.assertEqual(self.live(["m1"], seq=1, run="1" * 16), (200, {"ok": True, "cards": ["m1"]}))
+        self.assertEqual(self.live(["m1"], seq=1, run="1" * 16),
+                         (200, {"ok": True, "cards": ["m1"], "replies": {"m1": ""}}))
         self.assertEqual((self.flag("m1"), self.flag("m2")), (True, False))
 
     def test_a_listed_card_in_deferred_comes_to_doing_and_a_claimed_one_stays_where_it_is(self):
@@ -380,7 +399,7 @@ class BoardSide(unittest.TestCase):
         self.reply("m1", b"On it, a worker runs")
         self.assertEqual(self.colour("m1"), ("working", True))
         self.assertFalse(S._box("m1").get("turn_ts"), "the turn was handed over under the work")
-        self.assertEqual(self.live(["m2"]), (200, {"ok": True, "cards": ["m2"]}))
+        self.assertEqual(self.live(["m2"]), (200, {"ok": True, "cards": ["m2"], "replies": {"m2": ""}}))
         self.assertEqual(self.colour("m2"), ("working", True))
         old = self.card("m1")
         self.assertEqual((old["state"], old["bg"], old["ball"]), ("yours", False, "you"))
@@ -478,7 +497,7 @@ class BoardSide(unittest.TestCase):
     def test_a_server_lanes_list_through_the_door_applies_to_that_lane_only(self):
         door = {"lane": "demo", "server": "lab", "operator": True}
         status, said = self.live(["m3", "m1"], project="demo", headers=L.CURL, remote=door)
-        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m3"]}))
+        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m3"], "replies": {"m3": ""}}))
         self.assertEqual(self.colour("m3"), ("working", True))
         self.assertFalse(self.flag("m1"))
         # the door's key is for its own lane
@@ -556,7 +575,8 @@ class FakeBoard:
         if self.raises is not None:
             raise self.raises
         if route == "/live-work" and self.said is None:
-            return self.status, ({"ok": True, "cards": sent["cards"]} if self.status == 200 else {"error": "no"})
+            return self.status, ({"ok": True, "cards": sent["cards"], "replies": {card: "" for card in sent["cards"]}}
+                                 if self.status == 200 else {"error": "no"})
         return self.status, ({"ok": True, "box": None} if self.said is None else self.said)
 
     def abort(self):
@@ -672,6 +692,52 @@ class CardList(unittest.TestCase):
         self.assertIn("beta (finished)", text)
         self.assertIn("does not know which card it was for", text)
         self.assertIn("Nothing you write in answer to this message is posted.", text)
+
+    def result_of(self, mine, card, ref="r1", **fields):
+        result = lanes._Result(card, "run-" + card, "toolu_" + card, "beta", "completed")
+        result.ref = ref
+        result.ref_ready.set()
+        for name, value in fields.items():
+            setattr(result, name, value)
+        mine._results.append(result)
+        return result
+
+    def test_a_pending_result_whose_card_had_another_reply_after_its_worker_ended_leaves_the_list(self):
+        mine = self.orchestrator()
+        moved, same, other = (self.result_of(mine, "m1"), self.result_of(mine, "m2"), self.result_of(mine, "m3"))
+        self.assertEqual(mine.live_cards(), {"m1", "m2", "m3"})
+        # m1's last reply is no longer the one read when its worker ended; m2's is; m3 is not named
+        mine.replies_seen({"m1": "r7", "m2": "r1"})
+        self.assertEqual((moved.state, same.state, other.state), ("answered", "pending", "pending"))
+        self.assertEqual(mine.live_cards(), {"m2", "m3"})
+        self.assertEqual([r.card for r in mine._results], ["m2", "m3"])
+        self.assertTrue(any("a card had another reply after its worker ended, so nothing more is told or posted for "
+                            "it (lane demo)" in n for n in mine.owner.notes), mine.owner.notes)
+        # an older board names no replies: nothing changes
+        mine.replies_seen(None)
+        mine.replies_seen("not a dict")
+        self.assertEqual((same.state, other.state), ("pending", "pending"))
+        # the agent is told of the two left, never of the one let go
+        told = []
+        mine.client = SimpleNamespace(turns_open=lambda: 0, cycle_open=lambda: False, own_idle_seconds=lambda: 1000)
+        mine._tell_late = lambda card, works, ref=None, restarted=None: told.append(card) or True
+        with mock.patch.object(lanes, "WORKER_SETTLE", 0):
+            mine._settle_ends()
+        self.assertEqual(sorted(told), ["m2", "m3"])
+
+    def test_a_reply_the_operator_posted_itself_keeps_a_result_pending_and_one_being_told_is_left_alone(self):
+        mine = self.orchestrator()
+        own, told, unread, later, whole = (self.result_of(mine, "m1"), self.result_of(mine, "m2", state="woken"),
+                                           self.result_of(mine, "m3", ref=None), self.result_of(mine, "m4"),
+                                           self.result_of(mine, "m5", key=None))
+        later.later = ("toolu_m4", "a4")
+        mine._own_posts[("m1", "r1")] = "r2"        # another worker's result the operator posted after r1
+        mine.replies_seen({"m1": "r2", "m2": "r9", "m3": "r9", "m4": "r9", "m5": "r9"})
+        self.assertEqual((own.state, told.state, unread.state, later.state, whole.state),
+                         ("pending", "woken", "pending", "pending", "pending"))
+        # a reply after the operator's own one is not the operator's
+        mine.replies_seen({"m1": "r3"})
+        self.assertEqual(own.state, "answered")
 
     def test_a_card_told_of_in_a_message_that_cannot_be_made_leaves_the_list_and_the_count(self):
         mine = self.orchestrator()
@@ -801,6 +867,25 @@ class Sender(unittest.TestCase):
         self.assertTrue(until(lambda: len(self.lists("demo")) == 2, 3))
         self.assertEqual(self.lists("demo")[1]["cards"], ["m1", "m2", "m3"])
         self.assertEqual((self.lists("demo")[1]["seq"], self.lists("demo")[1]["run"]), (2, sent["run"]))
+
+    def test_the_boards_answer_with_each_cards_last_reply_goes_to_the_lanes_agent(self):
+        self.boards["demo"] = FakeBoard(said={"ok": True, "cards": ["m1"], "replies": {"m1": "r4"}})
+        mine = self.make("demo")
+        seen = []
+        mine._running["demo"].replies_seen = seen.append
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: seen, 3))
+        self.assertEqual(seen, [{"m1": "r4"}])
+        # a board that does not know the route says nothing of replies, and an agent that has no use for them is fine
+        self.boards["side"] = FakeBoard(404, {"error": "not found"})
+        mine = self.make("side")
+        mine._running["side"].replies_seen = seen.append
+        self.cards["side"] = {"m1"}
+        mine.live_changed("side")
+        self.assertTrue(until(lambda: self.lists("side"), 3))
+        time.sleep(0.3)
+        self.assertEqual(seen, [{"m1": "r4"}])
 
     def test_a_card_that_drops_out_goes_after_the_settle_second_and_not_if_it_comes_back(self):
         mine = self.make("demo", LIVE_SETTLE=0.8)
