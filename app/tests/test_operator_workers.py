@@ -1824,6 +1824,65 @@ class Cycles(unittest.TestCase):
                         [(r.card, r.state) for r in self.mine._results])
         self.assertEqual(self.posted, [])
 
+    def carry_on(self, call, task, run):
+        """The agent carries a worker on with SendMessage, in whatever turn is open: a new run of its task."""
+        self.client._dispatch({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": call, "title": "SendMessage", "status": "completed",
+            "_meta": {"claudeCode": {"toolName": "SendMessage"}}}}})
+        self.raw(type="system", subtype="task_started", task_id=task, tool_use_id=call, run_id=run,
+                 description="Worker " + task, subagent_type="general-purpose", is_backgrounded=True,
+                 task_type="local_agent")
+
+    def test_a_worker_no_call_tied_that_is_carried_on_in_another_cards_turn_keeps_its_first_card(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        self.words("h1", "The worker's write-up.")
+        self.handback("a1")
+        self.settled(1)
+        # a turn on m9, an unrelated card in Done, where the agent carries the worker on
+        _, ident = self.prompt("m9")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.answered(ident)
+        time.sleep(0.3)
+        one = self.mine._workers["toolu_S"]
+        self.assertEqual(self.mine._card_for("toolu_S", "a1", one["tag"], wait=False), "m5")
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        # its end is for the first card too
+        self.end("toolu_S", "a1", "r2")
+        result = next(r for r in self.mine._results if r.key == "toolu_S")
+        self.assertEqual(result.card, "m5")
+
+    def test_a_worker_moved_to_another_card_keeps_the_moved_card_for_its_later_runs(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.assertEqual(self.mine.move_worker(self.mine.name, "a1", "m7", False)[0], True)
+        self.end("toolu_A", "a1", "r1")
+        self.words("h1", "The worker's write-up.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m7", "The worker's write-up.")])
+        _, ident = self.prompt("m9")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.answered(ident)
+        time.sleep(0.3)
+        one = self.mine._workers["toolu_S"]
+        self.assertEqual(self.mine._card_for("toolu_S", "a1", one["tag"], wait=False), "m7")
+        self.assertEqual(self.mine.live_cards(), {"m7"})
+
+    def test_a_codex_subagent_carried_on_in_another_cards_turn_keeps_its_first_card(self):
+        first, other = lanes._Hand({"box": "m5"}, 1, "text"), lanes._Hand({"box": "m9"}, 2, "text")
+        info = {"name": "Start subagent worker", "tag": first, "id": "child-thread-worker", "task": None, "run": None,
+                "call": None, "path": "/root/worker", "kind": "thread", "prompt": None, "handed": None}
+        self.mine._subagent_started("thread-1", info)
+        self.mine._worker_started("thread-1", info)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        self.mine._worker_ended("thread-1", info, "completed")
+        # a followup_task in a turn on m9: the same thread, a new key
+        again = {**info, "tag": other}
+        self.mine._subagent_started("thread-2", again)
+        self.mine._worker_started("thread-2", again)
+        self.assertEqual(self.mine._card_for("thread-2", "child-thread-worker", other, wait=False), "m5")
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+
 
 if __name__ == "__main__":
     unittest.main()

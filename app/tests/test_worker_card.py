@@ -848,6 +848,34 @@ class Links(unittest.TestCase):
         self.assertEqual(board.takes[-1], (NAME, "delta"))
         self.assertEqual(board.links, {(NAME, "gamma"): "m7"})
 
+    def test_a_later_run_the_agent_made_a_call_for_takes_the_named_card_and_any_other_keeps_the_first(self):
+        board = LinkBoard()
+        mine, owner = self.orchestrator(board)
+        first, other = lanes._Hand({"box": "m5"}, 1, "text"), lanes._Hand({"box": "m9"}, 2, "text")
+        run = self.start("a1", "alpha builds it", first)
+        mine._subagent_started("toolu_1", run)
+        mine._worker_started("toolu_1", run)
+        self.assertEqual(mine._card_for("toolu_1", "a1", first, wait=True), "m5")
+        mine._worker_ended("toolu_1", run, "completed")
+        # carried on in a turn on m9 with no call: the first card
+        carried = {**self.start("a1", "alpha builds it", other), "call": "toolu_2"}
+        mine._subagent_started("toolu_2", carried)
+        mine._worker_started("toolu_2", carried)
+        self.assertEqual(mine._card_for("toolu_2", "a1", other, wait=True), "m5")
+        self.assertEqual(mine.live_cards(), {"m5"})
+        mine._worker_ended("toolu_2", carried, "completed")
+        # carried on after a call that names the worker: the named card, which the runs after it keep
+        board.links[(NAME, "alpha")] = "m7"
+        named = {**self.start("a1", "alpha builds it", other), "call": "toolu_3"}
+        mine._subagent_started("toolu_3", named)
+        mine._worker_started("toolu_3", named)
+        self.assertEqual(mine._card_for("toolu_3", "a1", other, wait=True), "m7")
+        mine._worker_ended("toolu_3", named, "completed")
+        last = {**self.start("a1", "alpha builds it", first), "call": "toolu_4"}
+        mine._subagent_started("toolu_4", last)
+        mine._worker_started("toolu_4", last)
+        self.assertEqual(mine._card_for("toolu_4", "a1", first, wait=True), "m7")
+
     def test_the_let_go_and_the_stop_ask_with_no_name(self):
         board = LinkBoard(((NAME, "alpha"), "m5"))
         mine, owner = self.orchestrator(board)
@@ -1046,10 +1074,11 @@ class Moves(unittest.TestCase):
         mine, owner = self.orchestrator()
         self.running(mine, tag=lanes._Hand({"box": "m1"}, 1, "text"))
         self.fresh(owner)
+        self.assertEqual(mine._task_cards, {"a1": "m1"})        # the card it started for, kept for its later runs
         self.assertEqual(mine.move_worker(NAME, "a1", "m1", False), (True, {"ok": True, "from": "m1", "unchanged": True}))
         self.assertEqual(mine.move_worker(NAME, "a1", "m1", True), (True, {"ok": True, "from": "m1", "unchanged": True}))
         self.assertEqual((owner.events, owner.woken, self.recorded, mine._task_cards, mine._task_also),
-                         ([], [], [], {}, {}))
+                         ([], [], [], {"a1": "m1"}, {}))
 
     def test_what_is_not_a_running_worker_of_this_agent_is_refused_and_changes_nothing(self):
         mine, owner = self.orchestrator()
@@ -1076,9 +1105,9 @@ class Moves(unittest.TestCase):
         self.assertFalse(said[0])
         self.assertIn("is ending", said[1])
         mine.stopping.clear()
-        # nothing changed by any of them
+        # nothing changed by any of them: each worker keeps the card it started for
         self.assertEqual((owner.events, owner.woken, self.recorded, mine._task_cards, mine._task_also),
-                         ([], [], [], {}, {}))
+                         ([], [], [], {"a1": "m1", "a2": "m1"}, {}))
         self.assertEqual(mine.live_cards(), {"m1"})
         self.assertEqual(mine._card_for("toolu_1", "a1", hand, wait=False), "m1")
         self.assertEqual(info["id"], "a1")

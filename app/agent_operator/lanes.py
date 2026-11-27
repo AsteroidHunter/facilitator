@@ -966,7 +966,9 @@ bring-back ties every worker the record names, one marked ended too, back to its
 (_tie_recorded, filled into _task_cards), a card the board no longer shows
 excepted, so a worker carried on in any card's turn reports on its own card, its
 requests are asked there and its result posted there, unless the agent makes a
-call or a move first. Claude Code reports each worker a quit cut off as stopped when the
+call or a move first. A worker that no call tied is kept the same way, by its ID, once
+its card is known (_keep_card): the card of the turn it started in stays its card for
+every later run. Claude Code reports each worker a quit cut off as stopped when the
 conversation is picked up, which names a worker this client never started and
 changes nothing. When a worker ends,
 Claude Code runs a model cycle of the agent's own with no prompt open, whose
@@ -4111,9 +4113,21 @@ class Orchestrator:
                 card = self._card_for(key, one.get("id"), one["tag"], wait=False)
                 if card is not None:
                     one["reported"] = card
+                    self._keep_card(one.get("id"), card)
                     told.append((card, one.get("id") or one.get("name") or str(key)))
         for card, ident in told:
             self._work_event("worker", "started", card, ident)
+
+    def _keep_card(self, ident, card):
+        """The card a worker is for, once it is known, kept by the worker's ID for all its later runs, whichever
+        card's turn the agent carries it on in (_named_card): the first card known stays, and a call, a move or a
+        restart still replaces it. Callers may hold _ask_lock."""
+        if not ident or card is None:
+            return
+        with self._bind_lock:
+            self._task_cards.setdefault(ident, card)
+            while len(self._task_cards) > BINDINGS_KEPT:
+                self._task_cards.pop(next(iter(self._task_cards)))
 
     def _live_flush(self):
         """Wait, before a turn's reply is posted, until the board was told of the work the turn started
@@ -4799,6 +4813,7 @@ class Orchestrator:
             card = gone.get("reported") or self._card_for(key, gone.get("id"), gone["tag"], wait=False)
             ident = gone.get("id") or gone.get("name") or str(key)
             if not gone.get("reported"):
+                self._keep_card(gone.get("id"), card)
                 self._work_event("worker", "started", card, ident)
             self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED else "finished")
         if gone is not None and gone.get("kind") != "thread":
