@@ -161,20 +161,28 @@ whose end started it (the result's origin, kind task-notification, runId), or,
 for the cycle that hands a finished subagent's report back to the agent (origin
 kind peer, handback, senderTaskId), that subagent's task, whose last run's end
 it answers (handed_back).
-Several ends answered by one model call come with one result each, all but the
-last a placeholder (num_turns 0) that comes before the cycle: the cycle's runs
-are each of theirs too. The cycle goes to on_cycle. A prompt sent while a cycle
-is open waits in Claude Code's queue, so what comes meanwhile is still the
-cycle's: its words, a subagent it starts, a request it makes (_taken_in). The
-cycle's result says what happened: one that took the prompt in (took_prompt:
-it names the prompt, user_message_uuids) means Claude Code folded the prompt
-into the cycle, whose words are then the turn's, and the cycle goes to on_cycle
-as taken by that turn (Cycle.taken), with no words; any other ends the cycle
-on its own, and the prompt's turn comes next. A
-result that ends background tasks' cycle while a turn is open names runs that
-turn took in, and goes to on_cycle as a cycle taken by that turn, with no words.
-A result whose origin names no run, a placeholder's included, attributes
-nothing to any run.
+Several things answered by one model call (ends, prompts) come with one result
+each, all but the last a placeholder (num_turns 0) that comes before the cycle:
+the cycle's runs are each of the ends' placeholders' too. The result that ends
+the model call, whatever its origin, takes those runs, so none is left over for
+a later cycle, which may be for another card. The cycle goes to on_cycle. A
+prompt sent while a cycle is open waits in Claude Code's queue, so what comes
+meanwhile is still the cycle's: its words, a subagent it starts, a request it
+makes (_taken_in). The cycle's result says what happened: one that took the
+prompt in (took_prompt: it names the prompt, user_message_uuids) means Claude
+Code folded the prompt into the cycle, whose words are then the turn's, and the
+cycle goes to on_cycle as taken by that turn (Cycle.taken), with no words; any
+other ends the cycle on its own, and the prompt's turn comes next. A result that
+ends background tasks' cycle while a turn is open names runs that turn took in,
+and goes to on_cycle as a cycle taken by that turn, with no words, as does a
+prompt's result that ends a model call whose placeholders answered ends. A
+cycle that sent nothing before a prompt went is not seen until its result, so
+its words go to the prompt's turn meanwhile: a result that ends background
+tasks' cycle, did not take the prompt in, and finds that turn holding words
+and no result of its own, takes those words back, and the cycle goes to
+on_cycle with them, taken by no turn. A result whose origin names no run, a
+placeholder's included, attributes nothing to any run; one whose model call
+failed names no run, and leaves none over.
 
 A worker that Claude Code reports completed while its list of live tasks holds a task
 below it (parent_task_id) only waits on that work: its end is told to on_worker_end as
@@ -1501,7 +1509,8 @@ class Client:
                                             # cut off (set_resumed_calls), so a run resumed in a new client finds them
         self._parents = {}                  # tool call id -> the call of the subagent that made it, CALLS_KEPT
         self._cycle = None                  # the Cycle open now, or None
-        self._joined = []                   # runs placeholder results answered, for the cycle that answers them
+        self._joined = []                   # runs placeholder results answered, for the result that ends their model
+                                            # call (_result)
         self._live = None                   # Claude Code's newest list of live tasks, {task id: {run, type, parent,
                                             # ambient, subagent, name}}, or None until it has sent one (it belongs to
                                             # one Claude Code process, so a client starts with none)
@@ -2394,13 +2403,21 @@ class Client:
     def _result(self, message):
         """A result: what ends a model cycle. One that ends background tasks'
         cycle (task_runs) names the run of the task whose end started it; a
-        placeholder (num_turns 0, no error) keeps its run for the cycle that
-        answers it. With no turn open, the cycle open now (or one that wrote
-        nothing) ends with those runs and goes to on_cycle; with a turn open,
-        that turn took those runs in, and a cycle taken by it is told as such,
-        holding no words. A result whose model call failed ends the cycle with
-        no runs, so nothing is taken as answered. A result of another origin
-        with no turn open ends the cycle open now with no runs."""
+        placeholder (num_turns 0, no error) keeps its run for the result that
+        ends the same model call, which is the next result that is no
+        placeholder, whatever its origin: that one takes every run kept, so
+        none is left over for a later cycle. With no turn open, the cycle open
+        now (or one that wrote nothing) ends with those runs and goes to
+        on_cycle; with a turn open, that turn took those runs in, and a cycle
+        taken by it is told as such, holding no words: so does a prompt's
+        result that ends a model call whose placeholders answered ends. But
+        when that turn holds words and no result of its own yet, and the result
+        did not take its prompt in, those words are the cycle's (_taken_in):
+        they leave the turn, and the cycle goes to on_cycle with them, taken by
+        no turn. A result whose model call failed ends the cycle with no runs,
+        and takes the runs kept, so nothing is taken as answered. A result of
+        another origin with no turn open ends the cycle open now with no
+        runs."""
         ends, run = task_runs(message)
         back = handed_back(message)
         failed = message.get("is_error") is True
@@ -2409,12 +2426,23 @@ class Client:
             if back is not None:
                 # a hand-back of a subagent's report answers the end of that subagent's last run
                 ends, run = True, (self._done_tasks.get(back) or {}).get("run")
-            if ends and message.get("num_turns") == 0 and not failed:
+            placeholder = message.get("num_turns") == 0 and not failed
+            if ends and placeholder:
                 if run is not None:
                     self._joined.append(run)
                 return
-            runs = [r for r in self._joined + [run] if r is not None] if ends and not failed else []
-            self._joined = [] if ends else self._joined
+            joined = []
+            if not placeholder:
+                # any other result ends the model call the placeholders before it came in, whatever started that
+                # call: their runs are its own, and none is left over for a later cycle, for another card
+                joined, self._joined = self._joined, []
+            if failed:
+                runs = []
+            elif ends:
+                runs = [r for r in joined + [run] if r is not None]
+            else:
+                # a prompt's result with its turn open: that turn took in the ends the placeholders answered
+                runs = list(joined) if took and self._turns else []
             cycle = self._cycle
             if self._turns and cycle is not None:
                 # a prompt was sent while this cycle ran, and waited (_taken_in): a result that took it in says
@@ -2427,12 +2455,20 @@ class Client:
                     turn.resulted = True
                     cycle.taken = turn
             elif self._turns:
+                turn = self._turns[0]
                 if took:
-                    self._turns[0].resulted = True
+                    turn.resulted = True
                 if not runs:
                     return
                 cycle = Cycle()
-                cycle.taken = self._turns[0]
+                if not took and not turn.resulted and turn.messages:
+                    # this cycle's words, which came after the prompt was sent and before anything else of the
+                    # cycle did (_taken_in): the prompt is taken in only by a later model call, so they are the
+                    # cycle's, and go with it to the card of the end it answered
+                    cycle.messages, turn.messages = turn.messages, []
+                    turn._last_chunk = False
+                else:
+                    cycle.taken = turn
             else:
                 if cycle is None and not ends:
                     return
@@ -2460,7 +2496,9 @@ class Client:
         the client can tell, or None (callers hold _lock). A prompt sent while a
         cycle of the agent's own runs waits in Claude Code's queue, so until the
         cycle's result what comes is the cycle's (_result): a worker it starts,
-        a request it makes, its words."""
+        a request it makes, its words. A cycle that sent nothing before the
+        prompt went is not seen here: its words go to the turn until its result
+        says they were the cycle's (_result)."""
         if self._cycle is not None:
             return None
         return self._turns[0] if self._turns else None

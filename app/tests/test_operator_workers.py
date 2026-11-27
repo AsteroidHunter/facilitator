@@ -74,6 +74,11 @@ folder.
             form (opus-irm15.2, its workers' names of either form) keeps them
             through a restart onto the form now, and the next card is told the
             day in that form once
+  cycles    the operator's side with a real client and no program or board:
+            a report whose words came after a card's message was sent is posted
+            on its worker's card, and the card keeps only its own answer; an end
+            a card's turn took in is posted with no later worker's report; a
+            report about a worker stopped for a handoff is posted on no card
 
     python3 -B -m unittest tests/test_operator_workers.py -v
 """
@@ -1474,6 +1479,160 @@ class Workers(unittest.TestCase):
         self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
         self.assertEqual(self.workers_recorded(lane), [])
         self.assertEqual(lanes.mid_turn(self.folder), [])
+
+
+class Cycles(unittest.TestCase):
+    """The operator's side of the agent's own model cycles: a real client, tied to an Orchestrator as the operator
+    ties them, fed Claude Code's messages as the Claude agent passes them on, with no program and no board. What
+    is posted is kept (card, text); what is left to tell the agent stays pending."""
+
+    def setUp(self):
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None,
+                                notes=[], limits_file=None,
+                                record=SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None))
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, "demo", "claude", "opus-test-1", "Opus 5.5", "/", "demo")
+        mine.table = {"claude": {"background_subagents": True}}
+        mine._worker_card_known = False     # no board to ask which card a subagent is for: its turn's card
+        mine._ref_of = lambda card: ""
+        mine._settle_ends = lambda: None    # the agent is told nothing here
+        self.posted = []
+
+        def post(card, text, ref, results):
+            self.posted.append((card, text))
+            mine._settle(results, "posted")
+        mine._post_result = post
+        self.addCleanup(mine.stopping.set)
+        client = mine._client(["x"], {})
+        client.session_id = "s1"
+        client._send = lambda message: None
+        mine.client = client
+        self.mine, self.client, self.owner = mine, client, owner
+
+    def raw(self, **message):
+        self.client._dispatch({"jsonrpc": "2.0", "method": acp.RAW_SDK, "params": {"sessionId": "s1",
+                                                                                    "message": message}})
+
+    def words(self, ident, text):
+        self.client._dispatch({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "messageId": ident,
+                                          "content": {"type": "text", "text": text}}}})
+
+    def prompt(self, card):
+        """A card's message sent: its turn, and the id of its prompt."""
+        turn = self.client.start_prompt("Card %s: words" % card, tag=lanes._Hand({"box": card}, 1, "text"))
+        return turn, self.client._next_id
+
+    def answered(self, ident):
+        self.raw(type="result", subtype="success", is_error=False, num_turns=1, result="", origin={"kind": "human"})
+        self.client._dispatch({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
+
+    def card_turn(self, card, call, task, run):
+        """A card's turn that starts a worker in the background, and is answered."""
+        _, ident = self.prompt(card)
+        self.client._dispatch({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": call, "title": "Agent", "status": "in_progress",
+            "_meta": {"claudeCode": {"toolName": "Agent"}}}}})
+        self.raw(type="system", subtype="task_started", task_id=task, tool_use_id=call, run_id=run,
+                 description="Worker " + task, task_type="local_agent", is_backgrounded=True,
+                 subagent_type="general-purpose")
+        self.answered(ident)
+
+    def end(self, call, task, run):
+        self.raw(type="system", subtype="task_notification", task_id=task, tool_use_id=call, run_id=run,
+                 status="completed", output_file="/nowhere", summary="done")
+
+    def placeholder(self, run):
+        self.raw(type="result", subtype="success", is_error=False, num_turns=0, result="",
+                 origin={"kind": "task-notification", "runId": run})
+
+    def handback(self, task):
+        self.raw(type="result", subtype="success", is_error=False, num_turns=1, result="",
+                 origin={"kind": "peer", "from": task, "senderTaskId": task, "name": "general-purpose",
+                         "body": "[Subagent hand-back] The final report.", "handback": True})
+
+    def settled(self, count):
+        """Waits for count posts and for no result being posted, then a moment for any stray one."""
+        self.assertTrue(until(lambda: len(self.posted) >= count and not any(
+            r.state == "posting" for r in self.mine._results), 5), self.posted)
+        time.sleep(0.3)
+
+    def test_a_report_whose_words_come_after_a_cards_message_was_sent_is_posted_on_its_workers_card_alone(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.card_turn("m6", "toolu_B", "b1", "r2")
+        self.end("toolu_A", "a1", "r1")
+        # the model call answering the first report sends nothing before a card's message is sent
+        turn, ident = self.prompt("m7")
+        self.words("h1", "The study's write-up.")
+        self.handback("a1")
+        # the next model call answers the end's own notice and the card
+        self.placeholder("r1")
+        self.words("c1", "The card's answer.")
+        self.answered(ident)
+        self.assertEqual(turn.last_message(), "The card's answer.")
+        self.end("toolu_B", "b1", "r2")
+        self.words("h2", "The app's write-up.")
+        self.handback("b1")
+        self.settled(2)
+        self.assertEqual(sorted(self.posted), [("m5", "The study's write-up."), ("m6", "The app's write-up.")])
+        self.assertEqual(self.mine._results, [])
+
+    def test_an_end_a_cards_turn_took_in_is_not_posted_with_the_next_workers_report(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.card_turn("m6", "toolu_B", "b1", "r2")
+        self.end("toolu_A", "a1", "r1")
+        # one model call answers the end's own notice (a placeholder) and a card's message, whose result ends it
+        turn, ident = self.prompt("m7")
+        self.placeholder("r1")
+        self.words("c1", "The card's answer.")
+        self.answered(ident)
+        self.assertEqual(turn.last_message(), "The card's answer.")
+        # the second worker's report is posted on its card alone, and the first end waits to be told to the agent
+        # on its own card
+        self.end("toolu_B", "b1", "r2")
+        self.words("h1", "The app's write-up.")
+        self.handback("b1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m6", "The app's write-up.")])
+        self.assertEqual([(r.card, r.state) for r in self.mine._results], [("m5", "pending")])
+
+    def test_a_report_of_a_worker_stopped_for_a_handoff_is_posted_on_no_card(self):
+        # the builder was stopped for a handoff and left its note: nothing is posted for it
+        self.card_turn("m5", "toolu_R", "r1", "rx")
+        self.card_turn("m6", "toolu_Z", "z1", "rz")
+        # its note was written after the run started, so the run is the one that wrote it
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        note = os.path.join(folder, "note.md")
+        Path(note).write_text("stopped at a clean point")
+        self.mine._note_of = lambda key, ident=None: note if key == "toolu_Z" else None
+        self.end("toolu_R", "r1", "rx")
+        self.words("h1", "The review's result.")
+        self.handback("r1")
+        self.settled(1)
+        # a message carries the reviewer on: a later run, which ends too
+        self.end("toolu_R", "r1", "ry")
+        # one model call answers the first run's notice and the second report; a card's message is sent before
+        # anything of that call came
+        self.placeholder("rx")
+        turn, ident = self.prompt("m7")
+        self.words("h2", "Nothing changed in the review.")
+        self.handback("r1")
+        # the next answers the later run's notice and the card
+        self.placeholder("ry")
+        self.words("c1", "The card's answer.")
+        self.answered(ident)
+        self.assertEqual(turn.last_message(), "The card's answer.")
+        # the builder ends, and the agent writes about it in a cycle of its own
+        self.end("toolu_Z", "z1", "rz")
+        self.words("h3", "The builder stopped at a clean point.")
+        self.handback("z1")
+        self.settled(2)
+        self.assertEqual(sorted(self.posted), [("m5", "Nothing changed in the review."), ("m5", "The review's result.")])
+        self.assertEqual(self.mine._results, [])
+        self.assertIn("a worker stopped for the handoff left its note, so nothing is posted for it (lane demo)",
+                      self.owner.notes)
+
 
 if __name__ == "__main__":
     unittest.main()
