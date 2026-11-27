@@ -394,13 +394,14 @@ def learn_identity(text):
         IDENTITY["name"] = found
 
 
-def name_card(card):
-    """The runbook's call that ties the next subagent to a card, made as an agent makes it with curl, and
+def name_card(card, worker="unstarted"):
+    """The runbook's call that ties the subagent called worker to a card, made as an agent makes it with curl, and
     its answer written to the log."""
     if "lane" not in IDENTITY or "name" not in IDENTITY:
         return
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
-    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"]})
+    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"],
+                                    "worker": worker})
     request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card?" + query, data=b"",
                                      method="POST", headers={"Authorization": "Bearer " + key})
     try:
@@ -586,7 +587,8 @@ def prompt(ident, text, session):
         thread, path = "child-thread-worker", "/root/worker"
         tied = re.search(r"\bfor card ([A-Za-z0-9_-]+)", last)
         if tied:
-            name_card(tied.group(1))
+            called = re.search(r"start a background worker called (\S+)", last)
+            name_card(tied.group(1), called.group(1).strip(".,") if called else "unstarted")
         activity("spawn%d" % n, "Start subagent worker", thread, path, "started")
         update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
                 "content": {"type": "text", "text": "A subagent checks the docs."}})

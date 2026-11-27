@@ -39,8 +39,8 @@ under the person's last message there until the words stop or the reply lands.
 The board's no, or no answer, changes nothing else.
 
 As a subagent the agent started begins, the lane asks the board which card the
-agent named for it in its call right before (take_worker_card, POST
-/worker-card/take): handed over once, and the subagent's results, requests and
+agent named for it, by the code name the start carries, in its call right before
+(take_worker_card, POST /worker-card/take): handed over once, and the subagent's results, requests and
 notices go on that card. A board that does not know the route, or cannot be
 reached, leaves the subagent with the card of the turn it started in.
 
@@ -430,6 +430,11 @@ LATE_RESTART_NOTE = ("This message is from Facilitator's operator, not from a ca
 LATE_RESTART_WORK = "- %s (%s; agent ID %s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
+# the same, for work that ended with no card known for it (lanes.py _tell_unplaced): nothing the agent writes in answer
+# is posted, as no card holds the message
+UNPLACED_NOTE = ("Work you started ended, and Facilitator does not know which card it was for:\n%s\n\nIf it was for a "
+                 "card, post what it found there yourself, with the two calls the runbook gives for a reply (/fresh, "
+                 "then /reply). Nothing you write in answer to this message is posted.")
 # above a message for a card sent while the agent's turns on other cards are still open (lanes.py, several messages in
 # one turn): Claude Code can take them into one model turn, and only that turn's last message is posted, on its card
 BUNDLE_NOTE = ("This message came while %s still open, so they can reach you in one turn. The cards in this turn, in "
@@ -1565,6 +1570,15 @@ def late_text(card, works, restarted=False, cause=None):
     return LATE_NOTE % (card, "\n".join(lines), card)
 
 
+def unplaced_text(works):
+    """The message, with no card attached, telling an agent that work it started
+    ended and Facilitator does not know which card it was for (UNPLACED_NOTE):
+    works: (title, status) of each, one line each as late_text makes them. What
+    the agent writes in answer is posted nowhere."""
+    lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status, *_ in works]
+    return UNPLACED_NOTE % "\n".join(lines)
+
+
 def bundle_text(others, card):
     """The lines above a message for card sent while the agent's turns on the
     cards others (in the order they were sent) are still open (BUNDLE_NOTE):
@@ -1681,13 +1695,14 @@ WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff le
 WOKEN_TIE = ("For each one whose card is still open, start a fresh worker from the note, as the handoff doc says, and "
              "put the note's file name in its brief: Facilitator ties that worker to the note's card by itself. A "
              "/worker-card call made first still wins.")
-WOKEN_CALL = ("For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
-              "from the note, as the handoff doc says.")
+WOKEN_CALL = ("For each one whose card is still open, call /worker-card for that card first, naming the fresh worker, "
+              "then start a fresh worker from the note, as the handoff doc says.")
 # a stopped worker that left no note: only the card and what the worker left say where its work stands, so nothing
 # can tie a fresh worker to the card by a file name: every agent calls /worker-card first
 WOKEN_NONE = ("\n\nWorkers the previous conversation stopped for the handoff were stopped before they wrote a note:\n%s"
               "\n\nFor each one whose card is still open, read the card and check what the worker left (its branch, "
-              "files and commits), call /worker-card for that card first, then start a fresh worker for that work. "
+              "files and commits), call /worker-card for that card first, naming the fresh worker, then start a fresh "
+              "worker for that work. "
               "Where what the worker left and the card or the board differ, the card and the board are right. "
               "Leave alone a worker whose card is done or whose work the person stopped.")
 # a conversation the next card started, not the wake (the wake was skipped, failed or lost to a restart): the same
@@ -1992,12 +2007,31 @@ def last_reply(board, card):
     board's state (GET /state, through a server's door as the lane's own
     cards), or None when the card is gone or an older board does not say.
     Raises BoardError when the board cannot be reached or refuses."""
+    box = _box_of(board, card)
+    shown = box.get("replyId") if box is not None else None
+    return shown if isinstance(shown, str) else None
+
+
+def last_reply_at(board, card):
+    """(the id of the card's last reply, when it was completed): last_reply's
+    answer with the reply's time (the state's replyTs, in seconds since the
+    epoch, None when the board does not say), read from the same state;
+    (None, None) when the card is gone or an older board does not say. Raises
+    BoardError as last_reply does."""
+    box = _box_of(board, card)
+    shown = box.get("replyId") if box is not None else None
+    at = box.get("replyTs") if box is not None else None
+    return (shown if isinstance(shown, str) else None,
+            at if isinstance(at, (int, float)) and not isinstance(at, bool) else None)
+
+
+def _box_of(board, card):
+    """The card's box in the board's state (GET /state), or None when the card is gone. Raises BoardError when the
+    board cannot be reached or refuses."""
     status, state = board.call("GET", "/state", timeout=60)
     if status != 200 or not isinstance(state, dict):
         raise BoardError("the board answered %s to the request for its state" % status)
-    box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
-    shown = box.get("replyId") if box is not None else None
-    return shown if isinstance(shown, str) else None
+    return next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
 
 
 def post_result(board, card, text, op, last):
@@ -2043,19 +2077,26 @@ def typing(board, card, claim, timeout=TYPING_TIMEOUT):
     return status == 200 and _ok(said)
 
 
-def take_worker_card(board, lane, agent, timeout=WORKER_CARD_TIMEOUT):
+def take_worker_card(board, lane, agent, worker=None, timeout=WORKER_CARD_TIMEOUT):
     """Ask the board which card the agent named for the subagent that is
     starting (POST /worker-card/take, which the agent's own call before the
-    start made): handed over once, and the board forgets it, with every other
-    call of the lane. (card, known): card is the card's id when the board
+    start made): with worker, the code name the start carries, the call for
+    that worker is handed over, once, else the agent's call that names no
+    worker (the runbook's call from before worker=), and every other call
+    stays; with
+    none, the agent's oldest call is, and the board forgets every other call
+    of the lane. (card, known): card is the card's id when the board
     answered 200, ok, with a box that is a non-empty string, else None (no call
     waited, or its card is gone or another project's now); known is False for
     a 404 or a 403, sealed or not (an Unsealed with that status too): a board
     older than this operator, or a door that does not let the route through,
     which is asked no more. Raises BoardError when the board cannot be reached,
     or another answer cannot be checked as the board's."""
+    asked = {"project": lane, "agent": agent}
+    if worker:
+        asked["worker"] = worker
     try:
-        status, said = board.call("POST", "/worker-card/take", {"project": lane, "agent": agent}, timeout=timeout)
+        status, said = board.call("POST", "/worker-card/take", asked, timeout=timeout)
     except Unsealed as unsealed:
         if unsealed.status in (404, 403):
             return None, False

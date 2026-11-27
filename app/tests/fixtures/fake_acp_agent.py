@@ -1087,14 +1087,18 @@ def learn_identity(text):
         IDENTITY["name"] = found
 
 
-def name_card(card):
-    """The call that ties the next subagent to a card, as an agent makes it with curl: POST /worker-card
-    with its lane, the card and its code name, and its key. Waits for the answer, and writes {"worker_card":
-    {"status", "answer"}} to the log. True when the board took it (200); None when it has no lane or name yet."""
+def name_card(card, worker="unstarted"):
+    """The call that ties the subagent called worker to a card, as an agent makes it with curl: POST /worker-card
+    with its lane, the card, its code name and the worker's, and its key; with worker None, the call as the runbook
+    gave it before worker=, which names no worker. Waits for the answer, and writes {"worker_card": {"status",
+    "answer"}} to the log. True when the board took it (200); None when it has no lane or name yet."""
     if "lane" not in IDENTITY or "name" not in IDENTITY:
         return None
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
-    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"]})
+    fields = {"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"]}
+    if worker is not None:
+        fields["worker"] = worker
+    query = urllib.parse.urlencode(fields)
     request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card?" + query, data=b"",
                                      method="POST", headers={"Authorization": "Bearer " + key})
     try:
@@ -1117,11 +1121,26 @@ def calls_of(last_line, starting):
     wanted = re.findall(r"\bname card ([A-Za-z0-9_-]+)", last_line)
     if starting:
         wanted += re.findall(r"\bfor card ([A-Za-z0-9_-]+)", last_line)[:1]
+    worker = worker_of(last_line)
     taken = None
     for card in wanted:
-        if name_card(card):
+        if name_card(card, worker):
             taken = card
     return taken
+
+
+def worker_of(last_line):
+    """The name of the worker the prompt's last line starts ("start a background worker called NAME"), which the
+    call before the start names, else "unstarted"; None for a line that asks for "the old call", the one from before
+    worker=, which names no worker."""
+    if "the old call" in last_line:
+        return None
+    for words in ("start a background worker called", "start a foreground worker called",
+                  "start a thread worker called"):
+        found = named_after(last_line, words)
+        if found:
+            return found
+    return "unstarted"
 
 
 def move_worker(worker, card, also):
@@ -1310,7 +1329,7 @@ def cycle(name, said):
         blocked(0, said["cycle_blocked"], "both")      # a step of the agent's own, in the cycle
     if said.get("start"):
         # a worker started with no card's turn open, tied to the card named for it first when "for" is given
-        named = name_card(said["for"]) if said.get("for") else None
+        named = name_card(said["for"], said["start"]) if said.get("for") else None
         start_task("", said["start"], "worker", card=said["for"] if named else None)
     if said.get("post") and one["card"]:
         # the reply command, which runs once the model has written it out
@@ -1623,7 +1642,7 @@ def main():
                     # when the prompt names one, and then a worker that runs a moment
                     tied = re.findall(r"\bfor card ([A-Za-z0-9_-]+)", (text.splitlines() or [""])[-1])[:1]
                     for card in tied:
-                        name_card(card)
+                        name_card(card, "Check")
                     update({"sessionUpdate": "tool_call", "toolCallId": "sub1", "title": "Check the docs",
                             "status": "in_progress", "kind": "think", "rawInput": {"description": "Check the docs"},
                             "_meta": {"claudeCode": {"toolName": "Agent"}}})

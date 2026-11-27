@@ -43,7 +43,11 @@ of the board on a free port in a /tmp folder, never 8877.
             of a worker's report the run of that worker's end, and one a prompt
             took over says so; a prompt sent while a cycle runs takes nothing of
             it (words, a worker it starts, a request) until the cycle's result
-            says Claude Code took the prompt in; a turn the agent answered with
+            says Claude Code took the prompt in; words of a cycle that came
+            first after a prompt was sent are the cycle's once its result names
+            runs and not the prompt; the result that ends a model call takes
+            the runs of the placeholders before it, a prompt's and a failed one
+            too, so no later cycle names them; a turn the agent answered with
             no result of its own while later prompts were open was folded into
             them; a worker's end while background work of its own runs is a
             pause, told once, and only a later run's end ends the worker; a
@@ -1874,11 +1878,16 @@ class Workers(unittest.TestCase):
     def client(self, background=True):
         self.started, self.ended, self.cycles, self.asked, self.steps = [], [], [], [], []
         self.infos = []         # (key, the whole info) of each worker told as started
+        self.end_infos = []     # (key, the whole info, status) of each worker end told
+        self.order = []         # "end" for each worker end told and "cycle" for each cycle, in the order told
         client = acp.Client(["x"], "/", background_subagents=background, on_permission=self.asked.append,
-                            on_blocked=self.steps.append, on_cycle=self.cycles.append,
+                            on_blocked=self.steps.append,
+                            on_cycle=lambda cycle: (self.cycles.append(cycle), self.order.append("cycle")),
                             on_worker=lambda key, info: (self.started.append((key, info["name"], info["tag"])),
                                                          self.infos.append((key, dict(info)))),
-                            on_worker_end=lambda key, info, status: self.ended.append((key, info["run"], status)))
+                            on_worker_end=lambda key, info, status: (
+                                self.ended.append((key, info["run"], status)),
+                                self.end_infos.append((key, dict(info), status)), self.order.append("end")))
         client.session_id = "s1"
         client._send = lambda message: None
         return client
@@ -1973,6 +1982,7 @@ class Workers(unittest.TestCase):
         self.assertFalse(client.cycle_open())
         [cycle] = self.cycles
         self.assertEqual((cycle.runs, cycle.last_message(), cycle.taken), (["r1", "r2"], "Both are done.", None))
+        self.assertIsNone(cycle.handed)
         # a cycle whose result names no run attributes nothing to any run
         self.update(client, sessionUpdate="agent_message_chunk", messageId="c2",
                     content={"type": "text", "text": "Something ended."})
@@ -2020,6 +2030,8 @@ class Workers(unittest.TestCase):
                     content={"type": "text", "text": "A is done."})
         self.handback(client, "a1")
         self.assertEqual((self.cycles[-1].runs, self.cycles[-1].last_message()), (["r1"], "A is done."))
+        # the cycle says which worker's report it hands back
+        self.assertEqual(self.cycles[-1].handed, "a1")
         # two reports one model call answers: the first's result is a placeholder that comes before the turn
         self.handback(client, "b1", turns=0)
         self.update(client, sessionUpdate="agent_message_chunk", messageId="h2",
@@ -2037,6 +2049,93 @@ class Workers(unittest.TestCase):
         self.end(client, "toolu_D", "d1", "r4")
         self.handback(client, "d1")
         self.assertEqual((self.cycles[-1].runs, self.cycles[-1].taken), (["r4"], turn))
+
+    def card_turn(self, client, tag, *workers):
+        """A card's turn that starts workers, each (call, task, run, name), and is answered."""
+        client.start_prompt("Card %s: words" % tag, tag=tag)
+        ident = client._next_id
+        for worker in workers:
+            self.start(client, *worker)
+        self.answered(client, ident)
+
+    def words(self, client, ident, text):
+        self.update(client, sessionUpdate="agent_message_chunk", messageId=ident, content={"type": "text", "text": text})
+
+    def test_a_report_whose_words_come_after_a_cards_message_was_sent_is_the_workers_and_its_end_left_over_for_none(
+            self):
+        client = self.client()
+        self.card_turn(client, "m5", ("toolu_A", "a1", "r1", "Write up the study"))
+        self.card_turn(client, "m6", ("toolu_B", "b1", "r2", "Write up the app"))
+        self.end(client, "toolu_A", "a1", "r1")
+        # Claude Code starts the model call that answers the first report, and a card's message is sent before
+        # anything of that call came: its words come while the card's turn is the oldest open
+        turn = client.start_prompt("Card m7: words", tag="m7")
+        ident = client._next_id
+        self.words(client, "h1", "The study's write-up.")
+        self.handback(client, "a1")
+        # its result names the report's run and not the card's message: those words are the report's, for the
+        # worker's card, and the card's turn holds none of them
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r1"], None, "The study's write-up."))
+        self.assertEqual(turn.messages, [])
+        # the next model call answers the end's own notice (a placeholder, which comes first) and the card: the
+        # card's result ends that call, so the card's turn took that end in, and nothing of it is left over
+        self.result(client, run="r1", turns=0)
+        self.words(client, "c1", "The card's answer.")
+        self.answered(client, ident)
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].taken), (["r1"], turn))
+        self.assertEqual((turn.last_message(), turn.resulted), ("The card's answer.", True))
+        # the second worker's report names its own run alone
+        self.end(client, "toolu_B", "b1", "r2")
+        self.words(client, "h2", "The app's write-up.")
+        self.handback(client, "b1")
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r2"], None, "The app's write-up."))
+
+    def test_an_end_a_cards_result_took_in_is_never_named_by_the_next_workers_report(self):
+        client = self.client()
+        self.card_turn(client, "m5", ("toolu_R", "r1", "rx", "Review the change"))
+        self.card_turn(client, "m6", ("toolu_Z", "z1", "rz", "Build the picker"))
+        # the reviewer ends; its report is handed back with no turn open
+        self.end(client, "toolu_R", "r1", "rx")
+        self.words(client, "h1", "The review's result.")
+        self.handback(client, "r1")
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].taken), (["rx"], None))
+        # a message carries the reviewer on: a later run of its task, which ends too
+        self.end(client, "toolu_R", "r1", "ry")
+        # one model call answers the first run's notice (a placeholder) and the second report, and a card's message
+        # is sent before anything of that call came
+        self.result(client, run="rx", turns=0)
+        turn = client.start_prompt("Card m7: words", tag="m7")
+        ident = client._next_id
+        self.words(client, "h2", "Nothing changed in the review.")
+        self.handback(client, "r1")
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()),
+                         (["rx", "ry"], None, "Nothing changed in the review."))
+        self.assertEqual(turn.messages, [])
+        # the next model call answers the later run's notice (a placeholder) and the card: the card's turn took
+        # that end in
+        self.result(client, run="ry", turns=0)
+        self.words(client, "c1", "The card's answer.")
+        self.answered(client, ident)
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].taken), (["ry"], turn))
+        self.assertEqual(turn.last_message(), "The card's answer.")
+        # the builder ends: its report names its own run, never the reviewer's
+        self.end(client, "toolu_Z", "z1", "rz")
+        self.words(client, "h3", "The builder stopped at a clean point.")
+        self.handback(client, "z1")
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].taken), (["rz"], None))
+        # a result that failed leaves nothing over either: the placeholder's run before it is named by no later one
+        self.card_turn(client, "m8", ("toolu_C", "c1", "rc", "Check the docs"), ("toolu_D", "d1", "rd", "Fix a test"))
+        self.end(client, "toolu_C", "c1", "rc")
+        self.end(client, "toolu_D", "d1", "rd")
+        self.result(client, run="rc", turns=0)
+        self.raw(client, type="result", subtype="error_during_execution", is_error=True, num_turns=1, result="",
+                 origin={"kind": "coordinator"})
+        self.words(client, "h4", "The fix is in.")
+        self.handback(client, "d1")
+        self.assertEqual(self.cycles[-1].runs, ["rd"])
 
     def test_a_worker_a_cycle_starts_while_a_prompt_waits_is_the_cycles(self):
         client = self.client()
@@ -2135,6 +2234,61 @@ class Workers(unittest.TestCase):
         self.live(client, ("a1", "r2", None, "local_agent"))
         self.end(client, "toolu_A", "a1", "r2")
         self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED), ("toolu_A", "r2", "completed")])
+
+    def test_a_hand_back_that_comes_before_the_end_message_is_the_workers_end_and_the_message_is_a_repeat(self):
+        client = self.client()
+        self.card_turn(client, "m5", ("toolu_A", "a1", "r1", "Write up the study"))
+        self.words(client, "h1", "The study's write-up.")
+        opened = client._cycle.opened
+        # Claude Code hands the report back first: the worker ends there, told before the cycle, which names its run
+        self.handback(client, "a1")
+        self.assertEqual(self.ended, [("toolu_A", "r1", "completed")])
+        self.assertEqual(self.order, ["end", "cycle"])
+        self.assertEqual(self.end_infos[0][1]["handed"], opened)
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.last_message()), (["r1"], "The study's write-up."))
+        self.assertEqual(client.subagents(), [])
+        # its end message comes after, in each form Claude Code sends it: nothing more is told
+        self.raw(client, type="system", subtype="task_updated", task_id="a1", run_id="r1",
+                 patch={"status": "completed"})
+        self.end(client, "toolu_A", "a1", "r1")
+        self.raw(client, type="system", subtype="task_notification", task_id="a1", tool_use_id="toolu_A",
+                 status="completed", output_file="/nowhere", summary="done")
+        self.assertEqual(self.ended, [("toolu_A", "r1", "completed")])
+        # with no cycle open (a report with no words) the end is told all the same, with the time it came
+        self.card_turn(client, "m6", ("toolu_B", "b1", "r2", "Write up the app"))
+        before = time.time()
+        self.handback(client, "b1")
+        self.assertEqual(self.ended[-1], ("toolu_B", "r2", "completed"))
+        self.assertGreaterEqual(self.end_infos[-1][1]["handed"], before)
+        self.end(client, "toolu_B", "b1", "r2")
+        self.assertEqual(len(self.ended), 2)
+        # a worker carried on later is a new run, whose end is told as any end
+        self.raw(client, type="system", subtype="task_started", task_id="a1", tool_use_id="toolu_S", run_id="r3",
+                 description="Write up the study", subagent_type="general-purpose", task_type="local_agent",
+                 is_backgrounded=True)
+        self.end(client, "toolu_S", "a1", "r3")
+        self.assertEqual(self.ended[-1], ("toolu_S", "r3", "completed"))
+        self.assertIsNone(self.end_infos[-1][1]["handed"])
+
+    def test_a_hand_back_while_a_task_of_the_workers_own_is_listed_is_a_pause(self):
+        client = self.client()
+        self.card_turn(client, "m5", ("toolu_A", "a1", "r1", "Land the move"))
+        self.live(client, ("a1", "r1", None, "local_agent"), ("bb1", "rb1", "a1", "local_bash"))
+        self.words(client, "h1", "The move waits on its build.")
+        self.handback(client, "a1")
+        # a pause, which names its run to the cycle as any end does
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
+        self.assertEqual(self.order, ["end", "cycle"])
+        self.assertEqual(self.cycles[-1].runs, ["r1"])
+        self.assertIsNotNone(self.end_infos[0][1]["handed"])
+        # the end message that follows repeats it, and a later run ends the worker for good
+        self.end(client, "toolu_A", "a1", "r1")
+        self.assertEqual(len(self.ended), 1)
+        self.live(client)
+        self.live(client, ("a1", "r2", None, "local_agent"))
+        self.end(client, "toolu_A", "a1", "r2")
+        self.assertEqual(self.ended[-1], ("toolu_A", "r2", "completed"))
 
     def test_a_workers_request_and_blocked_step_name_the_worker(self):
         client = self.client()

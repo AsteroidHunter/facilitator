@@ -104,7 +104,8 @@ FAMILIES = {
               ("box=m1&agent=claude", b'{"restartable": false, "text": "it died again"}')),
     "schedule": ("POST", "/schedule", "box=m1&agent=claude", b'{"text": "look again", "at": "2027-03-05T09:00"}',
                  ("box=m1&agent=claude", b'{"text": "look again", "at": "2027-03-05T10:00"}')),
-    "worker-card": ("POST", "/worker-card", "project=facilitator&agent=claude&box=m1", b"", ("project=facilitator&agent=claude&box=m2", b"")),
+    "worker-card": ("POST", "/worker-card", "project=facilitator&agent=claude&box=m1&worker=alpha", b"",
+                    ("project=facilitator&agent=claude&box=m2&worker=alpha", b"")),
 }
 
 # the families whose write, as the table makes it, changes nothing on the disk
