@@ -385,3 +385,10 @@ test("each page's strip has the step-in's size, a ticket's height, as the sectio
   assert.match(HTML.desktop, /\.tikpane\{[^}]*--q-row:calc\(var\(--ch\)\*0\.072\)/, "the Mac's section has the same");
   assert.match(HTML.phone, /\.tikpane\{[^}]*--q-row:calc\(52 \* var\(--u\)\)/, "and the phone's");
 });
+
+test("each page's strip takes back the open row's 1px rise when that row is a question card standing last", () => {
+  // the open row rises 1px; the strip ends 1px sooner under it, so the air down to the list stays the same
+  const rule = "#tikpins > :last-child > .trow.on, #tikpins > .trow.on:last-child{margin-bottom:-1px}";
+  assert.ok(HTML.desktop.includes(rule), "the Mac's");
+  assert.ok(HTML.phone.includes(rule), "the phone's");
+});

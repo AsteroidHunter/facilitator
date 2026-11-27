@@ -1607,7 +1607,8 @@
      the list that follows it reach --pins-air past their rows so a lifted row's shade
      is not cut (the margins take the same air back). the selected row rises 1px, and
      the strip and the list take that back so both clear airs stay equal whichever
-     row is open. the strip may take most of a quarter of the window's height and
+     row is open, a question card's row in its wrapper too. the strip may take most
+     of a quarter of the window's height and
      scrolls inside it past that. a question card under a pinned card stands under it in the
      strip as it does in Doing, stepped in and joined by the line (.qkid, card-tokens.css), so the
      strip has the section's --q-row, a ticket's height, to size the step-in by. the pin on a row
@@ -1625,7 +1626,7 @@
     padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-air) calc(var(--list-side) + var(--tik-inset-l));
     margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-air) - 1px);
   }
-  #tikpins > .trow.on:last-child{margin-bottom:-1px}
+  #tikpins > :last-child > .trow.on, #tikpins > .trow.on:last-child{margin-bottom:-1px}
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
   /* a short row: a pinned ticket in the strip above, and a question card the reader has answered in its group, one rule */

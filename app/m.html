@@ -2165,7 +2165,8 @@
      and the list's first ticket that far under the strip's last row. the strip and the list
      reach --pins-air past their rows so a lifted row's shade is not cut (the margins take
      the same air back); the selected row rises 1, which the strip and the list take back
-     so both airs stay equal whichever row is open. the strip takes most of a third of the
+     so both airs stay equal whichever row is open, a question card's row in its wrapper
+     too. the strip takes most of a third of the
      list's room and scrolls inside it past that. a long press on a ticket offers Pin or
      Unpin (pinMenu in 6-phone.ts). a question card under a pinned card stands under it in the
      strip as it does in Doing, stepped in and joined by the line (.qkid, card-tokens.css), so the
@@ -2197,7 +2198,7 @@
     padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-air) calc(var(--list-side) + var(--tik-inset-l));
     margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-air));
   }
-  #tikpins > .trow.on:last-child{margin-bottom:-1px}
+  #tikpins > :last-child > .trow.on, #tikpins > .trow.on:last-child{margin-bottom:-1px}
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
   /* the menu a long press on a ticket brings up (pinMenuOpen in 6-phone.ts): a dim over the
