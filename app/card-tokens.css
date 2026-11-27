@@ -2517,3 +2517,39 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    both off and dimmed, neither pressed */
 .blk .abtn:disabled{cursor:default}
 .blk .abtn:disabled:not([aria-pressed="true"]){opacity:.45}
+
+/* ---- the veil over a project that is opening (veilBegin in card-logic.js) --------------
+   from the folder chosen to the new project's board: a soft white veil over the page, one line of
+   words in the board's mono, and a thin bar under it, drawn alike on the Mac board and the phone.
+   the script writes the veil's whiteness and strength, the words, the bar's width and the ok class
+   once the project stands; the rest is here. 7px of blur and a white wash, which the script raises for
+   the moment the two boards dissolve under it; the words 15px, in the middle of the page, 52% of its
+   width wide, with the bar 14px under them, 4px thick, as the design the person picked had them. the
+   bar is the update's own (su-light runs along what is filled), the line's turn is | / - \ four
+   frames in .48s, and at the end the bar is green and still and the turn is gone. it takes no touch
+   and no key: it stands over the board and never holds it. it stands under the covers the board puts
+   over everything (the startup curtain, the restart cover, the setup and move covers). with reduced
+   motion the sheet's switch-everything-off leaves the bar's light and the line's turn as they are,
+   slower for the light, as the update's bar keeps its own */
+.pv{position:fixed; inset:0; z-index:90000; pointer-events:none; overflow:hidden; user-select:none; -webkit-user-select:none}
+.pv-wash{position:absolute; inset:0; background:rgba(255,255,255,.42); -webkit-backdrop-filter:blur(7px) saturate(180%); backdrop-filter:blur(7px) saturate(180%); opacity:0}
+.pv-blk{position:absolute; left:50%; top:50%; width:52%; max-width:calc(100% - 24px); transform:translate(-50%, -50%);
+  display:flex; flex-direction:column; align-items:center; opacity:0}
+.pv-tx{display:flex; flex-wrap:nowrap; white-space:nowrap; align-items:baseline; justify-content:center; gap:.7em;
+  font:400 15px/1.3 var(--mono); color:var(--ink); text-align:center}
+.pv-w{flex:none}
+.pv-sp::before{content:"|"; display:inline-block; width:1ch; text-align:center; animation:pv-spin .48s steps(1) infinite}
+.pv-sp.off{display:none}
+@keyframes pv-spin{0%{content:"|"} 25%{content:"/"} 50%{content:"-"} 75%{content:"\\"}}
+.pv-bar{position:relative; box-sizing:content-box; width:100%; height:4px; margin-top:14px; border:1px solid var(--line); border-radius:2px;
+  background:#fff; overflow:hidden}
+.pv-bar i{position:absolute; left:0; top:0; bottom:0; width:0; background:var(--ink); overflow:hidden}
+.pv-bar i::after{content:""; position:absolute; top:0; bottom:0; left:0; width:45%;
+  background:linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent); animation:su-light 1.8s linear infinite}
+.pv-bar.ok{border-color:var(--green)}
+.pv-bar.ok i{background:var(--green)}
+.pv-bar.ok i::after{display:none}
+@media (prefers-reduced-motion: reduce){
+  .pv-bar i::after{animation:su-light 4.5s linear infinite !important}
+  .pv-sp::before{animation:pv-spin .48s steps(1) infinite !important}
+}

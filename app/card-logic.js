@@ -15222,6 +15222,192 @@ function lanePlace(state, project){
   const s = ((state.remote || {}).servers || {})[sid];
   return ((s && s.name) || sid) + ":" + dir;
 }
+// ---- the veil over a project that is opening (the "Veil" design) --------------------
+// From the moment a folder is chosen to open as a new project until its board stands, the page is
+// under a soft white veil: one line of words in the board's mono naming the step the board is at,
+// and a thin bar under it. The Mac board and the phone page draw it the same, from here. The steps
+// are the board's own, each ended by the event that ends it: the folder was chosen and the board
+// asked for the project ("Making the project"), the project was made, POST /project answered
+// ("Opening the board"), the board drew its lane and began the dissolve onto it, and the board
+// read itself once more, the reading that names the project's agent ("Starting the agent"; the
+// agent itself only starts with the first message, so this is the nearest event there is). Then
+// "Ready" is held for a moment and the veil leaves. While the two boards dissolve the veil thickens
+// so the swap is not seen. A refusal, a failure or a cancel takes the veil away at once, and no run
+// is ever kept longer than VEIL_LONGEST: the veil never stays over the board. It lets every touch
+// and key through, as it never held the board back, and with reduced motion it comes and goes
+// without a fade and never thickens.
+// the words each step shows, and the word of the last
+const VEIL_WORDS = ["Making the project", "Opening the board", "Starting the agent"];
+const VEIL_READY = "Ready";
+// the agent's step is part of the run (the design was kept with it on)
+const VEIL_AGENT = true;
+// the veil's times in ms: in and out, the hold on "Ready", the thickening and the thinning, and the
+// longest a run is kept; and how long each step ran in the design, which the bar creeps through
+const VEIL_FADE = 260, VEIL_HOLD = 600, VEIL_DIP = 90, VEIL_LONGEST = 10000;
+const VEIL_EXPECT = [400, 200, 3600];
+// the least each step's words stand, as long as the design held them: the project made, the board opened
+const VEIL_SHOW = [400, 200, 0];
+// how white the veil is, and how white while the boards dissolve under it (0 to 1)
+const VEIL_BASE = .42, VEIL_DENSE = .9;
+const veilClamp = (x) => Math.min(1, Math.max(0, x));
+const veilEase = (x) => 1 - Math.pow(1 - x, 3);
+const veilSmooth = (x) => x * x * (3 - 2 * x);
+// what the veil shows at the moment t of a run. a step's words go up when its event came, but never
+// before the step before has stood as long as the design held it (VEIL_SHOW: the first two steps,
+// 400 and 200 ms), so a board that answers in a moment still shows its steps in order; they are the
+// words of the last step put up, or "Ready" once the last step is done (never before the veil is in).
+// the bar's goal is the steps done of all of them, and the step it is in creeps through nine tenths of
+// its own share. the veil comes in over VEIL_FADE, and goes out over it from the moment the run is
+// over (VEIL_HOLD after "Ready", or at once when cut short, or when VEIL_LONGEST has passed), its
+// words and bar leaving in the first half
+function veilTimes(run, still){
+  const fade = still ? 0 : VEIL_FADE;
+  const up = [];
+  for (let i = 0; i < run.steps && run.at[i] !== undefined; i++)
+    up[i] = i ? Math.max(run.at[i], up[i - 1] + (still ? 0 : VEIL_SHOW[i - 1])) : 0;
+  const last = up.length - 1;
+  const readyAt = run.ready === null ? null : Math.max(run.ready, fade, up[last] + (still ? 0 : VEIL_SHOW[last]));
+  let outAt = readyAt === null ? Infinity : readyAt + VEIL_HOLD;
+  if (run.left !== null) outAt = Math.min(outAt, run.left);
+  return { fade, up, last, readyAt, outAt: Math.min(outAt, VEIL_LONGEST) };
+}
+function veilFrame(run, t, still) {
+  const { fade, up, last, readyAt, outAt } = veilTimes(run, still);
+  // a veil sent away while it is still coming in goes out from where it had got to, never higher
+  const arrive = fade ? veilEase(veilClamp(Math.min(t, outAt) / fade)) : 1;
+  const out = fade ? veilClamp((t - outAt) / fade) : t >= outAt ? 1 : 0;
+  let idx = 0;
+  for (let i = 0; i <= last; i++) if (up[i] <= t) idx = i;
+  const ready = readyAt !== null && t >= readyAt;
+  let bar = 1;
+  if (!ready) bar = (idx + .9 * veilEase(veilClamp((t - up[idx]) / VEIL_EXPECT[idx]))) / run.steps;
+  let dip = 0;
+  if (!still && run.at[1] !== undefined){
+    const down = run.landed === null ? 0 : veilSmooth(veilClamp((t - run.landed - VEIL_DIP) / VEIL_DIP));
+    dip = veilSmooth(veilClamp((t - run.at[1]) / VEIL_DIP)) * (1 - down);
+  }
+  return {
+    words: ready ? VEIL_READY : VEIL_WORDS[idx], ready, bar,
+    veil: arrive * (1 - veilSmooth(out)),
+    text: arrive * (1 - veilSmooth(veilClamp(2 * out))),
+    wash: VEIL_BASE + (VEIL_DENSE - VEIL_BASE) * dip,
+    done: t >= outAt + fade,
+  };
+}
+// the bar as it is drawn: it runs toward its goal and never back, so a step that is over in a moment
+// is still seen to move, and it is quicker to the end, so it is full as Ready is said
+function veilGlide(shown, goal, dt, last = false){
+  if (goal <= shown) return shown;
+  const next = shown + (goal - shown) * (1 - Math.exp(-dt / (last ? 20 : 70)));
+  return goal - next < .002 ? goal : next;
+}
+// the veil's drawing on the page: a fixed layer over everything the board has but its covers, which
+// takes no touch. it is a child of the body, so a scaled page does not measure it
+function veilParts() {
+  const root = h("div", "pv"), wash = h("div", "pv-wash"), blk = h("div", "pv-blk"), tx = h("div", "pv-tx");
+  const spin = h("span", "pv-sp"), words = h("span", "pv-w"), bar = h("div", "pv-bar"), fill = document.createElement("i");
+  root.setAttribute("role", "status");
+  bar.appendChild(fill);
+  tx.append(spin, words);
+  blk.append(tx, bar);
+  root.append(wash, blk);
+  document.body.appendChild(root);
+  return {
+    paint(f){
+      wash.style.background = "rgba(255,255,255," + f.wash.toFixed(3) + ")";
+      wash.style.opacity = f.veil.toFixed(3);
+      blk.style.opacity = f.text.toFixed(3);
+      if (words.textContent !== f.words) words.textContent = f.words;
+      spin.classList.toggle("off", f.ready);
+      bar.classList.toggle("ok", f.ready);
+      fill.style.width = (f.bar * 100).toFixed(2) + "%";
+    },
+    remove(){ root.remove(); },
+  };
+}
+function veilPage() {
+  return {
+    now: () => performance.now(),
+    frame: go => requestAnimationFrame(go),
+    unframe: id => cancelAnimationFrame(id),
+    later: (go, ms) => setTimeout(go, ms),
+    unlater: id => clearTimeout(id),
+    still: stillMotion,
+    hidden: () => document.hidden,
+    make: veilParts,
+  };
+}
+const VEIL_NONE = { step(){}, landed(){}, ready(){}, end(){} };
+let veilLive = null;
+// the veil comes up: what the page does as the project opens is told to what this answers (step, landed,
+// ready, end), and the veil follows the events, never a clock of its own but for its fades, the hold on
+// "Ready" and the longest it is kept. end() is for every way out of the page's steps, and does nothing
+// once "Ready" is on its way. a page that is hidden gets no veil, and a veil that cannot be drawn is
+// taken away and never stops the project from opening
+function veilBegin(host, agent = VEIL_AGENT) {
+  try { return veilStart(host || veilPage(), agent); }
+  catch (_) { if (veilLive) veilLive.stop(); return VEIL_NONE; }
+}
+function veilStart(on, agent) {
+  if (veilLive) veilLive.stop();
+  if (on.hidden()) return VEIL_NONE;
+  const began = on.now(), still = on.still();
+  const run = { steps: agent ? VEIL_WORDS.length : VEIL_WORDS.length - 1, at: [0], landed: null, ready: null, left: null };
+  const parts = on.make();
+  let shown = 0, last = 0, over = false, tick = null, wake = null;
+  const t = () => on.now() - began;
+  const live = { stop };
+  veilLive = live;
+  function stop(){
+    if (over) return;
+    over = true;
+    if (tick !== null) on.unframe(tick);
+    if (wake !== null) on.unlater(wake);
+    parts.remove();
+    if (veilLive === live) veilLive = null;
+  }
+  function draw(){
+    tick = null;
+    if (over) return;
+    try {
+      const now = t(), f = veilFrame(run, now, still);
+      shown = still ? f.bar : veilGlide(shown, f.bar, now - last, f.ready);
+      last = now;
+      parts.paint({ ...f, bar: shown });
+      if (f.done) stop();
+      else tick = on.frame(draw);
+    } catch (_) { stop(); }
+  }
+  // a page that is not drawing frames (a hidden one) still lets the veil go: a timer holds the longest
+  // the run can last, and is set again to the end of the fade as soon as the run is over
+  const hold = (ms) => {
+    if (over) return;
+    if (wake !== null) on.unlater(wake);
+    wake = on.later(stop, ms + VEIL_FADE + 100);
+  };
+  hold(VEIL_LONGEST - t());
+  const leave = () => hold(Math.max(0, veilTimes(run, still).outAt - t()));
+  draw();
+  return {
+    step(n){
+      if (over || run.ready !== null || run.left !== null) return;
+      for (let i = run.at.length; i <= Math.min(n, run.steps - 1); i++) run.at[i] = t();
+    },
+    landed(){ if (!over && run.landed === null) run.landed = t(); },
+    ready(){
+      if (over || run.ready !== null || run.left !== null) return;
+      for (let i = run.at.length; i < run.steps; i++) run.at[i] = t();
+      if (run.landed === null) run.landed = t();
+      run.ready = t();
+      leave();
+    },
+    end(){
+      if (over || run.ready !== null || run.left !== null) return;
+      run.left = t();
+      leave();
+    },
+  };
+}
 // ---- a project whose folder the board cannot find ------------------------------------
 // the board looks at the folder of each project of this Mac (the folder watch, server.py)
 // and follows a folder renamed in Finder by itself. A folder it is not sure of changes

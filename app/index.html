@@ -6172,22 +6172,35 @@ async function pickFolder(slot){
       else projNote("that folder is already open as " + labelOf(lastState, open));
       return;
     }
-    const px = await fetch(projectRoute(r), { method: "POST", body: r.path }).catch(() => null);
-    const pr = px ? await px.json().catch(() => null) : null;
-    if (!px?.ok || !pr?.id){
-      // the server states its refusal; the note repeats it in plain words
-      // (folderRefusal, card-logic.js, which the phone says them with too)
-      projNote(folderRefusal(pr, lastState, r));
-      return;
+    // the veil (veilBegin, card-logic.js) stands over the page from here: the project made, the board
+    // drawn, the board's next reading, then Ready. whatever way this ends, the veil is taken away
+    const veil = veilBegin();
+    try {
+      const px = await fetch(projectRoute(r), { method: "POST", body: r.path }).catch(() => null);
+      const pr = px ? await px.json().catch(() => null) : null;
+      if (!px?.ok || !pr?.id){
+        // the server states its refusal; the note repeats it in plain words
+        // (folderRefusal, card-logic.js, which the phone says them with too)
+        veil.end();
+        projNote(folderRefusal(pr, lastState, r));
+        return;
+      }
+      veil.step(1);
+      const fade = boardFadeTake();   // the board being left, as in setTab; none from home or a new tab
+      endDraft();
+      trustedProjects.add(pr.id);
+      activeProject = pr.id; localStorage.setItem("activeproj", pr.id);
+      await poll();   // the new lane arrives with its tab label and directory
+      boardFadeLand(fade);
+      // home stays up until the lane is drawn, so the old board never shows
+      if ((slot === homePick || slot === menuPick) && homeOpen) setHome(false);
+      veil.landed();
+      veil.step(2);
+      await poll();   // the board's next reading, which names the project's agent
+      veil.ready();
+    } finally {
+      veil.end();
     }
-    const fade = boardFadeTake();   // the board being left, as in setTab; none from home or a new tab
-    endDraft();
-    trustedProjects.add(pr.id);
-    activeProject = pr.id; localStorage.setItem("activeproj", pr.id);
-    await poll();   // the new lane arrives with its tab label and directory
-    boardFadeLand(fade);
-    // home stays up until the lane is drawn, so the old board never shows
-    if ((slot === homePick || slot === menuPick) && homeOpen) setHome(false);
   } finally {
     slot.picking = false;
   }

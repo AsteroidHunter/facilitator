@@ -5307,13 +5307,27 @@ async function addFolderProject(folder){
     landOnProject(open);
     return null;
   }
-  const px = await fetch(projectRoute(folder), { method: "POST", body: folder.path }).catch(() => null);
-  const pr = px ? await px.json().catch(() => null) : null;
-  if (!px) return "could not reach the board";
-  if (!px.ok || !pr?.id) return folderRefusal(pr, st, folder);
-  trustedProjects.add(pr.id);
-  await poll();   // the new lane arrives with its tab label and folder
-  landOnProject(pr.id);
+  // the veil (veilBegin, card-logic.js) stands over the page from here: the project made, the board
+  // drawn, the board's next reading, then Ready. a refusal or a failure takes it away at once
+  const veil = veilBegin();
+  try {
+    const px = await fetch(projectRoute(folder), { method: "POST", body: folder.path }).catch(() => null);
+    const pr = px ? await px.json().catch(() => null) : null;
+    if (!px){ veil.end(); return "could not reach the board"; }
+    if (!px.ok || !pr?.id){ veil.end(); return folderRefusal(pr, st, folder); }
+    veil.step(1);
+    trustedProjects.add(pr.id);
+    await poll();   // the new lane arrives with its tab label and folder
+    landOnProject(pr.id);
+    veil.landed();
+    veil.step(2);
+  } catch (e) {
+    veil.end();
+    throw e;
+  }
+  // the drop closes now, and the veil goes on without it until the board's next reading, which
+  // names the project's agent, has come
+  poll().then(() => veil.ready(), () => {}).then(() => veil.end());
   return null;
 }
 function landOnProject(lane){
