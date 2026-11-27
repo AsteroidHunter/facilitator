@@ -3684,7 +3684,13 @@ function sortedPool(state, held = null){
   };
   const stay = groups.filter(g => !rising.includes(g)).sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest));
   const fresh = (g) => queueState(sortAs(g[0])) === "new";
-  return [...stay.filter(fresh).flat(), ...rising.flat(), ...stay.filter(g => !fresh(g)).flat(), ...sorted.slice(end)];
+  // inside a group every question card with work running on it (green) stands below every other one,
+  // each part in the order it had, and a question card turning green moves down at once, even one
+  // kept where it was sent on. a held card that was green when it was sent stays down while it
+  // turns grey. this changes no group's place: that was decided above, from the order as it was
+  const green = (k) => queueState(k) === "working" || queueState(sortAs(k)) === "working";
+  const lowered = (g) => [g[0], ...g.slice(1).filter(k => !green(k)), ...g.slice(1).filter(green)];
+  return [...stay.filter(fresh).flatMap(lowered), ...rising.flatMap(lowered), ...stay.filter(g => !fresh(g)).flatMap(lowered), ...sorted.slice(end)];
 }
 
 // ---- question cards ------------------------------------------------------------
