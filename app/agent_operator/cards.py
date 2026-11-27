@@ -430,6 +430,11 @@ LATE_RESTART_NOTE = ("This message is from Facilitator's operator, not from a ca
 LATE_RESTART_WORK = "- %s (%s; agent ID %s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
+# the same, for work that ended with no card known for it (lanes.py _tell_unplaced): nothing the agent writes in answer
+# is posted, as no card holds the message
+UNPLACED_NOTE = ("Work you started ended, and Facilitator does not know which card it was for:\n%s\n\nIf it was for a "
+                 "card, post what it found there yourself, with the two calls the runbook gives for a reply (/fresh, "
+                 "then /reply). Nothing you write in answer to this message is posted.")
 # above a message for a card sent while the agent's turns on other cards are still open (lanes.py, several messages in
 # one turn): Claude Code can take them into one model turn, and only that turn's last message is posted, on its card
 BUNDLE_NOTE = ("This message came while %s still open, so they can reach you in one turn. The cards in this turn, in "
@@ -1563,6 +1568,15 @@ def late_text(card, works, restarted=False, cause=None):
         return _say(LATE_RESTART_NOTE, cause) % (card, "\n".join(lines), card)
     lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status, *_ in works]
     return LATE_NOTE % (card, "\n".join(lines), card)
+
+
+def unplaced_text(works):
+    """The message, with no card attached, telling an agent that work it started
+    ended and Facilitator does not know which card it was for (UNPLACED_NOTE):
+    works: (title, status) of each, one line each as late_text makes them. What
+    the agent writes in answer is posted nowhere."""
+    lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status, *_ in works]
+    return UNPLACED_NOTE % "\n".join(lines)
 
 
 def bundle_text(others, card):

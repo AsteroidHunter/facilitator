@@ -645,6 +645,34 @@ class CardList(unittest.TestCase):
         self.assertEqual(seen, [({"m1"}, {}, ["pending"])])
         self.assertEqual(mine.live_cards(), set())
 
+    def test_a_result_with_no_card_known_is_told_in_a_message_with_no_card_and_nothing_is_posted(self):
+        mine = self.orchestrator()
+        mine._last_card = "m9"      # the card the agent was handed last: never the card of a result of no card
+        mine.client = SimpleNamespace(turns_open=lambda: 0, cycle_open=lambda: False, own_idle_seconds=lambda: 1000)
+        result = lanes._Result(None, "r1", "toolu_1", "beta", "completed")
+        result.ref_ready.set()
+        mine._results.append(result)
+        seen, posted = [], []
+
+        def prompt(hand, text):
+            seen.append((hand.card, hand.mine, hand.recorded, hand.result, text))
+            raise acp.AcpError("the program ended")
+        mine._prompt = prompt
+        mine._fail = lambda *args, **kw: None
+        mine._post_result = lambda *args: posted.append(args)
+        mine._tell_late = lambda *args, **kw: posted.append(("told", args)) or True
+        with mock.patch.object(lanes, "WORKER_SETTLE", 0):
+            mine._settle_ends()
+        text = cards.unplaced_text([("beta", "completed")])
+        self.assertEqual(seen, [(None, None, False, None, text)])
+        self.assertEqual(posted, [])
+        self.assertEqual((result.state, result.told), ("woken", None))
+        self.assertEqual(mine._telling, {})
+        self.assertEqual(mine.live_cards(), set())
+        self.assertIn("beta (finished)", text)
+        self.assertIn("does not know which card it was for", text)
+        self.assertIn("Nothing you write in answer to this message is posted.", text)
+
     def test_a_card_told_of_in_a_message_that_cannot_be_made_leaves_the_list_and_the_count(self):
         mine = self.orchestrator()
         mine._telling["m1"] = 2

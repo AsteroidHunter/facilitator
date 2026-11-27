@@ -2506,6 +2506,8 @@ class Client:
                 self._cycle = None
                 cycle = cycle if cycle is not None else Cycle()
             cycle.runs = runs
+            if back is not None:
+                cycle.handed = back
         return cycle
 
     def turns_open(self):

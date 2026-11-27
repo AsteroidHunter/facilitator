@@ -1557,6 +1557,15 @@ class Cycles(unittest.TestCase):
         self.raw(type="system", subtype="task_notification", task_id=task, tool_use_id=call, run_id=run,
                  status="completed", output_file="/nowhere", summary="done")
 
+    def start(self, call, task, run):
+        """A worker started in whatever turn or cycle is open, in the background."""
+        self.client._dispatch({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": call, "title": "Agent", "status": "in_progress",
+            "_meta": {"claudeCode": {"toolName": "Agent"}}}}})
+        self.raw(type="system", subtype="task_started", task_id=task, tool_use_id=call, run_id=run,
+                 description="Worker " + task, task_type="local_agent", is_backgrounded=True,
+                 subagent_type="general-purpose")
+
     def placeholder(self, run):
         self.raw(type="result", subtype="success", is_error=False, num_turns=0, result="",
                  origin={"kind": "task-notification", "runId": run})
@@ -1704,6 +1713,42 @@ class Cycles(unittest.TestCase):
         self.handback("c1")
         self.settled(2)
         self.assertEqual(self.posted, [("m6", "The app's write-up."), ("m7", "The docs' write-up.")])
+
+    def test_a_worker_started_in_a_paused_workers_hand_back_is_that_workers_cards_and_green(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        # the worker waits on a command of its own, and Claude Code says it completed: a pause, with no result
+        self.live(("a1", None, "local_agent"), ("a1-cmd", "a1", "local_bash"))
+        self.end("toolu_A", "a1", "r1")
+        self.assertTrue(any("paused" in n for n in self.owner.notes), self.owner.notes)
+        # its hand-back turn: the agent starts a reviewer for it, and no card is open
+        self.words("h1", "The worker waits on its tests; a review of what it has is started.")
+        self.start("toolu_C", "c1", "rc")
+        self.handback("a1")
+        time.sleep(0.3)
+        self.mine._last_card = "m9"         # the card the agent was handed last, an unrelated one
+        one = self.mine._workers["toolu_C"]
+        self.assertEqual(self.mine._card_for("toolu_C", "c1", one["tag"], wait=False), "m5")
+        self.assertIn("m5", self.mine.live_cards())
+        self.assertNotIn("m9", self.mine.live_cards())
+        # its end is told for the card it is for, never the card the agent was handed last
+        self.end("toolu_C", "c1", "rc")
+        result = next(r for r in self.mine._results if r.key == "toolu_C")
+        self.mine._settle([result], "woken", telling=True)
+        self.assertEqual(result.told, "m5")
+
+    def test_a_worker_started_in_the_hand_back_of_a_worker_a_call_tied_is_that_workers_card_when_it_has_left(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.mine._task_cards["a1"] = "m7"      # the agent's call named m7 for it
+        self.live(("a1", None, "local_agent"), ("a1-cmd", "a1", "local_bash"))
+        self.end("toolu_A", "a1", "r1")
+        del self.mine._workers["toolu_A"]       # not running any more
+        self.words("h1", "A review is started.")
+        self.start("toolu_C", "c1", "rc")
+        self.handback("a1")
+        time.sleep(0.3)
+        one = self.mine._workers["toolu_C"]
+        self.assertEqual(self.mine._card_for("toolu_C", "c1", one["tag"], wait=False), "m7")
+        self.assertIn("m7", self.mine.live_cards())
 
 
 if __name__ == "__main__":

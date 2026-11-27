@@ -973,13 +973,19 @@ Claude Code runs a model cycle of the agent's own with no prompt open, whose
 result names the run of each end it answers, or, for the cycle that hands the
 worker's report back to the agent, the worker's task, whose last run it is
 (acp.py): what the agent wrote last in it is posted on each such worker's card
-(_cycle_ended), and the workers it starts with no call are that card's. An
+(_cycle_ended), and the workers it starts with no call are that card's. A
+report handed back before Claude Code says its worker ended is the worker's end
+(acp.py), told before the cycle, and a reply the agent posted on the card in that
+cycle (_read_ref, since) means nothing more is posted. A cycle that handed back a
+worker's report and matched no result (a worker that only paused) is for that
+worker's card (_handed_card), so what it starts is that card's. An
 end a turn took in (a prompt Claude Code took into the cycle, or a cycle a
 turn took in) is carried by that turn's reply when the turn was on the
 worker's card; any other end no cycle answered is told to the agent, once its
 own conversation has been quiet WORKER_SETTLE seconds, in one message per card
 naming the card and the work (cards.late_text), whose answer is posted on the
-card, measured against the card's last reply as it was when the worker ended,
+card (an end with no card known is told in a message with no card,
+cards.unplaced_text, whose answer is posted nowhere), measured against the card's last reply as it was when the worker ended,
 so a reply the agent posted there since keeps it off. Nothing is posted for a
 worker that was stopped, and nothing for an end Claude Code reports while the
 worker only waits on background work of its own (acp.PAUSED): it runs on, in
@@ -4303,6 +4309,31 @@ class Orchestrator:
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
         return True
 
+    def _tell_unplaced(self, works):
+        """Tell the agent, in one message with no card attached (cards.unplaced_text), that work it started ended and
+        Facilitator does not know which card it was for (works: (title, status) of each): it is to post what the
+        work found itself, on the card it was for. Nothing the agent writes in answer is posted: no card holds the
+        message, and no result is made for it, as for _tell_filed. False when the agent failed, or was stopped,
+        first."""
+        if self.stopping.is_set():
+            return False
+        hand = _Hand({"box": None}, None, cards.unplaced_text(works))
+        hand.recorded = False
+        with self._handed_lock:
+            self._open_hands.add(hand)
+        try:
+            turn = self._prompt(hand, hand.text)
+        except acp.AcpError as problem:
+            self._finished(hand)
+            self._fail(str(problem))
+            return False
+        self.owner.note("told an agent that %d piece(s) of work it started ended, and no card is known for it (lane %s)"
+                        % (len(works), self.lane))
+        thread = threading.Thread(target=self._finish_told, args=(hand, turn), daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        return True
+
     # -- workers: subagents in the background, and what the agent writes when one ends (see the top of this file)
     def _card_of(self, tag):
         """The card a turn's or a cycle's tag is for: a hand-over's card, a
@@ -4813,10 +4844,17 @@ class Orchestrator:
             # the workers it started are for the card of the first end it answered: what a cycle ran before a
             # prompt was taken into it is the cycle's (acp.py), so a cycle a turn took over is no exception
             cycle.card = mine[0].card
+        elif cycle.handed is not None:
+            # it handed back the report of a worker that has no result waiting (one that only paused, say): the
+            # workers it started are for that worker's card, as the runbook says
+            cycle.card = self._handed_card(cycle.handed)
+        if cycle.card is not None:
             with self._ask_lock:
                 launched = any(one["tag"] is cycle for one in self._workers.values())
             if launched:
                 self._record_workers()
+                self._live()
+                self._report_workers()
         if cycle.taken is not None:
             tag = cycle.taken.tag
             own = isinstance(tag, _Hand) and tag.mine is not None
@@ -4847,6 +4885,19 @@ class Orchestrator:
             thread = threading.Thread(target=self._post_cycle, args=(card, text, live), daemon=True)
             thread.start()
             self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _handed_card(self, task):
+        """The card of the worker whose ID is task, whose report a cycle handed back: the card a call, a move or a
+        restart tied it to, else the card of the worker still counted under that ID (a paused one stays), or None."""
+        with self._bind_lock:
+            card = self._task_cards.get(task)
+        if card is not None:
+            return card
+        with self._ask_lock:
+            found = next(((key, one) for key, one in self._workers.items() if one.get("id") == task), None)
+            if found is None:
+                return None
+            return self._card_for(found[0], task, found[1]["tag"], wait=False)
 
     def _post_cycle(self, card, text, results):
         """Post what a cycle wrote on a worker's card, by _post_result's rules,
@@ -4970,7 +5021,7 @@ class Orchestrator:
         result for it was not posted (_take_held), marked in the same step.
         telling: the agent is told of the ones moved, in a message for each card
         (_settle_ends, _tell_late), so each result keeps the card it is told for
-        (told: its own, else the agent's most recent) and the card is counted in
+        (told: its own, None for a result with no card, which no card holds) and the card is counted in
         _telling in the same step, which keeps it on the list of cards with work
         running (live_cards) until that message's _Result is made."""
         with self._results_cv:
@@ -4981,7 +5032,7 @@ class Orchestrator:
                 self._held_cards.add(held)
             if telling:
                 for result in moved:
-                    result.told = result.card or self._last_card
+                    result.told = result.card
                 for card in {r.told for r in moved if r.told is not None}:
                     self._telling[card] = self._telling.get(card, 0) + 1
             self._results = [r for r in self._results if r.state in ("pending", "posting")]
@@ -5037,7 +5088,8 @@ class Orchestrator:
         its own open and nothing of its own (a worker's steps do not count)
         for WORKER_SETTLE seconds, it is told of them in one message per card
         (_tell_late), whose answer is posted on the card. An end with no card
-        known is told on the agent's most recent card."""
+        known is told in one message with no card (_tell_unplaced), whose
+        answer is posted nowhere."""
         try:
             while not self.stopping.wait(1):
                 with self._ask_lock:
@@ -5056,8 +5108,8 @@ class Orchestrator:
                 try:
                     for card, results in by_card.items():
                         if card is None:
-                            self.owner.note("a worker an agent started ended, with no card to name (lane %s)"
-                                            % self.lane)
+                            if not self._tell_unplaced([(r.name, r.status) for r in results]):
+                                return
                             continue
                         waiting.remove(card)
                         # measured against the card's last reply as it was when the newest of these workers ended

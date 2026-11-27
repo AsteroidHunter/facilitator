@@ -1982,6 +1982,7 @@ class Workers(unittest.TestCase):
         self.assertFalse(client.cycle_open())
         [cycle] = self.cycles
         self.assertEqual((cycle.runs, cycle.last_message(), cycle.taken), (["r1", "r2"], "Both are done.", None))
+        self.assertIsNone(cycle.handed)
         # a cycle whose result names no run attributes nothing to any run
         self.update(client, sessionUpdate="agent_message_chunk", messageId="c2",
                     content={"type": "text", "text": "Something ended."})
@@ -2029,6 +2030,8 @@ class Workers(unittest.TestCase):
                     content={"type": "text", "text": "A is done."})
         self.handback(client, "a1")
         self.assertEqual((self.cycles[-1].runs, self.cycles[-1].last_message()), (["r1"], "A is done."))
+        # the cycle says which worker's report it hands back
+        self.assertEqual(self.cycles[-1].handed, "a1")
         # two reports one model call answers: the first's result is a placeholder that comes before the turn
         self.handback(client, "b1", turns=0)
         self.update(client, sessionUpdate="agent_message_chunk", messageId="h2",
