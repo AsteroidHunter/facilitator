@@ -6706,6 +6706,12 @@ function sentRoll(was, now, length){
     };
     const way = Math.max(tall(was), tall(now));
     const stackOf = copy => copy.querySelector(".answstack") || copy;
+    // a long message's column runs on past its cut: moved up by the cut's
+    // height alone, its lines past the cut came up into the cut over the words
+    // coming in, and stood there for the rest of the change. the column going
+    // is cut where its cut ends, so only what showed goes up and out
+    const going = stackOf(was);
+    if (going !== was) Object.assign(going.style, { height:tall(was) + "px", overflow:"hidden" });
     go(stackOf(was), [{ transform:"translateY(0px)" }, { transform:"translateY(" + -way + "px)" }]);
     go(stackOf(now), [{ transform:"translateY(" + way + "px)" }, { transform:"translateY(0px)" }]);
     return { runs, total:length };
