@@ -161,7 +161,7 @@ test("a card sent on and held where it stood goes below the others as soon as it
   assert.deepEqual(page.rows(), { r: false, k: false, qq: true });
   page.sandbox.select("a");
   assert.deepEqual(page.doing(), page.real(), "the hold is let go with the card left");
-  assert.deepEqual(page.doing(), ["P", "r", "k", "qq", "a"], "r still waits on the reader, so the group stays up, and qq is last in it");
+  assert.deepEqual(page.doing(), ["P", "r", "k", "qq", "a"], "r is still yellow, so the group stays up, and qq is last in it");
 });
 
 test("a held card that was green when it was sent stays down while it turns grey", () => {

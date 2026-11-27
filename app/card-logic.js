@@ -3656,7 +3656,8 @@ function sortedPool(state, held = null){
   // its card belongs in Doing, and goes up under the new cards while a question in it
   // waits on the reader (yellow). inside the group the questions run in the board's own order
   // (legacyDoingOrder), so the ones waiting on the reader come first. a card held where it was sent
-  // on (heldCards) is read by its copy, so it keeps its place until the reader moves away
+  // on (heldCards) is read by its copy, so it keeps its place until the reader moves away,
+  // but for a question card that turns green, which goes down in its group at once (below)
   const found = sorted.findIndex(b => part(b) !== 0);
   const end = found < 0 ? sorted.length : found;
   const doing = sorted.slice(0, end);
@@ -3765,7 +3766,10 @@ function questionNode(row, kid, node = null) {
 // colour where it stands, while every other card sorts as it is at all times (a
 // reply lifts its card at once, a new card goes on top, a card left goes to its
 // place). a step left or right reads the list on screen, so it lands on the card
-// that stood beside the one sent on. a second send on it keeps the first copy. a
+// that stood beside the one sent on. one held card moves all the same: a question
+// card that turns green goes down below the other cards of its group at once
+// (sortedPool), as every green card under a card stands there, and a step goes
+// from where it then stands. a second send on it keeps the first copy. a
 // new card, one nobody has written to yet, sorts as new by its copy, so it stays
 // on top through its own first send. the card takes its real place as soon as the
 // reader moves away from it: when the card on screen changes (select on both
