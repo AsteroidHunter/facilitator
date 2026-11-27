@@ -5697,7 +5697,11 @@ function answeredText(m){
 // column of messages and stood on the whole line it sits in rather than on its
 // letters alone, so the boxes meet where the lines do. a line of text is
 // marked as text, so a cut is told running through words from one running
-// through a picture
+// through a picture. a row of upload squares (answeredPending) is one box, a
+// picture's own, so the letters of a square's label are never read as the
+// bubble's words. the row at the head of the bubble's first message is marked,
+// and its box runs on over the space under it: everything under the row starts
+// where that box ends, and the preview is counted from there (fitAnswered)
 function answeredInk(stack){
   // measured from the cut's own top, not the stack's: a space above the first line (an attachment's
   // margin, which runs out through the stack) is inside the cut and takes its share of its height
@@ -5722,7 +5726,12 @@ function answeredInk(stack){
           boxes.push({ top: (r.top - top) / scale - spare, bottom: (r.bottom - top) / scale + spare, text: true });
         }
       } else if (child.nodeType === 1){
-        if (ANSWERED_SEEN.has(child.tagName.toUpperCase())){
+        if (child.classList.contains("answfiles")){
+          const r = child.getBoundingClientRect();
+          const head = !!stack.firstElementChild && stack.firstElementChild.firstElementChild === child;
+          const air = head ? parseFloat(getComputedStyle(child).marginBottom) || 0 : 0;
+          if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale + air, head });
+        } else if (ANSWERED_SEEN.has(child.tagName.toUpperCase())){
           const r = child.getBoundingClientRect();
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale });
         } else walk(child);
@@ -5770,7 +5779,15 @@ function fitAnswered(panel){
     return false;
   }
   const line = parseFloat(getComputedStyle(clip).lineHeight) || 0;
-  const ink = answeredInk(clip.querySelector(".answstack"));
+  const whole = answeredInk(clip.querySelector(".answstack"));
+  // a bubble whose first message opens with a row of upload squares (answeredPending) shows the row whole and
+  // is cut under it, as it would be cut with no row: everything below is measured from the row's foot (base),
+  // and the sheet's cut, which knows nothing of the row, is read off its own height and moved down by it
+  const head = whole.find(box => box.head);
+  const base = head ? head.bottom : 0;
+  const ink = head ? whole.filter(box => !box.head).map(box => ({ ...box, top: box.top - base, bottom: box.bottom - base })) : whole;
+  const sheetCut = () => base ? Math.round(parseFloat(getComputedStyle(clip).maxHeight)) || cut : clip.clientHeight;
+  if (base) cut = sheetCut();
   // the second line is blank when no ink stands across the middle of it and
   // there is ink below it: a batch of one line has no second line to be blank
   const gap = line > 0 &&
@@ -5778,20 +5795,14 @@ function fitAnswered(panel){
     ink.some(box => box.top >= line * 1.5);
   if (gap !== gapped){
     panel.classList.toggle("gap", gap);
-    cut = clip.clientHeight;   // the cut the sheet gives it now
+    cut = sheetCut();   // the cut the sheet gives it now
   }
   const end = ink.reduce((low, box) => Math.max(low, box.bottom), 0);
   // a batch holds the cut's lines whole, and a little over them: a tall glyph
   // or a small inline box is not another line, and it is more than half a line
   // past the cut that makes a long batch. a line that cannot be read leaves
   // the sheet's own cut to say
-  // a bubble with a square at the head of its row (a file of a message that has not gone yet that the
-  // page cannot draw as the bubble will, answeredPending) is never cut: the square and its ring are
-  // what it is there to show, and they stand whole. any other bubble is cut as it will be once sent.
-  // the square is looked for in the bubble's own rows only: a motion lays a copy of the bubble inside
-  // it, and a square in that copy is not the bubble's
-  const pending = !!clip.querySelector(":scope > .answstack > .answmsg[data-pend] > .answfiles");
-  const more = !pending && (line > 0 ? end > cut + line / 2 : end > cut + 1);
+  const more = line > 0 ? end > cut + line / 2 : end > cut + 1;
   let stop = 0;
   if (more){
     // the line the cut dissolves is the last line of the preview: it stands
@@ -5810,8 +5821,15 @@ function fitAnswered(panel){
     else if (sliced.length)
       stop = sliced.some(box => box.top > cut - line / 2 + 1) ? above : Math.max(...sliced.map(box => box.bottom));
   } else if (end && Math.abs(end - cut) > 1) stop = end;
-  if (pending) clip.style.setProperty("--answ-stop", "none");
+  // under a row of squares the sheet's cut cannot stand where it is, so the stop is always written, in
+  // the bubble's own pixels, with the row's foot in --answ-head for the rings of a picture drawn under it
+  // (card-tokens.css). a bubble that fits is shown to the foot of its words, and a row of squares with no
+  // words under it is shown whole
+  if (base) stop = more ? base + (stop || cut) : end ? base + end : 0;
+  if (base && !stop) clip.style.setProperty("--answ-stop", "none");
   else if (stop) clip.style.setProperty("--answ-stop", Math.round(stop * 100) / 100 + "px");
+  if (base) clip.style.setProperty("--answ-head", Math.round(base * 100) / 100 + "px");
+  else clip.style.removeProperty("--answ-head");
   panel.classList.toggle("more", more);
   return more !== long || gap !== gapped || clip.style.getPropertyValue("--answ-stop") !== had;
 }

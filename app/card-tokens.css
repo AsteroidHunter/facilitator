@@ -746,8 +746,9 @@
    last line with text, when the preview's own cut would otherwise land in
    blank, a paragraph break or the air between two messages, when a batch
    that fits ends on a blank tail, or when a batch that fits stands a little
-   short of the cut the sheet gives it. without it the cut is
-   --answ-peek */
+   short of the cut the sheet gives it, and always for a batch that opens
+   with a row of upload squares, where the cut is counted from the row's foot
+   (--answ-head, written beside it). without it the cut is --answ-peek */
 .answclip{position:relative; max-height:var(--answ-stop, var(--answ-peek)); overflow:hidden; --answ-shade:0}
 .answered.more:not(.open) .answclip{--answ-shade:1}
 .answclip::after{
@@ -1057,10 +1058,11 @@
 .tsq.over:not(.drawn) :is(.tsqring, .tsqbang){top:50%}
 .tsq.over:not(.drawn) :is(.tsqring, .tsqbang){left:auto; right:calc(14 * var(--u)); margin-left:0}
 .tsq.over:not(.drawn) .tsqpair{top:50%; justify-content:end}
-.tsq.over.drawn :is(.tsqring, .tsqbang, .tsqpair){top:min(50%, calc((var(--answ-stop, var(--answ-peek)) - 8 * var(--u)) / 2))}
-/* a bubble with a tray square in it is not cut (--answ-stop is none, card-logic.js: fitAnswered), so the
-   rule above has no length to work with: the ring stands in the middle of the picture, all of which shows */
-.answclip:has(.answmsg[data-pend] > .answfiles) .tsq.over.drawn :is(.tsqring, .tsqbang, .tsqpair){top:50%}
+/* a bubble that opens with a row of tray squares is cut under the row (card-logic.js: fitAnswered), which
+   writes the row's foot as --answ-head, so the part of a picture under it that the preview shows is the
+   stop less that foot */
+.tsq.over.drawn :is(.tsqring, .tsqbang, .tsqpair){
+  top:min(50%, calc((var(--answ-stop, var(--answ-peek)) - var(--answ-head, 0px) - 8 * var(--u)) / 2))}
 .tsq.over.drawn .tsqveil{background:rgba(33,29,23,.5)}
 /* a document's name can run to the line's end, under the ring or the arrow and the cross: its end fades
    into the bubble there, so they never stand on letters, and the name shows whole once the file is in */
