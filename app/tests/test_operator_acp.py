@@ -1878,11 +1878,16 @@ class Workers(unittest.TestCase):
     def client(self, background=True):
         self.started, self.ended, self.cycles, self.asked, self.steps = [], [], [], [], []
         self.infos = []         # (key, the whole info) of each worker told as started
+        self.end_infos = []     # (key, the whole info, status) of each worker end told
+        self.order = []         # "end" for each worker end told and "cycle" for each cycle, in the order told
         client = acp.Client(["x"], "/", background_subagents=background, on_permission=self.asked.append,
-                            on_blocked=self.steps.append, on_cycle=self.cycles.append,
+                            on_blocked=self.steps.append,
+                            on_cycle=lambda cycle: (self.cycles.append(cycle), self.order.append("cycle")),
                             on_worker=lambda key, info: (self.started.append((key, info["name"], info["tag"])),
                                                          self.infos.append((key, dict(info)))),
-                            on_worker_end=lambda key, info, status: self.ended.append((key, info["run"], status)))
+                            on_worker_end=lambda key, info, status: (
+                                self.ended.append((key, info["run"], status)),
+                                self.end_infos.append((key, dict(info), status)), self.order.append("end")))
         client.session_id = "s1"
         client._send = lambda message: None
         return client
@@ -2226,6 +2231,61 @@ class Workers(unittest.TestCase):
         self.live(client, ("a1", "r2", None, "local_agent"))
         self.end(client, "toolu_A", "a1", "r2")
         self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED), ("toolu_A", "r2", "completed")])
+
+    def test_a_hand_back_that_comes_before_the_end_message_is_the_workers_end_and_the_message_is_a_repeat(self):
+        client = self.client()
+        self.card_turn(client, "m5", ("toolu_A", "a1", "r1", "Write up the study"))
+        self.words(client, "h1", "The study's write-up.")
+        opened = client._cycle.opened
+        # Claude Code hands the report back first: the worker ends there, told before the cycle, which names its run
+        self.handback(client, "a1")
+        self.assertEqual(self.ended, [("toolu_A", "r1", "completed")])
+        self.assertEqual(self.order, ["end", "cycle"])
+        self.assertEqual(self.end_infos[0][1]["handed"], opened)
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.last_message()), (["r1"], "The study's write-up."))
+        self.assertEqual(client.subagents(), [])
+        # its end message comes after, in each form Claude Code sends it: nothing more is told
+        self.raw(client, type="system", subtype="task_updated", task_id="a1", run_id="r1",
+                 patch={"status": "completed"})
+        self.end(client, "toolu_A", "a1", "r1")
+        self.raw(client, type="system", subtype="task_notification", task_id="a1", tool_use_id="toolu_A",
+                 status="completed", output_file="/nowhere", summary="done")
+        self.assertEqual(self.ended, [("toolu_A", "r1", "completed")])
+        # with no cycle open (a report with no words) the end is told all the same, with the time it came
+        self.card_turn(client, "m6", ("toolu_B", "b1", "r2", "Write up the app"))
+        before = time.time()
+        self.handback(client, "b1")
+        self.assertEqual(self.ended[-1], ("toolu_B", "r2", "completed"))
+        self.assertGreaterEqual(self.end_infos[-1][1]["handed"], before)
+        self.end(client, "toolu_B", "b1", "r2")
+        self.assertEqual(len(self.ended), 2)
+        # a worker carried on later is a new run, whose end is told as any end
+        self.raw(client, type="system", subtype="task_started", task_id="a1", tool_use_id="toolu_S", run_id="r3",
+                 description="Write up the study", subagent_type="general-purpose", task_type="local_agent",
+                 is_backgrounded=True)
+        self.end(client, "toolu_S", "a1", "r3")
+        self.assertEqual(self.ended[-1], ("toolu_S", "r3", "completed"))
+        self.assertIsNone(self.end_infos[-1][1]["handed"])
+
+    def test_a_hand_back_while_a_task_of_the_workers_own_is_listed_is_a_pause(self):
+        client = self.client()
+        self.card_turn(client, "m5", ("toolu_A", "a1", "r1", "Land the move"))
+        self.live(client, ("a1", "r1", None, "local_agent"), ("bb1", "rb1", "a1", "local_bash"))
+        self.words(client, "h1", "The move waits on its build.")
+        self.handback(client, "a1")
+        # a pause, which names its run to the cycle as any end does
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
+        self.assertEqual(self.order, ["end", "cycle"])
+        self.assertEqual(self.cycles[-1].runs, ["r1"])
+        self.assertIsNotNone(self.end_infos[0][1]["handed"])
+        # the end message that follows repeats it, and a later run ends the worker for good
+        self.end(client, "toolu_A", "a1", "r1")
+        self.assertEqual(len(self.ended), 1)
+        self.live(client)
+        self.live(client, ("a1", "r2", None, "local_agent"))
+        self.end(client, "toolu_A", "a1", "r2")
+        self.assertEqual(self.ended[-1], ("toolu_A", "r2", "completed"))
 
     def test_a_workers_request_and_blocked_step_name_the_worker(self):
         client = self.client()

@@ -1689,6 +1689,8 @@ class _Result:
         self.call = None        # which the record keeps for an ended worker whose result waits (_record_workers)
         self.restarted = False  # brought back from the record at a restart (_restore_ended): the agent is told
         self.cause = None       # so, with what stopped it (cards.late_text)
+        self.since = None       # when the cycle that handed the worker's report back opened (acp.Cycle.opened), for
+                                # a worker whose report came before Claude Code said it ended (_read_ref)
 
 
 class _Binding:
@@ -4693,6 +4695,7 @@ class Orchestrator:
             with self._bind_lock:
                 binding = self._bindings.get(key)
             result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"], status)
+            result.since = info.get("handed")
             result.ident = (gone or {}).get("id") or info.get("id")
             result.call = (gone or {}).get("call") or info.get("call")
             if binding is not None and not binding.done.is_set():
@@ -4730,7 +4733,11 @@ class Orchestrator:
         whose worker ended before the board said which card the agent named
         for it (later) takes that card first, while nothing took the result:
         a cycle that answered the end meanwhile keeps it on its turn's card,
-        as before any call (_cycle_ended)."""
+        as before any call (_cycle_ended). A worker whose report was handed
+        back before Claude Code said it ended (since) is read after the agent
+        wrote: a reply on the card made since that cycle opened, and none of
+        the operator's own, is the agent's own post there, so nothing more is
+        posted or told for the result."""
         try:
             later = result.later
             if later is not None:
@@ -4740,8 +4747,16 @@ class Orchestrator:
                         result.card = named
                     result.later = None
                     self._results_cv.notify_all()
-            if result.card is not None:
+            if result.card is not None and result.since is None:
                 result.ref = self._ref_of(result.card)
+            elif result.card is not None:
+                result.ref, replied = self._ref_at(result.card)
+                with self._own_lock:
+                    own = result.ref in self._own_posts.values()
+                if result.ref and replied is not None and replied >= result.since and not own:
+                    self.owner.note("the agent posted on the card itself in a worker's hand-back, so nothing more is "
+                                    "posted (lane %s)" % self.lane)
+                    self._settle([result], "answered")
         finally:
             result.ref_ready.set()
             if result.key is not None:
@@ -4754,6 +4769,18 @@ class Orchestrator:
         the reply of a turn on the card that was being posted counts as
         before; None when the card is gone or the agent was stopped first.
         Tries until the board answers."""
+        return self._card_read(card, cards.last_reply, None)
+
+    def _ref_at(self, card):
+        """(the id of the card's last reply, when it was made), read as _ref_of
+        reads it: (None, None) when the card is gone or the agent was stopped
+        first."""
+        return self._card_read(card, cards.last_reply_at, (None, None))
+
+    def _card_read(self, card, read, stopped):
+        """What read (cards.last_reply or last_reply_at) says of the card, once
+        no hand-over of it that holds a claim is open, trying until the board
+        answers; stopped when the agent was stopped first."""
         fails = 0
         while not self.stopping.is_set():
             with self._handed_lock:
@@ -4762,11 +4789,11 @@ class Orchestrator:
                 self.stopping.wait(0.5)
                 continue
             try:
-                return cards.last_reply(self.api, card)
+                return read(self.api, card)
             except cards.BoardError:
                 self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
                 fails += 1
-        return None
+        return stopped
 
     def _cycle_ended(self, cycle):
         """A cycle of the agent's own ended (on the client's reader thread). Its

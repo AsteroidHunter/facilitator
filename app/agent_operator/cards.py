@@ -1992,12 +1992,31 @@ def last_reply(board, card):
     board's state (GET /state, through a server's door as the lane's own
     cards), or None when the card is gone or an older board does not say.
     Raises BoardError when the board cannot be reached or refuses."""
+    box = _box_of(board, card)
+    shown = box.get("replyId") if box is not None else None
+    return shown if isinstance(shown, str) else None
+
+
+def last_reply_at(board, card):
+    """(the id of the card's last reply, when it was completed): last_reply's
+    answer with the reply's time (the state's replyTs, in seconds since the
+    epoch, None when the board does not say), read from the same state;
+    (None, None) when the card is gone or an older board does not say. Raises
+    BoardError as last_reply does."""
+    box = _box_of(board, card)
+    shown = box.get("replyId") if box is not None else None
+    at = box.get("replyTs") if box is not None else None
+    return (shown if isinstance(shown, str) else None,
+            at if isinstance(at, (int, float)) and not isinstance(at, bool) else None)
+
+
+def _box_of(board, card):
+    """The card's box in the board's state (GET /state), or None when the card is gone. Raises BoardError when the
+    board cannot be reached or refuses."""
     status, state = board.call("GET", "/state", timeout=60)
     if status != 200 or not isinstance(state, dict):
         raise BoardError("the board answered %s to the request for its state" % status)
-    box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
-    shown = box.get("replyId") if box is not None else None
-    return shown if isinstance(shown, str) else None
+    return next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == card), None)
 
 
 def post_result(board, card, text, op, last):

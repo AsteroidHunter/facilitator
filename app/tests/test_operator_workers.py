@@ -393,6 +393,19 @@ class Workers(unittest.TestCase):
         self.assertEqual((status, again), (200, {**said, "replayed": True}))
         self.assertEqual(self.rows(card), ["The worker's result.", "Once."])
 
+    def test_a_cards_last_reply_is_read_with_the_time_it_was_made(self):
+        lane = self.board.call("POST", "/project?name=timed", str(self.allowed), page=True)[1]["id"]
+        card = self.board.new_card(lane, "Timed")
+        real = cards.Board(self.board.base, self.board.key_file)
+        self.assertEqual(cards.last_reply_at(real, card), ("", 0))
+        before = time.time()
+        self.assertEqual(real.call("POST", "/reply", {"box": card}, body=b"A reply.")[0], 200)
+        made, at = cards.last_reply_at(real, card)
+        self.assertEqual(made, cards.last_reply(real, card))
+        self.assertNotEqual(made, "")
+        self.assertTrue(before - 1 <= at <= time.time() + 1, at)
+        self.assertEqual(cards.last_reply_at(real, "no-such-card"), (None, None))
+
     # -- own
     def test_the_operators_own_posts_on_a_card_never_keep_a_result_off_it(self):
         lane = self.board.call("POST", "/project?name=own", str(self.allowed), page=True)[1]["id"]
@@ -1495,6 +1508,8 @@ class Cycles(unittest.TestCase):
         mine.table = {"claude": {"background_subagents": True}}
         mine._worker_card_known = False     # no board to ask which card a subagent is for: its turn's card
         mine._ref_of = lambda card: ""
+        self.replied = {}                   # a card's last reply: (its id, when it was made); none for a card with none
+        mine._ref_at = lambda card: self.replied.get(card, ("", None))
         mine._settle_ends = lambda: None    # the agent is told nothing here
         self.posted = []
 
@@ -1550,6 +1565,13 @@ class Cycles(unittest.TestCase):
         self.raw(type="result", subtype="success", is_error=False, num_turns=1, result="",
                  origin={"kind": "peer", "from": task, "senderTaskId": task, "name": "general-purpose",
                          "body": "[Subagent hand-back] The final report.", "handback": True})
+
+    def live(self, *tasks):
+        """Claude Code's list of live tasks: each task is (task id, parent task id or None, task type)."""
+        self.raw(type="system", subtype="background_tasks_changed", tasks=[
+            {"task_id": task, "parent_task_id": parent, "task_type": kind, "run_id": "run-" + task,
+             "description": "Task " + task, **({"subagent_type": "general-purpose"} if kind == "local_agent" else {})}
+            for task, parent, kind in tasks])
 
     def settled(self, count):
         """Waits for count posts and for no result being posted, then a moment for any stray one."""
@@ -1632,6 +1654,56 @@ class Cycles(unittest.TestCase):
         self.assertEqual(self.mine._results, [])
         self.assertIn("a worker stopped for the handoff left its note, so nothing is posted for it (lane demo)",
                       self.owner.notes)
+
+    def test_a_report_handed_back_before_the_end_message_is_posted_on_its_workers_card(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        # Claude Code hands the report back first: the cycle's words and its result
+        self.words("h1", "The worker's write-up.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The worker's write-up.")])
+        self.assertEqual(self.mine._results, [])
+        # and only then says the worker ended: nothing changes
+        self.end("toolu_A", "a1", "r1")
+        time.sleep(0.3)
+        self.assertEqual(self.posted, [("m5", "The worker's write-up.")])
+        self.assertEqual(self.mine._results, [])
+        self.assertEqual([n for n in self.owner.notes if "no worker's end" in n], [])
+
+    def test_a_report_handed_back_while_a_task_of_the_workers_own_is_listed_is_a_pause_and_posts_nothing(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.live(("a1", None, "local_agent"), ("a1-cmd", "a1", "local_bash"))
+        self.words("h1", "The worker waits on its tests.")
+        self.handback("a1")
+        time.sleep(0.3)
+        self.assertEqual(self.posted, [])
+        self.assertEqual(self.mine._results, [])
+        self.assertTrue(self.mine._workers["toolu_A"]["paused"])
+        self.assertTrue(any("paused" in n for n in self.owner.notes), self.owner.notes)
+
+    def test_a_reply_on_the_card_during_the_hand_back_that_is_not_the_operators_is_the_agents_own_post(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.words("h1", "The worker's write-up.")
+        self.replied["m5"] = ("reply-by-the-agent", time.time() + 5)      # posted while the cycle was open
+        self.handback("a1")
+        self.assertTrue(until(lambda: not self.mine._results, 5), [r.state for r in self.mine._results])
+        time.sleep(0.3)
+        self.assertEqual(self.posted, [])
+        self.assertIn("the agent posted on the card itself in a worker's hand-back, so nothing more is posted "
+                      "(lane demo)", self.owner.notes)
+        # a reply made before the cycle opened is no such post, nor is one of the operator's own after it
+        self.card_turn("m6", "toolu_B", "b1", "r2")
+        self.replied["m6"] = ("reply-before", time.time() - 600)
+        self.words("h2", "The app's write-up.")
+        self.handback("b1")
+        self.settled(1)
+        self.card_turn("m7", "toolu_C", "c1", "r3")
+        self.replied["m7"] = ("reply-by-the-operator", time.time() + 5)
+        self.mine._own_posts[("m7", "reply-before")] = "reply-by-the-operator"
+        self.words("h3", "The docs' write-up.")
+        self.handback("c1")
+        self.settled(2)
+        self.assertEqual(self.posted, [("m6", "The app's write-up."), ("m7", "The docs' write-up.")])
 
 
 if __name__ == "__main__":
