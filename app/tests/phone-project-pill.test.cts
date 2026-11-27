@@ -225,8 +225,7 @@ test("Choose in the drop makes a new folder a project and lands on it, leaving h
   const said = await f.opened[0].choose({ machine: "this", path: "/home/robin/garden", name: "garden" });
   assert.equal(said, null);
   assert.deepEqual(f.fetches.map(x => [x.url, x.method, x.body]), [["/project?name=garden", "POST", "/home/robin/garden"]]);
-  // the project drawn, then the board's next reading, which the veil's last step waits for (veilBegin)
-  assert.deepEqual(f.calls.slice(1), ["poll", "home false", "tab garden", "poll"]);
+  assert.deepEqual(f.calls.slice(1), ["poll", "home false", "tab garden"]);
 });
 
 test("an open project's folder is named in the drop, a closed one is reopened, a refusal is said", async () => {

@@ -15222,39 +15222,36 @@ function lanePlace(state: HostState, project: string){
   const s = ((state.remote || {}).servers || {})[sid];
   return ((s && s.name) || sid) + ":" + dir;
 }
-// ---- the veil over a project that is opening (the "Veil" design) --------------------
+// ---- the veil over a project that is opening --------------------------------------------------
 // From the moment a folder is chosen to open as a new project until its board stands, the page is
 // under a soft white veil: one line of words in the board's mono naming the step the board is at,
 // and a thin bar under it. The Mac board and the phone page draw it the same, from here. The steps
 // are the board's own, each ended by the event that ends it: the folder was chosen and the board
-// asked for the project ("Making the project"), the project was made, POST /project answered
-// ("Opening the board"), the board drew its lane and began the dissolve onto it, and the board
-// read itself once more, the reading that names the project's agent ("Starting the agent"; the
-// agent itself only starts with the first message, so this is the nearest event there is). Then
-// "Ready" is held for a moment and the veil leaves. While the two boards dissolve the veil thickens
-// so the swap is not seen. A refusal, a failure or a cancel takes the veil away at once, and no run
-// is ever kept longer than VEIL_LONGEST: the veil never stays over the board. It lets every touch
-// and key through, as it never held the board back, and with reduced motion it comes and goes
-// without a fade and never thickens.
+// asked for the project ("Making the project"), then the project was made, POST /project answered,
+// until the board drew its lane and began the dissolve onto it ("Opening the board"). Then "Ready"
+// is held for a moment and the veil leaves. No step names the project's agent: it starts only with
+// the first message written on a card, never while the project opens. While the two boards
+// dissolve the veil thickens so the swap is not seen. A refusal, a failure or a cancel takes the
+// veil away at once, and no run is ever kept longer than VEIL_LONGEST: the veil never stays over
+// the board. It lets every touch and key through, as it never held the board back, and with
+// reduced motion it comes and goes without a fade and never thickens.
 // the words each step shows, and the word of the last
-const VEIL_WORDS = ["Making the project", "Opening the board", "Starting the agent"];
+const VEIL_WORDS = ["Making the project", "Opening the board"];
 const VEIL_READY = "Ready";
-// the agent's step is part of the run (the design was kept with it on)
-const VEIL_AGENT = true;
 // the veil's times in ms: in and out, the hold on "Ready", the thickening and the thinning, and the
-// longest a run is kept; and how long each step ran in the design, which the bar creeps through
+// longest a run is kept; and how long each step is expected to run, which the bar creeps through
 const VEIL_FADE = 260, VEIL_HOLD = 600, VEIL_DIP = 90, VEIL_LONGEST = 10000;
-const VEIL_EXPECT = [400, 200, 3600];
-// the least each step's words stand, as long as the design held them: the project made, the board opened
-const VEIL_SHOW = [400, 200, 0];
+const VEIL_EXPECT = [400, 200];
+// the least each step's words stand: the project made, the board opened
+const VEIL_SHOW = [400, 200];
 // how white the veil is, and how white while the boards dissolve under it (0 to 1)
 const VEIL_BASE = .42, VEIL_DENSE = .9;
 const veilClamp = (x: number) => Math.min(1, Math.max(0, x));
 const veilEase = (x: number) => 1 - Math.pow(1 - x, 3);
 const veilSmooth = (x: number) => x * x * (3 - 2 * x);
 // what the veil shows at the moment t of a run. a step's words go up when its event came, but never
-// before the step before has stood as long as the design held it (VEIL_SHOW: the first two steps,
-// 400 and 200 ms), so a board that answers in a moment still shows its steps in order; they are the
+// before the step before has stood its least (VEIL_SHOW: 400 and 200 ms), so a board that answers
+// in a moment still shows its steps in order, and "Ready" waits for the last to have stood; they are the
 // words of the last step put up, or "Ready" once the last step is done (never before the veil is in).
 // the bar's goal is the steps done of all of them, and the step it is in creeps through nine tenths of
 // its own share. the veil comes in over VEIL_FADE, and goes out over it from the moment the run is
@@ -15283,7 +15280,7 @@ function veilFrame(run: VeilRun, t: number, still: boolean): VeilFrame {
   if (!ready) bar = (idx + .9 * veilEase(veilClamp((t - up[idx]) / VEIL_EXPECT[idx]))) / run.steps;
   let dip = 0;
   if (!still && run.at[1] !== undefined){
-    const down = run.landed === null ? 0 : veilSmooth(veilClamp((t - run.landed - VEIL_DIP) / VEIL_DIP));
+    const down = run.ready === null ? 0 : veilSmooth(veilClamp((t - run.ready - VEIL_DIP) / VEIL_DIP));
     dip = veilSmooth(veilClamp((t - run.at[1]) / VEIL_DIP)) * (1 - down);
   }
   return {
@@ -15291,6 +15288,7 @@ function veilFrame(run: VeilRun, t: number, still: boolean): VeilFrame {
     veil: arrive * (1 - veilSmooth(out)),
     text: arrive * (1 - veilSmooth(veilClamp(2 * out))),
     wash: VEIL_BASE + (VEIL_DENSE - VEIL_BASE) * dip,
+    out: t >= outAt,
     done: t >= outAt + fade,
   };
 }
@@ -15321,8 +15319,11 @@ function veilParts(): VeilParts {
       spin.classList.toggle("off", f.ready);
       bar.classList.toggle("ok", f.ready);
       fill.style.width = (f.bar * 100).toFixed(2) + "%";
+      // a drop the page still has open under the veil (the phone's folder picker, which says a refusal)
+      // is out of sight while the veil stands, and shows again as it goes (body.pv-up, card-tokens.css)
+      document.body.classList.toggle("pv-up", !f.out);
     },
-    remove(){ root.remove(); },
+    remove(){ root.remove(); document.body.classList.remove("pv-up"); },
   };
 }
 function veilPage(): VeilHost {
@@ -15337,22 +15338,22 @@ function veilPage(): VeilHost {
     make: veilParts,
   };
 }
-const VEIL_NONE: VeilHandle = { step(){}, landed(){}, ready(){}, end(){} };
+const VEIL_NONE: VeilHandle = { step(){}, ready(){}, end(){} };
 let veilLive: { stop(): void } | null = null;
-// the veil comes up: what the page does as the project opens is told to what this answers (step, landed,
+// the veil comes up: what the page does as the project opens is told to what this answers (step,
 // ready, end), and the veil follows the events, never a clock of its own but for its fades, the hold on
 // "Ready" and the longest it is kept. end() is for every way out of the page's steps, and does nothing
 // once "Ready" is on its way. a page that is hidden gets no veil, and a veil that cannot be drawn is
 // taken away and never stops the project from opening
-function veilBegin(host?: VeilHost | null, agent: boolean = VEIL_AGENT): VeilHandle {
-  try { return veilStart(host || veilPage(), agent); }
+function veilBegin(host?: VeilHost | null): VeilHandle {
+  try { return veilStart(host || veilPage()); }
   catch (_) { if (veilLive) veilLive.stop(); return VEIL_NONE; }
 }
-function veilStart(on: VeilHost, agent: boolean): VeilHandle {
+function veilStart(on: VeilHost): VeilHandle {
   if (veilLive) veilLive.stop();
   if (on.hidden()) return VEIL_NONE;
   const began = on.now(), still = on.still();
-  const run: VeilRun = { steps: agent ? VEIL_WORDS.length : VEIL_WORDS.length - 1, at: [0], landed: null, ready: null, left: null };
+  const run: VeilRun = { steps: VEIL_WORDS.length, at: [0], ready: null, left: null };
   const parts = on.make();
   let shown = 0, last = 0, over = false, tick: unknown = null, wake: unknown = null;
   const t = () => on.now() - began;
@@ -15393,11 +15394,9 @@ function veilStart(on: VeilHost, agent: boolean): VeilHandle {
       if (over || run.ready !== null || run.left !== null) return;
       for (let i = run.at.length; i <= Math.min(n, run.steps - 1); i++) run.at[i] = t();
     },
-    landed(){ if (!over && run.landed === null) run.landed = t(); },
     ready(){
       if (over || run.ready !== null || run.left !== null) return;
       for (let i = run.at.length; i < run.steps; i++) run.at[i] = t();
-      if (run.landed === null) run.landed = t();
       run.ready = t();
       leave();
     },

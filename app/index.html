@@ -6173,7 +6173,7 @@ async function pickFolder(slot){
       return;
     }
     // the veil (veilBegin, card-logic.js) stands over the page from here: the project made, the board
-    // drawn, the board's next reading, then Ready. whatever way this ends, the veil is taken away
+    // drawn, then Ready. whatever way this ends, the veil is taken away
     const veil = veilBegin();
     try {
       const px = await fetch(projectRoute(r), { method: "POST", body: r.path }).catch(() => null);
@@ -6194,9 +6194,6 @@ async function pickFolder(slot){
       boardFadeLand(fade);
       // home stays up until the lane is drawn, so the old board never shows
       if ((slot === homePick || slot === menuPick) && homeOpen) setHome(false);
-      veil.landed();
-      veil.step(2);
-      await poll();   // the board's next reading, which names the project's agent
       veil.ready();
     } finally {
       veil.end();

@@ -1827,18 +1827,17 @@ type StandKept = { name?: string; madeUp?: boolean; later?: StandLater[] };
 type StandHooks = { drop?: (stand: string) => void; named?: (stand: string, name: string) => void; busy?: (real: string) => boolean };
 
 // the veil over a project that is opening (veilBegin, card-logic.js). what has happened so far, in
-// milliseconds from the moment the veil came up: when each step began (at[0] is 0), when the new board was
-// drawn under the veil, when the last step was done, and when the run was cut short (a refusal, a failure)
+// milliseconds from the moment the veil came up: when each step began (at[0] is 0), when the last step was
+// done and the new board drawn under the veil, and when the run was cut short (a refusal, a failure)
 interface VeilRun {
   steps: number;
   at: number[];
-  landed: number | null;
   ready: number | null;
   left: number | null;
 }
 // what the veil shows at a moment (veilFrame): its words, whether they are the last ones, how far the bar
-// has to go (0 to 1), how strong the veil and its words are (0 to 1), how white the veil is (0 to 1), and
-// whether it has left
+// has to go (0 to 1), how strong the veil and its words are (0 to 1), how white the veil is (0 to 1),
+// whether the run is over and the veil going out, and whether it has left
 interface VeilFrame {
   words: string;
   ready: boolean;
@@ -1846,6 +1845,7 @@ interface VeilFrame {
   veil: number;
   text: number;
   wash: number;
+  out: boolean;
   done: boolean;
 }
 // the veil's drawing: what a frame is painted on, and the taking away of it
@@ -1865,11 +1865,10 @@ interface VeilHost {
   hidden(): boolean;
   make(): VeilParts;
 }
-// what a page tells the veil as the project opens (veilBegin): the step it has reached, the new board drawn,
-// the project standing, and the end of it all, which is safe to say more than once
+// what a page tells the veil as the project opens (veilBegin): the step it has reached, the new board drawn
+// and the project standing, and the end of it all, which is safe to say more than once
 interface VeilHandle {
   step(n: number): void;
-  landed(): void;
   ready(): void;
   end(): void;
 }

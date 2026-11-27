@@ -2518,14 +2518,14 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .blk .abtn:disabled{cursor:default}
 .blk .abtn:disabled:not([aria-pressed="true"]){opacity:.45}
 
-/* ---- the veil over a project that is opening (veilBegin in card-logic.js) --------------
+/* ---- the veil over a project that is opening (veilBegin in card-logic.js) --------------------------
    from the folder chosen to the new project's board: a soft white veil over the page, one line of
    words in the board's mono, and a thin bar under it, drawn alike on the Mac board and the phone.
    the script writes the veil's whiteness and strength, the words, the bar's width and the ok class
    once the project stands; the rest is here. 7px of blur and a white wash, which the script raises for
    the moment the two boards dissolve under it; the words 15px, in the middle of the page, 52% of its
-   width wide, with the bar 14px under them, 4px thick, as the design the person picked had them. the
-   bar is the update's own (su-light runs along what is filled), the line's turn is | / - \ four
+   width wide, with the bar 14px under them, 4px thick. the bar is the update's own (su-light runs
+   along what is filled), the line's turn is | / - \ four
    frames in .48s, and at the end the bar is green and still and the turn is gone. it takes no touch
    and no key: it stands over the board and never holds it. it stands under the covers the board puts
    over everything (the startup curtain, the restart cover, the setup and move covers). with reduced
@@ -2553,3 +2553,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   .pv-bar i::after{animation:su-light 4.5s linear infinite !important}
   .pv-sp::before{animation:pv-spin .48s steps(1) infinite !important}
 }
+/* the phone's folder picker is still open when the veil comes up, since a refusal is said in it: while
+   the veil stands (pv-up) the drop and its shade leave as they do on closing, so the veil is white
+   over the board, and they come back as the veil goes when the project was not made */
+body.pv-up .fp-veil.fp-dim{background-color:transparent; pointer-events:none}
+body.pv-up .fp-c{animation:none; opacity:0; transform:scale(.97); pointer-events:none}
+body.pv-up .fp-c *{pointer-events:none}

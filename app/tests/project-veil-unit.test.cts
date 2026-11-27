@@ -57,24 +57,21 @@ function world(opts: { still?: boolean; hidden?: boolean; frames?: boolean } = {
 }
 
 // the run as a board that takes its time lives it: the project made after 450 ms, the board drawn 250 ms
-// later, its next reading 40 ms after that. every step has stood as long as the design held it, so Ready
-// is shown the moment the last event says so
+// later. every step has stood its least, so Ready is shown the moment the last event says so
 function slowRun(w: any, veil: any) {
   w.advance(450);
   veil.step(1);
   w.advance(250);
-  veil.landed(); veil.step(2);
-  w.advance(40);
   veil.ready();
 }
 
-test("the words are the design's, in order, and the last is Ready", () => {
-  assert.deepEqual(WORDS, ["Making the project", "Opening the board", "Starting the agent"]);
+test("the words name the two steps that happen, in order, and the last is Ready", () => {
+  assert.deepEqual(WORDS, ["Making the project", "Opening the board"]);
   assert.equal(inside("VEIL_READY"), "Ready");
-  assert.equal(inside("VEIL_AGENT"), true, "the design was kept with the agent's step on");
+  assert.ok(WORDS.every(w => !/agent/i.test(w)), "no step names the agent, which starts only with the first message");
 });
 
-test("the design's times: 260 ms in and out, Ready held 600 ms", () => {
+test("the times: 260 ms in and out, Ready held 600 ms", () => {
   assert.equal(FADE, 260);
   assert.equal(HOLD, 600);
   assert.equal(inside("VEIL_BASE"), .42);
@@ -92,11 +89,7 @@ test("each real event moves the veil to the next step, and Ready ends the run", 
   w.advance(40);
   assert.equal(w.last().words, WORDS[1]);
   w.advance(210);
-  veil.landed();  // the new lane drawn, the boards dissolving
-  veil.step(2);   // the board's next reading is asked for
-  w.advance(40);
-  assert.equal(w.last().words, WORDS[2]);
-  veil.ready();   // that reading has come
+  veil.ready();   // the new lane drawn, the boards dissolving
   w.advance(40);
   assert.equal(w.last().words, "Ready");
   assert.equal(w.last().ready, true);
@@ -104,10 +97,10 @@ test("each real event moves the veil to the next step, and Ready ends the run", 
   assert.equal(w.last().bar, 1, "the bar is full a moment after Ready");
 });
 
-test("a board that answers in a moment still shows each step as long as the design held it, then Ready", () => {
+test("a board that answers in a moment still shows each step for its least, then Ready", () => {
   const w = world();
   const veil = sandbox.veilBegin(w.host);
-  veil.step(1); veil.landed(); veil.step(2); veil.ready();   // all in the first instant
+  veil.step(1); veil.ready();   // all in the first instant
   w.advance(300);
   assert.equal(w.last().words, WORDS[0], "making the project: 400 ms");
   w.advance(150);
@@ -126,7 +119,7 @@ test("a board that answers in a moment still shows each step as long as the desi
 
 test("Ready is never shown before the veil is in", () => {
   const w = world();
-  const veil = sandbox.veilBegin(w.host, false);
+  const veil = sandbox.veilBegin(w.host);
   veil.ready();
   w.advance(FADE - 40);
   assert.ok(w.painted.every((f: any) => !f.ready));
@@ -137,13 +130,10 @@ test("the bar only moves forward, creeps through the step it is in and is full a
   const veil = sandbox.veilBegin(w.host);
   w.advance(FADE + 50);
   const first = w.last().bar;
-  assert.ok(first > 0 && first < 1 / 3, "inside the first third while making the project: " + first);
+  assert.ok(first > 0 && first < 1 / 2, "inside the first half while making the project: " + first);
   veil.step(1);
   w.advance(400 + 160);
-  assert.ok(w.last().bar >= 1 / 3 && w.last().bar < 2 / 3, "the second third: " + w.last().bar);
-  veil.landed(); veil.step(2);
-  w.advance(400);
-  assert.ok(w.last().bar >= 2 / 3 && w.last().bar < 1, "the last third: " + w.last().bar);
+  assert.ok(w.last().bar >= 1 / 2 && w.last().bar < 1, "the second half: " + w.last().bar);
   veil.ready();
   w.advance(HOLD - 20);
   assert.equal(w.last().bar, 1);
@@ -156,7 +146,7 @@ test("the bar glides toward its goal, so a step that is over in a moment is stil
   const veil = sandbox.veilBegin(w.host);
   w.advance(1000);
   const before = w.last().bar;
-  veil.step(1); veil.landed(); veil.step(2);
+  veil.step(1);
   w.advance(200);
   veil.ready();   // the goal is the whole bar from here
   w.advance(16);
@@ -179,7 +169,7 @@ test("the veil thickens when the project is made and thins once the new board is
   assert.equal(w.last().wash, .9, "at its thickest while the boards swap");
   w.advance(500);
   assert.equal(w.last().wash, .9, "and held until the board is drawn");
-  veil.landed();
+  veil.ready();
   w.advance(90);
   assert.equal(w.last().wash, .9, "still thick while the new board dissolves in");
   w.advance(45);
@@ -188,14 +178,14 @@ test("the veil thickens when the project is made and thins once the new board is
   assert.equal(w.last().wash, .42, "back to its own strength once the dissolve is over");
 });
 
-test("without the agent's step the run has two steps and Ready", () => {
+test("there is no step past the last: asking for one stays on it until Ready", () => {
   const w = world();
-  const veil = sandbox.veilBegin(w.host, false);
+  const veil = sandbox.veilBegin(w.host);
   w.advance(450);
   veil.step(1);
   w.advance(40);
   assert.equal(w.last().words, WORDS[1]);
-  veil.step(2);   // there is no third step: this stays on the last one
+  veil.step(2);
   w.advance(40);
   assert.equal(w.last().words, WORDS[1]);
   veil.ready();
@@ -231,7 +221,7 @@ test("a refusal or a failure takes the veil away at once, with no Ready", () => 
   w.advance(FADE);
   assert.equal(w.removed(), 1);
   const n = w.painted.length;
-  veil.ready(); veil.step(1); veil.landed(); veil.end();
+  veil.ready(); veil.step(1); veil.end();
   w.advance(1000);
   assert.equal(w.painted.length, n, "nothing is drawn after it has gone");
   assert.equal(w.removed(), 1);
@@ -287,7 +277,7 @@ test("a page that draws no frames still lets the veil go (a timer holds the long
   const c = world({ frames: false });
   const ok = sandbox.veilBegin(c.host);
   c.advance(100);
-  ok.step(1); ok.landed(); ok.step(2); ok.ready();
+  ok.step(1); ok.ready();
   c.advance(2000);
   assert.equal(c.removed(), 1);
 });
@@ -296,7 +286,7 @@ test("a hidden page gets no veil, and the page's steps go on without it", () => 
   const w = world({ hidden: true });
   const veil = sandbox.veilBegin(w.host);
   assert.equal(w.made(), 0);
-  veil.step(1); veil.landed(); veil.step(2); veil.ready(); veil.end();
+  veil.step(1); veil.ready(); veil.end();
   w.advance(LONGEST);
   assert.equal(w.removed(), 0);
 });
@@ -305,7 +295,7 @@ test("a veil that cannot be drawn is taken away, and never stops the project fro
   const broken = world();
   broken.host.make = () => { throw new TypeError("no drawing here"); };
   const veil = sandbox.veilBegin(broken.host);
-  veil.step(1); veil.landed(); veil.step(2); veil.ready(); veil.end();   // nothing throws
+  veil.step(1); veil.ready(); veil.end();   // nothing throws
   const half = world();
   let removed = 0;
   half.host.make = () => ({ paint: () => { throw new TypeError("cannot paint"); }, remove: () => { removed++; } });
@@ -340,7 +330,7 @@ test("with reduced motion the veil comes and goes with no fade, never thickens, 
   w.advance(200);
   assert.equal(w.last().wash, .42, "no thickening");
   assert.equal(w.last().words, WORDS[1]);
-  veil.landed(); veil.step(2); veil.ready();
+  veil.ready();
   w.advance(HOLD - 40);
   assert.equal(w.last().words, "Ready");
   assert.equal(w.last().veil, 1);
@@ -354,7 +344,7 @@ test("with reduced motion the veil comes and goes with no fade, never thickens, 
 });
 
 test("veilFrame: what the veil shows at a moment, from what has happened", () => {
-  const run = { steps: 3, at: [0, 700, 900], landed: 900, ready: null, left: null };
+  const run = { steps: 2, at: [0, 700], ready: null, left: null };
   const at0 = sandbox.veilFrame(run, 0, false);
   assert.equal(at0.veil, 0);
   assert.equal(at0.text, 0);
@@ -363,11 +353,14 @@ test("veilFrame: what the veil shows at a moment, from what has happened", () =>
   assert.equal(mid.veil, 1);
   assert.equal(mid.words, WORDS[0]);
   assert.equal(sandbox.veilFrame(run, 750, false).words, WORDS[1]);
-  assert.equal(sandbox.veilFrame(run, 950, false).words, WORDS[2]);
+  assert.equal(sandbox.veilFrame(run, 950, false).words, WORDS[1]);
   assert.ok(sandbox.veilFrame(run, 950, false).bar < 1);
   const done = { ...run, ready: 1000 };
   assert.equal(sandbox.veilFrame(done, 1000, false).words, "Ready");
   assert.equal(sandbox.veilFrame(done, 1000, false).bar, 1);
+  assert.equal(sandbox.veilFrame(done, 1000 + HOLD - 1, false).out, false, "the run stands through the hold");
+  assert.equal(sandbox.veilFrame(done, 1000 + HOLD, false).out, true, "and is over as the veil goes out");
+  assert.equal(sandbox.veilFrame({ ...run, left: 800 }, 800, false).out, true, "a run cut short is over at once");
   assert.equal(sandbox.veilFrame(done, 1000 + HOLD + FADE - 1, false).done, false);
   assert.equal(sandbox.veilFrame(done, 1000 + HOLD + FADE, false).done, true);
   assert.equal(sandbox.veilFrame({ ...run, ready: null }, LONGEST + FADE, false).done, true, "the longest a run is kept");
@@ -396,7 +389,8 @@ test("the board's veil starts once a folder is chosen and a new project is to be
   const after = code.slice(begun);
   assert.match(after, /!px\?\.ok \|\| !pr\?\.id\)\{\s*\/\/[^\n]*\n[^\n]*\n\s*veil\.end\(\);\s*projNote\(folderRefusal/, "a refusal takes the veil away before it says why");
   assert.match(after, /veil\.step\(1\);/);
-  assert.match(after, /boardFadeLand\(fade\);[\s\S]*?veil\.landed\(\);\s*veil\.step\(2\);\s*await poll\(\);[^\n]*\n\s*veil\.ready\(\);/);
+  assert.match(after, /boardFadeLand\(fade\);[\s\S]*?veil\.ready\(\);\s*\} finally \{/, "Ready once the new lane is drawn");
+  assert.equal(after.match(/await poll\(\)/g)!.length, 1, "no reading is waited for past the lane drawn");
   assert.match(after, /\} finally \{\s*veil\.end\(\);\s*\}/, "whatever way it ends, the veil is taken away");
 });
 
@@ -408,8 +402,7 @@ test("the phone's veil starts once the drop has a folder to make a project of, a
   assert.equal(code.match(/veilBegin\(/g)!.length, 1);
   assert.match(code, /if \(!px\)\{ veil\.end\(\); return "could not reach the board"; \}/);
   assert.match(code, /if \(!px\.ok \|\| !pr\?\.id\)\{ veil\.end\(\); return folderRefusal\(pr, st, folder\); \}/);
-  assert.match(code, /veil\.step\(1\);[\s\S]*?landOnProject\(pr\.id\);\s*veil\.landed\(\);\s*veil\.step\(2\);\s*\} catch \(e\) \{\s*veil\.end\(\);\s*throw e;/);
-  assert.match(code, /poll\(\)\.then\(\(\) => veil\.ready\(\), \(\) => \{\}\)\.then\(\(\) => veil\.end\(\)\);\s*return null;/, "the drop closes at once, the veil goes on without it, and ends");
+  assert.match(code, /veil\.step\(1\);[\s\S]*?landOnProject\(pr\.id\);\s*veil\.ready\(\);\s*\} finally \{\s*veil\.end\(\);\s*\}\s*return null;/, "Ready once the phone is on the project, and the veil taken away on every way out");
 });
 
 test("no other place in either page opens a veil: a project that is only opened again, or switched to, shows none", () => {
@@ -425,6 +418,51 @@ test("the veil's sheet: over the board, under the covers, no touch, white, no pu
   assert.match(sheet, /\.pv-wash\{[^}]*background:rgba\(255,255,255,\.42\)[^}]*blur\(7px\) saturate\(180%\)/);
   assert.match(sheet, /\.pv-bar\{[^}]*height:4px; margin-top:14px; border:1px solid var\(--line\)/);
   assert.match(sheet, /\.pv-bar\.ok i\{background:var\(--green\)\}/);
+  assert.match(sheet, /body\.pv-up \.fp-veil\.fp-dim\{background-color:transparent; pointer-events:none\}/, "the phone's drop shade is gone while the veil stands");
+  assert.match(sheet, /body\.pv-up \.fp-c\{animation:none; opacity:0; transform:scale\(\.97\); pointer-events:none\}/, "and the drop with it, as on closing");
   assert.doesNotMatch(sheet, /432BFF/i);
   assert.doesNotMatch(sheet, /background:#(?!fff\b)[0-9a-f]{3,6}/i, "no fill but white and the ink");
+});
+
+// a drawing of the page's own for veilParts: elements that keep their classes, style and words, and a body
+function fakePage() {
+  const made: any[] = [];
+  const classes = () => { const set = new Set<string>(); return { add: (c: string) => set.add(c), remove: (c: string) => set.delete(c), contains: (c: string) => set.has(c), toggle: (c: string, on: boolean) => { if (on) set.add(c); else set.delete(c); } }; };
+  const el = (tag: string): any => {
+    const e: any = { tag, className: "", style: {}, textContent: "", kids: [] as any[], gone: false, classList: classes(),
+      setAttribute() {}, append(...k: any[]) { e.kids.push(...k); }, appendChild(k: any) { e.kids.push(k); }, remove() { e.gone = true; } };
+    made.push(e);
+    return e;
+  };
+  const body = el("body");
+  return { document: { createElement: el, body }, body, made };
+}
+
+test("the drawing: the phone's open drop is out of sight while the veil stands, and back as soon as the run is cut short", () => {
+  const page = fakePage();
+  const was = sandbox.document;
+  sandbox.document = page.document;
+  try {
+    const w = world();
+    w.host.make = () => sandbox.veilParts();
+    const veil = sandbox.veilBegin(w.host);
+    assert.equal(page.body.classList.contains("pv-up"), true, "from the first frame");
+    w.advance(FADE + 100);
+    assert.equal(page.body.classList.contains("pv-up"), true);
+    veil.end();     // the board refused the folder: the drop says why
+    w.advance(16);
+    assert.equal(page.body.classList.contains("pv-up"), false, "the drop comes back while the veil goes");
+    w.advance(FADE + 40);
+    assert.equal(page.body.kids[0].gone, true, "the veil is taken away");
+    const ok = world();
+    ok.host.make = () => sandbox.veilParts();
+    const done = sandbox.veilBegin(ok.host);
+    slowRun(ok, done);
+    ok.advance(HOLD - 40);
+    assert.equal(page.body.classList.contains("pv-up"), true, "through Ready's hold, as the drop closes under it");
+    ok.advance(40 + FADE + 40);
+    assert.equal(page.body.classList.contains("pv-up"), false, "and never left behind");
+  } finally {
+    sandbox.document = was;
+  }
 });
