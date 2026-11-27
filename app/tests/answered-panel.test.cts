@@ -110,6 +110,7 @@ function element(tag: string) {
     get parentElement() { return el.parentNode; },
     get childNodes() { return nodes; },
     get children() { return nodes.filter(node => node.nodeType === 1); },
+    get firstElementChild() { return nodes.find(node => node.nodeType === 1) || null; },
     getBoundingClientRect() {
       if (el.rect) return { left: 0, right: 0, width: 0, ...el.rect, height: el.rect.bottom - el.rect.top };
       return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: laidOutHeight(el) };
@@ -1018,6 +1019,97 @@ test("a sent bubble holds its words below an attachment: a space above the first
   const ink = lift + 40 + line - (line - line * 6 / 7) / 2;
   assert.ok(parseFloat(stopOf(panel)) >= ink - 1, `the cut stands at ${stopOf(panel) || "the sheet's 60px"}, above the foot of the words at ${ink}`);
 }));
+
+// a bubble whose first message opens with a row of upload squares (answeredPending): the row stands whole at the
+// head, 64px tall with 10px of air under it, and the preview is counted from its foot. the stand-in lays the row
+// out as one box, the words on the tops given, and reports the sheet's own cut for the clip, which knows
+// nothing of the row
+function squared(texts: string[], tops: AnsweredPanelTops, { line = 21, foot = 64, air = 10 } = {}) {
+  // the label inside the row is a text node too, and stands on no line of the words
+  const made = sentShown(texts, [null, ...tops], { line });
+  const { context, panel, clip } = made;
+  const row = panel.querySelector(".answmsg")!;
+  const files = element("div");
+  files.className = "answfiles";
+  files.innerHTML = '<span class="tsqkind">MP4</span>';
+  files.rect = { top: 0, bottom: foot };
+  row.insertBefore(files, row.childNodes[0] || null);
+  const natural = context.getComputedStyle;
+  context.getComputedStyle = (node, pseudo) => ({ ...natural(node, pseudo),
+    ...(node === files ? { marginBottom: air + "px" } : {}),
+    ...(node === clip ? { maxHeight: line * (panel.classList.contains("gap") ? 3 : 2) + "px" } : {}) });
+  context.fitAnswered(panel);
+  return { ...made, files, base: foot + air };
+}
+const headOf: (panel: AnsweredPanelElement) => string = panel => panel.querySelector(".answclip")!.style.getPropertyValue("--answ-head");
+
+test("a sent bubble that opens with a row of squares is cut under the row, at the two lines it shows with no row", () => shown(() => {
+  const { context, panel, clip } = squared(["Invented line a\nInvented line b\nInvented line c\nInvented line d"], [74, 95, 116, 137]);
+  assert.equal(panel.classList.contains("more"), true, "the words past the preview were not marked");
+  assert.equal(gapOf(panel), false);
+  assert.equal(stopOf(panel), "116px", "the preview is not the row and two lines under it");
+  assert.equal(headOf(panel), "74px", "the row's foot is not written for the rings under it");
+  assert.equal(cutOf(clip), 116);
+  assert.equal(context.answeredShade(panel), "1", "the cut does not dissolve");
+  assert.equal(context.fitAnswered(panel), false, "a second look changed the bubble");
+  // a press opens it and a second cuts it back, as for any bubble
+  panel.fire("click", { target: panel });
+  assert.equal(panel.classList.contains("open"), true, "a press did not open the bubble");
+  panel.fire("click", { target: panel });
+  assert.equal(panel.classList.contains("open"), false, "a second press did not cut it back");
+}));
+
+test("under a row of squares the cut is three lines when the words' second line is blank", () => shown(() => {
+  const { panel } = squared(["Invented line a\n\nInvented line c\nInvented line d"], [74, 116, 137]);
+  assert.equal(gapOf(panel), true, "a blank second line under the row did not deepen the cut");
+  assert.equal(panel.classList.contains("more"), true);
+  assert.equal(stopOf(panel), "137px", "the preview is not the row and three lines under it");
+}));
+
+test("a row of squares with two lines under it, or one, is shown whole, to the foot of its words", () => shown(() => {
+  const two = squared(["Invented line a\nInvented line b"], [74, 95]);
+  assert.equal(two.panel.classList.contains("more"), false, "two lines under the row were cut");
+  assert.equal(stopOf(two.panel), "116px", "the bubble is not as tall as the row and its two lines");
+  assert.equal(two.context.answeredShade(two.panel), "0", "a whole bubble dissolves");
+  const one = squared(["Invented one line."], [74]);
+  assert.equal(one.panel.classList.contains("more"), false);
+  assert.equal(stopOf(one.panel), "95px");
+  one.panel.fire("click", { target: one.panel });
+  assert.equal(one.panel.classList.contains("open"), false, "a whole bubble took a press");
+}));
+
+test("a row of squares with no words under it is shown whole, with no arrow", () => shown(() => {
+  const { context, panel } = squared(["Invented words not laid out"], [null]);
+  assert.equal(panel.classList.contains("more"), false, "a row of squares alone was cut");
+  assert.equal(stopOf(panel), "none", "the row's own height does not stand");
+  assert.equal(headOf(panel), "74px");
+  assert.equal(context.answeredShade(panel), "0");
+}));
+
+test("a bubble with no row of squares has no row's foot written", () => shown(() => {
+  const { panel } = sentShown(["Invented line a\nInvented line b\nInvented line c"], [0, 21, 42]);
+  assert.equal(headOf(panel), "");
+  assert.equal(stopOf(panel), "");
+}));
+
+test("the microphone of a dictated message stands before its first word, not in the row of squares or the mark of files that are gone", () => {
+  const { context } = sandbox();
+  for (const cls of ["answfiles", "answup"]) {
+    const row = element("div");
+    row.className = "answmsg dictated";
+    row.innerHTML = "<p>Invented first words</p>";
+    const lead = element("div");
+    lead.className = cls;
+    lead.innerHTML = '<span class="tsqkind">MP4</span>';
+    row.insertBefore(lead, row.childNodes[0] || null);
+    context.answeredVia(row, true);
+    assert.equal(lead.querySelector(".answvia"), null, `the microphone stands inside the ${cls} row`);
+    const via = row.querySelector(".answvia");
+    assert.ok(via, "the message wears no microphone");
+    assert.equal(via.parentNode, row.querySelector("p"), "the microphone is not in the paragraph of the first words");
+    assert.equal((via.parentNode as AnsweredPanelElement).childNodes[0], via, "the microphone is not before the first word");
+  }
+});
 
 test("a long sent bubble below an attachment shows the line its cut runs through whole, down to that line's foot", () => shown(() => {
   // the attachment's margin stands every line 8px off the sheet's line steps, so the three-line cut at 60

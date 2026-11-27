@@ -89,6 +89,7 @@ interface AnsweredPanelElement {
   readonly parentElement: AnsweredPanelElement | null;
   readonly childNodes: AnsweredPanelNode[];
   readonly children: AnsweredPanelElement[];
+  readonly firstElementChild: AnsweredPanelElement | null;
   getBoundingClientRect(): AnsweredPanelRect;
   cloneNode(deep?: boolean): AnsweredPanelElement;
   keepMarkup(value: string): void;
@@ -145,6 +146,7 @@ interface AnsweredPanelComputed {
   width?: string;
   marginTop?: string;
   marginBottom?: string;
+  maxHeight?: string;
   display?: string;
   visibility?: string;
   backgroundColor?: string;
