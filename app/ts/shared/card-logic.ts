@@ -5974,7 +5974,9 @@ const ANSWERED_INLINE = new Set(["A", "STRONG", "EM", "B", "I", "U", "S", "DEL",
 // where a message's written words start: the text the first of them is in, or
 // the link or emphasis that text opens, and null for a message with none. a
 // picture, a player and a file's own name (a document's link, a player's
-// hidden name) are not written words, nor is the mark a message wears
+// hidden name) are not written words, nor is the mark a message wears, nor
+// the row of squares of the files that have not gone up yet (answeredPending)
+// or the row of a message whose files are gone, with the labels they carry
 function answeredWords(msg: Element): ChildNode | null {
   const first = (node: Node): ChildNode | null => {
     for (const kid of node.childNodes){
@@ -5985,7 +5987,8 @@ function answeredWords(msg: Element): ChildNode | null {
       if (kid.nodeType !== 1) continue;
       const part = kid as Element;
       if (ANSWERED_SEEN.has(part.tagName.toUpperCase()) || part.classList.contains("attachment") ||
-          part.classList.contains("answmark") || part.classList.contains("answvia")) continue;
+          part.classList.contains("answmark") || part.classList.contains("answvia") ||
+          part.classList.contains("answfiles") || part.classList.contains("answup")) continue;
       const found = first(part);
       if (found) return found;
     }
