@@ -1111,6 +1111,20 @@ test("the microphone of a dictated message stands before its first word, not in 
   }
 });
 
+test("the microphone of a dictated message stands before its first word, not on the ring laid over a picture still going up", () => {
+  const { context } = sandbox();
+  const row = element("div");
+  row.className = "answmsg dictated";
+  row.innerHTML = '<p><span class="shotwrap"><img class="shot"><div class="tsq over drawn"><div class="tsqface">' +
+    '<span class="tsqveil"></span><span class="tsqbang">!</span></div></div></span></p><p>Invented first words</p>';
+  context.answeredVia(row, true);
+  assert.equal(row.querySelector(".tsq")!.querySelector(".answvia"), null, "the microphone stands on the picture's ring");
+  const via = row.querySelector(".answvia");
+  assert.ok(via, "the message wears no microphone");
+  assert.equal(via.parentNode, row.querySelectorAll("p")[1], "the microphone is not in the paragraph of the first words");
+  assert.equal((via.parentNode as AnsweredPanelElement).childNodes[0], via, "the microphone is not before the first word");
+});
+
 test("a long sent bubble below an attachment shows the line its cut runs through whole, down to that line's foot", () => shown(() => {
   // the attachment's margin stands every line 8px off the sheet's line steps, so the three-line cut at 60
   // runs through the middle of the words' first line, 48 to 68, and sliced its letters under the dissolve

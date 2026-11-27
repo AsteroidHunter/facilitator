@@ -5976,7 +5976,9 @@ const ANSWERED_INLINE = new Set(["A", "STRONG", "EM", "B", "I", "U", "S", "DEL",
 // picture, a player and a file's own name (a document's link, a player's
 // hidden name) are not written words, nor is the mark a message wears, nor
 // the row of squares of the files that have not gone up yet (answeredPending)
-// or the row of a message whose files are gone, with the labels they carry
+// or the row of a message whose files are gone, with the labels they carry,
+// nor the ring and marks laid over a file the row draws while it goes up
+// (pendHolders)
 function answeredWords(msg: Element): ChildNode | null {
   const first = (node: Node): ChildNode | null => {
     for (const kid of node.childNodes){
@@ -5988,7 +5990,8 @@ function answeredWords(msg: Element): ChildNode | null {
       const part = kid as Element;
       if (ANSWERED_SEEN.has(part.tagName.toUpperCase()) || part.classList.contains("attachment") ||
           part.classList.contains("answmark") || part.classList.contains("answvia") ||
-          part.classList.contains("answfiles") || part.classList.contains("answup")) continue;
+          part.classList.contains("answfiles") || part.classList.contains("answup") ||
+          part.classList.contains("tsq")) continue;
       const found = first(part);
       if (found) return found;
     }
