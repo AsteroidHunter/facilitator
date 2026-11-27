@@ -4864,9 +4864,12 @@ class Orchestrator:
             kept["ready"].set()
 
     def _ref_since(self, card, since):
-        """(the card's last reply, whether it is the agent's own post), read as _ref_at reads it: the reply was made
-        at or after since, when the cycle that handed a worker's report back opened, and is none of the operator's
-        own posts (_own_posts)."""
+        """(the card's last reply, whether it is the agent's own post): the reply was made at or after since, when
+        the cycle that handed a worker's report back opened, and is none of the operator's own posts (_own_posts).
+        A card with no reply, or one that is gone, has none the agent made, and its time is not read."""
+        ref = self._ref_of(card)
+        if not ref:
+            return ref, False
         ref, replied = self._ref_at(card)
         with self._own_lock:
             own = ref in self._own_posts.values()

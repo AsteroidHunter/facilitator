@@ -1507,8 +1507,8 @@ class Cycles(unittest.TestCase):
         mine = lanes.Orchestrator(owner, "demo", "claude", "opus-test-1", "Opus 5.5", "/", "demo")
         mine.table = {"claude": {"background_subagents": True}}
         mine._worker_card_known = False     # no board to ask which card a subagent is for: its turn's card
-        mine._ref_of = lambda card: ""
         self.replied = {}                   # a card's last reply: (its id, when it was made); none for a card with none
+        mine._ref_of = lambda card: self.replied.get(card, ("", None))[0]
         mine._ref_at = lambda card: self.replied.get(card, ("", None))
         mine._settle_ends = lambda: None    # the agent is told nothing here
         self.posted = []
