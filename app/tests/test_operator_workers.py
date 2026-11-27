@@ -1750,6 +1750,80 @@ class Cycles(unittest.TestCase):
         self.assertEqual(self.mine._card_for("toolu_C", "c1", one["tag"], wait=False), "m7")
         self.assertIn("m7", self.mine.live_cards())
 
+    def pause(self, call, task, run):
+        """A worker that completed while a command of its own runs: a pause, with no result."""
+        self.live((task, None, "local_agent"), (task + "-cmd", task, "local_bash"))
+        self.end(call, task, run)
+        self.assertTrue(any("paused" in n for n in self.owner.notes), self.owner.notes)
+
+    def test_a_paused_workers_end_is_measured_against_the_card_as_it_was_at_the_pause(self):
+        wake = acp.WAKE_GAP
+        acp.WAKE_GAP = 0.3
+        self.addCleanup(setattr, acp, "WAKE_GAP", wake)
+        self.replies = {"m5": "reply-before"}
+        self.mine._ref_of = lambda card: self.replies.get(card, "")
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.pause("toolu_A", "a1", "r1")
+        time.sleep(0.3)
+        # its hand-back: nothing is posted for a paused worker, so the agent posts the result on the card itself
+        self.words("h1", "The review passed.")
+        self.replies["m5"] = "reply-by-the-agent"
+        self.handback("a1")
+        time.sleep(0.3)
+        # the command ends and the worker is not woken: the list holds neither, which is its end
+        self.live()
+        time.sleep(0.5)
+        self.client.reconcile("a decision")
+        result = until(lambda: next((r for r in self.mine._results if r.key == "toolu_A"), None), 3)
+        self.assertIsNotNone(result, self.owner.notes)
+        self.assertTrue(result.ref_ready.wait(3))
+        # measured from the pause, so the answer to the message that tells of the end is not posted a second time
+        self.assertEqual(result.ref, "reply-before")
+        self.assertEqual(self.mine._pause_refs, {})
+
+    def test_a_paused_worker_that_is_woken_and_ends_in_a_later_run_reads_a_fresh_ref(self):
+        self.replies = {"m5": "reply-before"}
+        self.mine._ref_of = lambda card: self.replies.get(card, "")
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.pause("toolu_A", "a1", "r1")
+        self.assertTrue(until(lambda: self.mine._pause_refs.get("a1", {}).get("ref") == "reply-before", 3))
+        self.replies["m5"] = "reply-by-the-agent"
+        # the agent carries it on in a turn on the card: a later run, which starts and ends
+        self.prompt("m5")
+        self.start("toolu_S", "a1", "r2")
+        self.assertEqual(self.mine._pause_refs, {})
+        self.live(("a1", None, "local_agent"))      # its command ended meanwhile: this run's end is its real one
+        self.end("toolu_S", "a1", "r2")
+        result = until(lambda: next((r for r in self.mine._results if r.key == "toolu_S"), None), 3)
+        self.assertIsNotNone(result, self.owner.notes)
+        self.assertTrue(result.ref_ready.wait(3))
+        self.assertEqual(result.ref, "reply-by-the-agent")
+
+    def test_a_worker_stopped_after_its_pause_keeps_nothing_and_a_pause_the_agent_answered_is_answered_at_the_end(self):
+        wake = acp.WAKE_GAP
+        acp.WAKE_GAP = 0.3
+        self.addCleanup(setattr, acp, "WAKE_GAP", wake)
+        # a stopped worker leaves nothing kept
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.pause("toolu_A", "a1", "r1")
+        self.assertTrue(until(lambda: "a1" in self.mine._pause_refs, 3))
+        self.raw(type="system", subtype="task_notification", task_id="a1", tool_use_id="toolu_A", run_id="r1",
+                 status="stopped", output_file="/nowhere", summary="stopped")
+        self.assertTrue(until(lambda: "a1" not in self.mine._pause_refs, 3), self.mine._pause_refs)
+        # a worker whose report was handed back while it waited, the agent posting on the card in that cycle
+        self.card_turn("m6", "toolu_B", "b1", "r2")
+        self.live(("b1", None, "local_agent"), ("b1-cmd", "b1", "local_bash"))
+        self.words("h1", "The review passed.")
+        self.replied["m6"] = ("reply-by-the-agent", time.time() + 5)
+        self.handback("b1")
+        self.assertTrue(until(lambda: self.mine._pause_refs.get("b1", {}).get("answered"), 3), self.mine._pause_refs)
+        self.live()
+        time.sleep(0.5)
+        self.client.reconcile("a decision")
+        self.assertTrue(until(lambda: not self.mine._results and not self.mine._pause_refs, 3),
+                        [(r.card, r.state) for r in self.mine._results])
+        self.assertEqual(self.posted, [])
+
 
 if __name__ == "__main__":
     unittest.main()
