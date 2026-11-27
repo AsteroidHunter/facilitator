@@ -10619,14 +10619,56 @@ function pinnedCard(b: HostBox){ return pinnedAt(b) > 0 && cardState(b) !== "don
 function pinnedPool<B extends HostBox>(state: HostState, pool?: B[]){
   return (pool || poolOf(state, true) as B[]).filter(pinnedCard).sort((a, b) => pinnedAt(a) - pinnedAt(b));
 }
-// a section's cards without the ones the strip holds
-function unpinnedPool<B extends HostBox>(pool: B[]){ return pool.filter(b => !pinnedCard(b)); }
+// the question cards of Doing that hang under a pinned card, which go to the strip with it and
+// stand under it there as they stand under it in Doing: the same cards questionKids finds, with
+// its one-level rule, among the cards of pool that are in Doing (only Doing draws a question card
+// stepped in). a question card pinned itself is a row of the strip of its own, in its place in the
+// pins, and is not one of these. Map of the question card's id to the id of the card it hangs under
+function pinnedKids(pool: HostBox[]){
+  const under = new Map<string, string>();
+  if (!pool.some(pinnedCard)) return under;
+  const doing = pool.filter(b => viewFilterFor(b, "todo"));
+  const byId = new Map(doing.map(b => [b.id, b] as const));
+  for (const [kid, parent] of questionKids(doing, heldCards()))
+    if (pinnedCard(byId.get(parent)!) && !pinnedCard(byId.get(kid)!)) under.set(kid, parent);
+  return under;
+}
+// the strip as the pages draw it: the pinned cards in the order they were pinned (pinnedPool),
+// each followed by the question cards of Doing that hang under it (pinnedKids), in the order
+// Doing lists them, so the group reads as it does there. shape is how each of those question
+// cards stands under its card, as the rows of Doing have it (questionRows): whether it is the
+// last under the card and whether it shows as a short row. pool: the cards the page has already
+// put in order, or the open project's own
+function pinnedStrip<B extends HostBox>(state: HostState, pool?: B[]){
+  const all = pool || poolOf(state) as B[];
+  const under = pinnedKids(all);
+  const kids = new Map<string, B[]>();
+  for (const b of all){
+    const parent = under.get(b.id);
+    if (parent !== undefined) kids.set(parent, [...(kids.get(parent) || []), b]);
+  }
+  const cards: B[] = [];
+  const shape = new Map<string, { last: boolean, short: boolean }>();
+  for (const b of pinnedPool<B>(state, all)){
+    const group = kids.get(b.id) || [];
+    cards.push(b, ...group);
+    if (group.length) for (const [id, row] of questionRows([b, ...group])) shape.set(id, row);
+  }
+  return { cards, shape };
+}
+// a section's cards without the ones the strip holds: the pinned cards and the question cards
+// that hang under one in Doing
+function unpinnedPool<B extends HostBox>(pool: B[]){
+  const under = pinnedKids(pool);
+  return pool.filter(b => !pinnedCard(b) && !under.has(b.id));
+}
 // the cards the arrows and a swipe across the card walk, in the order the list shows them: the
-// strip first, whichever section each of its cards is in, then the section's cards it does not
-// hold (pool, the section's cards in their order), so a step never jumps from the list up into
-// the strip and back down again
+// strip first, whichever section each of its cards is in, with the question cards under a pinned
+// card, then the section's cards it does not hold (pool, the section's cards in their order), so
+// a step never jumps from the list up into the strip and back down again
 function walkOrder<B extends HostBox>(state: HostState, pool: B[]){
-  return [...pinnedPool<B>(state), ...unpinnedPool(pool)];
+  const strip = pinnedStrip<B>(state).cards, held = new Set(strip.map(b => b.id));
+  return [...strip, ...unpinnedPool(pool).filter(b => !held.has(b.id))];
 }
 // whether the card is pinned as the page shows it this moment
 function pinShown(id: string){
@@ -10703,10 +10745,11 @@ function holdPinsPass(state: HostState, asked: number){
   }
 }
 // where each row of the strip and of the section on show stands now, by card (both pages
-// have the strip over the sections, #tikpins, and the sections' rows the same way)
+// have the strip over the sections, #tikpins, and the sections' rows the same way; a question
+// card's row stands in a .qkid there, in the strip as in a section)
 function rowTops(){
   const tops: Record<string, number> = {};
-  const rows = document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow');
+  const rows = document.querySelectorAll<HTMLElement>('#tikpins .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow');
   for (const row of rows) if (row.dataset.id) tops[row.dataset.id] = row.getBoundingClientRect().top;
   return tops;
 }
@@ -10714,7 +10757,7 @@ function rowTops(){
 // section's own rows do when they are sorted again (paintTicketPane), the translate
 // moving and the transform left to the selected row's lift. a row already gliding is left
 function glideRows(was: Record<string, number>){
-  glideFrom(document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow'), was);
+  glideFrom(document.querySelectorAll<HTMLElement>('#tikpins .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow'), was);
 }
 // each row that stood at a place in `was` (by card) and stands elsewhere now slides from there, over
 // 220ms. every row's new place is read first, with nothing written between, so the page is laid out

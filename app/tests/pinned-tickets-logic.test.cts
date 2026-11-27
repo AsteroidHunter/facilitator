@@ -88,10 +88,11 @@ test("the arrows and a swipe walk the list as it shows: the strip first, from an
   const plain = logicWith([card("a"), card("b"), card("c")]);
   const pool = plain.sandbox.viewPoolFor(plain.state, "todo");
   assert.deepEqual(ids(plain.sandbox.walkOrder(plain.state, pool)), ids(pool));
-  // the Mac's arrows, the phone's swipe and keys, and the phone's keys down the open list all walk it
+  // the Mac's arrows, the phone's swipe and keys, and the phone's keys down the open list all walk it (the keys' strip
+  // rows include the question cards under a pinned card, which stand in .qkid wrappers)
   assert.match(MAC, /const pool = walkOrder\(st, viewPool\(st\)\);/);
   assert.match(PHONE, /const pool = lastState \? walkOrder\(lastState, navigationPool\(lastState\)\) : \[\];/);
-  assert.match(PHONE, /const strip = document\.getElementById\("tikpins"\);\s*const rows = \[\.\.\.\(strip \? strip\.querySelectorAll\(":scope > \.trow"\) : \[\]\), \.\.\.drawerRows\(\)\];/);
+  assert.match(PHONE, /const strip = document\.getElementById\("tikpins"\);\s*const rows = \[\.\.\.\(strip \? strip\.querySelectorAll\("\.trow"\) : \[\]\), \.\.\.drawerRows\(\)\];/);
 });
 
 test("a pin is shown on screen at once, sent once, and not taken back by a reading asked before the board answered", async () => {

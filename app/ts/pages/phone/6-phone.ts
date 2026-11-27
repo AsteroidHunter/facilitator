@@ -2883,8 +2883,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
     const marks = rowMarks(b, s, busy);
     const age = b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
-    const ag = state.agents?.[b.project];
-    const eng = agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
+    const eng = agentOf(state, b);
     const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
@@ -2942,6 +2941,11 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
   // reads 0 from its scroll place, which is not to be written back over the place it keeps
   if (keep != null && (pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut"))) pane.scrollTop = keep;
   return spin;
+}
+// the agent a row names: the one whose reply landed on the card, or the lane's live agent
+function agentOf(state: PhoneBoard, b: HostBox){
+  const ag = state.agents?.[b.project!];
+  return agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
 }
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }
 const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc"];   // one bit each, in this order
@@ -3086,9 +3090,11 @@ function paneGlide(pane: Element, was: Record<string, number>){
   glideFrom(pane.children as HTMLCollectionOf<HTMLElement>, was);   // card-logic.js: one layout for every row
 }
 // ---- the pinned strip -----------------------------------------------------------------
-// the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the order they
-// were pinned, in #tikpins over the sections, drawn again only when what its rows show changes.
-// held is their ids, which the sections leave out; spin says a pinned card is working, for the
+// the cards the reader pinned (pinnedStrip, card-logic.js), one short row each in the order they
+// were pinned, in #tikpins over the sections, with the question cards that hang under a pinned
+// card stepped in under it, joined to it by the line, as they stand in Doing (questionNode),
+// drawn again only when what its rows show changes. held is their ids, question cards
+// included, which the sections leave out; spin says a pinned card is working, for the
 // list's spinner; glide is where the rows stood before, when the cards in the strip are not the
 // ones it held and the list is out and still, for glideRows to move the rows that stay on the
 // page to where they now stand. a section whose every card is pinned says nothing of being empty
@@ -3096,15 +3102,18 @@ function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
   const strip = document.getElementById("tikpins"), list = document.getElementById("tiklist");
   const none = { held: new Set<string>(), spin: false, glide: null as Record<string, number> | null };
   if (!strip || !list) return none;
-  const pinned = pinnedPool(state, pool);
+  const { cards: pinned, shape } = pinnedStrip(state, pool);
   const held = new Set(pinned.map(b => b.id));
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    return { b, busy, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
+    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader, with the agent named
+    const kid = shape.get(b.id) || null, short = !kid || !!kid.short || settledShown(b);
+    return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)), eng: short ? "" : agentOf(state, b) };
   });
   const ids = pinned.map(b => b.id).join(",");
-  const sig = shown.map(r => r.b.id + "." + r.marks + "." + (r.busy ? "~" : r.age) + "." + r.b.title + (r.b.id === selectedId ? "!" : "")).join("|");
+  const sig = shown.map(r => r.b.id + "." + r.marks + "." + (r.busy ? "~" : r.age) + "." + r.b.title + "." + r.eng +
+    (r.kid ? (r.kid.last ? "K" : "k") + (r.short ? "s" : "") : "") + (r.b.id === selectedId ? "!" : "")).join("|");
   let glide = null;
   if (strip.dataset.sig !== sig){
     touch();
@@ -3113,7 +3122,10 @@ function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
     strip.dataset.ids = ids;
     const keep = strip.scrollTop;
     strip.textContent = "";
-    for (const r of shown) strip.appendChild(phoneRow(r.b, r.marks, r.age, "", true).row);
+    for (const r of shown){
+      const part = phoneRow(r.b, r.marks, r.age, r.eng, r.short, !r.kid);
+      strip.appendChild(questionNode(part.row, r.kid));
+    }
     strip.scrollTop = keep;
     strip.classList.toggle("on", shown.length > 0);
     list.classList.toggle("pins", shown.length > 0);
@@ -6967,7 +6979,7 @@ const menuShortcutActions: ShortcutActions = {
     e.preventDefault();
     // the pinned strip's rows first, then the section's, as the list shows them
     const strip = document.getElementById("tikpins");
-    const rows = [...(strip ? strip.querySelectorAll<HTMLElement>(":scope > .trow") : []), ...drawerRows()];
+    const rows = [...(strip ? strip.querySelectorAll<HTMLElement>(".trow") : []), ...drawerRows()];
     if (!rows.length) return;
     const at = rows.findIndex(r => r.dataset.id === selectedId);
     const to = at < 0 ? (shortcut.value > 0 ? 0 : rows.length - 1)
