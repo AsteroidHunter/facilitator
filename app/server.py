@@ -589,7 +589,8 @@ Endpoints:
                                and drawn the same on the Mac and the phone, a
                                card under one card at a time. 403 for a page, a
                                card of another project or one that is not the
-                               key's (through a server's door); 400 for a card
+                               key's (through a server's door) and a name other
+                               than the lane's agent; 400 for a card
                                not on the board or one hung under itself; 409
                                for a card in Done, for a parent that is itself
                                hung under a card (a loop too) and for a card
@@ -18652,8 +18653,10 @@ def _nest_cards(q: Query, hung: bool):
     """(card, parent, agent name, refusal) for /nest and /unnest: an agent's call
     naming one card by box= and, for /nest (hung), the card to hang it under by
     under=. Both must be cards of one project, and through a server's door of
-    that server's key alone (_off_lane, the gate's own check again). The refusal
-    is the whole answer, or None. Caller holds _lock."""
+    that server's key alone (_off_lane, the gate's own check again). A name
+    other than the lane's agent's, when its listen call has named one, is
+    refused as /settle refuses it. The refusal is the whole answer, or None.
+    Caller holds _lock."""
     if not q.agent:
         return None, None, "", (403, {"error": AGENT_ONLY})
     bid, pid = q.one("box"), q.one("under")
@@ -18671,6 +18674,10 @@ def _nest_cards(q: Query, hung: bool):
         return None, None, "", (403, {"error": f"card {bid} belongs to project {lane}, not {given}: an agent "
                                                "nests only the cards of its own project"})
     name = _agent_cut(q.one("agent"))
+    known = _lane_agent(lane)
+    if known and name and known != name:
+        return None, None, "", (403, {"error": f"{name} is not this project's agent, which is {known}: name yourself "
+                                               "with the code name the operator gave you"})
     if not hung:
         return card, None, name, None
     if pid == bid:

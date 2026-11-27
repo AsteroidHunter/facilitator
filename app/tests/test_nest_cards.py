@@ -19,8 +19,8 @@ carry it as they carry a question card's.
             that is not on the board or is in the Bin, a parent of another
             project, a project= that is not the card's, a card in Done, a
             parent that hangs under a card (a loop too), a card with cards
-            under it: each is refused with its reason and the board is left as
-            it was
+            under it, a name other than the lane's agent's: each is refused
+            with its reason and the board is left as it was
   apart     a card in Docked or Deferred is joined and stands apart, as a
             question card does; Done ends the join as before
   question  an asks for:: reply nests as it did, one under the same card a
@@ -518,6 +518,24 @@ class Refused(Base):
         self.nest("m103", "m101")
         self.done("m103")
         self.assertEqual(self.nest("m101", "m111")[0], 200, "a Done card hangs under none")
+
+    def test_a_name_other_than_the_lanes_agent(self):
+        # as /settle: once the lane's listener has named its agent, another name (a worker's, an
+        # old conversation's) is refused, and the lane's own name, or none, goes through
+        with mock.patch.dict(S._agent_names, {"facilitator": "opus-lane", "demo": "opus-demo"}):
+            why = self.refuses(403, "opus is not this project's agent, which is opus-lane", "m103", "m101")
+            self.assertIn("code name the operator gave you", why)
+            before = self.board()
+            self.assertEqual(self.unnest("m103")[0], 403)
+            self.assertEqual(self.board(), before)
+            self.refuses(403, "opus is not this project's agent, which is opus-demo", "m106", "m105",
+                         caller=self.door)
+            self.assertEqual(self.mac("POST", "/nest", "box=m103&under=m101&agent=opus-lane")[0], 200)
+            self.assertEqual(self.parent("m103"), "m101")
+            self.assertEqual(self.mac("POST", "/unnest", "box=m103&agent=opus-lane")[0], 200)
+            self.assertIsNone(self.parent("m103"))
+            self.assertEqual(self.door("POST", "/nest", "box=m106&under=m105&agent=opus-demo")[0], 200)
+            self.assertEqual(self.parent("m106"), "m105")
 
     def test_every_refusal_keeps_the_rows_clean(self):
         self.refuses(400, "cannot hang under itself", "m103", "m103")
