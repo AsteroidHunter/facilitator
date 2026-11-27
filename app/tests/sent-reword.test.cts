@@ -293,6 +293,13 @@ function rolledWhole(copies: SentRewordNode[], length: number) {
   }
   // neither copy is faded or hidden: each rolls whole
   for (const copy of copies) assert.notEqual(copy.style.visibility, "hidden");
+  // the column going is cut at its cut's height, so a column longer than its cut
+  // brings none of its lines past the cut up into it; the column coming is not cut
+  const [going, coming] = copies.map(copy => copy.querySelector(".answstack")!);
+  assert.equal(going.style.overflow, "hidden", "the column going is not cut");
+  assert.equal(going.style.height, copies[0].style.height, "the column going is not cut at its cut's height");
+  assert.equal(coming.style.overflow, "", "the column coming is cut");
+  assert.equal(coming.style.height, "", "the column coming has a height of its own");
   return runs;
 }
 const edgesAt = (s: ReturnType<typeof scene>, ms: number) => {
