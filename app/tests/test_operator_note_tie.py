@@ -97,7 +97,8 @@ class Words(unittest.TestCase):
     def test_codex_is_told_to_call_first(self):
         text = lanes.cards.woken_text(self.NOTES, "codex")
         self.assertIn(NOTE_ONE, text)
-        self.assertIn("call /worker-card for that card first, then start a fresh worker from the note", text)
+        self.assertIn("call /worker-card for that card first, naming the fresh worker, then start a fresh worker from the note",
+                      text)
         self.assertNotIn("by itself", text)
         self.assertIn("the card and the board are right", text)
 

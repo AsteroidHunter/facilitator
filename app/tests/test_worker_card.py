@@ -130,13 +130,13 @@ class BoardKit(E.Board):
     def query(**fields):
         return urllib.parse.urlencode({k: v for k, v in fields.items() if v is not None})
 
-    async def name(self, box="m1", agent=NAME, project="facilitator", page=False):
+    async def name(self, box="m1", agent=NAME, project="facilitator", page=False, worker="alpha"):
         ask = self.page if page else self.agent
-        return await ask("POST", "/worker-card", self.query(project=project, box=box, agent=agent))
+        return await ask("POST", "/worker-card", self.query(project=project, box=box, agent=agent, worker=worker))
 
-    async def take(self, agent=NAME, project="facilitator", page=False):
+    async def take(self, agent=NAME, project="facilitator", page=False, worker=None):
         ask = self.page if page else self.agent
-        return await ask("POST", "/worker-card/take", self.query(project=project, agent=agent))
+        return await ask("POST", "/worker-card/take", self.query(project=project, agent=agent, worker=worker))
 
     def other_project(self):
         """A second project, with the third card."""
@@ -166,8 +166,76 @@ class BoardSide(BoardKit):
         async def go():
             self.assertEqual((await self.name("m1"))[0], 200)
             self.assertEqual((await self.name("m2"))[0], 200)
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": "m2"}))
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": None}))
+        self.run_(go())
+
+    def test_the_board_keeps_a_call_for_each_worker_and_each_take_gets_only_its_own(self):
+        async def go():
+            self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+            self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
+            # the take that came first for the second worker does not touch the first worker's call
+            self.assertEqual(await self.take(worker="beta"), (200, {"ok": True, "box": "m2"}))
+            self.assertEqual(await self.take(worker="beta"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": "m1"}))
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": None}))
+            # the same name for another agent is another call
+            self.assertEqual((await self.name("m1", worker="gamma"))[0], 200)
+            self.assertEqual(await self.take(agent="sonnet-irm-15-1", worker="gamma"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take(worker="gamma"), (200, {"ok": True, "box": "m1"}))
+        self.run_(go())
+
+    def test_a_take_naming_a_worker_with_no_call_gets_null_and_leaves_the_other_calls(self):
+        async def go():
+            self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+            self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
+            self.assertEqual(await self.take(worker="helper"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": "m1"}))
+            self.assertEqual(await self.take(worker="beta"), (200, {"ok": True, "box": "m2"}))
+        self.run_(go())
+
+    def test_a_take_with_no_worker_gets_the_agents_oldest_call_and_drops_every_other(self):
+        async def go():
+            self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+            self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
+            self.assertEqual((await self.name("m1", agent="sonnet-irm-15-1", worker="gamma"))[0], 200)
+            self.assertEqual(await self.take(), (200, {"ok": True, "box": "m1"}))
+            for worker in ("alpha", "beta"):
+                self.assertEqual(await self.take(worker=worker), (200, {"ok": True, "box": None}), worker)
+            self.assertEqual(await self.take(agent="sonnet-irm-15-1", worker="gamma"), (200, {"ok": True, "box": None}))
+            # a newer call for a worker is the newest again: the other worker's call is the oldest now
+            self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+            self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
+            self.assertEqual((await self.name("m3", worker="alpha"))[0], 200)
             self.assertEqual(await self.take(), (200, {"ok": True, "box": "m2"}))
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": None}))
+        self.run_(go())
+
+    def test_a_call_with_no_worker_or_a_worker_of_many_words_is_refused_in_words(self):
+        async def go():
+            words = {"error": "name the worker with worker=, the code name its brief and the call's description start "
+                              "with, and call again before you start it"}
+            self.assertEqual(await self.name(worker=None), (400, words))
+            self.assertEqual(await self.name(worker="   "), (400, words))
+            self.assertEqual(await self.name(worker="two words"), (400, words))
             self.assertEqual(await self.take(), (200, {"ok": True, "box": None}))
+            # a code name with a slash is one word, and a name longer than the board keeps is cut like an agent's
+            self.assertEqual((await self.name("m1", worker="opus-irm-15-1/sonnet-irm-15-1"))[0], 200)
+            self.assertEqual(await self.take(worker="opus-irm-15-1/sonnet-irm-15-1"), (200, {"ok": True, "box": "m1"}))
+            long = "w" * (S.AGENT_MAX + 50)
+            self.assertEqual((await self.name("m2", worker=long))[0], 200)
+            self.assertEqual(await self.take(worker=long), (200, {"ok": True, "box": "m2"}))
+        self.run_(go())
+
+    def test_a_project_keeps_twenty_calls_and_the_oldest_goes(self):
+        async def go():
+            for n in range(S.WORKER_CARDS_MAX + 3):
+                self.assertEqual((await self.name("m1", worker="w%d" % n))[0], 200)
+            self.assertEqual(len([key for key in S._worker_cards if key[0] == "facilitator"]), S.WORKER_CARDS_MAX)
+            self.assertEqual(await self.take(worker="w0"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take(worker="w2"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take(worker="w3"), (200, {"ok": True, "box": "m1"}))
+            self.assertEqual(await self.take(worker="w22"), (200, {"ok": True, "box": "m1"}))
         self.run_(go())
 
     def test_the_take_hands_over_only_its_own_agents_call(self):
@@ -434,6 +502,12 @@ class TakeCall(unittest.TestCase):
         self.assertEqual(cards.take_worker_card(board, "demo", "opus-irm-15-1"), ("m9", True))
         self.assertEqual(board.calls, [("POST", "/worker-card/take", {"project": "demo", "agent": "opus-irm-15-1"},
                                         cards.WORKER_CARD_TIMEOUT)])
+        # with the worker's code name, which the board hands over that worker's call by
+        board = FakeBoard(200, {"ok": True, "box": "m8"})
+        self.assertEqual(cards.take_worker_card(board, "demo", "opus-irm-15-1", "sonnet-irm-15-1"), ("m8", True))
+        self.assertEqual(board.calls, [("POST", "/worker-card/take", {"project": "demo", "agent": "opus-irm-15-1",
+                                                                      "worker": "sonnet-irm-15-1"},
+                                        cards.WORKER_CARD_TIMEOUT)])
         self.assertEqual(cards.take_worker_card(FakeBoard(200, {"ok": True, "box": None}), "demo", "x"), (None, True))
         for said in ({"ok": True, "box": ""}, {"ok": True, "box": 5}, {"ok": True}, {"ok": False, "box": "m9"}, [1]):
             self.assertEqual(cards.take_worker_card(FakeBoard(200, said), "demo", "x"), (None, True), said)
@@ -475,8 +549,8 @@ class Binder(unittest.TestCase):
         return mine, owner
 
     @staticmethod
-    def info(task="a1", tag=None):
-        return {"name": "beta", "tag": tag, "task": task, "run": "r1"}
+    def info(task="a1", tag=None, **more):
+        return {"name": "beta", "tag": tag, "task": task, "run": "r1", "kind": "task", **more}
 
     def test_an_end_leaves_the_binder_at_once(self):
         # the agent's end waits for its threads: the binder's wait for its next job does not hold it up
@@ -499,8 +573,8 @@ class Binder(unittest.TestCase):
         mine._subagent_started("toolu_1", self.info(tag=hand))
         self.assertLess(time.monotonic() - started, 0.2, "the reader thread waited for the board")
         self.assertEqual(mine._card_for("toolu_1", "a1", hand, wait=True), "m9")
-        self.assertEqual(board.calls, [("POST", "/worker-card/take", {"project": "demo", "agent": NAME},
-                                        cards.WORKER_CARD_TIMEOUT)])
+        self.assertEqual(board.calls, [("POST", "/worker-card/take", {"project": "demo", "agent": NAME,
+                                                                      "worker": "beta"}, cards.WORKER_CARD_TIMEOUT)])
         # the tie holds for a later run of the same task, whatever its call or turn
         self.assertEqual(mine._card_for("toolu_2", "a1", None, wait=False), "m9")
         # a subagent no call was made for goes where its turn did
@@ -666,6 +740,177 @@ class Binder(unittest.TestCase):
         self.assertTrue(until(lambda: board.calls, 3))
         self.assertTrue(until(lambda: any("let go of a card the agent named for a subagent it did not start" in n
                                           and "(lane demo)" in n for n in owner.notes), 3), owner.notes)
+
+
+class LinkBoard:
+    """A lane's board as it keeps the agent's calls (server.py _post_worker_card, _post_worker_card_take), and says
+    each take it was asked: a take that names a worker hands over that worker's call alone; one that names none
+    hands over the agent's oldest and drops every call of the lane."""
+
+    def __init__(self, *links):
+        self.links = dict(links)        # (agent, worker) -> card, oldest first
+        self.takes = []                 # (agent, worker) of each take, in the order they came
+        self.lock = threading.Lock()
+
+    def call(self, method, route, query=None, body=None, timeout=30):
+        query = dict(query or {})
+        if route != "/worker-card/take":
+            return 200, {"ok": True}
+        with self.lock:
+            agent, worker = query["agent"], query.get("worker")
+            self.takes.append((agent, worker))
+            if worker:
+                card = self.links.pop((agent, worker), None)
+            else:
+                card = next((card for (name, _), card in self.links.items() if name == agent), None)
+                self.links.clear()
+        return 200, {"ok": True, "box": card}
+
+
+class Links(unittest.TestCase):
+    """The operator's side of the call that names a worker: each start asks for its own worker's card."""
+
+    def orchestrator(self, board):
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
+                                record=SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None))
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, "demo", "claude", NAME, "Opus 5.5", "/", "demo")
+        mine.api = board
+        thread = threading.Thread(target=mine._binder, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(mine.stopping.set)
+        return mine, owner
+
+    @staticmethod
+    def start(task, name, tag, kind="task", prompt=None):
+        return {"name": name, "tag": tag, "task": task, "id": task, "run": "r-" + task, "call": "toolu_" + task,
+                "path": None, "kind": kind, "prompt": prompt}
+
+    def test_the_name_a_start_carries_is_the_first_line_of_its_brief_else_its_descriptions_first_word(self):
+        name = lanes._worker_name
+        brief = "Your code name is claude-opus-5-5-xhigh-irm-27-1/claude-sonnet-5-5-xhigh-irm-27-11.\n\n# Fix the faults"
+        self.assertEqual(name(self.start("a1", "Fix the faults", None, prompt=brief)),
+                         "claude-opus-5-5-xhigh-irm-27-1/claude-sonnet-5-5-xhigh-irm-27-11")
+        self.assertEqual(name(self.start("a1", "Fix", None, prompt="Your code name is alpha: go.\nMore")), "alpha")
+        # a brief that names no code name on its first line, or none at all: the description's first word
+        self.assertEqual(name(self.start("a1", "beta-2: build the picker", None, prompt="Build the picker.")), "beta-2")
+        self.assertEqual(name(self.start("a1", "beta-2, build the picker", None)), "beta-2")
+        self.assertEqual(name(self.start("a1", "  beta-2 ", None, prompt="")), "beta-2")
+        self.assertEqual(name(self.start("a1", "", None)), None)
+        self.assertEqual(name(self.start("a1", ":", None)), None)
+        # a Codex start has no description to read: its brief or nothing
+        self.assertEqual(name(self.start("t1", "Start subagent x", None, kind="thread")), None)
+        self.assertEqual(name(self.start("t1", "Start subagent x", None, kind="thread", prompt="Your code name is x")), "x")
+        self.assertEqual(name({"name": "beta"}), None)
+
+    def test_two_workers_started_back_to_back_each_take_their_own_card_whichever_started_first(self):
+        board = LinkBoard(((NAME, "alpha"), "m5"), ((NAME, "beta"), "m6"))
+        mine, owner = self.orchestrator(board)
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        # the second call's worker starts first
+        mine._subagent_started("toolu_b", self.start("b1", "beta builds it", hand))
+        mine._subagent_started("toolu_a", self.start("a1", "alpha builds it", hand))
+        self.assertEqual(mine._card_for("toolu_b", "b1", hand, wait=True), "m6")
+        self.assertEqual(mine._card_for("toolu_a", "a1", hand, wait=True), "m5")
+        self.assertEqual(board.takes, [(NAME, "beta"), (NAME, "alpha")])
+        self.assertEqual(board.links, {})
+
+    def test_a_start_that_names_no_worker_asks_the_board_nothing_and_takes_nothing(self):
+        board = LinkBoard(((NAME, "alpha"), "m5"))
+        mine, owner = self.orchestrator(board)
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        mine._subagent_started("toolu_h", self.start("h1", "", hand))
+        self.assertEqual(mine._card_for("toolu_h", "h1", hand, wait=True), "m1")
+        time.sleep(0.3)
+        self.assertEqual((board.takes, board.links), ([], {(NAME, "alpha"): "m5"}))
+        # a helper whose description names no worker the agent made a call for asks, and gets nothing
+        mine._subagent_started("toolu_x", self.start("x1", "Explore the code", hand))
+        self.assertEqual(mine._card_for("toolu_x", "x1", hand, wait=True), "m1")
+        self.assertEqual((board.takes, board.links), ([(NAME, "Explore")], {(NAME, "alpha"): "m5"}))
+        # and the worker that starts after it takes its call
+        mine._subagent_started("toolu_a", self.start("a1", "alpha builds it", hand))
+        self.assertEqual(mine._card_for("toolu_a", "a1", hand, wait=True), "m5")
+
+    def test_a_codex_start_with_no_brief_takes_the_oldest_call_of_the_agent(self):
+        board = LinkBoard(((NAME, "alpha"), "m5"), ((NAME, "beta"), "m6"))
+        mine, owner = self.orchestrator(board)
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        mine._subagent_started("thread-x", self.start("child-thread-x", "Start subagent x", hand, kind="thread"))
+        self.assertEqual(mine._card_for("thread-x", "child-thread-x", hand, wait=True), "m5")
+        self.assertEqual(board.takes, [(NAME, None)])
+        # one that carries its brief is matched by the name on it
+        board.links[(NAME, "gamma")] = "m7"
+        board.links[(NAME, "delta")] = "m8"
+        mine._subagent_started("thread-y", self.start("child-thread-y", "Start subagent y", hand, kind="thread",
+                                                      prompt="Your code name is delta\nGo."))
+        self.assertEqual(mine._card_for("thread-y", "child-thread-y", hand, wait=True), "m8")
+        self.assertEqual(board.takes[-1], (NAME, "delta"))
+        self.assertEqual(board.links, {(NAME, "gamma"): "m7"})
+
+    def test_the_let_go_and_the_stop_ask_with_no_name(self):
+        board = LinkBoard(((NAME, "alpha"), "m5"))
+        mine, owner = self.orchestrator(board)
+        mine._binds.put(("let go", None, None, None))
+        self.assertTrue(until(lambda: board.takes, 3))
+        self.assertEqual((board.takes, board.links), ([(NAME, None)], {}))
+
+
+class Stolen(unittest.TestCase):
+    """A real client tied to an Orchestrator as the operator ties them, fed Claude Code's messages, and the board's
+    way of keeping the agent's calls (LinkBoard): a task the operator finds in Claude Code's list, with a description
+    that names no worker the agent made a call for, does not take the call made for the worker that starts next."""
+
+    def setUp(self):
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None,
+                                notes=[], limits_file=None,
+                                record=SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None))
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, "demo", "claude", NAME, "Opus 5.5", "/", "demo")
+        mine.table = {"claude": {"background_subagents": True}}
+        mine._ref_of = lambda card: ""
+        mine._settle_ends = lambda: None
+        self.board = mine.api = LinkBoard()
+        thread = threading.Thread(target=mine._binder, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(mine.stopping.set)
+        client = mine._client(["x"], {})
+        client.session_id = "s1"
+        client._send = lambda message: None
+        mine.client = client
+        self.mine, self.client = mine, client
+
+    def raw(self, **message):
+        self.client._dispatch({"jsonrpc": "2.0", "method": acp.RAW_SDK, "params": {"sessionId": "s1",
+                                                                                    "message": message}})
+
+    def test_a_task_found_in_the_list_takes_nothing_and_the_worker_that_starts_later_takes_its_card(self):
+        self.board.links[(NAME, "builder-7")] = "m5"        # the agent's call for card m5, naming the worker it starts
+        turn = self.client.start_prompt("Card m2: words", tag=lanes._Hand({"box": "m2"}, 1, "text"))
+        ident = self.client._next_id
+        # a review's own helper, which Claude Code lists with no parent and no start message
+        self.raw(type="system", subtype="background_tasks_changed", tasks=[
+            {"task_id": "helper1", "task_type": "local_agent", "subagent_type": "general-purpose", "run_id": "rh",
+             "description": "Review helper"}])
+        time.sleep(acp.LIVE_GAP + 0.2)
+        self.client.reconcile("a decision")
+        self.assertTrue(until(lambda: self.board.takes, 5))
+        # the worker the agent made the call for starts now
+        self.client._dispatch({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "toolu_W", "title": "Agent", "status": "in_progress",
+            "_meta": {"claudeCode": {"toolName": "Agent"}}}}})
+        self.raw(type="system", subtype="task_started", task_id="w1", tool_use_id="toolu_W", run_id="rw",
+                 description="builder-7 builds the picker", task_type="local_agent", is_backgrounded=True,
+                 subagent_type="general-purpose")
+        self.raw(type="result", subtype="success", is_error=False, num_turns=1, result="", origin={"kind": "human"})
+        self.client._dispatch({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
+        self.assertTrue(until(lambda: all(b.done.is_set() for b in self.mine._bindings.values()), 5))
+        helper = self.mine._card_for("task helper1", "helper1", self.mine._workers["task helper1"]["tag"], wait=False)
+        worker = self.mine._card_for("toolu_W", "w1", self.mine._workers["toolu_W"]["tag"], wait=False)
+        self.assertEqual(worker, "m5")
+        self.assertNotEqual(helper, "m5")
+        self.assertEqual(self.board.takes, [(NAME, "Review"), (NAME, "builder-7")])
 
 
 class StateBoard(FakeBoard):
@@ -1183,11 +1428,17 @@ class Operator(unittest.TestCase):
     def test_only_an_agent_names_a_card_and_only_the_operator_takes_one(self):
         lane, _ = self.project("locked")
         card = self.board.new_card(lane, "Locked")
-        named = "/worker-card?" + urllib.parse.urlencode({"project": lane, "box": card, "agent": NAME})
+        named = "/worker-card?" + urllib.parse.urlencode({"project": lane, "box": card, "agent": NAME,
+                                                          "worker": "alpha"})
         taking = "/worker-card/take?" + urllib.parse.urlencode({"project": lane, "agent": NAME})
         # a page of the board is refused on both
         for route in (named, taking):
             self.assertEqual(self.board.call("POST", route, "", page=True), (403, AGENT_ONLY), route)
+        # a call that names no worker is refused, in words
+        unnamed = "/worker-card?" + urllib.parse.urlencode({"project": lane, "box": card, "agent": NAME})
+        status, said = self.board.call("POST", unnamed, "")
+        self.assertEqual(status, 400)
+        self.assertIn("name the worker with worker=", said["error"])
         # an agent with the board's key names a card, which is all the agent's own call is; the take is the
         # operator's, which carries its mark
         self.assertEqual(self.board.call("POST", named, ""), (200, {"ok": True, "box": card}))

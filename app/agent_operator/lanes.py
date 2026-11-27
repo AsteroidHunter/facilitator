@@ -1020,17 +1020,21 @@ whose answer carries it.
 
 The card a subagent is for. An agent starts a subagent for a card it is not
 answering, or in a model cycle, which has no card: so it names the card first,
-with one call inside its turn (POST /worker-card with its project, the card and
-its code name, which the runbook gives), and starts the subagent once the board
-answered. The call is a command in the turn, not a turn of its own, and posts
-nothing. The board checks that the card is on the board and in the agent's own
-project, keeps it, one for each agent of a project (the newest replacing an
-older one), and refuses a card it cannot tie in plain words. As the client
+with one call inside its turn (POST /worker-card with its project, the card, its
+code name and the code name of the worker it starts, which the runbook gives), and
+starts the subagent once the board answered. The call is a command in the turn, not a
+turn of its own, and posts nothing. The board checks that the card is on the board and
+in the agent's own project, keeps it, one for each worker of an agent of a project (the
+newest call for a worker replacing an older one), and refuses a card it cannot tie, or
+a call that names no worker, in plain words. As the client
 tells that a subagent the agent started began (acp.py, on_subagent; a Codex
 subagent as its thread starts), the lane
 asks the board, on a thread of its own (_binder) so the client's reader thread
 never waits, which card the agent named (cards.take_worker_card, POST
-/worker-card/take), which the board hands over once. That subagent, once it
+/worker-card/take, naming the worker by the code name the start carries: the first line
+of its brief, else the first word of its short description; a Codex start that carries
+neither takes the agent's oldest call), which the board hands over once, leaving every
+other worker's call where it is. That subagent, once it
 works in the background, is tied to the card for all its runs, whichever turn
 or cycle each ran in: what the agent
 writes when it ends, the idle notice for the end of a later run no cycle
@@ -1344,7 +1348,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - A message that starts with "Card" and then a card's id and title is one card, with the person's words under it and, above them when the board knows it, a line on how time has passed on the card. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
 - You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question. A message that opens by naming the cards in your turn can share the turn with them: your last message is posted only on the last card, so answer each other card with its own reply call.
-- Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
+- Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for, and the worker, with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
 - The rules for a reply, and the two calls that post one yourself, are in the sections "Agents the operator starts" and "Replies" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 {naming}
@@ -1718,6 +1722,7 @@ class _Binding:
         self.done = threading.Event()
         self.moved = False      # the agent moved the subagent to a card since (Orchestrator.move_worker): that one stays
         self.note = None        # the card of the handoff note whose file name the subagent's brief holds, or None
+        self.worker = None      # the code name the subagent's start names its worker by (_worker_name), or None
 
 
 class _HandoffTurn:
@@ -4383,8 +4388,10 @@ class Orchestrator:
         """A subagent the agent itself started begins, in the foreground or the
         background (on the client's reader thread, which never waits here): the
         board is asked, in order on the binder's thread, which card the agent
-        named for it in its call right before (_binder, cards.take_worker_card).
-        Its _Binding is kept under key at once, so everything about the
+        named for it in its call right before (_binder, cards.take_worker_card),
+        by the code name the start carries (_worker_name): a Claude Code start
+        that carries none asks nothing and takes nothing, so the call made for
+        the worker that starts after it stays. Its _Binding is kept under key at once, so everything about the
         subagent waits for the answer where it may (_card_for). A board that
         does not know the ask is not asked again: the subagent keeps the card
         of its turn or cycle. A worker counted under another key with the same ID is
@@ -4400,6 +4407,7 @@ class Orchestrator:
             self._record_workers()
             self._live()
         binding = _Binding()
+        binding.worker = _worker_name(info)
         if self._notes_open:
             brief = info.get("prompt")
             binding.note = self._note_card(brief)
@@ -4410,7 +4418,9 @@ class Orchestrator:
             self._bindings[key] = binding
             while len(self._bindings) > BINDINGS_KEPT:
                 self._bindings.pop(next(iter(self._bindings)))
-        if not self._worker_card_known:
+        if not self._worker_card_known or (binding.worker is None and info.get("kind") == "task"):
+            # no board to ask, or a Claude Code start that names no worker (one the agent's call cannot be for): it
+            # takes nothing, so the call made for the worker that is yet to start stays
             self._tie_to_note(info.get("id") or info.get("task"), binding)
             binding.done.set()
             return
@@ -4488,7 +4498,8 @@ class Orchestrator:
                 self._tie_to_note(task, binding)
             return
         try:
-            card, known = cards.take_worker_card(self.api, self.lane, self.name)
+            card, known = cards.take_worker_card(self.api, self.lane, self.name,
+                                                 binding.worker if job == "take" and binding is not None else None)
         except cards.BoardError as problem:
             if job == "take":
                 self.owner.note("could not ask the board which card a subagent is for (%s); it keeps the card of the "
@@ -7208,6 +7219,24 @@ def _worker_id(one):
     """What tells one record worker from another: its ID (a Claude worker's task, a Codex subagent's thread) with
     its card, else, for a record an earlier operator left, its card and name."""
     return (one["card"], one["id"]) if one.get("id") else (one["card"], None, one.get("name"))
+
+
+def _worker_name(info):
+    """The code name a subagent's start names its worker by, which the agent's call before it names too (the
+    runbook's /worker-card, worker=): the name on the first line of its brief ("Your code name is NAME"), else, for a
+    Claude Code start (kind task), the first word of its short description, which starts with it; punctuation after
+    the name is left off. None when the start names none (a Codex start, whose adapter reports no brief, and a
+    Claude Code start with no description)."""
+    brief = info.get("prompt")
+    if isinstance(brief, str):
+        found = re.match(r"\s*Your code name is (?!now )(\S+)", brief)
+        named = found.group(1).strip(".,:;") if found else ""
+        if named:
+            return named
+    if info.get("kind") == "task" and isinstance(info.get("name"), str):
+        words = info["name"].split()
+        return words[0].strip(".,:;") or None if words else None
+    return None
 
 
 def _ended_workers(kept):

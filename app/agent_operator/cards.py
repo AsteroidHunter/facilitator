@@ -39,8 +39,8 @@ under the person's last message there until the words stop or the reply lands.
 The board's no, or no answer, changes nothing else.
 
 As a subagent the agent started begins, the lane asks the board which card the
-agent named for it in its call right before (take_worker_card, POST
-/worker-card/take): handed over once, and the subagent's results, requests and
+agent named for it, by the code name the start carries, in its call right before
+(take_worker_card, POST /worker-card/take): handed over once, and the subagent's results, requests and
 notices go on that card. A board that does not know the route, or cannot be
 reached, leaves the subagent with the card of the turn it started in.
 
@@ -1695,13 +1695,14 @@ WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff le
 WOKEN_TIE = ("For each one whose card is still open, start a fresh worker from the note, as the handoff doc says, and "
              "put the note's file name in its brief: Facilitator ties that worker to the note's card by itself. A "
              "/worker-card call made first still wins.")
-WOKEN_CALL = ("For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
-              "from the note, as the handoff doc says.")
+WOKEN_CALL = ("For each one whose card is still open, call /worker-card for that card first, naming the fresh worker, "
+              "then start a fresh worker from the note, as the handoff doc says.")
 # a stopped worker that left no note: only the card and what the worker left say where its work stands, so nothing
 # can tie a fresh worker to the card by a file name: every agent calls /worker-card first
 WOKEN_NONE = ("\n\nWorkers the previous conversation stopped for the handoff were stopped before they wrote a note:\n%s"
               "\n\nFor each one whose card is still open, read the card and check what the worker left (its branch, "
-              "files and commits), call /worker-card for that card first, then start a fresh worker for that work. "
+              "files and commits), call /worker-card for that card first, naming the fresh worker, then start a fresh "
+              "worker for that work. "
               "Where what the worker left and the card or the board differ, the card and the board are right. "
               "Leave alone a worker whose card is done or whose work the person stopped.")
 # a conversation the next card started, not the wake (the wake was skipped, failed or lost to a restart): the same
@@ -2076,19 +2077,24 @@ def typing(board, card, claim, timeout=TYPING_TIMEOUT):
     return status == 200 and _ok(said)
 
 
-def take_worker_card(board, lane, agent, timeout=WORKER_CARD_TIMEOUT):
+def take_worker_card(board, lane, agent, worker=None, timeout=WORKER_CARD_TIMEOUT):
     """Ask the board which card the agent named for the subagent that is
     starting (POST /worker-card/take, which the agent's own call before the
-    start made): handed over once, and the board forgets it, with every other
-    call of the lane. (card, known): card is the card's id when the board
+    start made): with worker, the code name the start carries, the call for
+    that worker alone is handed over, once, and every other call stays; with
+    none, the agent's oldest call is, and the board forgets every other call
+    of the lane. (card, known): card is the card's id when the board
     answered 200, ok, with a box that is a non-empty string, else None (no call
     waited, or its card is gone or another project's now); known is False for
     a 404 or a 403, sealed or not (an Unsealed with that status too): a board
     older than this operator, or a door that does not let the route through,
     which is asked no more. Raises BoardError when the board cannot be reached,
     or another answer cannot be checked as the board's."""
+    asked = {"project": lane, "agent": agent}
+    if worker:
+        asked["worker"] = worker
     try:
-        status, said = board.call("POST", "/worker-card/take", {"project": lane, "agent": agent}, timeout=timeout)
+        status, said = board.call("POST", "/worker-card/take", asked, timeout=timeout)
     except Unsealed as unsealed:
         if unsealed.status in (404, 403):
             return None, False
