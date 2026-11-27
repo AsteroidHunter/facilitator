@@ -397,7 +397,7 @@ Endpoints:
                                changes nothing and says so ({ok, ignored:
                                true, why}), since that list keeps the
                                green; it works as above on every other lane
-  POST /worker-card?project=LANE&box=ID&agent=NAME&worker=WORKER -> the
+  POST /worker-card?project=LANE&box=ID&agent=NAME[&worker=WORKER] -> the
                                lane's agent names the card the subagent
                                WORKER, which it starts next, is for, one call
                                right before it starts one: the operator ties
@@ -406,29 +406,34 @@ Endpoints:
                                start with) to the card when it starts, for all
                                its runs, so its results, requests for an OK
                                and blocked steps go there whichever card the
-                               agent is answering. Checked: the card is on the
+                               agent is answering. A call with no worker= (an
+                               agent whose conversation began with the runbook
+                               from before worker=) is taken by the next
+                               subagent of NAME that starts, whatever name it
+                               carries, as before. Checked: the card is on the
                                board, not in the Bin, in the agent's own
                                project, and NAME is the agent the lane's
                                listen call last named (when it has named
                                one); WORKER is one word. One card is kept for
-                               each worker of each agent of a project, a newer
-                               call for the same worker replacing an older one
-                               no subagent took, at most WORKER_CARDS_MAX for
-                               a project (the oldest goes), in memory only:
+                               each worker of each agent of a project (and one
+                               for the call that names none), a newer call for
+                               the same worker replacing an older one no
+                               subagent took, at most WORKER_CARDS_MAX for a
+                               project (the oldest goes), in memory only:
                                nothing is saved, no card changes, nothing is
                                posted, and a restart of the board forgets it.
                                Counts as the lane in touch. Agents only; the
                                agent door lets it through by project=. Answers
-                               {"ok": true, "box": ID}; a refusal (a call that
-                               names no worker included) says what to do
-                               instead, and the subagent then keeps the card
-                               of the turn it starts in
+                               {"ok": true, "box": ID}; a refusal says what to
+                               do instead, and the subagent then keeps the
+                               card of the turn it starts in
   POST /worker-card/take?project=LANE&agent=NAME[&worker=WORKER] -> the lane's
                                operator asks, as a subagent of the agent NAME
                                starts, which card that agent named for it:
                                with worker= (the name the start carries) it
-                               hands over the call for that worker alone,
-                               once, and leaves every other call; with none
+                               hands over the call for that worker, else
+                               NAME's call that names no worker, once, and
+                               leaves every other call; with none
                                (an operator older than worker=, a Codex start
                                that carries no name, the operator's let-go of
                                a call no subagent followed) it hands over that
@@ -4003,8 +4008,9 @@ _agent_names: dict = {lane: None for lane in LANES}
 # name after it each, fit with room to spare
 AGENT_MAX = 200
 # (lane, agent, worker) -> the card that agent named for the subagent it starts under the name worker (POST
-# /worker-card), until the lane's operator takes it as that subagent starts (POST /worker-card/take), oldest
-# first, at most WORKER_CARDS_MAX for a lane. Runtime only: a board restart forgets it, and that subagent
+# /worker-card), worker "" for a call that names none (the next start takes it), until the lane's operator takes
+# it as that subagent starts (POST /worker-card/take), oldest first, at most WORKER_CARDS_MAX for a lane. Runtime
+# only: a board restart forgets it, and that subagent
 # keeps the card of the turn it started in
 _worker_cards: dict = {}
 WORKER_CARDS_MAX = 20
@@ -18140,21 +18146,26 @@ def _post_worker_card(q: Query, text: str):
     (the code name the subagent's brief and call description start with) until
     the lane's operator takes it as that subagent starts
     (_post_worker_card_take), so a helper or another worker that starts
-    meanwhile never takes it. Nothing is saved or posted and no card changes;
-    a newer call for the same worker replaces an older one, and a project
-    keeps WORKER_CARDS_MAX calls at most, the oldest going. Refused in plain
-    words, so the agent knows to go on (the subagent then keeps the card of
-    its turn): a page; no project, card, name or worker (one word); a project
-    not on the board; a card not on the board or in the Bin; a card of
-    another project than the one named; a name other than the lane's agent's,
-    when its listen call has named one (a worker's own call, an old
+    meanwhile never takes it. A call that names no worker is kept under the
+    empty name, and the next subagent of the agent that starts takes it,
+    whatever name it carries: that is the call as the runbook gave it before
+    worker=, which an agent whose conversation began then still makes, and
+    refusing it would leave that agent's next subagent on the card of its
+    turn. Nothing is saved or posted and no card changes; a newer call for
+    the same worker replaces an older one, and a project keeps
+    WORKER_CARDS_MAX calls at most, the oldest going. Refused in plain words,
+    so the agent knows to go on (the subagent then keeps the card of its
+    turn): a page; no project, card or name; a worker of more than one word;
+    a project not on the board; a card not on the board or in the Bin; a card
+    of another project than the one named; a name other than the lane's
+    agent's, when its listen call has named one (a worker's own call, an old
     conversation's)."""
     bad, fields = _worker_card_fields(q)
     if bad:
         return bad
     project, bid, name = fields
     worker = _agent_cut(q.one("worker"))
-    if not worker or any(c.isspace() for c in worker):
+    if any(c.isspace() for c in worker):
         return 400, {"error": "name the worker with worker=, the code name its brief and the call's description "
                               "start with, and call again before you start it"}
     with _lock:
@@ -18216,7 +18227,9 @@ def _post_worker_card_take(q: Query, text: str):
     """The lane's operator asks, as a subagent of the agent NAME starts, which
     card that agent named for it (_post_worker_card). With worker= (the name
     the start carries) the call for that worker is handed over once and
-    forgotten, and every other call stays for its own worker's start. With no
+    forgotten, else the agent's call that names no worker (the runbook's call
+    from before worker=), and every other call stays for its own worker's
+    start. With no
     worker (an operator from before worker=, a Codex start whose adapter
     reports no brief, and the operator's own let-go, made when the agent has
     nothing open, whose answer it ignores, to drop a call no subagent
@@ -18242,6 +18255,8 @@ def _post_worker_card_take(q: Query, text: str):
     with _lock:
         if worker:
             bid = _worker_cards.pop((project, name, worker), None)
+            if bid is None:
+                bid = _worker_cards.pop((project, name, ""), None)
         else:
             waiting = {key: bid for key, bid in _worker_cards.items() if key[0] == project}
             for key in waiting:

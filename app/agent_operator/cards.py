@@ -2081,7 +2081,9 @@ def take_worker_card(board, lane, agent, worker=None, timeout=WORKER_CARD_TIMEOU
     """Ask the board which card the agent named for the subagent that is
     starting (POST /worker-card/take, which the agent's own call before the
     start made): with worker, the code name the start carries, the call for
-    that worker alone is handed over, once, and every other call stays; with
+    that worker is handed over, once, else the agent's call that names no
+    worker (the runbook's call from before worker=), and every other call
+    stays; with
     none, the agent's oldest call is, and the board forgets every other call
     of the lane. (card, known): card is the card's id when the board
     answered 200, ok, with a box that is a non-empty string, else None (no call

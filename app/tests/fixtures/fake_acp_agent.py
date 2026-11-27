@@ -1089,14 +1089,16 @@ def learn_identity(text):
 
 def name_card(card, worker="unstarted"):
     """The call that ties the subagent called worker to a card, as an agent makes it with curl: POST /worker-card
-    with its lane, the card, its code name and the worker's, and its key. Waits for the answer, and writes
-    {"worker_card": {"status", "answer"}} to the log. True when the board took it (200); None when it has no lane or
-    name yet."""
+    with its lane, the card, its code name and the worker's, and its key; with worker None, the call as the runbook
+    gave it before worker=, which names no worker. Waits for the answer, and writes {"worker_card": {"status",
+    "answer"}} to the log. True when the board took it (200); None when it has no lane or name yet."""
     if "lane" not in IDENTITY or "name" not in IDENTITY:
         return None
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
-    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"],
-                                    "worker": worker})
+    fields = {"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"]}
+    if worker is not None:
+        fields["worker"] = worker
+    query = urllib.parse.urlencode(fields)
     request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card?" + query, data=b"",
                                      method="POST", headers={"Authorization": "Bearer " + key})
     try:
@@ -1129,7 +1131,10 @@ def calls_of(last_line, starting):
 
 def worker_of(last_line):
     """The name of the worker the prompt's last line starts ("start a background worker called NAME"), which the
-    call before the start names, else "unstarted"."""
+    call before the start names, else "unstarted"; None for a line that asks for "the old call", the one from before
+    worker=, which names no worker."""
+    if "the old call" in last_line:
+        return None
     for words in ("start a background worker called", "start a foreground worker called",
                   "start a thread worker called"):
         found = named_after(last_line, words)

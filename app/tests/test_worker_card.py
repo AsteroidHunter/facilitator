@@ -211,12 +211,34 @@ class BoardSide(BoardKit):
             self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": None}))
         self.run_(go())
 
-    def test_a_call_with_no_worker_or_a_worker_of_many_words_is_refused_in_words(self):
+    def test_a_call_with_no_worker_is_taken_by_the_next_start_whatever_name_it_carries(self):
+        # the call as the runbook gave it before worker=, which an agent whose conversation began then still makes:
+        # the next start takes it, as before, so that agent's next subagent is not left on its turn's card
+        async def go():
+            self.assertEqual(await self.name("m1", worker=None), (200, {"ok": True, "box": "m1"}))
+            self.assertEqual(await self.take(worker="helper"), (200, {"ok": True, "box": "m1"}))
+            self.assertEqual(await self.take(worker="helper"), (200, {"ok": True, "box": None}))
+            # a newer one replaces it, and white space alone names no worker
+            self.assertEqual((await self.name("m1", worker=None))[0], 200)
+            self.assertEqual((await self.name("m2", worker="   "))[0], 200)
+            self.assertEqual(await self.take(worker="builder-7"), (200, {"ok": True, "box": "m2"}))
+            self.assertEqual(await self.take(worker="builder-7"), (200, {"ok": True, "box": None}))
+            # a worker's own call goes to that worker first, and the call that names none stays for the next start
+            self.assertEqual((await self.name("m1", worker=None))[0], 200)
+            self.assertEqual((await self.name("m2", worker="alpha"))[0], 200)
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": "m2"}))
+            self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": "m1"}))
+            # another agent's start never takes it, and an operator from before worker= takes it as before
+            self.assertEqual((await self.name("m1", worker=None))[0], 200)
+            self.assertEqual(await self.take(agent="sonnet-irm-15-1", worker="beta"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take(), (200, {"ok": True, "box": "m1"}))
+            self.assertEqual(await self.take(), (200, {"ok": True, "box": None}))
+        self.run_(go())
+
+    def test_a_worker_of_many_words_is_refused_in_words(self):
         async def go():
             words = {"error": "name the worker with worker=, the code name its brief and the call's description start "
                               "with, and call again before you start it"}
-            self.assertEqual(await self.name(worker=None), (400, words))
-            self.assertEqual(await self.name(worker="   "), (400, words))
             self.assertEqual(await self.name(worker="two words"), (400, words))
             self.assertEqual(await self.take(), (200, {"ok": True, "box": None}))
             # a code name with a slash is one word, and a name longer than the board keeps is cut like an agent's
@@ -744,8 +766,8 @@ class Binder(unittest.TestCase):
 
 class LinkBoard:
     """A lane's board as it keeps the agent's calls (server.py _post_worker_card, _post_worker_card_take), and says
-    each take it was asked: a take that names a worker hands over that worker's call alone; one that names none
-    hands over the agent's oldest and drops every call of the lane."""
+    each take it was asked: a take that names a worker hands over that worker's call, else the agent's call that names
+    no worker (worker ""); one that names none hands over the agent's oldest and drops every call of the lane."""
 
     def __init__(self, *links):
         self.links = dict(links)        # (agent, worker) -> card, oldest first
@@ -761,6 +783,8 @@ class LinkBoard:
             self.takes.append((agent, worker))
             if worker:
                 card = self.links.pop((agent, worker), None)
+                if card is None:
+                    card = self.links.pop((agent, ""), None)
             else:
                 card = next((card for (name, _), card in self.links.items() if name == agent), None)
                 self.links.clear()
@@ -1463,11 +1487,6 @@ class Operator(unittest.TestCase):
         # a page of the board is refused on both
         for route in (named, taking):
             self.assertEqual(self.board.call("POST", route, "", page=True), (403, AGENT_ONLY), route)
-        # a call that names no worker is refused, in words
-        unnamed = "/worker-card?" + urllib.parse.urlencode({"project": lane, "box": card, "agent": NAME})
-        status, said = self.board.call("POST", unnamed, "")
-        self.assertEqual(status, 400)
-        self.assertIn("name the worker with worker=", said["error"])
         # an agent with the board's key names a card, which is all the agent's own call is; the take is the
         # operator's, which carries its mark
         self.assertEqual(self.board.call("POST", named, ""), (200, {"ok": True, "box": card}))
@@ -1475,6 +1494,11 @@ class Operator(unittest.TestCase):
         operator = cards.Board(self.board.base, self.board.key_file, self.folder / "operator.key")
         self.assertEqual(cards.take_worker_card(operator, lane, NAME), (card, True))
         self.assertEqual(cards.take_worker_card(operator, lane, NAME), (None, True))
+        # a call that names no worker, as the runbook gave it before worker=, is taken by the next start
+        unnamed = "/worker-card?" + urllib.parse.urlencode({"project": lane, "box": card, "agent": NAME})
+        self.assertEqual(self.board.call("POST", unnamed, ""), (200, {"ok": True, "box": card}))
+        self.assertEqual(cards.take_worker_card(operator, lane, NAME, "helper"), (card, True))
+        self.assertEqual(cards.take_worker_card(operator, lane, NAME, "helper"), (None, True))
         # the board's seal is on its answer: an operator with another key could not act on it
         stranger = self.root / "stranger.key"
         stranger.write_text(agent_operator.make_secret(self.root / "scratch.key") + "\n")
@@ -1492,6 +1516,20 @@ class Operator(unittest.TestCase):
         self.end("beta", text="Beta found the bug.")
         self.rows_are(other, ["ECHO: a plain question", "Beta found the bug."])
         self.assertEqual(self.rows(turn), ["ECHO: please start a background worker called beta for card " + other])
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
+
+    def test_a_call_that_names_no_worker_is_taken_by_the_next_start(self):
+        # an agent whose conversation began with the runbook from before worker= makes the call with no worker: the
+        # subagent it starts next still takes it, as before, and does not fall back to the card of its turn
+        mine, lane, _ = self.started("oldcall")
+        other = self.answered(lane, "Other")
+        turn = self.worker(lane, "beta", words=" for card %s with the old call" % other)
+        self.took(other)
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(other, "beta")], 10), self.workers_kept(lane))
+        self.end("beta", text="Beta found the bug.")
+        self.rows_are(other, ["ECHO: a plain question", "Beta found the bug."])
+        self.assertEqual(self.rows(turn), ["ECHO: please start a background worker called beta for card %s with the "
+                                           "old call" % other])
         self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
 
     def test_a_worker_started_with_no_card_open_reports_on_the_card_it_was_named_for(self):

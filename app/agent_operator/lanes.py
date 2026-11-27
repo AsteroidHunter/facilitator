@@ -1027,8 +1027,10 @@ code name and the code name of the worker it starts, which the runbook gives), a
 starts the subagent once the board answered. The call is a command in the turn, not a
 turn of its own, and posts nothing. The board checks that the card is on the board and
 in the agent's own project, keeps it, one for each worker of an agent of a project (the
-newest call for a worker replacing an older one), and refuses a card it cannot tie, or
-a call that names no worker, in plain words. As the client
+newest call for a worker replacing an older one), and refuses a card it cannot tie in
+plain words. A call that names no worker (an agent whose conversation began with the
+runbook from before worker=) is kept as well, and the next start of that agent takes it
+whatever name the start carries, as before worker=. As the client
 tells that a subagent the agent started began (acp.py, on_subagent; a Codex
 subagent as its thread starts), the lane
 asks the board, on a thread of its own (_binder) so the client's reader thread
