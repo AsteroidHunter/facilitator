@@ -3230,17 +3230,18 @@ class Orchestrator:
         kind = (self.table.get(self.agent) or {}).get("limit_error")
         return acp.network_lost(kind, error)
 
-    def _network_back(self):
+    def _network_back(self, waiting="an agent's turn waits for it"):
         """After a turn failed on a dropped network: False when a first try at connecting to the agent's own
         servers (agents.own_servers: its entry's, or those its own settings name) works at once, or when they
         cannot be known, so the failure is an ordinary one; else waits, on BACKOFF's steps and with no end but
-        the operator's own, until a try works and returns True; False when the operator ends first."""
+        the operator's own, until a try works and returns True; False when the operator ends first. Workers a
+        drop killed wait here too before the agent is told of them (_tell_dropped). waiting: what waits, for the
+        log line."""
         servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
                                      self.folder)
         if not servers or any(reachable(one) for one in servers):
             return False
-        self.owner.note("the network to the agent's server is down, so an agent's turn waits for it (lane %s)"
-                        % self.lane)
+        self.owner.note("the network to the agent's server is down, so %s (lane %s)" % (waiting, self.lane))
         step = 0
         while not self.stopping.wait(BACKOFF[min(step, len(BACKOFF) - 1)]):
             if any(reachable(one) for one in servers):
@@ -5362,25 +5363,7 @@ class Orchestrator:
             kept = [one for one in self._own().get("cut_off_workers") or [] if isinstance(one, dict)]
             if all(not (isinstance(one.get("card"), str) and _worker_id(one) == _worker_id(found)) for one in kept):
                 self._record_own(cut_off_workers=kept + [dict(found)])
-        self._live()
         return wake
-
-    def _wait_for_network(self):
-        """Wait until one of the agent's own servers (agents.own_servers) answers, as _network_back does after a turn
-        failed on a dropped network, but with no ordinary failure to give: True at once when the servers cannot be
-        known or one answers at the first try, else once one does (BACKOFF's steps); False when the operator ends first."""
-        servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
-                                     self.folder)
-        if not servers or any(reachable(one) for one in servers):
-            return not self.stopping.is_set()
-        self.owner.note("the network to the agent's server is down, so workers a drop stopped wait for it (lane %s)"
-                        % self.lane)
-        step = 0
-        while not self.stopping.wait(BACKOFF[min(step, len(BACKOFF) - 1)]):
-            if any(reachable(one) for one in servers):
-                return True
-            step += 1
-        return False
 
     def _tell_dropped(self):
         """Workers a network drop killed (_dropped) are carried on once the connection is back and the agent is quiet,
@@ -5392,8 +5375,8 @@ class Orchestrator:
         sent, so the card never leaves the list of cards with work running in between. An end that comes while this
         runs is told by it too, or starts it again."""
         try:
-            if not self._wait_for_network():
-                return
+            # at once when a server answers at the first try or none can be known (agents.own_servers)
+            self._network_back("workers a drop stopped wait for it")
             while not self.stopping.wait(1):
                 with self._ask_lock:
                     if not self._dropped:
@@ -5420,12 +5403,11 @@ class Orchestrator:
             running = {one.get("id") for one in self._workers.values() if one.get("id")}
         told = [one for one in mine if one.get("id") not in running]
         if told and self._ref_of(card) is None:
-            if not self.stopping.is_set():
-                self.owner.note("workers a network drop stopped were started for a card the board no longer shows, so "
-                                "the agent is not told of them (lane %s)" % self.lane)
-            told = []
             if self.stopping.is_set():
                 return False
+            self.owner.note("workers a network drop stopped were started for a card the board no longer shows, so "
+                            "the agent is not told of them (lane %s)" % self.lane)
+            told = []
         try:
             if told:
                 self._tell_workers_cut_off(card, told, None, False, False, cards.NETWORK_CUT)

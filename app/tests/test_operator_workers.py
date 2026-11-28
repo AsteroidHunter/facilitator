@@ -1561,8 +1561,8 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.workers_recorded(lane), [], "no result is kept for it")
         self.assertTrue([n for n in mine.notes if "a worker was cut off by a network drop, so the agent is told to "
                          "carry it on once the connection is back (lane %s)" % lane in n], mine.notes[-6:])
-        self.assertEqual([n for n in mine.notes if "the network to the agent's server is down, so workers a drop "
-                          "stopped wait for it (lane %s)" % lane in n].__len__(), 1, "said once")
+        self.assertEqual(len([n for n in mine.notes if "the network to the agent's server is down, so workers a drop "
+                              "stopped wait for it (lane %s)" % lane in n]), 1, "said once")
         self.assertFalse([n for n in mine.notes if "a worker was stopped" in n])
         self.come_back(port)
         return mine, lane, card, alpha, sent
