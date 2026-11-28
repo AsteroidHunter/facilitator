@@ -4498,8 +4498,9 @@ class Orchestrator:
     def _binder(self):
         """Ask the board, one job at a time in the order they came, which card
         the agent named for a subagent that started (a "take"), or only to let
-        a call no subagent followed go (a "let go", or a "let go if still quiet",
-        which is passed over when _still_quiet says no: the answer is ignored). A
+        a call no subagent followed go (a "let go", whose answer is ignored; the
+        one queued as the agent went quiet, "let go if still quiet", is passed
+        over when _still_quiet says no). A
         take ties the subagent to the card the board gave, if any, and the
         record then holds it (_record_workers). A board that cannot be reached
         leaves the subagent with the card of its turn, with a line in the log,

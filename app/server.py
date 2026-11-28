@@ -442,8 +442,8 @@ Endpoints:
                                worker and say to start it first and call
                                again, or to start this worker with no call and
                                move it (/worker-card/move). Counts as the lane
-                               in touch. Agents only; the
-                               agent door lets it through by project=. Answers
+                               in touch. Agents only; the agent door lets it
+                               through by project=. Answers
                                {"ok": true, "box": ID}; a refusal says what to
                                do instead, and the subagent then keeps the
                                card of the turn it starts in
@@ -4048,9 +4048,9 @@ AGENT_MAX = 200
 # (lane, agent, worker) -> the card that agent named for the subagent it starts under the name worker (POST
 # /worker-card), worker "" for a call that names none (the next start takes it), until the lane's operator takes
 # it as that subagent starts (POST /worker-card/take), oldest first, at most WORKER_CARDS_MAX for a lane. Runtime
-# only: a board restart forgets it, and that subagent
-# keeps the card of the turn it started in. While a lane's operator takes the agent's oldest call whatever starts
-# (older than operator_link.WORKER_NAME_VERSION) at most one call of an agent waits (_worker_card_one_at_a_time)
+# only: a board restart forgets it, and that subagent keeps the card of the turn it started in. While a lane's
+# operator takes the agent's oldest call whatever starts (one older than operator_link.WORKER_NAME_VERSION), at
+# most one call of an agent waits (_worker_card_one_at_a_time)
 _worker_cards: dict = {}
 WORKER_CARDS_MAX = 20
 # lane -> {"run", "seq", "at"}: the last list of cards with work running the lane's operator sent (POST
@@ -18380,10 +18380,10 @@ def _worker_card_one_at_a_time(project: str, bid: str, name: str, worker: str):
     who = other or "that subagent"
     waits = (f"your call for {other} (card {card}) still waits" if other else
              f"your call that names no worker (card {card}) still waits for the next subagent you start")
-    return 409, {"error": f"this project's operator is older than the board and ties one waiting call at a time, and "
-                          f"{waits}: start {who} first, then make this call again, in a moment if you have just "
-                          f"started {who}. If you will not start {who}, start this worker with no call and move it "
-                          f"to card {bid} with /worker-card/move once it runs"}
+    return 409, {"error": f"this project's operator is older than the board, so the board keeps one call of yours "
+                          f"waiting at a time, and {waits}: start {who} first, then make this call again, in a moment "
+                          f"if you have just started {who}. If you will not start {who}, start this worker with no "
+                          f"call and move it to card {bid} with /worker-card/move once it runs"}
 
 
 def _post_worker_card(q: Query, text: str):

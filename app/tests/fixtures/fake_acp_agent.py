@@ -1197,8 +1197,8 @@ def start_together(text, names, cards):
 def start_several(text, calls, order=(), unfollowed=()):
     """Several background workers in one message, as Claude Code runs the Agent calls the model wrote together:
     every call to the board first, in the order of calls, then every start, in the order given (the others after
-    them, in the order of calls). A call the board refuses with 409 (an operator older than the board ties one
-    waiting call of an agent at a time) is followed as the refusal's words say: every worker whose call the board
+    them, in the order of calls). A call the board refuses with 409 (for an operator older than the board it keeps
+    one waiting call of an agent at a time) is followed as the refusal's words say: every worker whose call the board
     took and that has not started is started first, then the call is made again, up to 20 times 0.25 seconds
     apart. calls: (NAME, card) each. unfollowed: the names of calls made for a worker that is never started."""
     taken, started = {}, []
