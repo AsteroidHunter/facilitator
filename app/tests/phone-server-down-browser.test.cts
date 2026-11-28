@@ -1,7 +1,9 @@
 // The phone page when the board does not answer: a plain white screen with one
 // line, "Your board isn't answering", and a knocked out face drawn as a line
 // icon, shown only while the app is being opened (the page loads, or comes back
-// on screen) and the first reading of the board is not answered. An app in use is
+// on screen) and the board has stayed unreachable across several tries over about
+// three seconds (THE RULE FOR "THE BOARD IS DOWN", 6-phone.ts; one lost reading is
+// tried again and brings no screen, tests/phone-down-rule.test.cts). An app in use is
 // never covered, however long the board stays gone, and neither is one that has
 // been touched or typed in before the first reading was answered. No reconnecting bar
 // stands under the tabs. When the board answers the screen goes away on its own
@@ -188,6 +190,12 @@ test("the rule: only a reading asked after the opening decides, and the screen g
       out.beforeEarlierFailure = down();
       linkDown(openedAt - 1000, null);
       out.afterEarlierFailure = down();
+      // one reading lost is not a board that is down: it is tried again, and no screen comes
+      linkDown(openedAt, null);
+      out.afterOneFailure = down();
+      // the board that has stayed unreachable across the rule's tries: three before, and the one that
+      // makes three over three seconds, the first of them asked five seconds ago
+      downTries = [0, 1].map(i => ({ asked: openedAt - 5000 + i, ms: 200, error: "fetch" as const }));
       linkDown(openedAt, null);
       out.afterOpeningFailure = down();
       linkUp(openedAt - 1000);
@@ -216,6 +224,7 @@ test("the rule: only a reading asked after the opening decides, and the screen g
       linkDown(openedAt + 5, null);
       out.afterTouch = { down: down(), opening };
       linkOpened();
+      downTries = [0, 1].map(i => ({ asked: openedAt - 5000 + i, ms: 200, error: "fetch" as const }));
       linkDown(openedAt, null);
       linkTouched();
       out.afterTouchOnTheScreen = { down: down(), opening };
@@ -225,6 +234,7 @@ test("the rule: only a reading asked after the opening decides, and the screen g
     assert.deepEqual(steps, {
       beforeEarlierFailure: false,
       afterEarlierFailure: false,
+      afterOneFailure: false,
       afterOpeningFailure: true,
       afterEarlierAnswer: { down: false, opening: true },
       afterOpeningAnswer: { down: false, opening: false },
@@ -245,8 +255,10 @@ test("opening: the first reading decides, an app in use is never covered", async
   const cases = {
     async openedWhileBoardRefuses() {
       const { page, reads } = await openPhone("/m?box=1.1", { mode: "abort" });
+      // the reading is lost at once and tried again over about three seconds before the screen comes
       const took = await waitDown(page, true, 15000);
-      assert.ok(took <= 4000, `the screen came up ${took} ms after the page opened, too late for a first reading`);
+      assert.ok(took >= 2500, `the screen came up ${took} ms after the page opened, on a reading or two lost`);
+      assert.ok(took <= 8000, `the screen came up ${took} ms after the page opened, too late for the tries`);
       reads.mode = "pass";
       await waitDown(page, false, 30000);
       await boardDrawn(page);
@@ -262,13 +274,15 @@ test("opening: the first reading decides, an app in use is never covered", async
       await page.close();
     },
     async openedWhileBoardNeverAnswers() {
-      // the connection is taken and nothing comes back: the first reading's own
-      // deadline of eight seconds is the whole wait
+      // the connection is taken and nothing comes back: the first reading's own deadline of eight
+      // seconds, then two tries that give up at three seconds each, with the waits between
       const { page, reads } = await openPhone("/m?box=1.1", { mode: "hang" });
       await settle(5000);
       assert.deepEqual(await downLog(page), [], "the screen came up before the first reading's deadline");
+      await settle(6000);
+      assert.deepEqual(await downLog(page), [], "the screen came up before the tries were made");
       const took = await waitDown(page, true, 12000);
-      assert.ok(took <= 6000, `the screen came up ${took} ms after the deadline was due`);
+      assert.ok(took <= 9000, `the screen came up ${took} ms after the tries were due`);
       reads.mode = "pass";
       await waitDown(page, false, 30000);
       await page.close();
@@ -441,7 +455,7 @@ test("opening: the first reading decides, an app in use is never covered", async
       assert.deepEqual(await downLog(page), [], "the screen came up before the app was opened again");
       await leaveAndReturn(page);
       const took = await waitDown(page, true, 12000);
-      assert.ok(took <= 4000, `the screen came up ${took} ms after the app came back`);
+      assert.ok(took <= 8000, `the screen came up ${took} ms after the app came back`);
       reads.mode = "pass";
       await waitDown(page, false, 30000);
       assert.deepEqual(await downLog(page), [true, false]);
@@ -538,7 +552,7 @@ test("the server stops and starts again: an app in use is never covered, an open
   // the app is put away and brought back with the board still gone: now it is an opening
   await leaveAndReturn(page);
   const took = await waitDown(page, true, 15000);
-  assert.ok(took <= 4000, `the screen came up ${took} ms after the app came back`);
+  assert.ok(took <= 8000, `the screen came up ${took} ms after the app came back`);
 
   const shown = await page.evaluate(() => {
     const screen = document.getElementById("serverdown")!;

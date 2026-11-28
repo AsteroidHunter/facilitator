@@ -196,6 +196,8 @@ declare var lastRev: any;
 declare var lastState: { boxes: any[]; [field: string]: any };
 declare var lensSwitches: any;
 declare var linkDown: any;
+// the tries of an opening the board has not answered (6-phone.ts, THE RULE FOR "THE BOARD IS DOWN")
+declare var downTries: any;
 // LinkGraph: graph.js's sheet, as the board and the tests call it
 declare var LinkGraph: LinkGraphApi;
 declare var linkOpened: any;

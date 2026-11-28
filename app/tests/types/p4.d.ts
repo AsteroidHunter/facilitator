@@ -733,7 +733,7 @@ interface PhoneServerDownRetryPageContext {
 // schedule, a wake, the opening's time and the reading's timer
 interface PhoneServerDownRetryLink {
   linkOpened(): void;
-  linkDown(asked: number, response: { status: number } | null): void;
+  linkDown(asked: number, response: { status: number; ok?: boolean } | null, error?: unknown): boolean;
   linkUp(asked: number): void;
   schedulePoll(ms: number): void;
   resume(): void;

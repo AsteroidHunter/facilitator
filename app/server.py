@@ -1777,7 +1777,15 @@ Endpoints:
                                the worker did with the tap), notifyarrive (the
                                card reaching the page and what stood over it)
                                and notifyresult (whether the card was shown
-                               once drawn). A phone that shows the board's
+                               once drawn). A seventh, downscreen, is the
+                               phone page's white "Your board isn't answering"
+                               screen: shown, cleared, or recovered (tries
+                               failed and the board answered before the
+                               screen came), with the face its words say, the
+                               tries that led to it (count, span from the
+                               first try's ask to the last failure, ms the
+                               first and the last took, how the last failed:
+                               fetch, timeout or status) and how long it stood. A phone that shows the board's
                                declarative push itself (iOS 18.4 and later)
                                runs no worker for the push or its tap, so it
                                sends no pushreceived and no notifytap. A
@@ -2984,7 +2992,7 @@ def _log_file() -> Path:
 CLIENT_PAGES = ("board", "phone", "page")
 CLIENT_KINDS = ("error", "rejection", "fetch", "render", "slow", "incident", "linereport", "inputtrail",
                 "appreturn", "pushreceived", "notifycheck", "notifylost",
-                "notifytapready", "notifytap", "notifyarrive", "notifyresult")
+                "notifytapready", "notifytap", "notifyarrive", "notifyresult", "downscreen")
 # the kind of window a page is open in, and its id for one page load: the same
 # page in the Chrome window, the Electron app and the Tauri app is otherwise
 # indistinguishable. Only these names and 16 hex characters are ever kept
@@ -3242,6 +3250,7 @@ NOTICE_FIELDS = {
     "notifytap": ("box", "tap", "windows", "route", "focus", "opened", "ms", "age"),
     "notifyarrive": ("tap", "box", "via", "reading", "found", "visible", "menu", "home", "hist"),
     "notifyresult": ("tap", "box", "shown", "covered", "pending"),
+    "downscreen": ("event", "face", "tries", "span", "first", "last", "error", "stood"),
 }
 NOTICE_CHOICES = {
     "stage": ("received", "ready"),
@@ -3260,9 +3269,13 @@ NOTICE_CHOICES = {
     "home": ("yes", "no"), "hist": ("yes", "no"), "shown": ("yes", "no"), "pending": ("yes", "no"),
     "menu": ("cards", "settings", "projects", "none"),
     "covered": ("cards", "settings", "projects", "none"),
+    "event": ("shown", "cleared", "recovered"),
+    "face": ("board", "signin", "refused"),
+    "error": ("fetch", "timeout", "status"),
 }
 NOTICE_NUMBERS = {"ms": 600000, "status": 599, "ago": 7776000, "n": 1000000000000,
-                  "windows": 1000, "age": 7776000, "at": 10000000000000}
+                  "windows": 1000, "age": 7776000, "at": 10000000000000,
+                  "tries": 1000, "span": 600000, "first": 600000, "last": 600000, "stood": 86400000}
 # a tap's id is eight hex characters made by the worker; a page opened with no
 # id, by an older worker, says "none"
 NOTICE_TAP = re.compile(r"(?:[a-f0-9]{8}|none)", re.ASCII)

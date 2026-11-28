@@ -101,6 +101,10 @@ interface PhoneMagicFrame {
   seen?: BoxSeen;
 }
 
+// one try at the board that was not answered (6-phone.ts, THE RULE FOR "THE BOARD IS DOWN"): when it was
+// asked, how long it ran before it failed, and how it failed
+interface DownTry { asked: number; ms: number; error: "fetch" | "timeout" | "status" }
+
 // the white "server down" screen's count to its next try (downRetry): started, stopped,
 // and asked to try at once
 interface DownRetry {
