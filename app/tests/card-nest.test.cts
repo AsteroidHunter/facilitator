@@ -1,14 +1,15 @@
 // Nesting by call, over real HTTP on a copied board: an agent hangs a card under another card of its
 // project (POST /nest), moves it under a different one and takes it out (POST /unnest). The join is the
 // one an agent's asks for:: makes, so both readings, the Mac's /state and the phone's /m/state, carry
-// asks: {to, ts} on the card, and the question cards made by a reply nest as they did beside it.
+// asks: {to, ts} on the card, and the question cards made by a reply nest as they did beside it. A card in
+// Docked or Deferred that is hung under a card in Doing is brought back to Doing by the call.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const path: typeof import("node:path") = require("node:path");
 const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
-interface NestCard { id: string; asks?: { to: string; ts: number }; state?: string; }
+interface NestCard { id: string; asks?: { to: string; ts: number }; state?: string; parked?: boolean; docked?: boolean; }
 interface NestSavedLink { to: string; ts: number; agent: string; asked?: number; }
 interface NestSaved { boxes: { id: string; links?: NestSavedLink[] }[]; }
 interface NestRow { kind: string; box: string; to?: string; was?: string; agent?: string; }
@@ -121,4 +122,32 @@ test("each refusal says why and leaves the board as it was", async () => {
   }
   assert.equal(JSON.stringify((await saved()).boxes), before, "nothing stored");
   assert.deepEqual(await parents(c), [w, w], "the card is where it was");
+});
+
+test("a card in Deferred or Docked comes back to Doing under a card in Doing, and one under a card out of Doing stays", async () => {
+  const w = await make("Back: the working card");
+  const deferred = await make("Back: a deferred card");
+  const docked = await make("Back: a docked card");
+  assert.equal((await page("POST", `/park?box=${deferred}&v=1`)).status, 200);
+  assert.equal((await page("POST", `/dock?box=${docked}&v=1`)).status, 200);
+  assert.equal((await cardOf(deferred)).parked, true);
+  const one = await nest(deferred, w);
+  assert.deepEqual({ ...one.body }, { ok: true, id: deferred, nested: true, under: w, moved: false, from: null, apart: false, doing: true, wasIn: "deferred" });
+  const two = await nest(docked, w);
+  assert.deepEqual({ ...two.body }, { ok: true, id: docked, nested: true, under: w, moved: false, from: null, apart: false, doing: true, wasIn: "docked" });
+  for (const route of ["/state", "/m/state"]) {
+    for (const id of [deferred, docked]) {
+      const card = await cardOf(id, route);
+      assert.deepEqual([card.asks?.to, !!card.parked, !!card.docked], [w, false, false], `${route} ${id}`);
+    }
+  }
+  assert.deepEqual((await rows("unpark")).filter(r => r.box === deferred).length, 1);
+  assert.deepEqual((await rows("undock")).filter(r => r.box === docked).length, 1);
+  const away = await make("Back: a card in Docked");
+  const child = await make("Back: a card under it");
+  assert.equal((await page("POST", `/dock?box=${away}&v=1`)).status, 200);
+  assert.equal((await page("POST", `/park?box=${child}&v=1`)).status, 200);
+  const apart = await nest(child, away);
+  assert.deepEqual({ ...apart.body }, { ok: true, id: child, nested: true, under: away, moved: false, from: null, apart: true });
+  assert.equal((await cardOf(child)).parked, true, "under a card out of Doing it stays where it is");
 });

@@ -615,10 +615,17 @@ Endpoints:
                                hung under a card (a loop too) and for a card
                                with cards hung under it (the pages draw one
                                level), for a parent of another project. Asking
-                               for what already is changes nothing. {ok, id,
-                               nested, under, moved, from, apart: true while
-                               either card is out of Doing, so the two stand
-                               apart}. Takes op= like the other agent writes
+                               for what already is changes nothing, but a card in
+                               Docked or Deferred that hangs under a card in
+                               Doing is brought back to Doing by the call
+                               (_to_doing, as /doing brings it: its settled
+                               mark, tags and links stay), the same call that
+                               hung it or one that asks for the join it
+                               already has. {ok, id, nested, under, moved,
+                               from, apart: true while either card is out of
+                               Doing, so the two stand apart, doing: true and
+                               wasIn: docked or deferred for a card brought
+                               back}. Takes op= like the other agent writes
   POST /unnest?box=ID&agent=NAME -> take a card out from under the card it hangs
                                under, as Done does: {ok, id, nested: false, from};
                                a card that hangs under none answers unchanged
@@ -6288,7 +6295,14 @@ def _section_name(card: dict) -> str:
 # so every reading and both pages draw the join as they draw a question card's,
 # and Done ends it as before. The pages draw one level, so a card is hung under
 # a card that hangs under none and that has no card of its own hung under it
-# (_nest_refused); a Done card hangs under nothing, as the join ends there.
+# (_nest_refused); a Done card hangs under nothing, as the join ends there. The
+# pages draw a card under its card only while both are in Doing, so a card in
+# Docked or Deferred that is hung under a card in Doing is brought back to Doing
+# by the same call (_to_doing, as POST /doing brings it, with the settled mark
+# and everything else kept); a card hung under a card that is itself in Docked,
+# Deferred or Done stays where it is, and the answer says apart. A reply's asks
+# for:: moves nothing: a reply leaves a card the person put away where they put
+# it, and the agent says with doing=1, or /doing, when the reply needs them.
 #
 # settled cards. A card whose last reply leaves the person nothing to do there
 # sits yellow and lifts its place in Doing for nothing: the board cannot tell
@@ -18916,7 +18930,11 @@ def _post_nest(q: Query, text: str):
     # one (see question cards): the join an agent's asks for:: makes, stored the
     # same way (the link's asked time) and drawn the same on the Mac and the
     # phone. The same parent again is answered as it stands. Only an agent asks;
-    # a server's key hangs two cards of its own project and no others
+    # a server's key hangs two cards of its own project and no others. The pages
+    # draw a card under its card only while both are in Doing, so a card that
+    # sits in Docked or Deferred under a card in Doing is brought back to Doing
+    # in the same step, as /doing brings it (_to_doing), and so is one that
+    # already hangs there and is asked for again
     with _lock:
         card, parent, name, refused = _nest_cards(q, True)
         if refused:
@@ -18926,19 +18944,31 @@ def _post_nest(q: Query, text: str):
         if why:
             return 409, {"error": why}
         was = _nest_parent(card)
-        apart = not (_section_name(card) == "doing" and _section_name(parent) == "doing")
-        if was == pid:
+        out = _section_of(card)
+        back = out in ("docked", "deferred") and _section_name(parent) == "doing"
+        if was == pid and not back:
+            apart = not (_section_name(card) == "doing" and _section_name(parent) == "doing")
             return 200, {"ok": True, "id": bid, "nested": True, "under": pid, "unchanged": True, "apart": apart}
-        now = time.time()
-        _end_asks(card)   # a card hangs under one card: any other join it held lets go
-        _add_link(card, pid, name, now)
-        _ask_link(card, pid, now, name, log=False)
-        _log("nest", bid, "", log_fields={"to": pid, **({"was": was} if was else {})},
-             to=pid, agent=name, **({"was": was} if was else {}))
+        if was != pid:
+            now = time.time()
+            _end_asks(card)   # a card hangs under one card: any other join it held lets go
+            _add_link(card, pid, name, now)
+            _ask_link(card, pid, now, name, log=False)
+            _log("nest", bid, "", log_fields={"to": pid, **({"was": was} if was else {})},
+                 to=pid, agent=name, **({"was": was} if was else {}))
+        if back:
+            card.pop("move_after", None)   # a move held for the claim's end would take it out again, as /doing lets it go
+            _to_doing(card)
+        apart = not (_section_name(card) == "doing" and _section_name(parent) == "doing")
         _op_here()
         _save()
-        return 200, {"ok": True, "id": bid, "nested": True, "under": pid, "moved": was is not None,
-                     "from": was, "apart": apart}
+        answer = {"ok": True, "id": bid, "nested": True, "under": pid}
+        if was != pid:
+            answer.update({"moved": was is not None, "from": was})
+        answer["apart"] = apart
+        if back:
+            answer.update({"doing": True, "wasIn": out})
+        return 200, answer
 
 
 def _post_unnest(q: Query, text: str):

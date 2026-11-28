@@ -21,8 +21,13 @@ carry it as they carry a question card's.
             parent that hangs under a card (a loop too), a card with cards
             under it, a name other than the lane's agent's: each is refused
             with its reason and the board is left as it was
-  apart     a card in Docked or Deferred is joined and stands apart, as a
-            question card does; Done ends the join as before
+  doing     a card in Docked or Deferred that is hung under a card in Doing is
+            brought back to Doing by the same call, as /doing brings it, with
+            its settled mark, tags and links kept; so is one that already hangs
+            there and is asked for again; the answer says doing and wasIn
+  apart     a card hung under a card in Docked, Deferred or Done stays where it
+            is and the answer says apart, as before; a refusal moves nothing;
+            Done ends the join as before; an asks for:: reply moves nothing
   question  an asks for:: reply nests as it did, one under the same card a
             second time, and /nest adds beside them
   server    through a server's door /nest and /unnest work on the lane's own
@@ -542,18 +547,181 @@ class Refused(Base):
         self.assertEqual(self.rows("nest") + self.rows("unnest") + self.rows("ask"), [])
 
 
-class Apart(Base):
-    def test_a_card_in_docked_or_deferred_hangs_and_stands_apart(self):
-        self.assertEqual(self.mac("POST", "/dock", "box=m103&v=1")[0], 200)
-        status, said = self.nest("m103", "m101")
-        self.assertEqual((status, said["apart"], said["nested"]), (200, True, True), said)
-        self.assertEqual(self.parent("m103"), "m101", "the join is kept, as a question card's is")
-        self.assertEqual(self.mac("POST", "/park", "box=m104&v=1")[0], 200)
-        self.assertEqual(self.nest("m104", "m101")[1]["apart"], True)
-        self.assertEqual(self.mac("POST", "/dock", "box=m103&v=0")[0], 200)
-        self.assertEqual(self.nest("m111", "m101")[1]["apart"], False, "both in Doing: drawn under the card")
+class Doing(Base):
+    """A nested card shows under its card only while both are in Doing, so the call brings a card
+    out of Docked or Deferred back to Doing when its card is in Doing."""
 
-    def test_a_parent_out_of_doing_stands_apart_too(self):
+    def answered(self, bid):
+        """A card the agent has answered, so that it can be settled."""
+        status, said = self.mac("POST", "/reply", f"box={bid}&agent=opus", "Done: nothing left for you.")
+        self.assertEqual(status, 200, said)
+
+    def settle(self, bid):
+        self.answered(bid)
+        status, said = self.mac("POST", "/settle", f"box={bid}&agent=opus")
+        self.assertEqual((status, said["settled"]), (200, True), said)
+        return self.card(bid)["settled"]["ts"]
+
+    def shelve(self, bid, section):
+        route = "/dock" if section == "docked" else "/park"
+        self.assertEqual(self.mac("POST", route, f"box={bid}&v=1")[0], 200)
+        self.assertEqual(S._section_of(self.card(bid)), section)
+
+    def test_a_settled_card_in_deferred_comes_back_to_doing_under_its_card_and_stays_settled(self):
+        mark = self.settle("m103")
+        self.assertEqual(self.mac("POST", "/tag", "box=m103&tag=inbox/to-read&agent=opus")[0], 200)
+        self.assertEqual(self.mac("POST", "/link", "from=m103&to=m104&agent=opus")[0], 200)
+        self.shelve("m103", "deferred")
+        status, said = self.nest("m103", "m101")
+        self.assertEqual((status, said), (200, {"ok": True, "id": "m103", "nested": True, "under": "m101",
+                                                "moved": False, "from": None, "apart": False,
+                                                "doing": True, "wasIn": "deferred"}))
+        card = self.card("m103")
+        self.assertIsNone(S._section_of(card))
+        self.assertEqual((card["parked"], card["docked"], card["done"]), (False, False, False))
+        self.assertNotIn("parked_ts", card)
+        self.assertEqual(card["settled"]["ts"], mark, "the settled mark is the card's own and stays")
+        with S._lock:
+            self.assertEqual(S._settled_now(card)["ts"], mark, "still settled, as the pages read it")
+        self.assertEqual([t["tag"] for t in self.mac("GET", "/props", "box=m103&agent=opus")[1]["tags"]],
+                         ["inbox/to-read"])
+        self.assertEqual(sorted(l["to"] for l in self.links("m103")), ["m101", "m104"])
+        self.assertEqual(self.parent("m103"), "m101")
+
+    def test_a_card_in_docked_comes_back_to_doing_under_its_card(self):
+        self.shelve("m103", "docked")
+        status, said = self.nest("m103", "m101")
+        self.assertEqual((status, said["apart"], said["doing"], said["wasIn"]), (200, False, True, "docked"), said)
+        card = self.card("m103")
+        self.assertIsNone(S._section_of(card))
+        self.assertNotIn("docked_ts", card)
+        self.assertEqual(self.parent("m103"), "m101", "the join is kept, as a question card's is")
+
+    def test_the_move_is_the_boards_own_one_with_its_row_and_both_readings(self):
+        self.shelve("m103", "deferred")
+        self.shelve("m104", "docked")
+        with S._lock:
+            before = S._state["rev"]
+        self.nest("m103", "m101")
+        self.nest("m104", "m101")
+        self.assertEqual([r["box"] for r in self.rows("unpark")], ["m103"])
+        self.assertEqual([r["box"] for r in self.rows("undock")], ["m104"])
+        self.assertEqual([(r["box"], r["to"]) for r in self.rows("nest")], [("m103", "m101"), ("m104", "m101")])
+        with S._lock:
+            self.assertGreater(S._state["rev"], before)
+            mac = {b["id"]: b for b in S._ui_state()["boxes"]}
+            phone = {b["id"]: b for b in json.loads(S._phone_state(None, [], ""))["boxes"]}
+            changed = [b["id"] for b in json.loads(S._phone_state(before, [], S.PHONE_EPOCH))["boxes"]]
+        for bid in ("m103", "m104"):
+            for reading in (mac[bid], phone[bid]):
+                self.assertEqual((reading["asks"]["to"], reading.get("parked", False), reading.get("docked", False)),
+                                 ("m101", False, False), (bid, reading))
+            self.assertIn(bid, changed, "a phone that holds the board from before is told")
+
+    def test_a_card_that_already_hangs_in_deferred_is_brought_back_by_asking_again(self):
+        self.assertEqual(self.nest("m103", "m101")[0], 200)
+        self.shelve("m103", "deferred")   # the person put it away after it hung: it stood apart
+        self.assertEqual(self.parent("m103"), "m101")
+        links, nests = self.links("m103"), len(self.rows("nest"))
+        status, said = self.nest("m103", "m101")
+        self.assertEqual((status, said), (200, {"ok": True, "id": "m103", "nested": True, "under": "m101",
+                                                "apart": False, "doing": True, "wasIn": "deferred"}))
+        self.assertIsNone(S._section_of(self.card("m103")))
+        self.assertEqual(self.links("m103"), links, "the join is the one it had")
+        self.assertEqual(len(self.rows("nest")), nests, "no second nest row")
+        before = self.board()
+        status, said = self.nest("m103", "m101")
+        self.assertEqual((status, said["unchanged"], "doing" in said), (200, True, False), said)
+        self.assertEqual(self.board(), before, "and asked again it changes nothing")
+
+    def test_a_card_moved_under_another_card_in_doing_comes_back_too(self):
+        self.assertEqual(self.nest("m103", "m101")[0], 200)
+        self.shelve("m103", "docked")
+        status, said = self.nest("m103", "m104")
+        self.assertEqual((status, said["moved"], said["from"], said["doing"], said["wasIn"]),
+                         (200, True, "m101", True, "docked"), said)
+        self.assertEqual(self.parent("m103"), "m104")
+        self.assertIsNone(S._section_of(self.card("m103")))
+
+    def test_a_move_the_agent_held_for_the_claims_end_is_let_go_as_doing_lets_it_go(self):
+        self.shelve("m103", "docked")
+        self.card("m103")["move_after"] = {"to": "docked", "ts": 1.0}
+        self.assertEqual(self.nest("m103", "m101")[0], 200)
+        self.assertNotIn("move_after", self.card("m103"))
+        self.assertIsNone(S._section_of(self.card("m103")))
+
+    def test_a_card_in_doing_stays_in_doing_and_its_answer_is_as_it_was(self):
+        status, said = self.nest("m103", "m101")
+        self.assertEqual((status, said), (200, {"ok": True, "id": "m103", "nested": True, "under": "m101",
+                                                "moved": False, "from": None, "apart": False}))
+        self.assertEqual(self.rows("unpark") + self.rows("undock"), [])
+
+    def apart(self, parent_section, own):
+        """A card in one section hung under a card in another that is not Doing."""
+        if parent_section == "done":
+            self.done("m101")
+        else:
+            self.shelve("m101", parent_section)
+        self.shelve("m103", own)
+        status, said = self.nest("m103", "m101")
+        self.assertEqual((status, said["apart"], "doing" in said), (200, True, False), said)
+        self.assertEqual(S._section_of(self.card("m103")), own, "the card stays where it is")
+        self.assertEqual(self.parent("m103"), "m101", "the join is kept, as a question card's is")
+        self.assertEqual(self.rows("unpark") + self.rows("undock"), [])
+
+    def test_a_deferred_card_under_a_docked_card_stands_apart(self):
+        self.apart("docked", "deferred")
+
+    def test_a_docked_card_under_a_deferred_card_stands_apart(self):
+        self.apart("deferred", "docked")
+
+    def test_a_deferred_card_under_a_card_in_done_stands_apart(self):
+        self.apart("done", "deferred")
+
+    def test_a_refusal_leaves_a_card_out_of_doing_where_it_is(self):
+        self.shelve("m103", "docked")
+        self.assertEqual(self.nest("m104", "m103")[0], 200)   # a card hangs under it, apart
+        self.refuses(409, "has cards hung under it", "m103", "m101")
+        self.assertEqual(S._section_of(self.card("m103")), "docked")
+        self.shelve("m111", "deferred")
+        self.refuses(400, "cannot hang under itself", "m111", "m111")
+        self.refuses(409, "not facilitator", "m111", "m105")
+        self.assertEqual(self.nest("m101", "m102")[0], 200)   # m101 hangs under m102
+        self.refuses(409, "itself hangs under", "m111", "m101")
+        self.assertEqual(S._section_of(self.card("m111")), "deferred")
+
+    def test_a_card_in_done_is_refused_and_stays_in_done(self):
+        self.done("m103")
+        self.refuses(409, "is in Done", "m103", "m101")
+        self.assertTrue(self.card("m103")["done"])
+
+    def test_unnest_moves_no_card(self):
+        self.assertEqual(self.nest("m103", "m101")[0], 200)
+        self.shelve("m103", "deferred")
+        self.assertEqual(self.unnest("m103")[0], 200)
+        self.assertEqual(S._section_of(self.card("m103")), "deferred")
+
+    def test_a_question_cards_reply_that_asks_moves_nothing(self):
+        self.shelve("m102", "deferred")
+        self.question("m102", "Move invoices")
+        self.assertEqual(self.parent("m102"), "m101")
+        self.assertEqual(S._section_of(self.card("m102")), "deferred", "a reply leaves a card where the person put it")
+
+    def test_an_agent_on_a_server_brings_its_own_lanes_card_back_too(self):
+        self.shelve("m106", "deferred")
+        status, said = self.nest("m106", "m105", caller=self.door)
+        self.assertEqual((status, said["apart"], said["doing"], said["wasIn"]), (200, False, True, "deferred"), said)
+        self.assertIsNone(S._section_of(self.card("m106")))
+        self.assertEqual(self.parent("m106"), "m105")
+        self.shelve("m107", "docked")
+        self.shelve("m105", "docked")
+        status, said = self.nest("m107", "m105", caller=self.door)
+        self.assertEqual((status, said["apart"], "doing" in said), (200, True, False), said)
+        self.assertEqual(S._section_of(self.card("m107")), "docked")
+
+
+class Apart(Base):
+    def test_a_parent_out_of_doing_stands_apart(self):
         self.assertEqual(self.mac("POST", "/dock", "box=m101&v=1")[0], 200)
         self.assertEqual(self.nest("m103", "m101")[1]["apart"], True)
 
