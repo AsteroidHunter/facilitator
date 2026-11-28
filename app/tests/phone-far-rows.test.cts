@@ -24,8 +24,10 @@ const BLOCK = between(HTML, "// ---- the rows far from where a section is scroll
 const WIRING = between(HTML, "// ---- the far rows' wiring", "// the list opens on the card on screen");
 
 // the stylesheet's numbers: a row a fraction of a pixel tall where the page is scaled, the gap
-// between rows, the section's padding at the top, and the list's height
+// between rows, the section's padding at the top, and the list's height. a short row (a settled
+// card, an answered question card) is a share of a full one, the .62 of .trow.short in m.html
 const ROW = 51.1288, GAP = 6, PAD = 10.5167, WELL = 394, STRIDE = ROW + GAP;
+const SHORT_SHARE = .62, SHORT_ROW_HEIGHT = ROW * SHORT_SHARE, SHORT_STRIDE = SHORT_ROW_HEIGHT + GAP;
 
 class Classes {
   private names = new Set<string>();
@@ -52,10 +54,13 @@ function node(...classes: string[]): FarNode {
     offsetHeight: 0, clientHeight: 0, scrollTop: 0, listeners: {}, drawn: true, rowHeight: ROW,
     addEventListener(type, fn) { (self.listeners[type] = self.listeners[type] || []).push(fn); },
     querySelector(selector) {
-      const want = selector.replace(/^\./, "");
+      // the selectors the marking block asks: a class, or a class that is not another (.trow:not(.short))
+      const asked = /^\.([\w-]+)(?::not\(\.([\w-]+)\))?$/.exec(selector);
+      assert.ok(asked, `the stand-in does not know the selector ${selector}`);
+      const want = asked[1], except = asked[2];
       const walk = (n: FarNode): FarNode | null => {
         for (const child of n.children) {
-          if (child.classList.contains(want)) return child;
+          if (child.classList.contains(want) && !(except && child.classList.contains(except))) return child;
           const inner = walk(child);
           if (inner) return inner;
         }
@@ -68,14 +73,16 @@ function node(...classes: string[]): FarNode {
 }
 
 interface Section { pane: FarNode; rows: FarNode[]; }
-// a section of `count` rows. `kids` lists the indexes whose row stands in a .qkid, as in Doing
-function section(view: string, count: number, kids: number[] = []): Section {
+// a section of `count` rows. `kids` lists the indexes whose row stands in a .qkid, as in Doing,
+// and `shorts` the indexes of the short rows (class short, a share of a full row's height)
+function section(view: string, count: number, kids: number[] = [], shorts: number[] = []): Section {
   const pane = node("tikpane");
   pane.view = view;
   const rows: FarNode[] = [];
   for (let i = 0; i < count; i++) {
     const row = node("trow");
-    row.offsetHeight = Math.round(ROW);   // offsetHeight rounds, as a browser's does
+    if (shorts.includes(i)) { row.classList.add("short"); row.rowHeight = SHORT_ROW_HEIGHT; }
+    row.offsetHeight = Math.round(row.rowHeight);   // offsetHeight rounds, as a browser's does
     rows.push(row);
     let held = row;
     if (kids.includes(i)) { held = node("qkid"); held.children.push(row); row.parentElement = held; }
@@ -167,6 +174,32 @@ function page(views: Record<string, Section>, { measurable = true }: { measurabl
 const topOf = (i: number) => PAD + i * STRIDE;
 function onScreen(i: number, scrollTop: number, well = WELL) {
   return topOf(i) + ROW > scrollTop && topOf(i) < scrollTop + well;
+}
+// the same for a section with short rows in it: each row's top is the padding and the steps of the
+// rows above it, a full row's or a short row's, as the stylesheet lays them out
+function topsOf(rows: FarNode[]) {
+  let top = PAD;
+  return rows.map(r => { const at = top; top += r.rowHeight + GAP; return at; });
+}
+const endOf = (rows: FarNode[]) => PAD * 2 + rows.reduce((sum, r) => sum + r.rowHeight + GAP, 0) - GAP - WELL;
+// the section scrolled to every place from its top to its end: no row standing in the list's well
+// is marked, and rows far from the place are. returns how many (row, place) pairs stood in the well
+function neverMarkedInTheWell(p: ReturnType<typeof page>, view: string, label: string, every = 23) {
+  const rows = p.views[view].rows, tops = topsOf(rows), max = endOf(rows);
+  let seen = 0;
+  const places = [];
+  for (let at = 0; at < max; at += every) places.push(at);
+  places.push(max);
+  for (const at of places) {
+    p.scroll(view, at);
+    rows.forEach((row, i) => {
+      if (tops[i] + row.rowHeight > at && tops[i] < at + WELL) {
+        seen++;
+        assert.ok(!row.classList.contains("far"), `${label}: row ${i} stands in the list at ${at}px and is marked far`);
+      }
+    });
+  }
+  return seen;
 }
 
 test("nothing is marked until the rows' size has been read, and it is read after the work that drew the list", () => {
@@ -345,6 +378,85 @@ test("the list's own height, changed with no window resize, marks the rows for t
   p.laidOut(p.well, p.views.done.pane);
   assert.equal(p.run("farWell"), 3 * WELL);
   assert.equal(p.far("done").join(), before);
+});
+
+// a settled card or an answered question card is a short row, .62 of a full one. the rows' size is
+// read off the first row of the first drawn section, and a short row first once made every row count
+// as standing a third higher than it does: rows in the list were marked far and drawn empty
+test("a Doing that opens on a short row marks no row standing in the list, at any scroll place", () => {
+  // the first row a settled card lifted to the top, a question card's short row stands in a .qkid, the rest full
+  const p = page({ todo: section("todo", 130, [5, 6, 90], [0, 5, 90]), done: section("done", 400) });
+  p.draw("todo");
+  p.measure();
+  assert.ok(Math.abs(p.run("farStride") - STRIDE) < 1e-9, "the full row's size, read off a short first row");
+  assert.ok(Math.abs(p.run("farShort") - SHORT_STRIDE) < 1e-9, "a short row and its gap");
+  const seen = neverMarkedInTheWell(p, "todo", "a short row first");
+  assert.ok(seen > 130, `${seen} row sightings in the list's well over the whole scroll`);
+  // the rows far from the place are still kept out of drawing
+  const rows = p.views.todo.rows;
+  p.scroll("todo", endOf(rows));
+  assert.ok(rows[0].classList.contains("far") && rows[10].classList.contains("far"), "the top is far from the end");
+  assert.ok(!rows[129].classList.contains("far"));
+  p.scroll("todo", 0);
+  assert.ok(rows[129].classList.contains("far"), "the foot is far from the top");
+  // a new window size reads both sizes again
+  for (const r of rows) { r.rowHeight = r.classList.contains("short") ? 40 : 60; r.offsetHeight = r.rowHeight; }
+  p.resize();
+  assert.ok(Math.abs(p.run("farStride") - (60 + GAP)) < 1e-9, "a full row's size, from a full row");
+  assert.ok(Math.abs(p.run("farShort") - (60 * SHORT_SHARE + GAP)) < 1e-9, "a short row's, from the full one");
+});
+
+test("many short rows above where a section is scrolled to mark no row standing in the list below them", () => {
+  // one full row, then 60 settled cards, then full rows: the rows after the short ones stand 19 px higher
+  // for each of them than the full pitch would put them
+  const shorts = Array.from({ length: 60 }, (_, i) => i + 1);
+  const p = page({ todo: section("todo", 161, [], shorts) });
+  p.draw("todo");
+  p.measure();
+  assert.ok(Math.abs(p.run("farStride") - STRIDE) < 1e-9, "read off the first full row");
+  const seen = neverMarkedInTheWell(p, "todo", "short rows above", 17);
+  assert.ok(seen > 161);
+  const rows = p.views.todo.rows;
+  p.scroll("todo", endOf(rows));
+  assert.ok(!rows[160].classList.contains("far") && !rows[150].classList.contains("far"));
+  assert.ok(rows[0].classList.contains("far"), "the full row at the top is far from the foot");
+  assert.ok(rows[30].classList.contains("far"), "short rows far above are marked");
+});
+
+test("a section of short rows only is measured, and marks no row standing in the list", () => {
+  const every = Array.from({ length: 200 }, (_, i) => i);
+  const p = page({ todo: section("todo", 200, [], every), done: section("done", 100) });
+  p.draw("todo");
+  p.measure();
+  assert.ok(Math.abs(p.run("farStride") - STRIDE) < 1e-9, "a full row's size is the short row's over .62");
+  assert.ok(Math.abs(p.run("farShort") - SHORT_STRIDE) < 1e-9);
+  neverMarkedInTheWell(p, "todo", "short rows only");
+  const rows = p.views.todo.rows;
+  p.scroll("todo", endOf(rows));
+  assert.ok(rows[0].classList.contains("far") && rows[100].classList.contains("far"), "rows far above are marked");
+  assert.ok(!rows[199].classList.contains("far"));
+});
+
+test("with no short row a section is marked exactly by the full rows' count, as it was", () => {
+  const p = page({ todo: section("todo", 400, [1, 2, 3, 30, 31]), done: section("done", 921) });
+  p.draw("todo");
+  p.measure();
+  for (const view of ["todo", "done"]) {
+    p.draw(view);
+    const rows = p.views[view].rows;
+    for (const at of [0, 1, 100, 4000, 12000, 20001.5, endOf(rows)]) {
+      p.scroll(view, at);
+      const first = Math.floor((at - 1.5 * WELL - PAD) / STRIDE), last = Math.ceil((at + 2.5 * WELL - PAD) / STRIDE);
+      rows.forEach((row, i) => assert.equal(row.classList.contains("far"), i < first || i > last, `${view} row ${i} at ${at}px`));
+    }
+  }
+});
+
+test("a short row is counted at the share of a full one that the stylesheet gives it", () => {
+  const rule = /\.trow\.short\{height:calc\(52 \* var\(--u\) \* (\.\d+)\)\}/.exec(HTML);
+  assert.ok(rule, "m.html has the .trow.short height rule");
+  const p = page({ todo: section("todo", 10) });
+  assert.equal(p.run("SHORT_ROW"), Number(rule[1]), "SHORT_ROW is the .62 of .trow.short");
 });
 
 test("a section that comes into layout at another scroll place than the one it was left at is marked where it stands", () => {
