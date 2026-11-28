@@ -5997,13 +5997,13 @@ function phoneMicSteps(session: { type: string }) {
 }
 
 // the line that hands the phone's audio back to the browser as the phone page starts
-const LOAD_HAND_BACK = 'try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {}';
+const LOAD_HAND_BACK = 'try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (_) {}';
 
-test("the phone page sets the phone's audio session only in its steps around the microphone, and to auto as it starts", () => {
+test("the phone page sets the phone's audio session only in its steps around the microphone, and to ambient as it starts", () => {
   const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   const sets = html.match(/audioSession\.type\s*=/g) || [];
   assert.equal(sets.length, 3, "the page sets the audio session's type somewhere else too, as it loads or while it is idle");
-  assert.deepEqual([...html.matchAll(/audioSession\.type\s*=\s*"([^"]*)"/g)].map(m => m[1]), ["auto", "play-and-record", "auto"],
+  assert.deepEqual([...html.matchAll(/audioSession\.type\s*=\s*"([^"]*)"/g)].map(m => m[1]), ["ambient", "play-and-record", "ambient"],
     "as the page starts it hands the phone's audio to the browser, and only the microphone's steps set more");
   const session = audioSessionStandIn();
   phoneMicSteps(session);
@@ -6019,8 +6019,8 @@ test("a phone page started where an earlier page left the phone's audio on playb
   assert.ok(at < html.indexOf("const phoneDictation"), "the hand back comes after the page's presses can start audio");
   const session = audioSessionStandIn("playback");
   new Function("navigator", LOAD_HAND_BACK)({ audioSession: session });
-  assert.deepEqual(session.sets, ["auto"]);
-  assert.equal(session.type, "auto");
+  assert.deepEqual(session.sets, ["ambient"]);
+  assert.equal(session.type, "ambient");
 });
 
 test("a phone that only reads and types leaves other apps' music playing", async () => {
@@ -6074,16 +6074,53 @@ test("a listening takes the phone's audio to record, its off sound plays through
     }
     page.clock.advance(D.END_MS * 2);
     await settle();
-    assert.equal(session.type, "auto", "muted " + muted + ": the phone's audio is not handed back once the sounds are over");
-    assert.deepEqual(session.sets, muted ? ["play-and-record", "auto"] : ["play-and-record", "auto", "playback", "auto"]);
+    assert.equal(session.type, "ambient", "muted " + muted + ": the phone's audio is not handed back once the sounds are over");
+    assert.deepEqual(session.sets, muted ? ["play-and-record", "ambient"] : ["play-and-record", "ambient", "playback", "ambient"]);
     // and a tap afterwards takes nothing
     page.doc.fire("pointerdown", { ...touch(), target: page.field });
     page.clock.advance(100);
     page.doc.fire("pointerup", touch());
     await settle();
-    assert.equal(session.type, "auto");
+    assert.equal(session.type, "ambient");
     assert.equal(session.sets.length, muted ? 2 : 4);
   }
+});
+
+test("after a dictation the phone's audio is ambient, a later tap sets nothing exclusive, and the next dictation still takes record", async () => {
+  const session = audioSessionStandIn();
+  const page = fakePage({ platform: "phone", hooks: phoneMicSteps(session) });
+  page.win.navigator.audioSession = session;
+  page.wiring.setOn(true);
+  // a tap with no dictation ahead of it: no type set at all
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.deepEqual(session.sets, [], "a tap alone sets no type");
+  // a dictation: exclusive while it runs
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(session.type, "play-and-record", "dictating still stops other apps' music");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(session.type, "ambient", "after the dictation the audio mixes with music");
+  assert.ok(!session.sets.includes("auto"), "never handed back as auto");
+  // a tap afterwards leaves it ambient
+  const before = session.sets.length;
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.equal(session.type, "ambient");
+  assert.equal(session.sets.length, before);
+  // and a second dictation takes record again
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(session.type, "play-and-record");
 });
 
 test("a sound's hand back leaves a listening that started meanwhile on record", async () => {
@@ -6109,7 +6146,7 @@ test("a sound's hand back leaves a listening that started meanwhile on record", 
   await settle();
   page.clock.advance(D.END_MS * 2);
   await settle();
-  assert.equal(session.type, "auto");
+  assert.equal(session.type, "ambient");
 });
 
 test("a sound asked for while its context is still starting plays if it runs in time, and is dropped if not", async () => {

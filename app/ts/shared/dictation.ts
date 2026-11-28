@@ -1574,7 +1574,7 @@
       took = false;
       try {
         const session = win.navigator.audioSession;
-        if (session && session.type === "playback") session.type = "auto";
+        if (session && session.type === "playback") session.type = "ambient";
       } catch (error) {}
     }
     // the own context is put to rest whatever its state reads, as the microphone's is (audioPrime):
