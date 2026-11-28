@@ -22,12 +22,16 @@ type Fake = { tag: string; children: Fake[]; className: string; textContent: str
               addEventListener(type: string, fn: (e?: unknown) => void): void; setAttribute(k: string, v: string): void;
               appendChild(c: Fake): void; append(...c: Fake[]): void; type?: string };
 function fake(tag = "div"): Fake {
-  const el: Fake = { tag, children: [], className: "", hidden: false, value: "", attrs: {}, events: {},
-    addEventListener(type, fn) { this.events[type] = fn; }, setAttribute(k, v) { this.attrs[k] = v; },
-    appendChild(c) { this.children.push(c); }, append(...c) { this.children.push(...c); },
-    get textContent() { return this._text; }, set textContent(v: string) { this._text = v; if (v === "") this.children = []; },
-  } as unknown as Fake;
-  (el as unknown as { _text: string })._text = "";
+  let text = "";
+  const el: Fake = {
+    tag, children: [], className: "", hidden: false, value: "", attrs: {}, events: {},
+    addEventListener(type: string, fn: (e?: unknown) => void) { this.events[type] = fn; },
+    setAttribute(k: string, v: string) { this.attrs[k] = v; },
+    appendChild(c: Fake) { this.children.push(c); },
+    append(...c: Fake[]) { this.children.push(...c); },
+    get textContent() { return text; },
+    set textContent(v: string) { text = v; if (v === "") this.children = []; },
+  };
   return el;
 }
 
