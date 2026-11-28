@@ -1074,7 +1074,10 @@ answered (told by _settle_ends), its requests for an OK, its blocked steps,
 the record and the handoff list all go to it (_card_for). A call no subagent
 followed is let go (the same ask, its answer ignored) when the agent has no
 turn open and no cycle open after a hand-over finishes or a cycle ends
-(_let_go_if_quiet), and once as the agent starts, so an old call is never
+(_let_go_if_quiet), asked only if, when the binder comes to it, nothing waits
+behind it and the agent is still quiet (_still_quiet: a call a later turn or cycle
+made is never dropped before its subagent's take, and the end of that turn or cycle
+lets go instead), and once as the agent starts, so an old call is never
 taken. With no call, a call the board refused, a board that does not know the
 ask (asked no more by this agent), or one that cannot be reached, a subagent
 started in a conversation woken after its handoff whose brief (the Agent call's
@@ -1799,7 +1802,8 @@ class Orchestrator:
                                         # agent moved it with also (move_worker), so a later run keeps them
         self._bind_lock = threading.Lock()      # guards the two tables above and nothing else (taken after _ask_lock)
         self._record_workers_lock = threading.Lock()    # one write of the record's workers at a time
-        self._binds = queue.Queue()     # jobs for the binder, in order: ("take" or "let go", key, task, _Binding)
+        self._binds = queue.Queue()     # jobs for the binder, in order: ("take", "let go" or "let go if still quiet",
+                                        # key, task, _Binding)
         self._solo = threading.Lock()   # held while a card or a message is sent again in a turn of its own (_alone)
         self._sending = threading.Lock()    # one message sent at a time, numbered in that order (_prompt, _Hand.sent)
         self._sent = 0
@@ -4494,7 +4498,9 @@ class Orchestrator:
     def _binder(self):
         """Ask the board, one job at a time in the order they came, which card
         the agent named for a subagent that started (a "take"), or only to let
-        a call no subagent followed go (a "let go": the answer is ignored). A
+        a call no subagent followed go (a "let go", whose answer is ignored; the
+        one queued as the agent went quiet, "let go if still quiet", is passed
+        over when _still_quiet says no). A
         take ties the subagent to the card the board gave, if any, and the
         record then holds it (_record_workers). A board that cannot be reached
         leaves the subagent with the card of its turn, with a line in the log,
@@ -4558,6 +4564,8 @@ class Orchestrator:
         return True
 
     def _bind_one(self, job, task, binding):
+        if job == "let go if still quiet" and not self._still_quiet():
+            return      # a later turn or cycle may have named a card this would drop: its own end lets go instead
         if not self._worker_card_known:
             if job == "take":
                 self._tie_to_note(task, binding)
@@ -4609,7 +4617,20 @@ class Orchestrator:
         if not self._worker_card_known or client is None:
             return
         if client.turns_open() == 0 and not client.cycle_open():
-            self._binds.put(("let go", None, None, None))
+            self._binds.put(("let go if still quiet", None, None, None))
+
+    def _still_quiet(self):
+        """Whether the let-go _let_go_if_quiet queued may be asked now that the
+        binder has come to it, perhaps after slow takes: no job waits behind it
+        (a take there is of a subagent a later turn or cycle started, whose call
+        it would drop before that take, and the end of that turn or cycle queues
+        a let-go of its own), and the agent still has no turn and no cycle open
+        (one that opened since may have named a card for a subagent it is yet to
+        start, and its end queues one too). So a let-go only ever drops calls of
+        turns and cycles that ended before it, and the last one is always asked.
+        True with no program, as before."""
+        client = self.client
+        return self._binds.empty() and (client is None or (client.turns_open() == 0 and not client.cycle_open()))
 
     def _named_card(self, key, task, wait):
         """The card the agent named for a subagent, or None: the binding under

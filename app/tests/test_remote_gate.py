@@ -14,10 +14,11 @@ answered by the gate, or refused.
   routes    anything outside the agent's routes is 403, the board's reading,
             the Mac's files, the page's reading of a magic box, the folder
             routes and the Mac's own remote routes among them; a card's Done,
-            Dock, Close, branch and status, earlier messages and links are the
-            lane's own cards' alone, by box=; a link joins two cards of the
-            lane, from= and to= each once; the lane's links and a search are
-            handed the lane and answer it alone; an attachment, GET
+            Dock, Close, Bin, branch and status, earlier messages and links are
+            the lane's own cards' alone, by box=; a Bin restore is for a card
+            in the Bin of the lane, and the Bin's list is handed the lane; a
+            link joins two cards of the lane, from= and to= each once; the
+            lane's links and a search are handed the lane and answer it alone; an attachment, GET
             /uploads/NAME, is let through by box= alone, a card of the lane,
             and a refusal names it /uploads/, never the file
   door      the setup program needs no key and is the skill's own; a pairing
@@ -280,7 +281,7 @@ class Gate(unittest.TestCase):
         for method, path in (("POST", "/reply"), ("POST", "/note"), ("POST", "/working"), ("POST", "/ping"),
                              ("POST", "/title"), ("POST", "/testing"), ("POST", "/park"), ("POST", "/progress"),
                              ("POST", "/context"), ("POST", "/doing"), ("POST", "/tag"), ("POST", "/untag"),
-                             ("POST", "/done"), ("POST", "/dock"), ("POST", "/close"),
+                             ("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("POST", "/bin"),
                              ("POST", "/props"), ("GET", "/props"), ("GET", "/thread"), ("GET", "/links")):
             with self.subTest(route=path, method=method):
                 self.assertTrue(self.reached(method, path, "box=m1", key=self.demo))
@@ -291,7 +292,7 @@ class Gate(unittest.TestCase):
                 self.assertEqual(call(self.gate, method, path, "box=m1")[0], 401)
         self.assertTrue(self.reached("POST", "/reply", "box=m2", key=self.notes))
         # a card's own lane is the only one that answers, whichever lane's key asks
-        for method, path in (("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("GET", "/props"),
+        for method, path in (("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("POST", "/bin"), ("GET", "/props"),
                              ("POST", "/props"), ("GET", "/thread"), ("GET", "/links")):
             with self.subTest(route=path, method=method, key="notes"):
                 self.assertTrue(self.reached(method, path, "box=m2", key=self.notes))
@@ -301,7 +302,8 @@ class Gate(unittest.TestCase):
         for method, path in (("GET", "/done"), ("GET", "/dock"), ("GET", "/close"),
                              ("POST", "/thread"), ("PUT", "/props"), ("DELETE", "/props"),
                              ("GET", "/link"), ("GET", "/unlink"), ("POST", "/links"), ("POST", "/links/all"),
-                             ("POST", "/search"), ("PUT", "/link")):
+                             ("POST", "/search"), ("PUT", "/link"), ("GET", "/bin/restore"), ("PUT", "/bin"),
+                             ("DELETE", "/bin"), ("POST", "/bin/restore/all")):
             with self.subTest(route=path, method=method):
                 self.assertEqual(call(self.gate, method, path, "box=m1&from=m1&to=m6", key=self.demo)[0], 403)
         self.nothing_behind()
@@ -328,6 +330,41 @@ class Gate(unittest.TestCase):
         self.assertEqual(call(self.gate, "POST", "/link", "from=m1&to=m6", key=self.notes)[0], 403)
         self.assertEqual(call(self.gate, "POST", "/unlink", "from=m2&to=m1", key=self.notes)[0], 403)
         self.assertEqual(len(self.routes.scopes), 5)
+
+    def test_a_restore_is_the_keys_for_a_card_in_the_bin_of_its_lane_alone(self):
+        # the "binned" rule: exactly one box=, and a card in the Bin whose project is the key's lane
+        server._state["bin"] = [{"card": {"id": "m7", "project": "demo"}, "ts": 2.0, "at": 0},
+                                {"card": {"id": "m8", "project": "notes"}, "ts": 1.0, "at": 0},
+                                {"card": {"id": "m9", "project": "mine"}, "ts": 1.0, "at": 0},
+                                {"card": {"id": "m10"}, "ts": 1.0, "at": 0}]
+        self.assertTrue(self.reached("POST", "/bin/restore", "box=m7&agent=x", key=self.demo))
+        self.assertTrue(self.reached("POST", "/bin/restore", "box=m8", key=self.notes))
+        self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "notes", "server": "lab", "operator": True})
+        # a card on the board, another lane's card in the Bin, the Mac's, one with no project (the Mac's), a missing
+        # card, none, two, and the same one twice
+        for query in ("box=m1", "box=m2", "box=m8", "box=m9", "box=m10", "box=nope", "box=", "", "agent=x",
+                      "box=m7&box=m8", "box=m8&box=m7", "box=m7&box=m7", "box=m7&box=nope", "box=m1&box=m7"):
+            with self.subTest(query=query):
+                self.assertEqual(call(self.gate, "POST", "/bin/restore", query, key=self.demo)[0], 403, query)
+        self.assertEqual(call(self.gate, "POST", "/bin/restore", "box=m7", key=self.notes)[0], 403)
+        self.assertEqual(call(self.gate, "POST", "/bin/restore", "box=m7")[0], 401)
+        self.assertEqual(call(self.gate, "POST", "/bin/restore", "box=m7", key=self.server_key)[0], 401)
+        self.assertEqual(len(self.routes.scopes), 2)
+        # the question the gate asks: the project of a card in the Bin, and nothing for any other
+        board = server._RemoteBoard()
+        self.assertEqual([board.bin_lane(bid) for bid in ("m7", "m8", "m9", "m10", "m1", "nope", "")],
+                         ["demo", "notes", "mine", "facilitator", None, None, None])
+        # and a card in the Bin is no card on the board
+        self.assertIsNone(board.box_lane("m7"))
+
+    def test_the_bin_list_is_handed_the_lane_whatever_it_names(self):
+        for query in ("", "project=notes", "box=m2", "box=m1&project=demo"):
+            with self.subTest(query=query):
+                self.assertTrue(self.reached("GET", "/bin", query, key=self.demo))
+                self.assertEqual(self.routes.scopes[-1]["facilitator.remote"],
+                                 {"lane": "demo", "server": "lab", "operator": True})
+        self.assertEqual(call(self.gate, "GET", "/bin", "")[0], 401)
+        self.assertEqual(call(self.gate, "GET", "/bin", "", key=self.server_key)[0], 401)
 
     def test_every_links_reading_is_the_lanes_own(self):
         # /links by card (above, with the other by-box routes); all of a lane's links are handed the lane,

@@ -11,7 +11,7 @@ up: m1 and m2 on the facilitator lane, m3 on demo's.
   refused   a level it does not know answers 400 in words and keeps nothing; a
             follow-up (a rule on card.done) may carry a sound as a reminder does
   edit      a sound is set, changed and taken away by an edit, alone or with
-            other fields; a follow-up's (a rule's) edit refuses it
+            other fields; a follow-up's (a rule's) is edited the same way
   post      the post a reminder makes carries its sound, a snoozed one too,
             and the agent's own reading of the post does not
   rings     the reply to the claim that handed the post over rings it, once, in
@@ -284,11 +284,13 @@ class Edit(Base):
         row = self.listed()[0]
         self.assertEqual((row["sound"], row["left"]), ("attention", 5))
 
-    def test_a_follow_ups_edit_refuses_it(self):
+    def test_a_follow_ups_sound_is_edited_as_a_rules_is(self):
         sid = self.schedule({"text": "x", "after": "m2", "latest": "2026-11-10T17:00"})[1]["id"]
         status, said = self.edit(sid, {"sound": "gentle"})
-        self.assertEqual(status, 400, said)
-        self.assertIn("cancelling it and setting another", said["error"])
+        self.assertEqual((status, said["sound"], said["edited"]), (200, "gentle", True), said)
+        self.assertEqual(self.kept()[0]["sound"], "gentle")
+        status, said = self.edit(sid, {"sound": None})
+        self.assertEqual((status, "sound" in said), (200, False), said)
         self.assertNotIn("sound", self.kept()[0])
 
     def test_a_once_reminder_let_go_as_it_posts_has_nothing_to_edit_and_its_post_keeps_its_sound(self):

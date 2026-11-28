@@ -37,6 +37,11 @@ const make = async (title: string, project = "facilitator"): Promise<string> => 
 const all: () => Promise<AllLinksAnswer> = () => get("/links/all");
 const pairs: (list: AllLinksAnswer["links"]) => string[][] = list => list.map(l => [l.from, l.to]);
 const ids: (list: { id: string }[]) => string[] = list => list.map(c => c.id);
+// an agent: curl sends no Origin and no Sec-Fetch-Site
+async function agentPost(route: string) {
+  const r = await fetch(board.origin + route, { method: "POST" });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
 
 test("a board with no links answers empty lists and the board's clock", async () => {
   const was = Date.now() / 1000;
@@ -70,7 +75,7 @@ test("every link oldest first and every card it touches, across lanes, each card
   assert.ok(!ids(read.cards).includes(lone), "a card with no link is not in it");
   for (const card of read.cards) {
     // sound and rang are the card's finished-work sound and its last ring (c0a400aa)
-    assert.deepEqual(Object.keys(card), ["id", "title", "project", "section", "made", "changed", "branch", "status", "tags", "workDone", "sound", "rang", "settled"]);
+    assert.deepEqual(Object.keys(card), ["id", "title", "project", "section", "made", "changed", "branch", "status", "tags", "workDone", "sound", "rang", "settled", "parent", "children", "pinnedTs"]);
     assert.deepEqual(card, await get(`/props?box=${card.id}`), `${card.id} reads as /props reads it`);
   }
   const byId = Object.fromEntries(read.cards.map(x => [x.id, x]));
@@ -79,6 +84,35 @@ test("every link oldest first and every card it touches, across lanes, each card
   assert.equal(byId[b].branch!.value, "v0/phase-one");
   assert.equal(byId[b].status!.value, "building");
   assert.equal(byId[c].branch, null);
+});
+
+test("a nested pair and a pinned card carry parent, children and pinnedTs exactly as /props reads them", async () => {
+  const a = await make("Nested all: the card above");
+  const b = await make("Nested all: the first card under it");
+  const c = await make("Nested all: the second card under it");
+  const apart = await make("Nested all: linked but not nested");
+  await post(`/link?from=${b}&to=${a}&agent=claude`);
+  await post(`/link?from=${apart}&to=${a}&agent=claude`);
+  assert.equal((await agentPost(`/nest?box=${b}&under=${a}&agent=claude`)).status, 200);
+  assert.equal((await agentPost(`/nest?box=${c}&under=${a}&agent=claude`)).status, 200);
+  await post(`/pin?box=${a}&v=1`);
+  type Nested = { parent: { id: string; title: string; section: string } | null; children: { id: string }[]; pinnedTs: number };
+  const read = await all();
+  const byId = Object.fromEntries(read.cards.map(x => [x.id, x as typeof x & Nested]));
+  assert.deepEqual([a, b, c, apart].filter(id => !ids(read.cards).includes(id)), [], "a nest is a link, so both ends are in the reading");
+  assert.equal(byId[a].parent, null);
+  assert.deepEqual(byId[a].children.map(x => x.id), [b, c], "in board order; the card that is only linked is no child");
+  assert.ok(byId[a].pinnedTs > 0);
+  assert.deepEqual(byId[b].parent, { id: a, title: "Nested all: the card above", section: "doing" });
+  assert.deepEqual([byId[b].children, byId[b].pinnedTs], [[], 0]);
+  assert.deepEqual([byId[apart].parent, byId[apart].children, byId[apart].pinnedTs], [null, [], 0], "a link alone is no nesting");
+  for (const card of read.cards) assert.deepEqual(card, await get(`/props?box=${card.id}`), `${card.id} reads as /props reads it`);
+  // marked Done, a card hangs under none and is no card's child
+  await post(`/done?box=${b}&v=1`);
+  const after = Object.fromEntries((await all()).cards.map(x => [x.id, x as typeof x & Nested]));
+  assert.equal(after[b].parent, null);
+  assert.deepEqual(after[a].children.map(x => x.id), [c]);
+  await agentPost(`/unnest?box=${c}&agent=claude`);
 });
 
 test("renaming a card or moving it reads as it is now, and an unlink leaves the reading", async () => {

@@ -158,6 +158,11 @@ SETUP_VERSION = 30
 # the first version of an operator (this Mac's or a server's) that answers the board's question to move a
 # worker it runs to another card (WORKER_OP); an earlier one is told so in plain words and never asked
 WORKER_MOVE_VERSION = 60
+# the first version of an operator (this Mac's or a server's) that takes the card an agent named for a subagent by the
+# name of the worker that starts (POST /worker-card/take with worker=); an earlier one takes the agent's oldest call
+# whatever starts, and the board then forgets every other, so for such an operator the board keeps one call of an
+# agent waiting at a time (server.py, _worker_card_one_at_a_time)
+WORKER_NAME_VERSION = 78
 SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
 SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
@@ -255,6 +260,10 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # carries settle=1, which /reply's query passes through whole),
 # and puts one of its lane's cards in Done, Docked or Closed as on this Mac, where
 # a green card holds the move until its green ends (/done, /dock and /close, by the card),
+# and, when the person asks, puts one of its lane's cards in the Bin and brings it back
+# (/bin, by the card, which the board refuses for a green card; /bin/restore, "binned": box=
+# one card in the Bin of the lane, which the "box" rule cannot name, since a card in the Bin
+# is on no board), and lists its lane's cards in the Bin (GET /bin, handed the lane),
 # and sets and reads a card's branch and status (/props, by the card) and reads its
 # earlier messages (/thread, by the card),
 # and links two of its lane's cards and takes a link away (/link and /unlink, "link": from= and to=
@@ -294,6 +303,7 @@ AGENT_ROUTES = {
     ("POST", "/rule/snooze"): "box", ("GET", "/rules/all"): "project", ("GET", "/rules/history"): "own",
     ("GET", "/rules/events"): "own",
     ("POST", "/done"): "box", ("POST", "/dock"): "box", ("POST", "/close"): "box",
+    ("POST", "/bin"): "box", ("GET", "/bin"): "own", ("POST", "/bin/restore"): "binned",
     ("GET", "/props"): "box", ("POST", "/props"): "box", ("GET", "/thread"): "box",
     ("POST", "/link"): "link", ("POST", "/unlink"): "link", ("GET", "/links"): "box",
     ("POST", "/nest"): "nest", ("POST", "/unnest"): "box",
@@ -341,6 +351,12 @@ def moves_workers(version) -> bool:
     """Whether an operator of this version, as its poll said it, answers the board's question to move a
     worker to another card (WORKER_MOVE_VERSION or later)."""
     return isinstance(version, str) and version.isdigit() and int(version) >= WORKER_MOVE_VERSION
+
+
+def names_workers(version) -> bool:
+    """Whether an operator of this version, as its poll said it, takes the card an agent named for a subagent by
+    the name of the worker that starts (WORKER_NAME_VERSION or later)."""
+    return isinstance(version, str) and version.isdigit() and int(version) >= WORKER_NAME_VERSION
 
 
 def _bytes(value, none=False) -> bool:
@@ -1395,11 +1411,13 @@ class Remote:
                 slot["answer"] = (200, item.get("answer"))
             slot["done"].set()
 
-    def version_of(self, sid: str):
-        """The version the server's operator last sent with a poll, or None
-        for a server that has sent none (the link program of before the operator)."""
+    def version_of(self, sid):
+        """The version the operator of a machine last sent with a poll since the
+        board started: sid is a server's id, or None for this Mac. None when it
+        has sent none (the link program of before the operator, an operator not
+        heard from yet) and for a server the board does not know."""
         with self._lock:
-            ch = self.channels.get(sid)
+            ch = self.channels.get(sid) if sid else self.mac
             return ch.version if ch is not None else None
 
     async def poll(self, sid: str, answers, gone: asyncio.Event, hold: float = HOLD, version=None,
@@ -1900,7 +1918,8 @@ class RemoteGate:
 
     board is the server's side of it: board.remote (the Remote, or None when
     the board keeps no servers), board.projects(server id), board.box_lane
-    (box), board.first_name() (the first word of the profile's name, or None),
+    (box), board.bin_lane (box, the project of a card in the Bin),
+    board.first_name() (the first word of the profile's name, or None),
     board.lane_cards(lane) (the lane's own cards, as the operator reads them)
     and board.wanted(server id) (that server's wanted lanes), each taking the
     board's lock itself, and board.log(kind, **fields). A line names a route
@@ -2041,6 +2060,10 @@ class RemoteGate:
             ok = all(len(end) == 1 for end in ends)
             if ok:
                 ok = [await self._in_thread(self.board.box_lane, end[0]) for end in ends] == [lane, lane]
+        elif rule == "binned":
+            # a card in the Bin is on no lane's board (box_lane), so a restore asks the Bin's own
+            boxes = query.get("box") or []
+            ok = len(boxes) == 1 and await self._in_thread(self.board.bin_lane, boxes[0]) == lane
         else:
             boxes = query.get("box") or []
             ok = len(boxes) == 1 and await self._in_thread(self.board.box_lane, boxes[0]) == lane
