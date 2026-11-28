@@ -839,7 +839,8 @@ workers were started for, since the restart ended those workers too, and an
 agent whose record names workers (or cut-off workers it was not told of yet) is
 brought back for that alone. The workers the record names move to cut_off_workers
 as the conversation is picked up (with any left from an earlier opening, without
-doubles: by ID, else by card and name), and workers is empty; the workers of a card
+doubles: by ID, else by card and name; a worker a network drop killed before the
+restart is among those left, Workers below), and workers is empty; the workers of a card
 a crash hands straight back are named by that message instead. The agent is told
 of each card's, in the hand-over of the card when the lane still holds it (a
 paragraph after the line saying its earlier turn was lost), in the crash message
@@ -956,7 +957,8 @@ workers a quit cut off. A Claude worker that ended stays in the same list, marke
 ended with how it ended (and the card's last reply as read then), until its result
 settles (posted, held, dropped or told to the agent); a restart does not carry
 it on, but tells the agent its end was not posted (_restore_ended, cards.late_text),
-and a result held because the person wrote first is kept as held_cards. A Codex subagent (a call naming a thread with the activity
+and a result held because the person wrote first is kept as held_cards. A worker a
+dropped network killed is the exception: it is cut off, not ended (below). A Codex subagent (a call naming a thread with the activity
 started or interacted, acp.py) is one too: it keeps the agent from going off and is
 wound down before a handoff, and its end posts nothing itself, since its result
 comes through late work, below. A run resumed in a new conversation of the client
@@ -1019,6 +1021,32 @@ and the lane does not hold it, since the result never saw them, as the turn's
 check for new words does for a reply. A result not posted for such words is
 said, with the words, in the card's next hand-over (cards.result_held_text),
 whose answer carries it.
+
+A worker a dropped network killed. When the internet drops, a Claude Code worker's
+own requests to Anthropic fail, and after ten tries over about three minutes
+Claude Code ends it as failed, with the words "Agent terminated early due to an API
+error" and then the API's own, which the client keeps with the end
+(acp.WORKER_INFO's error) and acp.worker_network_lost reads. No one chose that end,
+and the agent itself lives on through a drop, so no pick-up ever carries the worker
+on: it is cut off, as a quit cuts one off, and not finished. It has no result, so
+nothing is posted for it, and its card stays green (_dropped, which live_cards and
+_nothing_running count, so the agent does not go off and a due handoff or the
+operator's own update waits) until the agent is told to carry it on. The record
+names it in cut_off_workers from its death, so a quit or a restart before then
+carries it on through the pick-up above, and a crash message names it for the card
+it stopped on (_fail). Once one of the agent's own servers answers again, and the
+agent is quiet (no turn and no cycle of its own open, nothing of its own for
+WORKER_SETTLE seconds, which gives Claude Code's own cycle, the one that hands the
+agent the failure, the chance to carry the worker on first: a run of its ID that
+starts takes it out of _dropped, _subagent_started), the agent is told, in one
+message with no card attached for each card (_tell_dropped,
+_tell_workers_cut_off), the words of a worker a quit cut off but saying that the
+connection to Anthropic's server was lost and is back (cards.NETWORK_CUT). What the
+agent writes in answer is posted nowhere, and the worker's own end, when it comes,
+is posted on its card as any worker's is. A card the board no longer shows is left
+out. A worker that failed for any other reason (overload, a usage limit, an error
+of its own) ends as any other does, and one the person or the agent stopped stays
+stopped.
 
 The card a subagent is for. An agent starts a subagent for a card it is not
 answering, or in a model cycle, which has no card: so it names the card first,
@@ -1821,6 +1849,9 @@ class Orchestrator:
                                         # (acp.WORKER_INFO); its card is _card_for's, which the record's workers hold
         self._results = []              # the _Results not settled yet: pending, posting, or the agent being told
         self._settling_ends = False     # a thread waits to tell the agent of workers' ends no cycle answered
+        self._dropped = []              # {card, name, id, call} of each Claude Code worker a network drop killed that the
+                                        # agent is not told to carry on yet (_worker_ended, _tell_dropped); under _ask_lock
+        self._telling_dropped = False   # a thread waits for the connection to come back and the agent to be quiet
         self._held_cards = set()        # cards whose next hand-over says a result for them was not posted
         self._cut_off_workers = []      # the record's cut-off workers this agent is still to be told of (_take_up_again)
         self._results_cv = threading.Condition(self._ask_lock)      # a result's state changed
@@ -2667,7 +2698,8 @@ class Orchestrator:
         """Tell the agent, with no card attached, that Facilitator quit while
         workers it started for this card were running (cards.workers_cut_off_text;
         workers is none for a card the agent answered itself and held its turn
-        open on for a worker). held_open: a turn of its own on the card was
+        open on for a worker). With cause cards.NETWORK_CUT it is a network drop
+        that stopped them while the agent itself lived on (_tell_dropped). held_open: a turn of its own on the card was
         open (cards.cut_off_cards' told), and it is told to finish what it was
         doing for the card there itself too. The lane holds no claim on the
         card (the agent's
@@ -2801,8 +2833,12 @@ class Orchestrator:
         leaves them to be told again (_finish_told, _finish)."""
         if not hand.workers or self.stopping.is_set():
             return
+        self._cut_off_let_go(hand.workers)
+
+    def _cut_off_let_go(self, workers):
+        """The record lets go of workers (record workers: card, name, ID) in its cut_off_workers."""
         with self._cut_off_lock:
-            told = {_worker_id(one) for one in hand.workers}
+            told = {_worker_id(one) for one in workers}
             kept = [one for one in self._own().get("cut_off_workers") or []
                     if not (isinstance(one, dict) and isinstance(one.get("card"), str) and isinstance(one.get("name"), str)
                             and _worker_id(one) in told)]
@@ -4147,7 +4183,8 @@ class Orchestrator:
         """The cards of this lane with work running now, as the board is told them (Lanes sends the lists, see the
         top of this file): the card of each worker (a subagent running, a paused one included; one whose card the
         board has not said yet counts for no card, so a worker named for card B never shows on the card of the
-        turn that started it), of each result not posted yet (pending or posting, its card known), of each card
+        turn that started it), of each result not posted yet (pending or posting, its card known), of each worker a network drop killed that the
+        agent is not told to carry on yet (_dropped), of each card
         the agent is being told of an end for (_telling, which covers the seconds between a result and the message
         that replaces it) and of each piece of late work (_late_work); the card of a command still running after
         its turn, for an agent that never starts a turn by itself, and of a message turn that holds no claim (the
@@ -4171,6 +4208,7 @@ class Orchestrator:
                     live.update(self._also_cards(key, one))
             live.update(r.card for r in self._results
                         if r.state in ("pending", "posting") and r.card is not None and r.later is None)
+            live.update(one["card"] for one in self._dropped)
             live.update(card for card, count in self._telling.items() if count > 0)
             live.update(card or self._last_card for card, _, _ in self._late_work if card or self._last_card)
             if self._asking is not None:
@@ -4419,6 +4457,16 @@ class Orchestrator:
             for other in earlier:
                 del self._workers[other]
             self._pause_refs.pop(ident, None)       # a later run of a paused worker: its end is measured afresh
+            carried = [one for one in self._dropped if ident and one.get("id") == ident]
+            if carried:
+                self._dropped = [one for one in self._dropped if one not in carried]
+        if carried:
+            # a worker a network drop stopped runs again before the agent was told of it: the agent carried it on
+            # itself (Claude Code's own cycle told it of the failure), so it is not told of it, and the record lets go
+            self._cut_off_let_go(carried)
+            self.owner.note("the agent carried on a worker a network drop stopped by itself, so it is not told of it "
+                            "(lane %s)" % self.lane)
+            self._live()
         if earlier:
             self._record_workers()
             self._live()
@@ -4750,8 +4798,12 @@ class Orchestrator:
         end (_cycle_ended), else a message telling the agent of it once it is
         quiet (_settle_ends). The card's last reply is read at once, on a
         thread of its own (_read_ref), before the agent can write about the
-        end, so a reply the agent then posts there itself is told apart. An
-        end that is only a pause (acp.PAUSED: the worker waits on background
+        end, so a reply the agent then posts there itself is told apart. A
+        Claude Code worker that failed because its own requests failed on a
+        dropped network (acp.worker_network_lost) is cut off, not finished: it
+        has no result, its card stays on the list of cards with work running, and
+        the agent is told to carry it on once the connection is back (_drop,
+        _tell_dropped). An end that is only a pause (acp.PAUSED: the worker waits on background
         work of its own) is none: the worker runs on, and nothing is posted
         or told for it; its next end is its real one, measured from the
         card's last reply as it was at the pause (_read_pause), so what the
@@ -4791,23 +4843,33 @@ class Orchestrator:
                 why = "a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)" % self.lane
             # it ended on its own: an earlier run's stop (one a quit cut off, say) no longer holds (_note_list)
             self._note_stopped(key, ident, False)
+        dropped, wake = False, False
         if why is None:
             task = info.get("id") or info.get("task")
             with self._bind_lock:
                 binding = self._bindings.get(key)
-            result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"], status)
-            result.since = info.get("handed")
-            if kept is not None and kept["run"] == info.get("run"):
-                result.kept = kept      # the same run that paused: no later run came in between
-            result.ident = (gone or {}).get("id") or info.get("id")
-            result.call = (gone or {}).get("call") or info.get("call")
-            if binding is not None and not binding.done.is_set():
-                # it ended within moments of starting, before the board said which card the agent named for it: the
-                # card of its turn holds until that is known (_read_ref), ahead of its card's last reply
-                result.later = (key, task)
-            with self._results_cv:
-                self._results.append(result)
-                start, self._settling_ends = not self._settling_ends, True
+            card = self._card_for(key, task, info["tag"], wait=False)
+            if status == "failed" and info.get("kind") != "thread" and card is not None and not self.stopping.is_set() \
+                    and (binding is None or binding.done.is_set()) and acp.worker_network_lost(info.get("error")):
+                # its own requests failed on a dropped network, which no one chose: it is cut off, as a quit cuts one
+                # off, and no result is made for it (_drop)
+                dropped, wake = True, self._drop(card, gone, info)
+                why = ("a worker was cut off by a network drop, so the agent is told to carry it on once the "
+                       "connection is back (lane %s)" % self.lane)
+            else:
+                result = _Result(card, info["run"], key, info["name"], status)
+                result.since = info.get("handed")
+                if kept is not None and kept["run"] == info.get("run"):
+                    result.kept = kept      # the same run that paused: no later run came in between
+                result.ident = (gone or {}).get("id") or info.get("id")
+                result.call = (gone or {}).get("call") or info.get("call")
+                if binding is not None and not binding.done.is_set():
+                    # it ended within moments of starting, before the board said which card the agent named for it: the
+                    # card of its turn holds until that is known (_read_ref), ahead of its card's last reply
+                    result.later = (key, task)
+                with self._results_cv:
+                    self._results.append(result)
+                    start, self._settling_ends = not self._settling_ends, True
         self._record_workers()
         self._live()        # its card stays on the list while its result waits (below); one stopped leaves
         if gone is not None and not self.stopping.is_set() and gone.get("reported") != "cut off":
@@ -4817,13 +4879,15 @@ class Orchestrator:
             if not gone.get("reported"):
                 self._keep_card(gone.get("id"), card)
                 self._work_event("worker", "started", card, ident)
-            self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED else "finished")
+            self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED or dropped else "finished")
         if gone is not None and gone.get("kind") != "thread":
             self._run_starts.pop(key, None)     # a later run has a key of its own; a Codex subagent's keeps it (_late)
         self._paused_runs.pop((gone or {}).get("id") or info.get("id"), None)     # its real end: no run goes on
         if result is None:
             if why:
                 self.owner.note(why)
+            if wake:
+                self._start_thread(self._tell_dropped)
             return
         targets = [(self._read_ref, (result,))] + ([(self._settle_ends, ())] if start else [])
         for target, args in targets:
@@ -5274,6 +5338,110 @@ class Orchestrator:
                 thread = threading.Thread(target=self._settle_ends, daemon=True)
                 thread.start()
                 self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    # -- workers a network drop killed
+    def _start_thread(self, target):
+        thread = threading.Thread(target=target, daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _drop(self, card, gone, info):
+        """A Claude Code worker a dropped network killed (_worker_ended) is kept as one cut off: in _dropped, which
+        holds its card green and the agent from going off, with no doubles (by its ID), and in the record's
+        cut_off_workers, so a quit or a restart before the agent is told of it carries it on as it does a worker the
+        quit itself cut off (_take_up_again). True when the thread that tells the agent of it (_tell_dropped) is not
+        running and is to be started."""
+        found = {"card": card, "name": (gone or info).get("name") or "",
+                 **{name: value for name, value in (("id", (gone or {}).get("id") or info.get("id")),
+                                                    ("call", (gone or {}).get("call") or info.get("call"))) if value}}
+        with self._ask_lock:
+            if all(_worker_id(other) != _worker_id(found) for other in self._dropped):
+                self._dropped.append(found)
+            wake, self._telling_dropped = not self._telling_dropped, True
+        with self._cut_off_lock:
+            kept = [one for one in self._own().get("cut_off_workers") or [] if isinstance(one, dict)]
+            if all(not (isinstance(one.get("card"), str) and _worker_id(one) == _worker_id(found)) for one in kept):
+                self._record_own(cut_off_workers=kept + [dict(found)])
+        self._live()
+        return wake
+
+    def _wait_for_network(self):
+        """Wait until one of the agent's own servers (agents.own_servers) answers, as _network_back does after a turn
+        failed on a dropped network, but with no ordinary failure to give: True at once when the servers cannot be
+        known or one answers at the first try, else once one does (BACKOFF's steps); False when the operator ends first."""
+        servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
+                                     self.folder)
+        if not servers or any(reachable(one) for one in servers):
+            return not self.stopping.is_set()
+        self.owner.note("the network to the agent's server is down, so workers a drop stopped wait for it (lane %s)"
+                        % self.lane)
+        step = 0
+        while not self.stopping.wait(BACKOFF[min(step, len(BACKOFF) - 1)]):
+            if any(reachable(one) for one in servers):
+                return True
+            step += 1
+        return False
+
+    def _tell_dropped(self):
+        """Workers a network drop killed (_dropped) are carried on once the connection is back and the agent is quiet,
+        no turn and no cycle of its own open and nothing of its own for WORKER_SETTLE seconds, so Claude Code's own
+        cycle, which hands it the failure, has the chance to carry them on first (_subagent_started then takes them
+        out). Then, for each card, one message with no card attached names them with their IDs and the rules
+        (_tell_workers_cut_off, cards.NETWORK_CUT), and its answer is posted nowhere. A worker whose ID runs again
+        and a card the board no longer shows are left out; the workers leave _dropped only once the message is
+        sent, so the card never leaves the list of cards with work running in between. An end that comes while this
+        runs is told by it too, or starts it again."""
+        try:
+            if not self._wait_for_network():
+                return
+            while not self.stopping.wait(1):
+                with self._ask_lock:
+                    if not self._dropped:
+                        self._telling_dropped = False       # an end that comes after this starts the thread again
+                        return
+                client = self.client
+                if client is None or client.turns_open() or client.cycle_open() \
+                        or client.own_idle_seconds() < WORKER_SETTLE:
+                    continue
+                with self._ask_lock:
+                    due = list(dict.fromkeys(one["card"] for one in self._dropped))
+                for card in due:
+                    if not self._tell_dropped_card(card):
+                        return
+        except Exception:
+            with self._ask_lock:
+                self._telling_dropped = False
+            raise
+
+    def _tell_dropped_card(self, card):
+        """_tell_dropped's message for one card's workers; False when the agent failed or was stopped."""
+        with self._ask_lock:
+            mine = [dict(one) for one in self._dropped if one["card"] == card]
+            running = {one.get("id") for one in self._workers.values() if one.get("id")}
+        told = [one for one in mine if one.get("id") not in running]
+        if told and self._ref_of(card) is None:
+            if not self.stopping.is_set():
+                self.owner.note("workers a network drop stopped were started for a card the board no longer shows, so "
+                                "the agent is not told of them (lane %s)" % self.lane)
+            told = []
+            if self.stopping.is_set():
+                return False
+        try:
+            if told:
+                self._tell_workers_cut_off(card, told, None, False, False, cards.NETWORK_CUT)
+                if not self.stopping.is_set():
+                    self.owner.note("told an agent to carry on %d worker(s) a network drop stopped (lane %s)"
+                                    % (len(told), self.lane))
+        finally:
+            if not self.stopping.is_set():
+                with self._ask_lock:
+                    self._dropped = [one for one in self._dropped
+                                     if not any(_worker_id(one) == _worker_id(gone) for gone in mine)]
+                left = [one for one in mine if one not in told]
+                if left:
+                    self._cut_off_let_go(left)      # not told of (a run again, a card gone): the record lets go of them
+                self._live()
+        return not self.stopping.is_set()
 
     # -- what the agent reports: every usage report is seen here as it arrives, in order,
     # between turns as well, so the last one kept is the agent's latest
@@ -6369,7 +6537,7 @@ class Orchestrator:
         with self._ask_lock:
             if self._asking is not None or self._requests or self._early or self._owed or self._stray \
                     or self._gathering or self._late_gathering or self._late_work or self._results \
-                    or self._settling_ends or (self._workers and not workers_ok):
+                    or self._dropped or self._settling_ends or (self._workers and not workers_ok):
                 return False
         with self._ask_lock:
             apart = workers_ok and bool(self._workers)      # the workers' own steps are left out
@@ -6440,6 +6608,9 @@ class Orchestrator:
                     "%s %s" % (one[0], one[2]) for one in self._late_work)) if self._late_work else ""),
                 ("_results", "%d: %s" % (len(self._results), _rows(
                     "%s %s" % (one.card, one.state) for one in self._results)) if self._results else ""),
+                ("_dropped", "%d: %s" % (len(self._dropped), _rows(
+                    acp.one_line(one.get("name") or one.get("id") or "", 40) for one in self._dropped))
+                 if self._dropped else ""),
                 ("_settling_ends", "True" if self._settling_ends else ""),
                 ("_workers", "%d running: %s" % (len(self._workers), _rows(
                     acp.one_line(one.get("name") or key, 40) for key, one in self._workers.items()))
@@ -6585,6 +6756,12 @@ class Orchestrator:
                 lost = [{name: one[name] for name in ("name", "id", "path") if one.get(name)}
                         for one in self.client.subagents()
                         if recorded.get(one["id"], self._card_of(one["tag"])) in (None, failing.card)]
+                # a worker a network drop killed before this failure, not carried on yet: the record names it for the
+                # card too, which a crash message's workers are left out of at the pick-up
+                with self._ask_lock:
+                    killed = [one for one in self._dropped if one["card"] == failing.card]
+                lost += [{name: one[name] for name in ("name", "id") if one.get(name)} for one in killed
+                         if not one.get("id") or all(one["id"] != other.get("id") for other in lost)]
                 crashed = {"card": failing.card, "reason": self.failed, "count": count,
                            "subagents": lost, "lines": self.client.stderr_tail(), "quiet": quiet}
                 if count < FAILS_PER_CARD:

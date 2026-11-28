@@ -265,6 +265,10 @@ AGAIN_NOTE = ("The operator restarted while you were working on this card, so yo
 # clause starting a sentence), {cause} (inside one), {back} (what is open again) and {stop} (what the refusal of a
 # stopped worker comes from); _say fills them.
 QUIT = "Facilitator quit"
+# the one cause that did not stop the agent: the connection to Anthropic's server was lost while it ran workers (Claude
+# Code only; Codex never comes here), which stopped them part-way, and the agent itself lived on, so what is "open
+# again" is the connection, not the agent (lanes.py, Orchestrator._tell_dropped)
+NETWORK_CUT = "the connection to Anthropic's server was lost"
 NETWORK_WORDS = acp.CLAUDE_NETWORK_WORDS
 
 
@@ -289,9 +293,10 @@ def cause_words(reason, agent="claude"):
 def _say(template, cause=None):
     cause = cause or QUIT
     quit_ = cause == QUIT
+    back = ("Facilitator is open again" if quit_ else "The connection is back" if cause == NETWORK_CUT
+            else "Your agent is running again")
     return (template.replace("{Cause}", cause[:1].upper() + cause[1:]).replace("{cause}", cause)
-            .replace("{back}", "Facilitator is open again" if quit_ else "Your agent is running again")
-            .replace("{stop}", "the quit" if quit_ else "that stop"))
+            .replace("{back}", back).replace("{stop}", "the quit" if quit_ else "that stop"))
 
 
 CARRY_ON_FOR = ("{Cause} while you were working, which stopped you part-way. Your last step may have run partly "

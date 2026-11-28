@@ -330,8 +330,9 @@ SUBAGENT_STARTS = ("started", "interacted")
 # task and run (a Claude worker's), the Agent call that first started it (call), its ID (a Claude worker's task, a
 # Codex one's thread), its path (Codex) and its kind: "task" (Claude Code's) or "thread" (Codex's). handed is the
 # time (wall clock) of the cycle that handed the worker's report back before Claude Code said the worker ended,
-# else None
-WORKER_INFO = ("name", "tag", "task", "run", "call", "id", "path", "kind", "prompt", "handed")
+# else None. error is Claude Code's own words for a worker that ended failed (the end's error, or its notice's
+# summary), else None: worker_network_lost reads them to tell a worker a dropped network killed
+WORKER_INFO = ("name", "tag", "task", "run", "call", "id", "path", "kind", "prompt", "handed", "error")
 # what a client that takes background subagents declares at initialize, in clientCapabilities' _meta: the
 # Claude agent then answers a prompt when the model is done writing, while a background subagent it started
 # goes on (its air-extension.js, clientSupportsAirCapability, which reads version and capabilities here;
@@ -451,7 +452,11 @@ def plan_used_up(kind, error):
 # down. Nothing is matched in the text. A pin change must re-check the two signs: test_operator_acp.py fails
 # whenever the pinned codex-acp is not the one named in CODEX_CUT_OFF_CHECKED_ACP. A pin change that alters
 # Claude Code's words is a one-line update here, and test_operator_acp.py fails whenever the pinned SDK is
-# not the one named in CLAUDE_NETWORK_WORDS_CHECKED_SDK.
+# not the one named in CLAUDE_NETWORK_WORDS_CHECKED_SDK. The same words tell a worker the network killed: Claude
+# Code ends a worker whose own requests fail ten times with "Agent terminated early due to an API error: " and
+# then the same API words (task_updated's error, task_notification's summary, which also holds the worker's name
+# before them, so the words are looked for only after WORKER_API_ERROR). That start was checked against the same
+# pinned SDK (CLAUDE_NETWORK_WORDS_CHECKED_SDK), so a pin change re-checks it with the words.
 CODEX_CUT_OFF_CHECKED_ACP = "2.12.1"
 CLAUDE_NETWORK_WORDS_CHECKED_SDK = "0.3.331"
 CLAUDE_NETWORK_WORDS = (
@@ -473,6 +478,7 @@ CLAUDE_NETWORK_WORDS = (
     "ENOTFOUND",
 )
 CODEX_NETWORK_ERRORS = ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected")
+WORKER_API_ERROR = "Agent terminated early due to an API error: "      # before the API words of a worker that failed
 
 
 def network_lost(kind, error):
@@ -493,6 +499,17 @@ def network_lost(kind, error):
             return any(name in found for name in CODEX_NETWORK_ERRORS)
         return found in CODEX_NETWORK_ERRORS
     return False
+
+
+def worker_network_lost(words):
+    """Whether words, Claude Code's own for a worker that ended failed (WORKER_INFO's error), say its own requests
+    failed because the network dropped: WORKER_API_ERROR and then, anywhere after it, one of CLAUDE_NETWORK_WORDS.
+    Words before its last appearance (a worker's own name holds any text) never count; any other failure, a
+    usage limit and None are not."""
+    if not isinstance(words, str):
+        return False
+    start = words.rfind(WORKER_API_ERROR)
+    return start >= 0 and any(found in words[start + len(WORKER_API_ERROR):] for found in CLAUDE_NETWORK_WORDS)
 
 
 def clock():
@@ -1893,7 +1910,7 @@ class Client:
         """A Codex subagent's entry: kind thread, its ID the thread, prompt its brief when the call that
         spawned it holds it."""
         return {"name": name, "tag": tag, "task": None, "run": None, "background": True, "id": thread, "call": None,
-                "path": path, "kind": "thread", "prompt": prompt, "handed": None}
+                "path": path, "kind": "thread", "prompt": prompt, "handed": None, "error": None}
 
     def _tell_workers(self, started, ended):
         """The operator told of Codex's subagents that started (on_subagent,
@@ -2081,7 +2098,8 @@ class Client:
                         tag = self._tags.get(call, done["tag"]) if call else done["tag"]
                         ended = (done["key"], {"name": done["name"], "tag": tag, "task": task, "run": run,
                                                "background": True, "id": task, "call": done.get("call"),
-                                               "path": None, "kind": "task", "prompt": None, "handed": None})
+                                               "path": None, "kind": "task", "prompt": None, "handed": None,
+                                               "error": None})
                 if ended is None:
                     return
             elif kind == "task_updated":
@@ -2095,6 +2113,10 @@ class Client:
             else:
                 ended, status = (key, one), message.get("status")
             if ended is not None:
+                if status == "failed":
+                    # Claude Code's words for why it failed: the change's error, or the notice's summary
+                    words = patch.get("error") if kind == "task_updated" else message.get("summary")
+                    ended[1]["error"] = words if isinstance(words, str) else None
                 status = self._worker_over(task, ended, status, run)
         self._tell_task(began, started, ended, status)
 
@@ -2142,7 +2164,8 @@ class Client:
             "task": task, "run": run, "background": background, "seq": self._live_seq,
             "id": task, "call": origin, "path": None, "kind": "task",
             # the brief of the Agent call that started this run (None for a run a SendMessage call carried on)
-            "prompt": ((self._calls.get(call) or {}).get("prompt") if call else None), "handed": None}
+            "prompt": ((self._calls.get(call) or {}).get("prompt") if call else None), "handed": None,
+            "error": None}
         self._tasks[task] = key
         kept = {o["task"] for o in self._subagents.values()} | set(self._waiting)
         _trim_but(self._tasks, CALLS_KEPT, kept)
