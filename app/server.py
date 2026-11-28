@@ -1580,6 +1580,36 @@ Endpoints:
                                Nothing heard is written down: the log lines say
                                the provider, the card, how long, how many bytes
                                and how the session ended
+  POST /speech/hold?device=D&end=E&held=MS[&by=W&kind=K&err=N&mic=MS&idle=1&pieces=N]
+                               -> {ok}: how one press-and-hold of speech to
+                               text ended, sent by the page once when the
+                               listening closes, whether or not any sound was
+                               sent. device is board (the Mac's browser), app
+                               (the Mac app) or phone; end is early (the hold
+                               ended before the microphone opened), asked (the
+                               same, the microphone taking 1.5 s or more, so
+                               the browser's question was on screen), denied
+                               (the microphone was refused), error (the
+                               microphone failed or the listening ended with
+                               no hold ending it), opened (listened, sent no
+                               sound) or sent; by is what ended the hold
+                               (release, blur, hidden, cap...), kind the board's
+                               or page's name for how the listening closed (the
+                               log line's reason), err
+                               the microphone's error name, held and mic whole
+                               milliseconds (how long the hold lasted and how
+                               long the microphone took to open, mic left out
+                               when it never did), idle=1 when the page had
+                               been idle 10 minutes or more, pieces the pieces
+                               of audio sent. Every field is checked against its
+                               own words or whole number and any other is a 400
+                               with nothing written. One log line, speechhold,
+                               and nothing else: no audio, words or key. At
+                               most 60 lines a minute; the rest are answered
+                               the same and counted on the next line (dropped).
+                               Only the board's own pages on this Mac and the
+                               signed-in phone may ask; an agent, the agent
+                               door or the operator is a 403
   GET  /profile             -> {name, email, emailYes, work, timeZone,
                                picture, complete}: who uses this board, kept in
                                profile.json beside state.json, readable only by this account, and
@@ -22099,6 +22129,54 @@ async def _post_speech_start(q: Query, _):
     return 200, answer
 
 
+HOLD_DEVICES = ("board", "app", "phone")
+HOLD_ENDS = ("early", "asked", "denied", "error", "opened", "sent")
+HOLD_WORD = re.compile(r"[a-z]{0,16}", re.ASCII)
+HOLD_KIND = re.compile(r"[a-z-]{0,24}", re.ASCII)
+HOLD_ERR = re.compile(r"[A-Za-z]{0,40}", re.ASCII)
+HOLD_NUMBER = re.compile(r"[0-9]{1,9}", re.ASCII)
+# speechhold lines in one CLIENT_WINDOW, from every page together, as the pages' other
+# reports are capped: a person makes a few holds a minute, and a page caught in a loop
+# cannot fill the log. The rest are dropped and counted on the next line written
+HOLD_PER_MINUTE = 60
+_hold_minute = [0.0, 0, 0]   # when the minute began, the lines written in it, the reports dropped
+_hold_lock = threading.Lock()
+
+
+def _post_speech_hold(q: Query, _):
+    """How one hold of speech to text ended (see POST /speech/hold): the page's
+    own fields, each checked, one log line, nothing kept. A field the page was
+    never meant to send, or one outside its words, is a 400 and nothing is
+    written, so a request cannot carry anything else into the log. Past
+    HOLD_PER_MINUTE a report is answered as any other and only counted."""
+    if q.agent or q.operator or not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    fields = {"device", "end", "held", "by", "kind", "err", "mic", "idle", "pieces"}
+    device, end = q.one("device"), q.one("end")
+    by, kind, err = q.one("by"), q.one("kind"), q.one("err")
+    held, mic, pieces, idle = q.one("held"), q.one("mic"), q.one("pieces"), q.one("idle")
+    if (not set(q) <= fields or any(len(q.get(name) or []) > 1 for name in fields)
+            or device not in HOLD_DEVICES or end not in HOLD_ENDS
+            or not HOLD_WORD.fullmatch(by) or not HOLD_KIND.fullmatch(kind) or not HOLD_ERR.fullmatch(err)
+            or not HOLD_NUMBER.fullmatch(held) or (mic and not HOLD_NUMBER.fullmatch(mic))
+            or (pieces and not HOLD_NUMBER.fullmatch(pieces)) or idle not in ("", "1")):
+        return 400, {"error": "bad hold report"}
+    with _hold_lock:
+        now, dropped = time.monotonic(), 0
+        if now - _hold_minute[0] >= CLIENT_WINDOW:
+            dropped = _hold_minute[2]
+            _hold_minute[:] = [now, 0, 0]
+        if _hold_minute[1] >= HOLD_PER_MINUTE:
+            _hold_minute[2] += 1
+            return 200, {"ok": True}
+        _hold_minute[1] += 1
+    _info("speechhold", device=device, end=end, held_ms=int(held),
+          **({"mic_ms": int(mic)} if mic else {}), **({"by": by} if by else {}),
+          **({"reason": kind} if kind else {}), **({"err": err} if err else {}),
+          idle=idle == "1", pieces=int(pieces or 0), dropped=dropped or None)
+    return 200, {"ok": True}
+
+
 def _speech_whole(sid: str, body: bytes) -> dict | None:
     """The refusal for a body that is not whole audio for the session it is sent
     to, or None: 16-bit samples for a session on PCM, whole length-led packets for
@@ -25033,6 +25111,7 @@ ROUTES = [
     Route("/speech/start", _speech_route(_post_speech_start), methods=["POST"]),
     Route("/speech/audio", _speech_route(_post_speech_audio, SPEECH_PIECE_MAX), methods=["POST"]),
     Route("/speech/end", _speech_route(_post_speech_end, SPEECH_PIECE_MAX), methods=["POST"]),
+    Route("/speech/hold", _endpoint(_post_speech_hold), methods=["POST"]),
     # the update: what it has reached, the yes that starts it, Remind me later
     Route("/update", _endpoint(_get_update), methods=["GET"]),
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),

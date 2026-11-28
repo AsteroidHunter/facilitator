@@ -647,6 +647,9 @@ interface DictationTarget {
 // the clock holds and listenings run on: the page's own, or a test's
 interface DictationClock {
   now(): number;
+  // the wall clock, in ms, which keeps counting while the page is frozen in the background
+  // (now may not); a page's idle time is read from it, and from now where it is not given
+  wall?(): number;
   wait(ms: number, fn: () => void): number;
   cancel(timer: number): void;
 }
@@ -839,6 +842,27 @@ interface DictationSessionOptions {
   loading?(target: DictationTarget, look: DictationLook): void;
   // the provider in use, whose own lines a failure is said in
   provider?(): string;
+  // told once when each hold ends, how it ended (see holdReport in dictation.ts)
+  report?(report: DictationHoldReport): void;
+}
+// how one hold ended, sent to the board's log once and never carrying audio, words or a key.
+// end: early (the hold ended before the microphone opened), asked (the same, the microphone
+// having taken ASK_MS or more, so the browser's question was on screen), denied (the
+// microphone was refused), error (the microphone failed, or the board ended the listening, the
+// name in err and kind), opened (it listened and sent no sound), sent (it sent sound).
+// by is what ended the hold (release, blur, hidden, cap and so on, empty when nothing did),
+// held the ms it lasted, mic the ms the microphone took to open (-1 when it never did),
+// idle whether the page had been idle IDLE_MS or more before it, pieces the pieces of audio sent
+interface DictationHoldReport {
+  device: "board" | "app" | "phone";
+  end: "early" | "asked" | "denied" | "error" | "opened" | "sent";
+  by: string;
+  kind: string;
+  err: string;
+  held: number;
+  mic: number;
+  idle: boolean;
+  pieces: number;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -918,6 +942,16 @@ interface DictationRun {
   enc: DictationOpusRun | null;
   packets: DictationPacket[];
   flushing: boolean;
+  // for the hold's report (holdReport): when it began, when the microphone answered, when and
+  // by what the hold ended, the microphone's error name, the pieces of audio posted, and
+  // whether the page had been idle before it
+  startedAt: number;
+  micAt: number;
+  endedAt: number;
+  endBy: string;
+  err: string;
+  pieces: number;
+  idle: boolean;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
@@ -1023,6 +1057,8 @@ interface DictationApi {
   OFFLINE_MS: number;
   STUCK_MS: number;
   OPEN_MS: number;
+  ASK_MS: number;
+  IDLE_MS: number;
   WAKE_MS: number;
   PIECE_MS: number;
   PIECE_MAX: number;
@@ -1050,6 +1086,8 @@ interface DictationApi {
   CUE_LEVEL: number;
   CUE_NOTES: Record<DictationCue, CueNote[]>;
   line(kind: string, platform: DictationPlatform, provider?: string): string | null;
+  // the url a hold's report is posted to (POST /speech/hold)
+  holdReportUrl(held: DictationHoldReport): string;
   playCue(ctx: BaseAudioContext, kind: DictationCue, when: number): number;
   resampler(from: number, to?: number): (input: Float32Array) => Float32Array;
   toPcm16(samples: Float32Array): Int16Array;
