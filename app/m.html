@@ -5986,14 +5986,18 @@ function pinMenuOpen(row){
 // frame. a row more than FAR_ABOVE list heights above where its section is scrolled to, or
 // more than FAR_BELOW below it, is marked .far, and the stylesheet (m.html) keeps what is
 // inside it out of style, layout and paint. the row keeps its box and its fixed size, so
-// everything that walks, measures or scrolls to rows reads what it always read. a row that
+// everything that walks, measures or scrolls to rows reads what it always read. that size
+// is one of two, a full row's or a short row's (a settled card, an answered question card),
+// and each row is counted at its own, so the rows below a short one are never taken for
+// higher than they stand, and a row standing in the list is never marked. a row that
 // is not marked is drawn as it was, so a mark that is missed or late costs a drawing and
 // never leaves a ticket empty. a section's marks follow its scroll, its rows as they come,
 // go and move (renderTickets), the section about to be drawn (tikBeforeDraw,
 // card-logic.js), which is out of layout and is marked at the place it was left at, and
 // the list's height and the section once it is drawn, read before the frame is painted
 const FAR_ABOVE = 1.5, FAR_BELOW = 2.5;
-let farStride = 0, farPad = 0, farWell = 0, farWaiting = false;   // a row and its gap, a section's top padding and the list's height in px; 0 until measured
+const SHORT_ROW = .62;   // a short row's share of a full one: the .62 of .trow.short in m.html
+let farStride = 0, farShort = 0, farPad = 0, farWell = 0, farWaiting = false;   // a full row and its gap, a short row and its gap, a section's top padding and the list's height in px; 0 until measured
 const farPlace = new WeakMap();   // section -> where it was last seen scrolled to
 const farKept = new WeakMap();    // section -> the marks it holds: its first and last drawn row, and its row count
 // a section the sheet draws, or any section while the sheet is not cutting them (tikDrawSections, card-logic.js)
@@ -6012,28 +6016,39 @@ function markFarRows(pane, again = false){
   const nodes = pane.children, kept = first + " " + last + " " + nodes.length;
   if (!again && farKept.get(pane) === kept) return;
   farKept.set(pane, kept);
+  // the stretch is the one full rows would stand in. each row is placed by the rows above it, so many full
+  // and so many short, and is far only when it stands wholly outside the stretch. with no short row this
+  // marks the rows before `first` and after `last`, as counting full rows alone does
+  const from = farPad + first * farStride, to = farPad + last * farStride;
+  let fulls = 0, shorts = 0;
   for (let i = 0; i < nodes.length; i++){
     // in Doing a question card's row stands in a .qkid, the same height as the row
     const row = nodes[i].classList.contains("trow") ? nodes[i] : nodes[i].firstElementChild;
     if (!row || !row.classList.contains("trow")) continue;
-    const far = i < first || i > last;
+    const top = farPad + fulls * farStride + shorts * farShort;
+    if (row.classList.contains("short")) shorts++; else fulls++;
+    const far = farPad + fulls * farStride + shorts * farShort <= from || top > to;
     if (row.classList.contains("far") !== far) row.classList.toggle("far", far);
   }
 }
 function markAllFarRows(again = false){
   for (const pane of document.querySelectorAll("#tiksheet > .tikpane")) markFarRows(pane, again);
 }
-// a row's pitch, a section's top padding and the list's height, read off a section that is drawn
+// a full row's and a short row's pitch, a section's top padding and the list's height, read off a section that is drawn
 function measureFarRows(){
   const well = document.getElementById("tiklist");
   if (!well) return false;
   const pane = Array.from(document.querySelectorAll("#tiksheet > .tikpane")).find(p => paneDrawn(p) && p.querySelector(".trow"));
-  const row = pane?.querySelector(".trow");
+  // a full row's size is read off the first row that is not short; a section of short rows only gives it by its first row's
+  const row = pane?.querySelector(".trow:not(.short)") || pane?.querySelector(".trow");
   if (!pane || !row || !row.offsetHeight) return false;
   // the row's size as laid out, a fraction of a pixel where the page is scaled, and not
   // offsetHeight, which rounds it and puts the last of a thousand rows hundreds of pixels out
-  const style = getComputedStyle(pane);
-  farStride = (parseFloat(getComputedStyle(row).height) || row.offsetHeight) + (parseFloat(style.rowGap) || 0);
+  const style = getComputedStyle(pane), gap = parseFloat(style.rowGap) || 0;
+  const tall = parseFloat(getComputedStyle(row).height) || row.offsetHeight;
+  const full = row.classList.contains("short") ? tall / SHORT_ROW : tall;
+  farStride = full + gap;
+  farShort = full * SHORT_ROW + gap;
   farPad = parseFloat(style.paddingTop) || 0;
   farWell = well.clientHeight || innerHeight;
   return true;
