@@ -140,6 +140,13 @@
   // the person's answer to the browser's question, or on a board that does not
   // answer
   const OPEN_MS = 3000;
+  // a hold that ended before the microphone opened, the microphone taking this long or more
+  // to answer: the browser's question about it was on screen (a microphone that is allowed
+  // opens in well under a second)
+  const ASK_MS = 1500;
+  // a page that has had no hold for this long is idle: the iPhone asks about the microphone
+  // again after ten idle minutes
+  const IDLE_MS = 10 * 60 * 1000;
   // while the microphone is open, its audio context's clock is looked at this often:
   // a clock that has not moved since the last look is a context that draws nothing,
   // so no audio reaches the worklet, and it is started again (openMic)
@@ -595,6 +602,9 @@
     let cur: DictationRun | null = null;
     // set when an encoder failed or the board could not decode: the rest of the page's life is 16-bit audio
     let opusOff = false;
+    // when the page last had a hold end (its load, until the first), on the wall clock
+    const wall = () => (o.clock.wall ? o.clock.wall() : o.clock.now());
+    let lastHold = wall();
 
     // a POST, answered or not: null for a request that got no answer, whether the
     // link failed, or the limit (when one is given) passed with the answer, its body
@@ -728,6 +738,39 @@
     // said so itself, and the page that its listening is over. A listening a
     // send has taken (takeWords) puts none of its words in the box: they are handed
     // to that send, in the order they came, before the page is told
+    // the hold ended, by what: the first thing that ends it counts
+    function ended(r: DictationRun, why: string) {
+      if (r.endedAt) return;
+      r.endedAt = o.clock.now();
+      r.endBy = why;
+    }
+
+    // One report of how the hold ended, when the listening closes, whatever closed it: the
+    // board's log then says why a hold sent no sound, where it had only said that a
+    // listening began and ended. Nothing in it is audio, words or anything the person
+    // typed: an outcome, two names, times and counts. Never allowed to break a listening.
+    function holdReport(r: DictationRun, kind: string) {
+      const now = o.clock.now();
+      lastHold = wall();
+      if (!o.report) return;
+      let end: DictationHoldReport["end"];
+      if (kind === "blocked") end = "denied";
+      else if (r.err) end = "error";
+      else if (!r.spoke) {
+        // never listened: a hold that ended while the microphone was not open or the board
+        // had not answered, or a listening the board or the link ended
+        end = !r.endedAt ? "error" : (!r.micAt || r.micAt >= r.endedAt) && (r.micAt || now) - r.startedAt >= ASK_MS ? "asked" : "early";
+      } else end = r.pieces > 0 ? "sent" : "opened";
+      try {
+        o.report({
+          device: "board", end, by: r.endBy, kind, err: r.err,
+          held: Math.max(0, Math.round((r.endedAt || now) - r.startedAt)),
+          mic: r.micReady ? Math.max(0, Math.round(r.micAt - r.startedAt)) : -1,
+          idle: r.idle, pieces: r.pieces,
+        });
+      } catch (error) {}
+    }
+
     function close(r: DictationRun, kind: string) {
       if (cur !== r) return;
       r.seen = r.next - 1;
@@ -768,6 +811,7 @@
       if (r.id && r.landed !== null) r.left = o.compose.shownText(r.target.ta);
       const said = line(kind, o.platform, o.provider ? o.provider() : "");
       if (said) o.note(r.target, said, reported(said, kind));
+      holdReport(r, kind);
       const claim = r.claim;
       r.claim = null;
       if (claim) claim(r.taken.join(" "));
@@ -840,6 +884,8 @@
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
         hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
         opus: false, enc: null, packets: [], flushing: false,
+        startedAt: o.clock.now(), micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0,
+        idle: wall() - lastHold >= IDLE_MS,
       };
       cur = r;
       // no encoder is made while a listening is open
@@ -856,9 +902,11 @@
       const asked = !!(o.opus && o.opus.ok() && !opusOff);
       const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (asked ? "&audio=opus" : ""), null);
       let heard: DictationMic | null = null, refusal = "";
-      try { heard = await o.mic(); r.micReady = true; }
+      try { heard = await o.mic(); r.micReady = true; r.micAt = o.clock.now(); }
       catch (error) {
         const name = error && (error as Error).name;
+        r.micAt = o.clock.now();
+        r.err = typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
         refusal = name === "NotAllowedError" || name === "SecurityError" ? "blocked" : "quiet";
       }
       // the microphone opened after the hold ended: the board's session, if it
@@ -1004,6 +1052,7 @@
       r.sent.set(seq, sent);
       r.inFlight++;
       if (name === "end") r.endSent = true;
+      if (name === "audio") r.pieces++;
       // each piece of audio posted while the person talks is activity (the page's active minutes)
       if (name === "audio" && o.talked) o.talked();
       go(r, sent);
@@ -1096,6 +1145,7 @@
       if (cur !== r || r.state !== "listening") return;
       r.state = "ending";
       r.why = why;
+      ended(r, why);
       clear(r);
       closeMic(r);
       // the last words are coming: the record button says so until they land
@@ -1120,6 +1170,7 @@
     function end(why: string) {
       const r = cur;
       if (!r) return;
+      ended(r, why);
       // the device lost its network: from the phone, the Mac is out of reach;
       // on the Mac the board itself still answers, so the line is the
       // connection's, not the board's
@@ -1634,6 +1685,21 @@
     };
   }
 
+  // ---- how a hold ended, to the board's log -----------------------------------------
+  // One POST /speech/hold per hold, its fields in the query (a body would only be more to
+  // parse), sent when the listening closes. Kept alive past a page that is going away, and
+  // never waited for: a board that does not know the route (an older one) answers 404, and
+  // nothing is said of it.
+  function holdReportUrl(held: DictationHoldReport) {
+    const text = (name: string, value: string) => (value ? "&" + name + "=" + encodeURIComponent(value) : "");
+    return "/speech/hold?device=" + held.device + "&end=" + held.end + text("by", held.by) + text("kind", held.kind)
+      + text("err", held.err) + "&held=" + held.held + (held.mic >= 0 ? "&mic=" + held.mic : "")
+      + (held.idle ? "&idle=1" : "") + "&pieces=" + held.pieces;
+  }
+  function reportHold(win: Window & typeof globalThis, held: DictationHoldReport) {
+    try { Promise.resolve(win.fetch(holdReportUrl(held), { method: "POST", keepalive: true })).catch(() => {}); } catch (error) {}
+  }
+
   // ---- a page's wiring ----------------------------------------------------------
   // The holds and the listening put on a page, off until the board's reading
   // turns them on (setOn). On, the page's document carries the listeners in its
@@ -1649,6 +1715,7 @@
     const doc = env ? env.doc : document, win = env ? env.win : window;
     const clock: DictationClock = {
       now: () => win.performance.now(),
+      wall: () => Date.now(),
       wait: (ms, fn) => win.setTimeout(fn, ms),
       cancel: timer => win.clearTimeout(timer),
     };
@@ -1692,6 +1759,7 @@
         if (page.listens) page.listens(on);
       },
       provider: () => using,
+      report: held => reportHold(win, { ...held, device: page.platform === "phone" ? "phone" : win.facilitatorApp ? "app" : "board" }),
     });
     // the page's sounds started inside a press, or a held key's repeat
     const primeSounds = () => sounds.prime();
@@ -2209,8 +2277,8 @@
   }
 
   return {
-    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
-    WAKE_MS, CARET_FADE_MS, CARET_BACK_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, ASK_MS, IDLE_MS, PIECE_MS, PIECE_MAX,
+    holdReportUrl, WAKE_MS, CARET_FADE_MS, CARET_BACK_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
     line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, opusEncoder, session, wire, settings,
   };
 });

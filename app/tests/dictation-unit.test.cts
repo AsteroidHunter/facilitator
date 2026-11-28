@@ -258,7 +258,9 @@ function fakeMic() {
 
 // one listening without a page, on the stand-ins
 function oneSession(over: any = {}) {
-  const clock = fakeClock(), board = fakeBoard(over.reply, clock.now), compose = over.compose || fakeCompose();
+  const clock: any = fakeClock(), board = fakeBoard(over.reply, clock.now), compose = over.compose || fakeCompose();
+  // over.wall: a wall clock that moves apart from the page's own (the report's idle time)
+  if (over.wall) clock.wall = () => over.wall.at;
   const { mic, push } = fakeMic();
   const notes: string[] = [], steps: string[] = [], cues: string[] = [], looks: (string | null)[] = [];
   let shown = "b1";
@@ -273,6 +275,7 @@ function oneSession(over: any = {}) {
     loading: (to, look) => looks.push(look),
     provider: over.provider === undefined ? undefined : () => over.provider,
     opus,
+    report: over.report,
   });
   const ta = {};
   return { clock, board, compose, mic, push, notes, steps, cues, looks, talk, ta, opus,
@@ -708,8 +711,10 @@ test("a held space takes back its space and listens; the words land; letting go 
   page.keyup(key(" "));
   assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the microphone closes at the release");
   await settle();
-  assert.equal(page.board.asked.at(-1).url, "/speech/end?session=s1&got=0&seq=2");
-  assert.equal(page.board.asked.at(-1).body.byteLength, 1600 * 2, "the rest of the audio goes with the end");
+  // the hold's report, sent as the listening closes, comes after the end
+  const posted = page.board.asked.filter((e: any) => !e.url.startsWith("/speech/hold"));
+  assert.equal(posted.at(-1).url, "/speech/end?session=s1&got=0&seq=2");
+  assert.equal(posted.at(-1).body.byteLength, 1600 * 2, "the rest of the audio goes with the end");
   assert.deepEqual(page.compose.words(), ["So the build.", "Ship it."], "the last words land");
   assert.equal(page.compose.faint().at(-1), null, "and the box stops listening");
   assert.deepEqual(page.notes, []);
@@ -3919,7 +3924,7 @@ test("while a reply box listens its record button's red follows the audio speech
     // anywhere but the board's speech routes it already posts to
     assert.equal(page.audio.opened, 2, platform + ": one microphone a listening");
     assert.equal(page.audio.nodes.length, 2, platform + ": and one worklet");
-    assert.ok(page.board.urls().every((u: string) => /^\/speech\/(start|audio|end)\?/.test(u)), platform + ": " + page.board.urls().join(" "));
+    assert.ok(page.board.urls().every((u: string) => /^\/speech\/(start|audio|end|hold)\?/.test(u)), platform + ": " + page.board.urls().join(" "));
   }
   // with reduced motion the red stands still, half way up, and no frame paints it
   const still = await listeningPage({ frames: true, reduced: true });
@@ -7092,4 +7097,142 @@ test("on a page, the next listening's encoder is made SPARE_MS after a hold is o
   assert.equal(fake.made.length, 3, "made once it is at rest");
   await hold();
   assert.equal(startUrls(page.board)[2], "/speech/start?box=b1&hold=1&audio=opus");
+});
+
+// ---- how each hold ended, for the board's log ----------------------------------------
+
+// one hold on the stand-ins, the reports it made written down
+function reporting(over: any = {}) {
+  const reports: any[] = [];
+  const s = oneSession({ ...over, report: (r: any) => reports.push(r) });
+  return { ...s, reports };
+}
+
+test("a hold that sent sound reports one sent, with how long it lasted and how long the microphone took", async () => {
+  const s = reporting();
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.clock.advance(1000);
+  s.talk.end("release");
+  await settle();
+  assert.equal(s.reports.length, 1, "one report for the hold");
+  assert.deepEqual(s.reports[0], { device: "board", end: "sent", by: "release", kind: "", err: "",
+    held: D.PIECE_MS + 1000, mic: 0, idle: false, pieces: 1 });
+});
+
+test("a hold that listened and sent no sound reports opened", async () => {
+  const s = reporting();
+  s.start();
+  await settle();
+  s.clock.advance(300);
+  s.talk.end("release");
+  await settle();
+  assert.equal(s.reports.length, 1);
+  assert.equal(s.reports[0].end, "opened");
+  assert.equal(s.reports[0].pieces, 0);
+});
+
+test("a hold let go before the microphone opened reports early, and asked when the microphone took ASK_MS or more", async () => {
+  for (const [wait, end] of [[400, "early"], [D.ASK_MS + 500, "asked"]] as const) {
+    const open = deferred();
+    const s = reporting({ mic: () => open.promise });
+    s.start();
+    await settle();
+    s.clock.advance(100);
+    s.talk.end("release");
+    s.clock.advance(wait - 100);
+    open.resolve(s.mic);
+    await settle();
+    assert.equal(s.reports.length, 1, end + ": one report");
+    assert.equal(s.reports[0].end, end);
+    assert.equal(s.reports[0].by, "release");
+    assert.equal(s.reports[0].held, 100, "the hold lasted until it was let go");
+    assert.equal(s.reports[0].mic, wait, "the microphone's own time");
+    assert.equal(s.reports[0].pieces, 0);
+  }
+});
+
+test("a refused microphone reports denied with the error's name, and another failure reports error", async () => {
+  for (const [name, end, kind] of [["NotAllowedError", "denied", "blocked"], ["NotFoundError", "error", "quiet"]] as const) {
+    const s = reporting({ mic: async () => { throw Object.assign(new Error("no"), { name }); } });
+    s.start();
+    await settle();
+    assert.equal(s.reports.length, 1, name + ": one report");
+    assert.equal(s.reports[0].end, end);
+    assert.equal(s.reports[0].err, name);
+    assert.equal(s.reports[0].kind, kind);
+    assert.equal(s.reports[0].mic, -1, "no microphone opened");
+  }
+});
+
+test("a board that ends the listening with no hold ending it reports error with its kind", async () => {
+  const s = reporting({ reply: (url: string) => (url.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) });
+  s.start();
+  await settle();
+  assert.equal(s.reports.length, 1);
+  assert.equal(s.reports[0].end, "error");
+  assert.equal(s.reports[0].kind, "no-key");
+  assert.equal(s.reports[0].by, "");
+});
+
+test("the report says whether the page had been idle IDLE_MS before the hold, and a hold resets it", async () => {
+  const wall = { at: 1000 };
+  const s = reporting({ wall });
+  const hold = async () => {
+    s.start();
+    await settle();
+    s.talk.end("release");
+    await settle();
+  };
+  wall.at += D.IDLE_MS - 1;
+  await hold();
+  wall.at += 5000;
+  await hold();
+  wall.at += D.IDLE_MS;
+  await hold();
+  assert.deepEqual(s.reports.map((r: any) => r.idle), [false, false, true]);
+});
+
+test("a report that throws breaks nothing, and a session with none reports nothing", async () => {
+  const s = oneSession({ report: () => { throw new Error("broken"); } });
+  s.start();
+  await settle();
+  s.talk.end("release");
+  await settle();
+  assert.equal(s.talk.state(), "idle");
+  const quiet = oneSession();
+  quiet.start();
+  await settle();
+  quiet.talk.end("release");
+  await settle();
+  assert.equal(quiet.talk.state(), "idle");
+});
+
+test("on a page every hold posts one /speech/hold with its fields in the query and none of its words", async () => {
+  const page = fakePage({ reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.keyup(key(" "));
+  await settle();
+  const posts = page.board.asked.filter((e: any) => e.url.startsWith("/speech/hold"));
+  assert.equal(posts.length, 1);
+  assert.match(posts[0].url, /^\/speech\/hold\?device=board&end=opened&by=[a-z]+&held=\d+&mic=\d+&pieces=0$/);
+  assert.equal(posts[0].body, undefined, "no body");
+  // the phone's, as its url reads; the Mac app (window.facilitatorApp) says app
+  assert.equal(D.holdReportUrl({ device: "phone", end: "early", by: "release", kind: "", err: "", held: 90, mic: -1, idle: true, pieces: 0 }),
+    "/speech/hold?device=phone&end=early&by=release&held=90&idle=1&pieces=0");
+  const app = fakePage({ reply: () => undefined });
+  (app.win as any).facilitatorApp = {};
+  app.wiring.setOn(true);
+  app.keydown(key(" "));
+  app.clock.advance(D.HOLD_MS);
+  await settle();
+  app.keyup(key(" "));
+  await settle();
+  assert.ok(app.board.asked.some((e: any) => e.url.startsWith("/speech/hold?device=app&")));
 });
