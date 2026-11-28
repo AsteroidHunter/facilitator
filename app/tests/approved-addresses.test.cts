@@ -149,6 +149,8 @@ test("the row stands in General on the Mac and the phone, and the setting is the
     for (const id of ["setapprovedlist", "setapprovedin", "setapprovedadd", "setapprovednote"]) assert.match(general, new RegExp(`id="${id}"`), name);
     assert.doesNotMatch(general, /#432BFF|—/, name);
   }
+  // the phone's field takes 16px, or iOS zooms the whole page in when it is tapped and leaves it zoomed
+  assert.match(PHONE, /#setapprovedin\{font-size:16px\}/);
   const server = readFileSync(path.join(ROOT, "server.py"), "utf8");
   assert.match(server, /\|approvedaddresses\|/);
   assert.match(server, /if q\.agent:\n\s+return 403, \{"error": "only the person approves an address/);

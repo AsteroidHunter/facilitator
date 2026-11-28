@@ -1664,15 +1664,19 @@
 .setspeechkey{display:flex; align-items:center; gap:8px; min-width:0}
 .sp-pane .setspeechkey .setfield{flex:1 1 auto}
 /* General's Approved addresses (approvedAddressesField in card-logic.js): the list stands between the
-   row's words and its field, each address with Remove at its right, a line between them as the rows have */
+   row's words and its field, each address with Remove at its right, a line between them as the rows have
+   (on the Mac's box and the phone's drawer the rows' own line, top and bottom alike). an address that has
+   no room beside Remove keeps its line whole, and Remove goes under it at the right, where Add stands;
+   only an address wider than the whole row breaks, and then between its parts where it can */
 .sp-pane .setapprovedlist{margin:0; padding:0; list-style:none; min-width:0}
 .sp-pane .setapprovedlist[hidden]{display:none}
-.sp-pane .setapprovedlist li{display:flex; align-items:center; justify-content:space-between; gap:12px;
+.sp-pane .setapprovedlist li{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;
   padding:7px 0; border-top:var(--edge) solid var(--line)}
 .sp-pane .setapprovedlist li:last-child{border-bottom:var(--edge) solid var(--line)}
-.sp-mac .setapprovedlist li{border-color:rgba(0,0,0,.055)}
-.sp-pane .setapprovedlist .apaddr{min-width:0; overflow-wrap:anywhere; font:14px/1.35 var(--sans); color:var(--ink)}
-.setapprovedlist .sp-btn{flex:none; border:var(--edge) solid var(--line)}
+.sp-mac .setapprovedlist li{border-top:1px solid rgba(0,0,0,.055)}
+.sp-mac .setapprovedlist li:last-child{border-bottom:1px solid rgba(0,0,0,.055)}
+.sp-pane .setapprovedlist .apaddr{min-width:0; overflow-wrap:break-word; font:14px/1.35 var(--sans); color:var(--ink)}
+.setapprovedlist .sp-btn{flex:none; margin-left:auto; border:var(--edge) solid var(--line)}
 .sp-mac .setapprovedlist .sp-btn{border-color:rgba(0,0,0,.12)}
 .setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn, .setphonerow .sp-btn{flex:none; border:var(--edge) solid var(--line)}
 .sp-mac .setspeechkey .sp-btn, .sp-mac .setcheckrow .sp-btn, .sp-mac .setloginrow .sp-btn, .sp-mac .setphonerow .sp-btn{border-color:rgba(0,0,0,.12)}
