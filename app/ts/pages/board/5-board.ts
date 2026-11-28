@@ -11520,6 +11520,21 @@ activityStart();
   const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
   showHandoff();
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
+  // General, Approved addresses: the https addresses the magic box may show though they are on a
+  // tailnet or a home network (the approvedaddresses setting; approvedAddressesField in card-logic.js)
+  const approved = approvedAddressesField({
+    list: document.getElementById("setapprovedlist")!, input: document.getElementById<HTMLInputElement>("setapprovedin")!,
+    add: document.getElementById<HTMLButtonElement>("setapprovedadd")!, note: document.getElementById("setapprovednote")!,
+  }, {
+    save: list => {
+      if (list.length) settingsStore.setItem("approvedaddresses", JSON.stringify(list));
+      else settingsStore.removeItem("approvedaddresses");
+      return true;
+    },
+  });
+  const showApproved = () => approved.show(settingsStore.getItem("approvedaddresses"));
+  showApproved();
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("approvedaddresses")) showApproved(); });
   // Default orchestrator, one row for each agent above Harness saying whether it is signed in (agentSignInRows in
   // card-logic.js; GET /agent-sign-ins asks the operator's own check). read when Settings opens on
   // Default orchestrator and when it is chosen, and again after a sign-in; never on a timer. in the Mac app a row

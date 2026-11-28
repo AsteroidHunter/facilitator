@@ -7664,6 +7664,35 @@ ComposeFormat.preload();
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
   signIns.read();
 }
+// General, Approved addresses: the https addresses the magic box may show though they are on a
+// tailnet or a home network, the board's approvedaddresses setting (approvedAddressesField in
+// card-logic.js). Read from the board when the page starts and again when General is opened; an
+// add or a remove goes straight to the board, and one the board does not take goes back
+{
+  let kept: string | null = null, asked = 0;
+  const approved = approvedAddressesField({
+    list: document.getElementById("setapprovedlist")!, input: document.getElementById<HTMLInputElement>("setapprovedin")!,
+    add: document.getElementById<HTMLButtonElement>("setapprovedadd")!, note: document.getElementById("setapprovednote")!,
+  }, {
+    save: list => {
+      ++asked;
+      return fetch("/settings", { method: "POST", body: JSON.stringify({ approvedaddresses: list.length ? JSON.stringify(list) : null }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then((answer: SettingsAnswer) => { kept = answer.values.approvedaddresses || null; return true; });
+    },
+  });
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then((answer: SettingsAnswer | null) => {
+        if (mine !== asked || !answer || !answer.values) return;
+        kept = answer.values.approvedaddresses || null;
+        approved.show(kept);
+      }, () => {});
+  };
+  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", read);
+  read();
+}
 // Default orchestrator, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
 // phone show the same number. Read from the board when the page starts and again when

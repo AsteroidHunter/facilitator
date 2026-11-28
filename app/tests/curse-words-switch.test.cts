@@ -84,7 +84,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
     settingsPick: () => ({ show() {}, close() {} }),
     orchestratorPicks: () => ({ show() {}, close() {} }),   // the harness, model and effort picks, tested in orchestrator-picks.test.cts
-    handoffField: () => ({ show() {} }),     // the auto-handoff field, tested in auto-handoff-setting.test.cts
+    handoffField: () => ({ show() {} }), approvedAddressesField: () => ({ show() {} }),     // the auto-handoff field, tested in auto-handoff-setting.test.cts
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
     window: { addEventListener() {} },   // the page listens for the app's login and focus events
     agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),

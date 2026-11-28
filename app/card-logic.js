@@ -13465,6 +13465,98 @@ function handoffField(input, opts){
   };
 }
 
+// ---- the approved addresses -------------------------------------------------
+// Settings, General, Approved addresses: the https addresses the magic box's website kind may
+// show though they are on a tailnet, a home network or this computer (the approvedaddresses
+// setting, a JSON list of origins). Only these pages keep it; an agent's call to change it is
+// refused. Each entry is an origin (https, host, port): a pasted address with a path is kept as
+// its origin, and http is not taken. One list is drawn in els.list, each entry with Remove,
+// and one field and Add put another in; Enter in the field adds. opts.save takes the list after
+// an add or a remove and answers whether it was kept (a request that did not go through puts
+// the list back and says so). show takes the setting's value as the board keeps it
+const APPROVED_ADDRESS_MAX = 50;
+function approvedOrigin(text){
+  let said = String(text || "").trim();
+  if (!said || /[\s\\]/.test(said) || said.length > 300) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(said)) said = "https://" + said;
+  let url;
+  try { url = new URL(said); } catch (err){ return null; }
+  if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return null;
+  return url.origin;
+}
+function approvedList(value){
+  let listed = [];
+  try { listed = value ? JSON.parse(value) : []; } catch (err){ return []; }
+  if (!Array.isArray(listed)) return [];
+  const out = [];
+  for (const one of listed){
+    const origin = typeof one === "string" ? approvedOrigin(one) : null;
+    if (origin && !out.includes(origin)) out.push(origin);
+  }
+  return out;
+}
+function approvedAddressesField(els, opts){
+  let kept = [], busy = false;
+  const say = (words) => { els.note.textContent = words; };
+  function draw(){
+    els.list.textContent = "";
+    for (const origin of kept){
+      const row = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "apaddr";
+      name.textContent = origin;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "sp-btn apremove";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", "Remove " + origin);
+      remove.addEventListener("click", () => change(kept.filter(one => one !== origin), ""));
+      row.append(name, remove);
+      els.list.appendChild(row);
+    }
+    els.list.hidden = !kept.length;
+  }
+  function change(next, after){
+    if (busy) return;
+    busy = true;
+    const before = kept;
+    kept = next;
+    draw();
+    say("");
+    Promise.resolve(opts.save(next)).then(ok => ok, () => false).then(ok => {
+      busy = false;
+      if (ok){ if (after) say(after); return; }
+      kept = before;
+      draw();
+      say("Could not save. Try again.");
+    });
+  }
+  function add(){
+    const text = els.input.value.trim();
+    if (!text) return;
+    const origin = approvedOrigin(text);
+    if (!origin){ say("Only https addresses can be approved, such as https://bob.tail1234.ts.net."); return; }
+    if (kept.includes(origin)){ say("That address is already approved."); els.input.value = ""; return; }
+    if (kept.length >= APPROVED_ADDRESS_MAX){ say("The list is full."); return; }
+    els.input.value = "";
+    change([...kept, origin], "");
+  }
+  els.add.addEventListener("click", add);
+  els.input.addEventListener("keydown", e => {
+    if (imeKey(e)) return;
+    if (e.key === "Enter"){ e.preventDefault(); e.stopPropagation(); add(); }
+  });
+  els.input.addEventListener("input", () => say(""));
+  draw();
+  return {
+    show(value){
+      if (busy) return;
+      kept = approvedList(value);
+      draw();
+    },
+  };
+}
+
 // ---- the feedback box -------------------------------------------------------
 // Settings, Improvements holds a box to write feedback in, the same on the Mac
 // board and the phone (the markup is each page's own, in its #setsrc). It works

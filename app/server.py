@@ -930,6 +930,14 @@ Endpoints:
   POST /magic/close?box=ID  -> hide the box and keep what it holds; {ok, open}.
                                404 when the card has no box
   POST /magic/reopen?box=ID -> show it again; {ok, open}
+  GET  /magic/addresses     -> {approved: [origin, ...]}: the https addresses the
+                               person approved in Settings, which a website
+                               box may show though they are on a tailnet or
+                               the home network. Only the board's own pages
+                               and the signed-in phone change it (POST
+                               /settings, key approvedaddresses; an agent's
+                               call is a 403). The picture kind keeps the
+                               public-only rule
   GET  /magic?box=ID        -> {box, open, kind, title, rev, ts, shown}: what an
                                agent may read back. 404 when there is no box
   GET  /magic/body?box=ID   -> what the box holds, for the page, as JSON (with
@@ -1276,7 +1284,7 @@ Endpoints:
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
                                nothing stored, and an agent's call that names
-                               agentmodel, agentharness, agenteffort or autohandoff is a 403 with nothing
+                               agentmodel, agentharness, agenteffort, autohandoff or approvedaddresses is a 403 with nothing
                                stored: only the board's own pages and the
                                signed-in phone choose the agent model, harness
                                and effort and the auto-handoff threshold. seed=1 is a browser's one-time
@@ -12398,6 +12406,9 @@ class _MagicRefused(Exception):
 
 MAGIC_LOCAL_NAMES = (".local", ".localhost", ".internal", ".home.arpa", ".lan", ".ts.net")
 _MAGIC_SHARED_SPACE = ipaddress.ip_network("100.64.0.0/10")   # the tailnet's addresses
+APPROVED_SETTING = "approvedaddresses"
+APPROVED_MAX = 50              # addresses in the list
+APPROVED_ADDRESS_MAX = 300     # characters in one
 MAGIC_NOT_PUBLIC = "addresses on this computer or the home network cannot be shown"
 # the page is asked for as a browser asks for it, so the site answers with the
 # framing headers it would send the person's Chrome
@@ -12420,9 +12431,52 @@ def _magic_public(ip: str) -> bool:
     return addr.is_global and not addr.is_multicast and addr not in _MAGIC_SHARED_SPACE
 
 
-def _magic_address(text: str, resolve=None):
+def _magic_origin(host: str, port: int) -> str:
+    """The origin an approved address is kept as: https, the host in lower
+    case, and the port only when it is not 443."""
+    return "https://" + (f"[{host}]" if ":" in host else host) + ("" if port == 443 else f":{port}")
+
+
+def _approved_origin(text) -> str | None:
+    """An approved address as the origin it names (scheme, host, port), or None
+    when it is not one: https only, no name or password, no path beyond a
+    slash, no query. Any path under an approved origin is allowed, so none is kept."""
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    if not text or len(text) > APPROVED_ADDRESS_MAX or re.search(r"[\x00-\x20\x7f\\]", text):
+        return None
+    try:
+        url = urlparse(text)
+        port = url.port or 443
+    except ValueError:
+        return None
+    host = (url.hostname or "").rstrip(".").lower()
+    if (url.scheme != "https" or not host or url.username or url.password or url.path not in ("", "/")
+            or url.query or url.fragment or url.params or text.endswith("?") or text.endswith("#")):
+        return None
+    return _magic_origin(host, port)
+
+
+def _approved_addresses() -> tuple[str, ...]:
+    """The origins the person approved in Settings; none for a board that has
+    never had the setting."""
+    with _settings_lock:
+        raw = _settings_file()["values"].get(APPROVED_SETTING)
+    try:
+        listed = json.loads(raw) if raw else []
+    except ValueError:
+        return ()
+    if not isinstance(listed, list):
+        return ()
+    return tuple(dict.fromkeys(o for o in map(_approved_origin, listed) if o))
+
+
+def _magic_address(text: str, resolve=None, approved=()):
     """(the address, its host, its port, the addresses it resolves to) for an
-    https address that names a public place, or _MagicRefused in plain words."""
+    https address that names a public place, or _MagicRefused in plain words.
+    An origin in approved, which only the person can add in Settings, is the one
+    exception to the public-place rule: its name and addresses are not judged."""
     text = text.strip()
     if not text or len(text) > MAGIC_ADDRESS_MAX or re.search(r"[\x00-\x20\x7f\\]", text):
         raise _MagicRefused(400, "that is not one web address")
@@ -12442,7 +12496,8 @@ def _magic_address(text: str, resolve=None):
         literal = ipaddress.ip_address(host)
     except ValueError:
         literal = None
-    if literal is None and (host == "localhost" or host.endswith(MAGIC_LOCAL_NAMES) or "." not in host):
+    allowed = _magic_origin(host, port) in approved
+    if not allowed and literal is None and (host == "localhost" or host.endswith(MAGIC_LOCAL_NAMES) or "." not in host):
         raise _MagicRefused(400, MAGIC_NOT_PUBLIC)
     if literal is not None:
         ips = [str(literal)]
@@ -12452,7 +12507,7 @@ def _magic_address(text: str, resolve=None):
         except (OSError, UnicodeError):
             raise _MagicRefused(502, "that site's name could not be found") from None
         ips = list(dict.fromkeys(info[4][0] for info in found))
-    if not ips or not all(_magic_public(ip) for ip in ips):
+    if not ips or not (allowed or all(_magic_public(ip) for ip in ips)):
         raise _MagicRefused(400, MAGIC_NOT_PUBLIC)
     return text, host, port, ips
 
@@ -12475,14 +12530,14 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
             raise
 
 
-def _magic_fetch(url: str, limit: int, *, resolve=None, connect=None):
+def _magic_fetch(url: str, limit: int, *, resolve=None, connect=None, approved=()):
     """(final address, its host, status, headers, the first limit bytes, whether
     that was all of it) for an https address. Every hop is checked by
     _magic_address before it is asked, and redirects are followed here, at
     most MAGIC_REDIRECTS of them. Refusals and failures as _MagicRefused."""
     deadline = time.monotonic() + MAGIC_FETCH_TOTAL
     for _hop in range(MAGIC_REDIRECTS + 1):
-        url, host, port, ips = _magic_address(url, resolve)
+        url, host, port, ips = _magic_address(url, resolve, approved)
         parts = urlparse(url)
         path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
         left = deadline - time.monotonic()
@@ -12604,7 +12659,9 @@ def _magic_preview(page: bytes, headers, host: str) -> dict:
 
 def _magic_website(text: str, **fetching) -> tuple[dict, str]:
     """A website's record, shown in a frame when it allows that and as a
-    preview when it does not, and its host."""
+    preview when it does not, and its host. The addresses the person approved
+    in Settings are the one place beyond the public web it may reach."""
+    fetching.setdefault("approved", _approved_addresses())
     url, host, status, headers, page, _whole = _magic_fetch(text, MAGIC_PAGE_HEAD, **fetching)
     html_page = headers.get_content_type() in ("text/html", "application/xhtml+xml")
     if not 200 <= status < 300:
@@ -21441,7 +21498,7 @@ SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
     r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|expletives|agentmodel"
-    r"|agentharness|agenteffort|autohandoff|home\.chart|folderview"
+    r"|agentharness|agenteffort|autohandoff|approvedaddresses|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -21543,6 +21600,30 @@ def _get_board_settings_js(q: Query, _):
     return _packed(q, lead.encode() + p.read_bytes(), "application/javascript; charset=utf-8")
 
 
+def _approved_list_value(value):
+    """The value to keep for the approved addresses: a JSON list of origins,
+    None for an emptied list, or False when the value is not such a list."""
+    if value is None:
+        return None
+    try:
+        listed = json.loads(value) if isinstance(value, str) else None
+    except ValueError:
+        return False
+    if not isinstance(listed, list) or len(listed) > APPROVED_MAX:
+        return False
+    origins = [_approved_origin(item) for item in listed]
+    if any(o is None for o in origins):
+        return False
+    origins = list(dict.fromkeys(origins))
+    return json.dumps(origins) if origins else None
+
+
+def _get_magic_addresses(q: Query, _):
+    """GET /magic/addresses: the https addresses the person approved in
+    Settings for a website box. Anyone may read; only the person changes it."""
+    return 200, {"approved": list(_approved_addresses())}
+
+
 def _post_settings(q: Query, text: str):
     # set or remove the named keys and keep every other one: two windows
     # arranging different boxes both keep theirs, and of two writes to the
@@ -21559,6 +21640,16 @@ def _post_settings(q: Query, text: str):
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
     if q.agent and HANDOFF_SETTING in changes:
         return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
+    # the addresses the magic box may show beyond the public web are the person's
+    # to approve, on the board's own pages and the signed-in phone
+    if APPROVED_SETTING in changes:
+        if q.agent:
+            return 403, {"error": "only the person approves an address, in the board's Settings, not an agent"}
+        listed = _approved_list_value(changes[APPROVED_SETTING])
+        if listed is False:
+            return 400, {"error": "approved addresses are https addresses such as https://bob.tail1234.ts.net, at most "
+                                  f"{APPROVED_MAX} of them"}
+        changes[APPROVED_SETTING] = listed
     # every key and value is checked before anything is kept
     for key, value in changes.items():
         if not SETTINGS_KEY.fullmatch(key):
@@ -24799,6 +24890,7 @@ ROUTES = [
     # takes the board's lock itself, only for the store, and nothing slow
     # happens while it is held
     Route("/magic", _endpoint(_get_magic), methods=["GET"]),
+    Route("/magic/addresses", _endpoint(_get_magic_addresses), methods=["GET"]),
     Route("/magic", _endpoint(_with_op(_post_magic, "magic"), "raw", MAGIC_IMAGE_MAX,
                               "text and pages are limited to 1 MiB, pictures to 10 MiB"), methods=["POST"]),
     Route("/magic/close", _state_endpoint(_with_op(_post_magic_close, "magic/close"), "text"), methods=["POST"]),

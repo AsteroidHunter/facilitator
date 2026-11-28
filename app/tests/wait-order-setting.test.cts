@@ -197,7 +197,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cjs
-    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
+    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }), approvedAddressesField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
     orchestratorPicks: () => ({ show() {}, close() {} }),
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
     window: { addEventListener() {} },   // the page listens for the app's login and focus events
