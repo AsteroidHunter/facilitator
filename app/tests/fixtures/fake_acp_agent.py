@@ -360,6 +360,19 @@ FAKE_ACP_KEY_FILE as post_own_reply uses them:
                            took (status 200) keeps the card of the last such call in this prompt
                            as its card in TASKS (so "post": true posts there); a refused call
                            leaves the card the prompt names
+  start background workers  when a prompt's last line holds these words and, in the order the model wrote them,
+                           "worker NAME for card ID" (and "unfollowed NAME for card ID" for a call made for a
+                           worker that is never started), it acts as an agent that starts several workers in one
+                           message, as Claude Code runs the Agent calls of one message together: it makes each
+                           call, naming the worker, and when the board refuses one (409, as it does while an
+                           operator older than the board is asked, for another worker's call that still waits)
+                           it follows the refusal's words: it starts every worker whose call the board took and
+                           that has not started yet, then makes the refused call again, up to 20 times 0.25
+                           seconds apart; at the end it starts every worker not started yet. Starting several
+                           sends each Agent call's tool_call (description "NAME does its job", brief "Your code
+                           name is NAME."), then each task_started back to back, then each call's end, in the
+                           order "start order A,B,C" on the line gives (else the order of the calls). A worker
+                           whose call the board took keeps that card as its card in TASKS
   move worker NAME to card ID  when a prompt's last line holds these words (and "also" after the card, to
                            make the worker count for both cards), it makes the call POST
                            /worker-card/move?project=LANE&box=ID&agent=NAME&worker=WORKER[&also=1], the runbook's
@@ -370,7 +383,8 @@ FAKE_ACP_KEY_FILE as post_own_reply uses them:
   start, for, run, blocked in a NAME.end file: "start": "OTHER" starts a background worker OTHER inside
                            that end's model cycle, after its thinking (a worker started with no
                            card's turn open), making the call first when "for": "ID" is given, and
-                           keeping ID as OTHER's card when the board took the call; "run": "rN"
+                           keeping ID as OTHER's card when the board took the call; a list for "start" and
+                           for "for" starts several as "start background workers" does; "run": "rN"
                            ends a later run of that task, rN, as Claude Code does when a worker is
                            resumed and ends again (an idle notice; use it with "cycle": false);
                            "blocked": "TITLE" sends, before the end, one step of that worker's
@@ -1097,7 +1111,8 @@ def name_card(card, worker="unstarted"):
     """The call that ties the subagent called worker to a card, as an agent makes it with curl: POST /worker-card
     with its lane, the card, its code name and the worker's, and its key; with worker None, the call as the runbook
     gave it before worker=, which names no worker. Waits for the answer, and writes {"worker_card": {"status",
-    "answer"}} to the log. True when the board took it (200); None when it has no lane or name yet."""
+    "answer"}} to the log. The status the board answered (200 when it took the call, 409 when it refused it to
+    wait for another worker's start); None when it has no lane or name yet."""
     if "lane" not in IDENTITY or "name" not in IDENTITY:
         return None
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
@@ -1118,7 +1133,7 @@ def name_card(card, worker="unstarted"):
     except ValueError:
         said = None
     log({"worker_card": {"status": status, "answer": said}})
-    return status == 200
+    return status
 
 
 def calls_of(last_line, starting):
@@ -1130,7 +1145,7 @@ def calls_of(last_line, starting):
     worker = worker_of(last_line)
     taken = None
     for card in wanted:
-        if name_card(card, worker):
+        if name_card(card, worker) == 200:
             taken = card
     return taken
 
@@ -1147,6 +1162,64 @@ def worker_of(last_line):
         if found:
             return found
     return "unstarted"
+
+
+def start_together(text, names, cards):
+    """Background workers started as Claude Code starts the Agent calls of one message: every call's tool_call (its
+    brief "Your code name is NAME."), then every task_started back to back, in the order of names, then every end of
+    a call. cards: the card each worker is tied to by a call the board took; one with none keeps the card the
+    prompt names."""
+    ids = {}
+    for name in names:
+        COUNT_TASKS[0] += 1
+        n = COUNT_TASKS[0]
+        ids[name] = ("toolu_w%d" % n, "a%d" % n, "r%d" % n)
+        update({"sessionUpdate": "tool_call", "toolCallId": ids[name][0], "title": name, "status": "in_progress",
+                "kind": "think", "rawInput": {"description": name + " does its job",
+                                              "prompt": "Your code name is %s.\n\nDo the job." % name},
+                "_meta": {"claudeCode": {"toolName": "Agent"}}})
+    for name in names:
+        call, task, run = ids[name]
+        TASKS[name] = {"call": call, "task": task, "run": run, "run_call": call,
+                       "card": cards.get(name) or card_of(text), "kind": "worker"}
+        send_live()
+        raw({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": call, "run_id": run,
+             "description": name + " does its job", "task_type": "local_agent", "is_backgrounded": True,
+             "uuid": "u-" + task, "session_id": CURRENT[0], "subagent_type": "general-purpose"})
+    for name in names:
+        call, _, run = ids[name]
+        update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+                "_meta": {"claudeCode": {"toolName": "Agent", "toolResponse": {"status": "async_launched"}}}})
+        log({"worker": name, "call": call, "run": run})
+    save_tasks()
+
+
+def start_several(text, calls, order=(), unfollowed=()):
+    """Several background workers in one message, as Claude Code runs the Agent calls the model wrote together:
+    every call to the board first, in the order of calls, then every start, in the order given (the others after
+    them, in the order of calls). A call the board refuses with 409 (an operator older than the board ties one
+    waiting call of an agent at a time) is followed as the refusal's words say: every worker whose call the board
+    took and that has not started is started first, then the call is made again, up to 20 times 0.25 seconds
+    apart. calls: (NAME, card) each. unfollowed: the names of calls made for a worker that is never started."""
+    taken, started = {}, []
+
+    def start(names):
+        names = sorted(names, key=lambda name: order.index(name) if name in order else len(order))
+        if names:
+            start_together(text, names, taken)
+            started.extend(names)
+
+    for name, card in calls:
+        status = name_card(card, name)
+        for _ in range(20):
+            if status != 409:
+                break
+            start([one for one in taken if one not in started and one not in unfollowed])
+            time.sleep(0.25)
+            status = name_card(card, name)
+        if status == 200:
+            taken[name] = card
+    start([name for name, _ in calls if name not in started and name not in unfollowed])
 
 
 def move_worker(worker, card, also):
@@ -1345,9 +1418,12 @@ def cycle(name, said):
         time.sleep(float(said["seconds"]))
     if said.get("cycle_blocked"):
         blocked(0, said["cycle_blocked"], "both")      # a step of the agent's own, in the cycle
-    if said.get("start"):
+    if isinstance(said.get("start"), list):
+        # several workers started with no card's turn open, in one message: each tied to its card in "for"
+        start_several("", list(zip(said["start"], said["for"])))
+    elif said.get("start"):
         # a worker started with no card's turn open, tied to the card named for it first when "for" is given
-        named = name_card(said["for"], said["start"]) if said.get("for") else None
+        named = name_card(said["for"], said["start"]) == 200 if said.get("for") else None
         start_task("", said["start"], "worker", card=said["for"] if named else None)
     if said.get("post") and one["card"]:
         # the reply command, which runs once the model has written it out
@@ -1751,6 +1827,12 @@ def main():
                                       "content": {"type": "text", "text": "Piece %d. " % n}}, drip[0])
             last_line = text.splitlines()[-1] if text.splitlines() else ""
             if os.environ.get("FAKE_ACP_WORKERS"):
+                if "start background workers" in last_line:
+                    made = re.findall(r"\b(worker|unfollowed) ([\w-]+) for card ([A-Za-z0-9_-]+)", last_line)
+                    order = re.search(r"start order ([\w-]+(?:,[\w-]+)*)", last_line)
+                    start_several(text, [(name, card) for _, name, card in made],
+                                  order.group(1).split(",") if order else (),
+                                  [name for kind, name, _ in made if kind == "unfollowed"])
                 starting = "start a background worker called" in last_line
                 tied = calls_of(last_line, starting)
                 for words, kind in (("start a background worker called", "worker"),

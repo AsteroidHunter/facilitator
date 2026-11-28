@@ -15,7 +15,12 @@ as before.
              an older one, in memory only and with nothing saved. The operator's take
              hands it over once, and drops every other call of the lane (another
              agent's, a call no subagent followed); a card binned meanwhile is not
-             handed over; only the operator takes, and a page asks neither
+             handed over; only the operator takes, and a page asks neither. While a
+             project's operator is older than operator_link.WORKER_NAME_VERSION (by the
+             version its last poll said), it takes the agent's oldest call whatever
+             starts, so one call of an agent waits at a time: a call made while the
+             agent's call for another worker waits is refused, in words that name that
+             worker and say how to go on
   take       cards.take_worker_card answers the card, and whether the board knows the
              route (a 404 or a 403, sealed or not, says an older board or a door that
              does not let it through)
@@ -25,7 +30,10 @@ as before.
              subagent with the card of its turn, and the thread goes on; with no call,
              or one the board answered after a cycle took the end, a result goes where
              it went before any call; a blocked step, a worker's or a cycle's own, goes
-             on the card of its turn or cycle as known once the gather is over
+             on the card of its turn or cycle as known once the gather is over; a let-go
+             of calls no subagent followed, queued as the agent went quiet, is asked only
+             when nothing waits behind it and the agent is still quiet, so a call a
+             later turn made is never dropped before its worker's take
   operator   end to end, the real operator and the scripted agent
              (fixtures/fake_acp_agent.py, FAKE_ACP_WORKERS) on a scratch board with its
              lock on: a worker named for another card reports there (its result, a later
@@ -37,6 +45,10 @@ as before.
              another card is told of there; a worker carried on after a quit keeps the
              card it was named for; no real claude, codex or node is started (Codex's
              subagents: test_operator_codex.py)
+  ties       several workers named and started in one message, in any order the starts
+             come, and a call no subagent followed beside them: each worker on its own
+             card, with the operator as it is and acting as one older than
+             WORKER_NAME_VERSION, whose refusals the scripted agent follows
 
   moving     a worker that runs now is moved to another card, or made to count for both, by one call
              (POST /worker-card/move, which the board puts to the operator of the lane's machine,
@@ -114,6 +126,13 @@ class Routes(unittest.TestCase):
         for said, answers in ((str(version), True), (str(version + 20), True), (str(version - 1), False), ("9", False),
                               (None, False), ("", False), ("x", False), (version, False)):
             self.assertEqual(operator_link.moves_workers(said), answers, said)
+
+    def test_a_version_says_who_takes_a_call_by_the_name_of_the_worker_that_starts(self):
+        version = operator_link.WORKER_NAME_VERSION
+        self.assertLessEqual(version, int(agent_operator.VERSION))
+        for said, answers in ((str(version), True), (str(version + 20), True), (str(version - 1), False), ("9", False),
+                              (None, False), ("", False), ("x", False), (version, False)):
+            self.assertEqual(operator_link.names_workers(said), answers, said)
 
 
 class BoardKit(E.Board):
@@ -371,6 +390,86 @@ class BoardSide(BoardKit):
                 self.assertEqual((await ask())[0], 200)
                 with S._lock:
                     self.assertIn("facilitator", S._lane_heard)
+        self.run_(go())
+
+
+class OneAtATime(BoardKit):
+    """The board's own side of an operator older than operator_link.WORKER_NAME_VERSION, which takes the agent's oldest
+    call whatever starts, and the board then forgets every other: one call of an agent waits at a time, and the next is
+    refused in words. The operator of each machine is a stand-in that says the version its last poll did
+    (operator_link.Remote.version_of)."""
+
+    @staticmethod
+    def operators(mac=None, **servers):
+        """The board's link to the operators as a call reads it: the version each machine's last poll said, this Mac's
+        and each server's by its id (None: not heard from yet)."""
+        return mock.patch.object(S, "_remote", SimpleNamespace(version_of=lambda sid: servers.get(sid) if sid else mac))
+
+    def test_an_older_operator_gets_one_waiting_call_of_an_agent_at_a_time(self):
+        async def go():
+            with self.operators(mac="77"):
+                self.assertEqual(await self.name("m1", worker="alpha"), (200, {"ok": True, "box": "m1"}))
+                status, said = await self.name("m2", worker="beta")
+                self.assertEqual(status, 409, said)
+                for words in ("alpha (card m1)", "start alpha first", "card m2", "/worker-card/move"):
+                    self.assertIn(words, said["error"])
+                # nothing of the refused call is kept, and a call for the same worker replaces the waiting one
+                self.assertEqual(await self.name("m3", worker="alpha"), (200, {"ok": True, "box": "m3"}))
+                # the operator's take names no worker: it gets the one call that waits, and beta's call can be made now
+                self.assertEqual(await self.take(), (200, {"ok": True, "box": "m3"}))
+                self.assertEqual(await self.name("m2", worker="beta"), (200, {"ok": True, "box": "m2"}))
+                self.assertEqual(await self.take(), (200, {"ok": True, "box": "m2"}))
+                self.assertEqual(await self.take(), (200, {"ok": True, "box": None}))
+        self.run_(go())
+
+    def test_another_agents_waiting_call_does_not_hold_this_ones(self):
+        async def go():
+            with self.operators(mac="77"):
+                self.assertEqual((await self.name("m1", agent="sonnet-irm-15-1", worker="gamma"))[0], 200)
+                self.assertEqual((await self.name("m2", worker="delta"))[0], 200)
+                self.assertEqual((await self.name("m1", agent="sonnet-irm-15-1", worker="epsilon"))[0], 409)
+        self.run_(go())
+
+    def test_a_call_that_names_no_worker_waits_too_and_the_refusal_says_so(self):
+        async def go():
+            with self.operators(mac="77"):
+                self.assertEqual((await self.name("m1", worker=None))[0], 200)
+                status, said = await self.name("m2", worker="beta")
+                self.assertEqual(status, 409, said)
+                self.assertIn("names no worker (card m1)", said["error"])
+                self.assertIn("start that subagent first", said["error"])
+                # and a worker's call that waits holds up a call that names none
+                self.assertEqual(await self.take(), (200, {"ok": True, "box": "m1"}))
+                self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
+                self.assertEqual((await self.name("m1", worker=None))[0], 409)
+        self.run_(go())
+
+    def test_an_operator_that_takes_by_name_or_is_not_known_keeps_every_call(self):
+        async def go():
+            for link in (self.operators(mac="78"), self.operators(mac="80"), self.operators(mac=None),
+                         mock.patch.object(S, "_remote", None)):
+                S._worker_cards.clear()
+                with link:
+                    self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+                    self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
+                    self.assertEqual(await self.take(worker="beta"), (200, {"ok": True, "box": "m2"}))
+                    self.assertEqual(await self.take(worker="alpha"), (200, {"ok": True, "box": "m1"}))
+        self.run_(go())
+
+    def test_a_project_on_a_server_goes_by_that_servers_operator(self):
+        async def go():
+            with mock.patch.object(S, "_lane_server", lambda project: "lab"):
+                with self.operators(mac="80", lab="77"):
+                    self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+                    self.assertEqual((await self.name("m2", worker="beta"))[0], 409)
+                S._worker_cards.clear()
+                with self.operators(mac="77", lab="80"):
+                    self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+                    self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
+                S._worker_cards.clear()
+                with self.operators(mac="77"):          # a server the board has not heard from
+                    self.assertEqual((await self.name("m1", worker="alpha"))[0], 200)
+                    self.assertEqual((await self.name("m2", worker="beta"))[0], 200)
         self.run_(go())
 
 
@@ -791,8 +890,25 @@ class LinkBoard:
         return 200, {"ok": True, "box": card}
 
 
+class SlowLinkBoard(LinkBoard):
+    """A LinkBoard whose first take waits until the test opens the gate, as a board that answers slowly does: the
+    binder's jobs behind it wait."""
+
+    def __init__(self, *links):
+        super().__init__(*links)
+        self.gate, self.waiting, self.slow = threading.Event(), threading.Event(), True
+
+    def call(self, method, route, query=None, body=None, timeout=30):
+        if route == "/worker-card/take" and self.slow:
+            self.slow = False
+            self.waiting.set()
+            self.gate.wait(10)
+        return super().call(method, route, query, body, timeout)
+
+
 class Links(unittest.TestCase):
-    """The operator's side of the call that names a worker: each start asks for its own worker's card."""
+    """The operator's side of the call that names a worker: each start asks for its own worker's card, and the let-go of
+    calls no subagent followed is asked only when no call a later turn made could be dropped by it."""
 
     def orchestrator(self, board):
         owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
@@ -903,6 +1019,77 @@ class Links(unittest.TestCase):
     def test_the_let_go_and_the_stop_ask_with_no_name(self):
         board = LinkBoard(((NAME, "alpha"), "m5"))
         mine, owner = self.orchestrator(board)
+        mine._binds.put(("let go", None, None, None))
+        self.assertTrue(until(lambda: board.takes, 3))
+        self.assertEqual((board.takes, board.links), ([(NAME, None)], {}))
+
+    # -- the let-go behind a slow take
+    @staticmethod
+    def quiet_agent(mine):
+        """A stand-in for the agent's program that says whether a turn or a cycle is open, as the test sets it."""
+        quiet = SimpleNamespace(turns=0, cycle=False)
+        mine.client = SimpleNamespace(turns_open=lambda: quiet.turns, cycle_open=lambda: quiet.cycle)
+        return quiet
+
+    def slow_start(self):
+        """An orchestrator whose first worker's take waits on the board, and the let-go its turn's end queued behind it."""
+        board = SlowLinkBoard()
+        mine, owner = self.orchestrator(board)
+        quiet = self.quiet_agent(mine)
+        first, second = lanes._Hand({"box": "m1"}, 1, "text"), lanes._Hand({"box": "m2"}, 2, "text")
+        mine._subagent_started("toolu_s", self.start("s1", "slow does it", first))
+        self.assertTrue(board.waiting.wait(5))
+        mine._let_go_if_quiet()
+        return board, mine, quiet, second
+
+    def test_a_let_go_behind_a_slow_take_never_drops_the_call_a_later_turn_made(self):
+        board, mine, quiet, second = self.slow_start()
+        # the next turn names m5 for alpha, starts alpha and ends, all while the board is slow
+        quiet.turns = 1
+        board.links[(NAME, "alpha")] = "m5"
+        mine._subagent_started("toolu_a", self.start("a1", "alpha does it", second))
+        quiet.turns = 0
+        mine._let_go_if_quiet()
+        board.gate.set()
+        self.assertEqual(mine._card_for("toolu_a", "a1", second, wait=True), "m5")
+        # the first let-go was passed over, and the one the later turn's end queued is the one asked
+        self.assertTrue(until(lambda: len(board.takes) == 3, 5), board.takes)
+        self.assertEqual(board.takes, [(NAME, "slow"), (NAME, "alpha"), (NAME, None)])
+
+    def test_a_let_go_that_finds_a_turn_open_leaves_its_call_and_that_turns_end_lets_go(self):
+        board, mine, quiet, second = self.slow_start()
+        # the next turn has named m5 for alpha, and not started it yet when the board answers
+        quiet.turns = 1
+        board.links[(NAME, "alpha")] = "m5"
+        board.gate.set()
+        self.assertTrue(until(lambda: board.takes, 5))
+        time.sleep(0.5)
+        self.assertEqual(board.links, {(NAME, "alpha"): "m5"}, "a let-go dropped the open turn's call")
+        mine._subagent_started("toolu_a", self.start("a1", "alpha does it", second))
+        self.assertEqual(mine._card_for("toolu_a", "a1", second, wait=True), "m5")
+        # a call that turn made and no subagent followed is let go at its end
+        board.links[(NAME, "ghost")] = "m6"
+        quiet.turns = 0
+        mine._let_go_if_quiet()
+        self.assertTrue(until(lambda: board.links == {}, 5), board.links)
+
+    def test_a_let_go_that_finds_a_cycle_open_waits_for_its_end_too(self):
+        board, mine, quiet, _ = self.slow_start()
+        quiet.cycle = True
+        board.links[(NAME, "ghost")] = "m6"
+        board.gate.set()
+        self.assertTrue(until(lambda: board.takes, 5))
+        time.sleep(0.5)
+        self.assertEqual(board.links, {(NAME, "ghost"): "m6"})
+        quiet.cycle = False
+        mine._let_go_if_quiet()
+        self.assertTrue(until(lambda: board.links == {}, 5), board.links)
+
+    def test_the_let_go_queued_as_the_agent_starts_is_asked_with_a_turn_open(self):
+        # a call from before this start is let go first, whatever the agent does by then
+        board = LinkBoard(((NAME, "old"), "m9"))
+        mine, owner = self.orchestrator(board)
+        self.quiet_agent(mine).turns = 1
         mine._binds.put(("let go", None, None, None))
         self.assertTrue(until(lambda: board.takes, 3))
         self.assertEqual((board.takes, board.links), ([(NAME, None)], {}))
@@ -1325,7 +1512,7 @@ class Moves(unittest.TestCase):
                          {"id": "1-x", "error": "the server does not answer that"})
 
 
-class Operator(unittest.TestCase):
+class OperatorKit(unittest.TestCase):
     """The real operator and the scripted agent, with its worker calls, on a scratch board with its lock on."""
 
     @classmethod
@@ -1476,6 +1663,10 @@ class Operator(unittest.TestCase):
         """The operator's poll of this scratch board, as the operator makes it for this Mac, until the test ends: the
         board's questions (an agent's move of a worker) are answered by what the operator hands them to, over mine."""
         self.addCleanup(poll_as_operator(self.board, self.folder, mine))
+
+
+class Operator(OperatorKit):
+    """End to end: the card an agent names for the subagent it starts, and what follows it."""
 
     # -- the board, with its lock on
     def test_only_an_agent_names_a_card_and_only_the_operator_takes_one(self):
@@ -1930,6 +2121,130 @@ class Operator(unittest.TestCase):
         self.assertEqual(self.logged("worker_move"), [{"status": 400, "answer": {"error": gone}}] * 2)
         self.assertEqual(self.state_of(new), "yours")
         self.assertEqual(self.rows(new), ["ECHO: a plain question"])
+
+
+class OperatorTies(OperatorKit):
+    """Several workers named and started in one message (the scripted agent's "start background workers"), the real
+    operator polling the board as it does for this Mac: each worker is tied to the card named for it, in any order the
+    starts come in; the cards are green and the turn's is not; each result is posted on its own card alone. The operator
+    is as it is, and every call is taken (200). OperatorTiesAsOlder runs them all with the operator acting as one from
+    before operator_link.WORKER_NAME_VERSION."""
+
+    older = False       # whether the operator is acting as one older than WORKER_NAME_VERSION
+
+    def kept(self, lane):
+        """The workers the operator's record holds, (name, card) each, in the order of the names."""
+        return sorted((name.split()[0], card) for card, name in self.workers_kept(lane))
+
+    def green(self, card):
+        return self.board.card(card).get("state") == "working"
+
+    def statuses(self):
+        return [one["status"] for one in self.logged("worker_card")]
+
+    def refused_as_expected(self):
+        """The board refused a call as an operator older than WORKER_NAME_VERSION makes it, and only then."""
+        if self.older:
+            self.assertIn(409, self.statuses())
+        else:
+            self.assertEqual(set(self.statuses()), {200})
+
+    def several(self, project, order):
+        """A turn that names three cards, for three workers, and starts them together, in the order given."""
+        mine, lane, _ = self.started(project)
+        self.polling(mine)
+        made = {name: self.board.new_card(lane, name.title() + " card") for name in ("alpha", "beta", "gamma")}
+        said = ("please start background workers: worker alpha for card %s, worker beta for card %s, worker gamma for "
+                "card %s start order %s" % (made["alpha"], made["beta"], made["gamma"], order))
+        turn = self.say(lane, "Turn card", said)
+        self.assertEqual(self.reply_of(turn, 60), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.kept(lane) == sorted(made.items()), 20), (self.kept(lane), self.statuses()))
+        self.assertTrue(until(lambda: all(self.green(card) for card in made.values()) and not self.green(turn), 10),
+                        {card: self.green(card) for card in [turn, *made.values()]})
+        self.refused_as_expected()
+        for name in ("beta", "alpha", "gamma"):
+            self.end(name, text=name.title() + "'s report.")
+            self.rows_are(made[name], [name.title() + "'s report."])
+        self.assertEqual(self.rows(turn), ["ECHO: " + said])
+
+    def test_three_calls_then_three_starts_in_one_message_each_worker_is_on_its_own_card(self):
+        self.several("batch-one", "alpha,gamma,beta")
+
+    def test_the_same_with_the_starts_in_the_reverse_order(self):
+        self.several("batch-two", "gamma,beta,alpha")
+
+    def test_two_calls_then_two_starts_in_the_turn_that_hands_a_report_back(self):
+        mine, lane, _ = self.started("handback")
+        self.polling(mine)
+        first = self.answered(lane, "Earlier card")
+        made = {name: self.board.new_card(lane, name.title() + " card") for name in ("eta", "theta")}
+        self.worker_for(lane, "epsilon", first)
+        self.assertTrue(until(lambda: self.kept(lane) == [("epsilon", first)], 10), self.kept(lane))
+        self.end("epsilon", handback=True, text="Epsilon's report.", start=["eta", "theta"],
+                 **{"for": [made["eta"], made["theta"]]})
+        self.assertTrue(until(lambda: self.kept(lane) == sorted(made.items()), 20), (self.kept(lane), self.statuses()))
+        self.refused_as_expected()
+        for name in ("theta", "eta"):
+            self.end(name, text=name.title() + "'s report.")
+            self.rows_are(made[name], [name.title() + "'s report."])
+        self.assertEqual(self.rows(first), ["ECHO: a plain question", "Epsilon's report."])
+
+    def test_a_call_no_subagent_followed_is_let_go_and_the_next_start_does_not_take_it(self):
+        mine, lane, _ = self.started("unfollowed")
+        self.polling(mine)
+        made = {name: self.board.new_card(lane, name.title() + " card") for name in ("alpha", "ghost")}
+        said = ("please start background workers: worker alpha for card %s, unfollowed ghost for card %s"
+                % (made["alpha"], made["ghost"]))
+        turn = self.say(lane, "Turn card", said)
+        self.assertEqual(self.reply_of(turn, 60), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.kept(lane) == [("alpha", made["alpha"])], 20), self.kept(lane))
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.assertTrue(until(lambda: any("let go of a card the agent named for a subagent it did not start" in note
+                                          for note in mine.notes), 10), mine.notes[-5:])
+        self.refused_as_expected()
+        # a worker that starts later with no call keeps its own turn's card, not the card of the call no one followed
+        later = self.worker(lane, "gamma", "Later")
+        self.assertTrue(until(lambda: ("gamma", later) in self.kept(lane), 10), self.kept(lane))
+        self.end("gamma", text="Gamma's result.")
+        self.rows_are(later, ["ECHO: please start a background worker called gamma", "Gamma's result."])
+        self.assertEqual(self.rows(made["ghost"]), [])
+
+    def test_two_calls_no_subagent_followed_are_both_let_go(self):
+        mine, lane, _ = self.started("unfollowed-two")
+        self.polling(mine)
+        made = {name: self.board.new_card(lane, name.title() + " card") for name in ("alpha", "ghost", "ghost2")}
+        said = ("please start background workers: worker alpha for card %s, unfollowed ghost for card %s, "
+                "unfollowed ghost2 for card %s" % (made["alpha"], made["ghost"], made["ghost2"]))
+        turn = self.say(lane, "Turn card", said)
+        self.assertEqual(self.reply_of(turn, 60), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.kept(lane) == [("alpha", made["alpha"])], 20), self.kept(lane))
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.refused_as_expected()
+        later = self.worker(lane, "gamma", "Later")
+        self.assertTrue(until(lambda: ("gamma", later) in self.kept(lane), 10), self.kept(lane))
+        self.end("gamma", text="Gamma's result.")
+        self.rows_are(later, ["ECHO: please start a background worker called gamma", "Gamma's result."])
+        self.assertEqual([self.rows(made[name]) for name in ("ghost", "ghost2")], [[], []])
+
+
+class OperatorTiesAsOlder(OperatorTies):
+    """The same, with the operator acting as one from before operator_link.WORKER_NAME_VERSION, as its takes were:
+    each names no worker (cards.take_worker_card patched), and its poll says version 77. The scripted agent follows each
+    refusal as its words say."""
+
+    older = True
+
+    def setUp(self):
+        super().setUp()
+        real = cards.take_worker_card
+
+        def nameless(board, lane, agent, worker=None, **more):
+            return real(board, lane, agent, None, **more)
+
+        for patch in (mock.patch.object(cards, "take_worker_card", nameless),
+                      mock.patch.object(agent_operator, "VERSION", "77")):
+            patch.start()
+            self.addCleanup(patch.stop)
 
 
 if __name__ == "__main__":

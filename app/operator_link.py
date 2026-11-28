@@ -158,6 +158,11 @@ SETUP_VERSION = 30
 # the first version of an operator (this Mac's or a server's) that answers the board's question to move a
 # worker it runs to another card (WORKER_OP); an earlier one is told so in plain words and never asked
 WORKER_MOVE_VERSION = 60
+# the first version of an operator (this Mac's or a server's) that takes the card an agent named for a subagent by the
+# name of the worker that starts (POST /worker-card/take with worker=); an earlier one takes the agent's oldest call
+# whatever starts, and the board then forgets every other, so for such an operator the board keeps one call of an
+# agent waiting at a time (server.py, _worker_card_one_at_a_time)
+WORKER_NAME_VERSION = 78
 SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
 SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
@@ -341,6 +346,12 @@ def moves_workers(version) -> bool:
     """Whether an operator of this version, as its poll said it, answers the board's question to move a
     worker to another card (WORKER_MOVE_VERSION or later)."""
     return isinstance(version, str) and version.isdigit() and int(version) >= WORKER_MOVE_VERSION
+
+
+def names_workers(version) -> bool:
+    """Whether an operator of this version, as its poll said it, takes the card an agent named for a subagent by
+    the name of the worker that starts (WORKER_NAME_VERSION or later)."""
+    return isinstance(version, str) and version.isdigit() and int(version) >= WORKER_NAME_VERSION
 
 
 def _bytes(value, none=False) -> bool:
@@ -1395,11 +1406,13 @@ class Remote:
                 slot["answer"] = (200, item.get("answer"))
             slot["done"].set()
 
-    def version_of(self, sid: str):
-        """The version the server's operator last sent with a poll, or None
-        for a server that has sent none (the link program of before the operator)."""
+    def version_of(self, sid):
+        """The version the operator of a machine last sent with a poll since the
+        board started: sid is a server's id, or None for this Mac. None when it
+        has sent none (the link program of before the operator, an operator not
+        heard from yet) and for a server the board does not know."""
         with self._lock:
-            ch = self.channels.get(sid)
+            ch = self.channels.get(sid) if sid else self.mac
             return ch.version if ch is not None else None
 
     async def poll(self, sid: str, answers, gone: asyncio.Event, hold: float = HOLD, version=None,
