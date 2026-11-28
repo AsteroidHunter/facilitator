@@ -21,7 +21,7 @@ The operator does the listening for you:
 - You never listen. Do not call `/wait` or `/ack`: the board takes a listen only from the operator, which holds your lane's listen call and confirms every card.
 - Your last message in a turn is your reply to the card. The operator reads `/fresh` first. When new words came, your reply is not posted: the new words reach you as a `More came on card` message, whose first line is followed by a line saying so, and your answer to it must be complete, as it replaces the one not posted. Otherwise the operator posts it for you, so write it as the reply should show on the card, by the rules in Replies. To have it land settled, call `/settle` on the card during the turn (see Replies). After five rounds of new words, or of replies the board refused, it posts your next reply without reading `/fresh` again; words that came after it reach you as the card again. The operator adds nothing to your words except a line at their end, once each: on your first reply, a line saying you ask before steps that need an OK when auto mode is not available to you, and, when the person's switch to your agent started you with no handoff doc from the previous conversation, a line saying why; and on your next reply after a handoff that was due could not start, a line saying why (none while the Claude plan's usage is at 98 percent or more). The steps auto mode blocked during the turn are shown under your reply as one line, "N steps blocked, work carried on", not as text after it (see below).
 - A turn of yours that is cut short (a length or step limit, a refusal, a cancel) has what you wrote posted as it is. A turn that ends with nothing to post (you wrote no message, or the board kept refusing your reply) posts nothing: the operator lets the card go, so the person sees no reply from you. Answer the card in your last message to avoid it. A turn that shares its model turn with later messages is different (see below): its card comes back to you when it got no answer.
-- Post a reply yourself only for a card that is not this turn's. A worker's result needs no post of your own (see below). Use these two calls and nothing else:
+- Post a reply yourself only for a card that is not this turn's, or for this turn's card when the person asked you to bin it (see Status changes). A worker's result needs no post of your own (see below). Use these two calls and nothing else:
 
       curl -sS -K "$KEY" "http://127.0.0.1:$PORT/fresh?project=YOURLANE"
       curl -sS -K "$KEY" -X POST --data-binary @- "http://127.0.0.1:$PORT/reply?box=ID" <<'REPLY'
@@ -81,11 +81,12 @@ A project can live on one of the person's own servers, paired with the board by 
     curl -sS -K ~/.facilitator/operator/lanes/LANE.curl -X POST --data-binary @reply.txt "http://board/reply?box=ID"
 
 - That file holds your lane's own key, which the operator was given for the lane, marked as the operator's, and sends the call on to the board's real address; it is for this account alone. Never print it, copy it or put it, the key or the board's address on a card.
-- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/worker-card` (and `/worker-card/move`), `/tags`, `/tags/cards`, `/rules/all` and `/rules/history` with `project=` your lane, `/titles` on your lane's titles, and `/reply`, `/title`, `/park`, `/doing`, `/done`, `/dock`, `/close`, `/context`, `/props` (read and set), `/thread`, `/link`, `/unlink`, `/links`, `/links/all`, `/nest`, `/unnest`, `/tag`, `/untag`, `/settle` and `/unsettle`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, `/magic/check-page`, and a widget's `/magic/answer` and `/magic/widget`), reminders and rules (`/rule`, `/rules`, `/rules/events`, `/rules/history`, `/rule/pause`, `/rule/resume`, `/rule/cancel`, `/rule/edit` and `/rule/snooze`) on your lane's cards. A rule set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
+- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/worker-card` (and `/worker-card/move`), `/tags`, `/tags/cards`, `/rules/all` and `/rules/history` with `project=` your lane, `/titles` on your lane's titles, and `/reply`, `/title`, `/park`, `/doing`, `/done`, `/dock`, `/close`, `/bin`, `GET /bin`, `/bin/restore`, `/context`, `/props` (read and set), `/thread`, `/link`, `/unlink`, `/links`, `/links/all`, `/nest`, `/unnest`, `/tag`, `/untag`, `/settle` and `/unsettle`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, `/magic/check-page`, and a widget's `/magic/answer` and `/magic/widget`), reminders and rules (`/rule`, `/rules`, `/rules/events`, `/rules/history`, `/rule/pause`, `/rule/resume`, `/rule/cancel`, `/rule/edit` and `/rule/snooze`) on your lane's cards. A rule set or edited from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
 - `/done`, `/dock` and `/close` work on your lane's cards as on the Mac, under Status changes: only the person closes, and Done comes from their hand or explicit word.
 - `transcript.jsonl` is on the Mac. Where this runbook says to read a card's rows there (on an MoC, say), use `GET /thread?box=ID`: its `messages`, oldest first, the last 60 unless `n=` asks for more.
 - `/link` and `/unlink` join only two cards of your lane, and `/links` and `/links/all` answer your lane's cards alone, so an MoC and the MoCs card are your lane's own.
 - `/nest` hangs one card of your lane under another card of your lane, and `/unnest` takes one out; a card of another project, the Mac's included, is refused, as for every call here.
+- `/bin`, `GET /bin` and `/bin/restore` work on your lane's cards alone, as on the Mac under Status changes (only when the person asks): the list holds your lane's cards in the Bin and `/bin/restore` brings back one of them.
 - `GET /search` answers your lane's cards alone, never the Bin's: `lane=` may name only your lane, and `section=bin` is refused; `docs/search.md` has its fields.
 - A message's attachments come as `/uploads/NAME` lines. Fetch one with `curl -sSf -K "$KEY" -o NAME "http://board/uploads/NAME?box=ID"`, ID being the card whose message names it; a file that card's messages do not name answers 404.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
@@ -441,7 +442,7 @@ When you start work for a card on a git branch, set the card's branch, and its s
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&status=waiting+on+review&agent=claude-opus-5-5-xhigh-irm-15-1"
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/props?box=ID&branch=&status=&agent=claude-opus-5-5-xhigh-irm-15-1"
 
-`agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `project` (its lane), `section`, `made`, `changed`, `branch` and `status`. `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
+`agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `project` (its lane), `section`, `made`, `changed`, `branch`, `status`, `parent` (the card it hangs under, as `{id, title, section}`, or null; a card in Done hangs under none), `children` (the cards hung under it, each `{id, title, section}`, `[]` for none) and `pinnedTs` (when the person pinned it to the top of its project's list, 0 when not; the pin is theirs). `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
 
 ### Tags
 
@@ -469,7 +470,7 @@ Only when the person asks, for example:
 - "play a sound when this task is done" (a rule on `card.settled`)
 - "tell me whenever a card in this project is merged" (a rule on `branch.merged`)
 
-If the words leave a time open (no time of day, "every few days", "later", or a rule that posts once with no latest time), ask one short question first.
+If the words leave a time open (no time of day, "every few days", "later"), ask one short question first.
 
 Write times as the person's local time with no zone offset (such as `-08:00`), like `2026-11-06T10:00`. The board reads them in the person's time zone and moves them with it if it changes. Add an offset only when the person names another zone.
 
@@ -517,7 +518,7 @@ Set it on the card it posts on or rings for, with `POST $B/rule?box=ID&agent=NAM
 - `card.settled`: work on the card has stopped and your reply is in, so the card is the person's turn. It never comes for a worker that was stopped or cut off, and it comes once for each answer.
 - `branch.merged`, `card.created`, `card.moved`, `card.renamed`, `card.replied`, `card.property`, `card.deleted`, `widget.message`, `worker.started`, `worker.ended`, `turn.started` and `turn.ended`, each for the card named in `card`.
 
-A follow-up that posts once the ACP card (m12) is done, set on the dots card (m20), where `latest` is when to say that card is still not done, required for a rule that posts once, so ask if the person gave none:
+A follow-up that posts once the ACP card (m12) is done, set on the dots card (m20), where `latest` is when to say that card is still not done, given only when the person names a time:
 
 ```
 curl -sS -K "$KEY" -X POST \
@@ -558,7 +559,7 @@ Only after the board answers `"ok": true`, confirm in plain words: what will hap
 
 When the answer carries `"sound"`, or the rule rings, mention the chime naturally in the same confirmation, in your own words: which sound it is, and that it plays when the reminder's reply reaches them or when the work is done.
 
-If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, cancel it and set it again. If the board refused, say it is not set and why. Leave ids out.
+If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, fix it with an edit too. If the board refused, say it is not set and why. Leave ids out.
 
 ### When one arrives
 
@@ -579,7 +580,7 @@ It comes as the card's message, after any words of the person's, marked `Reminde
 
 - Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what was done and found, in full. Until you reply, a repeat's later times are skipped. A card in Done, Docked or Deferred moves to Doing the moment the reminder is handed to you and stays there, so the person sees what you did about it.
 - `skipped` above 0 means earlier times did not go off because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
-- A rule's `"late"`: say what it waits for has still not happened, and ask whether to keep waiting or cancel it and set another. `"deleted"`: say the card it waited on was deleted and it will never fire. `"flood"`: the rule went off more than 10 times in an hour and paused itself; tell the person and ask whether to resume it (`POST $B/rule/resume`) or cancel it.
+- A rule's `"late"`: say what it waits for has still not happened, and ask whether to keep waiting, give it a later time (an edit of `latest`) or cancel it. `"deleted"`: say the card it waited on was deleted and it will never fire. `"flood"`: the rule went off more than 10 times in an hour and paused itself; tell the person and ask whether to resume it (`POST $B/rule/resume`) or cancel it.
 
 If you are busy and it is not urgent, snooze a reminder before you reply (it must still be unanswered), then reply one line saying when it comes back:
 
@@ -595,7 +596,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 
 `GET $B/rules?box=ID` lists a card's reminders and rules, `GET $B/rules/all?project=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
 
-`POST $B/rule/pause`, `/rule/resume` or `/rule/cancel`, each with `?id=ID&box=ID`. `POST $B/rule/edit?id=ID&box=ID` changes a reminder: its body holds only what changes (`null` clears `at`, `every`, `until`, `count` or `sound`; `sound` takes `gentle`, `attention` or `urgent`). A rule is not edited: cancel it and set another. Confirm the result as above.
+`POST $B/rule/pause`, `/rule/resume` or `/rule/cancel`, each with `?id=ID&box=ID`. `POST $B/rule/edit?id=ID&box=ID` changes a reminder or a rule, keeping its id, with only what changes in the body. For a reminder, `null` clears `at`, `every`, `until`, `count` or `sound`, and `sound` takes `gentle`, `attention` or `urgent`. For a rule, any field a new rule takes (`text`, `on`, `card`, the filters, `if`, `do`, `sound`, `repeat`, `latest`), `null` taking one away; a new `on` takes only the filters you give; the board checks the result as a new rule and answers its `words`; a rule that has gone off and not posted yet (an earlier post of it still waits for your answer, or it is paused) is refused until that post comes. Confirm the result as above.
 
 ### Look back
 
@@ -622,6 +623,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 ## Status changes
 
 - Only the person closes. The agent flags duplicates and proposes merges; Done comes from the person's hand or explicit word.
+- Bin a card only when the person asks you to, in plain words, since it hides the card from them: `curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/bin?box=ID&agent=YOURNAME"`. On the card they asked on, post your reply there yourself with `/reply` first (as under Agents the operator starts; your last message is then not posted) and then bin it, so their message is answered before the card leaves. `GET /bin` lists the Bin (`cards`, newest first, each `{id, title, project, section, ts, until}`) and `curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/bin/restore?box=ID&agent=YOURNAME"` brings one back to its place. The board refuses a green card, because its agent is answering it or work for it runs: post your reply first, or tell the person work still runs on it.
 - A finding unrelated to the card's question goes on a new card (`POST /create?project=YOURLANE`, the body's first line as its title), not into this card's reply.
 
 ## Permission blocks

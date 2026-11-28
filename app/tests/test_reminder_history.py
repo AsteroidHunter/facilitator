@@ -11,8 +11,8 @@ demo's, the Mac in Phoenix, the schedules' clock in the test's hands.
   answered  the agent's reply to the claim that handed a post over is an
             event, with the post, the line handed over and the reply; a reply
             that answered none records none, nor does one whose save fails
-  changes   an edit (what it changed and what it was), a pause, a resume, a
-            snooze and a cancel, each with the agent that asked
+  changes   an edit (what it changed and what it was, a rule's too), a pause, a
+            resume, a snooze and a cancel, each with the agent that asked
   follow    a follow-up goes off when the work is marked done and ends with
             the agent that marked it; past its latest time it says it still
             waits; the card it waits on deleted ends it
@@ -229,6 +229,20 @@ class FollowUps(Base):
         self.assertEqual((fired["kind"], fired["id"], fired["details"]["followUp"], fired["details"]["on"],
                           fired["details"]["event"]["data"]["how"], fired["reminder"]["card"]),
                          ("on", sid, "event", "card.done", "moved", "m2"))
+
+    def test_an_edit_is_an_event_with_its_fields_and_the_rule_as_it_was(self):
+        sid = self.follow()
+        status, said = self.agent("POST", "/rule/edit", f"id={sid}&box=m1&agent=sonnet",
+                                  json.dumps({"text": "Start the other build", "latest": None}).encode())
+        self.assertEqual((status, said["edited"]), (200, True), said)
+        self.assertEqual(self.events(), [("set", "", "opus"), ("changed", "edited", "sonnet")])
+        edited = self.history()["events"][0]
+        self.assertEqual((edited["kind"], edited["id"], edited["text"], edited["details"]["fields"]),
+                         ("on", sid, "Start the other build", ["latest", "text"]))
+        self.assertEqual((edited["details"]["before"]["text"], edited["details"]["before"]["latest"]),
+                         ("Start the dots build", "2026-11-10T17:00:00-07:00"))
+        self.assertNotIn("latest", edited["reminder"])
+        self.assertEqual(self.agent("GET", "/rules/history", "box=m1")[1]["events"][0]["outcome"], "edited")
 
     def test_the_work_done_mark_makes_no_history(self):
         self.follow()

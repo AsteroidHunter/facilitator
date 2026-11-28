@@ -9,7 +9,8 @@
 // the card with when each was set and by which agent; each is written to the
 // transcript, survives a restart, stays through a rename or a move between
 // sections, waits in the Bin with its card and goes when the card is deleted
-// for good. A board saved before properties loads exactly as it was.
+// for good. A board saved before properties loads exactly as it was. GET /props also says
+// which card a card hangs under, which cards hang under it and whether it is pinned.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { chmod, readFile, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -49,6 +50,15 @@ const createdAt: (id: string) => Promise<number> = async id => (await rows()).fi
 const newest: (id: string) => Promise<number> = async id => Math.max(...(await rows()).filter(r => r.box === id).map(r => r.ts));
 const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const props: (id: string) => Promise<CardProps> = id => get(`/props?box=${id}`);
+// a card as the nesting fields name it, and /props as it reads with them
+type NestRef = { id: string; title: string; section: string };
+type NestedProps = CardProps & { parent: NestRef | null; children: NestRef[]; pinnedTs: number };
+const nested: (id: string) => Promise<NestedProps> = id => get(`/props?box=${id}`);
+// an agent: curl sends no Origin and no Sec-Fetch-Site
+async function agentPost(route: string) {
+  const r = await fetch(board.origin + route, { method: "POST" });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}
 // nothing of these is ever stored on a card: only made and changed are kept
 const COPIES = ["made_ts", "changed_ts", "created", "updated", "number"];
 // the card's own two times, as state.json keeps them
@@ -78,7 +88,7 @@ test("/props reads a card's id, lane, section and times from what the board keep
   const a = await make("Props of a new card");
   const read = await props(a);
   // sound and rang are the card's finished-work sound and its last ring (c0a400aa)
-  assert.deepEqual(Object.keys(read), ["id", "title", "project", "section", "made", "changed", "branch", "status", "tags", "workDone", "sound", "rang", "settled"]);
+  assert.deepEqual(Object.keys(read), ["id", "title", "project", "section", "made", "changed", "branch", "status", "tags", "workDone", "sound", "rang", "settled", "parent", "children", "pinnedTs"]);
   assert.equal(read.id, a);
   assert.equal(read.title, "Props of a new card");
   assert.equal(read.project, "facilitator");
@@ -105,6 +115,76 @@ test("/props reads a card's id, lane, section and times from what the board keep
     for (const field of ["made", "changed", ...COPIES, "branch", "status"])
       assert.ok(!(field in shown), `${route} carries no ${field}`);
   }
+});
+
+test("/props says which card a card hangs under, which cards hang under it and whether it is pinned", async () => {
+  const a = await make("Nesting read: the card above");
+  const b = await make("Nesting read: the first card under it");
+  const c = await make("Nesting read: the second card under it");
+  const loose = await nested(a);
+  assert.deepEqual([loose.parent, loose.children, loose.pinnedTs], [null, [], 0], "a card with no join and no pin");
+
+  const hung = await agentPost(`/nest?box=${b}&under=${a}&agent=claude`);
+  assert.equal(hung.status, 200, JSON.stringify(hung.body));
+  assert.equal((await agentPost(`/nest?box=${c}&under=${a}&agent=claude`)).status, 200);
+  await post(`/pin?box=${a}&v=1`);
+
+  const top = await nested(a);
+  assert.equal(top.parent, null, "the card above hangs under none");
+  assert.deepEqual(top.children, [{ id: b, title: "Nesting read: the first card under it", section: "doing" },
+    { id: c, title: "Nesting read: the second card under it", section: "doing" }], "in board order, each as {id, title, section}");
+  assert.ok(top.pinnedTs > 0, "pinned: the time the person pinned it");
+  assert.equal(top.pinnedTs, (await card(a)).pinned_ts, "the time the card keeps");
+  const under = await nested(b);
+  assert.deepEqual(under.parent, { id: a, title: "Nesting read: the card above", section: "doing" });
+  assert.deepEqual([under.children, under.pinnedTs], [[], 0]);
+  assert.ok(!("under" in under), "named parent, as /nest already answers under as a bare id");
+
+  // the section is the card's as it is now
+  await post(`/park?box=${b}&v=1`);
+  assert.equal((await nested(a)).children[0].section, "deferred");
+  assert.equal((await nested(a)).children[0].id, b);
+  await post(`/park?box=${b}&v=0`);
+
+  // a reading stores nothing
+  const rev = (await saved()).rev;
+  await nested(a); await nested(b);
+  assert.equal((await saved()).rev, rev);
+
+  // unpinned, the pin reads 0
+  await post(`/pin?box=${a}&v=0`);
+  assert.equal((await nested(a)).pinnedTs, 0);
+
+  // a card marked Done hangs under none, and the card it hung under no longer lists it
+  await post(`/done?box=${b}&v=1`);
+  const done = await nested(b);
+  assert.deepEqual([done.parent, done.section], [null, "done"]);
+  assert.deepEqual((await nested(a)).children.map(x => x.id), [c], "the other card still hangs under it");
+  await agentPost(`/unnest?box=${c}&agent=claude`);
+  assert.deepEqual((await nested(a)).children, []);
+  assert.equal((await nested(c)).parent, null);
+});
+
+test("a card with no join stores nothing for the nesting fields, and a card in the Bin is on no list until it is restored", async () => {
+  const a = await make("Old record: the card above");
+  const b = await make("Old record: a card under it");
+  const lone = await make("Old record: never nested");
+  // a card saved before nesting carries no links and no pin: it reads with none
+  const old = await card(lone);
+  for (const field of ["links", "pinned_ts", "parent", "children", "pinnedTs"]) assert.ok(!(field in old), `the card stores no ${field}`);
+  const read = await nested(lone);
+  assert.deepEqual([read.parent, read.children, read.pinnedTs], [null, [], 0]);
+  assert.deepEqual(Object.keys(await card(lone)), Object.keys(old), "reading it saved nothing on it");
+
+  await agentPost(`/nest?box=${b}&under=${a}&agent=claude`);
+  assert.deepEqual((await nested(a)).children.map(x => x.id), [b]);
+  for (const field of ["parent", "children", "pinnedTs"]) assert.ok(!(field in (await card(b))), `a nested card stores no ${field}`);
+  await post(`/bin?box=${b}`);
+  assert.deepEqual((await nested(a)).children, [], "a card in the Bin hangs under nothing on the board");
+  assert.equal((await call("GET", `/props?box=${b}`)).status, 400, "and has no properties to read");
+  await post(`/bin/restore?box=${b}`);
+  assert.deepEqual((await nested(a)).children.map(x => x.id), [b]);
+  assert.equal((await nested(b)).parent!.id, a);
 });
 
 test("every event on a card moves its last changed time to that event's row, and reading it moves nothing", async () => {

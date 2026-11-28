@@ -29,10 +29,26 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
            card's file, another project's file and a file no card names are
            404, as a file that is not there; the Mac's own GET /uploads/NAME
            is unchanged
+  nesting  /props and every card of /links/all say which card a card hangs
+           under (parent), which cards hang under it (children) and whether it
+           is pinned (pinnedTs), for the lane's cards alone: a join the Mac
+           holds between a demo card and a card of another project, put there
+           by hand, shows on the Mac's reading and on neither of demo's
+  bin      /bin puts a demo card in the Bin when the person asks, /bin/restore
+           brings back a demo card that is in the Bin, and GET /bin lists the
+           demo cards in the Bin and no other project's; a card of another
+           project, the Mac's, one missing or, for a restore, one not in the
+           Bin is 403 and the board is left as it was; a card held green is 409
+           and stays on the board; the Mac's own Bin is unchanged
   lanes    each of those on a Mac card, on a card of another project on the
            same server, on a card of another server's project, on a card in
            the Bin or on none is 403, and the board is left as it was; so is
            each route, reached with no gate in front, with a key for demo
+  rules    a server's agent sets a rule that posts once with no latest time, and
+           edits its own rules (/rule/edit, /schedule/edit), on its own
+           project's cards only: a card of another project, a rule on another
+           lane's card, and the second wall behind the gate are each refused and
+           leave the board as it was
   refused  /history, /delete and /discard stay refused through the door, a
            demo card kept
   mac      the Mac's own calls to the same routes answer as they did, every
@@ -389,6 +405,89 @@ class Props(Lane):
         self.assertEqual(self.mac("POST", "/props", "box=m108&status=theirs&agent=claude")[1]["saved"], True)
 
 
+class Nesting(Lane):
+    """What /props and /links/all say of a card's nesting and pin."""
+    FIELDS = ("parent", "children", "pinnedTs")
+
+    def hang(self, child, parent, ask=None):
+        """One card hung under another, by the agent route, through the door unless asked otherwise."""
+        status, said = (ask or self.door)("POST", "/nest", f"box={child}&under={parent}&agent=claude")
+        self.assertEqual(status, 200, said)
+
+    def hang_by_hand(self, child, parent):
+        """What a Mac with nesting across projects would hold: the join, put on the card as it keeps one."""
+        with S._lock:
+            card = S._box(child)
+            S._add_link(card, parent, "claude", time.time())
+            self.assertTrue(S._ask_link(card, parent, time.time(), "claude", log=False))
+            S._save()
+
+    def test_a_demo_cards_nesting_and_pin_are_read_through_the_door(self):
+        self.hang("m106", "m105")
+        self.assertEqual(self.page("POST", "/pin", "box=m105&v=1")[0], 200)
+        status, said = self.door("GET", "/props", "box=m105")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(list(said)[-3:], list(self.FIELDS))
+        self.assertIsNone(said["parent"])
+        self.assertEqual(said["children"], [{"id": "m106", "title": "Sensor wiring", "section": "doing"}])
+        self.assertGreater(said["pinnedTs"], 0)
+        status, said = self.door("GET", "/props", "box=m106")
+        self.assertEqual(said["parent"], {"id": "m105", "title": "Demo work", "section": "doing"})
+        self.assertEqual((said["children"], said["pinnedTs"]), ([], 0))
+        # the same reading on the Mac's, which holds the same two cards
+        self.assertEqual(self.mac("GET", "/props", "box=m106")[1], said)
+        # /links/all carries the same three fields as /props for each of its cards
+        status, every = self.door("GET", "/links/all")
+        self.assertEqual(status, 200, every)
+        self.assertEqual([c["id"] for c in every["cards"]], ["m105", "m106"])
+        for card in every["cards"]:
+            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
+        self.assertEqual(every["cards"][0]["children"], [{"id": "m106", "title": "Sensor wiring", "section": "doing"}])
+
+    def test_a_join_across_projects_is_the_macs_alone_and_shows_on_none_of_demos_readings(self):
+        # a demo card under a Mac card, and a Mac card and another project's card under a demo card, by hand
+        self.hang("m106", "m105")
+        self.hang_by_hand("m107", "m101")
+        self.hang_by_hand("m102", "m105")
+        self.hang_by_hand("m108", "m105")
+        door = self.door("GET", "/props", "box=m105")[1]
+        self.assertEqual([c["id"] for c in door["children"]], ["m106"], "the lane's own cards alone")
+        mac = self.mac("GET", "/props", "box=m105")[1]
+        self.assertEqual([c["id"] for c in mac["children"]], ["m102", "m106", "m108"], "the Mac reads them all, in board order")
+        self.assertIsNone(self.door("GET", "/props", "box=m107")[1]["parent"], "its parent is another project's")
+        self.assertEqual(self.mac("GET", "/props", "box=m107")[1]["parent"]["id"], "m101")
+        every = self.door("GET", "/links/all")[1]
+        for card in every["cards"]:
+            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
+        self.assertNotIn("Where we write", json.dumps([door, every, self.door("GET", "/props", "box=m107")[1]]))
+        for title in ("Mic check", "Notes plan"):
+            self.assertNotIn(title, json.dumps([door, every]))
+        # with no gate in front of the routes the same, for the key's lane
+        self.assertEqual(self.behind("GET", "/props", "box=m105")[1], door)
+        self.assertEqual(self.behind("GET", "/links/all")[1]["cards"], every["cards"])
+
+    def test_a_card_that_is_not_the_lanes_is_still_not_read(self):
+        for bid in self.OTHERS:
+            self.refused("GET", "/props", f"box={bid}")
+
+    def test_a_card_in_done_hangs_under_none_and_a_binned_one_is_on_no_list(self):
+        self.said("m106")
+        self.hang("m106", "m105")
+        self.assertEqual(self.door("POST", "/done", "box=m106&v=1&agent=claude")[0], 200)
+        self.assertIsNone(self.door("GET", "/props", "box=m106")[1]["parent"])
+        self.assertEqual(self.door("GET", "/props", "box=m105")[1]["children"], [])
+        self.assertEqual(self.door("POST", "/done", "box=m106&v=0&agent=claude")[0], 200)
+        self.hang("m106", "m105")
+        self.bin("m106")
+        self.assertEqual(self.door("GET", "/props", "box=m105")[1]["children"], [])
+
+    def test_a_board_saved_before_nesting_reads_no_parent_no_children_and_no_pin(self):
+        status, said = self.door("GET", "/props", "box=m105")
+        self.assertEqual((status, said["parent"], said["children"], said["pinnedTs"]), (200, None, [], 0))
+        self.assertNotIn("links", self.card("m105"))
+        self.assertEqual(self.door("GET", "/links/all")[1]["cards"], [])
+
+
 class Thread(Lane):
     def test_a_demo_cards_messages_come_back_oldest_first(self):
         self.said("m105", "Please check the sensor wiring.")
@@ -573,6 +672,139 @@ class Links(Lane):
         self.assertEqual(sorted((l["from"], l["to"]) for l in every["links"]), [("m101", "m108"), ("m105", "m109")])
         self.assertEqual(self.link(self.mac, "m101", "m108", "/unlink")[1]["removed"], True)
         self.assertEqual(self.mac("GET", "/links", "box=nope")[0], 400)
+
+
+class Bin(Lane):
+    """The Bin, for an agent on a server: its lane's cards alone, when the person asks."""
+    MINE = ("m105", "m106", "m107", "m110")
+
+    def in_bin(self):
+        with S._lock:
+            return [e["card"]["id"] for e in S._bin_entries()]
+
+    def test_a_demo_card_goes_in_the_bin_and_the_lane_lists_it_and_brings_it_back(self):
+        self.said("m105", "a message that stays queued")
+        order = [b["id"] for b in S._state["boxes"]]
+        status, said = self.door("POST", "/bin", "box=m105&agent=claude")
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["ok"], said["box"]), (True, "m105"))
+        self.assertIsNone(self.card("m105"))
+        self.assertEqual(self.in_bin(), ["m105"])
+        status, listed = self.door("GET", "/bin")
+        self.assertEqual(status, 200, listed)
+        self.assertEqual([(c["id"], c["title"], c["project"], c["section"]) for c in listed["cards"]],
+                         [("m105", "Demo work", "demo", "doing")])
+        self.assertEqual(list(listed["cards"][0]), ["id", "title", "project", "section", "ts", "until"])
+        self.assertEqual(listed["keepDays"], S.BIN_KEEP_DAYS)
+        status, said = self.door("POST", "/bin/restore", "box=m105&agent=claude")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([b["id"] for b in S._state["boxes"]], order, "back in its own place")
+        self.assertEqual(self.in_bin(), [])
+        self.assertEqual(self.door("GET", "/bin")[1]["cards"], [])
+        self.assertEqual(self.card("m105")["pending"][0]["text"], "a message that stays queued")
+
+    def test_the_lane_lists_its_own_cards_in_the_bin_and_the_mac_lists_them_all(self):
+        for bid in ("m110", "m101", "m108", "m109", "m105"):
+            self.bin(bid)
+        shown = self.door("GET", "/bin")[1]
+        self.assertEqual(sorted(c["id"] for c in shown["cards"]), ["m105", "m110"])
+        self.assertEqual([c["id"] for c in shown["cards"]], ["m105", "m110"], "newest first")
+        for title in ("Where we write", "Notes plan", "Crop rows"):
+            self.assertNotIn(title, json.dumps(shown))
+        # a query that names another project hands the route the key's lane all the same
+        self.assertEqual(self.door("GET", "/bin", "project=notes&box=m108")[1], shown)
+        self.assertEqual(self.behind("GET", "/bin")[1], shown)
+        self.assertEqual(sorted(c["id"] for c in self.mac("GET", "/bin")[1]["cards"]),
+                         ["m101", "m105", "m108", "m109", "m110"])
+
+    def test_a_card_that_is_not_the_lanes_is_refused_and_left_as_it_is(self):
+        for bid in self.OTHERS:
+            with self.subTest(card=bid):
+                self.refused("POST", "/bin", f"box={bid}&agent=claude")
+        self.refused("POST", "/bin", "")
+        self.refused("POST", "/bin", "box=m105&box=m101")
+        self.refused("POST", "/bin", "box=m101&box=m105")
+        self.assertEqual(self.in_bin(), [])
+
+    def test_a_restore_is_the_lanes_for_a_card_in_the_bin_of_the_lane_alone(self):
+        for bid in ("m110", "m101", "m108", "m109"):
+            self.bin(bid)
+        for bid in ("m101", "m108", "m109", "nope"):
+            with self.subTest(card=bid):
+                self.refused("POST", "/bin/restore", f"box={bid}&agent=claude")
+        # a card on the board is no card in the Bin, and one box named once
+        for query in ("box=m105", "", "box=m110&box=m101", "box=m101&box=m110", "box=m110&box=m110"):
+            with self.subTest(query=query):
+                self.refused("POST", "/bin/restore", query)
+        self.assertEqual(sorted(self.in_bin()), ["m101", "m108", "m109", "m110"], "the Bin is as it was")
+        status, said = self.door("POST", "/bin/restore", "box=m110&agent=claude")
+        self.assertEqual(status, 200, said)
+        self.assertIsNotNone(self.card("m110"))
+        self.assertEqual(sorted(self.in_bin()), ["m101", "m108", "m109"])
+
+    def test_a_card_held_green_is_refused_with_409_and_stays_on_the_board(self):
+        self.said("m107")
+        self.held("demo", "m107")
+        before = self.board()
+        status, said = self.door("POST", "/bin", "box=m107&agent=claude")
+        self.assertEqual(status, 409, said)
+        self.assertEqual(said, {"error": S.GREEN_BIN_STAYS, "green": True})
+        self.assertEqual(self.board(), before, "nothing changed")
+        self.assertIsNotNone(self.card("m107"))
+        # the same answer with no gate in front, which is the route's own
+        self.assertEqual(self.behind("POST", "/bin", "box=m107")[0], 409)
+        self.assertEqual(self.board(), before)
+        # a live working flag holds a card as the lane's claim does
+        with S._lock:
+            S._state["busy"]["demo"] = None
+            S._box("m106")["flag"] = True
+            S._lane_heard["demo"] = S._lane_now()
+        self.assertEqual(self.door("POST", "/bin", "box=m106&agent=claude")[0], 409)
+        self.assertIsNotNone(self.card("m106"))
+        # once the green ends the same bin goes
+        with S._lock:
+            S._box("m106")["flag"] = False
+        self.assertEqual(self.door("POST", "/bin", "box=m106&agent=claude")[0], 200)
+        self.assertEqual(self.door("POST", "/bin", "box=m107&agent=claude")[0], 200)
+        self.assertEqual(sorted(self.in_bin()), ["m106", "m107"])
+
+    def test_an_agents_bin_counts_as_its_lane_heard(self):
+        with S._lock:
+            S._lane_heard.pop("demo", None)
+        self.assertEqual(self.door("POST", "/bin", "box=m105&agent=claude")[0], 200)
+        self.assertIn("demo", S._lane_heard, "a call on LANE_ROUTES is the lane's agent heard")
+
+    def test_the_person_bins_a_card_held_green_as_before(self):
+        self.said("m107")
+        self.held("demo", "m107")
+        self.assertEqual(self.page("POST", "/bin", "box=m107")[0], 200)
+        self.assertIsNone(self.card("m107"))
+
+    def test_the_routes_refuse_a_card_that_is_not_the_lanes_with_no_gate_in_front(self):
+        # the second wall: the routes themselves, handed demo's lane, answer 403 and keep nothing
+        for bid in ("m101", "m108", "m109"):
+            self.bin(bid)
+        before = self.board()
+        for bid in self.OTHERS:
+            with self.subTest(card=bid):
+                for path in ("/bin", "/bin/restore"):
+                    self.assertEqual(self.behind("POST", path, f"box={bid}")[0], 403, (path, bid))
+        self.assertEqual(self.behind("POST", "/bin/restore", "box=m105")[0], 403,
+                         "a lane's own card on the board is no card in the Bin")
+        self.assertEqual(self.behind("POST", "/bin", "")[0], 403)
+        self.assertEqual(self.board(), before)
+        self.assertEqual(sorted(c["id"] for c in self.behind("GET", "/bin")[1]["cards"]), [])
+        self.assertEqual(self.behind("POST", "/bin", "box=m105")[0], 200)
+        self.assertEqual(self.behind("POST", "/bin/restore", "box=m105")[0], 200)
+
+    def test_the_mac_bins_lists_and_restores_every_lanes_cards_as_before(self):
+        self.assertEqual(self.mac("POST", "/bin", "box=m101&agent=claude")[0], 200)
+        self.assertEqual(self.mac("POST", "/bin", "box=m108&agent=claude")[0], 200)
+        self.assertEqual(sorted(c["id"] for c in self.mac("GET", "/bin")[1]["cards"]), ["m101", "m108"])
+        self.assertEqual(self.mac("POST", "/bin/restore", "box=m108&agent=claude")[0], 200)
+        self.assertEqual(self.mac("POST", "/bin/restore", "box=m101")[0], 200)
+        self.assertEqual(self.mac("POST", "/bin", "box=nope")[0], 400)
+        self.assertEqual(self.in_bin(), [])
 
 
 class Search(Lane):
@@ -938,15 +1170,84 @@ class Uploads(Lane):
         self.assertEqual(self.get(self.page, "")[:2], (404, {"error": "not found"}))
 
 
+class Rules(Lane):
+    def rule(self, ask, bid, body, route="/rule"):
+        return ask("POST", route, f"box={bid}&agent=claude", json.dumps(body))
+
+    def edit(self, ask, sid, bid, body, route="/rule/edit"):
+        return ask("POST", route, f"id={sid}&box={bid}&agent=claude", json.dumps(body))
+
+    def test_a_server_sets_a_rule_that_posts_once_with_no_latest_on_its_own_projects_cards_only(self):
+        once = {"text": "tell me", "on": "card.done", "card": "m106"}
+        status, said = self.rule(self.door, "m105", once)
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("latest", said)
+        self.assertNotIn("if it has not happened by", said["words"])
+        self.assertEqual((said["next"], said["upcoming"]), (None, []))
+        self.assertEqual(self.card("m105")["schedules"][0]["id"], said["id"])
+        before = self.board()
+        for other in ("m101", "m108", "m109"):
+            status, said = self.rule(self.door, "m105", {**once, "card": other})
+            self.assertEqual(status, 403, (other, said))
+            self.assertIn("another project's card", said["error"])
+        self.assertEqual(self.board(), before)
+
+    def test_a_server_edits_its_own_rule_and_never_reaches_another_projects_card_or_rule(self):
+        sid = self.rule(self.door, "m105", {"text": "tell me", "on": "card.done", "card": "m106"})[1]["id"]
+        status, said = self.edit(self.door, sid, "m105", {"text": "tell me again", "card": "m107"})
+        self.assertEqual((status, said["edited"], said["id"], said["card"]), (200, True, sid, "m107"), said)
+        self.assertEqual(self.card("m105")["schedules"][0]["text"], "tell me again")
+        status, said = self.edit(self.door, sid, "m105", {"latest": None, "text": "and once more"}, "/schedule/edit")
+        self.assertEqual((status, said["edited"]), (200, True), said)
+        mine = self.board()
+        for other in ("m101", "m108", "m109"):
+            for route in ("/rule/edit", "/schedule/edit"):
+                status, said = self.edit(self.door, sid, "m105", {"card": other}, route)
+                self.assertEqual(status, 403, (other, route, said))
+                self.assertIn("another project's card", said["error"])
+        self.assertEqual(self.board(), mine, "a refused edit changed the board")
+        # the second wall: what the route itself answers when the gate has let the call through
+        status, said = self.edit(self.behind, sid, "m105", {"card": "m101"})
+        self.assertEqual(status, 403, said)
+        self.assertEqual(self.board(), mine)
+
+    def test_a_server_cannot_edit_a_rule_on_another_lanes_card(self):
+        theirs = self.rule(self.mac, "m101", {"text": "mine", "on": "card.done", "card": "m102"})[1]["id"]
+        before = self.board()
+        for bid in ("m101", "m108", "nope"):
+            self.refused("POST", "/rule/edit", f"id={theirs}&box={bid}&agent=claude", json.dumps({"text": "taken"}))
+        status, said = self.edit(self.door, theirs, "m105", {"text": "taken"})
+        self.assertEqual(status, 400, "the rule is not on the card named")
+        self.assertIn("is not on card m105", said["error"])
+        self.assertEqual(self.board(), before)
+
+    def test_the_mac_edits_a_rule_with_no_latest_on_any_projects_card(self):
+        sid = self.rule(self.mac, "m101", {"text": "mine", "on": "card.done", "card": "m102"})[1]["id"]
+        status, said = self.edit(self.mac, sid, "m101", {"card": "m105"})
+        self.assertEqual((status, said["card"], "latest" in said), (200, "m105", False), said)
+
+
 class StillRefused(Lane):
     def test_the_pages_history_and_the_card_removals_stay_refused(self):
         self.said("m105")
         self.refused("GET", "/history", "box=m105")
         self.refused("POST", "/delete", "box=m105")
         self.refused("POST", "/discard", "box=m105")
-        self.refused("POST", "/bin", "box=m105")
         self.refused("GET", "/state", "")
         self.assertIsNotNone(self.card("m105"))
+
+    def test_the_bin_routes_are_the_lanes_by_their_rules(self):
+        for key, rule in ((("POST", "/bin"), "box"), (("GET", "/bin"), "own"), (("POST", "/bin/restore"), "binned")):
+            with self.subTest(route=key):
+                self.assertEqual(operator_link.AGENT_ROUTES[key], rule)
+                self.assertIn(key[1], operator_link.KNOWN_ROUTES)
+        # the phone's gate is its own and still has no Bin
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import bridge_gate
+        self.assertIn("/bin", bridge_gate.LOCAL_ONLY)
+        self.assertIn("/bin/restore", bridge_gate.LOCAL_ONLY)
+        self.assertEqual(S.LANE_ROUTES["/bin"], "box")
 
     def test_the_new_routes_are_the_lanes_by_card(self):
         for key in (("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("GET", "/props"),

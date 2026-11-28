@@ -260,6 +260,10 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # carries settle=1, which /reply's query passes through whole),
 # and puts one of its lane's cards in Done, Docked or Closed as on this Mac, where
 # a green card holds the move until its green ends (/done, /dock and /close, by the card),
+# and, when the person asks, puts one of its lane's cards in the Bin and brings it back
+# (/bin, by the card, which the board refuses for a green card; /bin/restore, "binned": box=
+# one card in the Bin of the lane, which the "box" rule cannot name, since a card in the Bin
+# is on no board), and lists its lane's cards in the Bin (GET /bin, handed the lane),
 # and sets and reads a card's branch and status (/props, by the card) and reads its
 # earlier messages (/thread, by the card),
 # and links two of its lane's cards and takes a link away (/link and /unlink, "link": from= and to=
@@ -299,6 +303,7 @@ AGENT_ROUTES = {
     ("POST", "/rule/snooze"): "box", ("GET", "/rules/all"): "project", ("GET", "/rules/history"): "own",
     ("GET", "/rules/events"): "own",
     ("POST", "/done"): "box", ("POST", "/dock"): "box", ("POST", "/close"): "box",
+    ("POST", "/bin"): "box", ("GET", "/bin"): "own", ("POST", "/bin/restore"): "binned",
     ("GET", "/props"): "box", ("POST", "/props"): "box", ("GET", "/thread"): "box",
     ("POST", "/link"): "link", ("POST", "/unlink"): "link", ("GET", "/links"): "box",
     ("POST", "/nest"): "nest", ("POST", "/unnest"): "box",
@@ -1913,7 +1918,8 @@ class RemoteGate:
 
     board is the server's side of it: board.remote (the Remote, or None when
     the board keeps no servers), board.projects(server id), board.box_lane
-    (box), board.first_name() (the first word of the profile's name, or None),
+    (box), board.bin_lane (box, the project of a card in the Bin),
+    board.first_name() (the first word of the profile's name, or None),
     board.lane_cards(lane) (the lane's own cards, as the operator reads them)
     and board.wanted(server id) (that server's wanted lanes), each taking the
     board's lock itself, and board.log(kind, **fields). A line names a route
@@ -2054,6 +2060,10 @@ class RemoteGate:
             ok = all(len(end) == 1 for end in ends)
             if ok:
                 ok = [await self._in_thread(self.board.box_lane, end[0]) for end in ends] == [lane, lane]
+        elif rule == "binned":
+            # a card in the Bin is on no lane's board (box_lane), so a restore asks the Bin's own
+            boxes = query.get("box") or []
+            ok = len(boxes) == 1 and await self._in_thread(self.board.bin_lane, boxes[0]) == lane
         else:
             boxes = query.get("box") or []
             ok = len(boxes) == 1 and await self._in_thread(self.board.box_lane, boxes[0]) == lane

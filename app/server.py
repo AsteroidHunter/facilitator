@@ -310,16 +310,21 @@ Endpoints:
   POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
                                /schedule takes (null clears at, every, until or
                                count, and sound): its text, time, repeat, end or
-                               sound, keeping its id; a rule is not edited:
-                               cancel it and set another.
+                               sound, keeping its id. A rule is edited by its
+                               own fields, those of POST /rule (null takes one
+                               away; a new "on" takes only the filters the body
+                               names): the board checks the result as a new rule
+                               and answers its words, and refuses it while the
+                               rule has gone off and its post is still to come.
                                Each of these names the card the schedule is
                                on, as cancel does
   POST /rule?box=ID[&agent=NAME] -> body JSON: a rule that waits on an event
                                the board sees for itself, then posts to the
                                card's agent or rings. {"on": "card.done",
-                               "card": "m12", "text": "...", "latest":
-                               "2026-12-15T17:00"} posts once when it comes
-                               and says at latest that it still waits;
+                               "card": "m12", "text": "..."} posts once when
+                               it comes, and waits as long as it takes; "latest":
+                               "2026-12-15T17:00", given only when the person
+                               names a time, says then that it still waits;
                                "repeat": true goes on; "do": "sound" with
                                "sound": "gentle", "attention" or "urgent" rings
                                instead of posting. "card" is an id or "any"
@@ -330,9 +335,9 @@ Endpoints:
                                event's card (* any value, "" none). Answers as
                                POST /schedule does, with words, the rule in the
                                board's own words, to confirm it from. Listed,
-                               paused, resumed and cancelled with the schedule
-                               calls. A body with no "on" is a reminder's (see
-                               "events and rules" below)
+                               paused, resumed, edited and cancelled with the
+                               schedule calls. A body with no "on" is a
+                               reminder's (see "events and rules" below)
   GET  /rules?box=ID[&upcoming=N&from=T&to=T] -> the card's rules and
                                reminders, as /schedules answers them, under
                                rules
@@ -347,8 +352,8 @@ Endpoints:
                                happened to the card's or the lane's rules and
                                reminders, as /schedules/history answers
   POST /rule/pause|resume|cancel|snooze|edit?id=ID&box=ID -> as the same under
-                               /schedule (a rule is not edited or snoozed:
-                               cancel it and set another)
+                               /schedule (a rule is edited by its own fields,
+                               checked as a new rule, and is not snoozed)
   POST /work-done?box=ID[&agent=NAME] -> no longer used: the board sees work
                                finish by itself (a card's branch merged, or
                                the person's Done press, for a follow-up; work
@@ -762,17 +767,26 @@ Endpoints:
                                (already not on the board)
   POST /bin?box=ID          -> move any card to the Bin, the Mac board's garbage
                                can: it leaves every section, its lane's queue and
-                               any claim on it, and no reading or agent sees it.
-                               Its queued messages, thread, attachments and magic
-                               box are all kept. {ok, box, rev}
+                               any claim on it; no reading sees it and no agent
+                               is handed it. Its queued messages, thread,
+                               attachments and magic box are all kept. {ok, box,
+                               rev}. An agent bins a card as the page does, only
+                               when the person asks; its bin of a green card is
+                               refused (409, green true), the person's never is.
+                               Through a server's door, a card of the key's own
+                               project alone
   GET  /bin                 -> the Bin, newest first: {cards: [{id, title, project,
                                section, ts, until}], keepDays}, ts when it went
-                               in, until when it is deleted for good
+                               in, until when it is deleted for good. Through a
+                               server's door, the key's own project's cards alone
   POST /bin/restore?box=ID  -> put a card from the Bin back in its place and
                                section, its queued messages back on the queue.
+                               An agent brings one back as the page does, only
+                               when the person asks; through a server's door, a
+                               card of the key's own project that is in the Bin.
                                A card BIN_KEEP_DAYS in the Bin is deleted for good,
                                checked when the board starts and once a day. The
-                               three Bin routes are local only: the bridge refuses them
+                               phone's bridge refuses all three Bin routes
   POST /upload?name=F[&op=ID] -> body = raw attachment bytes; saves to data/uploads/ at
                                the top of the checkout (ignored by git, never
                                pushed), returns {"url": "/uploads/..."}
@@ -4150,7 +4164,7 @@ LANE_ROUTES = {
     "/worker-card/move": "project",
     "/live-work": "project", "/sound": "box",
     "/rule": "box", "/rules": "box", "/rule/cancel": "box", "/rule/pause": "box", "/rule/resume": "box",
-    "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project",
+    "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project", "/bin": "box",
 }
 
 
@@ -7412,7 +7426,11 @@ def _get_titles(q: Query, _):
 # restarts, wait in the Bin with the card, and go when it is deleted for good.
 # So does box["workDone"], {ts, agent}, an old agent's mark that the card's work
 # was finished (POST /work-done, now ignored, see follow-ups), kept as a record,
-# which /props reads beside them.
+# which /props reads beside them. /props also says, as its last three fields,
+# which card the card hangs under (parent, {id, title, section} or null), which
+# cards hang under it (children, the same, in board order) and when the person
+# pinned it (pinnedTs, 0 when not), read from the join (_nest_parent) and from
+# pinned_ts and kept nowhere else; GET /links/all gives each of its cards the same.
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
 
@@ -7922,6 +7940,13 @@ def _claim_brings(b: dict) -> bool:
 # person's move is never held or refused
 GREEN_FLAG_STAYS = ("the card is green: your own move is refused while its working flag is up, "
                     "so turn the flag off first")
+# what an agent's bin of a green card is refused with (_post_bin): the card is
+# green because its agent is answering it or work for it runs, and the Bin would
+# let go of the claim and leave that work no card. The person's own bin is never
+# refused
+GREEN_BIN_STAYS = ("the card is green: its agent is answering it or work for it runs, so binning it now "
+                   "would cut that off; if you are answering it, post your reply first and then bin it; "
+                   "otherwise tell the person work still runs on it")
 # the sections a move out of Doing can ask for, and the name an agent is told
 # its kept move goes to (_green_move)
 MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
@@ -11009,9 +11034,9 @@ def _get_search(q: Query, _):
         return 503, {"error": "search is not running on this board"}
     if q.remote_lane is not None:
         # a server's key searches its own project's cards on the board: a lane= that names another
-        # is refused, and so is section=bin, as a card in the Bin is everywhere else through the
-        # door; the search runs on that lane alone. lane= and section= are read as card_search
-        # reads them (repeated or comma separated)
+        # is refused, and so is section=bin, as through the door the Bin is read by GET /bin alone,
+        # which carries no card's text; the search runs on that lane alone. lane= and section= are
+        # read as card_search reads them (repeated or comma separated)
         def asked(name: str) -> list:
             return [part.strip() for value in q.get(name) or [] for part in value.split(",") if part.strip()]
         if any(lane != q.remote_lane for lane in asked("lane")):
@@ -15423,7 +15448,7 @@ def _post_schedule_snooze(q: Query, text: str):
         s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
         if s is not None and s["kind"] == "on":
             return 400, {"error": f"rule {sid} waits on an event, not a time, so it cannot be snoozed: "
-                                  "cancel it and set it again if it should wait for a later one"}
+                                  "to have it say later that it still waits, edit its latest"}
         post = _reminder_post(box, sid)
         if post is None:
             if s is None:
@@ -15534,14 +15559,22 @@ def _schedule_hold(q: Query, pause: bool):
 
 
 def _post_schedule_edit(q: Query, text: str):
-    """Change a schedule's text, its time, its repeat or its end, keeping its
+    """Change a reminder's text, its time, its repeat or its end, keeping its
     id. A new at or every works it out again, as a new schedule would be, and
     its count starts again; a new text, until or count leaves its times as
     they are. The change is worked out from a copy with no lock held (a
     calendar rule's check can take a moment) and kept under the lock only if
-    the schedule did not change meanwhile; else it is worked out again."""
+    the reminder did not change meanwhile; else it is worked out again. A rule
+    (a schedule of kind on) goes to _post_rule_edit, which reads its own
+    fields; both route names, /rule/edit and the older /schedule/edit, come
+    here."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
+    with _lock:
+        box, s = _schedule_named(q)
+        rule = box is not None and s["kind"] == "on"
+    if rule:
+        return _post_rule_edit(q, text)
     asked, refused = _schedule_body(text)
     if refused:
         return refused
@@ -15562,8 +15595,6 @@ def _post_schedule_edit(q: Query, text: str):
             box, s = _schedule_named(q)
             if box is None:
                 return s
-            if s["kind"] == "on":
-                return 400, {"error": f"rule {s['id']} is changed by cancelling it and setting another"}
             if asked.keys() & set(FOLLOWUP_FIELDS):
                 return 400, {"error": f"after and latest belong to a rule, and {s['id']} is a reminder"}
             seen = json.loads(json.dumps(s))
@@ -16306,9 +16337,10 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
 # gathered events in its details. A sound rule sets sound_due on its card and
 # rings at once when it already is the person's turn (_sound_turn_now), else at
 # the card's next turn to the person (_turn_to_you). A once rule is let go
-# after it fires, a rule with "repeat" goes on. A once remind rule has a latest
-# time (its next, its start), and past it with nothing come posts once that it
-# still waits (overdue holds when) and goes on waiting. The card it waits on
+# after it fires, a rule with "repeat" goes on. A once remind rule may have a
+# latest time, only when the person named one (its next, its start), and past it
+# with nothing come posts once that it still waits (overdue holds when) and goes
+# on waiting; one with none waits as long as it takes. The card it waits on
 # deleted for good readies it as deleted (_rules_orphaned): it posts that and
 # is let go.
 #
@@ -16371,8 +16403,9 @@ RULE_FIELDS = ("text", "on", "card", "to", "name", "value", "widget", "by", "int
 RULE_FILTER_NAMES = ("to", "name", "value", "widget", "by", "into", "how")
 RULE_IF_NAMES = ("section", "status", "branch")
 RULE_SECTIONS = ("doing", "done", "docked", "deferred")
-RULE_BODY = ('the body is JSON: {"text": "...", "on": "card.done", "card": "m12", "latest": "2026-12-15T17:00"} '
-             'to post once when card m12 is done (and say it still waits if it is not by latest), or '
+RULE_BODY = ('the body is JSON: {"text": "...", "on": "card.done", "card": "m12"} to post once when card m12 is done '
+             '(add "latest": "2026-12-15T17:00" only when the person names a time, to say it still waits if it is not '
+             'done by then), or '
              '{"on": "card.settled", "do": "sound", "sound": "attention"} to ring when work on this card stops, '
              '"repeat": true to go on after the first time')
 RULE_IF_WORDS = ('if is the state the event\'s card must be in: {"section": "done", "status": "ready", "branch": "*"}, '
@@ -16753,9 +16786,6 @@ def _rule_read(q: Query, box: dict, asked: dict, now: float, zone):
             latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
         except ValueError as refused:
             return no(str(refused))
-    elif not repeat and do == "remind":
-        return no("latest is the date and time to say it is still waiting, if the event has not come by then, "
-                  "like 2026-12-15T17:00")
     rec = {"kind": "on", "text": words, "on": kind, "card": watched, "do": do, "said": "", "zone": zone,
            "next": latest if latest is not None else now}
     for name, value in (("filters", filters), ("if", conds)):
@@ -16847,6 +16877,117 @@ def _rule_add(q: Query, bid: str, asked: dict, now: float, zone):
     _info("schedule", bid, outcome="set", id=sid, rule=rec["on"], repeat=bool(rec.get("repeat")))
     return 200, {"ok": True, "id": sid, "next": _rule_next(rec), "added": True,
                  **_schedule_answer(_rule_seen(rec), now)}
+
+
+# what an edit takes from the rule it has checked, in place of what the rule had: the fields a body sets
+# (text, on, card and its title, filters, if, do, repeat, sound) and its latest time (next, start, fixed,
+# zone), with overdue, which goes with the latest it said was missed
+RULE_EDITED = ("text", "on", "card", "cardTitle", "filters", "if", "do", "repeat", "sound", "next", "start", "fixed",
+               "zone", "overdue")
+
+
+def _post_rule_edit(q: Query, text: str):
+    """POST /rule/edit?id=ID&box=ID (or /schedule/edit) on a rule: a body with
+    any of the fields a rule is set with, changing the rule and keeping its id.
+    It is checked as a new rule is (_rule_read), so every check of a new rule
+    applies, a server's rule waiting only on its lane's cards included."""
+    try:
+        asked = json.loads(text)
+    except ValueError:
+        asked = None
+    if not isinstance(asked, dict):
+        return 400, {"error": RULE_BODY}
+    if not asked:
+        return 400, {"error": "say what to change: any of " + ", ".join(RULE_FIELDS)}
+    return _run_state_request(_rule_edit, q, asked, _sched_now(), _person_zone())
+
+
+def _rule_asking(s: dict) -> dict:
+    """The body that would set rule s as it stands, for an edit to lay what
+    it asks over: its words (a remind rule's), event, card, filters, if, do,
+    repeat when it repeats and sound when it has one. Its latest time is left
+    out, since an edit names that only when it changes it."""
+    do = s.get("do", "remind")
+    body = {"on": s["on"], "card": s["card"], "do": do}
+    if do == "remind":
+        body["text"] = s["text"]
+    body.update(s.get("filters") or {})
+    if s.get("if"):
+        body["if"] = dict(s["if"])
+    if s.get("repeat"):
+        body["repeat"] = True
+    if _sched_sound(s) is not None:
+        body["sound"] = _sched_sound(s)
+    return body
+
+
+def _rule_edit(q: Query, asked: dict, now: float, zone):
+    """Keep an edit of a rule, under the board's lock. The rule as asked is the
+    body that sets it as it stands with the asked fields laid over it, null
+    taking one away; a new on starts the filters afresh, turning it into a
+    sound rule drops its words, and turning a sound rule into one that posts
+    drops its sound unless the body names one. That body is checked as a new
+    rule's is. A latest the body names is the checked one (and the rule says
+    it still waits again); one not named stays exactly as stored while the
+    rule still posts once, and goes when it becomes a repeat or a sound rule.
+    The rule keeps its id, who set it and when, whether it is paused, and what
+    it has done, and its place in the card's list."""
+    box, s = _schedule_named(q)
+    if box is None:
+        return s
+    _schedules_follow(zone)
+    sid = s["id"]
+    if _rule_ready(s) is not None:
+        # a paused rule is readied too (see events and rules), and posts only once it is resumed
+        held = "the rule is resumed and " if s.get("paused") else ""
+        return 409, {"error": f"rule {sid} has gone off and its post is still to come: it posts once {held}no "
+                              "earlier post of it waits for your answer. Let that post come first, then edit the "
+                              "rule if it still waits"}
+    body = _rule_asking(s)
+    if "on" in asked and asked["on"] != s["on"]:
+        for name in RULE_FILTER_NAMES:
+            body.pop(name, None)
+    # a rule turned into a sound rule posts nothing, so its words go; a sound rule turned into one that posts
+    # keeps no sound unless the body names one, since its level was what it rang in place of a post, and a
+    # post rings only when the person asked for that
+    if asked.get("do") == "sound" and "text" not in asked:
+        body.pop("text", None)
+    if "do" in asked and asked["do"] in (None, "remind") and s.get("do") == "sound" and "sound" not in asked:
+        body.pop("sound", None)
+    for name, value in asked.items():
+        if name == "latest":
+            continue
+        if value is None and name not in ("on", "sound"):
+            body.pop(name, None)
+        else:
+            body[name] = value
+    if asked.get("latest") is not None:
+        body["latest"] = asked["latest"]
+    rec, sound, refused = _rule_read(q, box, body, now, zone)
+    if refused:
+        return refused
+    new = {name: value for name, value in s.items() if name not in RULE_EDITED}
+    new.update({name: rec[name] for name in RULE_EDITED if name in rec})
+    if isinstance(sound, str):
+        new["sound"] = sound
+    if "latest" not in asked and rec["do"] == "remind" and not rec.get("repeat"):
+        for name in ("next", "start", "fixed", "zone", "overdue"):
+            new.pop(name, None)
+            if name in s:
+                new[name] = s[name]
+    same = next((x for x in _card_schedules(box) if x is not s and x["kind"] == "on" and _rule_same(x, new)), None)
+    if same is not None:
+        return 409, {"error": f"rule {same['id']} already asks for the same on this card: change something else, "
+                              "or cancel one of the two"}
+    before = _history_record(box, s)
+    s.clear()
+    s.update(new)
+    _history("changed", "edited", box, s, actor=_history_actor(q, box), ts=now, fields=sorted(asked), before=before)
+    _op_here()
+    _save()
+    _info("schedule", box["id"], outcome="edited", id=sid, fields=",".join(sorted(asked)))
+    return 200, {"ok": True, "id": sid, "next": _rule_next(s), "edited": True,
+                 **_schedule_answer(_rule_seen(s), now)}
 
 
 def _rule_line(s: dict, why: str, due: float, title: str, now: float, events: list, count: int) -> str:
@@ -19123,6 +19264,44 @@ def _get_links(q: Query, _):
                      "links": links, "backlinks": back}
 
 
+def _nest_kin(q: Query) -> tuple:
+    """(parents, children) of the cards on the board, read once for a whole
+    reading: {card id: the card it hangs under} and {card id: the cards hung
+    under it, in board order}, by _nest_parent. A server's key reads its own
+    project's cards alone: a card whose parent is of another project, or a
+    child of one, is left out, though nesting is one project only today. Caller
+    holds _lock."""
+    parents: dict = {}
+    children: dict = {}
+    for card in _state["boxes"]:
+        under = _nest_parent(card)
+        parent = _box(under) if under is not None else None
+        if parent is None:
+            continue
+        if q.remote_lane is not None and any(
+                c.get("project", "facilitator") != q.remote_lane for c in (card, parent)):
+            continue
+        parents[card["id"]] = parent
+        children.setdefault(parent["id"], []).append(card)
+    return parents, children
+
+
+def _nest_fields(card: dict, kin: tuple) -> dict:
+    """The three fields /props and every card of /links/all end with, from one
+    _nest_kin reading: parent, the card it hangs under as {id, title, section}
+    or null; children, the cards hung under it, each the same, in board order,
+    [] for none; and pinnedTs, when the person pinned it (0 when not), as the
+    pages' readings carry it. One function for both routes, so they cannot
+    drift apart. Caller holds _lock."""
+    parents, children = kin
+
+    def named(other: dict) -> dict:
+        return {"id": other["id"], "title": other.get("title", ""), "section": _section_name(other)}
+    return {"parent": named(parents[card["id"]]) if card["id"] in parents else None,
+            "children": [named(other) for other in children.get(card["id"], [])],
+            "pinnedTs": card.get("pinned_ts", 0)}
+
+
 def _get_links_all(q: Query, _):
     """Every link on the board and every card at either end of one, in one
     reading, for the page that draws them: links oldest first, each {from, to,
@@ -19147,6 +19326,7 @@ def _get_links_all(q: Query, _):
                               **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
+        kin = _nest_kin(q)
         for card in mine:
             if card["id"] not in touched:
                 continue
@@ -19155,7 +19335,7 @@ def _get_links_all(q: Query, _):
                           "project": card.get("project", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
                           **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
-                          **_sound_row(card), **_settled_row(card)})
+                          **_sound_row(card), **_settled_row(card), **_nest_fields(card, kin)})
         now = time.time()
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
     return 200, {"now": now, "cards": cards, "links": links}
@@ -19177,7 +19357,7 @@ def _get_props(q: Query, _):
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
                      **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
-                     **_sound_row(card), **_settled_row(card)}
+                     **_sound_row(card), **_settled_row(card), **_nest_fields(card, _nest_kin(q))}
 
 
 def _post_props(q: Query, text: str):
@@ -20281,6 +20461,14 @@ def _remote_box_lane(bid: str) -> str | None:
         return b.get("project", "facilitator") if b else None
 
 
+def _remote_bin_lane(bid: str) -> str | None:
+    """The project of a card in the Bin, None for any other id: what the door
+    asks to bring a card back, since a card in the Bin fails _remote_box_lane."""
+    with _lock:
+        entry = _binned(bid)
+        return entry["card"].get("project", "facilitator") if entry else None
+
+
 # what a server's operator reads of each of its lane's cards (GET /remote/cards), as
 # lanes.py and cards.py read them off /state on this Mac, and nothing more
 LANE_CARD_FIELDS = ("id", "project", "title", "pendingTexts", "pendingBy", "pendingVia", "pendingStates",
@@ -20303,6 +20491,7 @@ class _RemoteBoard:
     """What RemoteGate asks of the board, each in its own short hold of the lock."""
     projects = staticmethod(_remote_projects)
     box_lane = staticmethod(_remote_box_lane)
+    bin_lane = staticmethod(_remote_bin_lane)
     lane_cards = staticmethod(_remote_lane_cards)
     wanted = staticmethod(_wanted_now)
 
@@ -20773,11 +20962,20 @@ def _post_discard(q: Query, text: str):
 
 
 def _post_bin(q: Query, text: str):
+    # the person's garbage can, and an agent's when the person asks (see the
+    # runbook). An agent's bin of a card that is green is refused: its claim
+    # would be let go with the person's message still on it, and work running
+    # for it would be left with no card. A server's key bins a card of its own
+    # project alone (_off_lane, the gate's own check again)
     bid = q.one("box")
     with _lock:
+        if _off_lane(q, bid):
+            return 403, {"error": "this key is for another project"}
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
+        if q.agent and _green_now(box):
+            return 409, {"error": GREEN_BIN_STAYS, "green": True}
         _bin_box(box)
         _save()
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
@@ -20785,11 +20983,14 @@ def _post_bin(q: Query, text: str):
 
 def _get_bin(q: Query, _):
     """The Bin, newest first: each card's id, title, `project`, the section it
-    left and when it went in, with when it is deleted for good."""
+    left and when it went in, with when it is deleted for good. A server's key
+    reads the cards of its own project alone."""
     with _lock:
         cards = []
         for e in _bin_entries():
             c = e["card"]
+            if q.remote_lane is not None and c.get("project", "facilitator") != q.remote_lane:
+                continue
             cards.append({"id": c["id"], "title": c.get("title", ""),
                           "project": c.get("project", "facilitator"),
                           "section": _section_name(c),
@@ -20798,9 +20999,15 @@ def _get_bin(q: Query, _):
 
 
 def _post_bin_restore(q: Query, text: str):
+    # a server's key brings back a card of its own project that is in the Bin,
+    # and no other: the gate asks the same before the route runs (bin_lane), and
+    # this is the second wall, as _off_lane is for a card on the board
     bid = q.one("box")
     with _lock:
         entry = _binned(bid)
+        if q.remote_lane is not None and (
+                entry is None or entry["card"].get("project", "facilitator") != q.remote_lane):
+            return 403, {"error": "this key is for another project"}
         if entry is None:
             return 400, {"error": "not in the bin"}
         _restore_binned(entry)
