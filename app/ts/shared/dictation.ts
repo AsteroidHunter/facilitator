@@ -1052,7 +1052,9 @@
       r.sent.set(seq, sent);
       r.inFlight++;
       if (name === "end") r.endSent = true;
-      if (name === "audio") r.pieces++;
+      // a piece of audio for the hold's report, the end's own last piece too: a short hold's
+      // sound may all go with the end
+      if (body) r.pieces++;
       // each piece of audio posted while the person talks is activity (the page's active minutes)
       if (name === "audio" && o.talked) o.talked();
       go(r, sent);

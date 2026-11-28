@@ -10,6 +10,9 @@ const path: typeof import("node:path") = require("node:path");
 const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
+// the fixture's cap on speechhold lines, and the window it counts them over
+const CAP = 3;
+const WINDOW_MS = 1000;
 
 let child: ServerCopyChild;
 let outer: string;
@@ -49,8 +52,13 @@ before(async () => {
   const port = await freePortPair();
   origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
-  const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
-  assert.notEqual(patched, source, "test server port was not patched");
+  let patched = source;
+  // the port, and the cap's minute and lines made small, so its test waits a second, not a minute
+  for (const [from, to] of [["PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])"],
+    ["HOLD_PER_MINUTE = 60", "HOLD_PER_MINUTE = " + CAP], ["CLIENT_WINDOW = 60.0", "CLIENT_WINDOW = " + WINDOW_MS / 1000]] as [string, string][]) {
+    assert.ok(patched.includes(from), "test server's " + from + " was not patched");
+    patched = patched.replace(from, to);
+  }
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
@@ -112,7 +120,19 @@ test("a report with only the required fields leaves the rest out of the line", a
   assert.equal(line.held_ms, 4000);
   assert.equal(line.pieces, 12);
   assert.equal(line.idle, false);
-  for (const name of ["mic_ms", "by", "err"]) assert.ok(!(name in line), name + " is not in it");
+  for (const name of ["mic_ms", "by", "err", "dropped"]) assert.ok(!(name in line), name + " is not in it");
+});
+
+test("past the cap in its minute a report writes no line and is counted on the next line written", async () => {
+  const wait = () => new Promise(resolve => setTimeout(resolve, WINDOW_MS + 200));
+  await wait();   // a minute of its own
+  for (let i = 0; i < CAP + 2; i++) assert.equal((await hold(GOOD)).status, 200, "a report past the cap is answered as any");
+  assert.equal((await since()).filter(line => line.kind === "speechhold").length, CAP);
+  await wait();
+  assert.equal((await hold(GOOD)).status, 200);
+  const written = (await since()).filter(line => line.kind === "speechhold");
+  assert.equal(written.length, 1);
+  assert.equal(written[0].dropped, 2, "the two past the cap");
 });
 
 test("a field outside its words, an extra field or a missing one is a 400 and writes no speechhold line", async () => {

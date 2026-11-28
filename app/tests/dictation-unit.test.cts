@@ -7135,6 +7135,22 @@ test("a hold that listened and sent no sound reports opened", async () => {
   assert.equal(s.reports[0].pieces, 0);
 });
 
+test("a hold let go before its first piece went, its sound all going with the end, reports sent", async () => {
+  const s = reporting();
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS - 50);
+  s.talk.end("release");
+  await settle();
+  const posted = s.board.asked.filter((e: any) => e.url.startsWith("/speech/"));
+  assert.deepEqual(posted.map((e: any) => e.url.split("?")[0]), ["/speech/start", "/speech/end"], "no piece before the end");
+  assert.equal(posted[1].body.byteLength, 3200 * 2, "the end carries the sound");
+  assert.equal(s.reports.length, 1);
+  assert.equal(s.reports[0].end, "sent");
+  assert.equal(s.reports[0].pieces, 1);
+});
+
 test("a hold let go before the microphone opened reports early, and asked when the microphone took ASK_MS or more", async () => {
   for (const [wait, end] of [[400, "early"], [D.ASK_MS + 500, "asked"]] as const) {
     const open = deferred();

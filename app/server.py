@@ -1595,8 +1595,10 @@ Endpoints:
                                of audio sent. Every field is checked against its
                                own words or whole number and any other is a 400
                                with nothing written. One log line, speechhold,
-                               and nothing else: no audio, words or key. Only
-                               the board's own pages on this Mac and the
+                               and nothing else: no audio, words or key. At
+                               most 60 lines a minute; the rest are answered
+                               the same and counted on the next line (dropped).
+                               Only the board's own pages on this Mac and the
                                signed-in phone may ask; an agent, the agent
                                door or the operator is a 403
   GET  /profile             -> {name, email, emailYes, work, timeZone,
@@ -22041,13 +22043,20 @@ HOLD_WORD = re.compile(r"[a-z]{0,16}", re.ASCII)
 HOLD_KIND = re.compile(r"[a-z-]{0,24}", re.ASCII)
 HOLD_ERR = re.compile(r"[A-Za-z]{0,40}", re.ASCII)
 HOLD_NUMBER = re.compile(r"[0-9]{1,9}", re.ASCII)
+# speechhold lines in one CLIENT_WINDOW, from every page together, as the pages' other
+# reports are capped: a person makes a few holds a minute, and a page caught in a loop
+# cannot fill the log. The rest are dropped and counted on the next line written
+HOLD_PER_MINUTE = 60
+_hold_minute = [0.0, 0, 0]   # when the minute began, the lines written in it, the reports dropped
+_hold_lock = threading.Lock()
 
 
 def _post_speech_hold(q: Query, _):
     """How one hold of speech to text ended (see POST /speech/hold): the page's
     own fields, each checked, one log line, nothing kept. A field the page was
     never meant to send, or one outside its words, is a 400 and nothing is
-    written, so a request cannot carry anything else into the log."""
+    written, so a request cannot carry anything else into the log. Past
+    HOLD_PER_MINUTE a report is answered as any other and only counted."""
     if q.agent or q.operator or not ((q.local and q.same_origin) or q.gated):
         return 403, {"error": "origin refused"}
     fields = {"device", "end", "held", "by", "kind", "err", "mic", "idle", "pieces"}
@@ -22060,10 +22069,19 @@ def _post_speech_hold(q: Query, _):
             or not HOLD_NUMBER.fullmatch(held) or (mic and not HOLD_NUMBER.fullmatch(mic))
             or (pieces and not HOLD_NUMBER.fullmatch(pieces)) or idle not in ("", "1")):
         return 400, {"error": "bad hold report"}
+    with _hold_lock:
+        now, dropped = time.monotonic(), 0
+        if now - _hold_minute[0] >= CLIENT_WINDOW:
+            dropped = _hold_minute[2]
+            _hold_minute[:] = [now, 0, 0]
+        if _hold_minute[1] >= HOLD_PER_MINUTE:
+            _hold_minute[2] += 1
+            return 200, {"ok": True}
+        _hold_minute[1] += 1
     _info("speechhold", device=device, end=end, held_ms=int(held),
           **({"mic_ms": int(mic)} if mic else {}), **({"by": by} if by else {}),
           **({"reason": kind} if kind else {}), **({"err": err} if err else {}),
-          idle=idle == "1", pieces=int(pieces or 0))
+          idle=idle == "1", pieces=int(pieces or 0), dropped=dropped or None)
     return 200, {"ok": True}
 
 
