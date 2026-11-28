@@ -606,6 +606,8 @@ class Doing(Base):
         self.nest("m104", "m101")
         self.assertEqual([r["box"] for r in self.rows("unpark")], ["m103"])
         self.assertEqual([r["box"] for r in self.rows("undock")], ["m104"])
+        self.assertEqual([(r["box"], r["agent"]) for r in self.rows("keep")], [("m103", "opus"), ("m104", "opus")],
+                         "the row /doing writes, naming the agent, so the move reads as the agent's")
         self.assertEqual([(r["box"], r["to"]) for r in self.rows("nest")], [("m103", "m101"), ("m104", "m101")])
         with S._lock:
             self.assertGreater(S._state["rev"], before)
@@ -629,6 +631,7 @@ class Doing(Base):
         self.assertIsNone(S._section_of(self.card("m103")))
         self.assertEqual(self.links("m103"), links, "the join is the one it had")
         self.assertEqual(len(self.rows("nest")), nests, "no second nest row")
+        self.assertEqual([r["agent"] for r in self.rows("keep")], ["opus"], "the agent's move is on record all the same")
         before = self.board()
         status, said = self.nest("m103", "m101")
         self.assertEqual((status, said["unchanged"], "doing" in said), (200, True, False), said)

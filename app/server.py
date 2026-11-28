@@ -18959,6 +18959,8 @@ def _post_nest(q: Query, text: str):
         if back:
             card.pop("move_after", None)   # a move held for the claim's end would take it out again, as /doing lets it go
             _to_doing(card)
+            # the row /doing writes, so the record tells this move from the person's own press
+            _log("keep", bid, "agent brought the card back to Doing", agent=name)
         apart = not (_section_name(card) == "doing" and _section_name(parent) == "doing")
         _op_here()
         _save()
