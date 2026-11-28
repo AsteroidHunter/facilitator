@@ -17,7 +17,8 @@ facilitator lane, m3 on demo's, the Mac in Phoenix.
   mark      /work-done answers ok and ignored and changes nothing: no mark, no post, no sound; an old
             mark on a card is read back by /props as a record
   latest    past its latest time with the card not done it says once that it still waits
-  manage    cancel, pause and resume as a reminder's; a rule is not edited
+  manage    cancel, pause and resume as a reminder's; a follow-up is edited as the rule it is
+            (tests/test_rules.py, edit)
   deleted   the card it waits on deleted for good posts that and is let go
   lanes     a server's agent waits only on its own lane's cards; an agent on this Mac on any card;
             a server card's title is the one kept when the follow-up was set, whatever it is renamed to
@@ -135,6 +136,17 @@ class Refused(Base):
         for extra in ({"at": "2026-11-04T09:00"}, {"every": "1 hour"}, {"until": "2026-12-01"}, {"count": 2}):
             self.refused({"text": "x", "after": "m2", "latest": LATEST, **extra}, "not on a time")
         self.refused({"after": "m2", "latest": LATEST}, "text is the message")
+
+    def test_a_rule_posts_once_with_no_latest_but_the_old_form_still_needs_one(self):
+        self.refused({"text": "x", "after": "m2"}, "latest is the date and time")
+        status, said = self.agent("POST", "/rule", "box=m1&agent=opus",
+                                  json.dumps({"text": "x", "on": "card.done", "card": "m2"}).encode())
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("latest", said)
+        status, said = self.schedule({"text": "x", "after": "m2", "latest": None})
+        self.assertEqual(status, 400)
+        self.assertIn("latest is the date and time", said["error"])
+        self.assertEqual(len(self.listed()), 1, "only the rule, set the new way")
 
     def test_a_card_in_the_bin_cannot_be_waited_on(self):
         with S._lock:
@@ -266,11 +278,12 @@ class Manage(Base):
         self.press_done()
         self.assertEqual((self.tick(), self.kept(), self.texts()), (0, [], []))
 
-    def test_a_rule_is_not_edited_and_not_snoozed_and_a_reminder_takes_no_follow_up_fields(self):
+    def test_a_follow_up_is_edited_as_a_rule_and_not_snoozed_and_a_reminder_takes_no_follow_up_fields(self):
         sid = self.follow()[1]["id"]
         status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1", json.dumps({"text": "New"}).encode())
-        self.assertEqual(status, 400)
-        self.assertIn("cancelling it and setting another", said["error"])
+        self.assertEqual((status, said["edited"], said["id"]), (200, True, sid), said)
+        self.assertEqual((said["latest"], said["card"], said["on"]), ("2026-11-10T17:00:00-07:00", "m2", "card.done"))
+        self.assertIn('post "New" to this card\'s agent', said["words"])
         status, said = self.agent("POST", "/schedule/snooze", f"id={sid}&box=m1", json.dumps({"for": "1 hour"}).encode())
         self.assertEqual(status, 400)
         self.assertIn("waits on an event", said["error"])

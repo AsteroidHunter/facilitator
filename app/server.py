@@ -310,16 +310,21 @@ Endpoints:
   POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
                                /schedule takes (null clears at, every, until or
                                count, and sound): its text, time, repeat, end or
-                               sound, keeping its id; a rule is not edited:
-                               cancel it and set another.
+                               sound, keeping its id. A rule is edited by its
+                               own fields, those of POST /rule (null takes one
+                               away; a new "on" takes only the filters the body
+                               names): the board checks the result as a new rule
+                               and answers its words, and refuses it while the
+                               rule has gone off and its post is still to come.
                                Each of these names the card the schedule is
                                on, as cancel does
   POST /rule?box=ID[&agent=NAME] -> body JSON: a rule that waits on an event
                                the board sees for itself, then posts to the
                                card's agent or rings. {"on": "card.done",
-                               "card": "m12", "text": "...", "latest":
-                               "2026-12-15T17:00"} posts once when it comes
-                               and says at latest that it still waits;
+                               "card": "m12", "text": "..."} posts once when
+                               it comes, and waits as long as it takes; "latest":
+                               "2026-12-15T17:00", given only when the person
+                               names a time, says then that it still waits;
                                "repeat": true goes on; "do": "sound" with
                                "sound": "gentle", "attention" or "urgent" rings
                                instead of posting. "card" is an id or "any"
@@ -330,9 +335,9 @@ Endpoints:
                                event's card (* any value, "" none). Answers as
                                POST /schedule does, with words, the rule in the
                                board's own words, to confirm it from. Listed,
-                               paused, resumed and cancelled with the schedule
-                               calls. A body with no "on" is a reminder's (see
-                               "events and rules" below)
+                               paused, resumed, edited and cancelled with the
+                               schedule calls. A body with no "on" is a
+                               reminder's (see "events and rules" below)
   GET  /rules?box=ID[&upcoming=N&from=T&to=T] -> the card's rules and
                                reminders, as /schedules answers them, under
                                rules
@@ -347,8 +352,8 @@ Endpoints:
                                happened to the card's or the lane's rules and
                                reminders, as /schedules/history answers
   POST /rule/pause|resume|cancel|snooze|edit?id=ID&box=ID -> as the same under
-                               /schedule (a rule is not edited or snoozed:
-                               cancel it and set another)
+                               /schedule (a rule is edited by its own fields,
+                               checked as a new rule, and is not snoozed)
   POST /work-done?box=ID[&agent=NAME] -> no longer used: the board sees work
                                finish by itself (a card's branch merged, or
                                the person's Done press, for a follow-up; work
@@ -15432,7 +15437,7 @@ def _post_schedule_snooze(q: Query, text: str):
         s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
         if s is not None and s["kind"] == "on":
             return 400, {"error": f"rule {sid} waits on an event, not a time, so it cannot be snoozed: "
-                                  "cancel it and set it again if it should wait for a later one"}
+                                  "to have it say later that it still waits, edit its latest"}
         post = _reminder_post(box, sid)
         if post is None:
             if s is None:
@@ -15543,14 +15548,22 @@ def _schedule_hold(q: Query, pause: bool):
 
 
 def _post_schedule_edit(q: Query, text: str):
-    """Change a schedule's text, its time, its repeat or its end, keeping its
+    """Change a reminder's text, its time, its repeat or its end, keeping its
     id. A new at or every works it out again, as a new schedule would be, and
     its count starts again; a new text, until or count leaves its times as
     they are. The change is worked out from a copy with no lock held (a
     calendar rule's check can take a moment) and kept under the lock only if
-    the schedule did not change meanwhile; else it is worked out again."""
+    the reminder did not change meanwhile; else it is worked out again. A rule
+    (a schedule of kind on) goes to _post_rule_edit, which reads its own
+    fields; both route names, /rule/edit and the older /schedule/edit, come
+    here."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
+    with _lock:
+        box, s = _schedule_named(q)
+        rule = box is not None and s["kind"] == "on"
+    if rule:
+        return _post_rule_edit(q, text)
     asked, refused = _schedule_body(text)
     if refused:
         return refused
@@ -15571,8 +15584,6 @@ def _post_schedule_edit(q: Query, text: str):
             box, s = _schedule_named(q)
             if box is None:
                 return s
-            if s["kind"] == "on":
-                return 400, {"error": f"rule {s['id']} is changed by cancelling it and setting another"}
             if asked.keys() & set(FOLLOWUP_FIELDS):
                 return 400, {"error": f"after and latest belong to a rule, and {s['id']} is a reminder"}
             seen = json.loads(json.dumps(s))
@@ -16315,9 +16326,10 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
 # gathered events in its details. A sound rule sets sound_due on its card and
 # rings at once when it already is the person's turn (_sound_turn_now), else at
 # the card's next turn to the person (_turn_to_you). A once rule is let go
-# after it fires, a rule with "repeat" goes on. A once remind rule has a latest
-# time (its next, its start), and past it with nothing come posts once that it
-# still waits (overdue holds when) and goes on waiting. The card it waits on
+# after it fires, a rule with "repeat" goes on. A once remind rule may have a
+# latest time, only when the person named one (its next, its start), and past it
+# with nothing come posts once that it still waits (overdue holds when) and goes
+# on waiting; one with none waits as long as it takes. The card it waits on
 # deleted for good readies it as deleted (_rules_orphaned): it posts that and
 # is let go.
 #
@@ -16380,8 +16392,9 @@ RULE_FIELDS = ("text", "on", "card", "to", "name", "value", "widget", "by", "int
 RULE_FILTER_NAMES = ("to", "name", "value", "widget", "by", "into", "how")
 RULE_IF_NAMES = ("section", "status", "branch")
 RULE_SECTIONS = ("doing", "done", "docked", "deferred")
-RULE_BODY = ('the body is JSON: {"text": "...", "on": "card.done", "card": "m12", "latest": "2026-12-15T17:00"} '
-             'to post once when card m12 is done (and say it still waits if it is not by latest), or '
+RULE_BODY = ('the body is JSON: {"text": "...", "on": "card.done", "card": "m12"} to post once when card m12 is done '
+             '(add "latest": "2026-12-15T17:00" only when the person names a time, to say it still waits if it is not '
+             'done by then), or '
              '{"on": "card.settled", "do": "sound", "sound": "attention"} to ring when work on this card stops, '
              '"repeat": true to go on after the first time')
 RULE_IF_WORDS = ('if is the state the event\'s card must be in: {"section": "done", "status": "ready", "branch": "*"}, '
@@ -16762,9 +16775,6 @@ def _rule_read(q: Query, box: dict, asked: dict, now: float, zone):
             latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
         except ValueError as refused:
             return no(str(refused))
-    elif not repeat and do == "remind":
-        return no("latest is the date and time to say it is still waiting, if the event has not come by then, "
-                  "like 2026-12-15T17:00")
     rec = {"kind": "on", "text": words, "on": kind, "card": watched, "do": do, "said": "", "zone": zone,
            "next": latest if latest is not None else now}
     for name, value in (("filters", filters), ("if", conds)):
@@ -16856,6 +16866,117 @@ def _rule_add(q: Query, bid: str, asked: dict, now: float, zone):
     _info("schedule", bid, outcome="set", id=sid, rule=rec["on"], repeat=bool(rec.get("repeat")))
     return 200, {"ok": True, "id": sid, "next": _rule_next(rec), "added": True,
                  **_schedule_answer(_rule_seen(rec), now)}
+
+
+# what an edit takes from the rule it has checked, in place of what the rule had: the fields a body sets
+# (text, on, card and its title, filters, if, do, repeat, sound) and its latest time (next, start, fixed,
+# zone), with overdue, which goes with the latest it said was missed
+RULE_EDITED = ("text", "on", "card", "cardTitle", "filters", "if", "do", "repeat", "sound", "next", "start", "fixed",
+               "zone", "overdue")
+
+
+def _post_rule_edit(q: Query, text: str):
+    """POST /rule/edit?id=ID&box=ID (or /schedule/edit) on a rule: a body with
+    any of the fields a rule is set with, changing the rule and keeping its id.
+    It is checked as a new rule is (_rule_read), so every check of a new rule
+    applies, a server's rule waiting only on its lane's cards included."""
+    try:
+        asked = json.loads(text)
+    except ValueError:
+        asked = None
+    if not isinstance(asked, dict):
+        return 400, {"error": RULE_BODY}
+    if not asked:
+        return 400, {"error": "say what to change: any of " + ", ".join(RULE_FIELDS)}
+    return _run_state_request(_rule_edit, q, asked, _sched_now(), _person_zone())
+
+
+def _rule_asking(s: dict) -> dict:
+    """The body that would set rule s as it stands, for an edit to lay what
+    it asks over: its words (a remind rule's), event, card, filters, if, do,
+    repeat when it repeats and sound when it has one. Its latest time is left
+    out, since an edit names that only when it changes it."""
+    do = s.get("do", "remind")
+    body = {"on": s["on"], "card": s["card"], "do": do}
+    if do == "remind":
+        body["text"] = s["text"]
+    body.update(s.get("filters") or {})
+    if s.get("if"):
+        body["if"] = dict(s["if"])
+    if s.get("repeat"):
+        body["repeat"] = True
+    if _sched_sound(s) is not None:
+        body["sound"] = _sched_sound(s)
+    return body
+
+
+def _rule_edit(q: Query, asked: dict, now: float, zone):
+    """Keep an edit of a rule, under the board's lock. The rule as asked is the
+    body that sets it as it stands with the asked fields laid over it, null
+    taking one away; a new on starts the filters afresh, turning it into a
+    sound rule drops its words, and turning a sound rule into one that posts
+    drops its sound unless the body names one. That body is checked as a new
+    rule's is. A latest the body names is the checked one (and the rule says
+    it still waits again); one not named stays exactly as stored while the
+    rule still posts once, and goes when it becomes a repeat or a sound rule.
+    The rule keeps its id, who set it and when, whether it is paused, and what
+    it has done, and its place in the card's list."""
+    box, s = _schedule_named(q)
+    if box is None:
+        return s
+    _schedules_follow(zone)
+    sid = s["id"]
+    if _rule_ready(s) is not None:
+        # a paused rule is readied too (see events and rules), and posts only once it is resumed
+        held = "the rule is resumed and " if s.get("paused") else ""
+        return 409, {"error": f"rule {sid} has gone off and its post is still to come: it posts once {held}no "
+                              "earlier post of it waits for your answer. Let that post come first, then edit the "
+                              "rule if it still waits"}
+    body = _rule_asking(s)
+    if "on" in asked and asked["on"] != s["on"]:
+        for name in RULE_FILTER_NAMES:
+            body.pop(name, None)
+    # a rule turned into a sound rule posts nothing, so its words go; a sound rule turned into one that posts
+    # keeps no sound unless the body names one, since its level was what it rang in place of a post, and a
+    # post rings only when the person asked for that
+    if asked.get("do") == "sound" and "text" not in asked:
+        body.pop("text", None)
+    if "do" in asked and asked["do"] in (None, "remind") and s.get("do") == "sound" and "sound" not in asked:
+        body.pop("sound", None)
+    for name, value in asked.items():
+        if name == "latest":
+            continue
+        if value is None and name not in ("on", "sound"):
+            body.pop(name, None)
+        else:
+            body[name] = value
+    if asked.get("latest") is not None:
+        body["latest"] = asked["latest"]
+    rec, sound, refused = _rule_read(q, box, body, now, zone)
+    if refused:
+        return refused
+    new = {name: value for name, value in s.items() if name not in RULE_EDITED}
+    new.update({name: rec[name] for name in RULE_EDITED if name in rec})
+    if isinstance(sound, str):
+        new["sound"] = sound
+    if "latest" not in asked and rec["do"] == "remind" and not rec.get("repeat"):
+        for name in ("next", "start", "fixed", "zone", "overdue"):
+            new.pop(name, None)
+            if name in s:
+                new[name] = s[name]
+    same = next((x for x in _card_schedules(box) if x is not s and x["kind"] == "on" and _rule_same(x, new)), None)
+    if same is not None:
+        return 409, {"error": f"rule {same['id']} already asks for the same on this card: change something else, "
+                              "or cancel one of the two"}
+    before = _history_record(box, s)
+    s.clear()
+    s.update(new)
+    _history("changed", "edited", box, s, actor=_history_actor(q, box), ts=now, fields=sorted(asked), before=before)
+    _op_here()
+    _save()
+    _info("schedule", box["id"], outcome="edited", id=sid, fields=",".join(sorted(asked)))
+    return 200, {"ok": True, "id": sid, "next": _rule_next(s), "edited": True,
+                 **_schedule_answer(_rule_seen(s), now)}
 
 
 def _rule_line(s: dict, why: str, due: float, title: str, now: float, events: list, count: int) -> str:

@@ -81,7 +81,7 @@ A project can live on one of the person's own servers, paired with the board by 
     curl -sS -K ~/.facilitator/operator/lanes/LANE.curl -X POST --data-binary @reply.txt "http://board/reply?box=ID"
 
 - That file holds your lane's own key, which the operator was given for the lane, marked as the operator's, and sends the call on to the board's real address; it is for this account alone. Never print it, copy it or put it, the key or the board's address on a card.
-- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/worker-card` (and `/worker-card/move`), `/tags`, `/tags/cards`, `/rules/all` and `/rules/history` with `project=` your lane, `/titles` on your lane's titles, and `/reply`, `/title`, `/park`, `/doing`, `/done`, `/dock`, `/close`, `/bin`, `GET /bin`, `/bin/restore`, `/context`, `/props` (read and set), `/thread`, `/link`, `/unlink`, `/links`, `/links/all`, `/nest`, `/unnest`, `/tag`, `/untag`, `/settle` and `/unsettle`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, `/magic/check-page`, and a widget's `/magic/answer` and `/magic/widget`), reminders and rules (`/rule`, `/rules`, `/rules/events`, `/rules/history`, `/rule/pause`, `/rule/resume`, `/rule/cancel`, `/rule/edit` and `/rule/snooze`) on your lane's cards. A rule set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
+- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/worker-card` (and `/worker-card/move`), `/tags`, `/tags/cards`, `/rules/all` and `/rules/history` with `project=` your lane, `/titles` on your lane's titles, and `/reply`, `/title`, `/park`, `/doing`, `/done`, `/dock`, `/close`, `/bin`, `GET /bin`, `/bin/restore`, `/context`, `/props` (read and set), `/thread`, `/link`, `/unlink`, `/links`, `/links/all`, `/nest`, `/unnest`, `/tag`, `/untag`, `/settle` and `/unsettle`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, `/magic/check-page`, and a widget's `/magic/answer` and `/magic/widget`), reminders and rules (`/rule`, `/rules`, `/rules/events`, `/rules/history`, `/rule/pause`, `/rule/resume`, `/rule/cancel`, `/rule/edit` and `/rule/snooze`) on your lane's cards. A rule set or edited from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
 - `/done`, `/dock` and `/close` work on your lane's cards as on the Mac, under Status changes: only the person closes, and Done comes from their hand or explicit word.
 - `transcript.jsonl` is on the Mac. Where this runbook says to read a card's rows there (on an MoC, say), use `GET /thread?box=ID`: its `messages`, oldest first, the last 60 unless `n=` asks for more.
 - `/link` and `/unlink` join only two cards of your lane, and `/links` and `/links/all` answer your lane's cards alone, so an MoC and the MoCs card are your lane's own.
@@ -470,7 +470,7 @@ Only when the person asks, for example:
 - "play a sound when this task is done" (a rule on `card.settled`)
 - "tell me whenever a card in this project is merged" (a rule on `branch.merged`)
 
-If the words leave a time open (no time of day, "every few days", "later", or a rule that posts once with no latest time), ask one short question first.
+If the words leave a time open (no time of day, "every few days", "later"), ask one short question first.
 
 Write times as the person's local time with no zone offset (such as `-08:00`), like `2026-11-06T10:00`. The board reads them in the person's time zone and moves them with it if it changes. Add an offset only when the person names another zone.
 
@@ -518,7 +518,7 @@ Set it on the card it posts on or rings for, with `POST $B/rule?box=ID&agent=NAM
 - `card.settled`: work on the card has stopped and your reply is in, so the card is the person's turn. It never comes for a worker that was stopped or cut off, and it comes once for each answer.
 - `branch.merged`, `card.created`, `card.moved`, `card.renamed`, `card.replied`, `card.property`, `card.deleted`, `widget.message`, `worker.started`, `worker.ended`, `turn.started` and `turn.ended`, each for the card named in `card`.
 
-A follow-up that posts once the ACP card (m12) is done, set on the dots card (m20), where `latest` is when to say that card is still not done, required for a rule that posts once, so ask if the person gave none:
+A follow-up that posts once the ACP card (m12) is done, set on the dots card (m20), where `latest` is when to say that card is still not done, given only when the person names a time:
 
 ```
 curl -sS -K "$KEY" -X POST \
@@ -559,7 +559,7 @@ Only after the board answers `"ok": true`, confirm in plain words: what will hap
 
 When the answer carries `"sound"`, or the rule rings, mention the chime naturally in the same confirmation, in your own words: which sound it is, and that it plays when the reminder's reply reaches them or when the work is done.
 
-If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, cancel it and set it again. If the board refused, say it is not set and why. Leave ids out.
+If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, fix it with an edit too. If the board refused, say it is not set and why. Leave ids out.
 
 ### When one arrives
 
@@ -580,7 +580,7 @@ It comes as the card's message, after any words of the person's, marked `Reminde
 
 - Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what was done and found, in full. Until you reply, a repeat's later times are skipped. A card in Done, Docked or Deferred moves to Doing the moment the reminder is handed to you and stays there, so the person sees what you did about it.
 - `skipped` above 0 means earlier times did not go off because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
-- A rule's `"late"`: say what it waits for has still not happened, and ask whether to keep waiting or cancel it and set another. `"deleted"`: say the card it waited on was deleted and it will never fire. `"flood"`: the rule went off more than 10 times in an hour and paused itself; tell the person and ask whether to resume it (`POST $B/rule/resume`) or cancel it.
+- A rule's `"late"`: say what it waits for has still not happened, and ask whether to keep waiting, give it a later time (an edit of `latest`) or cancel it. `"deleted"`: say the card it waited on was deleted and it will never fire. `"flood"`: the rule went off more than 10 times in an hour and paused itself; tell the person and ask whether to resume it (`POST $B/rule/resume`) or cancel it.
 
 If you are busy and it is not urgent, snooze a reminder before you reply (it must still be unanswered), then reply one line saying when it comes back:
 
@@ -596,7 +596,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 
 `GET $B/rules?box=ID` lists a card's reminders and rules, `GET $B/rules/all?project=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
 
-`POST $B/rule/pause`, `/rule/resume` or `/rule/cancel`, each with `?id=ID&box=ID`. `POST $B/rule/edit?id=ID&box=ID` changes a reminder: its body holds only what changes (`null` clears `at`, `every`, `until`, `count` or `sound`; `sound` takes `gentle`, `attention` or `urgent`). A rule is not edited: cancel it and set another. Confirm the result as above.
+`POST $B/rule/pause`, `/rule/resume` or `/rule/cancel`, each with `?id=ID&box=ID`. `POST $B/rule/edit?id=ID&box=ID` changes a reminder or a rule, keeping its id, with only what changes in the body. For a reminder, `null` clears `at`, `every`, `until`, `count` or `sound`, and `sound` takes `gentle`, `attention` or `urgent`. For a rule, any field a new rule takes (`text`, `on`, `card`, the filters, `if`, `do`, `sound`, `repeat`, `latest`), `null` taking one away; a new `on` takes only the filters you give; the board checks the result as a new rule and answers its `words`; a rule that has gone off and not posted yet (an earlier post of it still waits for your answer, or it is paused) is refused until that post comes. Confirm the result as above.
 
 ### Look back
 
