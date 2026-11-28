@@ -1850,6 +1850,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .sp-veil.up-veil.open.frost{background-color:color-mix(in srgb, #fff 42%, transparent);
   backdrop-filter:blur(15px) saturate(180%); -webkit-backdrop-filter:blur(15px) saturate(180%);
   transition:background-color .26s ease, backdrop-filter .26s ease, visibility 0s}
+/* while the progress view fades in it takes no pointer, so a press lands on the board under it; it takes it from
+   the end of the fade (updateView takes up-fading off as the view holds the page) */
+.sp-veil.up-veil.up-fading{pointer-events:none}
 .up-box{position:relative; box-sizing:border-box; width:min(380px, calc(100vw - 32px)); padding:22px 24px 18px;
   color:var(--ink); --qn-boost:.22;
   box-shadow:
@@ -2024,7 +2027,10 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   opacity:0; visibility:hidden; pointer-events:none;
   transition:opacity .3s cubic-bezier(.4,0,.6,1), visibility 0s linear .3s;
 }
-#restarting.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .5s cubic-bezier(.25,.1,.25,1)}
+#restarting.on{opacity:1; visibility:visible; transition:opacity .5s cubic-bezier(.25,.1,.25,1)}
+/* it takes the pointer only once it has fully faded in and holds the page (.held, put on by restartCover), so a tap
+   while it fades in lands on the page under it, and not after */
+#restarting.held{pointer-events:auto}
 #restarting .say{position:relative; padding-left:1.4em; text-align:left; opacity:0; transform:translateY(3px)}
 #restarting.said .say{opacity:1; transform:none;
   transition:opacity .5s cubic-bezier(.2,.8,.2,1) .275s, transform .5s cubic-bezier(.2,.8,.2,1) .275s}

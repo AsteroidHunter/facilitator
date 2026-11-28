@@ -645,8 +645,12 @@ async function runPageLink(clock: PhoneServerDownRetryClock) {
     // what the guard block at the top of the page makes: the white screen's cause and its words, the Mac's
     // narrow view (none here) and whether a board has been drawn
     "let downWhy = null; const macHost = null; const boardDrawn = () => __page.drawn;",
+    // the hold behind the white screen (coverHold, card-logic.js), which the test writes down: every call it gets, and whether
+    // the screen was up at that moment
+    "const coverHold = __page.hold;",
     functionText(html, "function downOffline(){", "m.html"),
     functionText(html, "function downFace(){", "m.html"),
+    functionText(html, "function downScreen(on", "m.html"),
     functionText(html, "function pageReload(", "m.html"),
     functionText(html, "function schedulePoll(ms){", "m.html"),
     html.slice(from, to),
@@ -660,6 +664,11 @@ async function runPageLink(clock: PhoneServerDownRetryClock) {
   const place = { hostname: "board.tail1234.ts.net", search: "" };
   const page: PhoneServerDownRetryLinkPage = { line, screen, nav, place, drawn: false, polls: [], reloads: 0, kept: new Map(), down: () => classes.has("down") };
   page.poll = () => new Promise(resolve => page.polls.push({ at: clock.now, resolve }));
+  page.holds = [];
+  page.hold = {
+    on: (who, cover) => { page.holds!.push(`on ${who} ${classes.has("down") ? "shown" : "hidden"} ${cover === screen ? "screen" : "other"}`); },
+    off: who => { page.holds!.push(`off ${who} ${classes.has("down") ? "shown" : "hidden"}`); },
+  };
   const context: PhoneServerDownRetryLinkContext = {
     ...timerGlobals(clock), Promise, URLSearchParams, AbortController, __page: page, navigator: nav,
     // a phone with no worker to ask for the page: the page asks the board itself, which answers (or does not), and then reloads
@@ -769,6 +778,46 @@ test("m.html: a page the board turns away again before its first board says so o
   link.linkDown(link.openedAt, { status: 403 });
   assert.equal(page.down(), true);
   assert.deepEqual(page.screen.said(), ["This phone's request was refused", "Trying again"]);
+});
+
+test("m.html: the white screen holds the page from the moment it is up and lets go as it goes, from every place that puts it up or takes it away", async () => {
+  const clock = fakeClock();
+  const page = await runPageLink(clock);
+  const { link } = page;
+  // the opening's reading is not answered: the screen is up at once, with no fade, and the page is held from its first frame
+  link.linkDown(link.openedAt, null);
+  assert.equal(page.down(), true);
+  assert.deepEqual(page.holds, ["on down shown screen"], "the page was not held behind the screen the moment it came up");
+  // another reading not answered while it is up changes nothing
+  link.linkDown(clock.now, null);
+  assert.deepEqual(page.holds, ["on down shown screen"], "the hold was begun again under a screen that stood");
+  // a reading is answered: the page is let go of as the screen goes, before it does
+  link.linkUp(clock.now);
+  assert.equal(page.down(), false);
+  assert.deepEqual(page.holds.slice(1), ["off down shown"], "the page was not let go of as the screen went");
+  // a page the board turns away on a fresh open: the screen says so, and holds the page as well
+  link.linkOpened();
+  link.linkDown(link.openedAt, { status: 403 });
+  assert.equal(page.down(), true);
+  assert.deepEqual(page.holds.slice(2), ["on down shown screen"], "a refused page's screen did not hold the page");
+  link.linkUp(clock.now);
+  assert.deepEqual(page.holds.slice(3), ["off down shown"]);
+  assert.equal(page.down(), false);
+  // the same with a refusal that is a sign-in ended (the first one opens the page again, the second shows the screen)
+  link.linkOpened();
+  link.linkDown(link.openedAt, { status: 401 });
+  await clock.advance(0);
+  assert.deepEqual(page.holds.slice(4), [], "the first 401 held the page behind no screen");
+  link.linkDown(link.openedAt, { status: 401 });
+  assert.deepEqual(page.holds.slice(4), ["on down shown screen"]);
+  link.linkUp(clock.now);
+  assert.deepEqual(page.holds.slice(5), ["off down shown"]);
+  // every hold has its let go: the calls pair up
+  assert.equal(page.holds.filter(h => h.startsWith("on ")).length, page.holds.filter(h => h.startsWith("off ")).length);
+  // the sources: no place adds or removes the body's class itself, so none is left out
+  const html = await read("m.html");
+  const places = html.match(/document\.body\.classList\.(add|remove)\("down"\)/g) || [];
+  assert.equal(places.length, 2, "a place besides downScreen adds or removes the body's down class");
 });
 
 test("m.html: the white screen says the phone is offline while it has no connection, and the board's words come back with it", async () => {

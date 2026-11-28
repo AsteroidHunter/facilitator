@@ -65,7 +65,7 @@ function page(): PhoneBoxCloseReadingPage{
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: s => s, apply(){}, renderTickets(){}, syncSelectedHistory(){},
     withStands: (boxes: unknown[]) => boxes,   // no new card waits for the board here (new-card-instant.test.cts)
-    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
+    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, downScreen(){}, wakeOps(){},
     phoneMagicOff(){},
     // the cover over a board that is restarting or a page reloading onto new files (restartCover,
     // phone-restart-cover.test.cts) and the one over the downloads the agents wait on (setupView,

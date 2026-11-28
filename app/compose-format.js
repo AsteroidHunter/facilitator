@@ -2710,6 +2710,15 @@
     return { at, before: el.value.slice(0, at) };
   }
 
+  // The browser's own typing (execCommand) answers with input events it made itself, as it does
+  // for a key. A page held behind a cover (coverHold in card-logic.js) takes such an event for the
+  // person's and keeps it from the page, so what the page types itself, the last words a listening
+  // heard, goes through it as the page's own.
+  function ownTyping(type) {
+    const own = (globalThis).holdOwn;
+    return own ? own(type) : type();
+  }
+
   // A phrase heard, put into the row at its caret, or where the caret last
   // stood in it, and set a space apart from a word before it. It goes in as the
   // reader's own change: undo takes it back, and the page hears it as typing,
@@ -2762,7 +2771,7 @@
       // with the caret in it, the field's own typing: its undo and its input
       el.setSelectionRange(at, at);
       let done = false;
-      try { done = document.execCommand("insertText", false, insert); } catch (error) {}
+      try { done = ownTyping(() => document.execCommand("insertText", false, insert)); } catch (error) {}
       if (done) { spokenPut(el, spans, at, insert, words.length, el.value); return after(); }
     }
     el.setRangeText(insert, at, at, "end");
@@ -2828,7 +2837,7 @@
       return false;
     if (document.activeElement === el && ch.length === 1) {
       let done = false;
-      try { done = document.execCommand("delete"); } catch (error) {}
+      try { done = ownTyping(() => document.execCommand("delete")); } catch (error) {}
       if (done) return true;
     }
     el.setRangeText("", at - ch.length, at, "end");

@@ -736,6 +736,23 @@ test("blur, a hidden page, another card, another key and the five minute cap eac
   }
 });
 
+test("a cover that holds the page stops a listening as letting go does (stop with its reason): what was heard lands, nothing more is heard, no line is shown", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const page = await listeningPage({ platform });
+    assert.ok(page.compose.faint().length, platform + ": listening");
+    page.wiring.stop("cover");
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ": the microphone is closed");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), platform + ": the board is told, and its last words are waited for");
+    assert.equal(page.compose.faint().at(-1), null, platform + ": the box stops listening");
+    assert.deepEqual(page.notes, [], platform + ": a line was shown for it");
+    // a key the cover has held never reached the page, and one that does after the cover is gone starts nothing: no listening runs
+    page.keydown(key("x"));
+    await settle();
+    assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 1, platform + ": the listening ended twice");
+  }
+});
+
 test("the device losing its network stops a listening: the phone says the Mac is out of reach, the Mac that the connection dropped", async () => {
   for (const [platform, said] of [["phone", DRAFTS.offlinePhone], ["mac", DRAFTS.dropped]]) {
     const page = await listeningPage({ platform });

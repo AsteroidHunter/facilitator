@@ -327,3 +327,36 @@ test("while the update's progress is up the cover stays back, goes at once, and 
   b.c.advance(1000);
   assert.equal(b.state.reloads, 1);
 });
+
+// what the Mac board tells the hold behind its cover (coverHold, card-logic.js): the reply box that has the caret, the large card's
+// or the small card's, and how to end a listening
+test("the Mac board tells the hold which reply box has the caret, the large card's or the small card's, and ends a listening as a release does", () => {
+  const block = between(BOARD, "// the page's word to the hold behind a cover (coverHold, card-logic.js), once", "// the minutes this page is in front and touched");
+  type Told = { box(): unknown; quiet(): void };
+  let told: Told | null = null;
+  const big = { ta: { name: "large" } }, small = { ta: { name: "small" } };
+  const caret: { at: unknown } = { at: null };
+  const stops: string[] = [];
+  const make = (dictation: { stop(why: string): void } | null) => {
+    told = null;
+    const ctx = vm.createContext({
+      coverHold: { page(o: Told){ told = o; } },
+      els: { a: big }, miniEls: { b: small }, dictation,
+      ComposeFormat: { focused: (ta: unknown) => ta === caret.at },
+    });
+    vm.runInContext(block, ctx, { filename: "index.html" });
+    return told as unknown as Told;
+  };
+  const hold = make({ stop: why => { stops.push(why); } });
+  assert.equal(hold.box(), null, "a box was found with the caret nowhere");
+  caret.at = big.ta;
+  assert.equal(hold.box(), big.ta, "the large card's box with the caret was not the one kept");
+  caret.at = small.ta;
+  assert.equal(hold.box(), small.ta, "the small card's box with the caret was not the one kept");
+  hold.quiet();
+  assert.deepEqual(stops, ["cover"], "a listening was not ended as a release ends it, once");
+  // a board with no speech to text (no dictation) has nothing to end
+  assert.doesNotThrow(() => make(null).quiet());
+  // the page tells the hold in the one place, and the cover is the page's own restartCover
+  assert.equal((BOARD.match(/coverHold\.page\(/g) || []).length, 1);
+});

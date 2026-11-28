@@ -15969,6 +15969,8 @@ const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the rel
 const UPDATE_HANDS_MS = 5000;    // no key pressed and no speech to text for this long: the person's hands are still
 const UPDATE_LOOK_MS = 1000;     // a ready box that is due but not at a quiet moment is looked at again this often
 const UPDATE_SETTLE_MS = 5000;   // after Later, readings made before the board took it in are not read as it coming back
+// the veil's own fade in when the progress view frosts it: its colour and its blur (card-tokens.css)
+const UPDATE_FADE = ["background-color", "backdrop-filter", "-webkit-backdrop-filter"];
 // the terminal-only route's line, which names the command
 const UPDATE_LOST = "The board did not come back after the update. Start it with: facilitator run";
 // the same line where the Facilitator app shows it, which names no terminal command
@@ -16009,7 +16011,12 @@ function updateNext(epoch: string | null, answer: UpdateAnswer | null, quietMs: 
   return { do: "stage", stage: UPDATE_WORDS[answer.stage!] ? answer.stage! : "downloading", epoch };
 }
 
-// the pop-up and the progress view, built once into host. opts: ask() for one
+// the pop-up and the progress view, built once into host. the progress view holds the page
+// (coverHold) from the end of its fade in, the veil's own colour and blur transitions read from the
+// veil, and lets go as it gives way to a message or goes: until then the page behind works as it
+// always did, the veil takes no pointer and the focus stays where it was, and it moves into the
+// view only then. the pop-up and the boxes that ask or tell take the focus as they come up, as they
+// always did. opts: ask() for one
 // answer to GET /update (null when nothing answered), start() for POST /update
 // ({ok, epoch} or {ok: false, error}), later() for POST /update/later and
 // reload(); and, for the downloaded app's ready box, hands(), covered() and
@@ -16066,14 +16073,40 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
   // is with the app, which may be asking Quit's question
   let due: { words: { title: string; button: string; line: (v: string) => string }; version: string; key: string; ready: boolean; quiet: boolean } | null = null;
   let looking = 0, laterAt = -Infinity, restarting = false;
-  function show(){
+  // whether the progress view holds the page, and what takes back the wait for its fade in
+  let holding = false, unwait: (() => void) | null = null;
+  function show(focus = true){
     back = document.activeElement;
     veil.classList.add("open");
     veil.setAttribute("aria-hidden", "false");
-    box.focus({ preventScroll: true });
+    if (focus) box.focus({ preventScroll: true });
+  }
+  // the progress view holds the page from the end of its fade in: the veil's colour and blur
+  // transitions, read from the veil. until then it takes no pointer (up-fading, in the sheet), the
+  // page's keys and the focus are the page's own, and only then does the focus move into the view
+  function engage(){
+    unwait?.();
+    veil.classList.add("up-fading");
+    unwait = fadeEnd(veil, UPDATE_FADE, () => {
+      if (holding || mode !== "work") return;
+      veil.classList.remove("up-fading");
+      holding = true;
+      coverHold.on("update", veil);
+      work.focus({ preventScroll: true });
+    });
+  }
+  // and the page is let go of as the view gives way to a message or goes
+  function release(){
+    unwait?.();
+    unwait = null;
+    veil.classList.remove("up-fading");
+    if (!holding) return;
+    holding = false;
+    coverHold.off("update");
   }
   function shut(){
     mode = "shut";
+    release();
     clearTimeout(timer);
     clearInterval(spinner);
     veil.classList.remove("open", "frost");
@@ -16095,6 +16128,7 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
   }
   function tell(message: string, command?: string){
     mode = "told";
+    release();
     clearTimeout(timer);
     clearInterval(spinner);
     if (offer) putAway.add(offer);
@@ -16149,9 +16183,9 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
     let frame = 0;
     clearInterval(spinner);
     spinner = setInterval(() => { spin.dataset.f = SPIN_FRAMES[++frame % SPIN_FRAMES.length]; }, SPIN_STEP_MS);
-    if (!veil.classList.contains("open")) show();
+    if (!veil.classList.contains("open")) show(false);
     veil.classList.add("frost");
-    work.focus({ preventScroll: true });
+    engage();
   }
   function watch(){
     heard = Date.now();
@@ -16232,11 +16266,14 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
     if (mode === "ask" || (mode === "note" && !later.hidden)) later.click();
     else if (mode === "told" || mode === "note") yes.click();
   });
-  // and focus cannot wander onto the board behind it
+  // and focus cannot wander onto the board behind it, nor, while the view fades in, is it pulled back
   document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
     if (mode === "shut" || veil.contains(e.target)) return;
+    if (mode === "work" && !holding) return;
     (mode === "work" ? work : box).focus({ preventScroll: true });
   });
+  // what lands on the veil while the progress view holds is taken whole, as the restart cover takes it
+  coverTakes(veil, () => holding);
   return {
     see(update, held){
       if (mode !== "shut") return;
@@ -17316,9 +17353,11 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // (epoch) than the last one did: the board has restarted, quicker than those
 // readings. It goes when a reading is answered, and
 // once up it stays at least COVER_MIN_MS, so it is never a flicker. A refusal is
-// the board answering, and each page hands it on as an answer. The cover takes
-// every touch while it is up and no focus, so a reply box that has the caret
-// keeps it, and on the phone the keyboard stays up.
+// the board answering, and each page hands it on as an answer. Once it has fully faded
+// in, and until it starts to fade out, the cover holds the page (coverHold): it takes every
+// touch and nothing the person does reaches the page behind it. It takes no focus, so a
+// reply box that has the caret keeps it, and on the phone the keyboard stays up. While it
+// fades in the page behind it works as it always did.
 //
 // Every reading also names the files its page is made of by a mark (server.py:
 // page on the phone's, _phone_code_mark; code on the board's, _board_code_mark),
@@ -17401,6 +17440,8 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   let awayReads = 0, run: string | null = null;
   let shown: string[] | null = null, at = 0, timer: number | null = null, turn: number | null = null, faded: number | null = null;
   let mark: string | null = null, wanted: string | null = null, reloading = false, composing = false, listening = false;
+  // whether the page is held (coverHold) by this cover, and what takes back the wait for its fade in
+  let holding = false, unwait: (() => void) | null = null;
   // the two lines, the drawing beside the first and the spinner beside the second
   function write(words: string[]){
     const icon = h("span", "ic");
@@ -17429,6 +17470,28 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     shown = words;
     turning(true);
     cover.classList.add("on", "said");
+    if (!holding) engage();
+  }
+  // the page is held from the end of the white's fade in, read from the cover's own opacity
+  // transition, so what is typed or tapped while it fades in still works. only the latest wait
+  // counts, and a fade cut short never holds. .held lets the cover take the pointer from then
+  function engage(){
+    unwait?.();
+    unwait = fadeEnd(cover, ["opacity"], () => {
+      if (holding || !cover.classList.contains("on")) return;
+      holding = true;
+      cover.classList.add("held");
+      coverHold.on("restart", cover);
+    });
+  }
+  // and let go as the white starts to fade out, before it does
+  function release(){
+    unwait?.();
+    unwait = null;
+    if (!holding) return;
+    holding = false;
+    cover.classList.remove("held");
+    coverHold.off("restart");
   }
   function hide(){
     if (!shown || reloading) return;
@@ -17436,6 +17499,7 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     const left = o.back?.() ? 0 : at + COVER_MIN_MS - Date.now();
     if (left > 0){ timer = setTimeout(hide, left); return; }
     shown = null;
+    release();
     cover.classList.remove("on");
     faded = setTimeout(() => { faded = null; turning(false); cover.classList.remove("said"); }, COVER_FADE_MS);
   }
@@ -17456,12 +17520,12 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     show(offline() ? OFFLINE_WORDS : AWAY_WORDS);
     setTimeout(reloadTry, RELOAD_RETRY_MS);
   }
-  // the cover takes the touches that land on it, so nothing under it is pressed,
-  // swiped or pulled, and it moves the focus nowhere, so a box that has the caret
+  // the cover takes the touches that land on it once it holds, so nothing under it is pressed,
+  // swiped, scrolled or pulled, and it moves the focus nowhere, so a box that has the caret
   // keeps it. a reload waiting for the typing to end tries again whenever a box
   // lets the caret go or an input method is done
   const hold = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
-  for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
+  for (const type of ["touchstart", "touchmove", "wheel", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
   cover.addEventListener("pointerdown", e => e.stopPropagation());
   // the words follow the connection while the board does not answer: the device has none, or has it
   // again. the cover's own timers are left as they are, so a cover that is going stays going
@@ -17517,6 +17581,240 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     waiting: () => wanted !== null,
     listening: () => listening,
     root: cover,
+  };
+}
+
+// ---- the page held, behind a cover that stands ---------------------------------------
+// THE PAGE HELD. A white screen that says the board is away (the restart cover, the phone's
+// server-down screen) or that an update runs (the Mac's progress view) is a promise that
+// nothing the person does just then counts. So while one stands, and only once it has fully
+// faded in, nothing reaches the page behind it: not a key, a paste, a cut or a drop, not a
+// press, a click, a touch, a swipe or the wheel, and not a word that an input method or the
+// keyboard's own dictation puts into a box. Until it has fully faded in the page works as it
+// always did, and the moment a cover starts to fade out the page is free again. What stands in
+// the reply box stays as it was, its caret stays where it was, and the phone's keyboard stays
+// up under the cover.
+//
+// There is one hold for the page, made when card-logic.js loads, whose listeners are on the
+// window's capture pass: card-logic.js comes before every script of the pages, so these are
+// the first listeners any event meets, and nothing the page adds later hears an event the hold
+// keeps (a test reads the order). It does nothing unless a cover holds. A cover turns it on for
+// itself (on) when it has fully faded in and off (off) as it starts to fade out, so two covers
+// may hold at once and the page is free only when neither does. The page tells it once what
+// only the page knows (page): the reply box that has the caret, and how to end a listening.
+//
+// While the hold is on:
+//  - a key is stopped and cancelled; with Command it is stopped and keeps its default, as the
+//    move into the app's cover does it, so the app's own quit, hide and menus still work;
+//  - what puts words in, takes them out or moves them (beforeinput, paste, cut, drop, dragenter,
+//    dragover) and every press, move and click of the pointer are cancelled and stopped;
+//  - a touch and the wheel are heard on the window by passive listeners only, since one that
+//    could cancel a touch on the whole window would make the phone wait on the page before every
+//    pan: one that lands outside the covers that hold is stopped there, and one that lands on a
+//    cover goes on to the cover, which takes it whole (coverTakes);
+//  - the ends of a press (keyup, pointerup, pointercancel, mouseup, touchend, touchcancel) pass,
+//    so a press begun before the hold lets go;
+//  - an input event the browser itself made (an input method's composition, the iPhone keyboard's
+//    dictation, anything the cancels above did not stop) is stopped, and once it is over (after
+//    compositionend, while one is composing) the box with the caret is put back to the words and
+//    the selection it had, and the page is told the words changed as its own writes tell it, so
+//    the draft it keeps and gives the board matches the box. An input event of the page's own
+//    goes through, so the last words of a listening that lands under the cover are kept, and
+//    what the page types into a box with the browser's own typing (own) is the page's own too;
+//  - the focus stays where it is, so a box keeps its caret. A frame with the focus (a magic
+//    box's page, the onboarding) hears the keys itself, so the focus is taken out of it onto
+//    the cover that holds, and given back after if the cover still has it, and, for a frame of
+//    this origin, to the element in it that had it, with its selection. The Mac's narrow view is
+//    left alone: its page has a cover and a hold of its own;
+//  - a listening that runs is ended as letting go ends it (quiet): what was heard lands, nothing
+//    more is heard.
+const HOLD_KEYS = ["keydown", "keypress"];
+const HOLD_STOPPED = ["beforeinput", "paste", "cut", "drop", "dragenter", "dragover",
+  "pointerdown", "pointermove", "mousedown", "mousemove", "click", "dblclick", "auxclick", "contextmenu"];
+const HOLD_TOUCHES = ["touchstart", "touchmove", "wheel"];
+function makeCoverHold(): CoverHoldApi{
+  // who holds the page, and the cover each stands behind
+  const holders = new Map<string, HTMLElement | null>();
+  let held = false, own = 0, composing = false, owed = false;
+  let page: CoverHoldPage | null = null, kept: HoldBox | null = null, parked: HoldFrame | null = null;
+  const snap = (ta: HTMLTextAreaElement): HoldBox => ({
+    ta, text: String(ta.value), start: ta.selectionStart ?? 0, end: ta.selectionEnd ?? 0, dir: ta.selectionDirection || "none",
+  });
+  // the box with the caret as the page has it now, once the page has said which one that is
+  const caretBox = () => {
+    try { return page?.box?.() || null; } catch (_) { return null; }
+  };
+  // the words and the selection a stray input moved are given back, and the page is told as it is by
+  // the editor's own writes (the field's changed), so the draft follows the box
+  function putBack(){
+    if (!owed || composing) return;
+    owed = false;
+    const k = kept;
+    if (!k) return;
+    const ta = k.ta;
+    const changed = String(ta.value) !== k.text;
+    if (changed) ta.value = k.text;
+    try { ta.setSelectionRange(k.start, k.end, k.dir); } catch (_) {}
+    if (!changed) return;
+    const field = typeof ComposeFormat === "object" && ComposeFormat ? ComposeFormat.fieldOf(ta) : null;
+    if (field) field.changed();
+    else ta.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function key(e: KeyboardEvent){
+    if (!held || own) return;
+    e.stopImmediatePropagation();
+    if (!e.metaKey) e.preventDefault();
+  }
+  function stop(e: Event){
+    if (!held || own) return;
+    e.stopImmediatePropagation();
+    if (e.cancelable) e.preventDefault();
+    const drag = (e as DragEvent).dataTransfer;
+    if (drag && e.type === "dragover") drag.dropEffect = "none";
+  }
+  // a touch or the wheel on a cover that holds goes on to the cover, which takes it whole
+  function touch(e: Event){
+    if (!held || own) return;
+    const at = e.target as Node | null;
+    if (at) for (const cover of holders.values()) if (cover && cover.contains(at)) return;
+    e.stopImmediatePropagation();
+  }
+  function input(e: Event){
+    if (!held || own) return;
+    if (!e.isTrusted){
+      // the page's own change, or the editor's: the box as it stands is the one to keep
+      if (kept && !composing && !owed) kept = snap(kept.ta);
+      return;
+    }
+    e.stopImmediatePropagation();
+    owed = true;
+    if (!composing) setTimeout(putBack, 0);
+  }
+  function composition(e: Event){
+    composing = e.type === "compositionstart";
+    if (!composing && held && owed) setTimeout(putBack, 0);
+  }
+  // a frame with the focus hears keys itself: the focus goes to the cover for as long as it holds
+  function park(cover: HTMLElement | null){
+    const at = document.activeElement as HTMLElement | null;
+    if (!cover || !at || at.tagName !== "IFRAME" || at.id === "phoneview") return;
+    let inner: HoldFrame["inner"] = null;
+    try {
+      const doc = (at as HTMLIFrameElement).contentDocument;
+      const el = doc && doc.activeElement as (HTMLElement & Partial<HTMLTextAreaElement>) | null;
+      if (el && doc && el !== doc.body) inner = { el, start: el.selectionStart ?? null, end: el.selectionEnd ?? null };
+    } catch (_) { inner = null; }
+    parked = { frame: at, cover, inner };
+    cover.tabIndex = -1;
+    cover.focus({ preventScroll: true });
+  }
+  // the focus goes back to the frame, if the cover still has it, and to its own element with its caret
+  function unpark(){
+    const p = parked;
+    parked = null;
+    if (!p) return;
+    const had = document.activeElement === p.cover;
+    p.cover.removeAttribute("tabindex");
+    if (!had || !p.frame.isConnected) return;
+    p.frame.focus();
+    const inner = p.inner;
+    if (!inner || !inner.el.isConnected) return;
+    try {
+      inner.el.focus();
+      if (inner.start !== null && inner.end !== null) (inner.el as HTMLTextAreaElement).setSelectionRange(inner.start, inner.end);
+    } catch (_) {}
+  }
+  if (typeof window !== "undefined" && window && typeof window.addEventListener === "function"){
+    for (const type of HOLD_KEYS) window.addEventListener(type, key as EventListener, true);
+    for (const type of HOLD_STOPPED) window.addEventListener(type, stop, { capture: true, passive: false });
+    for (const type of HOLD_TOUCHES) window.addEventListener(type, touch, { capture: true, passive: true });
+    window.addEventListener("input", input, true);
+    window.addEventListener("compositionstart", composition, true);
+    window.addEventListener("compositionend", composition, true);
+  }
+  return {
+    page(o){ page = o; },
+    on(who, cover){
+      holders.set(who, cover);
+      if (held) return;
+      held = true;
+      owed = false;
+      // a listening ends first, so the words it lands as it ends are in the box the hold keeps
+      try { page?.quiet?.(); } catch (_) {}
+      const ta = caretBox();
+      kept = ta ? snap(ta) : null;
+      park(cover);
+    },
+    off(who){
+      const cover = holders.get(who);
+      if (!holders.delete(who)) return;
+      if (holders.size){
+        // the cover that had the frame's focus goes while another still holds: the focus is given to that one
+        if (parked && parked.cover === cover){
+          const next = [...holders.values()].find(c => !!c);
+          parked.cover.removeAttribute("tabindex");
+          if (next){ parked.cover = next; next.tabIndex = -1; next.focus({ preventScroll: true }); }
+          else parked = null;
+        }
+        return;
+      }
+      if (owed && !composing) putBack();
+      held = false;
+      owed = false;
+      kept = null;
+      unpark();
+    },
+    own<T>(fn: () => T): T{
+      // a stray input still waiting to be put back is put back first, so it never takes the page's words with it
+      if (owed && !composing) putBack();
+      own++;
+      try { return fn(); }
+      finally {
+        own--;
+        if (held && !own && kept && !composing && !owed) kept = snap(kept.ta);
+      }
+    },
+    held: () => held,
+  };
+}
+const coverHold = makeCoverHold();
+// the page's own change with the browser's typing (compose-format.js types the last words of a
+// listening into a box with it), which the hold lets through: a name that other files reach
+// without the hold's own (a const is not on the window)
+function holdOwn<T>(fn: () => T): T{
+  return coverHold.own(fn);
+}
+// what a holding cover does with the touches and the wheel that land on it: it takes them whole, so
+// the browser pans, scrolls and zooms nothing under it. when: whether the cover holds just now
+function coverTakes(cover: HTMLElement, when: () => boolean = () => true){
+  const take = (e: Event) => { if (when()){ e.preventDefault(); e.stopPropagation(); } };
+  for (const type of HOLD_TOUCHES) cover.addEventListener(type, take, { passive: false });
+}
+// calls then once the element's own fade in has run to its end, and returns what takes the wait
+// back. the end is read from the element: the CSS transitions it has running on these properties
+// (getAnimations), each waited for; with none running (less motion asked for, or it already
+// stands) then is called at once. a fade cut short (the transition is cancelled, as when the cover
+// is sent away again) never calls it. a page with no getAnimations waits for the transition's own
+// end on the element instead. no clock guesses the duration
+function fadeEnd(el: HTMLElement, props: string[], then: () => void): () => void{
+  let live = true;
+  const done = () => { if (live){ live = false; then(); } };
+  if (typeof el.getAnimations === "function"){
+    const running = el.getAnimations().filter(a => {
+      const name = (a as CSSTransition).transitionProperty;
+      return typeof name === "string" && props.includes(name) && a.playState !== "finished";
+    });
+    if (!running.length){ done(); return () => { live = false; }; }
+    Promise.all(running.map(a => a.finished)).then(done, () => {});
+    return () => { live = false; };
+  }
+  const ended = (e: Event) => {
+    if (e.target === el && props.includes((e as TransitionEvent).propertyName)) done();
+  };
+  el.addEventListener("transitionend", ended);
+  return () => {
+    live = false;
+    if (typeof el.removeEventListener === "function") el.removeEventListener("transitionend", ended);
   };
 }
 

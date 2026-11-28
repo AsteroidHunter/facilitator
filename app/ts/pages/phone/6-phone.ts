@@ -36,6 +36,29 @@ function downOffline(){
 function downFace(){
   downWords(document.getElementById("serverdown")!, downOffline() ? "phone" : downWhy || "board");
 }
+// the page's word to the hold behind a cover (coverHold, card-logic.js), once: the reply box that has
+// the caret, and how to end a listening. both are made further down the script, which a page that
+// stopped early never reaches, so the hold asks for them inside a try of its own
+if (typeof coverHold !== "undefined") coverHold.page({
+  box: () => {
+    for (const el of Object.values(els)) if (ComposeFormat.focused(el.ta)) return el.ta;
+    return null;
+  },
+  quiet: () => { phoneDictation?.stop("cover"); },
+});
+// the white screen up or away, and the page held behind it for as long as it stands. it has no fade,
+// so the hold is on from its first frame and off as it goes (coverHold; a page whose shared code did
+// not load has none, and the screen then takes the page as it did). every place that puts the
+// screen up or takes it away does it here
+function downScreen(on: boolean){
+  const hold = typeof coverHold !== "undefined" ? coverHold : null;
+  if (!on) hold?.off("down");
+  if (on) document.body.classList.add("down");
+  else document.body.classList.remove("down");
+  if (on) hold?.on("down", document.getElementById("serverdown"));
+}
+// the screen takes the touches and the wheel that land on it whole, while the page is held behind it
+if (typeof coverTakes === "function") coverTakes(document.getElementById("serverdown")!);
 // drewBoard is declared further down; until the script has got there it cannot
 // be read, and no board has been drawn
 function boardDrawn(){
@@ -62,7 +85,7 @@ function pageBroken(){
   }
   if (!lostFiles.length) downWhy = "page";
   downFace();
-  document.body.classList.add("down");
+  downScreen(true);
   pageRetry.start();
 }
 // the first board has been drawn after all: whatever threw did not stop the page
@@ -70,7 +93,7 @@ function pageMended(){
   if (!pageRetry) return;
   pageRetry.stop();
   downWhy = null;
-  document.body.classList.remove("down");
+  downScreen(false);
 }
 addEventListener("error", event => {
   if (event.message && !/^ResizeObserver loop/.test(event.message)) pageBroken();
@@ -5152,7 +5175,7 @@ function linkDown(asked: number, response: Response | null){
       downWhy = response.status === 401 ? "signin" : "refused";
       downFace();
       if (!document.body.classList.contains("down")){
-        document.body.classList.add("down");
+        downScreen(true);
         downCount.start();
       }
       return;
@@ -5164,7 +5187,7 @@ function linkDown(asked: number, response: Response | null){
   if (opening && asked >= openedAt){
     downFace();
     if (!document.body.classList.contains("down")){
-      document.body.classList.add("down");
+      downScreen(true);
       downCount.start();
     }
   }
@@ -5172,7 +5195,7 @@ function linkDown(asked: number, response: Response | null){
 function linkUp(asked: number){
   if (asked >= openedAt) opening = false;
   if (downWhy !== "page") downWhy = null;
-  document.body.classList.remove("down");
+  downScreen(false);
   downCount.stop();
 }
 // one reading at a time. asked while one is out, poll answers with the reading

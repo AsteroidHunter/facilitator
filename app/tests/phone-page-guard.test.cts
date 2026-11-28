@@ -154,6 +154,30 @@ test("with every shared file run, the page starts and the white screen stays awa
   assert.equal(typeof page.listeners.window.error, "function", "no error is watched for");
 });
 
+test("the white screen holds the page behind it from its first frame and lets go as it goes: an error before the first board, and the board drawn after all", async () => {
+  const log: string[] = [];
+  let page!: Awaited<ReturnType<typeof startPage>>;
+  const hold = {
+    page: () => { log.push("page"); },
+    on: (who: string, cover: unknown) => { log.push(`on ${who} ${page.down() ? "shown" : "hidden"} ${cover === page.screen ? "screen" : "other"}`); },
+    off: (who: string) => { log.push(`off ${who} ${page.down() ? "shown" : "hidden"}`); },
+  };
+  page = await startPage({ loaded: { ...ALL, coverHold: hold, coverTakes: () => { log.push("takes"); } } });
+  assert.equal(page.error, null);
+  // the page tells the hold once what only it knows, and the screen takes the touches that land on it
+  assert.deepEqual(log, ["page", "takes"]);
+  page.fire("error", { message: "boom" });
+  assert.equal(page.down(), true);
+  assert.deepEqual(log.slice(2), ["on down shown screen"], "the screen came up and the page was not held behind it");
+  // the first board is drawn after all: the page is let go of, the screen still up as it does
+  vm.runInContext("drewBoard = true; pageMended();", page.context!);
+  assert.equal(page.down(), false);
+  assert.deepEqual(log.slice(3), ["off down shown"], "the page stayed held behind a screen that had gone");
+  // a page whose shared code did not load has no hold, and the screen takes the page as it did
+  const bare = await startPage({ loaded: { CardMarkdown: {}, ComposeFormat: {} } });
+  assert.equal(bare.down(), true);
+});
+
 test("a shared file that did not run: the script stops, the screen comes up and counts", async () => {
   const page = await startPage({ loaded: { CardMarkdown: {}, ComposeFormat: {} } });
   assert.match(String(page.error), /did not load: \/card-logic\.js$/, "the page went on without card-logic.js");

@@ -16386,6 +16386,15 @@ function speechWatch(state){
     dictation.setOn(!!state.speech);
   }
 }
+// the page's word to the hold behind a cover (coverHold, card-logic.js), once: the reply box that has the
+// caret, the large card's or the small card's, and how to end a listening
+coverHold.page({
+  box: () => {
+    for (const el of [...Object.values(els), ...Object.values(miniEls)]) if (ComposeFormat.focused(el.ta)) return el.ta;
+    return null;
+  },
+  quiet: () => { dictation?.stop("cover"); },
+});
 // the minutes this page is in front and touched, told to the board (card-logic.js)
 activityStart();
 

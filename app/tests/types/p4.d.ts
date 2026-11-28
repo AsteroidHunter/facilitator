@@ -760,6 +760,10 @@ interface PhoneServerDownRetryLinkPage {
   link?: PhoneServerDownRetryLink;
   // whether the board gives the page when the page asks for it itself, before it reloads (pageReload)
   boardGives?: boolean;
+  // the hold behind the white screen (coverHold) as the test writes it down: each call it got, with whether the
+  // screen was up as it did
+  hold?: { on(who: string, cover: unknown): void; off(who: string): void };
+  holds?: string[];
 }
 // the vm context runPageLink() runs m.html's link rules in: the globals and the page
 // handed through as they are, and the fakes whose members take arguments

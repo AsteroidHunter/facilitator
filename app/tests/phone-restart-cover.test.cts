@@ -58,10 +58,14 @@ interface CoverApi {
   listens(on: boolean): void; retry(): void; reloading(): boolean; waiting(): boolean; listening(): boolean;
 }
 type Listener = (e: FakeEvent) => void;
-interface FakeEvent { type: string; prevented: boolean; stopped: boolean; preventDefault(): void; stopPropagation(): void }
+interface FakeEvent {
+  type: string; prevented: boolean; stopped: boolean; immediate?: boolean; isTrusted?: boolean; cancelable?: boolean; metaKey?: boolean;
+  preventDefault(): void; stopPropagation(): void; stopImmediatePropagation(): void;
+}
 function event(type: string): FakeEvent{
-  return { type, prevented: false, stopped: false,
-    preventDefault(){ this.prevented = true; }, stopPropagation(){ this.stopped = true; } };
+  return { type, prevented: false, stopped: false, cancelable: true,
+    preventDefault(){ this.prevented = true; }, stopPropagation(){ this.stopped = true; },
+    stopImmediatePropagation(){ this.stopped = true; this.immediate = true; } };
 }
 function clock(){
   let now = 1_000_000, next = 1;
@@ -155,7 +159,7 @@ function fakes(kept = new Map<string, string>()){
     reloadGives: true, asked: 0,
     pageReload: () => { page.asked++; if (page.reloadGives) page.place.reload(); return Promise.resolve(page.reloadGives); },
     window: { addEventListener(type: string, fn: Listener){ (windowListeners[type] ||= []).push(fn); } },
-    fireWindow(type: string){ for (const fn of windowListeners[type] || []) fn(event(type)); },
+    fireWindow(type: string, e: FakeEvent = event(type)){ for (const fn of windowListeners[type] || []){ fn(e); if (e.immediate) break; } },
     on: () => cover().classList.contains("on"),
     said: () => cover().classList.contains("said"),
     // each line's words, the drawing beside the first, and the spinner: the line it
@@ -434,7 +438,9 @@ test("the cover is the page's own child of the body, takes the touches on it and
   assert.equal(cover.attrs.role, "status");
   assert.equal(cover.attrs["aria-live"], "polite");
   assert.equal(cover.attrs.tabindex, undefined);
-  for (const type of ["touchstart", "mousedown", "click"]){
+  // a touch, a swipe or the wheel that lands on it once it holds (coverHold) is taken whole: the window's own listeners are
+  // passive and let it through to the cover
+  for (const type of ["touchstart", "touchmove", "wheel", "mousedown", "click"]){
     const e = event(type);
     cover.on[type](e);
     assert.equal(e.prevented, true, `${type} on the cover went on to the page`);
@@ -464,7 +470,11 @@ test("the cover is laid out as the server-down screen is, and moves as the mock'
   assert.match(rule("#restarting .cardspin"), /--cardspin-s:1em; transition:none/);
   // white first: .5s on the ease in, .3s on the ease out; the words .275s in, rising 3px over .5s
   assert.match(cover, /opacity:0; visibility:hidden; pointer-events:none;\s+transition:opacity \.3s cubic-bezier\(\.4,0,\.6,1\), visibility 0s linear \.3s/);
-  assert.match(rule("#restarting.on"), /opacity:1; visibility:visible; pointer-events:auto; transition:opacity \.5s cubic-bezier\(\.25,\.1,\.25,1\)/);
+  assert.match(rule("#restarting.on"), /opacity:1; visibility:visible; transition:opacity \.5s cubic-bezier\(\.25,\.1,\.25,1\)/);
+  // it takes the pointer only once it has fully faded in and holds the page (.held, put on by restartCover), so a tap
+  // while it fades in lands on the page under it
+  assert.doesNotMatch(rule("#restarting.on"), /pointer-events/, "the cover took the pointer from the first frame of its fade in");
+  assert.match(rule("#restarting.held"), /pointer-events:auto/);
   assert.match(rule("#restarting .say"), /opacity:0; transform:translateY\(3px\)/);
   assert.match(rule("#restarting.said .say"), /opacity:1; transform:none;\s+transition:opacity \.5s cubic-bezier\(\.2,\.8,\.2,1\) \.275s, transform \.5s cubic-bezier\(\.2,\.8,\.2,1\) \.275s/);
   assert.match(between(SHEET, "@media (prefers-reduced-motion: reduce){\n  #restarting", "}"), /transition:none !important/);
@@ -687,7 +697,7 @@ test("the page's readings bring the cover up and down and reload it onto new fil
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: (state: unknown) => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
-    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
+    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, downScreen(){}, wakeOps(){},
     cardsMoving: () => false, listMoving: () => false, stampText: () => "", speechWatch(){}, sentCatchUp(){},
     remoteFaded: () => false, showRemoteFade(){}, reportProblem(_kind: string, e: Error){ throw e; },
     // the cover over the downloads the agents wait on (setupView, setup-view-unit.test.cts), never up here,
@@ -746,18 +756,62 @@ test("the page's readings bring the cover up and down and reload it onto new fil
 // first audio post with faint words and the end with the finished phrase. A long press
 // on the reply box listens without putting the caret in it, so nothing is typed
 const D: DictationApi = require(path.join(ROOT, "dictation.js"));
-async function listeningPhone(){
+// a box that keeps its words, as the page's reply box does, and what the browser's typing and the page's events do to it
+interface BoxFake { typeIn(text: string): void; dispatchEvent(e: FakeEvent): boolean }
+async function listeningPhone(real = false){
   const page = fakes();
   const doc = page.document as typeof page.document & { body: unknown };
   doc.body = Object.assign(page.body, { classList: { ...page.body.classList, contains: () => false, toggle(){} } });
   const winListeners: Record<string, ((e: unknown) => void)[]> = {};
   const calls: [string, string | null][] = [];
-  const compose = {
+  const stubCompose = {
     focused: () => false, fieldOf: () => null, unType: () => true,
     listening: (_ta: unknown, state: { words: string } | null) => { calls.push(["faint", state ? state.words : null]); },
     insertWords: (_ta: unknown, text: string) => { calls.push(["text", text]); return true; },
     shownText: () => "",
   };
+  // with real: compose-format.js itself puts the words in a box that keeps them, and the browser's own typing (execCommand) comes
+  // back as the trusted input events a hold has to let through when they are the page's own
+  const drafts: string[] = [];
+  let ctxOf: import("node:vm").Context | null = null;
+  const realCompose = (box: BoxFake) => {
+    const own = vm.createContext({
+      document: doc, window: {}, Event: class { type: string; bubbles: boolean; isTrusted = false; stopped = false; immediate = false;
+        constructor(type: string, init: { bubbles?: boolean } = {}){ this.type = type; this.bubbles = !!init.bubbles; } },
+      holdOwn: <T,>(fn: () => T): T => (vm.runInContext("holdOwn", ctxOf!) as (f: () => T) => T)(fn),
+    });
+    vm.runInContext(fs.readFileSync(path.join(ROOT, "compose-format.js"), "utf8"), own, { filename: "compose-format.js" });
+    const api = own.ComposeFormat as Pick<ComposeFormatApi, "focused" | "fieldOf" | "insertWords" | "placeOf" | "shownText" | "unType">;
+    (doc as unknown as { execCommand: unknown }).execCommand = (cmd: string, _ui: boolean, text: string) => {
+      if (cmd !== "insertText") return false;
+      box.typeIn(text);
+      const e = event("input");
+      e.isTrusted = true;
+      box.dispatchEvent(e);
+      return true;
+    };
+    // the faint words are drawn on the page, which this test does not have: the stub says them
+    return { ...stubCompose, ...api, listening: stubCompose.listening };
+  };
+  class TextArea {
+    readOnly = false; value = ""; selectionStart = 0; selectionEnd = 0; selectionDirection = "none";
+    setSelectionRange(a: number, b: number){ this.selectionStart = a; this.selectionEnd = b; }
+    setRangeText(text: string, from: number, to: number, mode: string){
+      this.value = this.value.slice(0, from) + text + this.value.slice(to);
+      if (mode === "end") this.selectionStart = this.selectionEnd = from + text.length;
+    }
+    typeIn(text: string){ this.setRangeText(text, this.selectionStart, this.selectionEnd, "end"); }
+    // an input event comes to the window's capture listeners first (the hold's), and then to the page's, which keeps the draft
+    dispatchEvent(e: FakeEvent){
+      page.fireWindow("input", e);
+      if (!e.stopped) drafts.push(this.value);
+      return !e.prevented;
+    }
+  }
+  const ta = new TextArea();
+  const compose = real ? realCompose(ta as unknown as BoxFake) : stubCompose;
+  // the words in the box before the listening starts, with the caret at their end, where its words will go
+  if (real){ ta.value = "abc"; ta.selectionStart = ta.selectionEnd = 3; }
   const nodes: { port: { onmessage: ((e: { data: Float32Array }) => void) | null; postMessage(): void } }[] = [];
   class Context {
     state = "suspended"; sampleRate = 48000; destination = {};
@@ -791,15 +845,15 @@ async function listeningPhone(){
       return { ok: true, status: 200, json: async () => data };
     },
   };
-  class TextArea { readOnly = false; }
-  const ta = new TextArea();
   const field = { closest: (sel: string) => (sel.includes("textarea") ? field : null) };
   const clip = { classList: { add(){}, remove(){} }, getAttribute: () => null, setAttribute(){}, removeAttribute(){} };
   const notes: string[] = [];
   const ctx = vm.createContext({
     ...sandbox(page),
     Dictation: { ...D, wire: (wired: DictationPage) => D.wire(wired, { doc: doc as unknown as Document, win: win as unknown as Window & typeof globalThis }) },
-    ComposeFormat: compose, HTMLTextAreaElement: TextArea, navigator: {}, pickPhase: "", shownId: "b1",
+    ComposeFormat: compose, HTMLTextAreaElement: TextArea,
+    // the event the page makes to tell itself a box's words changed
+    Event: class { constructor(type: string){ Object.assign(this, event(type)); } }, navigator: {}, pickPhase: "", shownId: "b1",
     els: { b1: { ta, clip, bottombar: { contains: (at: unknown) => at === field }, titleEl: { isContentEditable: false } } },
     toastNote: (text: string) => { notes.push(text); },
     replyListening(){},   // the typing row keeps its resting look while a reply box listens (replyListening, m.html), which is not drawn here
@@ -807,10 +861,14 @@ async function listeningPhone(){
     fetch: async (url: string) => { assert.equal(url, "/settings"); return { ok: true, json: async () => ({ values: {} }) }; },
     // the window the page's count of its active minutes listens on (activityStart, card-logic.js);
     // the page is hidden, so it never looks
-    window: { document: doc, addEventListener(){} },
+    // (and the hold's own listeners, on the window's capture pass: they stand in the page's window listeners, which fireWindow runs)
+    window: { document: doc, addEventListener: page.window.addEventListener },
   });
+  ctxOf = ctx;
   vm.runInContext(coverBlock() + "\n" + PHONE_BLOCK() + "\n" +
     between(HTML, "// ---- speech to text ---", "// Editor, Speech to text:") + "\n" +
+    // what the page tells the hold behind its cover: the reply box that has the caret and how to end a listening
+    between(HTML, "// the page's word to the hold behind a cover (coverHold, card-logic.js), once", "// the white screen up or away") + "\n" +
     "globalThis.probe = { restart, versionSeen, speechWatch, brandStart, BRAND_KEY };", ctx, { filename: "m.html" });
   const p = ctx.probe as { restart: CoverApi; versionSeen(version: string): void; speechWatch(data: { speech: boolean }): void;
     brandStart(): void; BRAND_KEY: string };
@@ -829,8 +887,47 @@ async function listeningPhone(){
     page.emit("pointerup", { pointerId: 1 });
     await settle();
   };
-  return { page, p, calls, asked, notes, letGo, words: () => calls.filter(c => c[0] === "text").map(c => c[1]) };
+  return { page, p, calls, asked, notes, letGo, ta, drafts, words: () => calls.filter(c => c[0] === "text").map(c => c[1]), settle,
+    hold: () => vm.runInContext("coverHold", ctx) as { held(): boolean } };
 }
+
+// the page's cover holds the page once it has fully faded in (coverHold, card-logic.js): a listening that runs then is ended
+// as letting go ends it, and the words it had heard land in the box all the same, under the hold, and stay
+test("a listening running when the cover holds ends as a release ends it, its last words land in the box after and are kept in the draft", async () => {
+  for (const caretInBox of [false, true]){
+    const h = await listeningPhone(true);
+    const { page, p, ta, drafts, hold } = h;
+    // a finger held on the box listens with no caret in it; with the caret in it (the Mac's held space) the words go in
+    // with the browser's own typing, whose trusted input events the hold must not take for the person's
+    if (caretInBox) page.document.activeElement = ta as unknown as typeof page.document.activeElement;
+    p.restart.away(); p.restart.away();
+    assert.equal(page.on(), true);
+    // while the cover fades in the listening goes on and nothing is held
+    assert.equal(hold().held(), false, "the hold began with the cover's first frame");
+    assert.equal(h.asked.some(url => url.startsWith("/speech/end")), false, "the listening ended while the cover faded in");
+    // the white has fully faded in: the opacity's transition ends on the cover itself (this page has no getAnimations)
+    page.cover().on.transitionend({ target: page.cover(), propertyName: "opacity" } as unknown as FakeEvent);
+    assert.equal(hold().held(), true, "the cover did not hold the page at the end of its fade in");
+    assert.equal(page.cover().classList.contains("held"), true);
+    await h.settle();
+    assert.equal(h.asked.some(url => url.startsWith("/speech/end")), true, "the listening was not ended as a release ends it");
+    assert.equal(ta.value, "abc So the build is green and the tests pass.", "the words the listening heard did not land in the box under the hold");
+    assert.equal(drafts.at(-1), ta.value, "the words that landed were not told to the page, so the draft would not keep them");
+    // a stray input after them, with the caret in the box, is put back to the words that landed, not to what the box held when
+    // the hold began; with no caret in a box there is none to put back
+    if (!caretInBox) continue;
+    const kept = ta.value;
+    ta.typeIn("kana");
+    const stray = event("input");
+    stray.isTrusted = true;
+    const heard = drafts.length;
+    ta.dispatchEvent(stray);
+    page.clock.advance(0);
+    assert.equal(ta.value, kept, "a stray input after the last words took them away");
+    assert.equal(drafts.length, heard + 1, "the page was not told once that the box was put back");
+    assert.equal(drafts.at(-1), kept);
+  }
+});
 
 test("a new mark of the page's files heard while a reply box listens waits until its words have landed", async () => {
   const { page, p, calls, letGo, words, notes } = await listeningPhone();

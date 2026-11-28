@@ -214,7 +214,7 @@ function page({ legacy = false, patches = [], idb }: { legacy?: boolean; patches
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: state => state, apply(){ applied++; }, renderTickets(){ drawn++; }, syncSelectedHistory(){},
     withStands: (boxes: unknown[]) => boxes,   // no new card waits for the board here, so a reading's cards are drawn as they come (new-card-instant.test.cts)
-    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
+    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, downScreen(){}, wakeOps(){},
     cardsMoving: () => false, stampText: () => "",
     remoteFaded: () => false, showRemoteFade(){},   // a server's projects fade while its link is down; none is here
     sentCatchUp(){},   // no card is built here, so no sent panel waits on a send (phone-sent-catch-up.test.cjs)

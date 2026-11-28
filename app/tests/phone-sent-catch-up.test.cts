@@ -99,7 +99,7 @@ function page(): PhoneSentCatchUpPage{
     tracePhone: () => null, endPhoneTrace(){}, phoneTraceState: () => ({}), noteDoing(){},
     validateProjects(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
     sendHoldPress(){}, sendHoldDone(){},   // the card's grey while a send is out (send-grey-hold.test.cts)
-    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){},
+    startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, downScreen(){},
     cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){}, speechWatch(){},
     sentTyping(){}, agentTypingOn: () => false,
     // the cover over a board that is restarting or a page reloading onto new files (restartCover,

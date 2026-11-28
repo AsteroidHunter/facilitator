@@ -1761,6 +1761,36 @@ interface RestartCoverOptions {
   leaving?: () => void;
   reload: () => void | Promise<boolean>;
 }
+interface HoldBox {
+  ta: HTMLTextAreaElement;
+  text: string;
+  start: number;
+  end: number;
+  dir: "forward" | "backward" | "none";
+}
+// the frame that had the focus when the hold began, the cover the focus was given to, and the
+// element of the frame (of this origin) that had it, with its selection
+interface HoldFrame {
+  frame: HTMLElement;
+  cover: HTMLElement;
+  inner: { el: HTMLElement; start: number | null; end: number | null } | null;
+}
+// what the page tells the hold behind a cover once (coverHold.page): the reply box that has the
+// caret, and how to end a listening as letting go ends it. both are the page's to say
+interface CoverHoldPage {
+  box?: () => HTMLTextAreaElement | null;
+  quiet?: () => void;
+}
+// the page held behind the covers that stand (makeCoverHold): a cover turns it on for itself with a
+// name (on) and off again (off); the page is free only when no cover holds. own runs a change the
+// page makes itself with the browser's own typing, which the hold lets through
+interface CoverHoldApi {
+  page(o: CoverHoldPage): void;
+  on(who: string, cover: HTMLElement | null): void;
+  off(who: string): void;
+  own<T>(fn: () => T): T;
+  held(): boolean;
+}
 // the cover for its page (restartCover): what each reading says handed to it, a reply
 // box listening or done, a reload that waited tried again, and where the reload stands
 interface RestartCoverApi {
