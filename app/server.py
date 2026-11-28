@@ -1059,9 +1059,20 @@ Endpoints:
                                live working flag, or a working flag dropped or
                                expired while a reply waited in deferred) one
                                push goes to every subscription with an active
-                               bridge session
-                               only while Tailscale is connected and its HTTPS
-                               Serve proxy targets this board. The push is
+                               bridge session, while Tailscale is connected and
+                               its HTTPS Serve proxy targets this board. A turn
+                               that came while Tailscale was off or did not
+                               answer, or while a push service could not be
+                               reached, is held in memory and sent once the link
+                               is back (within about 30 seconds, less often
+                               while a push service stays out), as the same
+                               message and only to the phones it missed, unless
+                               the card has been opened or answered by then or
+                               the turn is more than a day old; several turns on
+                               one card in a drop send one. A turn that came
+                               while the phone link was switched off is not
+                               sent later. A held push that is let go writes one
+                               pushdrop line (the card and the reason). The push is
                                signed with a VAPID token openssl produces; the
                                message is a declarative push message
                                (web_push 8030): the card's title, the tap
@@ -8003,11 +8014,14 @@ def _turn_to_you(b: dict) -> bool:
     save right after: the push starts only once that save has installed the
     turn, so a phone is never woken for a reply the board then rolled back. The
     bridge check and the push run on their own thread, so no request waits on
-    either. Exactly two events lead here: a plain reply with no live working
-    flag, and a deferred turn handed over when its flag drops or expires. A
-    progress note never does. A sound the card asks for, once its work is
-    marked done, rings here, at this moment (see a sound when a card's work is
-    done).
+    either. A push a drop stopped (Tailscale off, its command not answering, a
+    push service out of reach) is held and sent once the link is back, unless
+    the card has been opened or answered by then (_push_turn, _push_late_clock);
+    one stopped by a phone link switched off does not come later. Exactly two
+    events lead here: a plain reply with no live working flag, and a deferred
+    turn handed over when its flag drops or expires. A progress note never
+    does. A sound the card asks for, once its work is marked done, rings here,
+    at this moment (see a sound when a card's work is done).
 
     A card carrying a held mark (settle_after, see settled cards) lands settled
     as the turn comes: the person is told as for any reply (the turn is stamped,
@@ -8539,6 +8553,14 @@ def _push_contact() -> str:
 
 PUSH_CONTACT = _push_contact()   # the token's sub claim, a contact push services may use
 PUSH_TTL = 86400                                # seconds a push may wait for a phone that is off
+PUSH_RETRY_WAIT = 30.0                          # seconds between looks at the pushes a drop held
+PUSH_RETRY_MAX = 300.0                          # the longest wait, after rounds that reached no phone
+# the skip reasons that mean the link is down for now, so the push is held and
+# sent once it is back; "bridge not serving this board" and "tailscale
+# unavailable" are choices (the phone link switched off, no Tailscale on the
+# Mac), and a turn that came while they stood does not notify later
+PUSH_DROP_REASONS = ("tailscale disconnected", "tailscale status unavailable", "serve status unavailable")
+_push_held: dict = {}                           # (card id, endpoint) -> the turn's time, under _lock; memory only
 PUSH_REASON_CHARS = 200                         # of a refusing service's own words, the first this many
 PUSH_BRIDGE_TIMEOUT = 3.0                       # one local Tailscale status command
 TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
@@ -8787,19 +8809,33 @@ def _push_payload(bid: str, title: str, origin: str) -> bytes:
     }, separators=(",", ":")).encode()
 
 
-def _push_turn(bid: str) -> None:
+def _push_turn(bid: str, only: list | None = None) -> bool:
     """Every subscribed phone is told once that a card turned to the reader's turn.
     Runs on its own thread: it reads the subscriptions under the lock, checks
     that Tailscale is connected and serving this board before each send, talks
     to push services with the lock released, and takes it again only to keep
     successes or drop subscriptions the services report gone and the ones
-    whose sign-in has ended."""
+    whose sign-in has ended.
+
+    A drop does not lose the notification. When the check says Tailscale is
+    off or its command does not answer (PUSH_DROP_REASONS), the phone it was
+    about to reach and every phone after it are held, and a send the push
+    service could not be reached for holds that phone; any other answer lets
+    the phone go, since the service has taken the notification or refused it.
+    _push_late_clock sends the held ones once the link is back, with only
+    naming the endpoints to try, unless the person has opened or answered the
+    card by then. A phone link switched off on purpose, or no Tailscale on the
+    Mac, holds nothing: a turn that came then does not notify later. True when
+    a push service answered."""
     with _lock:
         subs = list(_state.get("push_subs", []))
+        if only is not None:
+            subs = [s for s in subs if s.get("endpoint") in only]
         card = _box(bid) or {}
+        turn_ts = card.get("turn_ts", 0)
         mark = _settled_now(card) if card else None
-        if mark is not None and mark["ts"] > card.get("turn_ts", 0):
-            return   # settled after this turn, before the phone was reached: the card waits on nobody
+        if mark is not None and mark["ts"] > turn_ts:
+            return False   # settled after this turn, before the phone was reached: the card waits on nobody
         title = card.get("title")
     # the words the phone's worker fell back to; iOS now shows the message
     # itself, so the fallback is made here. The worker's trim() also dropped
@@ -8810,7 +8846,10 @@ def _push_turn(bid: str) -> None:
     gone_status = {}
     ended = set()   # (endpoint, session) of the ones whose sign-in has ended
     worked = None
-    for sub in subs:
+    hold = []       # endpoints a drop kept this turn from, to be sent once the link is back
+    release = []    # endpoints a service or the signing answered for, which need no later try
+    answered = False
+    for pos, sub in enumerate(subs):
         # A sign-out, a password change or 30 days unused ends a sign-in, and
         # with it delivery as well as HTTP access. Its subscription is skipped,
         # said so once, and dropped below; a phone that signs in again sends
@@ -8828,6 +8867,8 @@ def _push_turn(bid: str) -> None:
         available, reason, origin = _push_bridge_available()
         if not available:
             _info("pushskip", bid, reason=reason)
+            if reason in PUSH_DROP_REASONS:
+                hold.extend(s.get("endpoint") for s in subs[pos:])
             break
         # the host, never the endpoint: the endpoint is the phone's own address
         # and identifies the device, so it is on the keep-out list
@@ -8838,14 +8879,33 @@ def _push_turn(bid: str) -> None:
         except Exception as e:   # a signing failure: reported, never fatal
             # the type alone: openssl's own words name the key file's path
             _error("pushfail", bid, host=host, rec=rec, reason=type(e).__name__)
+            release.append(sub.get("endpoint"))   # not the network, so a later try would fail the same way
             continue
         reason = said[:PUSH_REASON_CHARS] if code else ("unreachable " + said).strip()
-        _info("push", bid, host=host, rec=rec, status=code or None, reason=reason or None)
+        # a late send says how long after the turn it went
+        late = {"late": int(time.time() - turn_ts)} if only is not None else {}
+        _info("push", bid, host=host, rec=rec, status=code or None, reason=reason or None, **late)
+        if code:
+            answered = True
+            release.append(sub.get("endpoint"))
+        else:
+            hold.append(sub.get("endpoint"))   # the service could not be reached: a drop
         if 200 <= code < 300:
             worked = host
         if code in (404, 410):
             gone.append(sub["endpoint"])
             gone_status[sub["endpoint"]] = code
+    if hold or release:
+        with _lock:
+            for endpoint in release:
+                # only the turn this send was for: a newer turn's hold stays
+                if _push_held.get((bid, endpoint), 0) <= turn_ts:
+                    _push_held.pop((bid, endpoint), None)
+            if turn_ts:
+                for endpoint in hold:
+                    # the newest turn is the one kept, so two quick turns fold
+                    # into one notification whichever thread finishes last
+                    _push_held[(bid, endpoint)] = max(turn_ts, _push_held.get((bid, endpoint), 0))
     if gone or worked or ended:
         with _lock:
             if worked:
@@ -8864,6 +8924,81 @@ def _push_turn(bid: str) -> None:
             for endpoint in dropped:
                 _info("pushgone", bid, rec=_push_rec(endpoint), status=gone_status[endpoint],
                       count=len(_state["push_subs"]))
+    return answered
+
+
+def _push_let_go(bid: str, endpoint: str, held_ts: float, now: float) -> str:
+    """Why a held push needs no sending any more, or "" while it does. Caller
+    holds _lock. The reasons are the words a pushdrop line carries."""
+    card = _box(bid)
+    if card is None:
+        return "card deleted"
+    if card.get("turn_ts", 0) != held_ts:
+        return "newer turn"   # that turn pushes for itself
+    if not _answer_in(card):
+        return "not the person's turn"   # answered, done or parked
+    mark = _settled_now(card)
+    if mark is not None and mark["ts"] > held_ts:
+        return "card settled"   # the same rule _push_turn applies before a send
+    if card.get("seen", 0) >= card.get("replies", 0):
+        return "card opened"   # a late notice of what the person has read is noise
+    if now - held_ts > PUSH_TTL:
+        return "turn older than a day"   # the day a push service keeps one for a phone that is off
+    if not any(s.get("endpoint") == endpoint for s in _state.get("push_subs", [])):
+        return "subscription gone"
+    return ""
+
+
+def _push_late_look() -> str:
+    """One look at the pushes a drop held (_push_turn). Each one that no longer
+    needs sending is let go and written down (pushdrop: the card and the reason,
+    nothing else). If any is left it asks whether the phone link is back, and
+    only then sends them, each card through _push_turn to just the phones it
+    missed. It writes nothing while the link is down. Returns what it found:
+    "idle" (nothing held), "down" (the link is still down), "sent" (a push
+    service answered) or "missed" (the link is up and none did)."""
+    now = time.time()
+    due: dict = {}   # card id -> the endpoints still to reach
+    with _lock:
+        for (bid, endpoint), held_ts in list(_push_held.items()):
+            why = _push_let_go(bid, endpoint, held_ts, now)
+            if why:
+                del _push_held[(bid, endpoint)]
+                _info("pushdrop", bid, reason=why)
+            else:
+                due.setdefault(bid, []).append(endpoint)
+    if not due:
+        return "idle"
+    if not _push_bridge_available()[0]:
+        return "down"
+    sent = False
+    for bid, endpoints in due.items():
+        sent = _push_turn(bid, endpoints) or sent
+    return "sent" if sent else "missed"
+
+
+def _push_late_clock() -> None:
+    """The thread that sends the pushes a drop held, from the start until the
+    stop: a look every PUSH_RETRY_WAIT seconds. It asks Tailscale only while
+    something is held. When the link is up and a round reached no phone (the
+    push service itself is out) the wait doubles up to PUSH_RETRY_MAX, as
+    _serve_watch's does, and goes back after a round that did or when nothing
+    is held. A look that fails is written down once for each kind of failure
+    and the clock goes on."""
+    said: set = set()
+    wait = PUSH_RETRY_WAIT
+    while not _STOPPING.wait(wait):
+        try:
+            found = _push_late_look()
+        except Exception as error:
+            if type(error).__name__ not in said:
+                said.add(type(error).__name__)
+                _error("pushclock", **_crash_fields(error))
+            continue
+        if found == "missed":
+            wait = min(wait * 2, PUSH_RETRY_MAX)
+        elif found != "down":
+            wait = PUSH_RETRY_WAIT
 
 
 # ---- operations: a receipt kept beside the effect ----------------------------
@@ -25303,6 +25438,7 @@ def main() -> None:
         threading.Thread(target=_board_clock, name="board-clock", daemon=True).start()
         threading.Thread(target=_folder_watch, name="folder-watch", daemon=True).start()
         threading.Thread(target=_schedule_clock, name="schedule-clock", daemon=True).start()
+        threading.Thread(target=_push_late_clock, name="push-late", daemon=True).start()
         if _serve_hold is not None:
             threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()
         if _remote is not None:
