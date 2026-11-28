@@ -7401,7 +7401,11 @@ def _get_titles(q: Query, _):
 # restarts, wait in the Bin with the card, and go when it is deleted for good.
 # So does box["workDone"], {ts, agent}, an old agent's mark that the card's work
 # was finished (POST /work-done, now ignored, see follow-ups), kept as a record,
-# which /props reads beside them.
+# which /props reads beside them. /props also says, as its last three fields,
+# which card the card hangs under (parent, {id, title, section} or null), which
+# cards hang under it (children, the same, in board order) and when the person
+# pinned it (pinnedTs, 0 when not), read from the join (_nest_parent) and from
+# pinned_ts and kept nowhere else; GET /links/all gives each of its cards the same.
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
 
@@ -19080,6 +19084,44 @@ def _get_links(q: Query, _):
                      "links": links, "backlinks": back}
 
 
+def _nest_kin(q: Query) -> tuple:
+    """(parents, children) of the cards on the board, read once for a whole
+    reading: {card id: the card it hangs under} and {card id: the cards hung
+    under it, in board order}, by _nest_parent. A server's key reads its own
+    project's cards alone: a card whose parent is of another project, or a
+    child of one, is left out, though nesting is one project only today. Caller
+    holds _lock."""
+    parents: dict = {}
+    children: dict = {}
+    for card in _state["boxes"]:
+        under = _nest_parent(card)
+        parent = _box(under) if under is not None else None
+        if parent is None:
+            continue
+        if q.remote_lane is not None and any(
+                c.get("project", "facilitator") != q.remote_lane for c in (card, parent)):
+            continue
+        parents[card["id"]] = parent
+        children.setdefault(parent["id"], []).append(card)
+    return parents, children
+
+
+def _nest_fields(card: dict, kin: tuple) -> dict:
+    """The three fields /props and every card of /links/all end with, from one
+    _nest_kin reading: parent, the card it hangs under as {id, title, section}
+    or null; children, the cards hung under it, each the same, in board order,
+    [] for none; and pinnedTs, when the person pinned it (0 when not), as the
+    pages' readings carry it. One function for both routes, so they cannot
+    drift apart. Caller holds _lock."""
+    parents, children = kin
+
+    def named(other: dict) -> dict:
+        return {"id": other["id"], "title": other.get("title", ""), "section": _section_name(other)}
+    return {"parent": named(parents[card["id"]]) if card["id"] in parents else None,
+            "children": [named(other) for other in children.get(card["id"], [])],
+            "pinnedTs": card.get("pinned_ts", 0)}
+
+
 def _get_links_all(q: Query, _):
     """Every link on the board and every card at either end of one, in one
     reading, for the page that draws them: links oldest first, each {from, to,
@@ -19104,6 +19146,7 @@ def _get_links_all(q: Query, _):
                               **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
+        kin = _nest_kin(q)
         for card in mine:
             if card["id"] not in touched:
                 continue
@@ -19112,7 +19155,7 @@ def _get_links_all(q: Query, _):
                           "project": card.get("project", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
                           **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
-                          **_sound_row(card), **_settled_row(card)})
+                          **_sound_row(card), **_settled_row(card), **_nest_fields(card, kin)})
         now = time.time()
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
     return 200, {"now": now, "cards": cards, "links": links}
@@ -19134,7 +19177,7 @@ def _get_props(q: Query, _):
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
                      **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
-                     **_sound_row(card), **_settled_row(card)}
+                     **_sound_row(card), **_settled_row(card), **_nest_fields(card, _nest_kin(q))}
 
 
 def _post_props(q: Query, text: str):

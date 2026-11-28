@@ -29,6 +29,11 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
            card's file, another project's file and a file no card names are
            404, as a file that is not there; the Mac's own GET /uploads/NAME
            is unchanged
+  nesting  /props and every card of /links/all say which card a card hangs
+           under (parent), which cards hang under it (children) and whether it
+           is pinned (pinnedTs), for the lane's cards alone: a join the Mac
+           holds between a demo card and a card of another project, put there
+           by hand, shows on the Mac's reading and on neither of demo's
   lanes    each of those on a Mac card, on a card of another project on the
            same server, on a card of another server's project, on a card in
            the Bin or on none is 403, and the board is left as it was; so is
@@ -387,6 +392,89 @@ class Props(Lane):
         self.assertEqual(self.mac("POST", "/props", "box=m101&status=mine&agent=claude")[1]["saved"], True)
         self.assertEqual(self.mac("GET", "/props", "box=m105")[0], 200)
         self.assertEqual(self.mac("POST", "/props", "box=m108&status=theirs&agent=claude")[1]["saved"], True)
+
+
+class Nesting(Lane):
+    """What /props and /links/all say of a card's nesting and pin."""
+    FIELDS = ("parent", "children", "pinnedTs")
+
+    def hang(self, child, parent, ask=None):
+        """One card hung under another, by the agent route, through the door unless asked otherwise."""
+        status, said = (ask or self.door)("POST", "/nest", f"box={child}&under={parent}&agent=claude")
+        self.assertEqual(status, 200, said)
+
+    def hang_by_hand(self, child, parent):
+        """What a Mac with nesting across projects would hold: the join, put on the card as it keeps one."""
+        with S._lock:
+            card = S._box(child)
+            S._add_link(card, parent, "claude", time.time())
+            self.assertTrue(S._ask_link(card, parent, time.time(), "claude", log=False))
+            S._save()
+
+    def test_a_demo_cards_nesting_and_pin_are_read_through_the_door(self):
+        self.hang("m106", "m105")
+        self.assertEqual(self.page("POST", "/pin", "box=m105&v=1")[0], 200)
+        status, said = self.door("GET", "/props", "box=m105")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(list(said)[-3:], list(self.FIELDS))
+        self.assertIsNone(said["parent"])
+        self.assertEqual(said["children"], [{"id": "m106", "title": "Sensor wiring", "section": "doing"}])
+        self.assertGreater(said["pinnedTs"], 0)
+        status, said = self.door("GET", "/props", "box=m106")
+        self.assertEqual(said["parent"], {"id": "m105", "title": "Demo work", "section": "doing"})
+        self.assertEqual((said["children"], said["pinnedTs"]), ([], 0))
+        # the same reading on the Mac's, which holds the same two cards
+        self.assertEqual(self.mac("GET", "/props", "box=m106")[1], said)
+        # /links/all carries the same three fields as /props for each of its cards
+        status, every = self.door("GET", "/links/all")
+        self.assertEqual(status, 200, every)
+        self.assertEqual([c["id"] for c in every["cards"]], ["m105", "m106"])
+        for card in every["cards"]:
+            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
+        self.assertEqual(every["cards"][0]["children"], [{"id": "m106", "title": "Sensor wiring", "section": "doing"}])
+
+    def test_a_join_across_projects_is_the_macs_alone_and_shows_on_none_of_demos_readings(self):
+        # a demo card under a Mac card, and a Mac card and another project's card under a demo card, by hand
+        self.hang("m106", "m105")
+        self.hang_by_hand("m107", "m101")
+        self.hang_by_hand("m102", "m105")
+        self.hang_by_hand("m108", "m105")
+        door = self.door("GET", "/props", "box=m105")[1]
+        self.assertEqual([c["id"] for c in door["children"]], ["m106"], "the lane's own cards alone")
+        mac = self.mac("GET", "/props", "box=m105")[1]
+        self.assertEqual([c["id"] for c in mac["children"]], ["m102", "m106", "m108"], "the Mac reads them all, in board order")
+        self.assertIsNone(self.door("GET", "/props", "box=m107")[1]["parent"], "its parent is another project's")
+        self.assertEqual(self.mac("GET", "/props", "box=m107")[1]["parent"]["id"], "m101")
+        every = self.door("GET", "/links/all")[1]
+        for card in every["cards"]:
+            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
+        self.assertNotIn("Where we write", json.dumps([door, every, self.door("GET", "/props", "box=m107")[1]]))
+        for title in ("Mic check", "Notes plan"):
+            self.assertNotIn(title, json.dumps([door, every]))
+        # with no gate in front of the routes the same, for the key's lane
+        self.assertEqual(self.behind("GET", "/props", "box=m105")[1], door)
+        self.assertEqual(self.behind("GET", "/links/all")[1]["cards"], every["cards"])
+
+    def test_a_card_that_is_not_the_lanes_is_still_not_read(self):
+        for bid in self.OTHERS:
+            self.refused("GET", "/props", f"box={bid}")
+
+    def test_a_card_in_done_hangs_under_none_and_a_binned_one_is_on_no_list(self):
+        self.said("m106")
+        self.hang("m106", "m105")
+        self.assertEqual(self.door("POST", "/done", "box=m106&v=1&agent=claude")[0], 200)
+        self.assertIsNone(self.door("GET", "/props", "box=m106")[1]["parent"])
+        self.assertEqual(self.door("GET", "/props", "box=m105")[1]["children"], [])
+        self.assertEqual(self.door("POST", "/done", "box=m106&v=0&agent=claude")[0], 200)
+        self.hang("m106", "m105")
+        self.bin("m106")
+        self.assertEqual(self.door("GET", "/props", "box=m105")[1]["children"], [])
+
+    def test_a_board_saved_before_nesting_reads_no_parent_no_children_and_no_pin(self):
+        status, said = self.door("GET", "/props", "box=m105")
+        self.assertEqual((status, said["parent"], said["children"], said["pinnedTs"]), (200, None, [], 0))
+        self.assertNotIn("links", self.card("m105"))
+        self.assertEqual(self.door("GET", "/links/all")[1]["cards"], [])
 
 
 class Thread(Lane):
