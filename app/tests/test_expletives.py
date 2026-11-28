@@ -14,6 +14,8 @@
   list       the shipped list reads with no problems, names its source and
              licence, and has all three kinds of entry; a bad line is left out
              and named; an empty list swaps nothing; a changed file is read again
+  place      a place in the text is moved to where its character stands in the
+             masked words (mask_from), by each swap that ends at or before it
   command    scan and dryrun read only the person's messages from a
              transcript, write nothing, and count words without quoting
              messages (scan) or show the messages for review (dryrun)
@@ -181,6 +183,48 @@ class Kept(unittest.TestCase):
     def test_empty_and_clean_text(self):
         self.assertEqual(mask(""), "")
         self.assertEqual(mask("nothing to swap here"), "nothing to swap here")
+
+
+class Place(unittest.TestCase):
+    """mask_from carries a place in the text through the swaps, as the board moves
+    where a message's dictation begins (server.py, _post_send)."""
+
+    def test_a_place_after_a_swap_moves_by_what_the_swap_adds(self):
+        text = "That was a damn long wait, I think so."
+        at = text.index("I think")
+        masked, moved = expletives.mask_from(text, at)
+        self.assertEqual(masked, mask(text))
+        self.assertEqual(masked[moved:], "I think so.")
+        self.assertEqual(moved, at + len(T) - len("damn"))
+
+    def test_each_swap_before_it_counts_once(self):
+        text = "damn it, damn it all, I think so."
+        masked, moved = expletives.mask_from(text, text.index("I think"))
+        self.assertEqual(masked[moved:], "I think so.")
+        self.assertEqual(masked.count(T), 2)
+
+    def test_a_swap_after_it_or_at_it_moves_nothing(self):
+        text = "I think so, damn it."
+        self.assertEqual(expletives.mask_from(text, 0), (mask(text), 0))
+        text = "That was, damn it."
+        masked, moved = expletives.mask_from(text, text.index("damn"))
+        self.assertEqual(moved, text.index("damn"))
+        self.assertEqual(masked[moved:moved + len(T)], T)
+
+    def test_a_place_in_a_swapped_word_is_not_moved_by_it(self):
+        text = "a damn thing"
+        self.assertEqual(expletives.mask_from(text, text.index("damn") + 2)[1], text.index("damn") + 2)
+
+    def test_a_link_is_left_alone_and_moves_nothing(self):
+        text = "see https://example.com/damn-it now, I think so"
+        masked, moved = expletives.mask_from(text, text.index("I think"))
+        self.assertEqual((masked, moved), (text, text.index("I think")))
+
+    def test_text_with_nothing_to_swap_and_a_place_that_is_not_one(self):
+        self.assertEqual(expletives.mask_from("a clean line", 4), ("a clean line", 4))
+        self.assertEqual(expletives.mask_from("a damn line", -1), (mask("a damn line"), -1))
+        self.assertEqual(expletives.mask_from("", 0), ("", 0))
+        self.assertEqual(expletives.mask("a damn line"), expletives.mask_from("a damn line", 0)[0])
 
 
 class Links(unittest.TestCase):

@@ -4769,17 +4769,26 @@ function trayForget(it){
 // the last words (Dictation.wire's wait). When they are in, the message is what
 // the box would have held had they landed first (wordsHeldMessage): the words
 // in place of the faint ones, at the caret, and the dictation mark as ever
-function wordsHeldTake(ta, build){
-  return { row: ta.value, at: ComposeFormat.caretOf(ta), dictated: ComposeFormat.dictated(ta), build };
+// the place the dictation begins is taken at the press too, among the box's own words, and moves
+// with the words that come; lead is how far into the message build puts the box's words (files
+// ahead of them), so the place can be given in the finished message
+function wordsHeldTake(ta, build, lead = 0){
+  return { row: ta.value, at: ComposeFormat.caretOf(ta), dictated: ComposeFormat.dictated(ta), from: ComposeFormat.dictatedAt(ta),
+    lead, build };
 }
 // coming: at the press, speech to text still has words on their way for the
 // box (Dictation.wire's pending), so the message is drawn dictated from the
 // press, as it will be once they are in. drawn plain until they came, its
 // bubble took the microphone on in the air and the first line's words slid
 // over it
+// the place the dictation begins in the finished message is the earlier of where the spoken words
+// the box held began and where the last words went in, or -1 when the message holds no dictated
+// word yet (coming, or none): its bubble then draws as any dictated message with no place does
 function wordsHeldMessage(held, words, coming = false){
   const typed = ComposeFormat.outgoing(ComposeFormat.withWords(held.row, held.at, words));
-  return { text: held.build(typed), dictated: held.dictated || /\S/.test(words) || coming };
+  const dictated = held.dictated || /\S/.test(words) || coming;
+  const at = dictated ? ComposeFormat.wordsFrom(held.row, held.at, words, held.from) : -1;
+  return { text: held.build(typed), dictated, from: at >= 0 ? held.lead + at : -1 };
 }
 
 // a send pressed while files were still on their way: the words stay in the
@@ -7494,6 +7503,7 @@ function curseWords(rules){
 }
 const CURSE_EDGES = new RegExp("^[" + CURSE_SPACE + "]+|[" + CURSE_SPACE + "]+$", "gu");
 const CURSE_ANY_SPACE = new RegExp("[" + CURSE_SPACE + "]", "u");
+const CURSE_HEAD = new RegExp("^[" + CURSE_SPACE + "]+", "u");
 // the text as the board reads a message's body: stripped as Python strips
 const curseStrip = text => text.replace(CURSE_EDGES, "");
 // each [words](target) in the text as _markdown_links reads one: the words' span
@@ -7541,9 +7551,12 @@ function curseInside(spans, s, e){
 }
 // the text with every curse word replaced by its tag, as WordList.mask does:
 // a link or address left alone, the words of a markdown link taking the
-// escaped tag
-function curseMask(words, text){
+// escaped tag. place, when given, is a character of the text: it is moved to
+// where that character stands in the words made, as WordList.mask_from moves
+// it, by what each swap that ends at or before it adds or takes away
+function curseMask(words, text, place){
   if (!words || !text) return text;
+  const was = place ? place.at : -1;
   const kept = [...text.matchAll(words.address)].map(m => [m.index, m.index + m[0].length]);
   const labels = [];
   for (const [label, [s, e]] of curseMarkdownLinks(text)){
@@ -7557,7 +7570,9 @@ function curseMask(words, text){
     if (m.groups.hit === undefined) continue;
     const s = m.index, e = s + m[0].length;
     if (curseInside(keep, s, e)) continue;
-    out += text.slice(at, s) + (curseInside(inLabel, s, e) ? words.linkTag : words.tag);
+    const tag = curseInside(inLabel, s, e) ? words.linkTag : words.tag;
+    out += text.slice(at, s) + tag;
+    if (place && e <= was) place.at += tag.length - (e - s);
     at = e;
     any = true;
   }
@@ -7571,6 +7586,16 @@ function sentCurseFree(text){
   if (!on || !SENT_CURSES.words || typeof text !== "string") return null;
   const body = curseStrip(text), kept = curseMask(SENT_CURSES.words, body);
   return kept !== body ? kept : null;
+}
+// where the first dictated word stands in the words sentCurseFree makes of text, given where it
+// stands in the typed words: moved through each swap before it, as the board moves it (_post_send).
+// -1 for a place the page cannot follow: one the body's own strip takes off, or one the swap covers
+function sentCurseFrom(text, from){
+  if (!(from >= 0) || typeof text !== "string") return -1;
+  const body = curseStrip(text), place = { at: from - (CURSE_HEAD.exec(text) || [""])[0].length };
+  if (place.at < 0 || place.at >= body.length) return -1;
+  curseMask(SENT_CURSES.words, body, place);
+  return place.at;
 }
 // the board's switch and list, read again; the newest answer stands
 function sentCursesRead(){
@@ -7620,12 +7645,15 @@ function sentRefsFor(text, id){
 // the bubble shows them, and the typed words are what is sent, kept in the
 // draft and given back. dictated says words speech to text put in the box were
 // still in it at the press (ComposeFormat.dictated): the bubble wears the
-// microphone from the press, and the route already says so to the board
+// microphone from the press, and the route already says so to the board. extra.viaFrom is
+// where the dictation begins among the words (ComposeFormat.dictatedFrom, which the route
+// says as from=): the bubble's microphone stands there, among the saved words at savedFrom
 function sentLaunch(el, text, route, dictated, extra){
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
   const item = { text, stage: "local", op: newOpId(), ts: Date.now(), route, ...(saved !== null ? { saved } : {}),
     ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" } : {}), ...extra };
+  sentPlace(item, dictated ? item.viaFrom : -1);
   el.sentItems = [...el.sentItems, item];
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
@@ -7634,6 +7662,24 @@ function sentLaunch(el, text, route, dictated, extra){
   sendHoldPress(sentBox(item), item.op);   // the card goes grey now, as the board will turn it
   return item;
 }
+// where the dictation begins, as the bubble keeps it: among the words of the send, and among the
+// words the board will save of it when those are not the ones typed. none for a send with no
+// dictation or a place the page cannot follow, which the bubble then draws as any dictated
+// message with no place
+function sentPlace(item, from){
+  delete item.viaFrom;
+  delete item.savedFrom;
+  Object.assign(item, sentPlaceOf(item.text, item.saved, from));
+}
+// the fields that keep it, for a send whose words are text and whose saved words are saved (null
+// for none): viaFrom among the words typed, savedFrom among the saved ones
+function sentPlaceOf(text, saved, from){
+  if (typeof from !== "number" || !(from >= 0)) return {};
+  const moved = typeof saved === "string" ? sentCurseFrom(text, from) : -1;
+  return { viaFrom: from, ...(moved >= 0 ? { savedFrom: moved } : {}) };
+}
+// the place the dictation begins, as a send's route says it (from=), nothing for a message with none
+function sentFromQuery(from){ return typeof from === "number" && from >= 0 ? "&from=" + from : ""; }
 // a send pressed while speech to text still had words for the box is drawn at the press with the
 // words as they stood, grey ones included, and is not tried: it is held (item.held) for its last
 // words. When they are in, this gives it its finished words as sentLaunch worked them out for the
@@ -7641,7 +7687,7 @@ function sentLaunch(el, text, route, dictated, extra){
 // the microphone mark; the bubble's words change in place (syncSent, sentRewording), also while
 // its flight is in the air. The draft is saved with them. False for an item that is no longer in
 // the card's list, which the caller then launches as a send of its own
-function sentFill(el, item, text, dictated, route){
+function sentFill(el, item, text, dictated, route, from = -1){
   if (!(el.sentItems || []).includes(item)){
     sendHoldDone(sentBox(item), item.op, false);   // that send is over; the one the caller launches holds the grey
     return false;
@@ -7653,6 +7699,7 @@ function sentFill(el, item, text, dictated, route){
   if (saved !== null) item.saved = saved; else delete item.saved;
   if (refs) item.refs = refs; else delete item.refs;
   if (dictated) item.via = "dictation"; else delete item.via;
+  sentPlace(item, dictated ? from : -1);
   delete item.held;
   // a send that waited on its files has them in its words now (outboxPage.ready)
   delete item.pend;
@@ -7833,16 +7880,17 @@ function newOpId(){
 // already taken toward the answer to come, which is read, then the queued
 // messages, each where it stands and, for one an agent sent for the reader,
 // by whom (pendingBy), for one sent with dictated words in it, how it came
-// (pendingVia), and the operation id it was sent under (pendingOps),
-// which keeps a page's own send in its bubble when the words saved are not
-// the words typed (sentGroups)
+// (pendingVia) and where its dictation begins (pendingViaFrom), and the operation id it
+// was sent under (pendingOps), which keeps a page's own send in its bubble when the words
+// saved are not the words typed (sentGroups)
 function sentFrom(b){
   const noted = ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
   const texts = (b && b.pendingTexts) || [], states = (b && b.pendingStates) || [];
   const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [], refs = (b && b.pendingRefs) || [];
-  const via = (b && b.pendingVia) || [];
+  const via = (b && b.pendingVia) || [], viaFrom = (b && b.pendingViaFrom) || [];
   return noted.concat(texts.map((text, i) => ({ text, stage: states[i] || "", ...(by[i] ? { by: by[i] } : {}),
     ...(via[i] === "dictation" ? { via: via[i] } : {}),
+    ...(via[i] === "dictation" && typeof viaFrom[i] === "number" ? { viaFrom: viaFrom[i] } : {}),
     ...(ops[i] ? { op: ops[i] } : {}), ...(refs[i] ? { refs: refs[i] } : {}) })));
 }
 // the panel's list less the messages a new answer was given (b.answered), matched

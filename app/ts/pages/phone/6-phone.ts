@@ -944,7 +944,7 @@ function sentOf(el: CardParts, id: string){
     const pend = op.waitFiles ? outboxOf(op.id) : null;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
-      ...(op.via === "dictation" ? { via: op.via } : {}), ...(pend ? { pend } : {}) });
+      ...(op.via === "dictation" ? { via: op.via, ...opPlace(op) } : {}), ...(pend ? { pend } : {}) });
   }
   return batch;
 }
@@ -961,6 +961,12 @@ function drawSent(el: CardParts, id: string, arrive?: boolean){
       if (panel.classList.contains("more") && !panel.classList.contains("open") &&
           sentRows(panel).some(row => ids.includes(row.dataset.op))) openAnswered(panel, true);
   el.sentWarned = warn;
+}
+// where the dictation begins in a send of this phone's own, as its row keeps it (viaFrom among the
+// words typed, savedFrom among the saved words), for the row drawn from the operation
+function opPlace(op: PhoneSendOp){
+  return { ...(typeof op.viaFrom === "number" ? { viaFrom: op.viaFrom } : {}),
+    ...(typeof op.savedFrom === "number" ? { savedFrom: op.savedFrom } : {}) };
 }
 // what an unconfirmed message wears in its row. a send on its first try wears
 // nothing, the fade says it; one being tried again on its own wears the ring;
@@ -1298,7 +1304,7 @@ async function tryOp(op: PhoneOp){
   if (op.kind === "create") op.tried = Date.now();
   drawOpState(op);
   const url = op.kind === "send"
-    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
+    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" + sentFromQuery(op.viaFrom) : "")
       // a tap on a button of the Stopped box says which, and the step it answers, on every try
       + (stepPick(op) ? "&via=" + op.via + "&step=" + encodeURIComponent(op.step!) : "")
       // a card put in Done, Docked or Deferred while the send waited for its last words stays there
@@ -1488,7 +1494,7 @@ function landSend(op: PhoneSendOp, result: OpResult){
   // that id (sentOf) has it where the board has it, and it is not added again
   if (!el.sentItems.some(m => m.op === op.id))
     el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
-      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via } : {}) }];
+      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via, ...opPlace(op) } : {}) }];
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
@@ -1700,9 +1706,15 @@ function freeBehind(box: string, from: number){
 function letFilesGo(rec: OutboxSend, text: string){
   const op = ops.find(o => o.id === rec.op);
   if (!op || op.kind !== "send"){ outboxDone(rec.op); return; }
+  // the words are the last of the message this phone lays out, its files before them, so where the
+  // dictation begins moves on by what was put before them
+  const typed = op.text, from = typeof op.viaFrom === "number" && text.endsWith(typed) ? op.viaFrom + text.length - typed.length : -1;
   op.text = text;
   const saved = sentCurseFree(text);
   if (saved !== null) op.saved = saved; else delete op.saved;
+  delete op.viaFrom;
+  delete op.savedFrom;
+  Object.assign(op, sentPlaceOf(text, saved, from));
   const refs = sentRefsFor(saved !== null ? saved : text, op.box);
   if (refs) op.refs = refs; else delete op.refs;
   delete op.waitFiles;
@@ -1808,7 +1820,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const dictated = ComposeFormat.dictated(el.ta);
     const reopen = boxDone(id);
     const op = mintOp("send", { box: id, text: typed, waitFiles: true, reopen, ...(saved !== null ? { saved } : {}),
-      ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const } : {}) });
+      ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const, ...sentPlaceOf(typed, saved, ComposeFormat.dictatedFrom(el.ta)) } : {}) });
     if (!op){
       el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
       endPhoneTrace(trace, { outcome: "failed" });
@@ -1841,7 +1853,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     // words, which take the place of what it shows, and then goes as one, to this
     // card whichever card is on screen then (the sends behind it go after it)
     const files = trayMessage(el, "");
-    const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"));
+    const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"), files ? files.length + 2 : 0);
     const grey = phoneDictation.heard(to);   // before wait, which takes the faint words
     const press = wordsHeldMessage(held, grey, phoneDictation.pending(to));
     // where the card stands at the press: the message goes where the card is put during the wait
@@ -1849,7 +1861,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const saved = sentCurseFree(press.text);
     const refs = sentRefsFor(saved !== null ? saved : press.text, id);
     const op = mintOp("send", { box: id, text: press.text, hold: true, ...(saved !== null ? { saved } : {}),
-      ...(refs ? { refs } : {}), ...(press.dictated ? { via: "dictation" as const } : {}) });
+      ...(refs ? { refs } : {}), ...(press.dictated ? { via: "dictation" as const, ...sentPlaceOf(press.text, saved, press.from) } : {}) });
     if (!op){
       // the store is full: nothing is taken. the words stay in the row, the faint ones and the
       // listening with them, and the card says why; this clears on its own once a reading finds room
@@ -1891,9 +1903,12 @@ function doSend(id: string, opts?: PhoneSendOpts){
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its row wears the microphone from the press
   const dictated = ComposeFormat.dictated(el.ta);
+  // and where the dictation begins: among the words typed, which this phone lays out last, after
+  // any files, so on by what stands before them
+  const among = dictated && text.endsWith(typed) ? ComposeFormat.dictatedFrom(el.ta) : -1;
   const reopen = boxDone(id);
   const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
-    ...(dictated ? { via: "dictation" as const } : {}) });
+    ...(dictated ? { via: "dictation" as const, ...sentPlaceOf(text, saved, among >= 0 ? text.length - typed.length + among : -1) } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
     // this clears on its own once a reading finds room again
@@ -1946,6 +1961,9 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
   if (saved !== null) op.saved = saved; else delete op.saved;
   if (refs) op.refs = refs; else delete op.refs;
   if (said.dictated) op.via = "dictation"; else delete op.via;
+  delete op.viaFrom;
+  delete op.savedFrom;
+  if (said.dictated) Object.assign(op, sentPlaceOf(said.text, saved, said.from));
   op.reopen = !stays && boxDone(id);
   if (stays) op.stay = true;
   delete op.hold;

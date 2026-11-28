@@ -212,11 +212,20 @@ class WordList:
 
     def mask(self, text: str) -> str:
         """The text with every match replaced by its tag and nothing else changed."""
-        pieces, at = [], 0
+        return self.mask_from(text, -1)[0]
+
+    def mask_from(self, text: str, place: int) -> tuple:
+        """mask, and where the character at index place of the text stands in
+        the masked words: moved by what each swap that ends at or before it
+        adds or takes away. A swap that starts at the place or covers it is
+        not counted, and a place below 0 is handed back as it came."""
+        pieces, at, moved = [], 0, place
         for s, e, tag in self.swaps(text):
             pieces += [text[at:s], tag]
             at = e
-        return "".join(pieces) + text[at:] if pieces else text
+            if e <= place:
+                moved += len(tag) - (e - s)
+        return ("".join(pieces) + text[at:] if pieces else text), moved
 
 
 def parse(source: str) -> WordList:
@@ -267,6 +276,12 @@ def word_list(path=LIST_PATH) -> WordList:
 def mask(text: str, path=LIST_PATH) -> str:
     """The text with every curse word on the list replaced by TAG."""
     return word_list(path).mask(text)
+
+
+def mask_from(text: str, place: int, path=LIST_PATH) -> tuple:
+    """mask, with the place of one character of the text moved along with it
+    (WordList.mask_from): (the masked words, the place in them)."""
+    return word_list(path).mask_from(text, place)
 
 
 def page_rules(path=LIST_PATH) -> dict:

@@ -2299,11 +2299,11 @@ test("both pages seat the sent panel at the foot and hand the turn a pass that d
   // and the desktop saves it as sent once the board has answered
   // (a send that waited for its last words has its bubble from the press and fills it, so the launch is
   // the bubble's own or a new one, and the route names a card that stays where it was put)
-  assert.match(DESKTOP, /const route = "\/send\?box=" \+ encodeURIComponent\(id\) \+ \(dictated \? "&via=dictation" : ""\) \+ \(stays \? "&stay=1" : ""\);/);
-  assert.match(DESKTOP, /const sentItem = stood && late\.item \? late\.item : sentLaunch\(el, text, route, dictated\);/);
+  assert.match(DESKTOP, /const route = "\/send\?box=" \+ encodeURIComponent\(id\) \+ \(dictated \? "&via=dictation" \+ sentFromQuery\(from\) : ""\) \+ \(stays \? "&stay=1" : ""\);/);
+  assert.match(DESKTOP, /const sentItem = stood && late\.item \? late\.item : sentLaunch\(el, text, route, dictated, \{ viaFrom: from \}\);/);
   assert.match(DESKTOP, /sentLanded\(el, sentItem\);/);
   assert.match(DESKTOP, /sentFailed\(el, sentItem, result === "refused"\);/);
-  assert.match(DESKTOP, /const sentItem = stood && late\.item \? late\.item : sentLaunch\(own, text, route, dictated\);/);
+  assert.match(DESKTOP, /const sentItem = stood && late\.item \? late\.item : sentLaunch\(own, text, route, dictated, \{ viaFrom: from \}\);/);
   assert.match(DESKTOP, /sentLanded\(own, sentItem\);/);
   assert.match(LOGIC, /el\.sentItems = \[\.\.\.el\.sentItems, item\];[\s\S]{0,200}syncSent\(el, el\.sentItems, true\);/);
   assert.match(PHONE, /drawSent\(el, id, true\);/);
@@ -2672,9 +2672,9 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   // the pages draw from it on every reading, and a send lands as sent
   assert.match(DESKTOP, /el\.sentItems = sentFrom\(b\);\s*syncSent\(el, el\.sentItems\);/);
   assert.match(PHONE, /el\.sentItems = sentFrom\(b\);\s*drawSent\(el, b\.id\);/);
-  assert.match(PHONE, /el\.sentItems = \[\.\.\.el\.sentItems, \{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\),\s*op: op\.id, stage: "sent", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\), \.\.\.\(op\.via === "dictation" \? \{ via: op\.via \} : \{\}\) \}\];/,
+  assert.match(PHONE, /el\.sentItems = \[\.\.\.el\.sentItems, \{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\),\s*op: op\.id, stage: "sent", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\), \.\.\.\(op\.via === "dictation" \? \{ via: op\.via, \.\.\.opPlace\(op\) \} : \{\}\) \}\];/,
     "the phone's landed send does not keep the id the reading finds it by, or the saved words worked out at its press");
-  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\),\s*\.\.\.\(op\.via === "dictation" \? \{ via: op\.via \} : \{\}\), \.\.\.\(pend \? \{ pend \} : \{\}\) \}\);/,
+  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\),\s*\.\.\.\(op\.via === "dictation" \? \{ via: op\.via, \.\.\.opPlace\(op\) \} : \{\}\), \.\.\.\(pend \? \{ pend \} : \{\}\) \}\);/,
     "the phone's own messages are not marked as not yet on the board");
   // and the sheet draws the stages: faded words and grey, the one quiet mark in its room
   assert.match(rule(TOKENS, ".answered.undelivered"), /--answ-fill:color-mix\(in srgb, var\(--bubble-fill\) 50%, var\(--card, #fff\)\)/);

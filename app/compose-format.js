@@ -2574,6 +2574,46 @@
     return !!rec && rec.spans.some(([a, b]) => /\S/.test(rec.text.slice(a, b)));
   }
 
+  // The place the first words speech to text put in a row stand at, among the
+  // row's own words as they are now: the first character of the earliest span
+  // that is not a space, or -1 when the row holds none. Speech to text sets a
+  // space before its words when the character before is not one (spaced), so
+  // this is the start of a word, never the middle of one, whatever was typed,
+  // pasted or attached before it.
+  function dictatedAt(ta) {
+    const row = spokenRow(ta);
+    if (!row) return -1;
+    const rec = spokenSeen(row.host, row.text, row.caret);
+    if (!rec) return -1;
+    let first = -1;
+    for (const [a, b] of rec.spans) {
+      const word = /\S/.exec(rec.text.slice(a, b));
+      if (word && (first < 0 || a + word.index < first)) first = a + word.index;
+    }
+    return first;
+  }
+
+  // Where a place `at` among the words of `text` stands in what a send takes of
+  // them (outgoing), which cuts the blank lines before the first line and the
+  // ends after the last, or -1 when the place is gone with them
+  function outgoingAt(text, at) {
+    const kept = String(text == null ? "" : text).replace(/\s+$/, "");
+    const cut = kept.length - kept.replace(/^(?:[ \t]*\n)+/, "").length;
+    const place = at - cut;
+    return Number.isFinite(at) && place >= 0 && place < outgoing(text).length ? place : -1;
+  }
+
+  // Where the dictation begins in the words a send takes of the row now
+  // (outgoing): the index of the first character of the words speech to text
+  // put in the row that is not a space, or -1 when the row holds none. The
+  // pages post it beside the yes or no of dictated, and the bubble puts its
+  // microphone there
+  function dictatedFrom(ta) {
+    const row = spokenRow(ta);
+    const at = dictatedAt(ta);
+    return row && at >= 0 ? outgoingAt(row.text, at) : -1;
+  }
+
   // The words heard so far at the row's caret, or null to clear them,
   // whichever face the row is wearing. The focus is never moved. A page that
   // sizes the row to its words is told each time they change (heard), since
@@ -2752,6 +2792,24 @@
     return kept.slice(0, here) + spaced(kept.slice(0, here), phrase) + kept.slice(here);
   }
 
+  // Where the dictation begins in the message a send held for its last words
+  // makes (withWords, then outgoing): `from` is the place of the row's first
+  // spoken character among the words as the row held them (dictatedAt), or -1
+  // for none, and the phrase that came lands at `at`. The earlier of the two
+  // wins, a phrase landing before the spoken words moving them along; -1 when
+  // neither holds a character that is not a space
+  function wordsFrom(text, at, words, from) {
+    const kept = String(text == null ? "" : text), phrase = String(words == null ? "" : words).trim();
+    const whole = withWords(kept, at, words), grew = whole.length - kept.length;
+    const here = Math.max(0, Math.min(Number.isFinite(at) ? at : kept.length, kept.length));
+    let first = from >= 0 ? (phrase && from >= here ? from + grew : from) : -1;
+    if (phrase) {
+      const start = here + grew - phrase.length;
+      if (first < 0 || start < first) first = start;
+    }
+    return first < 0 ? -1 : outgoingAt(whole, first);
+  }
+
   // The characters just before the caret taken back, when they are still the
   // ones given: the space a held space bar typed before it became a hold.
   function unType(ta, ch) {
@@ -2781,6 +2839,7 @@
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
     settled, available, outgoing, listening, shownText, heardHeight, drawnScroll, insertWords, placeOf, caretOf, withWords, unType, dictated,
+    dictatedAt, dictatedFrom, outgoingAt, wordsFrom,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,
