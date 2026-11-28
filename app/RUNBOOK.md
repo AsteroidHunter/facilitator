@@ -558,7 +558,7 @@ Only after the board answers `"ok": true`, confirm in plain words: what will hap
 
 When the answer carries `"sound"`, or the rule rings, mention the chime naturally in the same confirmation, in your own words: which sound it is, and that it plays when the reminder's reply reaches them or when the work is done.
 
-If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, cancel it and set it again. If the board refused, say it is not set and why. Leave ids out.
+If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, fix it with an edit too. If the board refused, say it is not set and why. Leave ids out.
 
 ### When one arrives
 
@@ -579,7 +579,7 @@ It comes as the card's message, after any words of the person's, marked `Reminde
 
 - Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what was done and found, in full. Until you reply, a repeat's later times are skipped. A card in Done, Docked or Deferred moves to Doing the moment the reminder is handed to you and stays there, so the person sees what you did about it.
 - `skipped` above 0 means earlier times did not go off because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
-- A rule's `"late"`: say what it waits for has still not happened, and ask whether to keep waiting or cancel it and set another. `"deleted"`: say the card it waited on was deleted and it will never fire. `"flood"`: the rule went off more than 10 times in an hour and paused itself; tell the person and ask whether to resume it (`POST $B/rule/resume`) or cancel it.
+- A rule's `"late"`: say what it waits for has still not happened, and ask whether to keep waiting, give it a later time (an edit of `latest`) or cancel it. `"deleted"`: say the card it waited on was deleted and it will never fire. `"flood"`: the rule went off more than 10 times in an hour and paused itself; tell the person and ask whether to resume it (`POST $B/rule/resume`) or cancel it.
 
 If you are busy and it is not urgent, snooze a reminder before you reply (it must still be unanswered), then reply one line saying when it comes back:
 
@@ -595,7 +595,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 
 `GET $B/rules?box=ID` lists a card's reminders and rules, `GET $B/rules/all?project=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
 
-`POST $B/rule/pause`, `/rule/resume` or `/rule/cancel`, each with `?id=ID&box=ID`. `POST $B/rule/edit?id=ID&box=ID` changes a reminder: its body holds only what changes (`null` clears `at`, `every`, `until`, `count` or `sound`; `sound` takes `gentle`, `attention` or `urgent`). A rule is not edited: cancel it and set another. Confirm the result as above.
+`POST $B/rule/pause`, `/rule/resume` or `/rule/cancel`, each with `?id=ID&box=ID`. `POST $B/rule/edit?id=ID&box=ID` changes a reminder or a rule, keeping its id, with only what changes in the body. For a reminder, `null` clears `at`, `every`, `until`, `count` or `sound`, and `sound` takes `gentle`, `attention` or `urgent`. For a rule, any field a new rule takes (`text`, `on`, `card`, the filters, `if`, `do`, `sound`, `repeat`, `latest`), `null` taking one away; a new `on` takes only the filters you give; the board checks the result as a new rule and answers its `words`; a rule whose post you have not answered yet is refused until you do. Confirm the result as above.
 
 ### Look back
 

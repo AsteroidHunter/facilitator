@@ -33,9 +33,11 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
            same server, on a card of another server's project, on a card in
            the Bin or on none is 403, and the board is left as it was; so is
            each route, reached with no gate in front, with a key for demo
-  rules    a server's agent sets a rule that posts once with no latest time, on
-           its own project's cards only: a card of another project is refused
-           and leaves the board as it was
+  rules    a server's agent sets a rule that posts once with no latest time, and
+           edits its own rules (/rule/edit, /schedule/edit), on its own
+           project's cards only: a card of another project, a rule on another
+           lane's card, and the second wall behind the gate are each refused and
+           leave the board as it was
   refused  /history, /delete and /discard stay refused through the door, a
            demo card kept
   mac      the Mac's own calls to the same routes answer as they did, every
@@ -945,6 +947,9 @@ class Rules(Lane):
     def rule(self, ask, bid, body, route="/rule"):
         return ask("POST", route, f"box={bid}&agent=claude", json.dumps(body))
 
+    def edit(self, ask, sid, bid, body, route="/rule/edit"):
+        return ask("POST", route, f"id={sid}&box={bid}&agent=claude", json.dumps(body))
+
     def test_a_server_sets_a_rule_that_posts_once_with_no_latest_on_its_own_projects_cards_only(self):
         once = {"text": "tell me", "on": "card.done", "card": "m106"}
         status, said = self.rule(self.door, "m105", once)
@@ -959,6 +964,40 @@ class Rules(Lane):
             self.assertEqual(status, 403, (other, said))
             self.assertIn("another project's card", said["error"])
         self.assertEqual(self.board(), before)
+
+    def test_a_server_edits_its_own_rule_and_never_reaches_another_projects_card_or_rule(self):
+        sid = self.rule(self.door, "m105", {"text": "tell me", "on": "card.done", "card": "m106"})[1]["id"]
+        status, said = self.edit(self.door, sid, "m105", {"text": "tell me again", "card": "m107"})
+        self.assertEqual((status, said["edited"], said["id"], said["card"]), (200, True, sid, "m107"), said)
+        self.assertEqual(self.card("m105")["schedules"][0]["text"], "tell me again")
+        status, said = self.edit(self.door, sid, "m105", {"latest": None, "text": "and once more"}, "/schedule/edit")
+        self.assertEqual((status, said["edited"]), (200, True), said)
+        mine = self.board()
+        for other in ("m101", "m108", "m109"):
+            for route in ("/rule/edit", "/schedule/edit"):
+                status, said = self.edit(self.door, sid, "m105", {"card": other}, route)
+                self.assertEqual(status, 403, (other, route, said))
+                self.assertIn("another project's card", said["error"])
+        self.assertEqual(self.board(), mine, "a refused edit changed the board")
+        # the second wall: what the route itself answers when the gate has let the call through
+        status, said = self.edit(self.behind, sid, "m105", {"card": "m101"})
+        self.assertEqual(status, 403, said)
+        self.assertEqual(self.board(), mine)
+
+    def test_a_server_cannot_edit_a_rule_on_another_lanes_card(self):
+        theirs = self.rule(self.mac, "m101", {"text": "mine", "on": "card.done", "card": "m102"})[1]["id"]
+        before = self.board()
+        for bid in ("m101", "m108", "nope"):
+            self.refused("POST", "/rule/edit", f"id={theirs}&box={bid}&agent=claude", json.dumps({"text": "taken"}))
+        status, said = self.edit(self.door, theirs, "m105", {"text": "taken"})
+        self.assertEqual(status, 400, "the rule is not on the card named")
+        self.assertIn("is not on card m105", said["error"])
+        self.assertEqual(self.board(), before)
+
+    def test_the_mac_edits_a_rule_with_no_latest_on_any_projects_card(self):
+        sid = self.rule(self.mac, "m101", {"text": "mine", "on": "card.done", "card": "m102"})[1]["id"]
+        status, said = self.edit(self.mac, sid, "m101", {"card": "m105"})
+        self.assertEqual((status, said["card"], "latest" in said), (200, "m105", False), said)
 
 
 class StillRefused(Lane):

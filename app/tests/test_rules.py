@@ -26,8 +26,15 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
   deleted   the card it waits on deleted for good posts that and is let go; a
             rule waiting for that deletion gets its event instead
   bin       a rule on a card in the Bin is readied and posts when it is restored
-  manage    pause holds a ready rule, cancel takes one away, snooze and edit are
-            refused in words
+  manage    pause holds a ready rule, cancel takes one away, snooze is refused in
+            words
+  edit      /rule/edit and /schedule/edit change a rule's fields with every
+            check a new rule gets, under its id and in its place, answered in
+            the board's words; a new on starts the filters afresh, a new latest
+            says it still waits again, one not named stays as stored, a repeat
+            or a sound rule has none; paused, fires and the last post survive;
+            a refusal (a field a new rule refuses, a ready rule, the same as
+            another rule, an empty body) leaves the board as it was
   restart   a rule and its ready marker are read back from the file
   git       on a scratch repository: a branch named with the card id (or named in the card's branch
             property) merged into the checked out branch makes branch.merged and card.done, by a
@@ -44,7 +51,8 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
             follow-up readied by an old mark or by the awaited card's deletion still goes off once, a
             finish sound not marked is a card.settled sound rule, one marked is the sound_due it
             would have rung, a copy of the state file is taken first, the work-done marks stay as
-            records, and a second start changes nothing
+            records, and a second start changes nothing; a carried over follow-up is edited as
+            any rule is, its late post kept said until a new latest
   calls     GET /rules, /rules/all, /rules/events and /rules/history answer as the schedule calls do
             with the rows under rules and the table of events; /rule/pause, resume, cancel, snooze and
             edit work as the /schedule ones; the routes are on the lane table and the door's list; a
@@ -683,14 +691,13 @@ class Deleted(Base):
 
 
 class Manage(Base):
-    def test_cancel_takes_a_rule_away_and_snooze_and_edit_are_refused_in_words(self):
+    def test_cancel_takes_a_rule_away_and_snooze_is_refused_in_words_but_edit_goes(self):
         sid = self.made(card="m2")
         status, said = self.agent("POST", "/schedule/snooze", f"id={sid}&box=m1", b'{"for": "1 hour"}')
         self.assertEqual(status, 400)
         self.assertIn("waits on an event", said["error"])
         status, said = self.agent("POST", "/schedule/edit", f"id={sid}&box=m1", b'{"text": "New words"}')
-        self.assertEqual(status, 400)
-        self.assertIn("cancelling it and setting another", said["error"])
+        self.assertEqual((status, said["edited"], said["id"]), (200, True, sid), said)
         self.assertEqual(self.agent("POST", "/schedule/cancel", f"id={sid}&box=m1")[1]["cancelled"], True)
         self.assertEqual(self.kept(), [])
 
@@ -711,6 +718,301 @@ class Manage(Base):
         self.assertEqual(len(S._card_schedules(card)), 1)
         self.row("title", "m2", "Anything")
         self.assertEqual(len(card["schedules"]), 3)
+
+
+class Edit(Base):
+    """POST /rule/edit and /schedule/edit on a rule: the asked fields laid over the body that sets the rule
+    as it stands, checked as a new rule is, and kept under the same id."""
+
+    def edit(self, sid, body, box="m1", route="/rule/edit", who="opus"):
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        return self.agent("POST", route, f"id={sid}&box={box}&agent={who}", raw)
+
+    def stored(self, sid, bid="m1"):
+        return json.loads(json.dumps(next(s for s in S._card_schedules(S._box(bid)) if s["id"] == sid)))
+
+    def board(self):
+        with S._lock:
+            return json.dumps(S._state["boxes"], sort_keys=True, default=str)
+
+    def refused(self, sid, body, status, word, box="m1", route="/rule/edit"):
+        """The edit is refused in words and leaves the rule, and the whole board, exactly as it was."""
+        before = self.board()
+        got, said = self.edit(sid, body, box, route)
+        self.assertEqual(got, status, (body, said))
+        self.assertIn(word, said["error"], body)
+        self.assertEqual(self.board(), before, f"a refused edit {body} changed the board")
+
+    def test_the_words_are_changed_and_the_id_and_everything_else_stay(self):
+        sid = self.made("card.done", card="m2")
+        before = self.stored(sid)
+        status, said = self.edit(sid, {"text": "Start the other build"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["ok"], said["id"], said["edited"], said["next"]),
+                         (True, sid, True, "2026-11-10T17:00:00-07:00"))
+        self.assertEqual(said["words"], 'When card m2 ("Second card") is done, post "Start the other build" to this '
+                                        "card's agent, once; if it has not happened by Tue Nov 10, 5:00 PM MST, "
+                                        "say it is still waiting.")
+        after = self.stored(sid)
+        self.assertEqual(after, {**before, "text": "Start the other build"})
+        self.assertEqual(self.kept(), [sid])
+        self.assertEqual(self.saved_card()["schedules"][0]["text"], "Start the other build")
+
+    def test_the_card_it_waits_on_is_changed_and_its_title_follows(self):
+        sid = self.made("card.done", card="m2")
+        status, said = self.edit(sid, {"card": "m1"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["card"], said["id"]), ("m1", sid))
+        self.assertIn('When card m1 ("First card") is done', said["words"])
+        kept = self.stored(sid)
+        self.assertEqual((kept["card"], kept["cardTitle"]), ("m1", "First card"))
+        self.assertEqual(self.edit(sid, {"card": "m99"})[0], 400)
+        self.assertEqual(self.stored(sid), kept)
+
+    def test_a_new_event_starts_its_filters_afresh_and_the_same_one_keeps_them(self):
+        sid = self.made("card.moved", card="m2", to="done", by="person")
+        status, said = self.edit(sid, {"to": "docked"})
+        self.assertEqual((status, said["filters"]), (200, {"to": "docked", "by": "person"}), said)
+        status, said = self.edit(sid, {"by": None})
+        self.assertEqual((status, said["filters"]), (200, {"to": "docked"}), said)
+        status, said = self.edit(sid, {"on": "card.moved", "by": "opus"})
+        self.assertEqual((status, said["filters"]), (200, {"to": "docked", "by": "opus"}), "the same event keeps its filters")
+        status, said = self.edit(sid, {"on": "card.property", "name": "status", "value": "ready"})
+        self.assertEqual((status, said["on"], said["filters"]), (200, "card.property", {"name": "status", "value": "ready"}))
+        kept = self.stored(sid)
+        self.assertEqual((kept["on"], kept["filters"], kept["id"]), ("card.property", {"name": "status", "value": "ready"}, sid))
+        self.assertIn("(name status, value ready)", said["words"])
+        # the new event matches, the old filters no longer do
+        self.assertEqual(self.agent("POST", "/props", "box=m2&status=ready&agent=opus")[0], 200)
+        self.assertEqual([r["why"] for r in self.ready()], ["event"])
+
+    def test_a_new_event_takes_no_filter_of_the_old_one(self):
+        sid = self.made("card.moved", card="m2", to="done")
+        self.refused(sid, {"on": "card.renamed", "to": "done"}, 400, "to is not a filter of card.renamed")
+        status, said = self.edit(sid, {"on": "card.renamed"})
+        self.assertEqual((status, "filters" in said), (200, False), said)
+        self.assertNotIn("filters", self.stored(sid))
+
+    def test_a_new_latest_says_it_still_waits_again_and_null_takes_it_away(self):
+        sid = self.made("card.renamed", card="m2", text="Start it")
+        self.now = ts.local(2026, 11, 10, 17, 5)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.stored(sid)["overdue"], self.now)
+        status, said = self.edit(sid, {"latest": "2026-11-12T17:00"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["latest"], said["next"]), ("2026-11-12T17:00:00-07:00",) * 2)
+        self.assertNotIn("overdue", said)
+        self.assertIn("if it has not happened by Thu Nov 12, 5:00 PM MST", said["words"])
+        kept = self.stored(sid)
+        self.assertEqual((kept["next"], kept["start"], "overdue" in kept), (ts.local(2026, 11, 12, 17, 0),) * 2 + (False,))
+        self.assertEqual(self.tick(), 0)
+        self.now = ts.local(2026, 11, 12, 17, 5)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(len(self.texts()), 2, "the second late post")
+        self.assertIn("which had not happened by Thu Nov 12, 5:00 PM MST", self.texts()[1])
+        status, said = self.edit(sid, {"latest": None})
+        self.assertEqual(status, 200, said)
+        for name in ("latest", "overdue"):
+            self.assertNotIn(name, said)
+        self.assertEqual((said["next"], said["upcoming"]), (None, []))
+        self.assertNotIn("if it has not happened by", said["words"])
+        kept = self.stored(sid)
+        self.assertEqual(("start" in kept, "fixed" in kept, "overdue" in kept), (False, False, False))
+        self.later(400 * DAY)
+        self.assertEqual((self.tick(), len(self.texts())), (0, 2), "a rule with no latest says nothing late")
+        self.assertEqual(self.kept(), [sid])
+
+    def test_a_latest_not_named_stays_exactly_as_stored_with_its_overdue(self):
+        sid = self.made("card.renamed", card="m2", latest="2026-11-10T17:00-07:00")
+        self.now = ts.local(2026, 11, 10, 17, 5)
+        self.assertEqual(self.tick(), 1)
+        before = self.stored(sid)
+        self.assertEqual((before["fixed"], before["overdue"]), (True, self.now))
+        for body in ({"text": "New words"}, {"card": "m1"}, {"if": {"section": "doing"}}):
+            status, said = self.edit(sid, body)
+            self.assertEqual(status, 200, said)
+            after = self.stored(sid)
+            for name in ("next", "start", "fixed", "zone", "overdue"):
+                self.assertEqual(after[name], before[name], (body, name))
+            self.assertEqual(said["latest"], "2026-11-10T17:00:00-07:00")
+            self.assertEqual(said["overdue"], self.iso(self.now))
+
+    def test_a_kept_latest_moves_with_the_zone_as_it_did_before(self):
+        sid = self.made("card.renamed", card="m2")
+        self.assertEqual(self.page("POST", "/timezone", "", json.dumps({"timeZone": "America/New_York"}).encode())[0], 200)
+        status, said = self.edit(sid, {"text": "New words"})
+        self.assertEqual((status, said["latest"]), (200, "2026-11-10T17:00:00-05:00"), said)
+        self.assertEqual(self.stored(sid)["zone"], "America/New_York")
+
+    def test_a_rule_turned_into_a_repeat_or_a_sound_loses_its_latest(self):
+        sid = self.made("card.renamed", card="m2", text="Start it")
+        status, said = self.edit(sid, {"repeat": True})
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["repeat"], said["next"]), (True, None))
+        self.assertNotIn("latest", said)
+        self.assertIn("every time", said["words"])
+        self.assertNotIn("if it has not happened by", said["words"])
+        kept = self.stored(sid)
+        self.assertEqual((kept["repeat"], "start" in kept, "fixed" in kept, "overdue" in kept), (True, False, False, False))
+        # a repeat with a latest named is refused as a new rule is, and null turns it back into one that posts once
+        self.refused(sid, {"latest": LATEST}, 400, "latest is for a rule that posts once")
+        status, said = self.edit(sid, {"repeat": None, "latest": "2026-11-12T17:00"})
+        self.assertEqual((status, said["repeat"], said["latest"]), (200, False, "2026-11-12T17:00:00-07:00"), said)
+        sound = self.made("card.renamed", card="m2", text="Other", sound="attention")
+        self.assertEqual(self.stored(sound)["start"], ts.local(2026, 11, 10, 17, 0))
+        status, said = self.edit(sound, {"do": "sound"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["do"], said["sound"], "latest" in said), ("sound", "attention", False))
+        self.assertIn("ring the attention sound", said["words"])
+        kept = self.stored(sound)
+        self.assertEqual((kept["text"], "start" in kept), ("", False))
+
+    def test_a_rule_turned_into_a_sound_rule_drops_its_old_words(self):
+        sid = self.made("card.renamed", card="m2", text="Start it")
+        status, said = self.edit(sid, {"do": "sound", "sound": "urgent"})
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["do"], said["sound"], said["id"]), ("sound", "urgent", sid))
+        self.assertNotIn("Start it", said["words"])
+        self.assertEqual((self.stored(sid)["text"], self.stored(sid)["sound"]), ("", "urgent"))
+        # and back: it needs words again
+        self.refused(sid, {"do": "remind"}, 400, "text is the message")
+        status, said = self.edit(sid, {"do": "remind", "text": "Back to words", "sound": None})
+        self.assertEqual((status, said["do"], "sound" in said), (200, "remind", False), said)
+        self.assertEqual(self.stored(sid)["text"], "Back to words")
+
+    def test_a_sound_rules_level_is_changed_and_a_sound_rule_takes_no_words(self):
+        sid = self.made("card.renamed", card="m2", do="sound", sound="gentle")
+        status, said = self.edit(sid, {"sound": "Attention"})
+        self.assertEqual((status, said["sound"]), (200, "attention"), said)
+        self.refused(sid, {"text": "x"}, 400, "a sound rule rings and posts nothing")
+        self.refused(sid, {"sound": None}, 400, "a sound rule needs a level")
+        self.refused(sid, {"sound": "loud"}, 400, "sound is gentle")
+
+    def test_each_edit_a_new_rule_would_refuse_is_refused_and_leaves_the_rule_as_it_was(self):
+        sid = self.made("card.renamed", card="m2")
+        self.refused(sid, {}, 400, "say what to change: any of text, on, card")
+        self.refused(sid, b"not json", 400, "the body is JSON")
+        self.refused(sid, [1], 400, "the body is JSON")
+        self.refused(sid, {"colour": "red"}, 400, "unknown field colour")
+        self.refused(sid, {"every": "1 day"}, 400, "unknown field every")
+        self.refused(sid, {"on": "card.exploded"}, 400, "on is the event to wait for")
+        self.refused(sid, {"on": None}, 400, "on is the event to wait for")
+        self.refused(sid, {"card": "m99"}, 400, "no card on the board: m99")
+        self.refused(sid, {"on": "card.created"}, 400, 'card must be "any"')
+        self.refused(sid, {"to": "done"}, 400, "to is not a filter of card.renamed")
+        self.refused(sid, {"if": {"colour": "red"}}, 400, "if is the state")
+        self.refused(sid, {"do": "shout"}, 400, '"remind" (post to the card')
+        self.refused(sid, {"repeat": "yes"}, 400, "repeat is true or false")
+        self.refused(sid, {"text": None}, 400, "text is the message")
+        self.refused(sid, {"text": " "}, 400, "text is the message")
+        self.refused(sid, {"latest": "2020-01-01T00:00"}, 400, "latest is already past")
+        self.refused(sid, {"latest": "2029-01-01T00:00"}, 400, "more than a year away")
+        self.refused(sid, {"latest": "next week"}, 400, "latest is a date and time")
+        self.refused(sid, {"sound": "loud"}, 400, "sound is gentle")
+        self.refused(sid, {"text": "x" * (S.SCHEDULE_TEXT_MAX + 1)}, 400, "at most")
+        self.refused("r99", {"text": "x"}, 404, "no schedule r99")
+        self.refused(sid, {"text": "x"}, 400, f"schedule {sid} is not on card m2", box="m2")
+
+    def test_only_an_agent_edits_a_rule(self):
+        sid = self.made("card.renamed", card="m2")
+        before = self.board()
+        status = self.page("POST", "/rule/edit", f"id={sid}&box=m1", json.dumps({"text": "x"}).encode())[0]
+        self.assertEqual(status, 403)
+        self.assertEqual(self.board(), before)
+
+    def test_a_rule_that_is_ready_is_not_edited_until_its_post_is_answered(self):
+        sid = self.made("card.renamed", card="m2", repeat=True)
+        self.row("title", "m2", "Dots")
+        self.assertEqual([r["why"] for r in self.ready()], ["event"])
+        self.refused(sid, {"text": "New words"}, 409, "answer that post first")
+        self.assertEqual(self.tick(), 1)
+        self.row("title", "m2", "Again")
+        self.assertEqual([r["why"] for r in self.ready()], ["event"], "what came while its last post waits is gathered")
+        self.refused(sid, {"text": "New words"}, 409, "answer that post first")
+        self.answer()
+        self.assertEqual(self.tick(), 1)
+        status, said = self.edit(sid, {"text": "New words"})
+        self.assertEqual((status, said["edited"]), (200, True), said)
+
+    def test_a_rule_the_same_as_another_on_the_card_is_refused_naming_it(self):
+        first = self.made("card.renamed", card="m2", text="One")
+        second = self.made("card.renamed", card="m2", text="Two")
+        self.refused(second, {"text": "One"}, 409, f"rule {first}")
+        status, said = self.edit(second, {"latest": "2026-11-11T17:00", "text": "One"})
+        self.assertEqual((status, said["id"]), (200, second), "another latest is another rule")
+        status, said = self.edit(first, {"text": "One"})
+        self.assertEqual((status, said["edited"]), (200, True), "an edit that changes nothing is its own rule")
+
+    def test_paused_and_what_it_has_done_survive_an_edit(self):
+        sid = self.made("card.renamed", card="m2", repeat=True, text="Look again")
+        self.row("title", "m2", "Dots")
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.agent("POST", "/rule/pause", f"id={sid}&box=m1")[1]["paused"], True)
+        before = self.stored(sid)
+        for name in ("by", "made", "paused", "pausedAt", "fires", "runs", "last", "lastDue", "lastMid"):
+            self.assertIn(name, before, name)
+        status, said = self.edit(sid, {"text": "Look once more", "card": "m1", "do": "remind"})
+        self.assertEqual((status, said["paused"]), (200, True), said)
+        after = self.stored(sid)
+        for name in ("id", "by", "made", "paused", "pausedAt", "fires", "runs", "last", "lastDue", "lastMid"):
+            self.assertEqual(after[name], before[name], name)
+        self.assertEqual(after["text"], "Look once more")
+
+    def test_the_rule_keeps_its_place_in_the_cards_list(self):
+        one = self.made("card.renamed", card="m2", text="One")
+        two = self.made("card.renamed", card="m2", text="Two")
+        three = self.made("card.renamed", card="m2", text="Three")
+        self.assertEqual(self.edit(two, {"text": "Two again"})[0], 200)
+        self.assertEqual(self.kept(), [one, two, three])
+        self.assertEqual([r["id"] for r in self.listed()], [one, two, three])
+
+    def test_the_old_route_name_does_the_same(self):
+        sid = self.made("card.renamed", card="m2")
+        status, said = self.edit(sid, {"text": "Through the older name"}, route="/schedule/edit")
+        self.assertEqual((status, said["edited"], said["id"]), (200, True, sid), said)
+        self.assertEqual(self.stored(sid)["text"], "Through the older name")
+        self.refused(sid, {"on": "card.exploded"}, 400, "on is the event to wait for", route="/schedule/edit")
+        self.refused(sid, {}, 400, "say what to change: any of text, on", route="/schedule/edit")
+
+    def test_a_reminders_edit_is_answered_as_before(self):
+        rid = self.schedule({"text": "Look", "every": "1 day"})[1]["id"]
+        status, said = self.edit(rid, {"text": "Look again"})
+        self.assertEqual((status, said["edited"], said["id"]), (200, True, rid), said)
+        self.assertIn("words", said)
+        self.assertNotIn("on", said)
+        status, said = self.edit(rid, {"on": "card.done"})
+        self.assertEqual(status, 400)
+        self.assertIn("unknown field on", said["error"])
+        status, said = self.edit(rid, {})
+        self.assertEqual(status, 400)
+        self.assertIn("say what to change: any of text, at, every", said["error"])
+
+    def test_the_edit_is_in_the_history_with_its_fields_and_the_rule_before(self):
+        sid = self.made("card.renamed", card="m2", text="Old words")
+        self.assertEqual(self.edit(sid, {"text": "New words", "card": "m1"}, who="sonnet")[0], 200)
+        events = self.agent("GET", "/rules/history", "box=m1")[1]["events"]
+        edited = next(e for e in events if e["outcome"] == "edited")
+        self.assertEqual((edited["event"], edited["id"], edited["kind"], edited["by"], edited["text"]),
+                         ("changed", sid, "on", "sonnet", "New words"))
+        self.assertEqual(edited["details"]["fields"], ["card", "text"])
+        self.assertEqual((edited["details"]["before"]["text"], edited["details"]["before"]["card"]), ("Old words", "m2"))
+        self.assertEqual(edited["reminder"]["card"], "m1")
+
+    def test_an_edited_rule_waits_for_its_new_event_and_posts_its_new_words(self):
+        sid = self.bare_made("card.renamed", card="m2", text="Old words")
+        self.assertEqual(self.edit(sid, {"on": "card.deleted", "text": "New words"})[0], 200)
+        self.row("title", "m2", "Renamed")
+        self.assertEqual(self.ready(), [None], "the old event no longer fits")
+        self.page("POST", "/close", "box=m2")
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.texts(), [f'Rule {sid}: card m2 ("Second card") was deleted.\n\nNew words'])
+
+    def test_a_rule_whose_card_is_in_the_bin_is_checked_like_a_new_rule(self):
+        sid = self.made("card.renamed", card="m2")
+        with S._lock:
+            S._bin_box(S._box("m2"))
+            S._save()
+        self.refused(sid, {"text": "x"}, 400, "no card on the board: m2")
 
 
 if __name__ == "__main__":
@@ -1343,6 +1645,24 @@ class Migration(Base):
         self.assertEqual([r["words"][:35] for r in said["schedules"] if r["id"] == "r1"],
                          ['When card m2 ("Second card") is don'])
 
+    def test_a_carried_over_follow_up_is_edited_as_any_rule_is(self):
+        self.write(self.old)
+        edit = lambda sid, body: self.agent("POST", "/rule/edit", f"id={sid}&box=m1&agent=opus", json.dumps(body).encode())
+        status, said = edit("r1", {"text": "Changed words"})
+        self.assertEqual((status, said["id"], said["edited"], said["card"], said["latest"]),
+                         (200, "r1", True, "m2", "2026-11-10T17:00:00-07:00"), said)
+        one = {s["id"]: s for s in S._card_schedules(S._box("m1"))}["r1"]
+        self.assertEqual((one["kind"], one["on"], one["text"], one["cardTitle"], one["by"], one["made"]),
+                         ("on", "card.done", "Changed words", "Second card", "opus", 1000.0))
+        status, said = edit("r4", {"text": "Changed too"})
+        self.assertEqual((status, said["overdue"]), (200, self.iso(4000.0)), "its late post stays said")
+        status, said = edit("r4", {"latest": "2026-11-12T17:00"})
+        self.assertEqual((status, "overdue" in said, said["latest"]), (200, False, "2026-11-12T17:00:00-07:00"), said)
+        status, said = edit("r2", {"text": "Not yet"})
+        self.assertEqual(status, 409, "one readied by an old mark still has its post to go")
+        status, said = edit("r5", {"text": "A plain reminder, edited"})
+        self.assertEqual((status, said["edited"], "on" in said), (200, True, False), said)
+
     def test_one_readied_by_an_old_mark_or_a_deletion_still_goes_off_once(self):
         self.write(self.old)
         self.assertEqual(self.card()["schedules"][1]["ready"]["why"], "event")
@@ -1481,13 +1801,12 @@ class Calls(Base):
         self.assertEqual(said["events"], self.agent("GET", "/schedules/history", "box=m1")[1]["events"])
         self.assertEqual([(e["event"], e["id"]) for e in said["events"]], [("set", sid)])
 
-    def test_pause_resume_cancel_and_the_refusals_work_as_the_schedule_calls(self):
+    def test_pause_resume_edit_cancel_and_the_refusals_work_as_the_schedule_calls(self):
         sid = self.made("card.renamed", card="m2")
         self.assertEqual(self.agent("POST", "/rule/pause", f"id={sid}&box=m1")[1]["paused"], True)
         self.assertEqual(self.agent("POST", "/rule/resume", f"id={sid}&box=m1")[1]["paused"], False)
         status, said = self.agent("POST", "/rule/edit", f"id={sid}&box=m1", json.dumps({"text": "x"}).encode())
-        self.assertEqual(status, 400)
-        self.assertIn("cancelling it and setting another", said["error"])
+        self.assertEqual((status, said["edited"]), (200, True), said)
         status, said = self.agent("POST", "/rule/snooze", f"id={sid}&box=m1", json.dumps({"for": "1 hour"}).encode())
         self.assertEqual(status, 400)
         self.assertIn("waits on an event", said["error"])
@@ -1557,3 +1876,25 @@ class Door(Base):
         self.assertEqual(self.door("POST", "/rule/pause", f"id={sid}&box=m3")[0], 200)
         self.assertEqual(self.door("POST", "/rule/cancel", f"id={sid}&box=m3")[0], 200)
         self.assertEqual(self.door("POST", "/rule/cancel", f"id={sid}&box=m1")[0], 403)
+
+    def test_a_servers_agent_sets_a_rule_with_no_latest_and_edits_it_on_its_own_lanes_cards_only(self):
+        status, said = self.door("POST", "/rule", "box=m3&agent=claude", json.dumps(
+            {"on": "card.renamed", "card": "m3", "text": "x"}).encode())
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("latest", said)
+        sid = said["id"]
+        status, said = self.door("POST", "/rule/edit", f"id={sid}&box=m3&agent=claude", json.dumps(
+            {"text": "changed", "latest": "2026-11-10T17:00"}).encode())
+        self.assertEqual((status, said["edited"], said["latest"]), (200, True, "2026-11-10T17:00:00-07:00"), said)
+        kept = json.dumps(S._box("m3")["schedules"], sort_keys=True)
+        status, said = self.door("POST", "/rule/edit", f"id={sid}&box=m3&agent=claude", json.dumps({"card": "m2"}).encode())
+        self.assertEqual(status, 403)
+        self.assertIn("another project's card", said["error"])
+        self.assertEqual(self.door("POST", "/schedule/edit", f"id={sid}&box=m1&agent=claude",
+                                   json.dumps({"text": "x"}).encode())[0], 403, "another lane's card")
+        self.assertEqual(json.dumps(S._box("m3")["schedules"], sort_keys=True), kept)
+        mine = self.made("card.renamed", card="m2")
+        status, said = self.door("POST", "/rule/edit", f"id={mine}&box=m3&agent=claude", json.dumps({"text": "x"}).encode())
+        self.assertEqual(status, 400, "a rule of another lane's card named under the server's own")
+        self.assertEqual(self.card("m1")["schedules"][0]["text"], "Start the dots build")
+
