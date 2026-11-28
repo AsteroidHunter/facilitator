@@ -223,6 +223,8 @@ interface MagicBoxApi {
   ZOOM_GUARD: string;
   // the script that mutes a page kept loaded out of sight (magicView's keep)
   PAGE_HUSH: string;
+  // the script that says whether audio or video in a page is playing and heard (magicView's hooks.sounding)
+  PAGE_PLAYING: string;
   WIDGET: string;
   // what the box gives every page (BASE sheet, PAGE_KIT for storage, fields and copying) and
   // the check's own script (PAGE_CHECK), the places the check draws a page at, a design
@@ -950,6 +952,9 @@ interface DictationPage {
   note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  // the off sound that took the phone's audio for itself is over: the page puts it where it wants it
+  // (a page with none leaves it "ambient")
+  soundOver?(): void;
   talked?(): void;
   listens?(on: boolean): void;
   // the audio context the page already keeps for its reply chime, which the microphone's two

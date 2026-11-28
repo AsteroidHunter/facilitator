@@ -14485,6 +14485,18 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // an agent's page drawn held (view.draw's hold): its box, whose frame is not
   // made until view.load
   let held: MagicShown | null = null;
+  // whether the page shown has audio or video playing and heard, for hooks.sounding (the phone
+  // plays through its silent switch while it does). A page says it as "playing 1" or "playing 0"
+  // (MagicBox.PAGE_PLAYING), a hidden one, kept or made ahead, says none, and the box has none
+  // once it is cleared or its page is replaced: this is looked at again whenever one of those
+  // happens, and the hook is told only when the answer changes
+  let sounds = false;
+  const soundTell = () => {
+    const on = !!(view.page && view.page.sounding);
+    if (on === sounds) return;
+    sounds = on;
+    if (hooks.sounding) hooks.sounding(on);
+  };
   // everything in it gone, so a frame that was showing stops running. an
   // agent's page is kept instead where the board asks (hooks.keep, below):
   // hidden and drawing nothing, and shown again as it was when its card comes
@@ -14496,6 +14508,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     if (view.page) keep(view.page);
     held = null;
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
+    soundTell();
     view.widget = null;
     if (view.alone){ view.alone = null; view.body.classList.remove("alone"); }
     delete view.body.dataset.kind;
@@ -14543,7 +14556,9 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     }
     hush(run, on);
   };
+  // a page hushed is heard as none, whatever it says meanwhile; shown again it says it afresh
   const hush = (run: MagicPage, on: boolean) => {
+    if (on) run.sounding = false;
     try { run.frame.contentWindow!.postMessage(run.word + (on ? " hush" : " sound"), "*"); } catch (_) {}
   };
   // a page that has made frames of its own, which its hush does not reach and
@@ -14739,6 +14754,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     empty();
     view.body.style.removeProperty("--mb-page");
     view.page = null;
+    soundTell();
     // a page taken down after its tries is no longer on its way: the board stops
     // showing it as coming (hooks.loaded), so no ring turns on the empty box
     if (tries > 3){ if (hooks.loaded) hooks.loaded(); return; }
@@ -14757,6 +14773,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     kept.delete(run.key);
     hide(run, false);
     view.page = run;
+    soundTell();
     view.body.style.removeProperty("--mb-page");
     if (hooks.tall && run.height) view.body.style.setProperty("--mb-page", run.height + "px");
     run.since = Date.now();
@@ -14807,6 +14824,13 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       run.said++;
       if (run !== view.page){ hush(run, true); if (hooks.made) hooks.made(); }
       else if (hooks.loaded) hooks.loaded();
+    }
+    // audio or video in the page playing and heard, or no more (MagicBox.PAGE_PLAYING). a page
+    // out of sight says none (it is hushed), and what a page hidden says is kept for when it is
+    // shown again, but only the page shown counts (soundTell)
+    else if (e.data === run.word + " playing 1" || e.data === run.word + " playing 0"){
+      run.sounding = e.data.endsWith("1");
+      soundTell();
     }
     // a kept page is out of sight: it has no keys, nothing to scroll and no
     // height the box could take, since it is laid out at none

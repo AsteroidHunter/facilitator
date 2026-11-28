@@ -120,6 +120,53 @@ if (macHost) window.macPhoneInactive = true;
 // "play-and-record", under which a press's audio stops other apps' music. "auto" would only hand
 // the choice back to WebKit; "ambient" sets the mixable category at once
 try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (_) {}
+// the phone's audio session, whose type is this page's to set. "ambient" is where it rests: the
+// page's own sounds follow the silent switch and play beside other apps' music, and a press that
+// starts the page's audio takes nothing from that music. "playback" while any audio or video plays,
+// on a card, in the box's words or in an agent's page in the box (the box says so through
+// phoneBoxSounds): it is heard with the silent switch on, as any video is, and other apps' music
+// pauses for it, as it does when a video starts. "play-and-record" for a dictation hold, which has
+// the session to itself (hold) until it ends, and then the type is the one the page wants. Safari's
+// alone (navigator.audioSession): where it is missing nothing is set, and nothing is watched.
+// going: the clips heard now, kept by the media events of the page's own document, which reach it in
+// capture, and looked at again each second while any plays, since a clip taken out of the page
+// while it plays sends its pause to no one there
+const phoneAudio = (() => {
+  const going = new Set<HTMLMediaElement>();
+  let boxPlays = false, hold = false, sweep = 0;
+  const heard = (clip: HTMLMediaElement) => clip.isConnected && !clip.paused && !clip.ended && !clip.error && !clip.muted && clip.volume > 0;
+  const put = (type: string) => {
+    try {
+      const session = navigator.audioSession;
+      if (session && session.type !== type) session.type = type;
+    } catch (_) {}
+  };
+  const settle = () => {
+    if (!navigator.audioSession) return;
+    for (const clip of [...going]) if (!heard(clip)) going.delete(clip);
+    if (going.size && !sweep) sweep = setInterval(settle, 1000);
+    else if (!going.size && sweep) { clearInterval(sweep); sweep = 0; }
+    if (!hold) put(going.size || boxPlays ? "playback" : "ambient");
+  };
+  for (const type of ["play", "playing", "pause", "ended", "emptied", "error", "volumechange"]) {
+    document.addEventListener(type, e => {
+      const clip = e.target;
+      if (!(clip instanceof HTMLMediaElement) || !navigator.audioSession) return;
+      if (heard(clip)) going.add(clip);
+      else going.delete(clip);
+      settle();
+    }, true);
+  }
+  return {
+    settle,
+    // the box's page has audio or video playing, or no more (magicView's hooks.sounding)
+    box: (on: boolean) => { boxPlays = on; settle(); },
+    // a hold's microphone opens, and closes
+    record: () => { hold = true; put("play-and-record"); },
+    recorded: () => { hold = false; settle(); },
+  };
+})();
+function phoneBoxSounds(on: boolean){ phoneAudio.box(on); }
 // the turn off mark asks before it signs out. Cancel and Escape put the
 // question away and change nothing; Log Out lets it fade, then signs out. while
 // it is up, a finger on it pulls nothing under it and a key pressed in it goes
@@ -7306,13 +7353,16 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
                                                          error: "speech problem kind: " + report } : null),
   // the sound switch is read as the hold starts, so a speaker muted on the Mac a moment ago
   // already silences the microphone's sounds. the phone's audio is the recording's while the
-  // microphone is open, and handed back once it closes ("ambient"), so other apps' audio, music,
-  // plays on beside the page the rest of the time
+  // microphone is open, and handed back once it closes (phoneAudio puts it where the page wants it:
+  // "ambient", so other apps' audio, music, plays on beside the page the rest of the time, or
+  // "playback" while a card's audio or video plays), and again once the off sound that took the
+  // phone's audio for a moment is over (soundOver)
   beforeMic: () => {
     soundRead();
-    try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {}
+    phoneAudio.record();
   },
-  afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (_) {} },
+  afterMic: () => { phoneAudio.recorded(); },
+  soundOver: () => { phoneAudio.settle(); },
   // the page reloading itself onto new files waits while a reply box listens, and the
   // typing row keeps its paperclip, the record button then, in its place
   listens: on => { replyListening(on); pageListens(on); },

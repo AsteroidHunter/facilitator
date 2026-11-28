@@ -309,7 +309,7 @@ test("a page says its own height only when asked, and the phone's page is as it 
   const plain = box.pageDoc("<p>x</p>", "w");
   // a page of neither kind says its word and goes quiet when hidden, and nothing more
   assert.ok(plain.includes('<script>addEventListener("load", () => parent.postMessage("w", "*"));(() => { const W = "w"; ' +
-    box.PAGE_HUSH + ' })()</script>'));
+    box.PAGE_HUSH + box.PAGE_PLAYING + ' })()</script>'));
   // then the kit every page with a word gets (PAGE_KIT), and the agent's own page
   assert.ok(plain.endsWith('<script>(() => { const KEPT = {}; ' + box.PAGE_KIT + ' })()</script><p>x</p>'));
   assert.ok(!/ResizeObserver/.test(plain));
@@ -1781,12 +1781,181 @@ test("a hushed page's own output takes its sounds off it and back as it would, a
 });
 
 
-test("every page the board makes carries the hush, the Mac's, the phone's and a widget's", () => {
-  const { pageDoc, PAGE_HUSH } = api();
+test("every page the board makes carries the hush, the Mac's, the phone's and a widget's, and says whether audio or video in it plays", () => {
+  const { pageDoc, PAGE_HUSH, PAGE_PLAYING } = api();
+  assert.equal(typeof PAGE_PLAYING, "string");
+  assert.match(PAGE_PLAYING, /parent\.postMessage\(W \+ ' playing ' \+ n, '\*'\)/);
   for (const doc of [pageDoc("<p>x</p>", "w", true), pageDoc("<p>x</p>", "w", false, true), pageDoc("<p>x</p>", "w", false, false, true)]) {
     const at = doc.indexOf(PAGE_HUSH);
     assert.ok(at > 0 && at < doc.indexOf("<p>x</p>"), "ahead of the agent's own page");
+    const says = doc.indexOf(PAGE_PLAYING);
+    assert.ok(says > at && says < doc.indexOf("<p>x</p>"), "the page says what plays, after the hush and ahead of the agent's own page");
   }
+  assert.ok(!pageDoc("<p>x</p>").includes(PAGE_PLAYING), "a page with no word has no one to say it to");
+});
+
+// the page's word of what plays (MagicBox.PAGE_PLAYING) run in a realm of stand-ins, as it stands
+// in a page ahead of the agent's script: clips that play and pause with the state a browser keeps
+// (paused, ended, muted, volume, whether they are in the page), the window's listeners (the media
+// events in capture, and the board's words), a shadow root's, a timer a test runs (tick), and the
+// words the page posts to its parent
+function playingRealm() {
+  const listeners: { type: string; fn: (e: object) => void; capture: boolean }[] = [];
+  const said: string[] = [], parent = { postMessage: (m: string) => said.push(m) };
+  const timers = new Map<number, () => void>();
+  let timerId = 0;
+  class HTMLMediaElement {
+    declare paused: boolean;
+    declare ended: boolean;
+    declare error: object | null;
+    declare muted: boolean;
+    declare volume: number;
+    declare isConnected: boolean;
+    constructor() { this.paused = true; this.ended = false; this.error = null; this.muted = false; this.volume = 1; this.isConnected = true; }
+  }
+  class Element {
+    attachShadow(init: object) { return { init, listeners: [] as { type: string; fn: (e: object) => void }[],
+      addEventListener(type: string, fn: (e: object) => void) { this.listeners.push({ type, fn }); } }; }
+  }
+  const realm: import("node:vm").Context = { HTMLMediaElement, Element, parent,
+    addEventListener: (type: string, fn: (e: object) => void, capture: boolean) => listeners.push({ type, fn, capture }),
+    setInterval: (fn: () => void) => { timers.set(++timerId, fn); return timerId; }, clearInterval: (id: number) => { timers.delete(id); } };
+  realm.window = realm;
+  vm.runInContext("(() => { const W = \"w\"; " + api().PAGE_PLAYING + " })()", vm.createContext(realm));
+  const fire = (type: string, target: object) => { for (const l of [...listeners]) if (l.type === type) l.fn({ target }); };
+  const hear = (data: unknown, source: unknown = parent) => { for (const l of [...listeners]) if (l.type === "message") l.fn({ source, data }); };
+  return { said, listeners, timers, fire, hear, Element,
+    clip: () => new HTMLMediaElement(),
+    play: (c: InstanceType<typeof HTMLMediaElement>) => { c.paused = false; c.ended = false; fire("play", c); },
+    pause: (c: InstanceType<typeof HTMLMediaElement>) => { c.paused = true; fire("pause", c); },
+    end: (c: InstanceType<typeof HTMLMediaElement>) => { c.paused = true; c.ended = true; fire("pause", c); fire("ended", c); },
+    tick: () => { for (const fn of [...timers.values()]) fn(); } };
+}
+
+test("a page says whether audio or video in it is playing and heard, each time that changes, never twice the same", () => {
+  const r = playingRealm();
+  assert.ok(["play", "pause", "ended", "volumechange"].every(t => r.listeners.some(l => l.type === t && l.capture)), "media events do not bubble: heard in capture on the window");
+  assert.deepEqual(r.said, [], "a page with nothing playing says nothing");
+  const a = r.clip(), b = r.clip();
+  r.play(a);
+  r.play(b);
+  assert.deepEqual(r.said, ["w playing 1"], "the second clip changes nothing");
+  r.pause(a);
+  assert.deepEqual(r.said, ["w playing 1"], "one is still playing");
+  r.end(b);
+  assert.deepEqual(r.said, ["w playing 1", "w playing 0"]);
+  // a clip that makes no sound is not heard, one that is unmuted is, and a clip in error is not
+  const quiet = r.clip();
+  quiet.muted = true;
+  r.play(quiet);
+  quiet.volume = 0;
+  quiet.muted = false;
+  r.fire("volumechange", quiet);
+  assert.deepEqual(r.said, ["w playing 1", "w playing 0"], "muted, then at volume zero: not heard");
+  quiet.volume = 0.5;
+  r.fire("volumechange", quiet);
+  assert.equal(r.said.at(-1), "w playing 1");
+  quiet.error = {};
+  r.fire("error", quiet);
+  assert.equal(r.said.at(-1), "w playing 0", "a clip that failed is not playing");
+  assert.equal(r.timers.size, 0, "nothing is looked at once nothing plays");
+  // anything that is not a clip is nothing to it
+  const before = r.said.length;
+  r.fire("play", {});
+  r.fire("error", {});
+  assert.equal(r.said.length, before);
+});
+
+test("a hushed page says none while it is hushed, and what still plays once it is shown; a word from anyone but the board changes nothing", () => {
+  const r = playingRealm();
+  const a = r.clip();
+  r.play(a);
+  assert.deepEqual(r.said, ["w playing 1"]);
+  r.hear("w hush", {});
+  r.hear("x hush");
+  assert.deepEqual(r.said, ["w playing 1"], "not from its parent, or not its word");
+  r.hear("w hush");
+  assert.deepEqual(r.said, ["w playing 1", "w playing 0"], "hushed, it is heard as none, though the clip plays on");
+  const b = r.clip();
+  r.play(b);
+  r.pause(a);
+  assert.deepEqual(r.said, ["w playing 1", "w playing 0"], "what it plays meanwhile is not said");
+  r.hear("w sound");
+  assert.deepEqual(r.said, ["w playing 1", "w playing 0", "w playing 1"], "shown again with a clip going, it says so");
+  r.hear("w hush");
+  r.pause(b);
+  r.hear("w sound");
+  assert.equal(r.said.at(-1), "w playing 0", "and with none going it ends on none");
+  assert.equal(r.said.filter(m => m === "w playing 0").length, 2, "said once, hushed, and not again as it is shown");
+});
+
+test("a clip taken out of a page while it plays, and a clip in a shadow root, are heard as the others are", () => {
+  const r = playingRealm();
+  const a = r.clip();
+  r.play(a);
+  assert.equal(r.timers.size, 1, "what plays is looked at again each second");
+  a.isConnected = false;
+  a.paused = true;
+  assert.equal(r.said.at(-1), "w playing 1", "its pause reached no one in the page");
+  r.tick();
+  assert.equal(r.said.at(-1), "w playing 0");
+  assert.equal(r.timers.size, 0);
+  // a root the page makes carries the same listeners, ahead of any clip in it
+  const root = new r.Element().attachShadow({ mode: "open" }) as unknown as { listeners: { type: string }[] };
+  assert.deepEqual(root.listeners.map(l => l.type).sort(), ["ended", "emptied", "error", "pause", "play", "playing", "volumechange"].sort());
+});
+
+test("the view tells its hook whether the page shown has audio or video playing, once each change, and a page out of sight never counts", () => {
+  const told: boolean[] = [];
+  const k = keptView({ keep: 3, sounding: (on: boolean) => told.push(on) });
+  const a = { box: "m1", rev: 1, kind: "html", html: "<p>a</p>" }, b = { box: "m2", rev: 1, kind: "html", html: "<p>b</p>" };
+  k.view.draw(a);
+  const first = k.view.page;
+  k.load(first);
+  assert.deepEqual(told, [], "a page that plays nothing says nothing");
+  k.send(first, first.word + " playing 1");
+  k.send(first, first.word + " playing 1");
+  assert.deepEqual(told, [true], "told once");
+  k.send(first, first.word + " playing 0");
+  assert.deepEqual(told, [true, false]);
+  // playing as the card is left: the box has none at once, before the page hushed says it
+  k.send(first, first.word + " playing 1");
+  k.view.clear();
+  assert.deepEqual(told, [true, false, true, false]);
+  k.send(first, first.word + " playing 1");
+  k.send(first, first.word + " playing 0");
+  assert.deepEqual(told, [true, false, true, false], "a page kept out of sight is not the box's, whatever it says");
+  // back on its card: nothing until the page, shown, says it still plays
+  k.view.draw(a);
+  assert.equal(k.view.page, first);
+  assert.deepEqual(told, [true, false, true, false]);
+  k.send(first, first.word + " playing 1");
+  assert.deepEqual(told.slice(4), [true]);
+  // another page in its place: none
+  k.view.draw(b);
+  assert.deepEqual(told.slice(4), [true, false]);
+  const second = k.view.page;
+  k.load(second);
+  assert.notEqual(second, first);
+  // a word that is not one of the two is not read as a height, nor as a report
+  k.send(second, second.word + " playing 2");
+  k.send(second, second.word + " playing");
+  assert.deepEqual(told.slice(4), [true, false]);
+  // the box cleared while its page plays
+  k.send(second, second.word + " playing 1");
+  k.view.clear();
+  assert.deepEqual(told.slice(4), [true, false, true, false]);
+});
+
+test("a box with no hook, the Mac's, hears what a page says of its sound and does nothing with it", () => {
+  const k = keptView({ keep: 3, sized: true });
+  k.view.draw({ box: "m1", rev: 1, kind: "html", html: "<p>a</p>" });
+  const run = k.view.page;
+  k.load(run);
+  k.send(run, run.word + " playing 1");
+  k.send(run, run.word + " playing 0");
+  k.view.clear();
+  assert.equal(k.view.page, null);
 });
 
 test("the board's own policy holds nothing a sealed page would inherit and be stopped by", () => {

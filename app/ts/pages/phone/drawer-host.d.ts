@@ -14,6 +14,7 @@ interface PhoneDrawerHost {
   cardPictureShown: CardPictureView | null;
   trailPhone: <K extends keyof InputTrail>(action: K, ...args: Parameters<InputTrail[K]>) => ReturnType<InputTrail[K]> | undefined;
   activityTouch: () => void;
+  phoneBoxSounds: (on: boolean) => void;
   tickets: HTMLElement;
   drawerOpen: () => boolean;
   homeOpen: boolean;
