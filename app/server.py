@@ -1287,7 +1287,8 @@ Endpoints:
                                agentmodel, agentharness, agenteffort, autohandoff or approvedaddresses is a 403 with nothing
                                stored: only the board's own pages and the
                                signed-in phone choose the agent model, harness
-                               and effort and the auto-handoff threshold. seed=1 is a browser's one-time
+                               and effort and the auto-handoff threshold, and
+                               approve an address. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.

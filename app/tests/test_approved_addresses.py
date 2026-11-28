@@ -247,7 +247,7 @@ class Board(unittest.TestCase):
             S._settings = None
         self.app = S.build_app()
         # the web is made up: the tailnet name resolves to a tailnet number and answers a page
-        self.site = Site({BOB + "/": (200, "Content-Type: text/html", b"<title>Inkling</title>"),
+        self.site = Site({BOB + "/": (200, "Content-Type: text/html", b"<title>Model</title>"),
                           BOB + "/chat": (200, "Content-Type: text/html", b"<title>Chat</title>")})
         self.addCleanup(setattr, S, "_PinnedHTTPS", S._PinnedHTTPS)
         S._PinnedHTTPS = self.site.connect
@@ -303,7 +303,7 @@ class Board(unittest.TestCase):
 
     def test_a_page_that_will_not_be_framed_is_a_preview_as_before(self):
         self.approve(BOB)
-        self.site.answers[BOB + "/"] = (200, "Content-Type: text/html\r\nX-Frame-Options: DENY", b"<title>Inkling</title>")
+        self.site.answers[BOB + "/"] = (200, "Content-Type: text/html\r\nX-Frame-Options: DENY", b"<title>Model</title>")
         status, said = self.post_website(BOB + "/")
         self.assertEqual((status, said["shown"]), (200, "preview"))
 
