@@ -752,13 +752,14 @@ Endpoints:
                                (already not on the board)
   POST /bin?box=ID          -> move any card to the Bin, the Mac board's garbage
                                can: it leaves every section, its lane's queue and
-                               any claim on it, and no reading or agent sees it.
-                               Its queued messages, thread, attachments and magic
-                               box are all kept. {ok, box, rev}. An agent bins a
-                               card as the page does, only when the person asks;
-                               its bin of a green card is refused (409, green
-                               true), the person's never is. Through a server's
-                               door, a card of the key's own project alone
+                               any claim on it; no reading sees it and no agent
+                               is handed it. Its queued messages, thread,
+                               attachments and magic box are all kept. {ok, box,
+                               rev}. An agent bins a card as the page does, only
+                               when the person asks; its bin of a green card is
+                               refused (409, green true), the person's never is.
+                               Through a server's door, a card of the key's own
+                               project alone
   GET  /bin                 -> the Bin, newest first: {cards: [{id, title, project,
                                section, ts, until}], keepDays}, ts when it went
                                in, until when it is deleted for good. Through a
@@ -11017,9 +11018,9 @@ def _get_search(q: Query, _):
         return 503, {"error": "search is not running on this board"}
     if q.remote_lane is not None:
         # a server's key searches its own project's cards on the board: a lane= that names another
-        # is refused, and so is section=bin, as a card in the Bin is everywhere else through the
-        # door; the search runs on that lane alone. lane= and section= are read as card_search
-        # reads them (repeated or comma separated)
+        # is refused, and so is section=bin, as through the door the Bin is read by GET /bin alone,
+        # which carries no card's text; the search runs on that lane alone. lane= and section= are
+        # read as card_search reads them (repeated or comma separated)
         def asked(name: str) -> list:
             return [part.strip() for value in q.get(name) or [] for part in value.split(",") if part.strip()]
         if any(lane != q.remote_lane for lane in asked("lane")):
