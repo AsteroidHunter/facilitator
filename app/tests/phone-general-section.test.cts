@@ -62,7 +62,7 @@ const words = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\s+/g, " 
 test("General is the first section of the phone's settings, named General", () => {
   assert.equal(PHONE_GENERAL.id, "general");
   assert.equal(PHONE_GENERAL.label, "General");
-  assert.deepEqual(PHONE_SECTIONS.map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]);
+  assert.deepEqual(PHONE_SECTIONS.map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "experimental", "diagnostics"]);
   assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  general: '/, "General has no icon for the section list");
 });
 

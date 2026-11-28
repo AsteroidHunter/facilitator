@@ -11520,7 +11520,7 @@ activityStart();
   const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
   showHandoff();
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
-  // General, Approved addresses: the https addresses the magic box may show though they are on a
+  // Experimental, Approved addresses: the https addresses the magic box may show though they are on a
   // tailnet or a home network (the approvedaddresses setting; approvedAddressesField in card-logic.js)
   const approved = approvedAddressesField({
     list: document.getElementById("setapprovedlist")!, input: document.getElementById<HTMLInputElement>("setapprovedin")!,

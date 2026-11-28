@@ -1663,7 +1663,7 @@
 .sp-pane .setrow.setspeech{flex-direction:column; align-items:stretch; gap:10px}
 .setspeechkey{display:flex; align-items:center; gap:8px; min-width:0}
 .sp-pane .setspeechkey .setfield{flex:1 1 auto}
-/* General's Approved addresses (approvedAddressesField in card-logic.js): the list stands between the
+/* Experimental's Approved addresses (approvedAddressesField in card-logic.js): the list stands between the
    row's words and its field, each address with Remove at its right, a line between them as the rows have
    (on the Mac's box and the phone's drawer the rows' own line, top and bottom alike). an address that has
    no room beside Remove keeps its line whole, and Remove goes under it at the right, where Add stands;

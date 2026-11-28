@@ -7664,9 +7664,9 @@ ComposeFormat.preload();
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
   signIns.read();
 }
-// General, Approved addresses: the https addresses the magic box may show though they are on a
+// Experimental, Approved addresses: the https addresses the magic box may show though they are on a
 // tailnet or a home network, the board's approvedaddresses setting (approvedAddressesField in
-// card-logic.js). Read from the board when the page starts and again when General is opened; an
+// card-logic.js). Read from the board when the page starts and again when Experimental is opened; an
 // add or a remove goes straight to the board, and one the board does not take goes back
 {
   let kept: string | null = null, asked = 0;
@@ -7690,7 +7690,7 @@ ComposeFormat.preload();
         approved.show(kept);
       }, () => {});
   };
-  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", read);
+  document.querySelector('#setpage .sp-item[data-section="experimental"]')?.addEventListener("click", read);
   read();
 }
 // Default orchestrator, Auto-handoff: how full a conversation's context is when the operators hand it

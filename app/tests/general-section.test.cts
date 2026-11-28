@@ -182,7 +182,7 @@ const GENERAL = MAC_SECTIONS[0];
 test("General is the first section of the Mac board's settings, named General", () => {
   assert.equal(GENERAL.id, "general");
   assert.equal(GENERAL.label, "General");
-  assert.deepEqual(MAC_SECTIONS.map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "improvements", "bin"]);
+  assert.deepEqual(MAC_SECTIONS.map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "improvements", "experimental", "bin"]);
   assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  general: '/, "General has no icon for the section list");
 });
 
@@ -226,7 +226,7 @@ test("the moved rows are gone from Improvements, which keeps Share Feedback and 
 test("the phone's drawer has a General section first, with the two rows that mean something on a phone and no Open at Login", () => {
   const drawer = between(PHONE, '<div id="setsrc">', '<div id="setfoot">');
   assert.doesNotMatch(drawer, /setlogin|Open at Login/, "Open at Login starts the app on the Mac and means nothing on a phone");
-  assert.deepEqual(sections(drawer).map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]);
+  assert.deepEqual(sections(drawer).map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "experimental", "diagnostics"]);
   assert.equal(sections(drawer)[0].label, "General");
   // and the full list of what it holds is phone-general-section.test.cts's
 });

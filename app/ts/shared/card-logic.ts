@@ -12398,6 +12398,9 @@ const SETTINGS_ICONS: Record<string, string> = {
     '<circle cx="14.7" cy="13.2" r="1.55"/></g>',
   // the garbage can the Mac board shows beside a ticket
   bin: '<path d="M3.5 6.5h17"/><path d="M9 6.5V4h6v2.5"/><path d="M6 6.5l1.1 14h9.8l1.1-14"/><path d="M10 10.5v6M14 10.5v6"/>',
+  // a flask for what is still being tried: its rim, its neck widening to a round-cornered foot, and the liquid's line
+  experimental: '<path d="M8.5 3h7"/><path d="M10 3v6.2L4.8 18.1A1.9 1.9 0 0 0 6.4 21h11.2a1.9 1.9 0 0 0 1.6-2.9L14 9.2V3"/>' +
+    '<path d="M6.6 15h10.8"/>',
   // the phone's own sections: a bell, a heartbeat for the diagnostics, a screen for the Mac
   notifications: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   diagnostics: '<path d="M3 12h4.2l2.6-6.5 4.4 13 2.6-6.5H21"/>',
@@ -13466,7 +13469,7 @@ function handoffField(input: HTMLInputElement, opts: { save: (value: string | nu
 }
 
 // ---- the approved addresses -------------------------------------------------
-// Settings, General, Approved addresses: the https addresses the magic box's website kind may
+// Settings, Experimental, Approved addresses: the https addresses the magic box's website kind may
 // show though they are on a tailnet, a home network or this computer (the approvedaddresses
 // setting, a JSON list of origins). Only these pages keep it; an agent's call to change it is
 // refused. Each entry is an origin (https, host, port): a pasted address with a path is kept as

@@ -1,4 +1,4 @@
-// The Approved addresses row in Settings, General, on the Mac's settings page and the phone's: the
+// The Approved addresses row in Settings, Experimental, on the Mac's settings page and the phone's: the
 // https addresses the magic box's website kind may show though they are on a tailnet or a home
 // network (the approvedaddresses setting; server.py keeps and checks it, test_approved_addresses.py).
 // approvedOrigin, approvedList and approvedAddressesField are card-logic.js's own, run in a vm over
@@ -141,14 +141,33 @@ test("a list the board did not take goes back with a word, and show draws what t
   assert.deepEqual(plain(page.names()), []);
 });
 
-test("the row stands in General on the Mac and the phone, and the setting is the board's", () => {
+test("the row stands alone in its own Experimental section, above Bin on the Mac and after Improvements on the phone", () => {
   assert.equal(isSetting("approvedaddresses"), true);
-  for (const [name, page] of [["Mac", MAC], ["phone", PHONE]] as const) {
-    const general = page.slice(page.indexOf('<div data-section="general"'), page.indexOf('<div data-section="profile"'));
-    assert.match(general, /<span>Approved addresses<\/span>/, name);
-    for (const id of ["setapprovedlist", "setapprovedin", "setapprovedadd", "setapprovednote"]) assert.match(general, new RegExp(`id="${id}"`), name);
-    assert.doesNotMatch(general, /#432BFF|—/, name);
+  const sections = (page: string) => [...page.matchAll(/<div data-section="([^"]+)" data-label="([^"]+)">/g)]
+    .map((m, i, all) => ({ id: m[1], label: m[2], html: page.slice(m.index, i + 1 < all.length ? all[i + 1].index : undefined) }));
+  for (const [name, page, after, before] of [["Mac", MAC, "improvements", "bin"], ["phone", PHONE, "improvements", "diagnostics"]] as const) {
+    const found = sections(page.slice(page.indexOf('<div id="setsrc"'), page.indexOf(name === "Mac" ? '<div id="appframe"' : '<div id="setfoot">')));
+    const at = found.findIndex(s => s.id === "experimental");
+    assert.ok(at > 0, name + " has no Experimental section");
+    assert.equal(found[at].label, "Experimental", name);
+    assert.deepEqual([found[at - 1].id, found[at + 1].id], [after, before], name);
+    const experimental = found[at].html;
+    assert.equal([...experimental.matchAll(/<div class="setrow[^"]*"/g)].length, 1, name + ": Experimental holds more than the one row");
+    assert.match(experimental, /<span>Approved addresses<\/span>/, name);
+    assert.match(experimental, /<small class="sethelp">Websites the magic box may show even when they are on your tailnet or home network\. Only https addresses\.<\/small>/, name);
+    assert.match(experimental, /placeholder="https:\/\/bob\.ts\.net"/, name);
+    assert.match(experimental, /<button type="button" id="setapprovedadd" class="sp-btn">Add<\/button>/, name);
+    for (const id of ["setapprovedlist", "setapprovedin", "setapprovedadd", "setapprovednote"]) {
+      assert.match(experimental, new RegExp(`id="${id}"`), name);
+      assert.equal(page.split(`id="${id}"`).length, 2, name + ": " + id + " is on the page more than once");
+    }
+    assert.doesNotMatch(found.find(s => s.id === "general")!.html, /setapproved|Approved addresses/, name + ": General still has the row");
+    assert.doesNotMatch(experimental, /#432BFF|—/, name);
   }
+  // the section's mark beside its name, in the Mac's list and the phone's drawer: a flask, drawn like the others
+  assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  experimental: '<path d="M8\.5 3h7"\/>/);
+  // the phone reads the list again when Experimental is opened, as its other sections read theirs
+  assert.match(PHONE, /\.sp-item\[data-section="experimental"\]'\)\?\.addEventListener\("click", read\);\n  read\(\);\n\}/);
   // the phone's field takes 16px, or iOS zooms the whole page in when it is tapped and leaves it zoomed
   assert.match(PHONE, /#setapprovedin\{font-size:16px\}/);
   const server = readFileSync(path.join(ROOT, "server.py"), "utf8");
