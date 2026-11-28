@@ -88,7 +88,7 @@ DESK = {
 DESK_CARD = {
     "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies",
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
-              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "ws",
+              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
               "engine", "writing", "state", "greenTs", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
@@ -107,7 +107,7 @@ PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashe
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
-              "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "agentTs", "agent",
+              "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "agentTs", "agent",
               "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "magic",
               "testing", "pinnedTs", "queuePos", "asks", "replyRefs"},
     "swept": {"bg"},

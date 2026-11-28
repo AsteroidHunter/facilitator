@@ -4944,7 +4944,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.178</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.180</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -8549,16 +8549,19 @@ async function doSend(id, opts){
     const place = sectionShown(id);
     const followView = captureSentView(id);
     const dictated = ComposeFormat.dictated(el.ta);
+    // where the dictation begins among the words, which the desk lays out first, so it is
+    // where it begins in the message with its files after it too
+    const from = dictated ? ComposeFormat.dictatedFrom(el.ta) : -1;
     holdListOrder(id);   // the card keeps its place on screen while the reader is on it
     const motion = armSentMotion(el);
     el.ta.value = "";
     composeTurn(id, el);   // a send gives the empty box its next line
-    const rec = outboxStart(el, id, newOpId(), typed, { dictated });
+    const rec = outboxStart(el, id, newOpId(), typed, { dictated, ...(from >= 0 ? { from } : {}) });
     draftClear(id);     // and the kept draft with them
     el.tick();
     queueFatCaret();
-    const item = sentLaunch(el, typed, deskRoute(id, dictated, false), dictated,
-      { op: rec.op, pend: rec, durable: true, held: true });
+    const item = sentLaunch(el, typed, deskRoute(id, dictated, false) + (dictated ? sentFromQuery(from) : ""), dictated,
+      { op: rec.op, pend: rec, durable: true, held: true, viaFrom: from });
     rec.press = { place, followView, advance: opts.advance !== false };
     motion?.play();
     outboxAttached(rec);
@@ -8593,7 +8596,8 @@ async function doSend(id, opts){
     // the caret stood among the words, the grey ones after it, often lines up a tall
     // box; the row emptied with no input event, so the block caret is laid again
     queueFatCaret();
-    item = sentLaunch(el, press.text, "/send?box=" + encodeURIComponent(id) + (press.dictated ? "&via=dictation" : ""), press.dictated);
+    item = sentLaunch(el, press.text, "/send?box=" + encodeURIComponent(id) + (press.dictated ? "&via=dictation" + sentFromQuery(press.from) : ""),
+      press.dictated, { viaFrom: press.from });
     item.held = true;   // not tried until its last words are in
     motion?.play();
     if (came !== null) finish(came);
@@ -8609,6 +8613,8 @@ async function doSend(id, opts){
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its bubble wears the microphone
   const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);
+  // and where the dictation begins among them: the words come first in what the desk sends
+  const from = !dictated ? -1 : said ? said.from : ComposeFormat.dictatedFrom(el.ta);
   // a send held for its last words that lands after the card was put in Done, Docked
   // or Deferred leaves it there: the board is told (stay) and nothing reopens it. A
   // send pressed on a card in one of them, and not moved since, brings it back as ever
@@ -8635,11 +8641,11 @@ async function doSend(id, opts){
   // faded until the board has saved it, which is what would be lost if the
   // page closed now. it goes under an operation id of its own, so the arrow on
   // a failed one sends it again without it ever landing twice
-  const route = "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "") + (stays ? "&stay=1" : "");
+  const route = "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" + sentFromQuery(from) : "") + (stays ? "&stay=1" : "");
   // a send that waited for its last words has its bubble from the press: it takes the finished words
   // in place, and is a send of its own again only when the bubble is gone
-  const stood = late && late.item && sentFill(el, late.item, text, dictated, route);
-  const sentItem = stood && late.item ? late.item : sentLaunch(el, text, route, dictated);
+  const stood = late && late.item && sentFill(el, late.item, text, dictated, route, from);
+  const sentItem = stood && late.item ? late.item : sentLaunch(el, text, route, dictated, { viaFrom: from });
   motion?.play();
   sentItem.landed = () => {
     if (sentItem.durable) outboxDone(sentItem.op);   // the board has it: nothing of it is kept
@@ -8715,7 +8721,10 @@ function deskRelease(rec, text){
   const item = el.sentItems.find(m => m.op === rec.op);
   if (!item){ rec.attached = false; rec.released = false; return; }
   const press = rec.press || { place: sectionShown(rec.box), followView: captureSentView(rec.box), advance: false };
-  const held = { row: rec.typed, at: rec.typed.length, dictated: !!rec.extra.dictated, build: () => text };
+  // the words are the record's typed ones, which the desk lays out first: where the dictation began
+  // among them is where it begins in the whole message
+  const held = { row: rec.typed, at: rec.typed.length, dictated: !!rec.extra.dictated,
+    from: typeof rec.extra.from === "number" ? rec.extra.from : -1, lead: 0, build: () => text };
   doSend(rec.box, { advance: press.advance, late: { held, words: "", place: press.place, item, followView: press.followView } });
 }
 // the cross on a send that was waiting on its files: its bubble goes, and the words and the files go
@@ -8733,8 +8742,9 @@ function deskRestored(rec) {
   const el = els[rec.box];
   if (!el) return "wait";
   if (el.sentItems.some(m => m.op === rec.op)) return "yes";
-  const dictated = !!rec.extra.dictated;
-  sentLaunch(el, rec.typed, deskRoute(rec.box, dictated, false), dictated, { op: rec.op, pend: rec, durable: true, held: true });
+  const dictated = !!rec.extra.dictated, from = typeof rec.extra.from === "number" ? rec.extra.from : -1;
+  sentLaunch(el, rec.typed, deskRoute(rec.box, dictated, false) + (dictated ? sentFromQuery(from) : ""), dictated,
+    { op: rec.op, pend: rec, durable: true, held: true, viaFrom: from });
   rec.press = { place: sectionShown(rec.box), followView: captureSentView(rec.box), advance: false };
   return "yes";
 }
@@ -13663,7 +13673,7 @@ function renderMiniCards(state){
           composeTurn(b.id, stands);
           queueFatCaret();
           const item = sentLaunch(stands, press.text, "/send?box=" + encodeURIComponent(b.id) +
-            "&via=" + (press.dictated ? "mini-dictation" : "mini"), press.dictated);
+            "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
           item.held = true;   // not tried until the send ahead of it has gone
           motion?.play();
           return new Promise(resolve => outboxWhenClear(b.id, () => { resolve(fire({ held, words: "", place, item })); }));
@@ -13689,7 +13699,7 @@ function renderMiniCards(state){
             queueFatCaret();   // and its block caret is laid again, as on the large card
             if (stands){
               item = sentLaunch(stands, press.text, "/send?box=" + encodeURIComponent(b.id) +
-                "&via=" + (press.dictated ? "mini-dictation" : "mini"), press.dictated);
+                "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
               item.held = true;   // not tried until its last words are in
               motion?.play();
               if (came !== null) finish(came);
@@ -13712,6 +13722,7 @@ function renderMiniCards(state){
           return null;
         }
         const dictated = said ? said.dictated : ComposeFormat.dictated(ta);
+        const from = !dictated ? -1 : said ? said.from : ComposeFormat.dictatedFrom(ta);
         send.disabled = true;
         // the message comes into the sent panel at the press, cut to its preview
         // and faded until the board has saved it, the way it does on the large
@@ -13727,11 +13738,11 @@ function renderMiniCards(state){
         // a card put in Done, Docked or Deferred while the send waited stays there (stay)
         const stays = !!late && sectionShown(b.id) !== late.place;
         const route = "/send?box=" + encodeURIComponent(b.id) +
-          "&via=" + (dictated ? "mini-dictation" : "mini") + (stays ? "&stay=1" : "");
+          "&via=" + (dictated ? "mini-dictation" + sentFromQuery(from) : "mini") + (stays ? "&stay=1" : "");
         // a send that waited for its last words has its bubble from the press: it takes the finished words
         // in place, and is a send of its own again only when the bubble is gone
-        const stood = late && late.item && sentFill(own, late.item, text, dictated, route);
-        const sentItem = stood && late.item ? late.item : sentLaunch(own, text, route, dictated);
+        const stood = late && late.item && sentFill(own, late.item, text, dictated, route, from);
+        const sentItem = stood && late.item ? late.item : sentLaunch(own, text, route, dictated, { viaFrom: from });
         if (!late){
           ta.value = ""; own.tick();
           composeTurn(b.id, own);   // and so does a send from the small card

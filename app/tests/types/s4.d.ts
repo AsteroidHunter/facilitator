@@ -358,6 +358,8 @@ interface SendByAgentStoredMessage extends MessageSender {
   text: string;
   ts: number;
   via?: string;
+  // where the dictation begins in its words (send-dictation.test), kept with a dictation via alone
+  via_from?: number;
   op?: string;
 }
 // a card in state.json, as send-by-agent.test reads it: its id and its queued messages

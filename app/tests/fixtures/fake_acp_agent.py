@@ -288,7 +288,13 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            reply of its own on the card the task was started for when "post" is
                            true, its words ("text", or "Result of NAME."), its result (origin
                            task-notification naming the task's run, or no run when "no_run" is
-                           true) and a usage report with its cost, after "seconds" when given. A
+                           true) and a usage report with its cost, after "seconds" when given.
+                           "error" and "summary" make the end a failed worker's as Claude Code reports
+                           it when the worker's own requests failed: with "error" a task_updated
+                           (patch status and error) goes before the task_notification, whose summary is
+                           the "summary" given, else "NAME STATUS"; "cycle_error": true makes the cycle
+                           one whose model call failed (its result has is_error true and names no run,
+                           and no words or reply come), as Claude Code's cycle on a dead network. A
                            prompt whose last line holds "finish NAME meanwhile" ends that task
                            (completed) inside its turn, with no cycle of its own. The file is
                            removed once read
@@ -1295,7 +1301,10 @@ def start_task(text, name, kind, card=None):
     save_tasks()
 
 
-def end_task(name, status="completed"):
+def end_task(name, status="completed", error=None, summary=None):
+    """A task ends: Claude Code's task_notification (status, and summary, "NAME STATUS" unless given), and before it,
+    when error is given, the task_updated that carries the same end with the error's words, as Claude Code sends
+    for a worker that failed."""
     one = TASKS[name]
     if one["kind"] == "thread":
         # a subagent's end as the Codex adapter reports it: an activity call, completed (interrupted when stopped)
@@ -1308,9 +1317,12 @@ def end_task(name, status="completed"):
         one["ended"] = True
         save_tasks()
         return
+    if error is not None:
+        raw({"type": "system", "subtype": "task_updated", "task_id": one["task"], "run_id": one["run"],
+             "patch": {"status": status, "error": error}})
     raw({"type": "system", "subtype": "task_notification", "task_id": one["task"], "tool_use_id": one["run_call"],
          "run_id": one["run"], "status": status, "output_file": "/nowhere/%s.output" % one["task"],
-         "summary": "%s %s" % (name, status), "uuid": "n-" + one["task"], "session_id": CURRENT[0]})
+         "summary": summary or "%s %s" % (name, status), "uuid": "n-" + one["task"], "session_id": CURRENT[0]})
     one["ended"] = True
     send_live()
     save_tasks()
@@ -1323,6 +1335,12 @@ def cycle(name, said):
     # the model thinks first, as the Claude agent's cycle begins
     update({"sessionUpdate": "agent_thought_chunk", "messageId": "ct%d" % COUNT[0],
             "content": {"type": "text", "text": "The task ended."}})
+    if said.get("cycle_error"):
+        # the cycle's model call failed on a dead network: its result is an error and names no run
+        raw({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 1,
+             "origin": {"kind": "task-notification"}, "result": "", "session_id": CURRENT[0],
+             "uuid": "res-%d" % COUNT[0]})
+        return
     if said.get("seconds"):
         time.sleep(float(said["seconds"]))
     if said.get("cycle_blocked"):
@@ -1417,7 +1435,7 @@ def idle_workers():
                  "owned_by_subagent": True, "tool_use_id": "tu" + one["owned"], "description": "npm run build",
                  "is_backgrounded": True, "parent_task_id": one["task"], "task_type": "local_bash",
                  "uuid": "u-" + one["owned"], "session_id": CURRENT[0]})
-        end_task(name, said.get("status") or "completed")
+        end_task(name, said.get("status") or "completed", said.get("error"), said.get("summary"))
         if said.get("cycle", True) and TASKS[name]["kind"] != "thread":
             cycle(name, said)
         touched = touched or said.get("touch")

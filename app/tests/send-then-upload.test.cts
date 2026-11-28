@@ -203,6 +203,28 @@ test("the record is written to the store at the press, and cleared once the mess
   assert.equal((await kept.all()).length, 0, "nothing of a message that has gone is kept");
 });
 
+test("where the dictation begins is kept with the record, and is there again for the page that reads it back", async () => {
+  const first = makePage(), el = card(first);
+  const store = first.ctx.outboxMemoryStore();
+  first.ctx.outboxStoreUse(store);
+  first.ctx.trayAdd("c1", [file("clip.mp4", 3000, "video/mp4")]);
+  const words = "About the clip, I think it is good";
+  first.ctx.outboxStart(el, "c1", "op-1", words, { dictated: true, from: words.indexOf("I think") });
+  await tick();
+  const [saved] = await store.all();
+  assert.deepEqual(saved.extra, { dictated: true, from: 16 }, "the stored record lost where the dictation begins");
+  const second = makePage(store);
+  await second.ctx.outboxLoad();
+  const [back] = vm.runInContext("OUTBOX", second.ctx);
+  assert.deepEqual([back.typed, back.extra.dictated, back.extra.from], [words, true, 16]);
+  assert.equal(words.slice(back.extra.from), "I think it is good");
+  // a record from an older page has none
+  const older = makePage(), olderEl = card(older);
+  older.ctx.trayAdd("c1", [file("clip.mp4", 3000, "video/mp4")]);
+  const bare = older.ctx.outboxStart(olderEl, "c1", "op-2", words, { dictated: true });
+  assert.equal(bare.extra.from, undefined);
+});
+
 // ---- order -----------------------------------------------------------------------------
 test("a send behind one that waits on its files goes after it, whatever it holds, and another card is not held", async () => {
   const page = makePage(), el = card(page), other = card(page, "c2");

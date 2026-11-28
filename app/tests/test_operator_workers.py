@@ -74,6 +74,16 @@ folder.
             form (opus-irm15.2, its workers' names of either form) keeps them
             through a restart onto the form now, and the next card is told the
             day in that form once
+  dropped   a worker whose own requests failed on a dropped network (Claude Code ends it failed, with
+            "Agent terminated early due to an API error" and the network's words) is cut off, not
+            finished: nothing is posted for it, its card stays at work, the record names it, and
+            once the connection to the agent's server is back and the agent is quiet the agent is
+            told, in a message with no card attached, to carry it on (the quit's rules, with the
+            words that the connection was lost and is back); a worker the agent carried on itself
+            first is not named; any other failure, and a worker whose name only holds network
+            words, ends as before; a quit between the death and the telling carries it on through
+            the restart's message; a worker a drop killed before a slow-internet restart is named
+            in that card's crash message
   cycles    the operator's side with a real client and no program or board:
             a report whose words came after a card's message was sent is posted
             on its worker's card, and the card keeps only its own answer; an end
@@ -87,6 +97,7 @@ import calendar
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -1492,6 +1503,241 @@ class Workers(unittest.TestCase):
         self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
         self.assertEqual(self.workers_recorded(lane), [])
         self.assertEqual(lanes.mid_turn(self.folder), [])
+
+    # -- workers a dropped network killed
+    NET = ("Agent terminated early due to an API error: API Error: Can't reach the API server \u2014 check your "
+           "internet or DNS (ENOTFOUND) (error type server_error)")
+
+    def dead_port(self):
+        """A port of this machine with nothing listening on it: the agent's own server while the network is down."""
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        return port
+
+    def come_back(self, port):
+        """Something listens on port: the network is back."""
+        up = socket.socket()
+        up.bind(("127.0.0.1", port))
+        up.listen(5)
+        self.addCleanup(up.close)
+
+    def quick_backoff(self):
+        quick = mock.patch.object(lanes, "BACKOFF", (0.2,))
+        quick.start()
+        self.addCleanup(quick.stop)
+
+    def killed(self, name="alpha", **said):
+        """The worker ends as Claude Code ends one whose own requests failed on the dead network: failed, the words
+        in its task_updated and its notification, and no cycle of the agent's own (that one failed on the network)."""
+        said.setdefault("cycle", False)
+        self.end(name, status="failed", error=self.NET, summary='Agent "%s" failed: ' % name + self.NET, **said)
+
+    def operator_messages(self, since=0):
+        return [p for p in self.prompts_seen()[since:] if p.startswith("This message is from Facilitator's operator")]
+
+    def drop_and_come_back(self, name, **said):
+        """A worker alpha for a card dies of the drop while the agent's server is down; the agent is told nothing
+        and nothing is posted for as long as it stays down; then the connection is back. (Lanes, lane, card, the
+        worker as the record keeps it, how many prompts the agent had, the port)."""
+        port = self.dead_port()
+        self.quick_backoff()
+        mine, lane, _ = self.started(name, {"server": ("127.0.0.1", port)})
+        card = self.worker(lane, "alpha")
+        orchestrator = mine._running[lane]
+        sent = len(self.prompts_seen())
+        alpha = self.one(card, "alpha", 1)
+        self.killed("alpha", **said)
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [alpha], 15), self.entry(lane))
+        # the network stays down for longer than the agent must be quiet: nothing is told, nothing is posted, the card
+        # stays at work, the agent does not go off, and the record names the worker as cut off
+        time.sleep(5)
+        self.assertEqual(self.prompts_seen()[sent:], [])
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
+        self.assertEqual(orchestrator.live_cards(), {card})
+        self.assertFalse(orchestrator._nothing_running(hold=False))
+        self.assertIn("_dropped", [name for name, _ in orchestrator._blockers(False)])
+        self.assertEqual(self.workers_recorded(lane), [], "no result is kept for it")
+        self.assertTrue([n for n in mine.notes if "a worker was cut off by a network drop, so the agent is told to "
+                         "carry it on once the connection is back (lane %s)" % lane in n], mine.notes[-6:])
+        self.assertEqual(len([n for n in mine.notes if "the network to the agent's server is down, so workers a drop "
+                              "stopped wait for it (lane %s)" % lane in n]), 1, "said once")
+        self.assertFalse([n for n in mine.notes if "a worker was stopped" in n])
+        self.come_back(port)
+        return mine, lane, card, alpha, sent
+
+    def test_a_worker_a_network_drop_killed_is_carried_on_once_the_connection_is_back_and_posts_nothing_meanwhile(self):
+        mine, lane, card, alpha, sent = self.drop_and_come_back("dropped")
+        told = cards.workers_cut_off_text(card, [alpha], "fake", cause=cards.NETWORK_CUT)
+        self.assertIn("- alpha (agent ID a1)", told)
+        self.assertNotIn("Facilitator quit", told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), (self.prompts_seen()[-2:], mine.notes[-5:]))
+        # exactly one message, and no "check the result"
+        self.assertEqual(self.prompts_seen()[sent:], [told])
+        # the fake carries it on: a new run of the same task, which the record names, for the same card
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [alpha], 30), self.workers_recorded(lane))
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.assertTrue(until(lambda: self.settled(lane), 20))
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
+        self.assertTrue([n for n in mine.notes if "told an agent to carry on 1 worker(s) a network drop stopped "
+                         "(lane %s)" % lane in n], mine.notes[-6:])
+        self.assertEqual(mine._running[lane].live_cards(), {card}, "the carried-on worker runs for the card")
+        # when its new run ends, the result is posted on the card, once
+        self.end("alpha", text="Alpha finished after the drop.")
+        self.rows_are(card, ["ECHO: please start a background worker called alpha", "Alpha finished after the drop."])
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10), self.workers_recorded(lane))
+        time.sleep(3)
+        self.assertEqual(self.prompts_seen()[sent:], [told], "nothing more was told")
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha",
+                                           "Alpha finished after the drop."])
+        self.assertEqual(mine._running[lane].live_cards(), set())
+
+    def test_the_agents_own_cycle_failing_on_the_dead_network_changes_nothing_for_a_worker_a_drop_killed(self):
+        mine, lane, card, alpha, sent = self.drop_and_come_back("dropped-cycle", cycle=True, cycle_error=True)
+        told = cards.workers_cut_off_text(card, [alpha], "fake", cause=cards.NETWORK_CUT)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), (self.prompts_seen()[-2:], mine.notes[-5:]))
+        self.assertEqual(self.prompts_seen()[sent:], [told])
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [alpha], 30), self.workers_recorded(lane))
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
+
+    def test_a_worker_the_agent_carried_on_itself_before_it_was_told_is_not_named_and_posts_nothing(self):
+        port = self.local_port_up()
+        self.quick_backoff()
+        with mock.patch.object(lanes, "WORKER_SETTLE", 6):
+            mine, lane, _ = self.started("dropped-itself", {"server": ("127.0.0.1", port)})
+            card = self.worker(lane, "alpha")
+            sent = len(self.prompts_seen())
+            alpha = self.one(card, "alpha", 1)
+            self.killed("alpha")
+            self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [alpha], 15),
+                            self.entry(lane))
+            # the agent read Claude Code's own note of the failure and carries the worker on in a turn of its own
+            other = self.say(lane, "Carry on", "carry on with:\n- alpha (agent ID a1)")
+            self.assertTrue(until(lambda: self.workers_recorded(lane) == [alpha], 30), self.prompts_seen()[sent:])
+            self.assertEqual(self.reply_of(other), "ECHO: - alpha (agent ID a1)")      # the fake echoes the last line
+            self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+            self.assertTrue([n for n in mine.notes if "the agent carried on a worker a network drop stopped by "
+                             "itself, so it is not told of it (lane %s)" % lane in n], mine.notes[-6:])
+            time.sleep(9)       # past the time the agent is given before it is told
+            self.assertEqual(self.operator_messages(sent), [])
+            self.assertFalse([n for n in mine.notes if "told an agent to carry on" in n])
+            self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
+            self.assertEqual(mine._running[lane].live_cards(), {card})
+            self.end("alpha", text="Alpha finished.")
+            self.rows_are(card, ["ECHO: please start a background worker called alpha", "Alpha finished."])
+
+    def local_port_up(self):
+        """A port with something listening on it: the agent's server, reachable."""
+        port = self.dead_port()
+        self.come_back(port)
+        return port
+
+    def test_a_card_the_board_no_longer_shows_takes_no_message_and_leaves_the_list(self):
+        port = self.dead_port()
+        self.quick_backoff()
+        mine, lane, _ = self.started("dropped-gone", {"server": ("127.0.0.1", port)})
+        card = self.worker(lane, "alpha")
+        orchestrator = mine._running[lane]
+        sent = len(self.prompts_seen())
+        self.killed("alpha")
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [self.one(card, "alpha", 1)], 15))
+        self.come_back(port)
+        with mock.patch.object(orchestrator, "_ref_of", lambda _: None):
+            self.assertTrue(until(lambda: [n for n in mine.notes if "workers a network drop stopped were started "
+                                           "for a card the board no longer shows, so the agent is not told of them "
+                                           "(lane %s)" % lane in n], 30), mine.notes[-6:])
+            self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 10), self.entry(lane))
+            self.assertTrue(until(lambda: orchestrator.live_cards() == set(), 10))
+        time.sleep(1)
+        self.assertEqual(self.prompts_seen()[sent:], [])
+
+    # -- any other end is as before
+    def test_a_worker_that_failed_for_any_other_reason_is_told_as_before_and_a_name_with_network_words_is_no_drop(self):
+        port = self.dead_port()     # even with the network down, these are not drops
+        self.quick_backoff()
+        mine, lane, _ = self.started("not-dropped", {"server": ("127.0.0.1", port)})
+        first = self.worker(lane, "alpha", "First job")
+        second = self.worker(lane, "beta", "Second job")
+        third = self.worker(lane, "gamma", "Third job")
+        overloaded = "Agent terminated early due to an API error: API Error: 529 Overloaded (error type overloaded)"
+        self.end("alpha", status="failed", error=overloaded, summary='Agent "alpha" failed: ' + overloaded, cycle=False)
+        told = cards.late_text(first, [("alpha", "failed")])
+        self.assertIn("(failed)", told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 40), (self.prompts_seen()[-2:], mine.notes[-5:]))
+        # a worker whose name holds network words, failed with other words
+        other = ('Agent "Connection refused bug" failed: Agent terminated early due to an API error: API Error: 400 '
+                 'Bad Request')
+        self.end("beta", status="failed", summary=other, cycle=False)
+        told = cards.late_text(second, [("beta", "failed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 40), (self.prompts_seen()[-2:], mine.notes[-5:]))
+        # the network's words from a worker that was stopped (by the person or the agent) stay stopped: nothing is told
+        sent = len(self.prompts_seen())
+        self.end("gamma", status="stopped", error=self.NET, summary='Agent "gamma" stopped: ' + self.NET, cycle=False)
+        self.assertTrue(until(lambda: [n for n in mine.notes if "a worker was stopped, so nothing is posted for it"
+                                       in n], 20), mine.notes[-5:])
+        time.sleep(4)
+        self.assertEqual(self.prompts_seen()[sent:], [])
+        self.assertFalse([n for n in mine.notes if "cut off by a network drop" in n])
+        self.assertEqual((self.entry(lane) or {}).get("cut_off_workers") or [], [])
+        self.assertEqual(self.rows(third), ["ECHO: please start a background worker called gamma"])
+
+    # -- a quit, a restart
+    def test_a_quit_between_the_death_and_the_telling_carries_the_worker_on_in_the_restarts_message_with_no_check_the_result(self):
+        port = self.dead_port()
+        self.quick_backoff()
+        mine, lane, _ = self.started("dropped-quit", {"server": ("127.0.0.1", port)})
+        card = self.worker(lane, "alpha")
+        alpha = self.one(card, "alpha", 1)
+        self.killed("alpha")
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [alpha], 15), self.entry(lane))
+        self.assertEqual(lanes.mid_turn(self.folder), [lane], "a restart would wait for it")
+        again = self.restarted(mine)
+        self.assertEqual(again.running(), [lane], again.notes)
+        told = cards.workers_cut_off_text(card, [alpha], "fake")        # the quit's own words
+        self.assertIn("Facilitator quit while workers you started for card %s were running" % card, told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 40), (self.prompts_seen()[-2:], again.notes[-5:]))
+        self.assertFalse([p for p in self.prompts_seen() if "Check the result" in p], "no message that says it ended")
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [alpha], 30), self.workers_recorded(lane))
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
+        self.end("alpha", text="Alpha finished after the restart.")
+        self.rows_are(card, ["ECHO: please start a background worker called alpha", "Alpha finished after the restart."])
+
+    def test_a_worker_a_drop_killed_before_a_slow_internet_restart_is_named_in_the_crash_message_of_its_card(self):
+        trouble = self.root / ("turn-error-%d.json" % Workers.count)
+        trouble.write_text(json.dumps({"left": 1, "kind": "network"}))
+        port = self.local_port_up()     # the server answers: the failed turn is an ordinary failure, a quiet restart
+        self.quick_backoff()
+        mine, lane, _ = self.started("dropped-slow", {"server": ("127.0.0.1", port), "limit_error": "claude"},
+                                     FAKE_ACP_TURN_ERROR=str(trouble))
+        card = self.worker(lane, "alpha")
+        alpha = self.one(card, "alpha", 1)
+        with mock.patch.object(lanes, "WORKER_SETTLE", 60):
+            # its own requests timed out, the words Claude Code ends a worker with on a slow connection
+            slow = ("Agent terminated early due to an API error: API Error: Request timed out \u2014 check your "
+                    "connection (error type server_error)")
+            self.end("alpha", status="failed", error=slow, summary='Agent "alpha" failed: ' + slow, cycle=False)
+            self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [alpha], 15),
+                            self.entry(lane))
+            # then a turn on the same card fails with network words while the server answers
+            sent = len(self.prompts_seen())
+            self.board.say(card, "please fail here")
+            cause = cards.cause_words("the agent refused: Internal error: API Error: Can't reach the API server "
+                                      "(ENOTFOUND)", "fake")
+            self.assertTrue(until(lambda: [p for p in self.prompts_seen()[sent:] if p.startswith("Card %s" % card)
+                                           and "- alpha (agent ID a1)" in p], 60),
+                            (self.prompts_seen()[sent:], mine.notes[-6:]))
+        crash = [p for p in self.prompts_seen()[sent:] if p.startswith("Card %s" % card) and "(agent ID a1)" in p][-1]
+        self.assertIn("These workers were running when it stopped, and stopped with it:\n\n- alpha (agent ID a1)", crash)
+        self.assertIn("with the SendMessage tool, with to set to its agent ID", crash)
+        self.assertIn(cards.CARRY_ON.replace("Facilitator quit", cause[:1].upper() + cause[1:]), crash)
+        self.assertEqual(crash.count("- alpha (agent ID a1)"), 1, "named once")
+        # the agent carried it on, and no separate message names it again
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [alpha], 40), self.workers_recorded(lane))
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.assertEqual(self.operator_messages(sent), [])
+        self.assertFalse([p for p in self.prompts_seen() if "Check the result" in p])
 
 
 class Cycles(unittest.TestCase):

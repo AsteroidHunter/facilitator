@@ -114,7 +114,7 @@ Endpoints:
                                could still be sending means it never landed; a
                                much later query cannot tell a never-landed id
                                from one whose receipt has since aged out
-  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation|allow|another][&step=ID][&by=agent][&agent=NAME][&op=OP][&device=mac-narrow][&stay=1] -> body = the message text (plain text).
+  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation|allow|another][&from=N][&step=ID][&by=agent][&agent=NAME][&op=OP][&device=mac-narrow][&stay=1] -> body = the message text (plain text).
                                via states where it was typed: mini is the small
                                card in the corner, voice is words spoken through
                                the voice layer (app/voice), whose reply is read
@@ -131,6 +131,16 @@ Endpoints:
                                any older caller land exactly as before. A card
                                sent a voice message is never held for typing
                                (see /wait).
+                               from=N, read only beside a dictation via and only
+                               as a plain whole number, is where the dictation
+                               begins in the body as sent: the index of the first
+                               character the reader dictated. The board moves it
+                               through the curse word swap, keeps it as the
+                               message's via_from when it points at a character
+                               of the kept words that is not white space, and
+                               drops it quietly otherwise (the message is still
+                               dictated). The pages draw the microphone before
+                               that character (viaFrom, pendingViaFrom).
                                device=mac-narrow is the one thing a page says of
                                where the message came from: the phone page in the
                                Mac's narrow window. The board works out the rest
@@ -7042,6 +7052,12 @@ def _pending_via(m: dict) -> str | None:
     return m["via"] if m.get("via") in STEP_PICKS and not _sender(m) else None
 
 
+def _pending_via_from(m: dict):
+    """Where the dictation begins in a queued message, as the pages read it
+    beside pendingVia (_dictated): None for any message that has no place."""
+    return _dictated(m).get("viaFrom")
+
+
 def _post_steps(q: Query, text: str):
     """The lane's operator hands the board blocked steps for a card: under a stage
     name (stage=NAME), for the reply that names it to take, or owed to the card
@@ -8212,12 +8228,18 @@ def _dictated(m: dict) -> dict:
     """{"via": "dictation"} for a message the reader sent with words speech to
     text put in the reply box still in it (DICTATION_VIAS: the big card and the
     phone, or the small card), for every place the pages draw the message, whose
-    bubble shows a small microphone before its first word. Nothing for any other
-    message: a typed one, one spoken through the voice layer (via=voice), which
-    keeps what it shows, an agent's, which wears the robot, and every record from
-    before the field."""
+    bubble shows a small microphone before the first word they dictated. With
+    viaFrom, where that word stands in the message's words, when the board kept
+    it (via_from, from /send's from=): a message from before it has none, and
+    its bubble reads its words for the place. Nothing for any other message: a
+    typed one, one spoken through the voice layer (via=voice), which keeps what
+    it shows, an agent's, which wears the robot, and every record from before
+    the field."""
     if m.get("via") not in DICTATION_VIAS or _sender(m):
         return {}
+    at, text = m.get("via_from"), m.get("text")
+    if isinstance(at, int) and not isinstance(at, bool) and 0 <= at < len(text if isinstance(text, str) else ""):
+        return {"via": "dictation", "viaFrom": at}
     return {"via": "dictation"}
 
 
@@ -8272,6 +8294,8 @@ def _handed_record(m: dict) -> dict:
     rec = {"mid": m.get("mid"), "text": m.get("text", ""), "ts": m.get("ts", 0)}
     if m.get("via"):
         rec["via"] = m["via"]
+    if "via_from" in m:
+        rec["via_from"] = m["via_from"]
     rec.update(_sender(m))
     # where it was sent from and how, for the daily counts and a later chart
     # alone; _answered_out and every other reading leave them out
@@ -9536,6 +9560,9 @@ def _phone_box(b: dict) -> dict:
         # "dictation" for each one sent with dictated words in it, null for
         # any other: its row carries the microphone (_dictated)
         "pendingVia": [_pending_via(m) for m in b["pending"]],
+        # where the dictation begins in each, one to one, null for a message that
+        # recorded none (_pending_via_from)
+        "pendingViaFrom": [_pending_via_from(m) for m in b["pending"]],
         # where each queued message stands with the agent, and what a saved
         # note has already taken toward the answer still to come (_pending_states)
         "pendingStates": _pending_states(b),
@@ -9888,6 +9915,7 @@ def _ui_state() -> dict:
                 # "dictation" for each sent with dictated words in it, null for
                 # any other, one to one: its row carries the microphone
                 "pendingVia": [_pending_via(m) for m in b["pending"]],
+                "pendingViaFrom": [_pending_via_from(m) for m in b["pending"]],
                 # where each queued message stands with the agent, one entry per
                 # pendingTexts entry: sent or delivered, and the messages a
                 # saved note has already taken toward the answer still to come,
@@ -13513,16 +13541,24 @@ def _curse_free(text: str) -> str | None:
     """The reader's words as they are to be kept: with the switch off, as
     sent; with it on, with their curse words replaced, or None when the word
     list cannot be read. Takes _settings_lock, so callers do not hold _lock."""
+    return _curse_kept(text, 0)[0]
+
+
+def _curse_kept(text: str, at: int) -> tuple:
+    """_curse_free, with the place of one character of the words as sent (at)
+    moved to where that character stands in the words kept
+    (expletives.mask_from); (None, at) when the word list cannot be read.
+    Takes _settings_lock, so callers do not hold _lock."""
     with _settings_lock:
         on = _settings_file()["values"].get(EXPLETIVES_SETTING) == "1"
     if not on or not text:
-        return text
+        return text, at
     try:
         import expletives
-        return expletives.mask(text)
+        return expletives.mask_from(text, at)
     except (ImportError, OSError, ValueError) as e:
         _error("expletivesfail", reason=getattr(e, "strerror", None) or type(e).__name__)
-        return None
+        return None, at
 
 
 def _get_expletives(q: Query, _):
@@ -13642,9 +13678,17 @@ def _post_send(q: Query, text: str):
     # the words to keep: the reader's lose their curse words while the switch
     # is on (_curse_free), an agent's are kept as they came. Read before the
     # board's lock, since the switch is behind the settings' own
-    kept = text if by else _curse_free(text)
+    # and where the reader's dictation begins in them: from=N beside a dictation via, a plain
+    # whole number, moved through the same swaps (_curse_kept) so it indexes the kept words.
+    # one that does not point at a character of them that is not white space is dropped, and
+    # the message is dictated all the same
+    place = q.one("from") if via in DICTATION_VIAS and not by else ""
+    place = int(place) if re.fullmatch(r"[0-9]{1,9}", place or "") else -1
+    kept, place = (text, place) if by else _curse_kept(text, place)
     if kept is None:
         return 503, {"error": EXPLETIVES_UNREADABLE}
+    if not 0 <= place < len(kept) or kept[place].isspace():
+        place = -1
     with _lock:
         # the sender joins the payload only when there is one, so the reader's
         # own sends keep the fingerprint their receipts were committed under.
@@ -13701,6 +13745,11 @@ def _post_send(q: Query, text: str):
         # card, any older sender) stores exactly what it always did
         if via:
             msg["via"] = via
+        # where the reader's dictation begins in the kept words, only with a dictation
+        # via and only when it points at a character (see above), so every message
+        # stored before the field, and every typed one, reads exactly as it did
+        if place >= 0:
+            msg["via_from"] = place
         # who sent it, separate from where: by=agent is an agent that put the
         # message on the card (every agent's send, and a page's that says
         # by=agent), with its name in agent when it gave one. the reader's own
@@ -13774,6 +13823,7 @@ def _post_send(q: Query, text: str):
         _log("user", bid, text, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
              **({"op": op} if op else {}), **({"refs": refs} if refs else {}), **_sender(msg),
              **({"via": via} if _dictated(msg) or pick else {}),
+             **({"via_from": place} if place >= 0 and _dictated(msg) else {}),
              **({**sent_from, "words": _word_count(text)} if sent_from else {}))
         _link_refs(box, refs, agent, msg["ts"], _card_ref_kinds(text))
         _save()

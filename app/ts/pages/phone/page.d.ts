@@ -156,6 +156,10 @@ interface PhoneSendOp extends PhoneOpBase {
   // which every try says to the board and its row shows; or a tap on a button of the Stopped
   // box ("allow" or "another"), which every try says to the board with the step it answers
   via?: "dictation" | "allow" | "another";
+  // where the dictation begins among its words (ComposeFormat.dictatedFrom), which every try
+  // says to the board (from=), and among the words saved when those are not the words typed
+  viaFrom?: number;
+  savedFrom?: number;
   // the step a button's tap answers (via allow or another): kept with the operation, so a send
   // tried again after a reload or a lost answer says the same to the board
   step?: string;

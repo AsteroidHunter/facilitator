@@ -23,7 +23,11 @@ that need no board.
             task messages name it; a Codex thread) until each ends, and a
             command's task is none of them; the line the agent is told after
             its program stopped names why and the subagents; the reason is said
-            by its exit status and last words
+            by its exit status and last words; the message that tells the agent a
+            network drop stopped its workers while it lived on (cards.NETWORK_CUT)
+            says the connection to Anthropic's server was lost and is back, never
+            that Facilitator quit or that the agent is running again, and keeps its
+            handoff form
 
     python3 -B -m unittest tests/test_crash_notices.py -v
 """
@@ -326,6 +330,46 @@ class Cause(unittest.TestCase):
             self.assertNotIn("the quit", text)
             self.assertIn("the connection to", text)
         self.assertIn("Your agent is running again:", cards.workers_cut_off_text("c1", [], "claude", cause=cause))
+
+    def test_workers_a_network_drop_stopped_while_the_agent_lived_on_are_told_the_connection_is_back(self):
+        workers = [{"name": "alpha", "id": "a1", "card": "m5", "call": "toolu_w1"}]
+        text = cards.workers_cut_off_text("m5", workers, "claude", cause=cards.NETWORK_CUT)
+        self.assertEqual(cards.NETWORK_CUT, "the connection to Anthropic's server was lost")
+        self.assertTrue(text.startswith(
+            "This message is from Facilitator's operator, not from a card. The connection to Anthropic's server was "
+            "lost while workers you started for card m5 were running, which stopped them part-way. The connection is "
+            "back:\n\n- alpha (agent ID a1)\n\nFor each worker in the list:\n"), text)
+        self.assertIn('with the SendMessage tool, with to set to its agent ID: "The connection to Anthropic\'s server '
+                      'was lost while you were working, which stopped you part-way. Your last step may have run '
+                      'partly or not at all, so check what it did before you run it again. Then carry on with your '
+                      'task."', text)
+        self.assertIn('this added: "A worker on this job was stopped part-way when the connection to Anthropic\'s '
+                      'server was lost. Check what it left (its branch, files and commits) and carry on from there '
+                      'instead of starting over."', text)
+        self.assertTrue(text.endswith(cards.CUT_OFF_END % "m5"), text)
+        # the agent never stopped, and nothing quit
+        for words in ("Facilitator quit", "Facilitator is open again", "Your agent is running again", "the quit"):
+            self.assertNotIn(words, text)
+        # a worker with no ID recorded is still named, and the rules are the same
+        self.assertIn("- alpha (its agent ID is in the result of the call that started it)",
+                      cards.workers_cut_off_text("m5", [{"name": "alpha"}], "claude", cause=cards.NETWORK_CUT))
+
+    def test_the_handoff_form_of_the_message_still_works_for_workers_a_network_drop_stopped(self):
+        workers = [{"name": "alpha", "id": "a1", "card": "m5"}]
+        handoff = ([("alpha", "m5", "/handoffs/worker-alpha.md", False)], "20261127", 10)
+        text = cards.workers_cut_off_text("m5", workers, "claude", cause=cards.NETWORK_CUT, handoff=handoff)
+        self.assertIn("The connection to Anthropic's server was lost while workers you started for card m5 were "
+                      "running, which stopped them part-way. The connection is back:\n\n- alpha (agent ID a1)", text)
+        self.assertIn("This conversation is due for a handoff", text)
+        self.assertIn("/handoffs/worker-alpha.md", text)
+        self.assertIn("The connection to Anthropic's server was lost while you were working, which stopped you "
+                      "part-way.", text)
+        self.assertTrue(text.endswith(cards.CUT_OFF_HANDOFF_END), text)
+        for words in ("Facilitator quit", "Your agent is running again", "the quit"):
+            self.assertNotIn(words, text)
+        # the paragraph inside a card's hand-over keeps its own words for a cause
+        self.assertIn("The connection to Anthropic's server was lost while you were working",
+                      cards.workers_paragraph(workers, "claude", cards.NETWORK_CUT))
 
     def test_a_program_that_stopped_and_any_other_failure_are_named(self):
         self.assertEqual(cards.cause_words("the agent's program ended (exit 1): Error: broke"),

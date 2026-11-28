@@ -51,7 +51,9 @@ of the board on a free port in a /tmp folder, never 8877.
             no result of its own while later prompts were open was folded into
             them; a worker's end while background work of its own runs is a
             pause, told once, and only a later run's end ends the worker; a
-            worker's request and blocked step name the worker; a
+            worker's request and blocked step name the worker; a worker that
+            failed is told with Claude Code's own words for it (its task_updated
+            error, or its notification's summary), none for any other end; a
             client that does not take them keeps no cycle
   limit     a refused request keeps the error's data and its own message
             (AcpError.data, .said); only the plan's own usage-limit error is a
@@ -61,7 +63,8 @@ of the board on a free port in a /tmp folder, never 8877.
             against fails until they are re-checked), and Codex's, code -32603 with usageLimitExceeded in the
             error's data; a rate limit, a near-miss sentence, another code, a
             closed program and an unknown agent are not, through the stand-ins'
-            real answers too
+            real answers too; a worker that failed because its own requests failed on
+            a dropped network is told apart by Claude Code's words for it (worker_network_lost)
   history   a session/load hands each update of the history it sends back, in order, to the
             sink resume_session is given (and to nothing else, on_update and the limits file
             included), only while the load is under way and only for the loaded session; a
@@ -919,11 +922,18 @@ CLAUDE_PREFIXES = ("You've hit your", "You've reached your", "You're out of usag
                    "Fable 5 requires usage credits", "You're out of extra usage",
                    "Your seat type doesn't include extra usage")
 INTERNAL = "Internal error: "
+WORKER_API = "Agent terminated early due to an API error: "
 
 
 def refused(said, code=-32603, data=None):
     """The AcpError a refused request gives, built as the client builds it."""
     return acp.AcpError("the agent refused: %s" % said, code=code, data=data, said=said)
+
+
+# the words Claude Code ends a worker with when its own requests failed on a dropped network: its task_updated's
+# error, and its task_notification's summary, which starts with the worker's name (Nov 23 and Nov 25 records)
+NET = ("Agent terminated early due to an API error: API Error: Can't reach the API server \u2014 check your "
+       "internet or DNS (ENOTFOUND) (error type server_error)")
 
 
 class PlanLimit(FakeAgent):
@@ -1078,6 +1088,30 @@ class PlanLimit(FakeAgent):
             self.assertIs(acp.network_lost("claude", error), False)
         self.assertIs(acp.network_lost(None, refused(INTERNAL + "Connection lost")), False)
         self.assertIs(acp.network_lost("fake", refused(INTERNAL + "Connection lost")), False)
+
+    def test_a_workers_own_words_for_a_failure_tell_a_dropped_network_by_what_follows_the_api_error_start(self):
+        real = "Agent \"auto-block step 7\" failed: " + NET
+        for words in (NET, real,
+                      WORKER_API + "API Error: Connection refused \u2014 a firewall or proxy may be blocking it (ECONNREFUSED)"):
+            with self.subTest(words=words):
+                self.assertIs(acp.worker_network_lost(words), True)
+        for words in acp.CLAUDE_NETWORK_WORDS:
+            with self.subTest(phrase=words):
+                self.assertIs(acp.worker_network_lost(WORKER_API + "API Error: " + words + " (ENOTFOUND)"), True)
+
+    def test_a_usage_limit_and_every_other_worker_failure_are_not_a_dropped_network(self):
+        for words in (None, "", 7, ["Connection refused"],
+                      WORKER_API + "You've hit your limit \u00b7 resets 3pm",
+                      WORKER_API + "API Error: 529 Overloaded",
+                      WORKER_API + "something broke",
+                      "Agent \"Connection refused bug\" failed: " + WORKER_API + "API Error: 400 Bad Request",
+                      "Agent \"Can't reach the API server\" failed: " + WORKER_API + "something broke",
+                      "Agent \"Connection refused bug\" failed: it ran out of room",
+                      "API Error: Connection lost",                  # not a worker's ending: no API error start
+                      "Connection lost",
+                      "ENOTFOUND, then " + WORKER_API + "something broke"):     # words before the start never count
+            with self.subTest(words=words):
+                self.assertIs(acp.worker_network_lost(words), False)
 
     def test_a_codex_connection_error_is_a_dropped_network_and_its_usage_limit_is_not(self):
         # the object form is what Turn.cut_off gives (the retry notice's codexErrorInfo); the adapter sends no
@@ -2234,6 +2268,63 @@ class Workers(unittest.TestCase):
         self.live(client, ("a1", "r2", None, "local_agent"))
         self.end(client, "toolu_A", "a1", "r2")
         self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED), ("toolu_A", "r2", "completed")])
+
+    def test_a_workers_failed_end_carries_claude_codes_words_for_it_and_any_other_end_none(self):
+        client = self.client()
+        # failed, told by its task_updated: the patch's error
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        self.raw(client, type="system", subtype="task_updated", task_id="a1", run_id="r1",
+                 patch={"status": "failed", "error": NET})
+        self.assertEqual(self.ended, [("toolu_A", "r1", "failed")])
+        self.assertEqual(self.end_infos[-1][1]["error"], NET)
+        # the notification that follows repeats it: told once
+        self.raw(client, type="system", subtype="task_notification", task_id="a1", tool_use_id="toolu_A",
+                 run_id="r1", status="failed", output_file="/nowhere", summary='Agent "Build the parser" failed: ' + NET)
+        self.assertEqual(len(self.ended), 1)
+        # failed, told by its notification alone: the summary
+        self.start(client, "toolu_B", "b1", "r2", "Fix the docs")
+        summary = 'Agent "Fix the docs" failed: ' + NET
+        self.raw(client, type="system", subtype="task_notification", task_id="b1", tool_use_id="toolu_B",
+                 run_id="r2", status="failed", output_file="/nowhere", summary=summary)
+        self.assertEqual(self.end_infos[-1][1]["error"], summary)
+        self.assertIs(acp.worker_network_lost(self.end_infos[-1][1]["error"]), True)
+        # failed with no words, or words that are no string: none
+        self.start(client, "toolu_C", "c1", "r3", "Write the docs")
+        self.raw(client, type="system", subtype="task_updated", task_id="c1", run_id="r3", patch={"status": "failed"})
+        self.assertIsNone(self.end_infos[-1][1]["error"])
+        self.start(client, "toolu_D", "d1", "r4", "Check the docs")
+        self.raw(client, type="system", subtype="task_updated", task_id="d1", run_id="r4",
+                 patch={"status": "failed", "error": {"message": NET}})
+        self.assertIsNone(self.end_infos[-1][1]["error"])
+        # a completed end, whatever its summary says, and a stop, hold none
+        self.start(client, "toolu_E", "e1", "r5", "Land the move")
+        self.end(client, "toolu_E", "e1", "r5")
+        self.assertEqual(self.ended[-1], ("toolu_E", "r5", "completed"))
+        self.assertIsNone(self.end_infos[-1][1]["error"])
+        self.start(client, "toolu_F", "f1", "r6", "Stop it")
+        self.raw(client, type="system", subtype="task_notification", task_id="f1", tool_use_id="toolu_F",
+                 run_id="r6", status="stopped", output_file="/nowhere", summary="Stopped: " + NET)
+        self.assertEqual(self.ended[-1], ("toolu_F", "r6", "stopped"))
+        self.assertIsNone(self.end_infos[-1][1]["error"])
+        # every worker told as started carries the key too, empty
+        self.assertTrue(all(info["error"] is None for _, info in self.infos), self.infos)
+
+    def test_a_worker_that_failed_while_it_waited_on_work_of_its_own_carries_its_words_too(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Land the move")
+        self.live(client, ("a1", "r1", None, "local_agent"), ("bb1", "rb1", "a1", "local_bash"))
+        self.raw(client, type="system", subtype="task_started", task_id="bb1", tool_use_id="toolu_X", run_id="rb1",
+                 description="npm run build", task_type="local_bash", is_backgrounded=True, owned_by_subagent=True,
+                 parent_task_id="a1")
+        # it only waits: a pause, with no words
+        self.end(client, "toolu_A", "a1", "r1")
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
+        self.assertIsNone(self.end_infos[-1][1]["error"])
+        # its next end is a failure of the same run's later one: its words come with it
+        self.raw(client, type="system", subtype="task_updated", task_id="a1", run_id="r2",
+                 patch={"status": "failed", "error": NET})
+        self.assertEqual(self.ended[-1], ("toolu_A", "r2", "failed"))
+        self.assertEqual(self.end_infos[-1][1]["error"], NET)
 
     def test_a_hand_back_that_comes_before_the_end_message_is_the_workers_end_and_the_message_is_a_repeat(self):
         client = self.client()
