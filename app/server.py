@@ -317,9 +317,10 @@ Endpoints:
   POST /rule?box=ID[&agent=NAME] -> body JSON: a rule that waits on an event
                                the board sees for itself, then posts to the
                                card's agent or rings. {"on": "card.done",
-                               "card": "m12", "text": "...", "latest":
-                               "2026-12-15T17:00"} posts once when it comes
-                               and says at latest that it still waits;
+                               "card": "m12", "text": "..."} posts once when
+                               it comes, and waits as long as it takes; "latest":
+                               "2026-12-15T17:00", given only when the person
+                               names a time, says then that it still waits;
                                "repeat": true goes on; "do": "sound" with
                                "sound": "gentle", "attention" or "urgent" rings
                                instead of posting. "card" is an id or "any"
@@ -16295,9 +16296,10 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
 # gathered events in its details. A sound rule sets sound_due on its card and
 # rings at once when it already is the person's turn (_sound_turn_now), else at
 # the card's next turn to the person (_turn_to_you). A once rule is let go
-# after it fires, a rule with "repeat" goes on. A once remind rule has a latest
-# time (its next, its start), and past it with nothing come posts once that it
-# still waits (overdue holds when) and goes on waiting. The card it waits on
+# after it fires, a rule with "repeat" goes on. A once remind rule may have a
+# latest time, only when the person named one (its next, its start), and past it
+# with nothing come posts once that it still waits (overdue holds when) and goes
+# on waiting; one with none waits as long as it takes. The card it waits on
 # deleted for good readies it as deleted (_rules_orphaned): it posts that and
 # is let go.
 #
@@ -16360,8 +16362,9 @@ RULE_FIELDS = ("text", "on", "card", "to", "name", "value", "widget", "by", "int
 RULE_FILTER_NAMES = ("to", "name", "value", "widget", "by", "into", "how")
 RULE_IF_NAMES = ("section", "status", "branch")
 RULE_SECTIONS = ("doing", "done", "docked", "deferred")
-RULE_BODY = ('the body is JSON: {"text": "...", "on": "card.done", "card": "m12", "latest": "2026-12-15T17:00"} '
-             'to post once when card m12 is done (and say it still waits if it is not by latest), or '
+RULE_BODY = ('the body is JSON: {"text": "...", "on": "card.done", "card": "m12"} to post once when card m12 is done '
+             '(add "latest": "2026-12-15T17:00" only when the person names a time, to say it still waits if it is not '
+             'done by then), or '
              '{"on": "card.settled", "do": "sound", "sound": "attention"} to ring when work on this card stops, '
              '"repeat": true to go on after the first time')
 RULE_IF_WORDS = ('if is the state the event\'s card must be in: {"section": "done", "status": "ready", "branch": "*"}, '
@@ -16742,9 +16745,6 @@ def _rule_read(q: Query, box: dict, asked: dict, now: float, zone):
             latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
         except ValueError as refused:
             return no(str(refused))
-    elif not repeat and do == "remind":
-        return no("latest is the date and time to say it is still waiting, if the event has not come by then, "
-                  "like 2026-12-15T17:00")
     rec = {"kind": "on", "text": words, "on": kind, "card": watched, "do": do, "said": "", "zone": zone,
            "next": latest if latest is not None else now}
     for name, value in (("filters", filters), ("if", conds)):

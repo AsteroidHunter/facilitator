@@ -136,6 +136,17 @@ class Refused(Base):
             self.refused({"text": "x", "after": "m2", "latest": LATEST, **extra}, "not on a time")
         self.refused({"after": "m2", "latest": LATEST}, "text is the message")
 
+    def test_a_rule_posts_once_with_no_latest_but_the_old_form_still_needs_one(self):
+        self.refused({"text": "x", "after": "m2"}, "latest is the date and time")
+        status, said = self.agent("POST", "/rule", "box=m1&agent=opus",
+                                  json.dumps({"text": "x", "on": "card.done", "card": "m2"}).encode())
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("latest", said)
+        status, said = self.schedule({"text": "x", "after": "m2", "latest": None})
+        self.assertEqual(status, 400)
+        self.assertIn("latest is the date and time", said["error"])
+        self.assertEqual(len(self.listed()), 1, "only the rule, set the new way")
+
     def test_a_card_in_the_bin_cannot_be_waited_on(self):
         with S._lock:
             S._bin_box(S._box("m2"))

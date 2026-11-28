@@ -469,7 +469,7 @@ Only when the person asks, for example:
 - "play a sound when this task is done" (a rule on `card.settled`)
 - "tell me whenever a card in this project is merged" (a rule on `branch.merged`)
 
-If the words leave a time open (no time of day, "every few days", "later", or a rule that posts once with no latest time), ask one short question first.
+If the words leave a time open (no time of day, "every few days", "later"), ask one short question first.
 
 Write times as the person's local time with no zone offset (such as `-08:00`), like `2026-11-06T10:00`. The board reads them in the person's time zone and moves them with it if it changes. Add an offset only when the person names another zone.
 
@@ -517,7 +517,7 @@ Set it on the card it posts on or rings for, with `POST $B/rule?box=ID&agent=NAM
 - `card.settled`: work on the card has stopped and your reply is in, so the card is the person's turn. It never comes for a worker that was stopped or cut off, and it comes once for each answer.
 - `branch.merged`, `card.created`, `card.moved`, `card.renamed`, `card.replied`, `card.property`, `card.deleted`, `widget.message`, `worker.started`, `worker.ended`, `turn.started` and `turn.ended`, each for the card named in `card`.
 
-A follow-up that posts once the ACP card (m12) is done, set on the dots card (m20), where `latest` is when to say that card is still not done, required for a rule that posts once, so ask if the person gave none:
+A follow-up that posts once the ACP card (m12) is done, set on the dots card (m20), where `latest` is when to say that card is still not done, given only when the person names a time:
 
 ```
 curl -sS -K "$KEY" -X POST \

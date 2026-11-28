@@ -20,7 +20,9 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
             the event as the board's follow-up form; a sound rule rings at once
             at the person's turn, else when the turn comes
   latest    past its latest time with nothing come it says once that it still
-            waits, and still fires when the event comes
+            waits, and still fires when the event comes; a rule the person gave
+            no latest never says so, waits as long as it takes and posts once
+            when its event comes, or when its card is deleted
   deleted   the card it waits on deleted for good posts that and is let go; a
             rule waiting for that deletion gets its event instead
   bin       a rule on a card in the Bin is readied and posts when it is restored
@@ -107,6 +109,16 @@ class Base(ts.Base):
 
     def made(self, *args, **more):
         status, said = self.rule(*args, **more)
+        self.assertEqual(status, 200, said)
+        return said["id"]
+
+    def bare(self, on="card.done", box="m1", who="opus", **more):
+        """A rule that posts once, set with no latest time, as an agent sets one when the person named none."""
+        body = {"on": on, "text": "Start the dots build", **more}
+        return self.agent("POST", "/rule", f"box={box}&agent={who}", json.dumps(body).encode())
+
+    def bare_made(self, *args, **more):
+        status, said = self.bare(*args, **more)
         self.assertEqual(status, 200, said)
         return said["id"]
 
@@ -255,6 +267,32 @@ class Set(Base):
         self.assertEqual(created["card"], "any")
         self.assertIn("When a card is created, post", created["words"])
 
+    def test_a_rule_that_posts_once_needs_no_latest_and_says_nothing_about_one(self):
+        status, said = self.agent("POST", "/rule", "box=m1&agent=opus",
+                                  json.dumps({"text": "x", "on": "card.done", "card": "m2"}).encode())
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["added"], said["repeat"], said["next"], said["upcoming"]), (True, False, None, []))
+        self.assertNotIn("latest", said)
+        self.assertNotIn("if it has not happened by", said["words"])
+        self.assertEqual(said["words"], 'When card m2 ("Second card") is done, post "x" to this card\'s agent, once.')
+        kept = self.saved_card()["schedules"][0]
+        self.assertEqual((kept["next"], "start" in kept, "fixed" in kept), (self.now, False, False))
+        row = self.listed()[0]
+        self.assertEqual((row["id"], row["next"], row["upcoming"], "latest" in row, "overdue" in row),
+                         (said["id"], None, [], False, False))
+        listed = self.agent("GET", "/rules", "box=m1")[1]["rules"]
+        self.assertNotIn("latest", listed[0])
+        again = self.agent("POST", "/rule", "box=m1&agent=opus",
+                           json.dumps({"text": "x", "on": "card.done", "card": "m2"}).encode())[1]
+        self.assertEqual((again["added"], again["id"]), (False, said["id"]), "the same request again is the one kept")
+
+    def test_a_latest_the_person_named_is_still_kept_and_said(self):
+        said = self.rule("card.done", card="m2")[1]
+        self.assertEqual(said["latest"], "2026-11-10T17:00:00-07:00")
+        self.assertIn("if it has not happened by Tue Nov 10, 5:00 PM MST, say it is still waiting", said["words"])
+        bare = self.bare("card.done", card="m2")[1]
+        self.assertEqual((bare["added"], "latest" in bare), (True, False), "with and without a latest are two rules")
+
     def test_a_sound_rule_needs_no_words_and_rings_gentle_unless_asked(self):
         said = self.rule("card.settled", do="sound")[1]
         self.assertEqual((said["do"], said["sound"], said["text"] if "text" in said else ""), ("sound", "gentle", ""))
@@ -337,7 +375,6 @@ class Refused(Base):
         self.refused({**ok, "on": "card.done", "sound": "loud"}, "sound is gentle")
         self.refused({"on": "card.done", "do": "sound", "text": "x"}, "leave text out")
         self.refused({"on": "card.done", "do": "sound", "sound": None}, "needs a level")
-        self.refused({"text": "x", "on": "card.done"}, "latest is the date and time")
         self.refused({**ok, "on": "card.done", "latest": "2020-01-01T00:00"}, "latest is already past")
         self.refused({**ok, "on": "card.done", "latest": "2029-01-01T00:00"}, "more than a year away")
         self.refused({**ok, "on": "card.done", "repeat": True}, "latest is for a rule that posts once")
@@ -572,6 +609,19 @@ class Latest(Base):
         self.assertEqual(self.tick(), 1)
         self.assertEqual(self.kept(), [])
 
+    def test_a_rule_with_no_latest_never_says_it_is_late_and_posts_once_when_its_event_comes(self):
+        sid = self.bare_made("card.renamed", card="m2", text="Start it")
+        self.later(400 * DAY)
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual((self.texts(), self.kept()), ([], [sid]))
+        self.assertNotIn("overdue", self.listed()[0])
+        self.row("title", "m2", "Finally")
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.texts(), [f'Rule {sid}: card m2 ("Finally") was renamed.\n\nStart it'])
+        meta = self.metas()[0]
+        self.assertEqual((meta["followUp"], meta["last"], "latest" in meta), ("event", True, False))
+        self.assertEqual((self.kept(), self.tick()), ([], 0))
+
     def test_a_new_event_before_its_latest_time_needs_no_late_post(self):
         self.made("card.renamed", card="m2")
         self.row("title", "m2", "Soon")
@@ -591,6 +641,14 @@ class Deleted(Base):
         meta = self.metas()[0]
         self.assertEqual((meta["followUp"], meta["last"], "event" in meta), ("deleted", True, False))
         self.assertEqual((self.kept(), self.tick()), ([], 0))
+
+    def test_a_rule_with_no_latest_gets_the_deleted_post_too(self):
+        sid = self.bare_made("card.renamed", card="m2")
+        self.assertEqual(self.page("POST", "/close", "box=m2")[1]["action"], "deleted")
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.texts(), [f'Rule {sid}: card m2 ("Second card") was deleted, so what the rule waited '
+                                        "for will not happen. The rule is let go.\n\nStart the dots build"])
+        self.assertEqual((self.metas()[0]["followUp"], self.kept()), ("deleted", []))
 
     def test_from_the_bin_it_waits_until_the_card_goes_for_good(self):
         self.made("card.renamed", card="m2")

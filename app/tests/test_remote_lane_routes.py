@@ -33,6 +33,9 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
            same server, on a card of another server's project, on a card in
            the Bin or on none is 403, and the board is left as it was; so is
            each route, reached with no gate in front, with a key for demo
+  rules    a server's agent sets a rule that posts once with no latest time, on
+           its own project's cards only: a card of another project is refused
+           and leaves the board as it was
   refused  /history, /delete and /discard stay refused through the door, a
            demo card kept
   mac      the Mac's own calls to the same routes answer as they did, every
@@ -936,6 +939,26 @@ class Uploads(Lane):
             self.assertEqual(self.get(self.page, self.ORPHAN, query)[0], 200, query)
         self.assertEqual(self.get(self.page, "nothing.png")[:2], (404, {"error": "not found"}))
         self.assertEqual(self.get(self.page, "")[:2], (404, {"error": "not found"}))
+
+
+class Rules(Lane):
+    def rule(self, ask, bid, body, route="/rule"):
+        return ask("POST", route, f"box={bid}&agent=claude", json.dumps(body))
+
+    def test_a_server_sets_a_rule_that_posts_once_with_no_latest_on_its_own_projects_cards_only(self):
+        once = {"text": "tell me", "on": "card.done", "card": "m106"}
+        status, said = self.rule(self.door, "m105", once)
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("latest", said)
+        self.assertNotIn("if it has not happened by", said["words"])
+        self.assertEqual((said["next"], said["upcoming"]), (None, []))
+        self.assertEqual(self.card("m105")["schedules"][0]["id"], said["id"])
+        before = self.board()
+        for other in ("m101", "m108", "m109"):
+            status, said = self.rule(self.door, "m105", {**once, "card": other})
+            self.assertEqual(status, 403, (other, said))
+            self.assertIn("another project's card", said["error"])
+        self.assertEqual(self.board(), before)
 
 
 class StillRefused(Lane):
