@@ -2899,6 +2899,7 @@ const macHost = (() => {
     return parent.macPhoneHost;
   } catch (_) { return null; }
 })();
+if (macHost) window.macPhoneInactive = true;
 // the phone's audio is set to "ambient" as the page starts: WebKit keeps the last type set in
 // the app's web process past a reload, and an earlier copy of this page set "playback" or
 // "play-and-record", under which a press's audio stops other apps' music. "auto" would only hand
@@ -10090,7 +10091,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
                                                          error: "speech problem kind: " + report } : null),
   // the sound switch is read as the hold starts, so a speaker muted on the Mac a moment ago
   // already silences the microphone's sounds. the phone's audio is the recording's while the
-  // microphone is open, and handed back once it closes ("auto"), so other apps' audio, music,
+  // microphone is open, and handed back once it closes ("ambient"), so other apps' audio, music,
   // plays on beside the page the rest of the time
   beforeMic: () => {
     soundRead();
@@ -10145,7 +10146,7 @@ activityStart();
 // applicationWillEnterForeground, and AudioContext.cpp, mayResumePlayback, which leaves
 // alone audio the page put to sleep), and that start took the phone's audio and stopped
 // the person's music as the app opened. The
-// phone's audio is left to the browser ("auto"): the sound follows the silent switch,
+// phone's audio is on "ambient" at rest: the sound follows the silent switch,
 // plays beside the person's music and takes nothing from it. The Mac's narrow window
 // (macHost) does nothing: the Mac board around its frame plays it
 const ALERT_WAIT_MS = 2000;   // how long a sound waits for the audio to wake, as the dictation cues do

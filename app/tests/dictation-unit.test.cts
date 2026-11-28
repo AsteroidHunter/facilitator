@@ -5996,7 +5996,7 @@ function phoneMicSteps(session: { type: string }) {
   return make({ audioSession: session }, () => {});
 }
 
-// the line that hands the phone's audio back to the browser as the phone page starts
+// the line that sets the phone's audio to ambient as the phone page starts
 const LOAD_HAND_BACK = 'try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (_) {}';
 
 test("the phone page sets the phone's audio session only in its steps around the microphone, and to ambient as it starts", () => {
@@ -6004,7 +6004,7 @@ test("the phone page sets the phone's audio session only in its steps around the
   const sets = html.match(/audioSession\.type\s*=/g) || [];
   assert.equal(sets.length, 3, "the page sets the audio session's type somewhere else too, as it loads or while it is idle");
   assert.deepEqual([...html.matchAll(/audioSession\.type\s*=\s*"([^"]*)"/g)].map(m => m[1]), ["ambient", "play-and-record", "ambient"],
-    "as the page starts it hands the phone's audio to the browser, and only the microphone's steps set more");
+    "as the page starts it sets the phone's audio to ambient, and only the microphone's steps set more");
   const session = audioSessionStandIn();
   phoneMicSteps(session);
   assert.deepEqual(session.sets, [], "loading the steps sets nothing");
@@ -6096,7 +6096,7 @@ test("after a dictation the phone's audio is ambient, a later tap sets nothing e
   page.clock.advance(100);
   page.doc.fire("pointerup", touch());
   await settle();
-  assert.deepEqual(session.sets, [], "a tap alone sets no type");
+  assert.equal(session.sets.length, 0, "a tap alone sets no type");
   // a dictation: exclusive while it runs
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
   page.clock.advance(D.HOLD_MS);
