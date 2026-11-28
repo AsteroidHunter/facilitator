@@ -582,6 +582,10 @@ interface ComposeFormatApi {
   withWords(text: string, at: number, words: string): string;
   unType(ta: unknown, ch: string): boolean;
   dictated(ta: unknown): boolean;
+  dictatedAt(ta: unknown): number;
+  dictatedFrom(ta: unknown): number;
+  outgoingAt(text: string, at: number): number;
+  wordsFrom(text: string, at: number, words: string, from: number): number;
 }
 // a place in a reply box's words (ComposeFormat.placeOf, insertWords): where, and the words
 // before it, so a place is still where it was only while the words before it are the same;

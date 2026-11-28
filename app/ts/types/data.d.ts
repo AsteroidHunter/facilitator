@@ -35,6 +35,8 @@ interface MessageSender {
 // one the reader sent with words speech to text put in the box still in it
 interface MessageVia {
   via?: "dictation";
+  // where the dictation begins among its words, when the board kept it (_dictated)
+  viaFrom?: number;
 }
 
 // the cards a message or a reply names by [[title]]: each title to the card's id, as the
@@ -99,6 +101,8 @@ interface BoardBox {
   // "dictation" for each queued message sent with dictated words in it, "allow" or "another" for a tap on a
   // button of the Stopped box, null for any other
   pendingVia?: ("dictation" | "allow" | "another" | null)[];
+  // where each dictated one's dictation begins among its words, null for any other (_pending_via_from)
+  pendingViaFrom?: (number | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
@@ -405,6 +409,8 @@ interface PhoneBox {
   // "dictation" for each queued message sent with dictated words in it, "allow" or "another" for a tap on a
   // button of the Stopped box, null for any other
   pendingVia?: ("dictation" | "allow" | "another" | null)[];
+  // where each dictated one's dictation begins among its words, null for any other (_pending_via_from)
+  pendingViaFrom?: (number | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   pendingRefs?: (CardRefs | null)[];

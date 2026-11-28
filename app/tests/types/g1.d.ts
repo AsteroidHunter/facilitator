@@ -14,8 +14,10 @@ interface AnsweredPanelLineBox {
 interface AnsweredPanelText {
   nodeType: 3;
   textContent: string;
+  data: string;
   parentNode: AnsweredPanelElement | null;
   rects: AnsweredPanelLineBox[];
+  splitText(at: number): AnsweredPanelText;
   remove(): void;
 }
 // any node of the stand-in dom: an element or a text node
@@ -172,9 +174,11 @@ interface AnsweredPanelGlobals {
   document: {
     createElement: (tag: string) => AnsweredPanelElement;
     createRange: () => AnsweredPanelRange;
+    createTreeWalker: (root: AnsweredPanelElement, what: number) => { nextNode(): AnsweredPanelText | null };
     querySelector: (selector: string) => object | null;
   };
   CardMarkdown: CardMarkdownApi;
+  NodeFilter: { SHOW_TEXT: number };
   line: number;
   ResizeObserver: new (callback: (entries: unknown[]) => void) => object;
   setTimeout: (fn: () => void, ms: number) => number;

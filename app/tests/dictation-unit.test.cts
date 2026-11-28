@@ -3057,6 +3057,97 @@ test("the plain field knows whether words speech to text put in it are still the
   }
 });
 
+// where the dictation begins: the first character of the words speech to text put in the box
+// that is not a space, among the words a send takes of the box (outgoing), through every
+// change made since. the pages send it beside the yes or no, and the bubble puts its
+// microphone there
+
+test("the plain field knows where the dictation begins, through every change", () => {
+  const saved = (globalThis as any).document;
+  (globalThis as any).document = { activeElement: null };
+  try {
+    const box = (value: string) => {
+      const el: any = { value, selectionStart: value.length, selectionEnd: value.length,
+        setRangeText(text: string, from: number, to: number) {
+          el.value = el.value.slice(0, from) + text + el.value.slice(to);
+          el.selectionStart = el.selectionEnd = from + text.length;
+        },
+        dispatchEvent() { return true; } };
+      const edit = (from: number, to: number, text: string) => { el.setRangeText(text, from, to); return CF.dictatedFrom(el); };
+      return { el, edit };
+    };
+    assert.equal(CF.dictatedFrom(box("Typed words").el), -1, "typed words alone have a place");
+    // typed words, then spoken ones: the place is the start of the first spoken word, past the space put before it
+    const a = box("About the timer,");
+    CF.insertWords(a.el, "I think so.");
+    assert.equal(a.el.value, "About the timer, I think so.");
+    assert.equal(CF.dictatedFrom(a.el), 17);
+    assert.equal(a.el.value.slice(CF.dictatedFrom(a.el)), "I think so.");
+    // words typed before it move it along, and words typed after it leave it
+    assert.equal(a.edit(0, 0, "Well, "), 23);
+    assert.equal(a.edit(a.el.value.length, a.el.value.length, " Typed after."), 23);
+    // a quote with blank lines before it, which a send cuts, and a quote line: the place is in what is sent
+    const quote = box("\n\n> The number on a ticket.\n\n");
+    CF.insertWords(quote.el, "One small thing that bugs me.");
+    const sent = CF.outgoing(quote.el.value);
+    assert.equal(sent.startsWith("> The number"), true);
+    assert.equal(sent.slice(CF.dictatedFrom(quote.el)), "One small thing that bugs me.", "the place is not among the words a send takes");
+    // two phrases, the first deleted: the place is the second's
+    const b = box("");
+    CF.insertWords(b.el, "one");
+    b.edit(3, 3, " typed ");
+    CF.insertWords(b.el, "two");
+    assert.equal(b.el.value, "one typed two");
+    assert.equal(CF.dictatedFrom(b.el), 0);
+    assert.equal(b.edit(0, 3, ""), 7, "the first spoken words were deleted and the place did not move to the second phrase");
+    assert.equal(b.el.value.slice(7), "two");
+    // words typed inside a spoken span are not its own, the rest of the span is
+    const c = box("");
+    CF.insertWords(c.el, "ab");
+    assert.equal(c.edit(1, 1, "XYZ"), 0);
+    assert.equal(c.edit(0, 1, ""), 3, "the place stayed on the words typed inside the span");
+    assert.equal(c.el.value, "XYZb");
+    assert.equal(c.edit(3, 4, ""), -1, "nothing dictated is left");
+    // the whole phrase deleted, the space put before it left: no place, as no dictation
+    const d = box("Look at");
+    CF.insertWords(d.el, "the board.");
+    assert.equal(d.edit(8, 18, ""), -1);
+    assert.equal(CF.dictated(d.el), false);
+    // a phrase that is only a space stands nowhere, and the page's own writes tell nobody (a draft put back)
+    const e = box("");
+    CF.insertWords(e.el, "hello");
+    e.el.value = "";
+    assert.equal(CF.dictatedFrom(e.el), -1);
+    e.el.value = "hello";
+    assert.equal(CF.dictatedFrom(e.el), -1, "a draft put back has a place");
+    // it holds exactly when the box counts as dictated
+    for (const row of [a, b, c, d, e, quote]) assert.equal(CF.dictatedFrom(row.el) >= 0, CF.dictated(row.el));
+  } finally {
+    (globalThis as any).document = saved;
+  }
+});
+
+test("a place among the box's words is carried into what a send takes, and through the last words a held send waits for", () => {
+  // outgoingAt: the blank lines before the first line and the ends after the last are cut, the first line's indent is not
+  assert.equal(CF.outgoingAt("\n\nabc def", 2), 0);
+  assert.equal(CF.outgoingAt("\n  \n  indented words", 6), 2, "the first line's indent stays");
+  assert.equal(CF.outgoingAt("abc def  \n", 4), 4);
+  assert.equal(CF.outgoingAt("abc def  \n", 9), -1, "a place in the cut end is gone");
+  assert.equal(CF.outgoingAt("\n\n   ", 3), -1);
+  assert.equal(CF.outgoingAt("abc", -1), -1);
+  // wordsFrom: where the dictation begins once last words landed at `at` (withWords), given where the box's spoken words began
+  assert.equal(CF.wordsFrom("typed ", 6, "More words", -1), 6, "no spoken words before: where the last words went in");
+  assert.equal(CF.wordsFrom("Dear team,", 10, "I think", -1), 11, "past the space put before them");
+  assert.equal(CF.wordsFrom("typed spoken", 12, "more", 6), 6, "the earlier spoken start when the last words came after it");
+  assert.equal(CF.wordsFrom("typed spoken", 0, "new", 6), 0, "the last words before the spoken ones begin the dictation");
+  assert.equal(CF.wordsFrom("a spoken", 2, "lead", 2), 2, "the last words at the spoken words' own start");
+  assert.equal(CF.wordsFrom("typed  ", 7, "   ", -1), -1, "words that are only spaces begin nothing");
+  assert.equal(CF.wordsFrom("typed", 5, "", -1), -1);
+  assert.equal(CF.wordsFrom("typed", 5, "", 0), 0, "no last words keeps the box's own place");
+  assert.equal(CF.wordsFrom("\n\nspoken", 8, "and more", 2), 0, "among the words a send takes, which cut the blank lines");
+  assert.equal(CF.wordsFrom("\n\n", 2, "first words", -1), 0);
+});
+
 // a reply box as a browser drives it, and as both pages keep it: the plain
 // field, with the field's own listeners. The reader's keys reach it the way the
 // browser sends them (a beforeinput, the change, then an input), and a send
@@ -3221,14 +3312,14 @@ test("both pages ask the box at the press and tell the board, the small card kee
   };
   // the large card
   before(desk, "async function doSend(", "const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
-    '"/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "")');
+    '"/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" + sentFromQuery(from) : "")');
   // the small card, which keeps its own mark
   before(desk, "const fire = async (", "const dictated = said ? said.dictated : ComposeFormat.dictated(ta);", 'ta.value = "";',
-    '"&via=" + (dictated ? "mini-dictation" : "mini")');
+    '"&via=" + (dictated ? "mini-dictation" + sentFromQuery(from) : "mini")');
   // the phone, on the operation every try sends
   before(phone, "function doSend(", "const dictated = ComposeFormat.dictated(el.ta);", 'el.ta.value = "";',
-    '...(dictated ? { via: "dictation" } : {})', "function fillHeldSend(");
-  assert.ok(phone.includes('encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")'),
+    '...(dictated ? { via: "dictation", ...sentPlaceOf(', "function fillHeldSend(");
+  assert.ok(phone.includes('encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" + sentFromQuery(op.viaFrom) : "")'),
     "a try of the phone's send does not tell the board it was dictated");
 });
 
@@ -4411,6 +4502,7 @@ async function plainBox(run: (box: any) => Promise<void>) {
 function realCompose() {
   const fake = fakeCompose();
   return { ...fake, outgoing: CF.outgoing, dictated: CF.dictated, caretOf: CF.caretOf, withWords: CF.withWords,
+    dictatedAt: CF.dictatedAt, dictatedFrom: CF.dictatedFrom, outgoingAt: CF.outgoingAt, wordsFrom: CF.wordsFrom,
     shownText: CF.shownText, insertWords: (ta: any, text: string, place?: any) => { fake.calls.push(["insert", text]); return CF.insertWords(ta, text, place); },
     placeOf: CF.placeOf };
 }
@@ -4465,7 +4557,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     trayHoldSend: (id: string) => log.push("tray held " + id),
     trayTake: (el: any) => { log.push("tray taken"); el.trayItems = el.trayItems.filter((it: any) => it.state !== "done"); },
     composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
-    boxDone: () => shelf.place === "done", flagShown: shown(shelf), sentCurseFree: () => null, sentRefsFor: () => null,
+    boxDone: () => shelf.place === "done", flagShown: shown(shelf), sentCurseFree: () => null, sentRefsFor: () => null, sentCurseFrom: () => -1,
     captureSentView: () => () => false, holdListOrder() {}, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     armSentMotion: () => ({ play: () => log.push("motion") }),
     // the bubbles as they stand in the card's panel after each drawing: the words of this card's operations
@@ -4489,6 +4581,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
   vm.runInContext("let phoneEnterAgain = null;\n" + wholeFunction(PHONE_PAGE, "function clearPhoneEnterAgain(") +
     wholeFunction(LOGIC, "function trayMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
     wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
+    wholeFunction(LOGIC, "function sentPlaceOf(") + wholeFunction(LOGIC, "function sentFromQuery(") +
     wholeFunction(PHONE_PAGE, "function speechHeard(") + wholeFunction(PHONE_PAGE, "function saveOps(") +
     wholeFunction(PHONE_PAGE, "function loadOps(") + wholeFunction(PHONE_PAGE, "function mintOp(") +
     wholeFunction(PHONE_PAGE, "function stepPick(") +
@@ -4541,6 +4634,7 @@ test("a send pressed while the last words are on their way, with nothing dictate
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the rest.", n: 1 }], done: true } });
     await settle();
     assert.deepEqual(phone.posted.map(p => [p.text, p.via]), [["typed first And the rest.", "dictation"]]);
+    assert.equal(phone.ops[0].viaFrom, 12, "the operation keeps where the dictation begins, which is where the last words went in");
   });
   await plainBox(async box => {
     box.type("typed first ");
@@ -4551,7 +4645,7 @@ test("a send pressed while the last words are on their way, with nothing dictate
       "the Mac's message is drawn plain at the press and takes the microphone on in the air");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the rest.", n: 1 }], done: true } });
     await settle();
-    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]), [["typed first And the rest.", "/send?box=b1&via=dictation", true]]);
+    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]), [["typed first And the rest.", "/send?box=b1&via=dictation&from=12", true]]);
   });
 });
 
@@ -4874,13 +4968,13 @@ test("a live listening with faint words ends when the send takes them, and the r
 // (launched at the press, given its finished words in place, or taken away) is the page's own, around
 // stand-ins for the drawing
 const MAC_SEND_LOGIC = () => ["function wordsHeldTake(", "function wordsHeldMessage(", "function sectionShown(", "function sentLaunch(",
-  "function sentSettled("].map(start => wholeFunction(LOGIC, start)).join("") +
+  "function sentSettled(", "function sentPlace(", "function sentPlaceOf(", "function sentFromQuery("].map(start => wholeFunction(LOGIC, start)).join("") +
   ["function sentFill(", "function sentAway("].map(start => maybeFunction(LOGIC, start)).join("");
 function sendStandIns(log: string[]) {
   let made = 0;
   return {
     newOpId: () => "op" + ++made, draftSave() {}, draftCardOf: () => "b1", sentCurseFree: () => null, sentRefsFor: () => null,
-    sentBox: () => null, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
+    sentCurseFrom: () => -1, sentBox: () => null, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     syncSent: (_el: any, _items: any[], arrival?: boolean) => log.push(arrival ? "bubble drawn" : "bubble changed"),
   };
 }
@@ -4925,7 +5019,7 @@ test("on the Mac's large card a send with the last words still faint goes as one
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the part still grey.", n: 2 }], done: true } });
     await settle();
     assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]), [[
-      "the part in black And the part still grey.", "/send?box=b1&via=dictation", true]]);
+      "the part in black And the part still grey.", "/send?box=b1&via=dictation&from=18", true]]);
     assert.equal(box.value, "");
     assert.deepEqual(compose.words(), []);
   });
@@ -4952,7 +5046,7 @@ test("the Mac's small card takes the same wait, and its click and keys call it w
   assert.ok(took > 0 && heard > took && waited > heard && emptied > waited && launched > emptied,
     "the small card does not take, read, wait, empty, then draw the message");
   assert.match(source, /resolve\(fire\(\{ held, words, place, item \}\)\)/, "it does not send the held message once the words are in");
-  assert.match(source, /"&via=" \+ \(dictated \? "mini-dictation" : "mini"\)/, "it loses its own mark");
+  assert.match(source, /"&via=" \+ \(dictated \? "mini-dictation" \+ sentFromQuery\(from\) : "mini"\)/, "it loses its own mark or the place its dictation begins");
   // the click is not the late send's argument
   assert.ok(MAC_PAGE.includes('send.addEventListener("click", () => { fire(); });'));
   assert.doesNotMatch(MAC_PAGE, /send\.addEventListener\("click", fire\)/);
@@ -5183,7 +5277,7 @@ test("a small card's waiting send still goes when the small card leaves its list
     await settle();
     await going;
     assert.deepEqual(mini.tried.map(m => [m.card, m.text, m.route, m.dictated]), [
-      ["large", "sent from the small card And done.", "/send?box=b1&via=dictation", true]],
+      ["large", "sent from the small card And done.", "/send?box=b1&via=dictation&from=25", true]],
       "the message goes from the card's large card, whole and marked, as a bubble of its own there");
   });
   // with the small card still there, it goes from the small card with its own mark, as built
@@ -5197,7 +5291,7 @@ test("a small card's waiting send still goes when the small card leaves its list
     await settle();
     assert.equal(await going, true, "it answers once the board has it");
     assert.deepEqual(mini.tried.map(m => [m.card, m.text, m.route]), [
-      ["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation"]]);
+      ["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation&from=25"]]);
     assert.equal(mini.sent.length, 1, "from the bubble it drew at the press, which took the finished words");
   });
 });
@@ -6073,7 +6167,7 @@ test("on the Mac's large card a card put away while its send waits for the last 
       end.resolve(LAST_WORDS);
       await settle();
       assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]),
-        [["closing this one off Thanks for all of it.", "/send?box=b1&via=dictation&stay=1", true]],
+        [["closing this one off Thanks for all of it.", "/send?box=b1&via=dictation&from=21&stay=1", true]],
         place + ": one message, and the board is told to leave the card where it is");
       assert.ok(!desk.log.includes("undone b1"), place + ": and nothing reopens it");
     });
@@ -6090,7 +6184,7 @@ test("on the Mac's large card a send held for the last words, with the card not 
     await desk.doSend("b1", { advance: false });
     end.resolve(LAST_WORDS);
     await settle();
-    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay on a card nobody moved");
+    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation&from=15"], "no stay on a card nobody moved");
     assert.ok(!desk.log.includes("undone b1"));
   });
   // pressed on a card in Done, and left there: the message reopens it, as any send to a done card does
@@ -6102,7 +6196,7 @@ test("on the Mac's large card a send held for the last words, with the card not 
     await desk.doSend("b1", { advance: false });
     end.resolve(LAST_WORDS);
     await settle();
-    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation"], "no stay: the send is meant to reopen it");
+    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation&from=15"], "no stay: the send is meant to reopen it");
     assert.ok(desk.log.includes("undone b1"), "the done card is reopened once the message is in");
   });
   // pressed on a card in Done and put in Docked in the wait: it stays where it was last put
@@ -6116,7 +6210,7 @@ test("on the Mac's large card a send held for the last words, with the card not 
     shelf.place = "docked";
     end.resolve(LAST_WORDS);
     await settle();
-    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation&stay=1"]);
+    assert.deepEqual(desk.tried.map(m => m.route), ["/send?box=b1&via=dictation&from=15&stay=1"]);
     assert.ok(!desk.log.includes("undone b1"));
   });
 });
@@ -6162,7 +6256,7 @@ test("the small card's send held for the last words leaves a card put away where
       await settle();
       await going;
       assert.deepEqual(mini.tried.map(m => [m.card, m.route]),
-        [["small", "/send?box=b1&via=mini-dictation&stay=1"]], place + ": from the small card, with its own mark");
+        [["small", "/send?box=b1&via=mini-dictation&from=25&stay=1"]], place + ": from the small card, with its own mark");
     });
     // the small card left its list with the card, and the large card sends it
     await plainBox(async box => {
@@ -6178,7 +6272,7 @@ test("the small card's send held for the last words leaves a card put away where
       await settle();
       await going;
       assert.deepEqual(mini.tried.map(m => [m.card, m.route]),
-        [["large", "/send?box=b1&via=dictation&stay=1"]], place + ": from the large card");
+        [["large", "/send?box=b1&via=dictation&from=25&stay=1"]], place + ": from the large card");
       assert.ok(!mini.log.includes("undone b1"), place + ": and nothing reopens it");
     });
   }
@@ -6192,7 +6286,7 @@ test("the small card's send held for the last words leaves a card put away where
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
     await settle();
     await going;
-    assert.deepEqual(mini.tried.map(m => m.route), ["/send?box=b1&via=mini-dictation"]);
+    assert.deepEqual(mini.tried.map(m => m.route), ["/send?box=b1&via=mini-dictation&from=25"]);
   });
 });
 
@@ -6211,7 +6305,7 @@ test("on the phone a card put away while its send waits for the last words stays
       await settle();
       assert.equal(phone.ops.length, 1, place + ": one message goes");
       assert.deepEqual([phone.ops[0].reopen, phone.ops[0].stay], [false, true], place + ": it reopens nothing and says stay");
-      assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation&stay=1", place + ": every try carries it");
+      assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation&from=21&stay=1", place + ": every try carries it");
     });
   }
 });
@@ -6227,7 +6321,7 @@ test("on the phone a held send with the card not moved, or pressed on a done car
     end.resolve(LAST_WORDS);
     await settle();
     assert.deepEqual([phone.ops[0].reopen, phone.ops[0].stay], [false, undefined]);
-    assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation");
+    assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation&from=15");
   });
   // pressed on a done card and left there: it reopens once the message is in
   await plainBox(async box => {
@@ -6239,7 +6333,7 @@ test("on the phone a held send with the card not moved, or pressed on a done car
     end.resolve(LAST_WORDS);
     await settle();
     assert.deepEqual([phone.ops[0].reopen, phone.ops[0].stay], [true, undefined]);
-    assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation");
+    assert.equal(await phoneTry(phone.ops[0]), "/send?box=b1&op=op1&via=dictation&from=15");
   });
   // pressed on a done card and put in Docked in the wait: it stays where it was last put
   await plainBox(async box => {
@@ -6278,7 +6372,8 @@ async function phoneTry(sent: any) {
     drawOpState() {}, tracePhone: () => null, endPhoneTrace() {}, macHost: false, OP_TRY_MS: 1000,
     AbortSignal, fetch: async (url: string) => { posted.push(url); return { ok: false, status: 500 }; },
   });
-  vm.runInContext(wholeFunction(PHONE_PAGE, "function stepPick(") + wholeFunction(PHONE_PAGE, "async function tryOp("), ctx);
+  vm.runInContext(wholeFunction(LOGIC, "function sentFromQuery(") + wholeFunction(PHONE_PAGE, "function stepPick(") +
+    wholeFunction(PHONE_PAGE, "async function tryOp("), ctx);
   op.state = "pending";
   op.tries = 0;
   assert.equal(await ctx.tryOp(op), "retry");
@@ -6396,7 +6491,8 @@ test("on the Mac's large card the message is drawn at the press, takes its last 
     const at = (what: string) => desk.log.indexOf(what);
     assert.equal(desk.sent.length, 1, "one bubble at the press");
     assert.deepEqual([bubble.text, bubble.route, bubble.via, bubble.held], ["the part in black and the part still grey",
-      "/send?box=b1&via=dictation", "dictation", true], "with the words as they stand and the microphone mark");
+      "/send?box=b1&via=dictation&from=18", "dictation", true], "with the words as they stand and the microphone mark");
+    assert.equal(bubble.viaFrom, 18, "the microphone stands where the faint words begin, after the words typed in black");
     assert.deepEqual(desk.armed, ["and the part still grey"], "the flight was armed while the row still showed its faint words");
     assert.ok(at("motion armed") < at("tick") && at("tick") < at("bubble drawn") && at("bubble drawn") < at("motion"),
       "armed, then the row emptied, the bubble drawn, the words' flight played");
@@ -6408,8 +6504,9 @@ test("on the Mac's large card the message is drawn at the press, takes its last 
     assert.equal(desk.sent.length, 1, "no second bubble");
     assert.equal(desk.sent[0], bubble, "the same bubble took the finished words in place");
     assert.deepEqual([bubble.text, bubble.via, bubble.held], ["the part in black And the part still grey.", "dictation", undefined]);
+    assert.equal(bubble.viaFrom, 18, "the finished message keeps where the dictation begins");
     assert.ok(desk.log.includes("bubble changed"), "and it was redrawn");
-    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.held]), [["the part in black And the part still grey.", "/send?box=b1&via=dictation", false]],
+    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.held]), [["the part in black And the part still grey.", "/send?box=b1&via=dictation&from=18", false]],
       "tried once, with its finished words, after them");
     for (const once of ["view kept", "order held", "motion armed", "bubble drawn", "motion"]) {
       assert.equal(desk.log.filter(line => line === once).length, 1, once + " happens once, at the press");
@@ -6441,7 +6538,8 @@ test("on the Mac's small card the message is drawn at the press, takes its last 
     assert.equal(mini.sent.length, 1);
     const bubble = mini.sent[0];
     assert.deepEqual([bubble.card, bubble.text, bubble.route, bubble.held], ["small", "sent from the small card and kept",
-      "/send?box=b1&via=mini-dictation", true], "its bubble stands in the small card's panel with the words as they stand");
+      "/send?box=b1&via=mini-dictation&from=25", true], "its bubble stands in the small card's panel with the words as they stand");
+    assert.equal(bubble.viaFrom, 25, "and its microphone stands where the faint words begin");
     assert.ok(mini.log.includes("order held"), "the card list's place is kept at the press");
     assert.deepEqual(mini.tried, [] as any[], "not tried");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And kept.", n: 2 }], done: true } });
@@ -6449,7 +6547,8 @@ test("on the Mac's small card the message is drawn at the press, takes its last 
     assert.equal(await going, true);
     assert.equal(mini.sent.length, 1, "no second bubble");
     assert.deepEqual([bubble.text, bubble.held], ["sent from the small card And kept.", undefined], "the finished words are in place in it");
-    assert.deepEqual(mini.tried.map(m => [m.card, m.text, m.route]), [["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation"]]);
+    assert.deepEqual(mini.tried.map(m => [m.card, m.text, m.route]), [["small", "sent from the small card And kept.", "/send?box=b1&via=mini-dictation&from=25"]]);
+    assert.equal(bubble.viaFrom, 25, "the small card's finished message keeps where the dictation begins");
     assert.equal(mini.log.filter(line => line === "order held").length, 1, "the list's place was kept once, at the press");
   });
 });

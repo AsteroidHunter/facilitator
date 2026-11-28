@@ -944,7 +944,7 @@ function sentOf(el: CardParts, id: string){
     const pend = op.waitFiles ? outboxOf(op.id) : null;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
-      ...(op.via === "dictation" ? { via: op.via } : {}), ...(pend ? { pend } : {}) });
+      ...(op.via === "dictation" ? { via: op.via, ...opPlace(op) } : {}), ...(pend ? { pend } : {}) });
   }
   return batch;
 }
@@ -961,6 +961,12 @@ function drawSent(el: CardParts, id: string, arrive?: boolean){
       if (panel.classList.contains("more") && !panel.classList.contains("open") &&
           sentRows(panel).some(row => ids.includes(row.dataset.op))) openAnswered(panel, true);
   el.sentWarned = warn;
+}
+// where the dictation begins in a send of this phone's own, as its row keeps it (viaFrom among the
+// words typed, savedFrom among the saved words), for the row drawn from the operation
+function opPlace(op: PhoneSendOp){
+  return { ...(typeof op.viaFrom === "number" ? { viaFrom: op.viaFrom } : {}),
+    ...(typeof op.savedFrom === "number" ? { savedFrom: op.savedFrom } : {}) };
 }
 // what an unconfirmed message wears in its row. a send on its first try wears
 // nothing, the fade says it; one being tried again on its own wears the ring;
@@ -1298,7 +1304,7 @@ async function tryOp(op: PhoneOp){
   if (op.kind === "create") op.tried = Date.now();
   drawOpState(op);
   const url = op.kind === "send"
-    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
+    ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" + sentFromQuery(op.viaFrom) : "")
       // a tap on a button of the Stopped box says which, and the step it answers, on every try
       + (stepPick(op) ? "&via=" + op.via + "&step=" + encodeURIComponent(op.step!) : "")
       // a card put in Done, Docked or Deferred while the send waited for its last words stays there
@@ -1488,7 +1494,7 @@ function landSend(op: PhoneSendOp, result: OpResult){
   // that id (sentOf) has it where the board has it, and it is not added again
   if (!el.sentItems.some(m => m.op === op.id))
     el.sentItems = [...el.sentItems, { text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}),
-      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via } : {}) }];
+      op: op.id, stage: "sent", ...(op.refs ? { refs: op.refs } : {}), ...(op.via === "dictation" ? { via: op.via, ...opPlace(op) } : {}) }];
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
@@ -1700,9 +1706,15 @@ function freeBehind(box: string, from: number){
 function letFilesGo(rec: OutboxSend, text: string){
   const op = ops.find(o => o.id === rec.op);
   if (!op || op.kind !== "send"){ outboxDone(rec.op); return; }
+  // the words are the last of the message this phone lays out, its files before them, so where the
+  // dictation begins moves on by what was put before them
+  const typed = op.text, from = typeof op.viaFrom === "number" && text.endsWith(typed) ? op.viaFrom + text.length - typed.length : -1;
   op.text = text;
   const saved = sentCurseFree(text);
   if (saved !== null) op.saved = saved; else delete op.saved;
+  delete op.viaFrom;
+  delete op.savedFrom;
+  Object.assign(op, sentPlaceOf(text, saved, from));
   const refs = sentRefsFor(saved !== null ? saved : text, op.box);
   if (refs) op.refs = refs; else delete op.refs;
   delete op.waitFiles;
@@ -1808,7 +1820,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const dictated = ComposeFormat.dictated(el.ta);
     const reopen = boxDone(id);
     const op = mintOp("send", { box: id, text: typed, waitFiles: true, reopen, ...(saved !== null ? { saved } : {}),
-      ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const } : {}) });
+      ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const, ...sentPlaceOf(typed, saved, ComposeFormat.dictatedFrom(el.ta)) } : {}) });
     if (!op){
       el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
       endPhoneTrace(trace, { outcome: "failed" });
@@ -1841,7 +1853,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     // words, which take the place of what it shows, and then goes as one, to this
     // card whichever card is on screen then (the sends behind it go after it)
     const files = trayMessage(el, "");
-    const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"));
+    const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"), files ? files.length + 2 : 0);
     const grey = phoneDictation.heard(to);   // before wait, which takes the faint words
     const press = wordsHeldMessage(held, grey, phoneDictation.pending(to));
     // where the card stands at the press: the message goes where the card is put during the wait
@@ -1849,7 +1861,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const saved = sentCurseFree(press.text);
     const refs = sentRefsFor(saved !== null ? saved : press.text, id);
     const op = mintOp("send", { box: id, text: press.text, hold: true, ...(saved !== null ? { saved } : {}),
-      ...(refs ? { refs } : {}), ...(press.dictated ? { via: "dictation" as const } : {}) });
+      ...(refs ? { refs } : {}), ...(press.dictated ? { via: "dictation" as const, ...sentPlaceOf(press.text, saved, press.from) } : {}) });
     if (!op){
       // the store is full: nothing is taken. the words stay in the row, the faint ones and the
       // listening with them, and the card says why; this clears on its own once a reading finds room
@@ -1891,9 +1903,12 @@ function doSend(id: string, opts?: PhoneSendOpts){
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its row wears the microphone from the press
   const dictated = ComposeFormat.dictated(el.ta);
+  // and where the dictation begins: among the words typed, which this phone lays out last, after
+  // any files, so on by what stands before them
+  const among = dictated && text.endsWith(typed) ? ComposeFormat.dictatedFrom(el.ta) : -1;
   const reopen = boxDone(id);
   const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
-    ...(dictated ? { via: "dictation" as const } : {}) });
+    ...(dictated ? { via: "dictation" as const, ...sentPlaceOf(text, saved, among >= 0 ? text.length - typed.length + among : -1) } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
     // this clears on its own once a reading finds room again
@@ -1946,6 +1961,9 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
   if (saved !== null) op.saved = saved; else delete op.saved;
   if (refs) op.refs = refs; else delete op.refs;
   if (said.dictated) op.via = "dictation"; else delete op.via;
+  delete op.viaFrom;
+  delete op.savedFrom;
+  if (said.dictated) Object.assign(op, sentPlaceOf(said.text, saved, said.from));
   op.reopen = !stays && boxDone(id);
   if (stays) op.stay = true;
   delete op.hold;
@@ -3205,14 +3223,18 @@ function pinMenuOpen(row: HTMLElement){
 // frame. a row more than FAR_ABOVE list heights above where its section is scrolled to, or
 // more than FAR_BELOW below it, is marked .far, and the stylesheet (m.html) keeps what is
 // inside it out of style, layout and paint. the row keeps its box and its fixed size, so
-// everything that walks, measures or scrolls to rows reads what it always read. a row that
+// everything that walks, measures or scrolls to rows reads what it always read. that size
+// is one of two, a full row's or a short row's (a settled card, an answered question card),
+// and each row is counted at its own, so the rows below a short one are never taken for
+// higher than they stand, and a row standing in the list is never marked. a row that
 // is not marked is drawn as it was, so a mark that is missed or late costs a drawing and
 // never leaves a ticket empty. a section's marks follow its scroll, its rows as they come,
 // go and move (renderTickets), the section about to be drawn (tikBeforeDraw,
 // card-logic.js), which is out of layout and is marked at the place it was left at, and
 // the list's height and the section once it is drawn, read before the frame is painted
 const FAR_ABOVE = 1.5, FAR_BELOW = 2.5;
-let farStride = 0, farPad = 0, farWell = 0, farWaiting = false;   // a row and its gap, a section's top padding and the list's height in px; 0 until measured
+const SHORT_ROW = .62;   // a short row's share of a full one: the .62 of .trow.short in m.html
+let farStride = 0, farShort = 0, farPad = 0, farWell = 0, farWaiting = false;   // a full row and its gap, a short row and its gap, a section's top padding and the list's height in px; 0 until measured
 const farPlace = new WeakMap<Element, number>();   // section -> where it was last seen scrolled to
 const farKept = new WeakMap<Element, string>();    // section -> the marks it holds: its first and last drawn row, and its row count
 // a section the sheet draws, or any section while the sheet is not cutting them (tikDrawSections, card-logic.js)
@@ -3231,28 +3253,39 @@ function markFarRows(pane: Element, again = false){
   const nodes = pane.children, kept = first + " " + last + " " + nodes.length;
   if (!again && farKept.get(pane) === kept) return;
   farKept.set(pane, kept);
+  // the stretch is the one full rows would stand in. each row is placed by the rows above it, so many full
+  // and so many short, and is far only when it stands wholly outside the stretch. with no short row this
+  // marks the rows before `first` and after `last`, as counting full rows alone does
+  const from = farPad + first * farStride, to = farPad + last * farStride;
+  let fulls = 0, shorts = 0;
   for (let i = 0; i < nodes.length; i++){
     // in Doing a question card's row stands in a .qkid, the same height as the row
     const row = nodes[i].classList.contains("trow") ? nodes[i] : nodes[i].firstElementChild;
     if (!row || !row.classList.contains("trow")) continue;
-    const far = i < first || i > last;
+    const top = farPad + fulls * farStride + shorts * farShort;
+    if (row.classList.contains("short")) shorts++; else fulls++;
+    const far = farPad + fulls * farStride + shorts * farShort <= from || top > to;
     if (row.classList.contains("far") !== far) row.classList.toggle("far", far);
   }
 }
 function markAllFarRows(again = false){
   for (const pane of document.querySelectorAll("#tiksheet > .tikpane")) markFarRows(pane, again);
 }
-// a row's pitch, a section's top padding and the list's height, read off a section that is drawn
+// a full row's and a short row's pitch, a section's top padding and the list's height, read off a section that is drawn
 function measureFarRows(){
   const well = document.getElementById("tiklist");
   if (!well) return false;
   const pane = Array.from(document.querySelectorAll<HTMLElement>("#tiksheet > .tikpane")).find(p => paneDrawn(p) && p.querySelector(".trow"));
-  const row = pane?.querySelector<HTMLElement>(".trow");
+  // a full row's size is read off the first row that is not short; a section of short rows only gives it by its first row's
+  const row = pane?.querySelector<HTMLElement>(".trow:not(.short)") || pane?.querySelector<HTMLElement>(".trow");
   if (!pane || !row || !row.offsetHeight) return false;
   // the row's size as laid out, a fraction of a pixel where the page is scaled, and not
   // offsetHeight, which rounds it and puts the last of a thousand rows hundreds of pixels out
-  const style = getComputedStyle(pane);
-  farStride = (parseFloat(getComputedStyle(row).height) || row.offsetHeight) + (parseFloat(style.rowGap) || 0);
+  const style = getComputedStyle(pane), gap = parseFloat(style.rowGap) || 0;
+  const tall = parseFloat(getComputedStyle(row).height) || row.offsetHeight;
+  const full = row.classList.contains("short") ? tall / SHORT_ROW : tall;
+  farStride = full + gap;
+  farShort = full * SHORT_ROW + gap;
   farPad = parseFloat(style.paddingTop) || 0;
   farWell = well.clientHeight || innerHeight;
   return true;

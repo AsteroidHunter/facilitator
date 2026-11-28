@@ -50,9 +50,10 @@ function phone(kept: PhoneSendRetryKeptOp[] = [], macHost = false) {
   } satisfies PhoneSendRetrySandbox) as PhoneSendRetryContext;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
     line(LOGIC, "const OP_CERTAIN_MS") + line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId(") +
+    block(LOGIC, "function sentPlaceOf(") + block(LOGIC, "function sentFromQuery(") +
     // a new card is drawn from a stand-in the page makes at the press
     between(LOGIC, "// ---- a card made before the board has it", "// The card on screen stands raised"), ctx);
-  vm.runInContext(block(PHONE, "function sentOf(") + block(PHONE, "function opBadge(") +
+  vm.runInContext(block(PHONE, "function sentOf(") + block(PHONE, "function opPlace(") + block(PHONE, "function opBadge(") +
     between(PHONE, "function resendOp(", "// a new answer that waited"), ctx);
   vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making"), ctx);
   // what the card shows: the rows drawn for its unsent messages, and the
@@ -308,6 +309,48 @@ test("a send waiting on its files stops its lane, and the sends behind it go aft
     "the video goes before what was pressed after it");
   assert.deepEqual(p.sent.map(s => opOf(s.url)), [other.id, video.id, rest.id]);
   assert.equal(video.waitFiles, undefined);
+});
+
+test("a dictated send waiting on its files keeps where its dictation began, moved on by the files before its words, and says it on every try", async () => {
+  const p = phone();
+  p.answerWith(ok);
+  vm.runInContext("opsStarted = true", p.ctx);
+  const words = "About the video, I think it is good";
+  const op = p.ctx.mintOp("send", { box: "1", text: words, via: "dictation", viaFrom: words.indexOf("I think"), waitFiles: true });
+  // the row the card draws from the operation while its files are on their way keeps the place among the words
+  const [row] = p.ctx.sentOf({ sentItems: [] }, "1");
+  assert.deepEqual([row.via, row.viaFrom, row.savedFrom], ["dictation", 17, undefined]);
+  // the files are stored: the phone lays them out before the words, and the place moves on by what stands before them
+  const whole = "/uploads/17000-video.mp4\n\n" + words;
+  p.ctx.runOps("send:1");
+  p.ctx.letFilesGo({ op: op.id }, whole);
+  await p.settle();
+  assert.equal(op.text, whole);
+  assert.equal(op.viaFrom, whole.indexOf("I think"), "the place was not moved on by the files put before the words");
+  assert.equal(whole.slice(op.viaFrom as number), "I think it is good");
+  assert.match(p.sent[0].url, new RegExp("&via=dictation&from=" + whole.indexOf("I think") + "(&|$)"), "the try does not say where the dictation begins");
+  assert.equal(p.stored()[0]?.viaFrom ?? op.viaFrom, whole.indexOf("I think"));
+});
+
+test("a send kept by an older page has no place and says none, and a place kept with an operation is read back after a reload", async () => {
+  const kept = [{ id: "kept-old-1", kind: "send", box: "1", text: "About the timer, I think so", via: "dictation", ts: 1_800_000_000_000 - 5 * MINUTE,
+                  tries: 0, waiting: false, asked: 0, state: "pending" },
+                { id: "kept-new-1", kind: "send", box: "2", text: "About the timer, I think so", via: "dictation", viaFrom: 17, savedFrom: 4,
+                  saved: "[x]", ts: 1_800_000_000_000 - 4 * MINUTE, tries: 0, waiting: false, asked: 0, state: "pending" }] as PhoneSendRetryKeptOp[];
+  const p = phone(kept);
+  p.answerWith(ok);
+  p.ctx.loadOps();
+  vm.runInContext("opsStarted = true", p.ctx);
+  // the rows drawn from the operations read back
+  const [old, fresh] = [p.ctx.sentOf({ sentItems: [] }, "1")[0], p.ctx.sentOf({ sentItems: [] }, "2")[0]];
+  assert.deepEqual([old.via, old.viaFrom], ["dictation", undefined]);
+  assert.deepEqual([fresh.viaFrom, fresh.savedFrom], [17, 4]);
+  p.ctx.runOps("send:1");
+  p.ctx.runOps("send:2");
+  await p.settle();
+  const urls = p.sent.map(s => s.url);
+  assert.ok(urls.some(url => url.includes("kept-old-1") && url.includes("&via=dictation") && !url.includes("from=")), "an operation with no place said one");
+  assert.ok(urls.some(url => url.includes("kept-new-1") && url.includes("&via=dictation&from=17")), "an operation with a place did not say it after the reload");
 });
 
 test("a send waiting on its files is kept across a reload, still waiting, and sends nothing until its files are in", async () => {

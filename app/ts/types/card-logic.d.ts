@@ -156,6 +156,12 @@ interface SentItem {
   // how it came, where its bubble shows it: sent with dictated words in it (sentFrom,
   // pendingVia, and sentLaunch for a send of this page's)
   via?: "dictation";
+  // where its dictation begins: the place of the first dictated word among its words
+  // (ComposeFormat.dictatedFrom, which the press posts as from=), and among the words
+  // the board will save for it when those are not the words typed (savedFrom); the
+  // bubble's microphone stands there
+  viaFrom?: number;
+  savedFrom?: number;
   // the words the board will save for it, where they are not the words typed
   // (sentCurseFree), which its bubble shows
   saved?: string;
@@ -276,9 +282,11 @@ interface OutboxSend {
   // the desk's: where the card stood at the press and what the press was asked (doSend)
   press?: { place: string; followView: () => boolean; advance: boolean };
 }
-// what a record keeps beyond its words: that the words were dictated
+// what a record keeps beyond its words: that the words were dictated, and where the
+// dictation begins among them (ComposeFormat.dictatedFrom)
 interface OutboxExtra {
   dictated?: boolean;
+  from?: number;
 }
 // a record as it is written down: the files' states and nothing of their bytes
 interface OutboxSavedFile {
@@ -344,11 +352,15 @@ interface TrayHold {
 // words for it (wordsHeldTake): the words the box held and where its caret stood in
 // them, whether any of the words in it were dictated, and the message's files put
 // with whatever words come (the page's own way of putting them, taken before the tray
-// emptied)
+// emptied). from is where the first spoken character of the box stood in its words
+// (ComposeFormat.dictatedAt, -1 for none) and lead how far into the message build
+// makes the box's words begin (files put before them)
 interface WordsHeld {
   row: string;
   at: number;
   dictated: boolean;
+  from: number;
+  lead: number;
   build(typed: string): string;
 }
 // a send that waited for the last spoken words, coming back to the page's doSend once they

@@ -129,3 +129,36 @@ test("the three optimized supplied artworks are distinct WebP assets", () => {
   }
   assert.equal(new Set(bytes).size, 3);
 });
+
+// the phone draws the ticket's art in the page's own unit. A full ticket's art is 44 (the pick, 20260926)
+// in a 52 ticket, 4 clear above and below. A short ticket (a pinned one, a settled one, an answered question
+// card) is 62 percent of that, so a fixed 44 stood out of it on both sides; its art takes the ticket's
+// height less the same 8, as the board's does, so it keeps the same 4 clear
+test("the phone's Omni art sits inside a full ticket and a short one, 4 clear above and below", () => {
+  const css = [...source("m.html").matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const decl: (selector: string) => string[] = selector => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(m => !m[1].trim().startsWith("@") && m[1].split(",").some(s => s.replace(/\s+/g, " ").trim() === selector))
+    .flatMap(m => m[2].split(";").map(part => part.trim()).filter(part => part.startsWith("height:")))
+    .map(part => part.slice("height:".length).replace(/\s+/g, " ").trim());
+  const last: (selector: string) => string | undefined = selector => decl(selector).pop();
+  // a length in the page's unit, or, for a percentage, the ticket's height less a length in the unit
+  const units: (value: string, ticket: number) => number = (value, ticket) => {
+    const plain = /^calc\((\d+(?:\.\d+)?) \* var\(--u\)(?: \* (\.\d+|\d+(?:\.\d+)?))?\)$/.exec(value);
+    if (plain) return Number(plain[1]) * (plain[2] === undefined ? 1 : Number(plain[2]));
+    const less = /^calc\(100% - (\d+(?:\.\d+)?) \* var\(--u\)\)$/.exec(value);
+    assert.ok(less, `an unreadable height: ${value}`);
+    return ticket - Number(less[1]);
+  };
+  const fullTicket = units(last(".trow")!, 0), shortTicket = units(last(".trow.short")!, 0);
+  assert.equal(fullTicket, 52);
+  assert.ok(Math.abs(shortTicket - 32.24) < 1e-9, "a short ticket is 62 percent of a full one");
+  const base = last(".omni-art")!, onShort = last(".trow.short .omni-art");
+  assert.equal(units(base, fullTicket), 44, "a full ticket keeps its 44");
+  assert.equal(base, "calc(44 * var(--u))");
+  for (const [name, ticket, art] of [["a full ticket", fullTicket, units(base, fullTicket)],
+    ["a short ticket", shortTicket, units(onShort || base, shortTicket)]] as [string, number, number][]){
+    const clear = (ticket - art) / 2;
+    assert.ok(clear >= 4 - 1e-9, `${name}: the art is ${art} in a ticket of ${ticket}, ${clear} clear above and below, 4 needed`);
+  }
+});

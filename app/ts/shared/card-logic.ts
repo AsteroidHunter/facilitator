@@ -4769,17 +4769,26 @@ function trayForget(it: TrayItem){
 // the last words (Dictation.wire's wait). When they are in, the message is what
 // the box would have held had they landed first (wordsHeldMessage): the words
 // in place of the faint ones, at the caret, and the dictation mark as ever
-function wordsHeldTake(ta: HTMLTextAreaElement, build: (typed: string) => string): WordsHeld{
-  return { row: ta.value, at: ComposeFormat.caretOf!(ta), dictated: ComposeFormat.dictated!(ta), build };
+// the place the dictation begins is taken at the press too, among the box's own words, and moves
+// with the words that come; lead is how far into the message build puts the box's words (files
+// ahead of them), so the place can be given in the finished message
+function wordsHeldTake(ta: HTMLTextAreaElement, build: (typed: string) => string, lead = 0): WordsHeld{
+  return { row: ta.value, at: ComposeFormat.caretOf!(ta), dictated: ComposeFormat.dictated!(ta), from: ComposeFormat.dictatedAt!(ta),
+    lead, build };
 }
 // coming: at the press, speech to text still has words on their way for the
 // box (Dictation.wire's pending), so the message is drawn dictated from the
 // press, as it will be once they are in. drawn plain until they came, its
 // bubble took the microphone on in the air and the first line's words slid
 // over it
+// the place the dictation begins in the finished message is the earlier of where the spoken words
+// the box held began and where the last words went in, or -1 when the message holds no dictated
+// word yet (coming, or none): its bubble then draws as any dictated message with no place does
 function wordsHeldMessage(held: WordsHeld, words: string, coming = false){
   const typed = ComposeFormat.outgoing!(ComposeFormat.withWords!(held.row, held.at, words));
-  return { text: held.build(typed), dictated: held.dictated || /\S/.test(words) || coming };
+  const dictated = held.dictated || /\S/.test(words) || coming;
+  const at = dictated ? ComposeFormat.wordsFrom!(held.row, held.at, words, held.from) : -1;
+  return { text: held.build(typed), dictated, from: at >= 0 ? held.lead + at : -1 };
 }
 
 // a send pressed while files were still on their way: the words stay in the
@@ -5687,8 +5696,12 @@ const ANSWERED_SEEN = new Set(["IMG", "VIDEO", "AUDIO", "CANVAS", "IFRAME", "HR"
 // a message that ends on empty lines ends on its last line with text. a send
 // of this page's whose saved words it has worked out (sentCurseFree) shows
 // those, as the board's copy of it will
-function answeredText(m: PanelMessage | null){
-  const words = ((m && (typeof m.saved === "string" ? m.saved : m.text)) || "").replace(ANSWERED_TAIL, "");
+// the microphone's character, put into the words at its place (answeredFrom) for the
+// time a row is drawn, is given as put
+function answeredText(m: PanelMessage | null, put?: { at: number; sign: string } | null){
+  let words = (m && (typeof m.saved === "string" ? m.saved : m.text)) || "";
+  if (put) words = words.slice(0, put.at) + put.sign + words.slice(put.at);
+  words = words.replace(ANSWERED_TAIL, "");
   return m && m.pend ? pendText(m.pend, words) : words;
 }
 
@@ -5967,6 +5980,102 @@ function answeredFill(msg: Element, text: string, sent: boolean, refs?: CardRefs
   msg.dataset.refs = refsKey(refs);
   if (sent) sentStills(msg);
 }
+// a dictated message's row drawn with its microphone standing where the dictation begins
+// (answeredFrom), which the markdown knows nothing of: the words are drawn with a private-use
+// character put in at that place, and the character is then swapped for the mark in the text
+// it landed in. it stays only if it landed in the text of the row, nowhere else (a link's
+// address, say), and the row, less the mark, reads as the words alone would have drawn it
+// (a character put before a list's dash would have broken the list); otherwise the row is
+// drawn again without it, to wear the mark where answeredVia puts it. no character is ever
+// left in a row
+function answeredDraw(msg: Element, m: PanelMessage, sent: boolean, refs?: CardRefs | null){
+  const at = answeredFrom(m), words = answeredText(m);
+  if (at < 0){
+    answeredFill(msg, words, sent, refs);
+    return;
+  }
+  const raw = (typeof m.saved === "string" ? m.saved : m.text) || "";
+  let code = ANSWERED_AT;
+  while (raw.includes(String.fromCharCode(code)) && code < ANSWERED_AT + 255) code++;
+  const sign = String.fromCharCode(code);
+  const plain = fmt(sent ? sentOrder(words) : words, refs);
+  msg.innerHTML = plain;
+  const as = msg.innerHTML;   // the markup as the page reads it back, which is what the row is compared by
+  const marked = answeredText(m, { at, sign });
+  msg.innerHTML = fmt(sent ? sentOrder(marked) : marked, refs);
+  if (!answeredSwap(msg, sign) || msg.innerHTML.replace(ANSWERED_MARK, "") !== as) msg.innerHTML = plain;
+  msg.dataset.refs = refsKey(refs);
+  if (sent) sentStills(msg);
+}
+// the words a row was drawn from and the place of its microphone, kept on it so a pass that
+// brings the same draws nothing again, and one that changes either draws the row again
+function answeredKeep(msg: Element, m: PanelMessage){
+  const at = answeredFrom(m);
+  msg.dataset.text = answeredText(m);
+  if (at >= 0) msg.dataset.from = String(at); else delete msg.dataset.from;
+}
+// the first text node of the row holding the character, split there, and the mark in its place
+// with the character taken out; false when no text node holds it or any is left in the row
+const ANSWERED_AT = 0xe000;
+const ANSWERED_MARK = '<span class="answvia"></span>';
+function answeredSwap(msg: Element, sign: string){
+  const walk = document.createTreeWalker(msg, NodeFilter.SHOW_TEXT);
+  let found: Text | null = null;
+  for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null)
+    if (node.data.includes(sign)){ found = node; break; }
+  if (!found) return false;
+  const tail = found.splitText(found.data.indexOf(sign));
+  tail.data = tail.data.slice(1);
+  tail.parentNode!.insertBefore(h("span", "answvia"), tail);
+  if (!tail.data) tail.remove();
+  if (!found.data) found.remove();
+  return !(msg.textContent || "").includes(sign);
+}
+// where the microphone of a dictated message stands among its words (answeredText, before the
+// files of a send that has not gone are laid around them): before the first word the reader
+// dictated. the board keeps where that was (viaFrom, among the saved words savedFrom when a
+// send of this page has them worked out); a message that has none, one from before the board
+// kept it or from an older page, is read for it (answeredGuess). -1 for a message that is not
+// dictated
+function answeredFrom(m: PanelMessage | null){
+  if (!m || sentVia(m) !== "dictation") return -1;
+  const words = (typeof m.saved === "string" ? m.saved : m.text) || "";
+  const at = typeof m.saved === "string" ? m.savedFrom : m.viaFrom;
+  if (typeof at === "number" && at >= 0 && at < words.length && /\S/.test(words[at])) return at;
+  return answeredGuess(words);
+}
+// where the dictation most likely begins in a dictated message that recorded none: speech to
+// text writes neither a quote nor a block of code, so the words after the quote blocks and
+// the fenced code blocks the message opens with, whatever number of them with blank lines
+// between. a message that opens with anything else (typed words, a list, a heading, a link,
+// bold words, a picture, a file) cannot be told apart from what was dictated, and one that is
+// only quotes and code has no words after them, so both give -1 and keep the first written
+// word, as a message always had. the place is before the first character of the line that
+// follows, after its list or heading mark when it has one
+function answeredGuess(words: string){
+  const lines = words.split("\n");
+  let at = 0, i = 0, skipped = false;
+  const step = () => { at += lines[i].length + 1; i++; };
+  for (;;){
+    while (i < lines.length && ANSWERED_BLANK.test(lines[i])) step();
+    if (i >= lines.length) return -1;
+    if (/^ {0,3}>/.test(lines[i])){
+      while (i < lines.length && /^ {0,3}>/.test(lines[i])) step();
+      skipped = true;
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    if (!open || (open[1][0] === "`" && open[2].includes("`"))) break;
+    const close = new RegExp("^ {0,3}" + (open[1][0] === "`" ? "`" : "~") + "{" + open[1].length + ",}[ \\t]*$");
+    step();
+    while (i < lines.length && !close.test(lines[i])) step();
+    if (i < lines.length) step();
+    skipped = true;
+  }
+  if (!skipped) return -1;
+  const head = /^\s*(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]+)?/.exec(lines[i])![0].length;
+  return at + head;
+}
 // the inline elements a message's first word can open, which its microphone
 // stands before rather than inside: a link, an emphasis, inline code
 const ANSWERED_INLINE = new Set(["A", "STRONG", "EM", "B", "I", "U", "S", "DEL", "INS", "CODE", "MARK", "SPAN",
@@ -6008,18 +6117,21 @@ function answeredWords(msg: Element): ChildNode | null {
   return at;
 }
 // a message sent with dictated words in it wears the microphone (card-tokens.css)
-// on a mark of its own before the first of its written words, so a picture, a
-// player or a document the message starts with stands as it does in any other
-// message, with the microphone before the first word after it, and a message
-// with no written words wears none. the mark is drawn with the words: a row
-// drawn again (answeredFill) is marked again on the pass that drew it
+// on a mark of its own. where the dictation began is known (answeredFrom), the row
+// is drawn with the mark standing right there (answeredDraw); a row that has none
+// (a message the board kept before it kept the place, and one that is a quote or
+// a code block alone) wears it before the first of its written words, which is
+// this: a picture, a player or a document the message starts with stands as it
+// does in any other message, with the microphone before the first word after it,
+// and a message with no written words wears none. the mark is drawn with the
+// words: a row drawn again is marked again on the pass that drew it
 function answeredVia(msg: Element, on: boolean){
   const mark = msg.querySelector(".answvia");
   if (!on){
     if (mark) mark.remove();
     return;
   }
-  if (mark) return;
+  if (mark) return;   // already where the dictation begins (answeredDraw)
   const at = answeredWords(msg);
   if (at && at.parentNode) at.parentNode.insertBefore(h("span", "answvia"), at);
 }
@@ -6156,7 +6268,8 @@ function pendLanded(row: Element, m: PanelMessage){
       delete node.dataset.pend;
     }
   });
-  row.dataset.text = answeredText(m);
+  // the words are the same, so the microphone stays where it stands
+  answeredKeep(row, m);
   sentStills(row);
   return true;
 }
@@ -6224,21 +6337,21 @@ function stackAnswered(panel: AnsweredPanel, batch: PanelMessage[]){
   const want = batch.filter(m => !sentBlank(m));
   const have = [...stack.children];
   let keep = 0;
+  // a row stands while its words and the place of its microphone are the same
   while (keep < have.length && keep < want.length &&
-         (have[keep].dataset.text === answeredText(want[keep]) || pendLanded(have[keep], want[keep]))) keep++;
+         ((have[keep].dataset.text === answeredText(want[keep]) && (have[keep].dataset.from || "-1") === String(answeredFrom(want[keep]))) ||
+          pendLanded(have[keep], want[keep]))) keep++;
   for (let i = have.length - 1; i >= keep; i--) have[i].remove();
   want.forEach((m, i) => {
     let msg = have[i];
     if (i >= keep){
-      const text = answeredText(m);
-      const sent = panel.classList.contains("sent");
       msg = h("div", "answmsg cardmd");
-      msg.dataset.text = text;
-      answeredFill(msg, text, sent, m.refs);
+      answeredKeep(msg, m);
+      answeredDraw(msg, m, panel.classList.contains("sent"), m.refs);
       stack.appendChild(msg);
     } else if ((msg.dataset.refs || "") !== refsKey(m.refs)){
       // the same words, now with the cards they name: drawn again in place
-      answeredFill(msg, answeredText(m), panel.classList.contains("sent"), m.refs);
+      answeredDraw(msg, m, panel.classList.contains("sent"), m.refs);
     }
     answeredPending(msg, m.pend);
     for (const state of ANSWERED_STATES) msg.classList.toggle(state, m.state === state);
@@ -6632,18 +6745,20 @@ function sentInkClock(runs: Animation[], clock: Animation | null | undefined, ms
 // over off it, and a word pushed off that line rolled down to the next.
 // {rect, copy}, or null for a bubble that shows the words typed
 function sentTyped(panel: AnsweredPanel){
-  const swaps: { row: Element; typed: string; kept: ChildNode[] }[] = [];
+  const swaps: { row: Element; was: PanelMessage; kept: ChildNode[] }[] = [];
   for (const row of sentRows(panel)){
     const m = (panel.sentMsgs || []).find(one => one.op && one.op === row.dataset.op);
     if (!m || typeof m.saved !== "string") continue;
-    const typed = answeredText({ text:m.text, ...(m.pend ? { pend:m.pend } : {}) });
+    const was = { text:m.text, ...(m.pend ? { pend:m.pend } : {}), ...(m.via ? { via:m.via } : {}),
+      ...(m.by ? { by:m.by } : {}), ...(typeof m.viaFrom === "number" ? { viaFrom:m.viaFrom } : {}) };
+    const typed = answeredText(was);
     if (typed === row.dataset.text) continue;
-    swaps.push({ row, typed, kept:[...row.childNodes] });
+    swaps.push({ row, was, kept:[...row.childNodes] });
   }
   if (!swaps.length) return null;
-  for (const { row, typed } of swaps){
+  for (const { row, was } of swaps){
     row.replaceChildren();
-    answeredFill(row, typed, panel.classList.contains("sent"));
+    answeredDraw(row, was, panel.classList.contains("sent"));
     answeredVia(row, row.classList.contains("dictated"));
   }
   const rect = panel.getBoundingClientRect(), copy = sentSnapshot(panel);
@@ -7494,6 +7609,7 @@ function curseWords(rules: CurseRules | null | undefined){
 }
 const CURSE_EDGES = new RegExp("^[" + CURSE_SPACE + "]+|[" + CURSE_SPACE + "]+$", "gu");
 const CURSE_ANY_SPACE = new RegExp("[" + CURSE_SPACE + "]", "u");
+const CURSE_HEAD = new RegExp("^[" + CURSE_SPACE + "]+", "u");
 // the text as the board reads a message's body: stripped as Python strips
 const curseStrip: (text: string) => string = text => text.replace(CURSE_EDGES, "");
 // each [words](target) in the text as _markdown_links reads one: the words' span
@@ -7541,9 +7657,12 @@ function curseInside(spans: CurseSpan[], s: number, e: number){
 }
 // the text with every curse word replaced by its tag, as WordList.mask does:
 // a link or address left alone, the words of a markdown link taking the
-// escaped tag
-function curseMask(words: CurseWords | null, text: string){
+// escaped tag. place, when given, is a character of the text: it is moved to
+// where that character stands in the words made, as WordList.mask_from moves
+// it, by what each swap that ends at or before it adds or takes away
+function curseMask(words: CurseWords | null, text: string, place?: { at: number }){
   if (!words || !text) return text;
+  const was = place ? place.at : -1;
   const kept = [...text.matchAll(words.address)].map<CurseSpan>(m => [m.index, m.index + m[0].length]);
   const labels: CurseSpan[] = [];
   for (const [label, [s, e]] of curseMarkdownLinks(text)){
@@ -7557,7 +7676,9 @@ function curseMask(words: CurseWords | null, text: string){
     if (m.groups!.hit === undefined) continue;
     const s = m.index, e = s + m[0].length;
     if (curseInside(keep, s, e)) continue;
-    out += text.slice(at, s) + (curseInside(inLabel, s, e) ? words.linkTag : words.tag);
+    const tag = curseInside(inLabel, s, e) ? words.linkTag : words.tag;
+    out += text.slice(at, s) + tag;
+    if (place && e <= was) place.at += tag.length - (e - s);
     at = e;
     any = true;
   }
@@ -7571,6 +7692,16 @@ function sentCurseFree(text: string){
   if (!on || !SENT_CURSES.words || typeof text !== "string") return null;
   const body = curseStrip(text), kept = curseMask(SENT_CURSES.words, body);
   return kept !== body ? kept : null;
+}
+// where the first dictated word stands in the words sentCurseFree makes of text, given where it
+// stands in the typed words: moved through each swap before it, as the board moves it (_post_send).
+// -1 for a place the page cannot follow: one the body's own strip takes off, or one the swap covers
+function sentCurseFrom(text: string, from: number){
+  if (!(from >= 0) || typeof text !== "string") return -1;
+  const body = curseStrip(text), place = { at: from - (CURSE_HEAD.exec(text) || [""])[0].length };
+  if (place.at < 0 || place.at >= body.length) return -1;
+  curseMask(SENT_CURSES.words, body, place);
+  return place.at;
 }
 // the board's switch and list, read again; the newest answer stands
 function sentCursesRead(){
@@ -7620,12 +7751,15 @@ function sentRefsFor(text: string, id: string | null){
 // the bubble shows them, and the typed words are what is sent, kept in the
 // draft and given back. dictated says words speech to text put in the box were
 // still in it at the press (ComposeFormat.dictated): the bubble wears the
-// microphone from the press, and the route already says so to the board
+// microphone from the press, and the route already says so to the board. extra.viaFrom is
+// where the dictation begins among the words (ComposeFormat.dictatedFrom, which the route
+// says as from=): the bubble's microphone stands there, among the saved words at savedFrom
 function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictated?: boolean, extra?: Partial<SentItem>): SentItem{
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
   const item: SentItem = { text, stage: "local", op: newOpId(), ts: Date.now(), route, ...(saved !== null ? { saved } : {}),
     ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const } : {}), ...extra };
+  sentPlace(item, dictated ? item.viaFrom : -1);
   el.sentItems = [...el.sentItems!, item];
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
@@ -7634,6 +7768,24 @@ function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictate
   sendHoldPress(sentBox(item), item.op);   // the card goes grey now, as the board will turn it
   return item;
 }
+// where the dictation begins, as the bubble keeps it: among the words of the send, and among the
+// words the board will save of it when those are not the ones typed. none for a send with no
+// dictation or a place the page cannot follow, which the bubble then draws as any dictated
+// message with no place
+function sentPlace(item: Pick<SentItem, "text" | "saved" | "viaFrom" | "savedFrom">, from: number | undefined){
+  delete item.viaFrom;
+  delete item.savedFrom;
+  Object.assign(item, sentPlaceOf(item.text, item.saved, from));
+}
+// the fields that keep it, for a send whose words are text and whose saved words are saved (null
+// for none): viaFrom among the words typed, savedFrom among the saved ones
+function sentPlaceOf(text: string, saved: string | null | undefined, from: number | undefined){
+  if (typeof from !== "number" || !(from >= 0)) return {};
+  const moved = typeof saved === "string" ? sentCurseFrom(text, from) : -1;
+  return { viaFrom: from, ...(moved >= 0 ? { savedFrom: moved } : {}) };
+}
+// the place the dictation begins, as a send's route says it (from=), nothing for a message with none
+function sentFromQuery(from: number | undefined){ return typeof from === "number" && from >= 0 ? "&from=" + from : ""; }
 // a send pressed while speech to text still had words for the box is drawn at the press with the
 // words as they stood, grey ones included, and is not tried: it is held (item.held) for its last
 // words. When they are in, this gives it its finished words as sentLaunch worked them out for the
@@ -7641,7 +7793,7 @@ function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictate
 // the microphone mark; the bubble's words change in place (syncSent, sentRewording), also while
 // its flight is in the air. The draft is saved with them. False for an item that is no longer in
 // the card's list, which the caller then launches as a send of its own
-function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated: boolean, route: string){
+function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated: boolean, route: string, from = -1){
   if (!(el.sentItems || []).includes(item)){
     sendHoldDone(sentBox(item), item.op, false);   // that send is over; the one the caller launches holds the grey
     return false;
@@ -7653,6 +7805,7 @@ function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated
   if (saved !== null) item.saved = saved; else delete item.saved;
   if (refs) item.refs = refs; else delete item.refs;
   if (dictated) item.via = "dictation"; else delete item.via;
+  sentPlace(item, dictated ? from : -1);
   delete item.held;
   // a send that waited on its files has them in its words now (outboxPage.ready)
   delete item.pend;
@@ -7833,16 +7986,17 @@ function newOpId(){
 // already taken toward the answer to come, which is read, then the queued
 // messages, each where it stands and, for one an agent sent for the reader,
 // by whom (pendingBy), for one sent with dictated words in it, how it came
-// (pendingVia), and the operation id it was sent under (pendingOps),
-// which keeps a page's own send in its bubble when the words saved are not
-// the words typed (sentGroups)
+// (pendingVia) and where its dictation begins (pendingViaFrom), and the operation id it
+// was sent under (pendingOps), which keeps a page's own send in its bubble when the words
+// saved are not the words typed (sentGroups)
 function sentFrom(b: HostBox | null | undefined){
   const noted = ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
   const texts = (b && b.pendingTexts) || [], states = (b && b.pendingStates) || [];
   const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [], refs = (b && b.pendingRefs) || [];
-  const via = (b && b.pendingVia) || [];
+  const via = (b && b.pendingVia) || [], viaFrom = (b && b.pendingViaFrom) || [];
   return noted.concat(texts.map((text, i) => ({ text, stage: states[i] || "", ...(by[i] ? { by: by[i] } : {}),
     ...(via[i] === "dictation" ? { via: via[i] } : {}),
+    ...(via[i] === "dictation" && typeof viaFrom[i] === "number" ? { viaFrom: viaFrom[i]! } : {}),
     ...(ops[i] ? { op: ops[i] } : {}), ...(refs[i] ? { refs: refs[i] } : {}) })));
 }
 // the panel's list less the messages a new answer was given (b.answered), matched
@@ -8083,7 +8237,7 @@ function sentDropPanel(panel: AnsweredPanel){
 // state, the badge, the stage, the sender of each and how it came
 function sentKeyOf(msgs: PanelMessage[]){
   return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m),
-    refsKey(m.refs), sentVia(m), m.pend ? outboxKey(m.pend) : ""]));
+    refsKey(m.refs), sentVia(m), answeredFrom(m), m.pend ? outboxKey(m.pend) : ""]));
 }
 function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?: boolean){
   if (!el || !el.sentwrap) return;

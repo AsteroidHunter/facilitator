@@ -825,12 +825,14 @@
 }
 /* a message the reader sent with words speech to text put in the box still in
    it (via=dictation on /send, card-logic.js gives its row .dictated) carries a
-   small microphone before its first word the same way, at the robot's size,
-   room, drop and ink. it stands before the first of the written words, on the
-   mark card-logic.js puts there (answeredVia), and never before a picture, a
-   player or a document the message starts with, whose line holds the file
-   alone as in any other message; a message with no written words carries
-   none. it is the record button's microphone (index.html,
+   small microphone the same way, at the robot's size, room, drop and ink. it
+   stands right before the first word the reader dictated, on the mark
+   card-logic.js puts there (answeredDraw). a message that kept no such place
+   wears it after the quotes and code blocks it opens with (answeredGuess), or
+   else where answeredVia puts it, before the first of the written words, and
+   never before a picture, a player or a document the message starts with,
+   whose line holds the file alone as in any other message; a message with no
+   written words carries none. it is the record button's microphone (index.html,
    m.html), Phosphor's microphone-fill (MIT, THIRD-PARTY-NOTICES.md), one solid
    shape in the robot's ink, still and with no red, drawn from its own bounds
    (its 160 by 232 of the 256 it is drawn in) as tall as the line microphone it
