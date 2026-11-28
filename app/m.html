@@ -2420,6 +2420,10 @@
   .trow.omni-ticket .trowin{padding-left:calc(7 * var(--u))}
   .omni-art{display:block; flex:none; width:auto; height:calc(44 * var(--u)); max-width:calc(38 * var(--u));
     object-fit:contain; object-position:center}
+  /* a short ticket is 62 percent of a full one, so the fixed 44 above stood out of it on both sides.
+     its art takes the ticket's height less the same 8, as the board's does, and keeps the same 4 clear
+     above and below. a full ticket keeps its 44 */
+  .trow.short .omni-art{height:calc(100% - 8 * var(--u))}
   .box.omni-card{background:#fff !important}
   .box.omni-card .head{display:flex; align-items:center; gap:calc(12 * var(--u));
     padding-left:calc(var(--pad-x)*2/3)}
