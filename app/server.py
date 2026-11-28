@@ -8830,6 +8830,13 @@ def _push_turn(bid: str, only: list | None = None) -> bool:
     with _lock:
         subs = list(_state.get("push_subs", []))
         if only is not None:
+            # a late send asks again, at the send, what the look asked: the
+            # look let the lock go while it asked Tailscale, and a phone the
+            # live path has reached since, or a card opened, answered or
+            # turned again since, must not be told again
+            now = time.time()
+            only = [e for e in only if (bid, e) in _push_held
+                    and not _push_let_go(bid, e, _push_held[(bid, e)], now)]
             subs = [s for s in subs if s.get("endpoint") in only]
         card = _box(bid) or {}
         turn_ts = card.get("turn_ts", 0)

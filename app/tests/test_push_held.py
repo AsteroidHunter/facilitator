@@ -10,7 +10,8 @@ check and the push service stood in for:
   let go     each reason a held push needs no sending any more, and the one
              pushdrop line it writes (the reason, nothing else)
   look       it asks nothing while nothing is held, writes nothing while the link
-             is down, and sends once it is back, saying how late
+             is down, and sends once it is back, saying how late; the send asks
+             again what the look asked
   clock      the wait doubles to its longest after rounds that reached no phone and
              goes back after one that did; no thread exists until main() starts it
 
@@ -342,6 +343,28 @@ class PushHeld(unittest.TestCase):
         self.assertEqual(held(), {("m2", one): self.turn})
         self.answers[one] = (201, "")
         self.assertEqual(S._push_late_look(), "sent")
+        self.assertEqual(held(), {})
+
+    def test_a_late_send_asks_again_at_the_send_what_the_look_asked(self):
+        """The look lets the lock go while it asks Tailscale, so a late send
+        checks again: what changed in that moment sends nothing."""
+        one, = self.subscribe("one")
+        # the live path reached the phone since the look, and let it go
+        self.assertFalse(S._push_turn("m2", [one]))
+        self.assertEqual(self.sent, [], "a phone already reached was told again")
+        # the card turned again since the look: that turn pushes for itself
+        self.hold(one, self.turn - 1)
+        self.assertFalse(S._push_turn("m2", [one]))
+        # the person opened the card since the look
+        self.hold(one)
+        S._box("m2")["seen"] = S._box("m2")["replies"]
+        self.assertFalse(S._push_turn("m2", [one]))
+        self.assertEqual(self.sent, [], "a late notification went out for a card read or turned again")
+        self.assertEqual(held(), {("m2", one): self.turn}, "the next look lets it go and says why")
+        # still unread and still held for this turn: it goes, once
+        S._box("m2")["seen"] = 0
+        self.assertTrue(S._push_turn("m2", [one]))
+        self.assertEqual(self.sent, [one])
         self.assertEqual(held(), {})
 
     # ---- the clock ----
