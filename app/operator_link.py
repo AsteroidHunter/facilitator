@@ -284,7 +284,7 @@ AGENT_ROUTES = {
     ("POST", "/ping"): "box", ("POST", "/title"): "box", ("POST", "/testing"): "box",
     ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
-    ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
+    ("GET", "/magic"): "box", ("GET", "/magic/addresses"): "own", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
     ("POST", "/magic/check-page"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",

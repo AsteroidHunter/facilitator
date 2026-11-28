@@ -1338,6 +1338,18 @@ interface OrchestratorApi {
 interface HandoffFieldApi {
   show(value: string | null | undefined): void;
 }
+// the approved addresses' parts in the page's markup (approvedAddressesField's els): the list drawn,
+// the field a new address is typed in, its Add button and the note line
+interface ApprovedAddressesEls {
+  list: HTMLElement;
+  input: HTMLInputElement;
+  add: HTMLButtonElement;
+  note: HTMLElement;
+}
+// the approved addresses' move for its page: the board's approvedaddresses value shown again
+interface ApprovedAddressesApi {
+  show(value: string | null | undefined): void;
+}
 // the feedback box's parts in the page's markup (feedbackBox's els): the element wearing
 // its state, its textarea, its send arrow and its note line
 interface FeedbackEls {

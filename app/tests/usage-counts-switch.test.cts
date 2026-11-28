@@ -41,9 +41,9 @@ function theSwitch(html: string) {
 
 const VIEWS = {
   mac: { source: MAC, setsrc: () => between(MAC, '<div id="setsrc"', '<div id="appframe"'),
-         sections: ["general", "profile", "appearance", "editor", "agents", "improvements", "bin"] },
+         sections: ["general", "profile", "appearance", "editor", "agents", "improvements", "experimental", "bin"] },
   phone: { source: PHONE, setsrc: () => between(PHONE, '<div id="setsrc">', '<div id="setfoot">'),
-           sections: ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
+           sections: ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "experimental", "diagnostics"] },
 };
 
 for (const [name, view] of Object.entries(VIEWS)) {
@@ -94,7 +94,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cts
-    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
+    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }), approvedAddressesField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
     orchestratorPicks: () => ({ show() {}, close() {} }),
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
     window: { addEventListener() {} },   // the page listens for the app's login and focus events

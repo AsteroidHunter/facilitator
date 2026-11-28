@@ -4844,6 +4844,18 @@
       <input type="checkbox" role="switch" id="setusage" checked>
     </div>
   </div>
+  <div data-section="experimental" data-label="Experimental">
+    <div class="setrow setspeech setapproved">
+      <label class="setlabel" for="setapprovedin"><span>Approved addresses</span>
+        <small class="sethelp">Websites the magic box may show even when they are on your tailnet or home network. Only https addresses.</small>
+        <small id="setapprovednote" class="sethelp" role="status" aria-live="polite"></small></label>
+      <ul id="setapprovedlist" class="setapprovedlist" hidden></ul>
+      <div class="setspeechkey">
+        <input type="text" id="setapprovedin" class="setfield" placeholder="https://bob.ts.net" inputmode="url" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+        <button type="button" id="setapprovedadd" class="sp-btn">Add</button>
+      </div>
+    </div>
+  </div>
   <div data-section="bin" data-label="Bin">
     <p class="setnote binnote">Deleted cards stay here for 30 days, then they are deleted for good.</p>
     <div id="binlist"></div>
@@ -16529,6 +16541,21 @@ activityStart();
   const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
   showHandoff();
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
+  // Experimental, Approved addresses: the https addresses the magic box may show though they are on a
+  // tailnet or a home network (the approvedaddresses setting; approvedAddressesField in card-logic.js)
+  const approved = approvedAddressesField({
+    list: document.getElementById("setapprovedlist"), input: document.getElementById("setapprovedin"),
+    add: document.getElementById("setapprovedadd"), note: document.getElementById("setapprovednote"),
+  }, {
+    save: list => {
+      if (list.length) settingsStore.setItem("approvedaddresses", JSON.stringify(list));
+      else settingsStore.removeItem("approvedaddresses");
+      return true;
+    },
+  });
+  const showApproved = () => approved.show(settingsStore.getItem("approvedaddresses"));
+  showApproved();
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("approvedaddresses")) showApproved(); });
   // Default orchestrator, one row for each agent above Harness saying whether it is signed in (agentSignInRows in
   // card-logic.js; GET /agent-sign-ins asks the operator's own check). read when Settings opens on
   // Default orchestrator and when it is chosen, and again after a sign-in; never on a timer. in the Mac app a row

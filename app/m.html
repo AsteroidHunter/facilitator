@@ -2308,9 +2308,10 @@
      16px, as a card's typing box takes 17 (textarea, above) and the new-card
      field 16 (#titlecatch, above). only the type's size changes: the box, its
      edge, its padding and its arrow stay as they were. the Auto-handoff field and
-     its % take 16px the same way */
+     its %, and the Approved addresses field, take 16px the same way */
   #fbta{font-size:16px}
   #sethandoff, #sethandoff + .setnumunit{font-size:16px}
+  #setapprovedin{font-size:16px}
   #setpage .sp-head{padding-top:14px}
   /* the keyboard covers the drawer's foot, so while a field in it is focused the
      scroller keeps the keyboard's height and its toolbar's as room under its last
@@ -2725,6 +2726,18 @@ for (const type of ["gesturestart", "gesturechange"])
           <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
             <small class="sethelp">Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
           <input type="checkbox" role="switch" id="setusage" checked>
+        </div>
+      </div>
+      <div data-section="experimental" data-label="Experimental">
+        <div class="setrow setspeech setapproved">
+          <label class="setlabel" for="setapprovedin"><span>Approved addresses</span>
+            <small class="sethelp">Websites the magic box may show even when they are on your tailnet or home network. Only https addresses.</small>
+            <small id="setapprovednote" class="sethelp" role="status" aria-live="polite"></small></label>
+          <ul id="setapprovedlist" class="setapprovedlist" hidden></ul>
+          <div class="setspeechkey">
+            <input type="text" id="setapprovedin" class="setfield" placeholder="https://bob.ts.net" inputmode="url" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+            <button type="button" id="setapprovedadd" class="sp-btn">Add</button>
+          </div>
         </div>
       </div>
       <div data-section="diagnostics" data-label="Diagnostics">
@@ -10448,6 +10461,35 @@ ComposeFormat.preload();
   const signIns = agentSignInRows({ read: () => fetch("/agent-sign-ins").then(r => (r.ok ? r.json() : null)).catch(() => null) });
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
   signIns.read();
+}
+// Experimental, Approved addresses: the https addresses the magic box may show though they are on a
+// tailnet or a home network, the board's approvedaddresses setting (approvedAddressesField in
+// card-logic.js). Read from the board when the page starts and again when Experimental is opened; an
+// add or a remove goes straight to the board, and one the board does not take goes back
+{
+  let kept = null, asked = 0;
+  const approved = approvedAddressesField({
+    list: document.getElementById("setapprovedlist"), input: document.getElementById("setapprovedin"),
+    add: document.getElementById("setapprovedadd"), note: document.getElementById("setapprovednote"),
+  }, {
+    save: list => {
+      ++asked;
+      return fetch("/settings", { method: "POST", body: JSON.stringify({ approvedaddresses: list.length ? JSON.stringify(list) : null }) })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then((answer) => { kept = answer.values.approvedaddresses || null; return true; });
+    },
+  });
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then((answer) => {
+        if (mine !== asked || !answer || !answer.values) return;
+        kept = answer.values.approvedaddresses || null;
+        approved.show(kept);
+      }, () => {});
+  };
+  document.querySelector('#setpage .sp-item[data-section="experimental"]')?.addEventListener("click", read);
+  read();
 }
 // Default orchestrator, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this

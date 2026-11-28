@@ -339,6 +339,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
     settingsPick: () => ({ show() {}, close() {} }),
     orchestratorPicks: () => ({ show() {}, close() {} }),     // the harness, model and effort picks, tested in orchestrator-picks.test.cts
+    approvedAddressesField: () => ({ show() {} }),     // tested in approved-addresses.test.cts
     handoffField: (input: unknown, opts: { save: Save }) => {
       row.input = input;
       row.save = opts.save;
@@ -382,6 +383,7 @@ function phonePage({ values = {}, refuse = false }: { values?: Record<string, st
       getElementById: (id: string) => ({ id }),
       querySelector: (sel: string) => (sel === '#setpage .sp-item[data-section="agents"]' ? item : null),
     },
+    approvedAddressesField: () => ({ show() {} }),     // tested in approved-addresses.test.cts
     handoffField: (input: unknown, opts: { save: Save }) => {
       row.input = input;
       row.save = opts.save;

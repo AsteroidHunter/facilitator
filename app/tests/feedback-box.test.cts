@@ -336,7 +336,7 @@ function macPage({ profile }: { profile: FeedbackBoxProfile }) {
     SETTINGS_PICTURES: {}, settingsZoneWords: () => "",
     // what a send's bubble shows of the curse words, tested in curse-words-switch.test.cts
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},
-    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
+    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }), approvedAddressesField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
     orchestratorPicks: () => ({ show() {}, close() {} }),
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
     window: { addEventListener() {} },   // the page listens for the app's login and focus events
