@@ -337,12 +337,22 @@ test("with the link up a reply notifies at once and holds nothing", async () => 
   await settle();
 });
 
+// what the Mac's chime and the phone's unread marks follow, as /state shows the card
+async function readingOf(id: string) {
+  const row = (await api("/state")).body.boxes.find((box: { id: string }) => box.id === id);
+  return { turnTs: row.turnTs, seen: row.seen, replies: row.replies };
+}
+
 test("a turn while Tailscale is disconnected notifies once when it is back", async () => {
   await tailscaleOff();
   const id = await turnInDrop(TITLES[1], "tailscale disconnected");
   await expectNone(id);
+  const before = await readingOf(id);
+  assert.ok(before.turnTs > 0 && before.seen < before.replies, "the card is the reader's turn and unread");
   await linkBack();
   await expectNotified(id, PHONE, 1);
+  // a late push is only a notification: the chime follows turnTs and the unread mark seen and replies
+  assert.deepEqual(await readingOf(id), before, "a late push moved the card's turn time or its unread marks");
   await settle();
 });
 
