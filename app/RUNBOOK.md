@@ -86,6 +86,7 @@ A project can live on one of the person's own servers, paired with the board by 
 - `transcript.jsonl` is on the Mac. Where this runbook says to read a card's rows there (on an MoC, say), use `GET /thread?box=ID`: its `messages`, oldest first, the last 60 unless `n=` asks for more.
 - `/link` and `/unlink` join only two cards of your lane, and `/links` and `/links/all` answer your lane's cards alone, so an MoC and the MoCs card are your lane's own.
 - `/nest` hangs one card of your lane under another card of your lane, and `/unnest` takes one out; a card of another project, the Mac's included, is refused, as for every call here.
+- `/bin`, `GET /bin` and `/bin/restore` work on your lane's cards alone: the list holds your lane's cards in the Bin and `/bin/restore` brings back one of them.
 - `GET /search` answers your lane's cards alone, never the Bin's: `lane=` may name only your lane, and `section=bin` is refused; `docs/search.md` has its fields.
 - A message's attachments come as `/uploads/NAME` lines. Fetch one with `curl -sSf -K "$KEY" -o NAME "http://board/uploads/NAME?box=ID"`, ID being the card whose message names it; a file that card's messages do not name answers 404.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
@@ -622,6 +623,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 ## Status changes
 
 - Only the person closes. The agent flags duplicates and proposes merges; Done comes from the person's hand or explicit word.
+- Bin a card only when the person asks you to, in plain words, since it hides the card from them: `curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/bin?box=ID&agent=YOURNAME"`. On the card they asked on, post your reply first and then bin it, so their message is answered before the card leaves. `GET /bin` lists the Bin (`cards`, newest first, each `{id, title, project, section, ts, until}`) and `curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/bin/restore?box=ID&agent=YOURNAME"` brings one back to its place. The board refuses a green card, because its agent is answering it or work for it runs: post your reply first, or tell the person work still runs on it.
 - A finding unrelated to the card's question goes on a new card (`POST /create?project=YOURLANE`, the body's first line as its title), not into this card's reply.
 
 ## Permission blocks

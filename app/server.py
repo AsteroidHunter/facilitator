@@ -754,15 +754,23 @@ Endpoints:
                                can: it leaves every section, its lane's queue and
                                any claim on it, and no reading or agent sees it.
                                Its queued messages, thread, attachments and magic
-                               box are all kept. {ok, box, rev}
+                               box are all kept. {ok, box, rev}. An agent bins a
+                               card as the page does, only when the person asks;
+                               its bin of a green card is refused (409, green
+                               true), the person's never is. Through a server's
+                               door, a card of the key's own project alone
   GET  /bin                 -> the Bin, newest first: {cards: [{id, title, project,
                                section, ts, until}], keepDays}, ts when it went
-                               in, until when it is deleted for good
+                               in, until when it is deleted for good. Through a
+                               server's door, the key's own project's cards alone
   POST /bin/restore?box=ID  -> put a card from the Bin back in its place and
                                section, its queued messages back on the queue.
+                               An agent brings one back as the page does, only
+                               when the person asks; through a server's door, a
+                               card of the key's own project that is in the Bin.
                                A card BIN_KEEP_DAYS in the Bin is deleted for good,
                                checked when the board starts and once a day. The
-                               three Bin routes are local only: the bridge refuses them
+                               phone's bridge refuses all three Bin routes
   POST /upload?name=F[&op=ID] -> body = raw attachment bytes; saves to data/uploads/ at
                                the top of the checkout (ignored by git, never
                                pushed), returns {"url": "/uploads/..."}
@@ -4139,7 +4147,7 @@ LANE_ROUTES = {
     "/worker-card/move": "project",
     "/live-work": "project", "/sound": "box",
     "/rule": "box", "/rules": "box", "/rule/cancel": "box", "/rule/pause": "box", "/rule/resume": "box",
-    "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project",
+    "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project", "/bin": "box",
 }
 
 
@@ -7915,6 +7923,13 @@ def _claim_brings(b: dict) -> bool:
 # person's move is never held or refused
 GREEN_FLAG_STAYS = ("the card is green: your own move is refused while its working flag is up, "
                     "so turn the flag off first")
+# what an agent's bin of a green card is refused with (_post_bin): the card is
+# green because its agent is answering it or work for it runs, and the Bin would
+# let go of the claim and leave that work no card. The person's own bin is never
+# refused
+GREEN_BIN_STAYS = ("the card is green: its agent is answering it or work for it runs, so binning it now "
+                   "would cut that off; if you are answering it, post your reply first and then bin it; "
+                   "otherwise tell the person work still runs on it")
 # the sections a move out of Doing can ask for, and the name an agent is told
 # its kept move goes to (_green_move)
 MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
@@ -20281,6 +20296,14 @@ def _remote_box_lane(bid: str) -> str | None:
         return b.get("project", "facilitator") if b else None
 
 
+def _remote_bin_lane(bid: str) -> str | None:
+    """The project of a card in the Bin, None for any other id: what the door
+    asks to bring a card back, since a card in the Bin fails _remote_box_lane."""
+    with _lock:
+        entry = _binned(bid)
+        return entry["card"].get("project", "facilitator") if entry else None
+
+
 # what a server's operator reads of each of its lane's cards (GET /remote/cards), as
 # lanes.py and cards.py read them off /state on this Mac, and nothing more
 LANE_CARD_FIELDS = ("id", "project", "title", "pendingTexts", "pendingBy", "pendingVia", "pendingStates",
@@ -20303,6 +20326,7 @@ class _RemoteBoard:
     """What RemoteGate asks of the board, each in its own short hold of the lock."""
     projects = staticmethod(_remote_projects)
     box_lane = staticmethod(_remote_box_lane)
+    bin_lane = staticmethod(_remote_bin_lane)
     lane_cards = staticmethod(_remote_lane_cards)
     wanted = staticmethod(_wanted_now)
 
@@ -20773,11 +20797,20 @@ def _post_discard(q: Query, text: str):
 
 
 def _post_bin(q: Query, text: str):
+    # the person's garbage can, and an agent's when the person asks (see the
+    # runbook). An agent's bin of a card that is green is refused: its claim
+    # would be let go with the person's message still on it, and work running
+    # for it would be left with no card. A server's key bins a card of its own
+    # project alone (_off_lane, the gate's own check again)
     bid = q.one("box")
     with _lock:
+        if _off_lane(q, bid):
+            return 403, {"error": "this key is for another project"}
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
+        if q.agent and _green_now(box):
+            return 409, {"error": GREEN_BIN_STAYS, "green": True}
         _bin_box(box)
         _save()
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
@@ -20785,11 +20818,14 @@ def _post_bin(q: Query, text: str):
 
 def _get_bin(q: Query, _):
     """The Bin, newest first: each card's id, title, `project`, the section it
-    left and when it went in, with when it is deleted for good."""
+    left and when it went in, with when it is deleted for good. A server's key
+    reads the cards of its own project alone."""
     with _lock:
         cards = []
         for e in _bin_entries():
             c = e["card"]
+            if q.remote_lane is not None and c.get("project", "facilitator") != q.remote_lane:
+                continue
             cards.append({"id": c["id"], "title": c.get("title", ""),
                           "project": c.get("project", "facilitator"),
                           "section": _section_name(c),
@@ -20798,9 +20834,15 @@ def _get_bin(q: Query, _):
 
 
 def _post_bin_restore(q: Query, text: str):
+    # a server's key brings back a card of its own project that is in the Bin,
+    # and no other: the gate asks the same before the route runs (bin_lane), and
+    # this is the second wall, as _off_lane is for a card on the board
     bid = q.one("box")
     with _lock:
         entry = _binned(bid)
+        if q.remote_lane is not None and (
+                entry is None or entry["card"].get("project", "facilitator") != q.remote_lane):
+            return 403, {"error": "this key is for another project"}
         if entry is None:
             return 400, {"error": "not in the bin"}
         _restore_binned(entry)

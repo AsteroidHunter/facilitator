@@ -1,7 +1,9 @@
 // The Bin, over real HTTP on a copied board on free ports: a card the garbage
 // can deletes leaves every reading and every agent route, keeps its thread,
 // queued messages and magic box, comes back whole and in place on a restore,
-// and is deleted for good after 30 days, checked when the board starts.
+// and is deleted for good after 30 days, checked when the board starts. An agent
+// bins a card, lists the Bin and restores a card when the person asks, as the
+// page does; its bin of a card that is green is refused and changes nothing.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { readFile, readdir, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -44,6 +46,10 @@ const make: (title: string) => Promise<string> = async title => (await post("/cr
 const agentGet: (route: string) => Promise<{ status: number; body: any }> = async route => {
   const r = await fetch(board.origin + route);
   return { status: r.status, body: await r.json() };
+};
+const agentPost: (route: string, body?: string) => Promise<{ status: number; body: any }> = async (route, body) => {
+  const r = await fetch(board.origin + route, { method: "POST", body });
+  return { status: r.status, body: await r.json().catch(() => null) };
 };
 const wait = async () => (await agentGet("/wait?project=facilitator&timeout=1&agent=claude")).body;
 
@@ -143,6 +149,81 @@ test("a card deleted while an agent holds it frees the lane and loses no message
   assert.deepEqual(again.messages, ["held message"]);
   await post(`/ack?project=facilitator&token=${again.ack}`);
   await post(`/reply?box=${id}`, "answered after all");
+});
+
+test("an agent bins a card, finds it in the Bin and brings it back to its place when the person asks", async () => {
+  const keep = await make("Agent bin: stays");
+  const id = await make("Agent bin: goes");
+  const after = await make("Agent bin: next");
+  const order = await deskIds();
+  await post(`/send?box=${id}`, "a message that stays queued");
+  const binned = await agentPost(`/bin?box=${id}&agent=claude`);
+  assert.equal(binned.status, 200, JSON.stringify(binned.body));
+  assert.equal(binned.body.ok, true);
+  assert.ok(!(await deskIds()).includes(id), "the card is off the board");
+  const listed = await agentGet("/bin");
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.keepDays, 30);
+  assert.deepEqual(Object.keys(listed.body.cards.find((c: BinServerRow) => c.id === id)),
+    ["id", "title", "project", "section", "ts", "until"]);
+  assert.equal(listed.body.cards.find((c: BinServerRow) => c.id === id).title, "Agent bin: goes");
+  const back = await agentPost(`/bin/restore?box=${id}&agent=claude`);
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  assert.deepEqual(await deskIds(), order, "it is back in its place");
+  assert.ok(!(await agentGet("/bin")).body.cards.some((c: BinServerRow) => c.id === id));
+  assert.ok((await deskIds()).includes(keep) && (await deskIds()).includes(after));
+  // its queued message was left on it, and comes to the agent again
+  const claim = await wait();
+  assert.equal(claim.box, id);
+  assert.deepEqual(claim.messages, ["a message that stays queued"]);
+  await post(`/ack?project=facilitator&token=${claim.ack}`);
+  await post(`/reply?box=${id}`, "answered");
+  // the same words from a card that is not there or not in the Bin
+  assert.equal((await agentPost("/bin?box=nope&agent=claude")).status, 400);
+  assert.equal((await agentPost(`/bin/restore?box=${id}&agent=claude`)).status, 400);
+});
+
+test("an agent's bin of a green card is refused with 409 and changes nothing; the same bin goes once the green ends", async () => {
+  const id = await make("Agent bin: answering it");
+  await post(`/send?box=${id}`, "please bin this card");
+  const claim = await wait();
+  assert.equal(claim.box, id);
+  await post(`/ack?project=facilitator&token=${claim.ack}`);
+  const before = await saved();
+  const refused = await agentPost(`/bin?box=${id}&agent=claude`);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.green, true);
+  assert.match(refused.body.error, /green/);
+  assert.match(refused.body.error, /post your reply first/);
+  assert.match(refused.body.error, /work still runs/);
+  const now = await saved();
+  assert.deepEqual([now.boxes, now.bin, now.inbox], [before.boxes, before.bin, before.inbox], "nothing changed");
+  assert.ok((await deskIds()).includes(id), "the card is still on the board");
+  assert.deepEqual((await binList()).cards.filter(c => c.id === id), []);
+  // the agent posts its reply, the claim ends, and the same bin goes
+  await post(`/reply?box=${id}`, "done, binning it now");
+  const goes = await agentPost(`/bin?box=${id}&agent=claude`);
+  assert.equal(goes.status, 200, JSON.stringify(goes.body));
+  assert.ok(!(await deskIds()).includes(id));
+  assert.ok((await binList()).cards.some(c => c.id === id));
+  await post(`/bin/restore?box=${id}`);
+});
+
+test("an agent's bin of a card with a live working flag is refused with 409 until the flag is down; the page's goes", async () => {
+  const id = await make("Agent bin: work runs on it");
+  assert.equal((await agentPost(`/working?box=${id}&v=1&agent=claude`)).status, 200);
+  const refused = await agentPost(`/bin?box=${id}&agent=claude`);
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  assert.equal(refused.body.green, true);
+  assert.ok((await deskIds()).includes(id));
+  assert.equal((await agentPost(`/working?box=${id}&v=0&agent=claude`)).status, 200);
+  assert.equal((await agentPost(`/bin?box=${id}&agent=claude`)).status, 200);
+  await post(`/bin/restore?box=${id}`);
+  // the person's press goes whatever the flag
+  assert.equal((await agentPost(`/working?box=${id}&v=1&agent=claude`)).status, 200);
+  assert.equal((await call("POST", `/bin?box=${id}`)).status, 200, "the page's bin of a card with the flag up");
+  await post(`/bin/restore?box=${id}`);
+  await agentPost(`/working?box=${id}&v=0&agent=claude`);
 });
 
 test("bad ids are refused and the phone's bridge cannot reach the Bin", async () => {
