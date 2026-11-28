@@ -315,7 +315,7 @@ Endpoints:
                                away; a new "on" takes only the filters the body
                                names): the board checks the result as a new rule
                                and answers its words, and refuses it while the
-                               rule's post is to go or waits for an answer.
+                               rule has gone off and its post is still to come.
                                Each of these names the card the schedule is
                                on, as cancel does
   POST /rule?box=ID[&agent=NAME] -> body JSON: a rule that waits on an event
@@ -335,9 +335,9 @@ Endpoints:
                                event's card (* any value, "" none). Answers as
                                POST /schedule does, with words, the rule in the
                                board's own words, to confirm it from. Listed,
-                               paused, resumed and cancelled with the schedule
-                               calls. A body with no "on" is a reminder's (see
-                               "events and rules" below)
+                               paused, resumed, edited and cancelled with the
+                               schedule calls. A body with no "on" is a
+                               reminder's (see "events and rules" below)
   GET  /rules?box=ID[&upcoming=N&from=T&to=T] -> the card's rules and
                                reminders, as /schedules answers them, under
                                rules
@@ -15417,7 +15417,7 @@ def _post_schedule_snooze(q: Query, text: str):
         s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
         if s is not None and s["kind"] == "on":
             return 400, {"error": f"rule {sid} waits on an event, not a time, so it cannot be snoozed: "
-                                  "edit its latest if it should wait for a later one"}
+                                  "to have it say later that it still waits, edit its latest"}
         post = _reminder_post(box, sid)
         if post is None:
             if s is None:
@@ -16893,27 +16893,36 @@ def _rule_asking(s: dict) -> dict:
 def _rule_edit(q: Query, asked: dict, now: float, zone):
     """Keep an edit of a rule, under the board's lock. The rule as asked is the
     body that sets it as it stands with the asked fields laid over it, null
-    taking one away; a new on starts the filters afresh, and turning it into
-    a sound rule drops its words. That body is checked as a new rule's is. A
-    latest the body names is the checked one (and the rule says it still
-    waits again); one not named stays exactly as stored while the rule still
-    posts once, and goes when it becomes a repeat or a sound rule. The rule
-    keeps its id, who set it and when, whether it is paused, and what it has
-    done, and its place in the card's list."""
+    taking one away; a new on starts the filters afresh, turning it into a
+    sound rule drops its words, and turning a sound rule into one that posts
+    drops its sound unless the body names one. That body is checked as a new
+    rule's is. A latest the body names is the checked one (and the rule says
+    it still waits again); one not named stays exactly as stored while the
+    rule still posts once, and goes when it becomes a repeat or a sound rule.
+    The rule keeps its id, who set it and when, whether it is paused, and what
+    it has done, and its place in the card's list."""
     box, s = _schedule_named(q)
     if box is None:
         return s
     _schedules_follow(zone)
     sid = s["id"]
     if _rule_ready(s) is not None:
-        return 409, {"error": f"rule {sid} has a post on its way, or one waiting for your answer: answer that post "
-                              "first, then edit the rule"}
+        # a paused rule is readied too (see events and rules), and posts only once it is resumed
+        held = "the rule is resumed and " if s.get("paused") else ""
+        return 409, {"error": f"rule {sid} has gone off and its post is still to come: it posts once {held}no "
+                              "earlier post of it waits for your answer. Let that post come first, then edit the "
+                              "rule if it still waits"}
     body = _rule_asking(s)
     if "on" in asked and asked["on"] != s["on"]:
         for name in RULE_FILTER_NAMES:
             body.pop(name, None)
+    # a rule turned into a sound rule posts nothing, so its words go; a sound rule turned into one that posts
+    # keeps no sound unless the body names one, since its level was what it rang in place of a post, and a
+    # post rings only when the person asked for that
     if asked.get("do") == "sound" and "text" not in asked:
         body.pop("text", None)
+    if "do" in asked and asked["do"] in (None, "remind") and s.get("do") == "sound" and "sound" not in asked:
+        body.pop("sound", None)
     for name, value in asked.items():
         if name == "latest":
             continue

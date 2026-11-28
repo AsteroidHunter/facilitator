@@ -874,11 +874,14 @@ class Edit(Base):
         self.assertEqual((said["do"], said["sound"], said["id"]), ("sound", "urgent", sid))
         self.assertNotIn("Start it", said["words"])
         self.assertEqual((self.stored(sid)["text"], self.stored(sid)["sound"]), ("", "urgent"))
-        # and back: it needs words again
+        # and back: it needs words again, and its level, which it rang in place of a post, goes unless named
         self.refused(sid, {"do": "remind"}, 400, "text is the message")
-        status, said = self.edit(sid, {"do": "remind", "text": "Back to words", "sound": None})
+        status, said = self.edit(sid, {"do": "remind", "text": "Back to words"})
         self.assertEqual((status, said["do"], "sound" in said), (200, "remind", False), said)
-        self.assertEqual(self.stored(sid)["text"], "Back to words")
+        self.assertEqual((self.stored(sid)["text"], "sound" in self.stored(sid)), ("Back to words", False))
+        other = self.made("card.renamed", card="m2", do="sound", sound="urgent")
+        status, said = self.edit(other, {"do": "remind", "text": "Tell me", "sound": "attention"})
+        self.assertEqual((status, said["do"], said["sound"]), (200, "remind", "attention"), said)
 
     def test_a_sound_rules_level_is_changed_and_a_sound_rule_takes_no_words(self):
         sid = self.made("card.renamed", card="m2", do="sound", sound="gentle")
@@ -924,12 +927,23 @@ class Edit(Base):
         sid = self.made("card.renamed", card="m2", repeat=True)
         self.row("title", "m2", "Dots")
         self.assertEqual([r["why"] for r in self.ready()], ["event"])
-        self.refused(sid, {"text": "New words"}, 409, "answer that post first")
+        self.refused(sid, {"text": "New words"}, 409, "its post is still to come: it posts once no earlier post")
         self.assertEqual(self.tick(), 1)
         self.row("title", "m2", "Again")
         self.assertEqual([r["why"] for r in self.ready()], ["event"], "what came while its last post waits is gathered")
-        self.refused(sid, {"text": "New words"}, 409, "answer that post first")
+        self.refused(sid, {"text": "New words"}, 409, "Let that post come first")
         self.answer()
+        self.assertEqual(self.tick(), 1)
+        status, said = self.edit(sid, {"text": "New words"})
+        self.assertEqual((status, said["edited"]), (200, True), said)
+
+    def test_a_paused_rule_readied_while_paused_is_not_edited_until_it_is_resumed_and_posts(self):
+        sid = self.made("card.renamed", card="m2", repeat=True)
+        self.assertEqual(self.agent("POST", "/rule/pause", f"id={sid}&box=m1")[1]["paused"], True)
+        self.row("title", "m2", "Dots")
+        self.assertEqual(([r["why"] for r in self.ready()], self.tick()), (["event"], 0))
+        self.refused(sid, {"text": "New words"}, 409, "it posts once the rule is resumed and no earlier post")
+        self.assertEqual(self.agent("POST", "/rule/resume", f"id={sid}&box=m1")[1]["paused"], False)
         self.assertEqual(self.tick(), 1)
         status, said = self.edit(sid, {"text": "New words"})
         self.assertEqual((status, said["edited"]), (200, True), said)
