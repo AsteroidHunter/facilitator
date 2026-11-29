@@ -286,6 +286,9 @@ async function openCard(kind: string, id: string, init?: () => void) {
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
+    // the copy board serves no dictation.js, hover-labels.js or font sheets and keeps no token ledger, and the
+    // browser logs each of those as a failed load with the file's address as its place
+    if (/^Failed to load resource/.test(message.text()) && /\/(dictation\.js|hover-labels\.js|fonts\/(inter|board)\.css|tokens\/daily)\b/.test(message.location().url || "")) return;
     problems.push(message.text());
   });
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
@@ -792,3 +795,48 @@ for (const kind of ["desktop", "phone"]) {
     await page.close();
   });
 }
+
+test("phone: a working ticket in the shut list keeps its frame and shows its current frame when the list opens", async () => {
+  await clearLane();
+  const shown = await workingCard("Spinner list: the card on show, idle");
+  const job = await workingCard("Spinner list: the job behind it");
+  assert.equal((await working(job, true)).status, 200);
+  const { page, problems } = await openCard("phone", shown, countIntervals);
+  // the page draws the shut list once it is still, and the working ticket is among its rows
+  await page.waitForFunction(id => !ticketsShown() && !!document.querySelector(`#tiksheet .trow.working[data-id="${id}"] .tage`),
+    { timeout: 8000 }, job);
+  const tage: () => Promise<string | null | undefined> = () => page.evaluate(id =>
+    document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)?.textContent, job);
+  // the job's own card turns its spinner whether or not its ticket is on show, so the one 180 ms timer
+  // may run; it writes nothing into the shut list: the ticket keeps the frame it was drawn with
+  const drawn = await tage();
+  assert.ok(FRAMES.includes(drawn!), `the shut list's working ticket shows ${drawn}`);
+  for (let i = 0; i < 8; i++) {
+    await settle(125);
+    assert.equal(await tage(), drawn, "a shut list's working ticket turned");
+  }
+
+  // the list opens: the ticket shows the frame it should now, and turns
+  await page.evaluate(() => openDrawer());
+  await page.waitForFunction(() => ticketsShown(), { timeout: 3000 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(0))));
+  assert.equal(await tage(), await page.evaluate(id => spinGlyph(id), job), "the opened list shows another frame than the card's own");
+  const frames = new Set<string | null | undefined>();
+  for (let i = 0; i < 8; i++) {
+    frames.add(await tage());
+    await settle(120);
+  }
+  assert.ok(frames.size > 1, `the opened list's ticket did not turn (${[...frames]})`);
+
+  // and it shuts again: once the list has gone, its ticket stands still again
+  await page.evaluate(() => closeDrawer());
+  await page.waitForFunction(() => !ticketsShown() && !listMoving(), { timeout: 5000 });
+  await settle(400);
+  const stood = await tage();
+  for (let i = 0; i < 8; i++) {
+    await settle(125);
+    assert.equal(await tage(), stood, "a ticket in the list turned after the list was shut");
+  }
+  assert.deepEqual(problems, []);
+  await page.close();
+});

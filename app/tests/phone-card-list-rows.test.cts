@@ -89,6 +89,9 @@ async function openPhone({ away = false }: { away?: boolean } = {}) {
   page.on("console", message => {
     if (message.type() !== "error") return;
     if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;   // the sandbox has no web fonts
+    // the copy board serves no dictation.js or font sheets and keeps no token ledger, and the
+    // browser logs each of those as a failed load with the file's address as its place
+    if (/^Failed to load resource/.test(message.text()) && /\/(dictation\.js|fonts\/(inter|board)\.css|tokens\/daily)\b/.test(message.location().url || "")) return;
     problems.push(message.text());
   });
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
@@ -412,7 +415,8 @@ test("an open card list changes only the rows that changed, and shows every chan
     const before = await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!.textContent, second);
     assert.equal(before, "now");
     await page.evaluate(() => { window.__realNow = Date.now; Date.now = () => window.__realNow() + 3 * 60 * 1000; });
-    await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!.textContent === "3m", { timeout: 6000 }, second);
+    // a reading with no news draws no list: the ages move with the page's own 30 s tick (LIST_TICK_MS)
+    await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!.textContent === "3m", { timeout: 40000 }, second);
     assert.ok(await kept(second), "the age was written by rebuilding the row");
     await sameAsFreshDraw(page);
     await page.evaluate(() => { Date.now = window.__realNow; });

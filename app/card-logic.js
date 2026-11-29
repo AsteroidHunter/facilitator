@@ -11774,8 +11774,8 @@ function histDraw(el, id, list, step){
 // place, so the ticker and the poll-driven re-renders never fight over the
 // text. ages return on the next quiet poll.
 // the card's own spinner (cardSpinner below) turns on the same clock: the
-// interval also lives while a card shows one, since a phone draws no rows while
-// its drawer is shut.
+// interval also lives while a card shows one, since a phone's shut list turns none
+// of its tickets (spinRowsWhen, below).
 // a card that has been green for GREEN_SPIN_SECS shows how long instead of the
 // frame, as a clock, "0:47" or "1:05" (greenClock), counted from the moment the
 // board says it turned green (its greenTs) and kept moving by the same interval.

@@ -203,6 +203,7 @@ declare var LinkGraph: LinkGraphApi;
 declare var linkOpened: any;
 declare var linkTouched: any;
 declare var linkUp: any;
+declare var listMoving: any;
 declare var liveLenses: any;
 // localSends: a card's sends still on their way, which the tests look through (localSends(id).some(op => ...)), so its result is an array
 declare var localSends: (id: string) => any[];
@@ -307,6 +308,7 @@ declare var showMenu: any;
 declare var showProjectRefusal: any;
 declare var SIGNIN_RELOAD_MARK: any;
 declare var snapCard: any;
+declare var spinGlyph: any;
 declare var spinNow: any;
 declare var spinTimer: any;
 declare var spinTs: any;
