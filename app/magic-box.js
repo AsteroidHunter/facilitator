@@ -302,13 +302,15 @@
   // says as it is hushed and says afresh, if a clip still plays, as it is shown. It stands ahead of
   // the agent's own script, so every clip the page makes is known, in the document and in any
   // shadow root; a clip taken out of the page while it plays sends its pause to no one there, so
-  // what plays is looked at again each second while any does. Web Audio and speech are not
-  // said: the phone's audio plays them as ambient sound, silent switch and all, as it always
-  // did. Anything in it that fails stops it alone
+  // what plays is looked at again each second while any does. A clip played without ever being
+  // put in the page (new Audio(), the usual way to play a sound) sends its events to no one there
+  // either: its play() is how it is known (loose), and from then its own events are listened to.
+  // Web Audio and speech are not said: the phone's audio plays them as ambient sound, silent
+  // switch and all, as it always did. Anything in it that fails stops it alone
   const PAGE_PLAYING = "(() => { try {" +
     "const MP = window.HTMLMediaElement && HTMLMediaElement.prototype; if (!MP) return;" +
-    "let hushed = false, said = 0, sweep = 0; const going = new Set();" +
-    "const heard = m => m.isConnected && !m.paused && !m.ended && !m.error && !m.muted && m.volume > 0;" +
+    "let hushed = false, said = 0, sweep = 0; const going = new Set(), loose = new WeakSet();" +
+    "const heard = m => (m.isConnected || loose.has(m)) && !m.paused && !m.ended && !m.error && !m.muted && m.volume > 0;" +
     "const tell = () => { for (const m of [...going]) if (!heard(m)) going.delete(m);" +
     "const n = !hushed && going.size ? 1 : 0;" +
     "if (n !== said) { said = n; parent.postMessage(W + ' playing ' + n, '*'); }" +
@@ -316,6 +318,9 @@
     "const note = e => { const m = e.target; if (!(m instanceof HTMLMediaElement)) return; if (heard(m)) going.add(m); else going.delete(m); tell(); };" +
     "const TYPES = ['play', 'playing', 'pause', 'ended', 'emptied', 'error', 'volumechange'];" +
     "for (const t of TYPES) addEventListener(t, note, true);" +
+    "const PL = MP.play;" +
+    "if (PL) Object.defineProperty(MP, 'play', { value: function play() { try { if (!this.isConnected && !loose.has(this)) { loose.add(this); for (const t of TYPES) this.addEventListener(t, note); } } catch (_) {}" +
+    " return PL.call(this); }, writable: true, enumerable: true, configurable: true });" +
     "const AS = Element.prototype.attachShadow;" +
     "if (AS) Object.defineProperty(Element.prototype, 'attachShadow', { value: function attachShadow(o) { const r = AS.call(this, o); for (const t of TYPES) r.addEventListener(t, note, true); return r; }," +
     " writable: true, enumerable: true, configurable: true });" +

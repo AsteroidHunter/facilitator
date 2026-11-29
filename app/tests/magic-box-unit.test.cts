@@ -1811,7 +1811,11 @@ function playingRealm() {
     declare muted: boolean;
     declare volume: number;
     declare isConnected: boolean;
-    constructor() { this.paused = true; this.ended = false; this.error = null; this.muted = false; this.volume = 1; this.isConnected = true; }
+    // the listeners put on the clip itself, and its play(), which the word wraps
+    declare own: { type: string; fn: (e: object) => void }[];
+    constructor() { this.paused = true; this.ended = false; this.error = null; this.muted = false; this.volume = 1; this.isConnected = true; this.own = []; }
+    addEventListener(type: string, fn: (e: object) => void) { this.own.push({ type, fn }); }
+    play() { this.paused = false; this.ended = false; return Promise.resolve(); }
   }
   class Element {
     attachShadow(init: object) { return { init, listeners: [] as { type: string; fn: (e: object) => void }[],
@@ -1824,7 +1828,13 @@ function playingRealm() {
   vm.runInContext("(() => { const W = \"w\"; " + api().PAGE_PLAYING + " })()", vm.createContext(realm));
   const fire = (type: string, target: object) => { for (const l of [...listeners]) if (l.type === type) l.fn({ target }); };
   const hear = (data: unknown, source: unknown = parent) => { for (const l of [...listeners]) if (l.type === "message") l.fn({ source, data }); };
-  return { said, listeners, timers, fire, hear, Element,
+  // an event at a clip as a browser sends it: to the clip's own listeners, and through the page only
+  // for a clip in it
+  const at = (type: string, c: InstanceType<typeof HTMLMediaElement>) => {
+    for (const l of [...c.own]) if (l.type === type) l.fn({ target: c });
+    if (c.isConnected) fire(type, c);
+  };
+  return { said, listeners, timers, fire, hear, at, Element,
     clip: () => new HTMLMediaElement(),
     play: (c: InstanceType<typeof HTMLMediaElement>) => { c.paused = false; c.ended = false; fire("play", c); },
     pause: (c: InstanceType<typeof HTMLMediaElement>) => { c.paused = true; fire("pause", c); },
@@ -1887,6 +1897,41 @@ test("a hushed page says none while it is hushed, and what still plays once it i
   r.hear("w sound");
   assert.equal(r.said.at(-1), "w playing 0", "and with none going it ends on none");
   assert.equal(r.said.filter(m => m === "w playing 0").length, 2, "said once, hushed, and not again as it is shown");
+});
+
+test("a clip the page plays without putting it in the page, as new Audio() makes, is heard until it pauses or ends", () => {
+  const r = playingRealm();
+  const a = r.clip();
+  a.isConnected = false;
+  a.play();
+  r.at("play", a);
+  assert.deepEqual(r.said, ["w playing 1"], "its play() is how the page knows it: its events reach no one in the page");
+  a.paused = true;
+  r.at("pause", a);
+  assert.deepEqual(r.said, ["w playing 1", "w playing 0"], "its pause is heard at the clip");
+  a.play();
+  a.play();
+  assert.equal(a.own.filter(l => l.type === "pause").length, 1, "its events are listened to once");
+  r.at("play", a);
+  assert.equal(r.said.at(-1), "w playing 1");
+  a.paused = true;
+  a.ended = true;
+  r.at("ended", a);
+  assert.equal(r.said.at(-1), "w playing 0", "and its end");
+  assert.equal(r.timers.size, 0, "nothing is looked at once nothing plays");
+  // one muted makes no sound, as in the page
+  const m = r.clip();
+  m.isConnected = false;
+  m.muted = true;
+  m.play();
+  r.at("play", m);
+  assert.equal(r.said.at(-1), "w playing 0");
+  // a clip in the page is heard through the page, as before, with nothing put on it
+  const b = r.clip();
+  b.play();
+  assert.equal(b.own.length, 0);
+  r.at("play", b);
+  assert.equal(r.said.at(-1), "w playing 1");
 });
 
 test("a clip taken out of a page while it plays, and a clip in a shadow root, are heard as the others are", () => {
