@@ -5228,7 +5228,9 @@ function magicMeasure(){
 }
 addEventListener("message", e => {
   const m = MB.measuring;
-  if (!m || e.source !== m.frame.contentWindow || typeof e.data !== "string" || !e.data.startsWith(m.word + " ")) return;
+  // a page's word of what plays (MagicBox.PAGE_PLAYING) is no height, and does not move the settle
+  if (!m || e.source !== m.frame.contentWindow || typeof e.data !== "string" || !e.data.startsWith(m.word + " ") ||
+      e.data.startsWith(m.word + " playing ")) return;
   const tall = Math.ceil(+e.data.slice(m.word.length + 1));
   if (tall > 0) MB.heights.set(m.key, { w: m.width, h: tall });
   clearTimeout(m.settle);

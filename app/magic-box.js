@@ -293,6 +293,40 @@
     "drop(); for (const m of new Set([...clips, ...document.querySelectorAll('audio, video')])) heard(m);" +
     "if (SP && (speechSynthesis.speaking || speechSynthesis.pending)) cut.call(speechSynthesis); });" +
     "} catch (_) {} })();";
+  // the phone plays a video or a sound through its silent switch only while its page's audio is on
+  // "playback", and a sealed frame shows its holder's page no play event, so the page says it:
+  // the word, a space, "playing" and 1 while any audio or video in it is playing and heard, 0
+  // once none is, each time that changes. Heard is a clip in the page that is neither paused nor
+  // ended, nor in error, nor muted, with its volume up: one muted makes no sound and takes
+  // nothing from the phone's other audio. A page hushed (PAGE_HUSH) is heard as none, which it
+  // says as it is hushed and says afresh, if a clip still plays, as it is shown. It stands ahead of
+  // the agent's own script, so every clip the page makes is known, in the document and in any
+  // shadow root; a clip taken out of the page while it plays sends its pause to no one there, so
+  // what plays is looked at again each second while any does. A clip played without ever being
+  // put in the page (new Audio(), the usual way to play a sound) sends its events to no one there
+  // either: its play() is how it is known (loose), and from then its own events are listened to.
+  // Web Audio and speech are not said: the phone's audio plays them as ambient sound, silent
+  // switch and all, as it always did. Anything in it that fails stops it alone
+  const PAGE_PLAYING = "(() => { try {" +
+    "const MP = window.HTMLMediaElement && HTMLMediaElement.prototype; if (!MP) return;" +
+    "let hushed = false, said = 0, sweep = 0; const going = new Set(), loose = new WeakSet();" +
+    "const heard = m => (m.isConnected || loose.has(m)) && !m.paused && !m.ended && !m.error && !m.muted && m.volume > 0;" +
+    "const tell = () => { for (const m of [...going]) if (!heard(m)) going.delete(m);" +
+    "const n = !hushed && going.size ? 1 : 0;" +
+    "if (n !== said) { said = n; parent.postMessage(W + ' playing ' + n, '*'); }" +
+    "if (going.size && !sweep) sweep = setInterval(tell, 1000); else if (!going.size && sweep) { clearInterval(sweep); sweep = 0; } };" +
+    "const note = e => { const m = e.target; if (!(m instanceof HTMLMediaElement)) return; if (heard(m)) going.add(m); else going.delete(m); tell(); };" +
+    "const TYPES = ['play', 'playing', 'pause', 'ended', 'emptied', 'error', 'volumechange'];" +
+    "for (const t of TYPES) addEventListener(t, note, true);" +
+    "const PL = MP.play;" +
+    "if (PL) Object.defineProperty(MP, 'play', { value: function play() { try { if (!this.isConnected && !loose.has(this)) { loose.add(this); for (const t of TYPES) this.addEventListener(t, note); } } catch (_) {}" +
+    " return PL.call(this); }, writable: true, enumerable: true, configurable: true });" +
+    "const AS = Element.prototype.attachShadow;" +
+    "if (AS) Object.defineProperty(Element.prototype, 'attachShadow', { value: function attachShadow(o) { const r = AS.call(this, o); for (const t of TYPES) r.addEventListener(t, note, true); return r; }," +
+    " writable: true, enumerable: true, configurable: true });" +
+    "addEventListener('message', e => { if (e.source !== parent || (e.data !== W + ' hush' && e.data !== W + ' sound')) return;" +
+    "hushed = e.data === W + ' hush'; tell(); });" +
+    "} catch (_) {} })();";
   // the Mac's box shows no scrollbar inside a page, the board's rule for every
   // scroller (card-tokens.css) restated for the frame, which the board's sheet
   // does not reach. A page wider than the box scrolls sideways inside it, as
@@ -713,14 +747,14 @@ addEventListener('load', () => setTimeout(() => {
   // out that tall and scrolls the box, holds the page still in its frame
   // (STILL) and keeps a second tap from zooming (TAPS). widget: the page is a widget and is given its way to talk with the
   // board (WIDGET), after the word, so the word is said first on load. every page with a word goes quiet while the board
-  // keeps it out of sight (PAGE_HUSH)
+  // keeps it out of sight (PAGE_HUSH) and says whether audio or video in it is playing (PAGE_PLAYING)
   // options: store, what the board kept of the page last time ({local, fields},
   // PAGE_KIT), and check, a hidden copy for the board's check (PAGE_CHECK) which
   // says what it measured instead of being kept. Every page with a word gets the
   // kit (BASE for every page, PAGE_KIT for its storage, fields and copying)
   function pageDoc(html, word, sized, tall, widget, options) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
-    const told = PAGE_HUSH + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL : "");
+    const told = PAGE_HUSH + PAGE_PLAYING + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL : "");
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
       (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + (widget ? ";" + WIDGET : "") + '</script>' : "";
     const kept = options && options.store && typeof options.store === "object" ? options.store : {};
@@ -764,6 +798,6 @@ addEventListener('load', () => setTimeout(() => {
   // its frame is credentialless, so the person's cookies, storage and saved
   // passwords stay out of it, and it may not open windows or move the board
   const SITE_SANDBOX = "allow-scripts allow-same-origin allow-forms";
-  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, WIDGET, BASE, PAGE_KIT, PAGE_CHECK, STORE_MAX,
+  root.MagicBox = { TALL, WIDE, SHAPE, GAP, place, fit: fitRoom, BIG, grow, PAGE_SANDBOX, PAGE_POLICY, KEYS_GUARD, ZOOM_GUARD, PAGE_HUSH, PAGE_PLAYING, WIDGET, BASE, PAGE_KIT, PAGE_CHECK, STORE_MAX,
     CHECK_PLACES, DESIGN_MIN, DESIGN_MAX, DESIGN_FIT, designLaid, designScale, judge, pageDoc, holderDoc, SITE_SANDBOX };
 })(globalThis);

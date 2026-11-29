@@ -11,6 +11,7 @@ type PhoneDrawerReal = {
   cardPictureShown: typeof cardPictureShown;
   trailPhone: typeof trailPhone;
   activityTouch: typeof activityTouch;
+  phoneBoxSounds: typeof phoneBoxSounds;
   tickets: typeof tickets;
   drawerOpen: typeof drawerOpen;
   homeOpen: typeof homeOpen;

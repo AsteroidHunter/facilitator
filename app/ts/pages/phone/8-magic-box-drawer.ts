@@ -32,6 +32,9 @@ PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
   trail: (kind, mods) => trailPhone("frameKey", kind, mods),
   // a tap or key in the box's page counts toward the active minutes
   input: () => activityTouch(),
+  // an agent's page in the box has audio or video playing, or no more: the phone's audio
+  // plays through the silent switch while it does (phoneAudio)
+  sounding: on => phoneBoxSounds(on),
   expand: from => { phoneMagicBig(from); return PB.view.big; },
   moving: () => !!PB.move,
   // an agent's page stays loaded, hidden, once its card is left, for the last

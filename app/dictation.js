@@ -1587,7 +1587,8 @@
   // with a sound is let go: a listening never depends on one.
   // A phone's audio is taken for a sound only as it plays (take), so it is heard
   // through the phone's silent mode, and handed back once it is over (handBack), so
-  // other apps' audio, music, plays on beside the page the rest of the time: a
+  // other apps' audio, music, plays on beside the page the rest of the time (the page
+  // says where its audio goes back to, soundOver: "playback" while a card's video plays): a
   // context merely started inside a press takes nothing. A sound made while the
   // microphone is open plays in the recording's session, which is left as it is.
   function cues(win, clock, page) {
@@ -1626,8 +1627,9 @@
       if (rest > 0) { backTimer = clock.wait(rest, handBack); return; }
       took = false;
       try {
+        if (page.soundOver) { page.soundOver(); return; }
         const session = win.navigator.audioSession;
-        if (session && session.type === "playback") session.type = "auto";
+        if (session && session.type === "playback") session.type = "ambient";
       } catch (error) {}
     }
     // the own context is put to rest whatever its state reads, as the microphone's is (audioPrime):

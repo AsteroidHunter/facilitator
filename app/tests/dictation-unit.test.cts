@@ -1127,8 +1127,8 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {}, pageListens() {},
     replyListening() {},
-    // the page's reading of the board's sound switch, which a hold's start asks for
-    soundRead() {}, soundMuted: false,
+    // the page's reading of the board's sound switch, which a hold's start asks for, and its audio session code
+    soundRead() {}, soundMuted: false, phoneAudio: { record() {}, recorded() {}, settle() {} },
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
@@ -5982,34 +5982,75 @@ function audioSessionStandIn(from = "auto") {
     set type(value: string) { type = value; sets.push(value); },
   };
 }
-// the phone page's own steps around the microphone, as m.html holds them, run against
-// the stand-in: beforeMic and afterMic from the page's DictationWire call
-function phoneMicSteps(session: { type: string }) {
+// the phone page's own audio session code, as m.html holds it: phoneAudio, and the steps the
+// page's DictationWire call takes around the microphone and after an off sound (beforeMic, afterMic
+// and soundOver), run against the stand-in session (null: a browser with no audio session), and a
+// document that keeps the media listeners the page adds to it, so a test plays and pauses clips
+// the way the browser tells the page. The page's own timers are stood in: each second's look at
+// what plays runs when a test says (tick)
+function phoneAudioRealm(session: { type: string } | null) {
   const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const from = html.indexOf("\nconst phoneAudio = (() => {");
+  assert.ok(from >= 0, "m.html has no phoneAudio");
+  const block = html.slice(from, html.indexOf("\n})();\n", from) + "\n})();".length);
   const step = (name: string) => {
     const at = html.indexOf("\n  " + name + ": () => {");
     assert.ok(at >= 0, "m.html has no " + name);
-    const from = html.indexOf("{", at);
-    let depth = 0, end = from;
+    const open = html.indexOf("{", at);
+    let depth = 0, end = open;
     for (; end < html.length; end++) {
       if (html[end] === "{") depth++;
       else if (html[end] === "}" && --depth === 0) break;
     }
     return html.slice(html.indexOf("() =>", at), end + 1);
   };
-  const make = new Function("navigator", "soundRead", "return { beforeMic: " + step("beforeMic") + ", afterMic: " + step("afterMic") + " };");
-  return make({ audioSession: session }, () => {});
+  const listeners: { type: string; fn: (e: { target: unknown }) => void; capture: boolean }[] = [];
+  const timers = new Map<number, () => void>();
+  let timerId = 0;
+  class Clip {
+    paused = true; ended = false; error = null; muted = false; volume = 1; isConnected = true;
+  }
+  const make = new Function("navigator", "document", "HTMLMediaElement", "setInterval", "clearInterval", "soundRead",
+    block + "\nreturn { phoneAudio, beforeMic: " + step("beforeMic") + ", afterMic: " + step("afterMic") + ", soundOver: " + step("soundOver") + " };");
+  const made = make(session ? { audioSession: session } : {},
+    { addEventListener: (type: string, fn: (e: { target: unknown }) => void, capture: boolean) => listeners.push({ type, fn, capture }) },
+    Clip, (fn: () => void) => { timers.set(++timerId, fn); return timerId; }, (id: number) => { timers.delete(id); }, () => {});
+  const fire = (type: string, target: unknown) => { for (const l of [...listeners]) if (l.type === type) l.fn({ target }); };
+  return {
+    hooks: { beforeMic: made.beforeMic, afterMic: made.afterMic, soundOver: made.soundOver },
+    phoneAudio: made.phoneAudio as { settle(): void; box(on: boolean): void },
+    listeners, timers,
+    clip: () => new Clip(),
+    // the browser's events on a clip: its play, its pause, its end (a pause, then ended), its volume's change
+    play: (c: Clip) => { c.paused = false; c.ended = false; fire("play", c); },
+    pause: (c: Clip) => { c.paused = true; fire("pause", c); },
+    end: (c: Clip) => { c.paused = true; c.ended = true; fire("pause", c); fire("ended", c); },
+    mute: (c: Clip, on: boolean) => { c.muted = on; fire("volumechange", c); },
+    // a clip taken out of the page while it plays: its pause reaches no one in the page
+    remove: (c: Clip) => { c.isConnected = false; c.paused = true; },
+    tick: () => { for (const fn of [...timers.values()]) fn(); },
+  };
+}
+// the steps alone, for a test of the microphone
+function phoneMicSteps(session: { type: string }) {
+  return phoneAudioRealm(session).hooks;
 }
 
-// the line that hands the phone's audio back to the browser as the phone page starts
-const LOAD_HAND_BACK = 'try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {}';
+// the line that sets the phone's audio to ambient as the phone page starts
+const LOAD_HAND_BACK = 'try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch (_) {}';
 
-test("the phone page sets the phone's audio session only in its steps around the microphone, and to auto as it starts", () => {
+test("the phone page sets the phone's audio session in two places only: ambient as it starts, and phoneAudio's one write", () => {
   const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  const sets = html.match(/audioSession\.type\s*=/g) || [];
-  assert.equal(sets.length, 3, "the page sets the audio session's type somewhere else too, as it loads or while it is idle");
-  assert.deepEqual([...html.matchAll(/audioSession\.type\s*=\s*"([^"]*)"/g)].map(m => m[1]), ["auto", "play-and-record", "auto"],
-    "as the page starts it hands the phone's audio to the browser, and only the microphone's steps set more");
+  const sets = html.match(/audioSession\.type\s*=[^=]/g) || [];
+  assert.equal(sets.length, 1, "the page sets the audio session's type somewhere else too, as it loads or while it is idle");
+  assert.deepEqual([...html.matchAll(/audioSession\.type\s*=\s*"([^"]*)"/g)].map(m => m[1]), ["ambient"],
+    "as the page starts it sets the phone's audio to ambient");
+  const from = html.indexOf("\nconst phoneAudio = (() => {");
+  const block = html.slice(from, html.indexOf("\n})();\n", from));
+  assert.equal((block.match(/session\.type = /g) || []).length, 1, "phoneAudio writes the type in one place");
+  assert.deepEqual([...block.matchAll(/\bput\((\"[^"]*\"|going\.size \|\| boxPlays \? \"playback\" : \"ambient\")\)/g)].map(m => m[1]),
+    ["going.size || boxPlays ? \"playback\" : \"ambient\"", "\"play-and-record\""],
+    "it asks for playback or ambient, and for record while a hold's microphone is open");
   const session = audioSessionStandIn();
   phoneMicSteps(session);
   assert.deepEqual(session.sets, [], "loading the steps sets nothing");
@@ -6024,8 +6065,8 @@ test("a phone page started where an earlier page left the phone's audio on playb
   assert.ok(at < html.indexOf("const phoneDictation"), "the hand back comes after the page's presses can start audio");
   const session = audioSessionStandIn("playback");
   new Function("navigator", LOAD_HAND_BACK)({ audioSession: session });
-  assert.deepEqual(session.sets, ["auto"]);
-  assert.equal(session.type, "auto");
+  assert.deepEqual(session.sets, ["ambient"]);
+  assert.equal(session.type, "ambient");
 });
 
 test("a phone that only reads and types leaves other apps' music playing", async () => {
@@ -6079,16 +6120,224 @@ test("a listening takes the phone's audio to record, its off sound plays through
     }
     page.clock.advance(D.END_MS * 2);
     await settle();
-    assert.equal(session.type, "auto", "muted " + muted + ": the phone's audio is not handed back once the sounds are over");
-    assert.deepEqual(session.sets, muted ? ["play-and-record", "auto"] : ["play-and-record", "auto", "playback", "auto"]);
+    assert.equal(session.type, "ambient", "muted " + muted + ": the phone's audio is not handed back once the sounds are over");
+    assert.deepEqual(session.sets, muted ? ["play-and-record", "ambient"] : ["play-and-record", "ambient", "playback", "ambient"]);
     // and a tap afterwards takes nothing
     page.doc.fire("pointerdown", { ...touch(), target: page.field });
     page.clock.advance(100);
     page.doc.fire("pointerup", touch());
     await settle();
-    assert.equal(session.type, "auto");
+    assert.equal(session.type, "ambient");
     assert.equal(session.sets.length, muted ? 2 : 4);
   }
+});
+
+test("after a dictation the phone's audio is ambient, a later tap sets nothing exclusive, and the next dictation still takes record", async () => {
+  const session = audioSessionStandIn();
+  const page = fakePage({ platform: "phone", hooks: phoneMicSteps(session) });
+  page.win.navigator.audioSession = session;
+  page.wiring.setOn(true);
+  // a tap with no dictation ahead of it: no type set at all
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.equal(session.sets.length, 0, "a tap alone sets no type");
+  // a dictation: exclusive while it runs
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(session.type, "play-and-record", "dictating still stops other apps' music");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(session.type, "ambient", "after the dictation the audio mixes with music");
+  assert.ok(!session.sets.includes("auto"), "never handed back as auto");
+  // a tap afterwards leaves it ambient
+  const before = session.sets.length;
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.equal(session.type, "ambient");
+  assert.equal(session.sets.length, before);
+  // and a second dictation takes record again
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(session.type, "play-and-record");
+});
+
+// ---- audio and video on the phone page play through the silent switch ----------------
+// "ambient" follows the silent switch, so a clip that plays on a card or in the box would be
+// muted by it, where it always played: while any clip plays the phone's audio is on "playback",
+// which plays through the switch (and pauses other apps' music, as starting any video does)
+
+test("audio or video playing on the phone page takes the phone's audio to playback, and its pause or end hands it back to ambient", () => {
+  const session = audioSessionStandIn("ambient");
+  const r = phoneAudioRealm(session);
+  assert.ok(["play", "pause", "ended", "volumechange"].every(t => r.listeners.some(l => l.type === t && l.capture)),
+    "media events do not bubble: the page hears them in capture, from every clip the cards draw");
+  assert.deepEqual(session.sets, [], "a page with nothing playing sets nothing");
+  const song = r.clip(), film = r.clip();
+  r.play(song);
+  assert.equal(session.type, "playback", "a card's audio plays through the silent switch");
+  r.pause(song);
+  assert.equal(session.type, "ambient", "and gives the phone's audio back when it is paused");
+  r.play(film);
+  assert.equal(session.type, "playback", "a card's video too");
+  r.end(film);
+  assert.equal(session.type, "ambient", "and when it ends");
+  assert.deepEqual(session.sets, ["playback", "ambient", "playback", "ambient"]);
+  assert.equal(r.timers.size, 0, "nothing is watched once nothing plays");
+});
+
+test("with two clips playing, one stopping leaves the phone's audio on playback until the last one stops", () => {
+  const session = audioSessionStandIn("ambient");
+  const r = phoneAudioRealm(session);
+  const a = r.clip(), b = r.clip();
+  r.play(a);
+  r.play(b);
+  assert.deepEqual(session.sets, ["playback"], "the second clip asks for what is already set");
+  r.pause(a);
+  assert.equal(session.type, "playback", "one is still playing");
+  r.end(b);
+  assert.equal(session.type, "ambient");
+  assert.deepEqual(session.sets, ["playback", "ambient"]);
+});
+
+test("a muted clip or one with its volume down takes nothing, one taken out of the page while it plays gives it back, and an unmuted one takes it", () => {
+  const session = audioSessionStandIn("ambient");
+  const r = phoneAudioRealm(session);
+  const quiet = r.clip(), low = r.clip(), gone = r.clip();
+  quiet.muted = true;
+  r.play(quiet);
+  low.volume = 0;
+  r.play(low);
+  assert.deepEqual(session.sets, [], "a clip that makes no sound takes none of the phone's audio, as a muted video never did");
+  r.mute(quiet, false);
+  assert.equal(session.type, "playback", "unmuted, it is heard");
+  r.mute(quiet, true);
+  assert.equal(session.type, "ambient", "muted again, it is not");
+  // a clip removed from the page while it plays sends its pause to no one in the page: the look
+  // at what plays, each second while any does, gives the audio back
+  r.play(gone);
+  assert.equal(session.type, "playback");
+  assert.equal(r.timers.size, 1, "what plays is looked at again each second");
+  r.remove(gone);
+  assert.equal(session.type, "playback", "no event told the page");
+  r.tick();
+  assert.equal(session.type, "ambient");
+  assert.equal(r.timers.size, 0);
+});
+
+test("the box's page playing takes the phone's audio to playback as a card's clip does, and each lets go on its own", () => {
+  const session = audioSessionStandIn("ambient");
+  const r = phoneAudioRealm(session);
+  const clip = r.clip();
+  r.phoneAudio.box(true);
+  assert.equal(session.type, "playback");
+  r.play(clip);
+  r.phoneAudio.box(false);
+  assert.equal(session.type, "playback", "the card's clip is still playing");
+  r.pause(clip);
+  assert.equal(session.type, "ambient");
+  r.play(clip);
+  r.phoneAudio.box(true);
+  r.pause(clip);
+  assert.equal(session.type, "playback", "and the box's page still is");
+  r.phoneAudio.box(false);
+  assert.equal(session.type, "ambient");
+  // the box tells it: the phone's drawer passes what the view says to phoneAudio
+  const html = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  assert.ok(html.includes("sounding: on => phoneBoxSounds(on),"), "the box's view says it through its hook");
+  assert.ok(html.includes("function phoneBoxSounds(on){ phoneAudio.box(on); }"));
+});
+
+test("a dictation hold during playback keeps its own session, and the right type is set once the hold and its off sound end", async () => {
+  const session = audioSessionStandIn("ambient");
+  const r = phoneAudioRealm(session);
+  const page = fakePage({ platform: "phone", hooks: r.hooks });
+  page.win.navigator.audioSession = session;
+  page.wiring.setOn(true);
+  const song = r.clip(), film = r.clip();
+  r.play(song);
+  assert.equal(session.type, "playback");
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(session.type, "play-and-record", "the hold takes the session for the recording, as ever");
+  // what plays meanwhile never changes it: the hold has the session
+  const during = session.sets.length;
+  r.play(film);
+  r.pause(song);
+  r.mute(film, true);
+  r.mute(film, false);
+  assert.equal(session.type, "play-and-record");
+  assert.equal(session.sets.length, during, "nothing is set while the hold runs");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(session.type, "playback", "the film still plays: playback, not ambient, once the off sound is over");
+  r.end(film);
+  assert.equal(session.type, "ambient", "and ambient once it is not");
+  // a hold with nothing playing ends on ambient, as it did
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(session.type, "play-and-record");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(session.type, "ambient");
+  // a clip that starts after the hold has ended is heard again at once
+  r.play(song);
+  assert.equal(session.type, "playback");
+});
+
+test("a clip that ends during a hold is not left holding the phone's audio on playback once the hold is over", async () => {
+  const session = audioSessionStandIn("ambient");
+  const r = phoneAudioRealm(session);
+  const page = fakePage({ platform: "phone", hooks: r.hooks });
+  page.win.navigator.audioSession = session;
+  page.wiring.setOn(true);
+  const song = r.clip();
+  r.play(song);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  r.end(song);
+  assert.equal(session.type, "play-and-record");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(session.type, "ambient");
+});
+
+test("where the browser has no audio session (Chrome, the Mac app's narrow window) no type is set and nothing is watched", async () => {
+  const r = phoneAudioRealm(null);
+  const clip = r.clip();
+  r.play(clip);
+  r.phoneAudio.box(true);
+  r.hooks.beforeMic();
+  r.pause(clip);
+  r.mute(clip, true);
+  r.hooks.afterMic();
+  r.hooks.soundOver();
+  r.phoneAudio.box(false);
+  r.play(clip);
+  r.end(clip);
+  assert.equal(r.timers.size, 0, "no look at what plays is begun");
+  // a browser whose session is there but refuses the type is let be, never thrown at
+  const refusing = { get type(): string { return "ambient"; }, set type(value: string) { throw new Error("no " + value); } };
+  const s = phoneAudioRealm(refusing);
+  s.play(s.clip());
+  s.hooks.beforeMic();
+  s.hooks.afterMic();
 });
 
 test("a sound's hand back leaves a listening that started meanwhile on record", async () => {
@@ -6114,7 +6363,7 @@ test("a sound's hand back leaves a listening that started meanwhile on record", 
   await settle();
   page.clock.advance(D.END_MS * 2);
   await settle();
-  assert.equal(session.type, "auto");
+  assert.equal(session.type, "ambient");
 });
 
 test("a sound asked for while its context is still starting plays if it runs in time, and is dropped if not", async () => {

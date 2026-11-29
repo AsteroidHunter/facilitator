@@ -514,6 +514,8 @@ interface MagicPage {
   scroller?: MagicScroller;
   // the page's own holder said it loaded (MagicBox.holderDoc)
   loaded?: () => void;
+  // the page said audio or video in it is playing and heard (MagicBox.PAGE_PLAYING)
+  sounding?: boolean;
   // the cover over its frame, the card's box it is, the card:revision it is kept under
   // and the widget it is (magicView's build)
   cover: HTMLElement;
@@ -617,6 +619,9 @@ interface MagicHooks {
   trail?: (kind: string, mods: string) => void;
   // the person clicked, tapped or pressed a key in the box's page (the window's user activation, which no page can make), for the active minutes
   input?: () => void;
+  // whether the page shown has audio or video playing and heard, told each time that changes (the
+  // phone plays through its silent switch while it does)
+  sounding?: (on: boolean) => void;
 }
 // a magic box's view (magicView): its parts, what it shows, and its moves
 interface MagicView {
