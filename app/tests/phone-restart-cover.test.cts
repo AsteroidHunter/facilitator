@@ -866,6 +866,8 @@ async function listeningPhone(real = false){
   });
   ctxOf = ctx;
   vm.runInContext(coverBlock() + "\n" + PHONE_BLOCK() + "\n" +
+    // the phone's audio session (phoneAudio), which the microphone's steps hand the session to
+    between(HTML, "// the phone's audio session, whose type is this page's to set", "// the turn off mark asks before it signs out") + "\n" +
     between(HTML, "// ---- speech to text ---", "// Editor, Speech to text:") + "\n" +
     // what the page tells the hold behind its cover: the reply box that has the caret and how to end a listening
     between(HTML, "// the page's word to the hold behind a cover (coverHold, card-logic.js), once", "// the white screen up or away") + "\n" +
