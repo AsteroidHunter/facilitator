@@ -53,13 +53,14 @@ function clock(){
 
 // ---- the page's reading code ------------------------------------------------------------
 
-type Step = "fail" | "hang" | number | Record<string, unknown>;
+type Step = "fail" | "hang" | "body" | number | Record<string, unknown>;
 interface Notice { kind: string; event: string; face: string; tries: number; span: number; first: number; last: number;
   error: string; stood: number }
 
 // a board the test steers: each /m/state reading takes the next step of its script (and the last one for
-// good): "fail" is a request lost after 200 ms, "hang" one never answered, a number a refusal or other
-// status, an object a good reading. Any other request is answered 200 at once
+// good): "fail" is a request lost after 200 ms, "hang" one never answered, "body" one whose headers come
+// (200) and whose body is lost on the way, a number a refusal or other status, an object a good reading.
+// Any other request is answered 200 at once
 function phone(script: Step[], { drawn = false, session = "" } = {}){
   const time = clock();
   const reads: number[] = [];
@@ -86,6 +87,10 @@ function phone(script: Step[], { drawn = false, session = "" } = {}){
       }
       if (step === "hang"){
         await new Promise<void>((_, reject) => { init?.signal?.addEventListener("abort", () => reject(new TypeError("aborted"))); });
+      }
+      if (step === "body"){
+        const lost = new ReadableStream<Uint8Array>({ start(control){ time.setTimeout(() => control.error(new TypeError("Load failed")), 10); } });
+        return new Response(lost, { status: 200, headers: { "Content-Type": "application/json" } });
       }
       if (typeof step === "number") return new Response("no", { status: step });
       return new Response(JSON.stringify(step), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -145,6 +150,24 @@ test("one lost reading on a return is tried again, the board answers, and no scr
   assert.equal(p.notices[0].event, "recovered");
   assert.equal(p.notices[0].tries, 1);
   assert.equal(p.notices[0].error, "fetch");
+});
+
+// the phone's log of a return through a notification: the first reading's headers came, 200, in 109 ms, and its
+// body was lost in the same moment as another request of the page ("Load failed"), a connection kept from before
+// the app slept going dead. Before the rule that was the screen, for three seconds, over a board that was up
+test("a return whose first reading gets its headers and then loses its body is tried again, and no screen comes", async () => {
+  const p = phone(["body", { rev: 7, changed: false, now: 1, incidentSchema: 8, version: "v0.4.1", epoch: "E1", page: "A", live: {} }]);
+  p.probe.linkOpened();
+  void p.probe.poll();
+  await p.time.run(100);
+  assert.equal(p.down(), false, "the lost body brought the screen");
+  assert.equal(p.probe.tries(), 1, "the lost body was not counted as a try");
+  await p.time.run(3000);
+  assert.deepEqual(p.screens.filter(([, on]) => on), [], "the screen came up over a board that answered the second try");
+  assert.ok(p.reads.length >= 2 && p.reads[1] >= 500 && p.reads[1] < 1500, `the second try came at ${p.reads[1]} ms`);
+  assert.equal(p.probe.opening(), false);
+  assert.equal(p.away(), 0, "a try waited on counted for the restart cover");
+  assert.deepEqual(p.notices.map(n => [n.event, n.tries, n.error]), [["recovered", 1, "fetch"]]);
 });
 
 test("a lost reading and then an answer from another request is the board up: no screen, and the reading is made at once", async () => {
