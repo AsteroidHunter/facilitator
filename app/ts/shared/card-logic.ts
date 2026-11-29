@@ -11787,6 +11787,11 @@ const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolde
 const SPIN_STEP_MS = 180;
 const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
 let spinTick = 0, spinTimer: number | null = null, spinNow = 0;
+// whether the list's green tickets are on show, so their spinner turns: always on the board, whose
+// list is always out; the phone says, so a shut list's tickets keep no timer running (its open draws
+// each ticket's frame afresh)
+let spinRowsShown: () => boolean = () => true;
+function spinRowsWhen(shown: () => boolean){ spinRowsShown = shown; }
 const spinStarts = new Map<string, number>();   // card id -> the tick it was first drawn working (no ts)
 const spinTs = new Map<string, number>();       // card id -> the ts its last reading carried
 const spinGreen = new Map<string, number>();    // card id -> the greenTs its last reading carried
@@ -11894,11 +11899,11 @@ function spinRefresh(){
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
   for (const id of [...spinGreen.keys()]) if (!live.has(id)) spinGreen.delete(id);
-  spinStamp(rows, cards);
+  spinStamp(spinRowsShown() ? rows : [], cards);
 }
 // what the spinner's slot shows on each row and card that has one, and nothing
 // else: a frame, or the time once the card has been green long enough
-function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
+function spinStamp(rows: Iterable<Element> = spinRowsShown() ? document.querySelectorAll("#tiklist .trow.working") : [],
                    cards = document.querySelectorAll(".cardspin.on")){
   for (const r of rows){
     const age = r.querySelector(".tage");
@@ -11979,11 +11984,11 @@ function cardFace(spin: Element, text: string){
   }, SPIN_FADE_MS);
 }
 function syncSpinner(){
-  const has = document.querySelector("#tiklist .trow.working, .cardspin.on");
+  const has = (spinRowsShown() && document.querySelector("#tiklist .trow.working")) || document.querySelector(".cardspin.on");
   if (has && spinTimer == null){
     spinNow = Date.now();
     spinTimer = setInterval(() => {
-      if (!document.querySelector("#tiklist .trow.working .tage, .cardspin.on")){ clearInterval(spinTimer); spinTimer = null; return; }
+      if (!((spinRowsShown() && document.querySelector("#tiklist .trow.working .tage")) || document.querySelector(".cardspin.on"))){ clearInterval(spinTimer); spinTimer = null; return; }
       spinTick++;
       spinNow = Date.now();
       spinStamp();

@@ -7631,6 +7631,7 @@ function apply(state){
   renderTabs(state);
   renderTickets(state);
   syncSpinner();   // a card's spinner may have come on or gone while the drawer, and so its rows, were shut
+  queueListWarm();   // the list drawn at rest, after a load or a return (the card list drawn at rest, below)
   if (state.title && document.title !== state.title) document.title = state.title;
   // and the name an iPhone offers when the page is added to the home screen:
   // it reads this tag rather than the manifest, so the board's title has to
@@ -7647,6 +7648,63 @@ function apply(state){
   }
   endPhoneTrace(trace, { rev: state.rev }, null, true);
 }
+// ---- the card list drawn at rest ------------------------------------------------------
+// the list draws its rows only while it is on show (renderTickets), so the first pull after a load
+// built every row, laid a whole section out and painted it inside the finger's first move: on a lane
+// of 1,442 cards, in Chrome four times slower, one frame of 100 ms and a 137 px jump, where later
+// pulls drop none. so the list's first draw, the one an open makes (paintMenu: its rows, their far
+// marks, the fit and the shown ticket's place), is made once with the list shut and the page still:
+// once the first reading is drawn and the curtain has gone, and again after each return to the
+// front, once its fresh reading is in. a reading while the list is shut still changes no row, and
+// nothing keeps running: one timeout, cleared as it runs. a pull or a tap that comes first draws
+// the list as it always has
+const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
+const listWarm = { due: true, timer: 0, live: false };
+let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
+for (const type of ["touchstart", "touchend", "touchcancel"])
+  document.addEventListener(type, e => { listWarmFingers = (e).touches.length; }, { capture: true, passive: true });
+function listWarmStill(){
+  return !document.hidden && !window.macPhoneInactive && !!lastState && menuAvailable(tickets) &&
+    !curtain.isConnected && !listWarmFingers && !pullGoing() && !listMoving() && !cardsMoving();
+}
+function queueListWarm(){
+  if (!listWarm.due) return;
+  clearTimeout(listWarm.timer);
+  listWarm.timer = window.setTimeout(warmList, LIST_WARM_MS);
+}
+function warmList(){
+  listWarm.timer = 0;
+  if (!listWarm.due || !listWarmStill()) return;   // still due: the next reading or return asks again
+  listWarm.due = false;
+  // a list already out was drawn by its open; a box face lays no list out (display:none)
+  if (ticketsShown() || tickets.classList.contains("boxface")) return;
+  renderTickets(lastState, "warm", true);
+  // the open's reads come after the frame that lays the new rows out, so they find it done
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (ticketsShown() || !lastState) return;
+    fitList(true);
+    centreShownTicket();
+  }));
+}
+// back at the front: drawn again at rest once the fresh reading is in (apply asks too)
+document.addEventListener("visibilitychange", () => { if (!document.hidden){ listWarm.due = true; queueListWarm(); } });
+addEventListener("pageshow", e => { if (e.persisted){ listWarm.due = true; queueListWarm(); } });
+// the curtain going is a moment of rest after a load; a page with no curtain is asked by apply
+if (curtain.isConnected){
+  const gone = new MutationObserver(() => { if (!curtain.isConnected){ gone.disconnect(); queueListWarm(); } });
+  gone.observe(curtain.parentNode, { childList: true });
+}
+// the list coming on show or going: an open does its own draw, so nothing is due after it, and the
+// list's green tickets turn only while it is out (spinRowsWhen, below)
+new MutationObserver(() => {
+  const live = tickets.classList.contains("live");
+  if (live === listWarm.live) return;
+  listWarm.live = live;
+  if (live){ listWarm.due = false; clearTimeout(listWarm.timer); listWarm.timer = 0; }
+  syncSpinner();
+}).observe(tickets, { attributes: true, attributeFilter: ["class"] });
+// the list's green tickets turn while it is on show or still moving off, and not while it is shut
+spinRowsWhen(() => ticketsShown() || listMoving());
 // the board's own default title is the tool's lowercase lane name, which the
 // board keeps as it is. under a home screen icon it is the app's name, so it
 // is written the way the gate and the manifest write it; any other title is

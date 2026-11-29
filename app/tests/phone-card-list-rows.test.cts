@@ -1,26 +1,33 @@
 // The phone's card list against its own fixture server, driven headless at an
-// iPhone size: the rows are drawn only while the drawer is on show, and every
-// reading changes only the rows that differ. Each check compares the rows on
-// screen with a list drawn from scratch out of the same reading. Screenshots
-// land under FACILITATOR_TEST_SHOTS, or /tmp/phone-card-list-rows-shots.
+// iPhone size: the rows are drawn once while the list is shut and the page is
+// still (and again after a return to the front), a reading while it is shut
+// changes none of them, and every reading while it is open changes only the rows
+// that differ. Each check compares the rows on screen with a list drawn from
+// scratch out of the same reading. Screenshots land under FACILITATOR_TEST_SHOTS,
+// and are not taken when it is not set.
+//
+// It launches no browser: it connects to the test Chrome already running with a
+// remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by default), makes
+// a browser context of its own for each page, opens the page as a background
+// target it never brings forward, silences it before its scripts run, closes its
+// own pages and contexts and leaves the browser standing.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
-const { tmpdir }: typeof import("node:os") = require("node:os");
+const { copyFile, mkdir, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
 const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const CHROME = process.env.CHROME_PATH ||
-  process.env.FACILITATOR_BROWSER_EXECUTABLE ||
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const SHOTS = process.env.FACILITATOR_TEST_SHOTS || "/tmp/phone-card-list-rows-shots";
+const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
+const SHOTS = process.env.FACILITATOR_TEST_SHOTS || "";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 
 let browser: import("puppeteer-core").Browser;
+let session: import("puppeteer-core").CDPSession;
+const contexts = new Set<import("puppeteer-core").BrowserContext>();
 let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
 let fixtureDir: string;
 let origin: string;
@@ -40,8 +47,44 @@ async function settle(ms = 250) {
   await new Promise(resolve => setTimeout(resolve, ms));
 }
 
-async function openPhone() {
-  const page: PhoneCardListRowsPage = await browser.newPage();
+// a page that makes no sound: its media play nothing and nothing it builds in the
+// audio graph reaches the speakers, hung on the page before its own scripts run
+function silence() {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  const connect: (this: AudioNode, ...args: unknown[]) => unknown = AudioNode.prototype.connect as never;
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+    return args[0] instanceof AudioDestinationNode ? args[0] : connect.apply(this, args);
+  } as never;
+}
+
+// a return to the front as the page hears it: hidden, then shown, with the same
+// visibilitychange the browser fires. window.__away(true) leaves, (false) comes back
+function awayAndBack() {
+  let hidden = false;
+  Object.defineProperty(Document.prototype, "hidden", { configurable: true, get() { return hidden; } });
+  Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get() { return hidden ? "hidden" : "visible"; } });
+  (window as any).__away = (on: boolean) => { hidden = on; document.dispatchEvent(new Event("visibilitychange")); };
+}
+
+// a background page in a browser context of its own, in the running browser: what
+// one test keeps in storage never reaches the next, nothing is brought forward, and
+// closing the page closes its context
+async function backgroundPage(): Promise<PhoneCardListRowsPage> {
+  const context = await browser.createBrowserContext();
+  contexts.add(context);
+  const { targetId } = await session.send("Target.createTarget", { url: "about:blank", background: true, browserContextId: context.id });
+  const target = await browser.waitForTarget(t => (t as unknown as { _targetId: string })._targetId === targetId, { timeout: 30000 });
+  const page = (await target.page()) as PhoneCardListRowsPage;
+  const emulation = await page.createCDPSession();
+  await emulation.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.evaluateOnNewDocument(silence);
+  const close = page.close.bind(page);
+  page.close = async () => { await close(); await context.close().catch(() => {}); contexts.delete(context); };
+  return page;
+}
+
+async function openPhone({ away = false }: { away?: boolean } = {}) {
+  const page = await backgroundPage();
   const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
@@ -50,11 +93,22 @@ async function openPhone() {
   });
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   await page.setViewport(PHONE);
+  if (away) await page.evaluateOnNewDocument(awayAndBack);
   await page.goto(origin + "/m", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => lastState !== null, { timeout: 5000 });
   await page.waitForSelector("article.box.sel", { timeout: 5000 });
   return { page, problems };
 }
+
+async function shot(page: import("puppeteer-core").Page, name: string) {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, name) });
+}
+
+// the list is shut and its rows are drawn: the page drew them itself, at rest
+const waitForRestRows = (page: import("puppeteer-core").Page) => page.waitForFunction(() =>
+  !ticketsShown() && document.querySelectorAll("#tiksheet .trow").length > 0, { timeout: 8000 });
 
 // a finger pulled in from the left edge
 async function pull(page: import("puppeteer-core").Page) {
@@ -81,7 +135,7 @@ function compareWithFreshDraw() {
     if (!r.classList.contains("trow")) return "EMPTY:" + r.textContent;
     const art = r.querySelector(".omni-art");
     const working = r.classList.contains("working");
-    return [r.dataset.id, [...r.classList].filter(c => c !== "on").sort().join(" "),
+    return [r.dataset.id, [...r.classList].filter(c => c !== "on" && c !== "far").sort().join(" "),
             r.querySelector(".ttl")!.textContent, working ? "*" : r.querySelector(".tage")!.textContent,
             r.querySelector(".teng")!.textContent, art ? art.getAttribute("src") : "-",
             r.querySelector(".omni-sweep") ? "sweep" : "-", r.querySelectorAll("*").length].join("|");
@@ -106,10 +160,11 @@ function compareWithFreshDraw() {
       meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
       inner.appendChild(meta);
       r.appendChild(inner);
+      r.appendChild(h("i", "pinmark"));
       r.dataset.id = b.id;
       pane.appendChild(r);
     }
-    if (!pane.children.length) pane.appendChild(h("div", "tempty", name === "done" ? "no done chats yet" : name === "deferred" ? "no deferred chats yet" : "no open chats here"));
+    if (!pane.children.length) pane.appendChild(h("div", "tempty", name === "done" ? "no done chats yet" : name === "docked" ? "no docked chats yet" : name === "deferred" ? "no deferred chats yet" : "no open chats here"));
     return pane;
   };
   for (const name of TICKET_VIEWS) {
@@ -125,14 +180,18 @@ function compareWithFreshDraw() {
 
 const sameAsFreshDraw: (page: import("puppeteer-core").Page) => Promise<void> = async page => assert.deepEqual(await page.evaluate(compareWithFreshDraw), []);
 
-// the page's next reading has come and gone
-const nextReading: (page: import("puppeteer-core").Page) => Promise<void> = page => page.evaluate(() => new Promise<void>(resolve => {
+// the page's next reading has come and gone. The page reads when the board's live line rings and
+// on a timer only while that line is down, so on a quiet board in a browser whose line is up no
+// reading comes by itself: this asks for one with the page's own poll, the call every reading is
+const nextReading: (page: import("puppeteer-core").Page) => Promise<void> = page => page.evaluate(async () => {
   const was = lastState.fetchedAt;
-  const timer = setInterval(() => { if (lastState.fetchedAt !== was) { clearInterval(timer); resolve(); } }, 50);
-}));
+  while (lastState.fetchedAt === was) {
+    await poll();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+});
 
 before(async () => {
-  await mkdir(SHOTS, { recursive: true });
   fixtureDir = appFolder("facilitator-phone-rows-");
   const port = await freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
@@ -176,15 +235,18 @@ before(async () => {
   }
   if (!ready) throw new Error(`fixture server did not start:\n${output}`);
 
-  browser = await puppeteer.launch({
-    executablePath: CHROME,
-    headless: true,
-    args: ["--disable-background-networking", "--no-first-run"],
-  });
+  // the copy board's chime is muted, so no page it serves rings
+  assert.equal((await api("/settings", JSON.stringify({ chimemuted: "1" }))).status, 200);
+  browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null, protocolTimeout: 30000 });
+  // the browser's own session, which is where Target.createTarget lives
+  session = await browser.target().createCDPSession();
 });
 
 after(async () => {
-  if (browser) await browser.close();
+  // only the contexts this file made are closed, and the browser is let go of, never closed
+  for (const context of [...contexts]) await context.close().catch(() => {});
+  if (session) await session.detach().catch(() => {});
+  if (browser) await browser.disconnect();
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
     await once(child, "exit");
@@ -192,7 +254,7 @@ after(async () => {
   if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive: true, force: true });
 });
 
-test("a closed card list draws no rows, and a pull from the edge draws every current one", async () => {
+test("a closed card list draws its rows once at rest, a reading while it is shut changes none of them, and a pull from the edge draws every current one", async () => {
   const waiting = await create("Waiting for an answer");
   await api(`/reply?box=${waiting}`, "A reply that waits");
   const parked = await create("Parked for later");
@@ -204,17 +266,29 @@ test("a closed card list draws no rows, and a pull from the edge draws every cur
 
   const { page, problems } = await openPhone();
   try {
+    // the page draws the list itself once it is still, with the list shut
+    await waitForRestRows(page);
+    assert.equal(await page.evaluate(() => ticketsShown()), false, "the list was out while it was being drawn at rest");
+    await sameAsFreshDraw(page);
+    // every row is marked, so a row that was rebuilt shows as another node
+    const shut = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#tiksheet .trow")].map(row => {
+      (row as HTMLElement & { __seen?: number }).__seen = 1;
+      return [row.dataset.id, row.textContent];
+    }));
+    assert.ok(shut.length >= 3, `the shut list has ${shut.length} rows`);
     await nextReading(page);
     await nextReading(page);
-    assert.equal(await page.evaluate(() => document.querySelectorAll("#tiksheet .trow").length), 0,
-      "rows were drawn for a list nobody is looking at");
 
-    // the board moves while the list is away
+    // the board moves while the list is shut: a reading changes no row
     const late = await create("Arrived while the list was away");
     await nextReading(page);
     await nextReading(page);
-    assert.equal(await page.evaluate(() => document.querySelectorAll("#tiksheet .trow").length), 0,
-      "a new card drew rows into a closed list");
+    assert.equal(await page.evaluate(id => !!document.querySelector(`#tiksheet .trow[data-id="${id}"]`), late), false,
+      "a new card drew a row into a closed list");
+    const same = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#tiksheet .trow")].map(row =>
+      [row.dataset.id, row.textContent, (row as HTMLElement & { __seen?: number }).__seen === 1 && row.isConnected]));
+    assert.deepEqual(same.map(([id, text]) => [id, text]), shut, "a reading changed the rows of a closed list");
+    assert.ok(same.every(([, , kept]) => kept), "a reading rebuilt a row of a closed list");
 
     await pull(page);
     const todo = await idsOf(page, "todo");
@@ -223,7 +297,44 @@ test("a closed card list draws no rows, and a pull from the edge draws every cur
     assert.deepEqual(await idsOf(page, "deferred"), [parked]);
     assert.deepEqual(await idsOf(page, "done"), [finished]);
     await sameAsFreshDraw(page);
-    await page.screenshot({ path: path.join(SHOTS, "1-pulled-open.png") });
+    await shot(page, "1-pulled-open.png");
+    assert.deepEqual(problems, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a return to the front brings the shut list up to date once, at rest", async () => {
+  const card = await create("Title before the return");
+  await api(`/reply?box=${card}`, "A reply that waits");
+  const { page, problems } = await openPhone({ away: true });
+  try {
+    await waitForRestRows(page);
+    const title: () => Promise<string | null | undefined> = () => page.evaluate(id =>
+      document.querySelector(`#tiksheet .trow[data-id="${id}"] .ttl`)?.textContent, card);
+    assert.equal(await title(), "Title before the return");
+
+    // the board moves on while the list is shut: it shows none of it
+    await api(`/title?box=${card}`, "Title after the return");
+    await nextReading(page);
+    await nextReading(page);
+    assert.equal(await title(), "Title before the return", "a shut list took a reading's new title");
+
+    // away and back at the front: the list is brought up to date once, with nobody looking
+    await page.evaluate(() => { (window as any).__away(true); (window as any).__away(false); });
+    await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .ttl`)?.textContent === "Title after the return",
+      { timeout: 8000 }, card);
+    assert.equal(await page.evaluate(() => ticketsShown()), false, "the list came out for its own catch-up");
+
+    // and it is only that once: the next reading changes no row again
+    await api(`/title?box=${card}`, "Title after another reading");
+    await nextReading(page);
+    await nextReading(page);
+    assert.equal(await title(), "Title after the return", "a shut list took a reading after its catch-up");
+
+    await pull(page);
+    assert.equal(await title(), "Title after another reading", "the pull did not show the newest title");
+    await sameAsFreshDraw(page);
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
@@ -306,7 +417,7 @@ test("an open card list changes only the rows that changed, and shows every chan
     await sameAsFreshDraw(page);
     await page.evaluate(() => { Date.now = window.__realNow; });
 
-    await page.screenshot({ path: path.join(SHOTS, "2-after-changes.png") });
+    await shot(page, "2-after-changes.png");
     assert.deepEqual(problems, []);
   } finally {
     await page.close();
@@ -331,7 +442,7 @@ test("a working card shows the spinner in its row, and a list that was away catc
     }
     assert.ok(frames.size > 1, `the spinner did not turn (${[...frames]})`);
     await sameAsFreshDraw(page);
-    await page.screenshot({ path: path.join(SHOTS, "3-working.png") });
+    await shot(page, "3-working.png");
 
     // the list goes away; the board changes; the list comes back with the changes in it
     await page.evaluate(() => closeDrawer());
@@ -374,7 +485,7 @@ test("a long list keeps its place when rows arrive, and a tap on a row opens tha
       return { top: pane.scrollTop, room: pane.scrollHeight - pane.clientHeight };
     });
     assert.ok(scrolled.room > 500, "the list is too short to scroll");
-    await page.screenshot({ path: path.join(SHOTS, "4-scrolled.png") });
+    await shot(page, "4-scrolled.png");
 
     const arrival = await create("Arrived while the list was scrolled");
     await api(`/reply?box=${ids[0]}`, "Another reply while scrolled");
@@ -400,7 +511,7 @@ test("a long list keeps its place when rows arrive, and a tap on a row opens tha
     assert.equal(await page.evaluate(() => document.getElementById("tickets")!.classList.contains("open")), true,
       "a tap on a row shut the list");
     assert.equal(await page.evaluate(() => document.querySelector("article.box.sel .title")!.textContent), target.title);
-    await page.screenshot({ path: path.join(SHOTS, "5-picked.png") });
+    await shot(page, "5-picked.png");
 
     // the row of the card now on show wears the mark at once, and again when the list is next opened
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#tiksheet .trow.on")].map(r => r.dataset.id)), [target.id]);
