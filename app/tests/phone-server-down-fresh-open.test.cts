@@ -1,7 +1,7 @@
 // The phone app opened fresh while the board is down. The page itself cannot
 // load then, so the phone's service worker answers the page open with the same
 // plain white "Your board isn't answering" screen the page draws when it
-// opens and its first reading of the board is not answered. Three layers: the worker's decision run
+// opens and the board has stayed unanswering across its tries. Three layers: the worker's decision run
 // on its own, the worker's copy of the screen compared with m.html's, and the
 // whole thing driven headless at an iPhone size against its own fixture server
 // that is stopped, replaced by a stand-in proxy answering 502, and started again.
@@ -65,7 +65,9 @@ test("a page open the board cannot answer gets the white screen, every other ans
   const text = await down!.text();
   assert.ok(text.includes('<div id="serverdown"'), "the page is the screen");
   assert.ok(text.includes(WORDS));
-  assert.equal(seen.length, 1, "the server is asked for the page open once");
+  // a request that is lost is asked again (askOpen in m-sw.js), and the screen comes when the tries are used:
+  // the first and three more, over about three seconds (tests/phone-down-rule.test.cts has them on a fake clock)
+  assert.equal(seen.length, 4, "the server is asked for the page open on each of the rule's tries");
 
   for (const status of [502, 503, 504]) {
     const proxied = { status, ok: false };

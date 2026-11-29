@@ -5048,18 +5048,31 @@ function schedulePoll(ms: number){
     poll();
   }, ms);
 }
-// THE WHITE SCREEN IS FOR AN APP BEING OPENED, NEVER FOR ONE IN USE.
+// THE WHITE SCREEN IS FOR AN APP BEING OPENED, NEVER FOR ONE IN USE, AND ONLY FOR A
+// BOARD THAT HAS STAYED UNREACHABLE.
 //
 // The app is being opened when the page loads and each time it comes back on
-// screen (linkOpened). The first reading asked after that moment decides: if it
-// is not answered, the screen comes up at once, with that reading's own
-// deadline as the only wait. Once a reading asked after the opening is
-// answered the app is in use, and a board that stops answering then never
-// brings the screen up, however long it stays gone. A reading asked before the
-// opening neither shows the screen nor ends the opening. A touch, a tap, a key
-// or typing before the first reading is answered also ends the opening: a hand
-// on the app is an app in use, and the screen never comes up over it. The
-// screen goes away on any answer.
+// screen (linkOpened). The readings asked after that moment decide. One that is
+// not answered is not yet a board that is down: right after the phone wakes the
+// app, one request often fails on the phone's own side (a connection kept from
+// before went dead) while the board is up. So an unanswered reading is tried
+// again on a fresh request (no-store) after a short wait, and the screen comes up
+// only when the board has stayed unreachable across DOWN_TRIES_MIN tries that
+// span DOWN_SPAN_MS, counted from the first try's ask to the last one's failure
+// (downVerdict). Any answer from the board in that time, to the reading or to any
+// other request the page makes, means it is up: the tries are dropped and no
+// screen comes (boardAnswers). What the board itself says is not waited on: a
+// refusal (401, 403) and an answer that is not ok (a proxy's 502, the board's own
+// stop or restart) bring the screen at once, as they always did. Once a reading
+// asked after the opening is answered the app is in use, and a board that stops
+// answering then never brings the screen up, however long it stays gone. A
+// reading asked before the opening neither shows the screen nor ends the opening.
+// A touch, a tap, a key or typing before the first reading is answered also ends
+// the opening: a hand on the app is an app in use, and the screen never comes up
+// over it. The screen goes away on any answer. The screen is logged under its own
+// name (downscreen) when it comes up, when it goes and when tries failed but the
+// board answered before it came, each with the tries that led to it (count, span,
+// the first and last try's time, the kind of failure).
 //
 // While the screen is up, its count under the words runs the readings: each
 // try at zero is one reading, with that reading's own deadline, and nothing
@@ -5067,6 +5080,72 @@ function schedulePoll(ms: number){
 // page put away tries nothing until it is back, and coming back tries at once
 // (resume)
 let opening = true, openedAt = Date.now();
+/* THE RULE FOR "THE BOARD IS DOWN", ON EVIDENCE (kept as the same numbers in m-sw.js, which gives the
+   cold open the same wait: tests/phone-down-rule.test.cts).
+
+   The screen comes up when DOWN_TRIES_MIN tries in a row have failed and the first try's ask to the
+   latest failure spans DOWN_SPAN_MS. The waits between tries are DOWN_GAPS_MS (after the first failed
+   try, the second, and every one after), so a board that refuses at once is tried at 0, 0.5, 1.5 and
+   3 seconds and the screen comes at about 3 seconds. A try after the first gives up at
+   DOWN_TRY_DEADLINE_MS, so a board that takes the connection and says nothing brings it at about 15
+   seconds, the first reading's own deadline and two short tries.
+
+   Why these: the readings from the phone's logs that failed on a return failed in 139 to 235 ms with
+   the board up, and the next reading, 3 seconds on, was answered; none of the 39 such returns since
+   early November is known to have failed twice running. The same fresh request made 0.5 seconds on
+   goes out on a new connection, which is what a dead one needed. Three tries over three seconds is
+   more than any of those, and a board that is really gone stays gone through it. */
+const DOWN_TRIES_MIN = 3, DOWN_SPAN_MS = 3000, DOWN_TRY_DEADLINE_MS = 3000;
+const DOWN_GAPS_MS = [500, 1000, 1500];
+// the tries of this opening the board has not answered, oldest first
+let downTries: DownTry[] = [];
+// the screen as this rule put it up, for the log that says when it went
+let downShown: { at: number; face: string; summary: Record<string, unknown> } | null = null;
+// how a reading was lost, when no answer came: "timeout" is the page giving up on it (within), the
+// rest a request the phone's own network failed
+function downFailure(error: unknown): "fetch" | "timeout"{
+  return error instanceof Error && /^nothing came from the board/.test(error.message) ? "timeout" : "fetch";
+}
+// what the tries say, in the numbers the log keeps
+function downSummary(now: number){
+  const tries = downTries, first = tries[0], last = tries[tries.length - 1];
+  const whole = (n: number) => Math.max(0, Math.min(600000, Math.round(n)));
+  return first ? { tries: Math.min(1000, tries.length), span: whole(now - first.asked), first: whole(first.ms),
+    last: whole(last.ms), error: last.error } : { tries: 0, span: 0, first: 0, last: 0, error: "fetch" };
+}
+// the white screen's own line in the client log (downscreen), through the page's reporter
+function downNote(event: "shown" | "cleared" | "recovered", face: string, summary: Record<string, unknown>, stood: number){
+  try {
+    window.reportNotice?.({ kind: "downscreen", event, face, ...summary,
+      stood: Math.max(0, Math.min(86400000, Math.round(stood))) });
+  } catch (_) {}
+}
+// whether the tries so far are a board that is down, and if not how long to wait for the next
+function downVerdict(now: number): { down: boolean; wait: number }{
+  const fails = downTries.length;
+  if (fails >= DOWN_TRIES_MIN && now - downTries[0].asked >= DOWN_SPAN_MS) return { down: true, wait: 0 };
+  return { down: false, wait: DOWN_GAPS_MS[Math.min(fails, DOWN_GAPS_MS.length) - 1] };
+}
+// the screen up, for the face its words say, with the log line
+function downShow(face: string){
+  downFace();
+  if (document.body.classList.contains("down")) return;
+  downScreen(true);
+  downCount.start();
+  const summary = downSummary(Date.now());
+  downShown = { at: Date.now(), face, summary };
+  downNote("shown", face, summary, 0);
+}
+// the board answered: the tries are dropped, and the log says what came of them
+function downAnswered(){
+  const held = downTries.length, summary = downSummary(Date.now());
+  downTries = [];
+  if (downShown){
+    const shown = downShown;
+    downShown = null;
+    downNote("cleared", shown.face, shown.summary, Date.now() - shown.at);
+  } else if (held) downNote("recovered", "board", summary, 0);
+}
 /* THE WHITE SCREEN'S COUNT TO ITS NEXT TRY. A copy of the function in m-sw.js
    that the worker's own down screen runs, kept as the same text
    (tests/phone-server-down-retry.test.cjs): change both.
@@ -5188,11 +5267,11 @@ function pageReload(still?: () => boolean, hearFirst?: boolean): Promise<boolean
 const downCount = downRetry(document.querySelector("#serverdown .retry")!,
   () => document.hidden ? Promise.resolve(false) : poll().then(() => !document.body.classList.contains("down")));
 function linkOpened(){
-  opening = true; openedAt = Date.now();
+  opening = true; openedAt = Date.now(); downTries = [];
 }
 function linkTouched(){
   // a touch on the white screen itself is not use of the app
-  if (opening && !document.body.classList.contains("down")) opening = false;
+  if (opening && !document.body.classList.contains("down")){ opening = false; downTries = []; }
 }
 // a 401 is the phone's sign-in ended: signed out, the phone password changed
 // on the Mac, or 30 days unused. The page opens itself again, and the board
@@ -5212,8 +5291,10 @@ function signinEnded(){
   });
   return true;
 }
-function linkDown(asked: number, response: Response | null){
-  if (response && response.status === 401 && signinEnded()) return;
+// true when the reading is one of the tries still being waited on: nothing is said of it yet, and the
+// next try is soon (pollGap)
+function linkDown(asked: number, response: Response | null, error?: unknown): boolean{
+  if (response && response.status === 401 && signinEnded()) return false;
   // an answer that refuses is still an answer: the board is there. but with no board drawn yet,
   // a page the board turns away again (a sign-in it no longer takes after the page has opened
   // itself once more, or a refusal) has nothing to show, so the white screen says which, and
@@ -5221,28 +5302,57 @@ function linkDown(asked: number, response: Response | null){
   if (response && (response.status === 401 || response.status === 403)){
     if (opening && asked >= openedAt && !macHost && !boardDrawn()){
       downWhy = response.status === 401 ? "signin" : "refused";
-      downFace();
-      if (!document.body.classList.contains("down")){
-        downScreen(true);
-        downCount.start();
-      }
-      return;
+      downShow(downWhy);
+      return false;
     }
     linkUp(asked);
-    return;
+    return false;
   }
   if (downWhy === "signin" || downWhy === "refused") downWhy = null;
-  if (opening && asked >= openedAt){
-    downFace();
-    if (!document.body.classList.contains("down")){
-      downScreen(true);
-      downCount.start();
-    }
+  if (!opening || asked < openedAt) return false;
+  downFace();
+  if (document.body.classList.contains("down")) return false;
+  const now = Date.now();
+  // the board said so itself (a proxy's 502 or 503, its own stop or restart): not a try that got lost
+  if (response && !response.ok){
+    downTries.push({ asked, ms: now - asked, error: "status" });
+    downShow("board");
+    return false;
   }
+  downTries.push({ asked, ms: now - asked, error: downFailure(error) });
+  const verdict = downVerdict(now);
+  if (verdict.down){ downShow("board"); return false; }
+  pollGap = verdict.wait;
+  return true;
+}
+// any request of this page answered by the board, whatever it asked for: the board is up. Tries that
+// were being waited on are dropped and the reading that decides is made at once; a white screen that
+// stands for the board not answering takes its try now. A proxy's answer (500 and over) is not the
+// board's, and a reading is its own answer
+function boardAnswers(status: number, url: string){
+  if (status >= 500 || /\/m\/state(\?|$)/.test(url)) return;
+  if (document.body.classList.contains("down")){
+    if (!downWhy) downCount.now();
+    return;
+  }
+  if (!downTries.length) return;
+  downAnswered();
+  pollGap = POLL_MS;
+  poll();
+}
+if (typeof window !== "undefined" && typeof window.fetch === "function"){
+  const through = window.fetch;
+  window.fetch = function(this: unknown, input: RequestInfo | URL, init?: RequestInit){
+    const asked = through.apply(this, arguments as unknown as Parameters<typeof fetch>);
+    const url = typeof input === "string" ? input : (input as Request | URL).toString();
+    asked.then(answer => { try { boardAnswers(answer.status, url); } catch (_) {} }, () => {});
+    return asked;
+  } as typeof fetch;
 }
 function linkUp(asked: number){
   if (asked >= openedAt) opening = false;
   if (downWhy !== "page") downWhy = null;
+  downAnswered();
   downScreen(false);
   downCount.stop();
 }
@@ -5575,8 +5685,9 @@ async function readBoard(){
     if (waiting.length) query.push("ops=" + waiting.map(encodeURIComponent).join(","));
     const headersTrace = tracePhone("begin", "phase", { action: "state", part: "fetch-headers" });
     const abort = new AbortController();
+    // a try after the first of an opening that went unanswered gives up sooner (DOWN_TRY_DEADLINE_MS)
     const r = await within(fetch("/m/state?" + query.join("&"), { cache: "no-store", signal: abort.signal }),
-      POLL_DEADLINE_MS, abort);
+      opening && downTries.length ? DOWN_TRY_DEADLINE_MS : POLL_DEADLINE_MS, abort);
     endPhoneTrace(headersTrace, { action: "state", part: "fetch-headers", status: r.status }, r);
     response = r;
     if (!r.ok) throw new Error("status " + r.status);
@@ -5595,9 +5706,11 @@ async function readBoard(){
     pollGap = Math.min(POLL_BACKOFF_MAX_MS, pollGap * 2);
     // the sign-in ended or the board refused: the cards kept between opens go
     if (response && (response.status === 401 || response.status === 403)) void copyEnd();
-    linkDown(asked, response);
-    boardAway(response);
-    startupTrouble();   // the board could not be reached: the startup globe stops, and reddens
+    // a try still being waited on (linkDown) says nothing yet: not to the restart cover's count, not to the globe
+    if (!linkDown(asked, response, e)){
+      boardAway(response);
+      startupTrouble();   // the board could not be reached: the startup globe stops, and reddens
+    }
   }
   endPhoneTrace(trace, { status: response?.status || 0, rev: data?.rev,
     ...(data ? {} : { outcome: "retry" }) }, response);

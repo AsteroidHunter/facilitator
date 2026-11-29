@@ -111,7 +111,8 @@ async function downPageText() {
   const clock = fakeClock();
   const { handlers } = await loadWorker(clock, async () => { throw new TypeError("Failed to fetch"); });
   const seen = openApp(handlers, clock);
-  await clock.advance(0);
+  // a request that is lost is asked again (askOpen) and the screen comes when the tries are used, about 3.3 seconds on
+  await clock.advance(7000);
   assert.equal(seen.settled, true);
   return seen.value!.text();
 }
@@ -194,7 +195,9 @@ test("an answer that starts before 8 seconds is never cut, however slowly the re
   const { handlers } = await loadWorker(clock, () => new Promise((_, reject) => clock.setTimeout(reject, 300, new TypeError("refused"))));
   const failed = openApp(handlers, clock);
   await clock.advance(300);
-  assert.equal(failed.settled, true);
+  assert.equal(failed.settled, false, "one lost request was given the screen");
+  await clock.advance(4000);
+  assert.equal(failed.settled, true, "a request lost on every try was not given the screen");
   assert.equal(failed.value!.status, 503);
   const gateway = fakeClock();
   const behind = await loadWorker(gateway, () => new Promise(resolve => gateway.setTimeout(resolve, 7000, { status: 502, ok: false })));
@@ -690,11 +693,22 @@ async function runPageLink(clock: PhoneServerDownRetryClock) {
   return page as Required<PhoneServerDownRetryLinkPage>;
 }
 
+// the opening's readings not answered, as a board that is down is: the rule's tries (DOWN_TRIES_MIN over
+// DOWN_SPAN_MS, THE RULE FOR "THE BOARD IS DOWN"), the first now and one a second on, and the screen comes
+// with the last. Before this rule the first reading not answered brought it
+async function boardGone(link: PhoneServerDownRetryLink, clock: PhoneServerDownRetryClock) {
+  const asked = link.openedAt;
+  for (let i = 0; i < 4; i++) {
+    link.linkDown(asked, null);
+    if (i < 3) await clock.advance(1000);
+  }
+}
+
 test("m.html: the white screen's count runs the readings, and an answered one opens the app", async () => {
   const clock = fakeClock();
   const page = await runPageLink(clock);
   const { link } = page;
-  link.linkDown(link.openedAt, null);
+  await boardGone(link, clock);
   assert.equal(page.down(), true, "the opening's failed reading did not bring the screen up");
   assert.equal(page.line.inWords.textContent, " in 3 seconds");
   link.schedulePoll(2400);
@@ -721,7 +735,7 @@ test("m.html: the white screen's count runs the readings, and an answered one op
 
   // opened again with the board gone: coming back tries at once, through the count, once
   link.linkOpened();
-  link.linkDown(link.openedAt, null);
+  await boardGone(link, clock);
   await clock.advance(1000);
   link.resume();
   assert.equal(page.polls.length, 3, "coming back to the white screen did not try at once");
@@ -785,7 +799,7 @@ test("m.html: the white screen holds the page from the moment it is up and lets 
   const page = await runPageLink(clock);
   const { link } = page;
   // the opening's reading is not answered: the screen is up at once, with no fade, and the page is held from its first frame
-  link.linkDown(link.openedAt, null);
+  await boardGone(link, clock);
   assert.equal(page.down(), true);
   assert.deepEqual(page.holds, ["on down shown screen"], "the page was not held behind the screen the moment it came up");
   // another reading not answered while it is up changes nothing
@@ -825,7 +839,7 @@ test("m.html: the white screen says the phone is offline while it has no connect
   const page = await runPageLink(clock);
   const { link } = page;
   page.nav.onLine = false;
-  link.linkDown(link.openedAt, null);
+  await boardGone(link, clock);
   assert.equal(page.down(), true);
   assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
   assert.equal(page.screen.classes.has("still"), true, "a screen that waits for a connection kept its count");
@@ -841,7 +855,7 @@ test("m.html: the page in the Mac's narrow view, on the Mac's own address, keeps
     const page = await runPageLink(clock);
     page.place.hostname = hostname;
     page.nav.onLine = false;
-    page.link.linkDown(page.link.openedAt, null);
+    await boardGone(page.link, clock);
     assert.equal(page.down(), true);
     assert.deepEqual(page.screen.said(), ["Your board isn't answering", "Trying again"], `${hostname} said the phone was offline`);
     assert.equal(page.screen.classes.has("still"), false);

@@ -96,8 +96,8 @@ const PUSH_LOG_BATCH = 20;        // the most reports the board takes in one req
 const PUSH_LOG_DEADLINE_MS = 4000;
 
 /* The white screen a page open shows when the server cannot answer it: the same
-   screen m.html draws when the app is opened and its first reading is not
-   answered, with the same icon, words, typeface, sizes, colours and centring. The rules and the
+   screen m.html draws when the app is opened and the board has stayed unanswering
+   across its tries (THE RULE FOR "THE BOARD IS DOWN"), with the same icon, words, typeface, sizes, colours and centring. The rules and the
    markup here are a copy of that screen's, and
    tests/phone-server-down-fresh-open.test.cjs compares the two, so change them
    together. The whole page lives in this file
@@ -117,6 +117,16 @@ const PUSH_LOG_DEADLINE_MS = 4000;
    quiet in the middle of the page (DOWN_TAIL). */
 const DOWN_STATUS = [502, 503, 504];
 const FIRST_ANSWER_MS = 8000;
+// A page open that FAILS (the request is lost: no answer and no status) is asked again on a fresh request
+// before the down screen is given, since a phone right after the app wakes often loses one request on its
+// own side while the board is up. The screen comes when OPEN_TRIES_MIN tries in a row have failed and the
+// first try's ask to the latest failure spans OPEN_SPAN_MS, the waits between tries OPEN_GAPS_MS (after
+// the first failed try, the second, and every one after). The same numbers as the page's own rule
+// (DOWN_TRIES_MIN, DOWN_SPAN_MS, DOWN_GAPS_MS in 6-phone.ts, tests/phone-down-rule.test.cts); the 8
+// seconds of silence above stay the one limit on the whole open, so a board that takes the connection
+// and says nothing is given the screen at 8 seconds as before. An answer, whatever its status, ends it
+const OPEN_TRIES_MIN = 3, OPEN_SPAN_MS = 3000;
+const OPEN_GAPS_MS = [500, 1000, 1500];
 /* the line m.html has after the curtain's script: the curtain (its sheet, markup and the script
    that draws its ball) is the head of the page, and boardPage forwards it as soon as it is whole */
 const CURTAIN_END = "<!-- the curtain ends here -->";
@@ -605,9 +615,10 @@ async function answerPageGet(address: unknown, port: MessagePort) {
   port.postMessage({ kind: "get-page", ok });
 }
 
-// The page open, asked of the server every time. A failed request, a proxy's
-// 502, 503 or 504, or no answer at all within FIRST_ANSWER_MS gets the down
-// screen; every other answer is passed on as it came, but for a changed page of the
+// The page open, asked of the server every time. A request that has failed on
+// every try (askOpen: at least OPEN_TRIES_MIN tries over OPEN_SPAN_MS; one lost request is not a
+// board that is down), a proxy's 502, 503 or 504, or no answer at all within
+// FIRST_ANSWER_MS gets the down screen; every other answer is passed on as it came, but for a changed page of the
 // board's, which is forwarded in two parts and watched for silence (boardPage). The
 // limit is on the answer starting; once it has, the body that follows is waited for
 // for as long as bytes keep coming (QUIET_MS). The request is passed on exactly as the
@@ -635,6 +646,20 @@ async function answerPageGet(address: unknown, port: MessagePort) {
 // The one limit covers the Cache Storage calls of the open as well: a read of the
 // kept page that never finishes is the down screen at the limit, and a write of
 // the list that never finishes lets the answer through at the limit.
+async function askOpen(make: (n: number) => Request, silence: Promise<null>): Promise<Response | null> {
+  const began = Date.now();
+  for (let fails = 0; ; ) {
+    try {
+      return await Promise.race([fetch(make(fails)), silence]);
+    } catch (error) {
+      fails++;
+      if (fails >= OPEN_TRIES_MIN && Date.now() - began >= OPEN_SPAN_MS) throw error;
+      const wait = new Promise<false>(resolve => { setTimeout(resolve, OPEN_GAPS_MS[Math.min(fails, OPEN_GAPS_MS.length) - 1], false); });
+      if ((await Promise.race([wait, silence])) === null) return null;
+    }
+  }
+}
+
 async function openPage(event: FetchEvent) {
   const request = event.request;
   const keeping = !LOOPBACK_HOST.test(new URL(request.url).hostname);
@@ -653,7 +678,9 @@ async function openPage(event: FetchEvent) {
       const asked = held && mark
         ? new Request(request.url, { headers: { "If-None-Match": mark }, cache: "no-store", credentials: "same-origin", redirect: "manual" })
         : request;
-      answer = await Promise.race([fetch(asked), silence]);
+      // the first try is the request as it came; a try after a failed one is a copy of it, which the
+      // browser asks afresh (a failed connection is not reused for it)
+      answer = await askOpen(n => (n === 0 || typeof asked.clone !== "function" ? asked : asked.clone()), silence);
     } catch (error) {
       return downPage();
     }
