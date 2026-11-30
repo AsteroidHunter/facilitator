@@ -394,6 +394,29 @@ CUT_OFF_GONE_FOR = ("This message is from Facilitator's operator, not from a car
                 "answer to this message is posted.")
 CUT_OFF_GONE = _say(CUT_OFF_GONE_FOR)
 
+# the same three for workers whose card is a hidden ticket (the board's list of tickets no card shows, one
+# for each message of the operator's own with no card attached that a worker started in), which the agent was
+# not told a number for: they say it was a message with no card attached, and that nothing is posted when a
+# worker ends, since a ticket has no card to post on (lanes.py, "Hidden tickets"). The first two are for
+# workers a quit cut off, the third for a conversation that cannot be picked up again
+CUT_OFF_OPEN_NO_CARD_FOR = ("This message is from Facilitator's operator, not from a card. {Cause} while workers "
+                            "you started in a message from Facilitator's operator with no card attached were "
+                            "running, which stopped them part-way. {back}:")
+CUT_OFF_END_NO_CARD = ("End your turn once each worker is on its way. Nothing you write in answer to this message is "
+                       "posted. These workers are tied to no card the person sees, so nothing is posted when one "
+                       "ends: if one is for a card, move it there with /worker-card/move once it runs again, or post "
+                       "what it found on that card yourself, with the two calls the runbook gives for a reply.")
+CUT_OFF_GONE_NO_CARD_FOR = ("This message is from Facilitator's operator, not from a card. {Cause} while workers that "
+                            "this project's earlier conversation started in a message from Facilitator's operator "
+                            "with no card attached were running, which stopped them part-way. That conversation "
+                            "could not be picked up again, so you cannot reach those workers and do not have their "
+                            "briefs:\n\n%s\n\nCheck what each worker left (its branch, files and commits). If the "
+                            "work still needs doing, start a new worker in the background for it, with a brief made "
+                            "from the worker's name and what you found, telling it to carry on from what the old "
+                            "worker left. Otherwise, or if you cannot tell what the job was, post on the card it was "
+                            "for what you found and ask the person what is left, with the two calls the runbook "
+                            "gives for a reply. Nothing you write in answer to this message is posted.")
+
 # the line above the first message an agent gets after its project's folder was renamed (lanes.py: the
 # record's moved_from, the folder it was last told of): where the project is now, and that the old path is
 # gone, for the paths earlier in its conversation too. agent-facing
@@ -1171,15 +1194,23 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
     day, minutes) when the workers were being brought to a close for the conversation's handoff (_worker_rules):
     the handoff and its notes come first, the rules then say how to carry on one the agent let run on, and the end
     of the message is the handoff's."""
+    ticket = is_ticket(card)
     if gone:
         items = [(str(one.get("name") if isinstance(one, dict) else one).strip(),
                   CUT_OFF_GONE_ENDED_ITEM if isinstance(one, dict) and one.get("ended_unposted") else CUT_OFF_GONE_ITEM)
                  for one in workers or ()]
         listed = "\n".join(item % name for name, item in items if name) or CUT_OFF_UNNAMED[_kind(agent)]
+        if ticket:
+            return _say(CUT_OFF_GONE_NO_CARD_FOR, cause) % listed
         named = ' ("%s")' % " ".join(str(title).split())[:200] if title else ""
         return _say(CUT_OFF_GONE_FOR, cause) % (card, named, listed, card)
     lines = _worker_lines(workers, agent)
     listed = "\n".join(lines) if lines else CUT_OFF_UNNAMED[_kind(agent)]
+    if ticket:
+        # a hidden ticket is no card: the words name none, and a turn of the agent's the ticket holds open
+        # is never a card's (held_open does not apply)
+        return "\n\n".join([_say(CUT_OFF_OPEN_NO_CARD_FOR, cause), listed, _worker_rules(agent, cause, handoff),
+                             CUT_OFF_HANDOFF_END if handoff is not None else CUT_OFF_END_NO_CARD])
     parts = [_say(CUT_OFF_OPEN_FOR, cause) % card, listed, _worker_rules(agent, cause, handoff),
              CUT_OFF_HANDOFF_END if handoff is not None else CUT_OFF_END % card]
     if held_open:
@@ -2110,6 +2141,40 @@ def take_worker_card(board, lane, agent, worker=None, timeout=WORKER_CARD_TIMEOU
         return None, False
     box = said.get("box") if status == 200 and _ok(said) else None
     return (box if isinstance(box, str) and box else None), True
+
+
+# a hidden ticket's id (the board's list of tickets no card shows, one for each message of the operator's own with
+# no card attached that a subagent started in, and one for each request on an Omni ticket): h and a number, which a
+# card's id never is (lanes.py, "Hidden tickets")
+TICKET_ID = re.compile(r"h[1-9][0-9]*")
+
+
+def is_ticket(card):
+    """Whether a card id is a hidden ticket's: the operator ties a subagent started with no card to one, and the
+    board shows the person no card of that id."""
+    return isinstance(card, str) and TICKET_ID.fullmatch(card) is not None
+
+
+def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
+    """Ask the board to make a hidden ticket for a turn of the agent's that has no card (POST /headless), once for
+    the operation id op however often it is sent: kind names the turn (handoff, wake, ...). (id, known): id is the
+    ticket's when the board answered 200, ok, with one; known is False, with no id, for a 404 or a 403, sealed or
+    not (an Unsealed with that status too): a board older than this operator, or a door that does not let the route
+    through, which is asked no more, as for /worker-card/take. Raises BoardError when the board cannot be reached,
+    or another answer cannot be checked as the board's or is not a ticket."""
+    asked = {"project": lane, "kind": kind, "op": op}
+    try:
+        status, said = board.call("POST", "/headless", asked, timeout=timeout)
+    except Unsealed as unsealed:
+        if unsealed.status in (404, 403):
+            return None, False
+        raise
+    if status in (404, 403):
+        return None, False
+    ticket = said.get("id") if status == 200 and _ok(said) else None
+    if not is_ticket(ticket):
+        raise BoardError("the board answered %s to the request for a hidden ticket" % status)
+    return ticket, True
 
 
 def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None, events=None):

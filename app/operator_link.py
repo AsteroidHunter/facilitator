@@ -206,11 +206,14 @@ PAIR_TARGET = "/remote/pair"
 # operator acts on no answer it cannot check, so an unsealed one would tie nothing.
 # The agent's own call that names the card (/worker-card) is not sealed, as no call
 # an agent makes is. Its list of the lane's cards with work running (/live-work) is
-# sealed too: an answer it could not check as the board's is one it sends again
+# sealed too: an answer it could not check as the board's is one it sends again. So is
+# its ask for a hidden ticket for a turn of the agent's that has no card (/headless): a
+# ticket's id the operator could not check would tie a subagent to nothing the board has
+# (the agent's own call that corrects an Omni ticket's request, /request, is not sealed)
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
                            ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/steps"), ("POST", "/release"),
                            ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash"),
-                           ("POST", "/worker-card/take"), ("POST", "/live-work")})
+                           ("POST", "/worker-card/take"), ("POST", "/live-work"), ("POST", "/headless")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from project=, from the card box= names, from the two cards a

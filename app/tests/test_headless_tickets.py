@@ -266,6 +266,15 @@ class Tickets(unittest.TestCase):
         self.assertEqual([t["id"] for t in S._state["headless"]], ["h7"])
         self.assertEqual(S._state["next_hid"], 8)
 
+    def test_the_operators_ask_is_sealed_and_the_agents_call_is_not(self):
+        """The operator acts on no ticket id it cannot check as the board's; the agent's own call is no operator's."""
+        self.assertIn(("POST", "/headless"), S.operator_link.SEALED_ROUTES)
+        self.assertNotIn(("POST", "/request"), S.operator_link.SEALED_ROUTES)
+        self.assertEqual(S.LANE_ROUTES["/headless"], "project")
+        self.assertEqual(S.LANE_ROUTES["/request"], "box")
+        self.assertEqual(sorted(r.path for r in S.ROUTES if getattr(r, "path", None) in ("/headless", "/request")),
+                         ["/headless", "/request"])
+
     def test_the_operator_makes_a_ticket_and_a_retry_under_the_same_op_makes_no_second(self):
         status, said = self.operator("POST", "/headless", f"project=facilitator&kind=handoff&op={OP}")
         self.assertEqual((status, said), (200, {"ok": True, "id": "h1"}))
@@ -470,6 +479,11 @@ class Tickets(unittest.TestCase):
         # a card in the turns is no ticket's row
         self.live(["m2"], turns=["m2"])
         self.assertEqual(self.rows("ticket.event", box="m2"), [])
+        # a turn the operator's events name as well is written once
+        self.live([tid], turns=[tid], events=[{"n": 1, "card": tid, "what": "turn", "state": "started"}])
+        self.live([], turns=[], events=[{"n": 2, "card": tid, "what": "turn", "state": "ended"}])
+        rows = [(r["what"], r["state"]) for r in self.rows("ticket.event", box=tid)]
+        self.assertEqual(rows, [("turn", "started"), ("turn", "ended")] * 2)
 
     # -- requests
     def test_the_first_message_on_an_omni_ticket_opens_a_request(self):

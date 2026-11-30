@@ -18973,9 +18973,13 @@ def _post_live_work(q: Query, text: str):
             if bool(t.get("flag")) != (t["id"] in listed):
                 t["flag"] = t["id"] in listed
                 moved = True
+        # (a turn the operator's events already name on a ticket is written once: by the event)
+        said = {(e["card"], e["state"]) for e in events if e["what"] == "turn"}
         for tid in sorted((before_turns ^ set(turns)) & set(turn_tickets)):
-            _ticket_row(turn_tickets[tid], "turn", "started" if tid in turns else "ended")
-            moved = True
+            state = "started" if tid in turns else "ended"
+            if (tid, state) not in said:
+                _ticket_row(turn_tickets[tid], "turn", state)
+                moved = True
         # the sweep ends the green of each card taken off, handing over a deferred turn
         moved = _sweep(persist=False) or moved
         moved = _settle_checks(project, last if again else None, _live_work[project], events) or moved
