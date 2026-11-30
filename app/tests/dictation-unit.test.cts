@@ -7999,11 +7999,13 @@ test("on a page every hold posts one /speech/hold with its fields in the query a
   await settle();
   page.keyup(key(" "));
   await settle();
+  page.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
   const posts = page.board.asked.filter((e: any) => e.url.startsWith("/speech/hold"));
   assert.equal(posts.length, 1);
   // today's fields first, then what the page read of the hold (the microphone's own, and phrases): the
   // fields it carries are named in "a hold's report url carries every new field in its fixed order"
-  assert.match(posts[0].url, /^\/speech\/hold\?device=board&end=opened&by=[a-z]+&held=\d+&mic=\d+&pieces=0(&[a-z_]+=[a-z0-9-]+)+$/);
+  assert.match(posts[0].url, /^\/speech\/hold\?device=board&end=opened&by=[a-z]+&held=\d+&mic=\d+&pieces=0(&[a-z_]+=[a-z0-9.-]+)+$/);
   assert.equal(posts[0].body, undefined, "no body");
   // the phone's, as its url reads; the Mac app (window.facilitatorApp) says app
   assert.equal(D.holdReportUrl({ device: "phone", end: "early", by: "release", kind: "", err: "", held: 90, mic: -1, idle: true, pieces: 0 }),
@@ -8015,6 +8017,8 @@ test("on a page every hold posts one /speech/hold with its fields in the query a
   app.clock.advance(D.HOLD_MS);
   await settle();
   app.keyup(key(" "));
+  await settle();
+  app.clock.advance(D.KEYS_TAIL_MS);
   await settle();
   assert.ok(app.board.asked.some((e: any) => e.url.startsWith("/speech/hold?device=app&")));
 });
@@ -8043,7 +8047,8 @@ async function openHold(over: any = {}) {
   await settle();
   return page;
 }
-const letGo = async (page: any) => { page.keyup(key(" ")); await settle(); };
+// letting go of the space, and then the KEYS_TAIL_MS a Space hold's report waits for the key's next press
+const letGo = async (page: any) => { page.keyup(key(" ")); await settle(); page.clock.advance(D.KEYS_TAIL_MS); await settle(); };
 // what the worklet hands the page: a frame of audio (feed), or its word about itself (any other data)
 const feed = (page: any, data: any) => { for (const node of page.audio.nodes) if (node.port.onmessage) node.port.onmessage({ data }); };
 // 100 ms of a square wave whose root mean square is `loud`
@@ -8498,7 +8503,7 @@ test("a hold's report url carries every new field in its fixed order and nothing
   const all = {
     device: "phone", end: "opened", by: "release", kind: "", err: "", held: 1200, mic: 480, idle: true, pieces: 0,
     // in the wrong order on purpose: the url's order is the fixed one
-    phrases: 2, enc_out: 70, enc_in: 14, sess_int: 1, sess_end: "interrupted", sess: "active", sess_type: "play-and-record",
+    keys_cut: 3, keys_lead: 400, keys: "d0.r300.u3400", phrases: 2, enc_out: 70, enc_in: 14, sess_int: 1, sess_end: "interrupted", sess: "active", sess_type: "play-and-record",
     mutes: 1, track_end: "muted", track: "live", perr: 0, bare: 0, calls: 750, still: 1, loud: 57, gap: 620, first: 450,
     frames: 14, resumed: 2, resumes: 3, woke: 1, wakes: 3, mic_rate: 44100, rate: 48000, clock: 1500, ctx_int: 2,
     ctx_end: "running", ctx: "suspended", shown: 61000, since: 700,
@@ -8510,7 +8515,7 @@ test("a hold's report url carries every new field in its fixed order and nothing
     + "&since=700&shown=61000&ctx=suspended&ctx_end=running&ctx_int=2&clock=1500&rate=48000&mic_rate=44100"
     + "&wakes=3&woke=1&resumes=3&resumed=2&frames=14&first=450&gap=620&loud=57&still=1&calls=750&bare=0&perr=0"
     + "&track=live&track_end=muted&mutes=1&sess_type=play-and-record&sess=active&sess_end=interrupted&sess_int=1"
-    + "&enc_in=14&enc_out=70&phrases=2");
+    + "&enc_in=14&enc_out=70&phrases=2&keys=d0.r300.u3400&keys_lead=400&keys_cut=3");
   // whole numbers of 0 or more only: the rest are left out, and a fraction is rounded
   assert.equal(D.holdReportUrl({ device: "app", end: "sent", by: "", kind: "", err: "", held: 5, mic: -1, idle: false, pieces: 1,
     since: -1, shown: NaN, clock: Infinity, rate: 48000.4, frames: 0, loud: "57", ctx: "", track: undefined } as any),
@@ -8524,7 +8529,7 @@ test("a real hold's report carries no label, device id or words of a microphone"
   const url = holdPosts(page)[0].url;
   assert.ok(url.includes("&mic_rate=48000"), "the track's rate is read");
   assert.ok(!/Test|Built|device-id|0123456789/.test(decodeURIComponent(url)), url);
-  assert.match(url, /^\/speech\/hold\?device=phone&end=sent&by=release&held=\d+&mic=\d+&pieces=\d+(&[a-z_]+=[a-z0-9-]+)+$/);
+  assert.match(url, /^\/speech\/hold\?device=phone&end=sent&by=release&held=\d+&mic=\d+&pieces=\d+(&[a-z_]+=[a-z0-9.-]+)+$/);
 });
 
 test("the audio thread says it exists, how often it ran and how often with no input, about once a second, beside unchanged pieces", () => {
@@ -8582,4 +8587,190 @@ test("a number past the nine digits the board takes is left out of the report's 
   const base = { device: "board", end: "sent", by: "", kind: "", err: "", held: 1, mic: 0, idle: false, pieces: 1 };
   assert.equal(D.holdReportUrl({ ...base, since: 1000000000, shown: 999999999, clock: 999999999.6, frames: 3 } as any),
     "/speech/hold?device=board&end=sent&held=1&mic=0&pieces=1&shown=999999999&frames=3");
+});
+
+// ---- the Space key's trail in a hold's report ------------------------------------------------
+
+// what the Space key did around a hold, as the report carries it: keys (runs of d keydowns whose repeat flag was
+// false, r keydowns whose flag was true and u key ups, each with its time in ms from the hold's first keydown, and
+// for a run of keydowns the time of its last and how many it was, joined by dots), keys_lead (the ms from that
+// first keydown to the hold's start, which the microphone's time is counted from) and keys_cut
+const spaceDown = (page: any, repeat = false) => page.keydown(key(" ", { repeat }));
+const spaceUp = (page: any) => page.keyup(key(" "));
+const reportsOf = (page: any) => holdPosts(page).map((e: any) => queryOf(e.url));
+
+test("a Space hold's report says each Space keydown with its repeat flag and the key up, with times", async () => {
+  const page = await openHold({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  // openHold pressed Space at 0 and let the hold begin at HOLD_MS; the key repeats as a held key does, flagged
+  page.clock.advance(100);
+  spaceDown(page, true);
+  page.clock.advance(100);
+  spaceDown(page, true);
+  page.clock.advance(800);
+  spaceUp(page);
+  await settle();
+  assert.equal(holdPosts(page).length, 0, "the report waits for the key's next press");
+  page.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  const [report] = reportsOf(page);
+  assert.equal(holdPosts(page).length, 1);
+  assert.equal(report.keys, "d0.r500-600-2.u1400");
+  assert.equal(report.keys_lead, D.HOLD_MS, "the hold began HOLD_MS after the first keydown");
+  assert.equal(report.keys_cut, undefined);
+  assert.equal(report.by, "release");
+});
+
+test("a Space hold that ends before its key up came reports the keydowns that stopped and came back with the microphone open", async () => {
+  // the phone's question about the microphone: no key event for 2 s, the microphone opens at Allow, the
+  // key's repeats come back (flag set), and the key up arrives only then (the Nov 29 12:29 PM sequence)
+  const page = askingPage({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  page.wiring.setOn(true);
+  spaceDown(page);
+  page.clock.advance(300);
+  spaceDown(page, true);
+  page.clock.advance(100);
+  await settle();
+  // the hold has begun at 400 and the question is on screen
+  page.clock.advance(2100);
+  page.allow();
+  await settle();
+  page.clock.advance(400);
+  spaceDown(page, true);
+  page.clock.advance(100);
+  spaceDown(page, true);
+  page.clock.advance(100);
+  spaceDown(page, true);
+  page.clock.advance(300);
+  spaceUp(page);
+  await settle();
+  // the reader's next press comes 1.5 s after the key up, inside the wait
+  page.clock.advance(1500);
+  spaceDown(page);
+  page.clock.advance(80);
+  spaceUp(page);
+  await settle();
+  assert.equal(holdPosts(page).length, 0);
+  page.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  const reports = reportsOf(page);
+  assert.equal(reports.length, 1);
+  const [report] = reports;
+  // the keydowns stopped after 300 and came back at 2900, 400 ms after the microphone opened (at 400 + 2100);
+  // the key up is 3400; the reader's next press, a tap, is 4900
+  assert.equal(report.keys, "d0.r300.r2900-3100-3.u3400.d4900.u4980");
+  assert.equal(report.keys_lead, 400);
+  assert.equal(report.mic, 2100, "the microphone, counted from the hold's start");
+  assert.equal(report.by, "release");
+});
+
+test("repeats whose flag is false and repeats whose flag is true are told apart, and a stuck repeat is one run", async () => {
+  const page = await openHold({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  for (let i = 0; i < 30; i++) { page.clock.advance(100); spaceDown(page, i % 2 === 0); }
+  spaceUp(page);
+  await settle();
+  page.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  const [report] = reportsOf(page);
+  // flags that change each time are a run apiece; the same flag, 100 ms apart, is one run
+  const runs = String(report.keys).split(".");
+  assert.equal(runs[0], "d0");
+  assert.ok(runs.length <= D.KEYS_RUNS, "capped");
+  assert.ok(Number(report.keys_cut) > 0, "the runs past the cap are counted");
+  const stuck = await openHold({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  for (let i = 0; i < 200; i++) { stuck.clock.advance(100); spaceDown(stuck, true); }
+  spaceUp(stuck);
+  await settle();
+  stuck.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  assert.equal(reportOf(stuck).keys, "d0.r500-20400-200.u20400");
+  assert.equal(reportOf(stuck).keys_cut, undefined);
+});
+
+test("the Space trail keeps at most KEYS_RUNS runs and counts the rest, so a long hold cannot make the line huge", async () => {
+  const page = await openHold({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  // a key up and a key down again and again: every one a run of its own
+  for (let i = 0; i < 40; i++) { page.clock.advance(50); spaceUp(page); page.clock.advance(50); spaceDown(page, i % 2 === 0); }
+  spaceUp(page);
+  await settle();
+  page.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  const report = reportOf(page);
+  const runs = String(report.keys).split(".");
+  assert.equal(runs.length, D.KEYS_RUNS);
+  assert.ok(Number(report.keys_cut) > 0);
+  assert.ok(holdPosts(page)[0].url.length < 1500, "the line stays short");
+});
+
+test("only the Space key is in the trail: no other key, and a hold of the finger has none", async () => {
+  const page = await openHold({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  page.clock.advance(100);
+  page.keydown(key("q"));
+  await settle();
+  // another key ended the hold, as before
+  page.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  const report = reportOf(page);
+  assert.equal(report.keys, "d0");
+  assert.equal(report.by, "key");
+  assert.ok(!holdPosts(page)[0].url.includes("q"));
+  // the phone's finger on the reply box: no Space was pressed, no trail, and the report is not held back
+  const finger = askingPage({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  finger.wiring.setOn(true);
+  finger.hold("box");
+  finger.clock.advance(D.HOLD_MS);
+  await settle();
+  finger.allow();
+  await settle();
+  finger.letGo("box");
+  await settle();
+  const posts = reportsOf(finger);
+  assert.equal(posts.length, 1, "no wait");
+  for (const name of ["keys", "keys_lead", "keys_cut"]) assert.ok(!(name in posts[0]), name);
+});
+
+test("a Space tap or a Space press that begins no hold writes no report, and a stale press is not taken by a later finger hold", async () => {
+  const page = askingPage({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  page.wiring.setOn(true);
+  spaceDown(page);
+  page.clock.advance(100);
+  spaceUp(page);
+  page.clock.advance(D.KEYS_TAIL_MS * 2);
+  await settle();
+  assert.equal(holdPosts(page).length, 0);
+  page.hold("box");
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.allow();
+  await settle();
+  page.letGo("box");
+  await settle();
+  assert.ok(!("keys" in reportOf(page)), "the tap's press is of no hold");
+});
+
+test("the page going out of sight sends a Space hold's waiting report at once", async () => {
+  const page = await openHold({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
+  page.clock.advance(200);
+  spaceUp(page);
+  await settle();
+  assert.equal(holdPosts(page).length, 0);
+  page.win.fire("pagehide", {});
+  await settle();
+  assert.equal(holdPosts(page).length, 1);
+  assert.equal(reportOf(page).keys, "d0.u600");
+  // and its timer does not send it again
+  page.clock.advance(D.KEYS_TAIL_MS * 2);
+  await settle();
+  assert.equal(holdPosts(page).length, 1);
+});
+
+test("a Space trail begun by a press is open only once a hold takes it, and shut when its report is made", async () => {
+  const trail = D.spaceKeys({ now: () => 0, wait: () => 0, cancel: () => {} });
+  trail.down(false, true);
+  assert.equal(trail.open(), 0, "a trail not yet taken by a hold is not open");
+  const mine = trail.adopt();
+  assert.ok(mine);
+  assert.equal(trail.open(), 1);
+  assert.equal(trail.adopt(), null);
+  trail.shut(mine!);
+  assert.equal(trail.open(), 0);
 });

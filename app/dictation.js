@@ -93,6 +93,12 @@
 
   // a press held this long is a hold; a shorter one is a tap
   const HOLD_MS = 400;
+  // The Space key's trail of a hold (spaceKeys), for the hold's report: how long after the hold ended
+  // the report waits, so the next press is in it, how many runs of events it keeps, and the gap in ms
+  // between two events of one kind past which they are two runs
+  const KEYS_TAIL_MS = 3000;
+  const KEYS_RUNS = 16;
+  const KEYS_GAP_MS = 600;
   // a finger on the reply box that moves farther than this before HOLD_MS is
   // a scroll, not a hold
   const MOVE_PX = 10;
@@ -454,6 +460,68 @@
     };
   }
 
+  // The Space key's own trail, for the report of a hold a Space press began, to show what the
+  // key did around it (the iPhone may not hand the page a key up for a Space let go of while its
+  // question about the microphone was on screen). Only the Space key, its keydowns with their repeat
+  // flags and its key ups, each with its time: no other key, no letter and no audio. A trail begins
+  // with the press that may begin a hold (down, begins) and is taken by the hold (adopt), and each
+  // Space event after it goes into every trail still open, so the press after a hold is in that
+  // hold's trail until its report is made (shut). Events of one kind not more than KEYS_GAP_MS
+  // apart make one run, so a held key's repeats are one entry; past KEYS_RUNS runs only a count is
+  // kept. It only records: nothing here changes what a press or a hold does.
+  function spaceKeys(clock) {
+    let pending = null;
+    const adopted = [];
+    const make = () => {
+      const trail = {
+        t0: clock.now(), heldAt: null, runs: [], cut: 0, shut: false,
+        fields() {
+          const at = (ms) => Math.min(999999999, Math.max(0, Math.round(ms)));
+          const part = (run) =>
+            run.k + at(run.from) + (run.n > 1 ? "-" + at(run.to) + "-" + Math.min(99999, run.n) : "");
+          const out = { keys: trail.runs.map(part).join(".") };
+          if (trail.heldAt !== null) out.keys_lead = at(trail.heldAt - trail.t0);
+          if (trail.cut > 0) out.keys_cut = trail.cut;
+          return out;
+        },
+      };
+      return trail;
+    };
+    const note = (trail, k, at) => {
+      const t = at - trail.t0, last = trail.runs[trail.runs.length - 1];
+      if (k !== "u" && last && last.k === k && t - last.to <= KEYS_GAP_MS) { last.to = t; last.n++; return; }
+      if (trail.runs.length >= KEYS_RUNS) { trail.cut++; return; }
+      trail.runs.push({ k, from: t, to: t, n: 1 });
+    };
+    const see = (k) => {
+      const at = clock.now();
+      if (pending) note(pending, k, at);
+      for (const trail of adopted) note(trail, k, at);
+    };
+    return {
+      down(repeat, begins) {
+        if (begins) pending = make();
+        see(repeat ? "r" : "d");
+      },
+      up() { see("u"); },
+      adopt() {
+        const trail = pending;
+        pending = null;
+        if (!trail) return null;
+        adopted.push(trail);
+        // a trail whose report never came is not kept for ever
+        while (adopted.length > 4) adopted.shift().shut = true;
+        return trail;
+      },
+      shut(trail) {
+        trail.shut = true;
+        const at = adopted.indexOf(trail);
+        if (at >= 0) adopted.splice(at, 1);
+      },
+      open: () => adopted.length,
+    };
+  }
+
   // A press held on something: the Mac's paperclip, with a mouse, or the
   // phone's reply box, with a finger. A press that stays for HOLD_MS is a
   // hold, and letting go ends it. Before then, letting go, or moving off what
@@ -802,7 +870,10 @@
           report.enc_out = r.encOut;
         }
         if (r.stats || r.phrases > 0) report.phrases = r.phrases;
-        o.report(report);
+        // a Space hold's report also waits until KEYS_TAIL_MS after the hold ended, so the key's next
+        // press is in its trail
+        const wait = r.keys ? Math.max(0, Math.round((r.endedAt || now) + KEYS_TAIL_MS - now)) : 0;
+        o.report(report, r.keys, wait);
       } catch (error) {}
     }
 
@@ -922,7 +993,10 @@
         startedAt: o.clock.now(), micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0,
         idle: wall() - lastHold >= IDLE_MS,
         stats: null, since: undefined, shown: undefined, encIn: 0, encOut: 0, phrases: 0,
+        keys: null,
       };
+      // the Space key's trail, when a Space press began this hold
+      try { r.keys = o.keys ? o.keys() : null; } catch (error) {}
       // how long before this hold the page's last microphone closed, and the page last came on
       // screen, each left out where unknown
       if (lastMicClosed !== null) r.since = Math.max(0, Math.round(r.startedAt - lastMicClosed));
@@ -1926,6 +2000,7 @@
     ["track", "word"], ["track_end", "word"], ["mutes", "number"],
     ["sess_type", "word"], ["sess", "word"], ["sess_end", "word"], ["sess_int", "number"],
     ["enc_in", "number"], ["enc_out", "number"], ["phrases", "number"],
+    ["keys", "word"], ["keys_lead", "number"], ["keys_cut", "number"],
   ];
   function holdReportUrl(held) {
     const text = (name, value) => (value ? "&" + name + "=" + encodeURIComponent(value) : "");
@@ -1986,6 +2061,11 @@
     // load, whose microphone is open for a moment
     const opus = opusEncoder(win, clock, () => talk.state() === "idle" && !audio.running() && !aheadOpen);
     const device = () => (page.platform === "phone" ? "phone" : win.facilitatorApp ? "app" : "board");
+    // the Space key's trail (spaceKeys): the one a hold being started takes, and the reports waiting
+    // for their trail to take in what the key does after the hold
+    const keys = spaceKeys(clock);
+    let heldTrail = null;
+    const waiting = new Set();
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
@@ -2017,7 +2097,23 @@
         if (page.listens) page.listens(on);
       },
       provider: () => using,
-      report: held => reportHold(win, { ...held, device: device() }),
+      report: (held, trail, wait) => {
+        if (!trail) { reportHold(win, { ...held, device: device() }); return; }
+        // a Space hold's report goes once its trail has taken in the key's events up to a few seconds
+        // after the hold (the page going away sends it at once), and the hold itself is over by now
+        let sent = false;
+        const send = () => {
+          if (sent) return;
+          sent = true;
+          waiting.delete(send);
+          keys.shut(trail);
+          reportHold(win, { ...held, ...trail.fields(), device: device() });
+        };
+        if (!wait || wait <= 0) { send(); return; }
+        waiting.add(send);
+        clock.wait(wait, send);
+      },
+      keys: () => { const t = heldTrail; heldTrail = null; return t; },
       shownAt: () => shownAt,
     });
     // the page's sounds started inside a press, or a held key's repeat
@@ -2034,7 +2130,11 @@
       onHold: to => {
         compose().unType(to.ta, " ");
         primeSounds();
+        heldTrail = keys.adopt();
+        if (heldTrail) heldTrail.heldAt = clock.now();
         talk.start(to);
+        // not taken (a listening was already open): the trail is of no hold
+        if (heldTrail) { keys.shut(heldTrail); heldTrail = null; }
       },
       onEnd: why => talk.end(why),
     });
@@ -2230,6 +2330,8 @@
     // repeats come back with the focus until it is let go, and type nothing
     let stopper = false;
     const keydown = (event) => {
+      // the Space key's trail: only Space, before anything below can return
+      if (isSpace(event)) keys.down(event.repeat === true, space.state() === "idle" && plainSpace(event) && !event.repeat);
       if (stopper && isSpace(event)) {
         if (event.repeat) { event.preventDefault(); return; }
         stopper = false;
@@ -2245,7 +2347,7 @@
       space.keydown(event);
     };
     const keyup = (event) => {
-      if (isSpace(event)) stopper = false;
+      if (isSpace(event)) { keys.up(); stopper = false; }
       space.keyup(event);
     };
     const clipOf = (event) => {
@@ -2306,11 +2408,13 @@
       if (box && box.state() !== "idle") return;
       stopAll("blur");
     };
+    // the reports waiting for a Space trail go at once when the page goes out of sight
+    const flushReports = () => { for (const send of [...waiting]) send(); };
     const hidden = () => {
-      if (doc.hidden) stopAll("hidden");
+      if (doc.hidden) { stopAll("hidden"); flushReports(); }
       else { shownAt = clock.now(); askAhead(); }
     };
-    const pagehide = () => stopAll("hidden");
+    const pagehide = () => { stopAll("hidden"); flushReports(); };
     const pageshow = () => { shownAt = clock.now(); };
     // the window says it is offline: with a board that holds, the pieces are kept and sent
     // when the link is back, so the microphone stays on and the give-up clock decides. This
@@ -2588,8 +2692,8 @@
   }
 
   return {
-    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, ASK_MS, IDLE_MS, PIECE_MS, PIECE_MAX,
+    HOLD_MS, KEYS_TAIL_MS, KEYS_RUNS, KEYS_GAP_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, ASK_MS, IDLE_MS, PIECE_MS, PIECE_MAX,
     holdReportUrl, WAKE_MS, CARET_FADE_MS, CARET_BACK_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
-    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, opusEncoder, session, wire, settings,
+    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, spaceKeys, pressHold, opusEncoder, session, wire, settings,
   };
 });
