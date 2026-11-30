@@ -1344,6 +1344,7 @@ class DoorClose(unittest.TestCase):
         body = b'{"answers": []}'
         caller = self.connect()
         caller.sendall(self.head(method, path, len(body), headers) + body)
+        self.read_whole(caller)   # taken and answered, so an empty list below is the close, not a late accept
         deadline = time.time() + 1
         while self.srv.server_state.connections and time.time() < deadline:
             time.sleep(0.01)
