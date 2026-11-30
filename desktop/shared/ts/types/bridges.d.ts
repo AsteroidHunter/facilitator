@@ -3,7 +3,6 @@
 // terminal's key table, which the terminal page and an engine's main process both
 // read (terminal/keys.js). global, types only
 
-
 // a failure report as a page of the app shows it before it goes, its properties in order,
 // and what its send came to (failure-report.js in the main process)
 type ReportPreview = Record<string, string>;
