@@ -5834,6 +5834,8 @@ def _migrate() -> None:
         if isinstance(move, dict) and move.get("by") in ("person", "filed"):
             b.pop("move_after")
             _make_move(b, move)
+    # every green stretch the last run left open ends when it was last seen running
+    _green_close_at_start()
     _save()
 
 
@@ -6369,9 +6371,9 @@ def _bin_box(box: dict) -> None:
     # a move its agent asked for while it answered goes with the claim: the
     # Bin is a move of its own, and a restored card is back in its own section
     box.pop("move_after", None)
-    # a card in the Bin is green nowhere, so what it counted its green from
-    # goes too; one restored under a live flag counts from its return
-    box.pop("green_ts", None)
+    # a card in the Bin is green nowhere, so its open stretch ends into the
+    # total the card keeps; one restored under a live flag carries on from there
+    _stretch_close(box, time.time())
     # and so does its pin: a card brought back from the Bin comes back unpinned
     box.pop("pinned_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
@@ -6521,14 +6523,24 @@ def _new_ticket(kind: str, project: str, by: str, agent: str = "", **fields) -> 
     return t
 
 
-def _ticket_close(t: dict, now: float) -> bool:
-    """End a ticket's current green stretch: its length joins green_sum and a
-    ticket.time row says when it ran. True when there was one to end. Callers
-    hold _lock and save."""
-    since = t.pop("green_ts", None)
+def _stretch_close(rec: dict, end: float) -> float | None:
+    """End the green stretch of a card or a hidden ticket at end: its length
+    joins green_sum and its stamp goes. The stamp it had, or None when there
+    was no stretch. Callers hold _lock and save."""
+    since = rec.pop("green_ts", None)
     if not since:
+        return None
+    rec["green_sum"] = rec.get("green_sum", 0.0) + max(0.0, end - since)
+    return since
+
+
+def _ticket_close(t: dict, now: float) -> bool:
+    """End a ticket's current green stretch (_stretch_close) and write the
+    ticket.time row that says when it ran. True when there was one to end.
+    Callers hold _lock and save."""
+    since = _stretch_close(t, now)
+    if since is None:
         return False
-    t["green_sum"] = t.get("green_sum", 0.0) + max(0.0, now - since)
     _log("ticket.time", t["id"], "", **{"from": since, "to": now})
     return True
 
@@ -8157,25 +8169,86 @@ def _green_shown(b: dict) -> bool:
     return _shown(b) in ("working", "note")
 
 
-def _green_track(now: float | None = None) -> bool:
-    """Keep green_ts, the moment each card turned green, which the pages count
-    the card's time from once the spinner has had its first two minutes. A
-    card shown green with no green_ts is stamped now; one that is not green
-    loses its stamp, so a card that drops out of green and turns green again
-    counts again from there. Green is worked out from many facts at once (a
-    flag, a claim, a state, the lane staying in touch), so it is read here, in
-    the one place every change is saved (_save) and again by the sweep, which
-    covers a change nothing saved. True when a card or a hidden ticket was
-    stamped or cleared. Callers hold _lock."""
-    now = time.time() if now is None else now
+GREEN_SLEPT = 5.0   # seconds the wall clock may run ahead of the lane's clock between two looks before the Mac slept
+_green_clocks: tuple | None = None   # (wall clock, lane clock) at _green_track's last look, this run only
+
+
+def _green_slept(now: float) -> bool:
+    """The Mac slept since the last look when the wall clock ran ahead of the
+    lane's clock, which stands still in sleep: every open stretch, of a card or
+    a ticket, moves forward by the sleep, so the sleep is never counted. True
+    when a stamp moved. Callers hold _lock."""
+    global _green_clocks
+    mono = _lane_now()
+    last, _green_clocks = _green_clocks, (now, mono)
+    if last is None:
+        return False
+    gap = (now - last[0]) - (mono - last[1])
+    if gap <= GREEN_SLEPT:
+        return False
     moved = False
+    for rec in [*_state["boxes"], *_tickets()]:
+        if rec.get("green_ts"):
+            rec["green_ts"] += gap
+            moved = True
+    return moved
+
+
+def _running_path() -> Path:
+    return STATE_PATH.with_name("running.json")
+
+
+def _running_note() -> None:
+    """Write down that the board is running at this moment, once a minute from
+    the board clock and once more as it stops, for the next start to end the
+    green stretches this run left open at."""
+    try:
+        _write_private(_running_path(), json.dumps({"at": time.time()}) + "\n")
+    except OSError:
+        pass
+
+
+def _green_close_at_start() -> None:
+    """At a start, every green stretch the last run left open ends when that
+    run was last seen running, never later than now, so the time the board was
+    down is never counted; a card still green is dated again by the first
+    save. With nothing written down (the first start after the update) it ends
+    now. Callers run before the board answers."""
+    end = time.time()
+    try:
+        end = min(end, float(json.loads(_running_path().read_text())["at"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    for b in _state["boxes"]:
+        _stretch_close(b, end)
+    for t in _tickets():
+        if _ticket_close(t, end) and t.get("kind") != "request":
+            t["ended"] = end
+
+
+def _green_track(now: float | None = None) -> bool:
+    """Keep green_ts, the moment each card's current green stretch began, and
+    green_sum, the seconds its earlier stretches ran, which the pages count the
+    card's time from once the spinner has had its first two minutes (_green_since
+    moves the start back by the total). A card shown green with no green_ts is
+    stamped now; one that is not green has its stretch closed into green_sum
+    (_stretch_close), so a card that drops out of green and turns green again
+    carries on from its total. A Mac that slept moves every open stamp forward
+    by the sleep first (_green_slept), so the sleep is never counted. Green is
+    worked out from many facts at once (a flag, a claim, a state, the lane
+    staying in touch), so it is read here, in the one place every change is
+    saved (_save) and again by the sweep, which covers a change nothing saved.
+    True when a card or a hidden ticket was stamped, closed or moved. Callers
+    hold _lock."""
+    now = time.time() if now is None else now
+    moved = _green_slept(now)
     for b in _state["boxes"]:
         if _green_shown(b):
             if not b.get("green_ts"):
                 b["green_ts"] = now
                 moved = True
         elif "green_ts" in b:
-            del b["green_ts"]
+            _stretch_close(b, now)
             moved = True
     # the hidden tickets the same way (_ticket_green): a stretch that begins is
     # dated, one that ends is added to the ticket's time (_ticket_close), and the
@@ -8214,18 +8287,23 @@ def _ticket_green(t: dict, cards: dict | None = None) -> bool:
 
 
 def _green_since(b: dict) -> float:
-    """What the pages count a card's green time from (greenTs): the card's own
-    green_ts, except for an Omni ticket whose current request is green and has
-    worked before (an agent said, with as=same, that the person's go carries
-    the request on), whose clock shows the whole request's work time across its
-    stretches: the stretch's start less the time already worked. Both readings
-    use it, so the Mac and the phone agree. Callers hold _lock."""
+    """What the pages count a card's green time from (greenTs): the card's
+    green_ts less its total, green_sum, so the clock shows the time worked in
+    all, every phase and handoff added up and the pauses left out. An Omni
+    ticket keeps its per-request clock instead: its current request's own
+    stretch start less the time that request worked before (an agent said, with
+    as=same, that the person's go carries the request on), and with no such
+    request the bare stretch, never the card's own total. Both readings use it,
+    so the Mac and the phone agree. Callers hold _lock."""
     since = b.get("green_ts", 0)
-    t = _ticket(b.get("request")) if since else None
-    if (t is not None and t.get("kind") == "request" and t.get("host") == b["id"] and t.get("green_ts")
-            and _omni_number(b.get("title", "")) is not None):
-        return t["green_ts"] - t.get("green_sum", 0.0)
-    return since
+    if not since:
+        return 0
+    if _omni_number(b.get("title", "")) is not None:
+        t = _ticket(b.get("request"))
+        if t is not None and t.get("kind") == "request" and t.get("host") == b["id"] and t.get("green_ts"):
+            return t["green_ts"] - t.get("green_sum", 0.0)
+        return since
+    return since - b.get("green_sum", 0.0)
 
 
 def _section_of(b: dict) -> str | None:
@@ -9993,8 +10071,9 @@ def _phone_box(b: dict) -> dict:
         "bg": _flag_live(b), "state": _shown(b),
         # when the card turned green, 0 while it is not: the pages show the time
         # since it, in place of the spinner, after the spinner's first two minutes.
-        # An Omni ticket whose current request has worked before reads that much
-        # earlier, so its clock shows the request's whole work time (_green_since)
+        # It reads as much earlier as the card has worked before, so the clock
+        # shows the time worked in all (an Omni ticket's, its current request's
+        # alone: _green_since)
         "greenTs": _green_since(b),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
@@ -10382,9 +10461,9 @@ def _ui_state() -> dict:
                 # machine's state through the shelf mask, beside the raw
                 # flags above so the page never has to reconcile them
                 "state": _shown(b),
-                # when the card turned green, 0 while it is not (_green_track); an
-                # Omni ticket's current request reads earlier by the time it has
-                # worked already (_green_since)
+                # when the card turned green, 0 while it is not (_green_track),
+                # read earlier by the time the card has worked before, so the
+                # clock shows the time worked in all (_green_since)
                 "greenTs": _green_since(b),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
@@ -10836,7 +10915,12 @@ def _board_clock() -> None:
     fails is written down once for each kind of failure and the clock goes on;
     while it fails the readings still run the three clocks."""
     said: set = set()
+    noted = None
     while True:
+        # the note the next start closes the green stretches at, once a minute
+        if noted is None or time.monotonic() - noted >= 60:
+            _running_note()
+            noted = time.monotonic()
         try:
             with _lock:
                 _board_tick()
@@ -26669,6 +26753,7 @@ def main() -> None:
         # one stop line for every start line, and it says why: a named signal,
         # the exception that ended it, or the loop simply returning
         ended = sys.exc_info()[0]
+        _running_note()
         _info("stop", reason=_stop_reason or (ended.__name__ if ended else "end of stream"))
         sock.close()
         bridge_sock.close()

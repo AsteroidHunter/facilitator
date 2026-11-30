@@ -1512,8 +1512,10 @@ function shortAge(ts: number){
 // page loads no card-logic.js, so GREEN_SPIN_SECS, greenClock, CLOCK_TEXT and
 // clockText are copied from it character for character
 // (tests/green-time-pages.test.cts keeps the two the same), counted from the
-// moment the board says the card turned green (its greenTs) and kept moving by
-// the same interval; a card the board gives no greenTs keeps its spinner.
+// moment the board says the card turned green (its greenTs, which it moves back
+// by the time the card has worked before, so the clock shows the time worked in
+// all) and kept moving by the same interval; a card the board gives no greenTs
+// keeps its spinner.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
 const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
 let spinFrame = 0, spinTimer: number | null = null;

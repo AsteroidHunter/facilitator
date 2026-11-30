@@ -1191,9 +1191,11 @@ class Restart(Base):
             now_card = next(b for b in after["boxes"] if b["id"] == bid)
             self.assertEqual(self.rows(bid), [], bid)
             self.assertEqual((now_card[flag], now_card[stamp]), (True, now - 100), bid)
-            # nothing on the card changes but its last changed time
+            # nothing on the card changes but its last changed time and its green stretch, closed at
+            # the start and opened again
             for card in (was, now_card):
-                card.pop("changed", None)
+                for key in ("changed", "green_ts", "green_sum"):
+                    card.pop(key, None)
             self.assertEqual(now_card, was, bid)
         self.assertEqual(S._state["busy"]["facilitator"], "m2", "the claim itself is kept")
         self.assertEqual(after["bin"], before["bin"], "the Bin is left alone")

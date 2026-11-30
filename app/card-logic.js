@@ -11779,10 +11779,12 @@ function histDraw(el, id, list, step){
 // a card that has been green for GREEN_SPIN_SECS shows how long instead of the
 // frame, as a clock, "0:47" or "1:05" (greenClock), counted from the moment the
 // board says it turned green (its greenTs) and kept moving by the same interval.
+// the board moves greenTs back by the time the card has worked before, so the
+// clock shows the time worked in all, every phase and handoff added up; a card
+// that drops out of green and turns green again carries on from that total, and
+// one the board gives no greenTs keeps its spinner.
 // the ticket and the card's own spinner draw that one clock from that one function
-// (spinGlyph and clockText), so they can never read differently. a card that
-// drops out of green and turns green again is counted again from there, and one
-// the board gives no greenTs keeps its spinner.
+// (spinGlyph and clockText), so they can never read differently.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
 const SPIN_STEP_MS = 180;
 const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time

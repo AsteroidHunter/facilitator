@@ -140,8 +140,9 @@ interface BoardBox {
   writing: boolean;
   bg: boolean;
   state: CardShownState;
-  // when the card turned green, in seconds, and 0 while it is not (_green_track): the pages
-  // show the time since it, in place of the spinner, once the card has been green two minutes
+  // when the card turned green, in seconds, moved back by the time it has worked before, and 0
+  // while it is not green (_green_since): the pages show the time since it, in place of the
+  // spinner, once the card has been green two minutes, so the clock is the time worked in all
   greenTs: number;
   testing: boolean;
   // when the reader pinned the card to the top of its list, 0 while it is not pinned (POST /pin)
@@ -441,7 +442,7 @@ interface PhoneBox {
   writing: boolean;
   bg: boolean;
   state: CardShownState;
-  // as on the board's card (_green_track)
+  // as on the board's card (_green_since)
   greenTs: number;
   magic?: CardMagic;
   testing: boolean;

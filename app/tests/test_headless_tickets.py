@@ -793,12 +793,22 @@ class Tickets(unittest.TestCase):
         tid = self.make("wake")
         self.live(["m1", tid])
         before = (self.ticket("h1"), self.ticket(tid), S._state["next_hid"])
+        stop = time.time()
+        S._running_note()    # the stop writes down the moment the board last ran
         self.restart()
         S._live_work.clear()
         after = (self.ticket("h1"), self.ticket(tid), S._state["next_hid"])
         # a restart saves the board, whose track keeps a stretch the card still has; the lists were memory
         self.assertEqual(after[2], before[2])
-        self.assertEqual({k: v for k, v in after[0].items() if k != "green_ts"}, {k: v for k, v in before[0].items() if k != "green_ts"})
+        self.assertEqual({k: v for k, v in after[0].items() if k not in ("green_ts", "green_sum")},
+                         {k: v for k, v in before[0].items() if k not in ("green_ts", "green_sum")})
+        # the start closed the ticket's stretch at the stop and the save opened it again: the total
+        # gained the seconds the stretch had run, and one ticket.time row says when it ran
+        self.assertGreaterEqual(after[0]["green_sum"], before[0]["green_sum"])
+        self.assertLess(after[0]["green_sum"] - before[0]["green_sum"], time.time() - stop + 10)
+        rows = self.rows("ticket.time", box="h1")
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0]["to"], stop, delta=5)
         self.assertEqual(self.card("m1")["request"], "h1")
         self.assertEqual(self.make("handoff", op="op-after-restart-01"), "h3")
         self.say("Phase two, after the restart.")
