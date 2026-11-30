@@ -14285,8 +14285,11 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         # on an Omni ticket the message may start a new request (the board's own
-        # rule, hidden tickets), worked out while the card is as it was before it
-        opens = _request_due(box)
+        # rule, hidden tickets), worked out while the card is as it was before it.
+        # a button that answers a step waiting for the person's OK is no new words
+        # after the answer: the turn that asked is still open, so the press stays
+        # in the request it belongs to
+        opens = waiting is None and _request_due(box)
         box["pending"].append(msg)
         if opens:
             _request_open(box, "board", "", msg["ts"])

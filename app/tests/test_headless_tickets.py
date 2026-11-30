@@ -525,6 +525,30 @@ class Tickets(unittest.TestCase):
         self.assertEqual([t["id"] for t in S._state["headless"]], ["h1"])
         # a message that joins a request opens nothing, so the card has one request only
 
+    def test_a_button_that_answers_a_waiting_step_joins_the_request_it_belongs_to(self):
+        # found on a copy board with a real agent: the person's "Allow it" on the OK its turn asked for
+        # opened a request of its own, so the agent's as=same joined that press and not the go it carried
+        # (here only the press is checked: the board's reading of it, not the agent's call)
+        self.say("Plan the move.")
+        self.answer("Say go for phase two.")
+        self.say("Go ahead with phase two.")
+        self.assertEqual(self.card("m1")["request"], "h2")
+        asked = json.dumps({"steps": [{"id": "t1", "name": "Run curl", "command": "curl localhost", "tool": "Bash",
+                                       "reason": "Network", "state": "waiting", "explain": "Calls the board."}]})
+        self.assertEqual(self.operator("POST", "/steps", "box=m1&stage=a", asked)[0], 200)
+        claim = self.wait()
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={claim['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/reply", "box=m1&steps=a&alone=1", b"")[0], 200)
+        time.sleep(0.005)
+        status, said = self.page("POST", "/send", "box=m1&via=allow&step=t1", "Allow it")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.card("m1")["request"], "h2", "a button press is no new request")
+        self.assertEqual([t["id"] for t in S._state["headless"]], ["h1", "h2"])
+        # words after the answer still open one, as before
+        self.answer("Phase two started.")
+        self.say("A new thing.")
+        self.assertEqual(self.card("m1")["request"], "h3")
+
     def test_a_card_that_is_not_an_omni_ticket_opens_no_request(self):
         self.say("Hello.", "m2")
         self.answer(bid="m2")
