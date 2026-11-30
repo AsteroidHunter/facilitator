@@ -51,6 +51,7 @@ function fixture(kind: string, { selected, lastSel = {}, home = true, project: p
     Object.assign(context, {
       macHost: null, validProjects: new Set(["alpha", "beta"]), tracePhone() {}, endPhoneTrace() {},
       trustPlace: () => ({}),   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
+      listWarm: { due: false, timer: 0, live: false }, queueListWarm() {}, LIST_SWITCH_WARM_MS: 200,   // the list drawn at rest after a project is picked (setTab asks for it)
       paneFadeGiven: undefined, paneFadeTake() { return null; }, paneFadeLand() {},
     });
     vm.runInContext(between(phone, "function setTab(project){", "// the board's tabs, without the ones the board has"), context);

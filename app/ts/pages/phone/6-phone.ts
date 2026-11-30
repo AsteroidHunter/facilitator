@@ -2432,6 +2432,7 @@ function setTab(project: string){
     const shown = lastState.boxes.find(b => b.id === selectedId);
     if (shown && shown.project === activeProject && shown.id !== "q") keepLastCard(activeProject, shown.id);
   }
+  const leaving = activeProject;
   activeProject = project; localStorage.setItem("activeproj", project);
   const pick = lastState && pickInRow(lastState, project);
   if (pick) browse(pick.id); else deselect();
@@ -2440,6 +2441,11 @@ function setTab(project: string){
     apply(lastState);
     endPhoneTrace(trace, { action: "project", part: "apply" });
   }
+  // the shut list holds the rows of the project left, or none on a page that has not drawn it yet: it is
+  // drawn again at rest once the switch's fade is over, so a pull that follows the pick finds it ready
+  // (the card list drawn at rest, below). a list out was drawn by apply, and warmList leaves it
+  if (project !== leaving) listWarm.due = true;
+  if (listWarm.due) queueListWarm(LIST_SWITCH_WARM_MS);
   paneFadeLand(fade);
 }
 // the board's tabs, without the ones the board has closed, in the projects'
@@ -3570,12 +3576,18 @@ function dropList(px: number){
 // the margin left of a ticket, from the screen's edge to the drawer's: where the drawer is laid, less
 // the shift its run puts on it, so it holds while the drawer moves. the settings draw the page back
 // from its middle (--page-scale), the drawer with it, so a measure taken while they go (the list
-// pulled out as they shut) is taken back to the page's own size
+// pulled out as they shut) is taken back to the page's own size. it is written only when it moves by
+// half a pixel or more. WebKit reports the drawer's edge through its transform with a rounding of its own,
+// so the shut drawer and the open one measure 0.09px apart (28.197 against 28.109 on the iPhone Simulator),
+// and --pin-margin inherits: written each time, every open's first move and every landing restyled the
+// whole page, 10,765 elements and 88ms on the Simulator. half a pixel moves the pin a quarter of one; a
+// new width or text size moves it further
+const PIN_MARGIN_STEP = .5;
 let pinMargin = -1;
 function fitPinMargin(){
   const back = new DOMMatrix(getComputedStyle(page).transform).a, box = page.getBoundingClientRect(), mid = box.left + box.width / 2;
   const m = +((tickets.getBoundingClientRect().left - mid) / back + mid - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
-  if (m !== pinMargin){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
+  if (!(Math.abs(m - pinMargin) < PIN_MARGIN_STEP)){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
 }
 function fitList(now?: boolean){
   fitPinMargin();
@@ -4857,10 +4869,12 @@ function apply(state: PhoneBoard){
 // pulls drop none. so the list's first draw, the one an open makes (paintMenu: its rows, their far
 // marks, the fit and the shown ticket's place), is made once with the list shut and the page still:
 // once the first reading is drawn and the curtain has gone, and again after each return to the
-// front, once its fresh reading is in. a reading while the list is shut still changes no row, and
+// front, once its fresh reading is in, and 200ms after a project is picked, whose rows the list does
+// not hold. a reading while the list is shut still changes no row, and
 // nothing keeps running: one timeout, cleared as it runs. a pull or a tap that comes first draws
 // the list as it always has
 const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
+const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: past the switch's fade (panefadein, .18s), well before a pull that follows
 const listWarm = { due: true, timer: 0, live: false };
 let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
 for (const type of ["touchstart", "touchend", "touchcancel"])
@@ -4869,10 +4883,10 @@ function listWarmStill(){
   return !document.hidden && !window.macPhoneInactive && !!lastState && menuAvailable(tickets) &&
     !curtain.isConnected && !listWarmFingers && !pullGoing() && !listMoving() && !cardsMoving();
 }
-function queueListWarm(){
+function queueListWarm(ms = LIST_WARM_MS){
   if (!listWarm.due) return;
   clearTimeout(listWarm.timer);
-  listWarm.timer = window.setTimeout(warmList, LIST_WARM_MS);
+  listWarm.timer = window.setTimeout(warmList, ms);
 }
 function warmList(){
   listWarm.timer = 0;

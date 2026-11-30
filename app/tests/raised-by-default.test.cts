@@ -91,6 +91,7 @@ function phone() {
     activeProject: "lane", hist: null, macHost: false, parent: {}, validProjects: new Set(["lane", "other"]),
     tracePhone: noop, endPhoneTrace: noop, ensureCard: id => els[id], cancelAutoNext: noop, histExit: noop,
     trustPlace: () => ({}),   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
+    listWarm: { due: false, timer: 0, live: false }, queueListWarm() {}, LIST_SWITCH_WARM_MS: 200,   // the list drawn at rest after a project is picked (setTab asks for it)
     // every read mark the page sends is recorded, as the board would receive it
     fetch: (url: string, opts: { body: string }) => {
       if (url === "/seen") seen.push(JSON.parse(opts.body));
