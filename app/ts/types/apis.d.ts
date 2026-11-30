@@ -716,10 +716,55 @@ interface PressHold {
   stop(why: string): void;
 }
 // the microphone while it is open (openMic): its audio as 16 kHz 16-bit mono pieces with
-// their level, and its closing
+// their level, its closing, and, once closed, what it read of the hold (stats; a microphone
+// that cannot say, as the phone app's native one, has none)
 interface DictationMic {
   frames(take: (pcm: Int16Array, level: number) => void): void;
   close(): void;
+  stats?(): DictationMicStats;
+}
+// what the microphone read of its hold, for the hold's report: numbers and the names of
+// states only, never audio, words, a track's label or a device's id. Each is left out when
+// it could not be read, and is named as in the report's query. ctx and ctx_end are the
+// audio context's state when the microphone answered and when it closed (running,
+// suspended, interrupted, closed), ctx_int the times it turned interrupted, clock the
+// ms its clock moved while the microphone was open (0: the graph never drew), rate its
+// sample rate and mic_rate the track's, wakes the 500 ms looks that found the clock
+// still and woke those after which it moved, resumes the starts asked of the context
+// after the microphone connected and resumed the ones answered, frames the 100 ms sound
+// frames that arrived, first the ms to the first, gap the longest ms with none, loud the
+// loudest frame (0 to 100, the record button's scale) and still the frames of pure
+// digital silence, calls, bare and perr the capture step's calls as it last reported them,
+// the calls with no input and its processor errors, track and track_end the microphone
+// track's state (live, muted, ended) at opening and closing and mutes its mute events,
+// and, where the browser has an audio session, sess_type, sess and sess_end its type
+// and its state at opening and closing and sess_int the times it turned interrupted
+interface DictationMicStats {
+  ctx?: string;
+  ctx_end?: string;
+  ctx_int?: number;
+  clock?: number;
+  rate?: number;
+  mic_rate?: number;
+  wakes?: number;
+  woke?: number;
+  resumes?: number;
+  resumed?: number;
+  frames?: number;
+  first?: number;
+  gap?: number;
+  loud?: number;
+  still?: number;
+  calls?: number;
+  bare?: number;
+  perr?: number;
+  track?: string;
+  track_end?: string;
+  mutes?: number;
+  sess_type?: string;
+  sess?: string;
+  sess_end?: string;
+  sess_int?: number;
 }
 // an answer of the board's speech routes as a listening reads it (ask): whether it was
 // a success, its status and its body; null for a request that never got an answer
@@ -846,6 +891,9 @@ interface DictationSessionOptions {
   provider?(): string;
   // told once when each hold ends, how it ended (see holdReport in dictation.ts)
   report?(report: DictationHoldReport): void;
+  // when the page last came on screen, on the clock's own time (null where it does not know),
+  // which the report says how long before the hold it was (shown)
+  shownAt?(): number | null;
 }
 // how one hold ended, sent to the board's log once and never carrying audio, words or a key.
 // end: early (the hold ended before the microphone opened), asked (the same, the microphone
@@ -854,7 +902,13 @@ interface DictationSessionOptions {
 // name in err and kind), opened (it listened and sent no sound), sent (it sent sound).
 // by is what ended the hold (release, blur, hidden, cap and so on, empty when nothing did),
 // held the ms it lasted, mic the ms the microphone took to open (-1 when it never did),
-// idle whether the page had been idle IDLE_MS or more before it, pieces the pieces of audio sent
+// idle whether the page had been idle IDLE_MS or more before it, pieces the pieces of audio sent.
+// After those, each optional and left out when unknown (holdReportUrl writes them in this order):
+// since the ms from the page's last microphone closing to this hold's start (none for the page's
+// first hold), shown the ms from the page last coming on screen to it, the microphone's own
+// (DictationMicStats, named as there), enc_in the frames an Opus hold fed its encoder and enc_out
+// the packets it gave, not counting its warm-up, and phrases the finished phrases the hold put in
+// the box or handed to a send, a count and never the words
 interface DictationHoldReport {
   device: "board" | "app" | "phone";
   end: "early" | "asked" | "denied" | "error" | "opened" | "sent";
@@ -865,6 +919,36 @@ interface DictationHoldReport {
   mic: number;
   idle: boolean;
   pieces: number;
+  since?: number;
+  shown?: number;
+  ctx?: string;
+  ctx_end?: string;
+  ctx_int?: number;
+  clock?: number;
+  rate?: number;
+  mic_rate?: number;
+  wakes?: number;
+  woke?: number;
+  resumes?: number;
+  resumed?: number;
+  frames?: number;
+  first?: number;
+  gap?: number;
+  loud?: number;
+  still?: number;
+  calls?: number;
+  bare?: number;
+  perr?: number;
+  track?: string;
+  track_end?: string;
+  mutes?: number;
+  sess_type?: string;
+  sess?: string;
+  sess_end?: string;
+  sess_int?: number;
+  enc_in?: number;
+  enc_out?: number;
+  phrases?: number;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -946,7 +1030,12 @@ interface DictationRun {
   flushing: boolean;
   // for the hold's report (holdReport): when it began, when the microphone answered, when and
   // by what the hold ended, the microphone's error name, the pieces of audio posted, and
-  // whether the page had been idle before it
+  // whether the page had been idle before it; and what the report adds to say why a hold
+  // heard nothing: what the microphone read of its hold (stats, null where it has none), the ms
+  // since the page's last microphone closed (since) and since the page last came on screen
+  // (shown), each undefined where unknown, the frames fed to the Opus encoder (encIn) and the
+  // packets it gave once it was taken, not the warm-up's (encOut), and the finished phrases
+  // put in the box or handed to a send (phrases)
   startedAt: number;
   micAt: number;
   endedAt: number;
@@ -954,16 +1043,25 @@ interface DictationRun {
   err: string;
   pieces: number;
   idle: boolean;
+  stats: DictationMicStats | null;
+  since: number | undefined;
+  shown: number | undefined;
+  encIn: number;
+  encOut: number;
+  phrases: number;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
-// worklet loaded into it once
+// worklet loaded into it once; resume asks the context to run, every start going through
+// it so that starts counts those asked and those answered (never an answer a refusal gave)
 interface DictationAudio {
   prime(): void;
   rest(): void;
   running(): boolean;
   context(): AudioContext;
   worklet(context: AudioContext): Promise<void>;
+  resume(context: AudioContext): Promise<void>;
+  starts(): { asked: number; answered: number };
 }
 // what a page hands Dictation.wire: where it runs, the card whose reply box has the
 // caret when a held space may listen into it now, the card a paperclip belongs to when

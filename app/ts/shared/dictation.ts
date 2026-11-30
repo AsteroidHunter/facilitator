@@ -605,6 +605,10 @@
     // when the page last had a hold end (its load, until the first), on the wall clock
     const wall = () => (o.clock.wall ? o.clock.wall() : o.clock.now());
     let lastHold = wall();
+    // when the page's last microphone closed, on the page's clock (null before its first): a hold's
+    // report says how long before it that was (since), which tells whether fast second presses
+    // carry the fault of a hold that hears nothing
+    let lastMicClosed: number | null = null;
 
     // a POST, answered or not: null for a request that got no answer, whether the
     // link failed, or the limit (when one is given) passed with the answer, its body
@@ -679,6 +683,7 @@
     // words, after the phrase before it, or, once a send has taken the listening's
     // words, among the words that send is waiting for
     function land(r: DictationRun, text: string) {
+      if (String(text || "").trim()) r.phrases++;
       if (r.claim) {
         const words = String(text || "").trim();
         if (words) r.taken.push(words);
@@ -694,7 +699,14 @@
     // (rec says it did, and is put away as the sound is made): after the page's
     // own step, so a phone plays it with its audio back on playback
     function closeMic(r: DictationRun) {
-      if (r.mic) { r.mic.close(); r.mic = null; }
+      if (r.mic) {
+        const mic = r.mic;
+        r.mic = null;
+        mic.close();
+        // what the microphone read of the hold, taken as it closed, for the hold's report
+        try { r.stats = mic.stats ? mic.stats() : null; } catch (error) { r.stats = null; }
+        lastMicClosed = o.clock.now();
+      }
       const listened = r.rec;
       if (r.rec) {
         r.rec = false;
@@ -762,12 +774,25 @@
         end = !r.endedAt ? "error" : (!r.micAt || r.micAt >= r.endedAt) && (r.micAt || now) - r.startedAt >= ASK_MS ? "asked" : "early";
       } else end = r.pieces > 0 ? "sent" : "opened";
       try {
-        o.report({
+        const report: DictationHoldReport = {
           device: "board", end, by: r.endBy, kind, err: r.err,
           held: Math.max(0, Math.round((r.endedAt || now) - r.startedAt)),
           mic: r.micReady ? Math.max(0, Math.round(r.micAt - r.startedAt)) : -1,
           idle: r.idle, pieces: r.pieces,
-        });
+        };
+        // what is known of why a hold heard nothing, each left out where it is not: how long after the
+        // page's last microphone and its coming on screen the hold began, what the microphone read, the
+        // encoder's count (an Opus hold's), and the phrases (counted for a microphone that read, else
+        // only once there is one)
+        if (r.since !== undefined) report.since = r.since;
+        if (r.shown !== undefined) report.shown = r.shown;
+        if (r.stats) Object.assign(report, r.stats);
+        if (r.opus) {
+          report.enc_in = r.encIn;
+          report.enc_out = r.encOut;
+        }
+        if (r.stats || r.phrases > 0) report.phrases = r.phrases;
+        o.report(report);
       } catch (error) {}
     }
 
@@ -886,7 +911,15 @@
         opus: false, enc: null, packets: [], flushing: false,
         startedAt: o.clock.now(), micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0,
         idle: wall() - lastHold >= IDLE_MS,
+        stats: null, since: undefined, shown: undefined, encIn: 0, encOut: 0, phrases: 0,
       };
+      // how long before this hold the page's last microphone closed, and the page last came on
+      // screen, each left out where unknown
+      if (lastMicClosed !== null) r.since = Math.max(0, Math.round(r.startedAt - lastMicClosed));
+      try {
+        const on = o.shownAt ? o.shownAt() : null;
+        if (typeof on === "number" && Number.isFinite(on)) r.shown = Math.max(0, Math.round(r.startedAt - on));
+      } catch (error) {}
       cur = r;
       // no encoder is made while a listening is open
       if (o.opus) o.opus.listening(true);
@@ -919,7 +952,10 @@
       if (cur !== r) {
         // given up on while opening: what arrived late is put away. A refusal
         // is still said: the person has just answered the browser's question
-        if (heard) heard.close();
+        if (heard) {
+          heard.close();
+          lastMicClosed = o.clock.now();
+        }
         if (id) ask("/speech/end?session=" + encodeURIComponent(id) + "&seq=0", null);
         const said = refusal === "blocked" ? line(refusal, o.platform) : null;
         if (said) o.note(r.target, said);
@@ -939,18 +975,23 @@
       // the board takes Opus: the audio goes through the encoder made for it beforehand. Not
       // having it ends the listening, the board having agreed to what this page cannot send
       if (asked && answer!.data!.audio === "opus") {
+        // the packets the encoder made before it was taken, from silence, come as it is taken: not
+        // counted among those it gave (encOut)
+        let taken = false;
         try {
           r.enc = o.opus!.take(
             (bytes, pcm) => {
               if (cur !== r || r.endSent) return;
               r.packets.push({ bytes, pcm });
               r.queued += pcm;
+              if (taken) r.encOut++;
             },
             () => {
               opusOff = true;
               if (cur === r) close(r, "dropped");
             });
           r.opus = true;
+          taken = true;
         } catch (error) {
           opusOff = true;
           close(r, "dropped");
@@ -973,7 +1014,7 @@
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
         if (o.sound) o.sound(loud);
-        if (r.enc) { r.enc.encode(pcm); return; }
+        if (r.enc) { r.encIn++; r.enc.encode(pcm); return; }
         r.queue.push(pcm);
         r.queued += pcm.byteLength;
       });
@@ -1260,15 +1301,26 @@
   // timer; a tap puts it back to rest.
   function audioPrime(win: Window & typeof globalThis): DictationAudio {
     let context: AudioContext | null = null, loaded: Promise<void> | null = null;
+    // the starts asked of the context, and those it answered: every one goes through start, so
+    // a hold's report can say that the phone was asked and never answered (openMic, starts)
+    let asked = 0, answered = 0;
     const made = () => {
       if (!context) context = new win.AudioContext();
       return context;
+    };
+    // a start, counted as it is asked and again as it is answered; the caller's own promise is the
+    // browser's, so each caller still deals with a refusal as it did
+    const start = (c: AudioContext): Promise<void> => {
+      asked++;
+      const done = c.resume();
+      done.then(() => { answered++; }, () => {});
+      return done;
     };
     return {
       prime() {
         try {
           const c = made();
-          if (c.state !== "running") c.resume().catch(() => {});
+          if (c.state !== "running") start(c).catch(() => {});
         } catch (error) {}
       },
       // put to rest whatever its state reads: a start asked for while the microphone
@@ -1284,6 +1336,8 @@
         if (!loaded) loaded = c.audioWorklet.addModule(WORKLET_URL).catch(error => { loaded = null; throw error; });
         return loaded;
       },
+      resume: start,
+      starts: () => ({ asked, answered }),
     };
   }
 
@@ -1308,6 +1362,12 @@
   // and microphone start it anew, and asked to run when it does not. Neither
   // needs a tap while the page records (AudioContext.cpp,
   // shouldDocumentAllowWebAudioToAutoPlay).
+  //
+  // The cause of a hold that hears nothing is not proved, so the microphone reads what it can
+  // of its own hold and hands it over once it has closed (stats), for the hold's report: the
+  // context's state and clock, the restarts and the starts the phone answered, the sound
+  // frames that came and how loud, what the audio thread says of its calls, the track's state
+  // and the phone's audio session, as numbers and names of states only. It only reads.
   async function openMic(win: Window & typeof globalThis, audio: DictationAudio, clock: DictationClock): Promise<DictationMic> {
     const media = win.navigator.mediaDevices;
     if (!media || typeof media.getUserMedia !== "function") {
@@ -1320,47 +1380,159 @@
     });
     const stopTracks = () => { for (const track of stream.getTracks()) track.stop(); };
     try {
+      // What the hold read of itself, for its report (stats): numbers and the names of
+      // states, never audio, words, a track's label or a device's id. Every read is in try
+      // and an unreadable field is left out, so none of it can break a listening. The
+      // listeners it adds (the context's, the audio session's, the track's mutes and the
+      // node's errors) are removed at close, before the context, kept for the next hold, is
+      // put to rest
+      const said: DictationMicStats = {};
+      const unlisten: (() => void)[] = [];
+      const read = <T>(fn: () => T): T | undefined => { try { return fn(); } catch (error) { return undefined; } };
+      const whole = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined);
+      const word = (value: unknown) => (typeof value === "string" && /^[a-z-]{1,16}$/.test(value) ? value : undefined);
+      // a name and its value into the stats, left out when the value is not known
+      const put = <K extends keyof DictationMicStats>(name: K, value: DictationMicStats[K] | undefined) => {
+        if (value !== undefined) said[name] = value;
+      };
+      const listen = (target: Partial<EventTarget> | null | undefined, type: string, fn: () => void) => {
+        try {
+          if (!target || typeof target.addEventListener !== "function") return false;
+          target.addEventListener(type, fn);
+          unlisten.push(() => { try { target.removeEventListener!(type, fn); } catch (error) {} });
+          return true;
+        } catch (error) { return false; }
+      };
+      let ctxInt: number | undefined, sessInt: number | undefined, mutes: number | undefined, perr = 0;
+      const track = read(() => stream.getAudioTracks()[0]);
+      const trackState = (t: MediaStreamTrack) => (t.readyState === "ended" ? "ended" : t.readyState === "live" ? (t.muted ? "muted" : "live") : undefined);
+      if (track) {
+        put("track", word(read(() => trackState(track))));
+        put("mic_rate", whole(read(() => track.getSettings().sampleRate)));
+        if (listen(track, "mute", () => { mutes = (mutes || 0) + 1; })) mutes = 0;
+      }
       const context = audio.context();
+      // the state it is in as the microphone answers, before the page asks it to run
+      put("ctx", word(read(() => String(context.state))));
+      put("rate", whole(read(() => context.sampleRate)));
+      if (listen(context, "statechange", () => { if (read(() => String(context.state)) === "interrupted") ctxInt = (ctxInt || 0) + 1; })) ctxInt = 0;
+      // the phone's audio session, only read, never set (the page's own steps set it)
+      const session = read(() => win.navigator.audioSession as unknown as ({ type?: unknown; state?: unknown } & Partial<EventTarget>) | undefined);
+      if (session) {
+        put("sess_type", word(read(() => session.type)));
+        put("sess", word(read(() => session.state)));
+        // a browser that gives only the type never says its state turned
+        if (said.sess !== undefined && listen(session, "statechange", () => { if (read(() => session.state) === "interrupted") sessInt = (sessInt || 0) + 1; })) sessInt = 0;
+      }
       // not waited for: a phone that holds a start back until the next press
       // would hold this hold back with it (wire starts it again on a repeat)
-      if (context.state !== "running") context.resume().catch(() => {});
+      if (context.state !== "running") audio.resume(context).catch(() => {});
       await audio.worklet(context);
       const source = context.createMediaStreamSource(stream);
       const node = new win.AudioWorkletNode(context, WORKLET_NAME, {
         numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
         channelCount: 1, channelCountMode: "explicit", channelInterpretation: "speakers",
       });
+      try { node.onprocessorerror = () => { perr++; }; } catch (error) {}
       const shrink = resampler(context.sampleRate, RATE);
       let take: ((pcm: Int16Array, loud: number) => void) | null = null;
+      // the sound frames that came: how many, when the first did, the longest time with none, the
+      // loudest, and those of pure silence; and what the audio thread last said of itself (calls)
+      let openedAt = 0, lastAt = 0, frames = 0, first = -1, gap = 0, loud = 0, still = 0;
+      let calls: number | undefined, bare: number | undefined;
+      const tally = (rms: number) => {
+        const now = clock.now();
+        if (!frames) first = now - openedAt;
+        gap = Math.max(gap, now - lastAt);
+        lastAt = now;
+        frames++;
+        loud = Math.max(loud, Math.round(loudness(rms) * 100));
+        if (rms === 0) still++;
+      };
       node.port.onmessage = event => {
         const frame = event.data;
-        if (!take || !(frame instanceof Float32Array)) return;
-        take(toPcm16(shrink(frame)), level(frame));
+        if (frame instanceof Float32Array) {
+          const rms = level(frame);
+          try { tally(rms); } catch (error) {}
+          if (take) take(toPcm16(shrink(frame)), rms);
+          return;
+        }
+        // not a frame: the audio thread's own word, how many times it ran and how many with no input
+        try {
+          if (frame && typeof frame === "object" && typeof frame.calls === "number" && typeof frame.bare === "number") {
+            calls = whole(frame.calls);
+            bare = whole(frame.bare);
+          }
+        } catch (error) {}
       };
       source.connect(node);
       // the node is drawn by the graph only while it reaches the output; it
       // writes nothing, so what reaches it is silence
       node.connect(context.destination);
-      let open = true, was = context.currentTime, watch = 0, restarting = false;
+      // where the clock and the starts stood as the microphone opened
+      const startedWith = read(() => audio.starts());
+      const startedAt = read(() => context.currentTime);
+      openedAt = lastAt = clock.now();
+      let open = true, was = context.currentTime, watch = 0, restarting = false, wakes = 0, woke = 0, waking = false;
       const wake = () => {
-        if (context.state !== "running") { context.resume().catch(() => {}); return; }
+        if (context.state !== "running") { audio.resume(context).catch(() => {}); return; }
         if (restarting) return;
         restarting = true;
-        context.suspend().then(() => (open ? context.resume() : undefined))
+        context.suspend().then(() => (open ? audio.resume(context) : undefined))
           .catch(() => {}).then(() => { restarting = false; });
       };
       const look = () => {
         watch = 0;
         if (!open) return;
         const now = context.currentTime;
-        if (now === was) wake();
+        if (now === was) {
+          wakes++;
+          waking = true;
+          wake();
+        } else if (waking) {
+          woke++;
+          waking = false;
+        }
         was = now;
         watch = clock.wait(WAKE_MS, look);
       };
       watch = clock.wait(WAKE_MS, look);
+      // the end values, read before anything is stopped or put to rest, and the listeners taken off
+      let counted = false;
+      const count = () => {
+        if (counted) return;
+        counted = true;
+        put("ctx_end", word(read(() => String(context.state))));
+        put("ctx_int", ctxInt);
+        const moved = read(() => context.currentTime - startedAt!);
+        put("clock", startedAt === undefined ? undefined : whole(moved === undefined ? undefined : moved * 1000));
+        put("wakes", wakes);
+        put("woke", woke);
+        const now = read(() => audio.starts());
+        if (now && startedWith) {
+          put("resumes", whole(now.asked - startedWith.asked));
+          put("resumed", whole(now.answered - startedWith.answered));
+        }
+        put("frames", frames);
+        if (frames) put("first", whole(first));
+        put("gap", whole(Math.max(gap, clock.now() - lastAt)));
+        if (frames) put("loud", loud);
+        put("still", still);
+        put("calls", calls);
+        put("bare", bare);
+        put("perr", perr);
+        if (track) put("track_end", word(read(() => trackState(track))));
+        put("mutes", mutes);
+        if (session) put("sess_end", word(read(() => session.state)));
+        put("sess_int", sessInt);
+        for (const off of unlisten) off();
+        try { node.onprocessorerror = null; } catch (error) {}
+      };
       return {
         frames(fn) { take = fn; },
+        stats: () => ({ ...said }),
         close() {
+          try { count(); } catch (error) {}
           open = false;
           if (watch) clock.cancel(watch);
           watch = 0;
@@ -1694,11 +1866,34 @@
   // parse), sent when the listening closes. Kept alive past a page that is going away, and
   // never waited for: a board that does not know the route (an older one) answers 404, and
   // nothing is said of it.
+  // The fields past those, each optional, in this order: whole numbers and the names of states
+  // (the board checks each against its own shape, HOLD_EXTRA in server.py), so that none can carry
+  // audio, words, a track's label or a device's id
+  const HOLD_EXTRA: [string, "number" | "word"][] = [
+    ["since", "number"], ["shown", "number"],
+    ["ctx", "word"], ["ctx_end", "word"], ["ctx_int", "number"],
+    ["clock", "number"], ["rate", "number"], ["mic_rate", "number"],
+    ["wakes", "number"], ["woke", "number"], ["resumes", "number"], ["resumed", "number"],
+    ["frames", "number"], ["first", "number"], ["gap", "number"], ["loud", "number"], ["still", "number"],
+    ["calls", "number"], ["bare", "number"], ["perr", "number"],
+    ["track", "word"], ["track_end", "word"], ["mutes", "number"],
+    ["sess_type", "word"], ["sess", "word"], ["sess_end", "word"], ["sess_int", "number"],
+    ["enc_in", "number"], ["enc_out", "number"], ["phrases", "number"],
+  ];
   function holdReportUrl(held: DictationHoldReport) {
     const text = (name: string, value: string) => (value ? "&" + name + "=" + encodeURIComponent(value) : "");
+    let more = "";
+    for (const [name, kind] of HOLD_EXTRA) {
+      const value: unknown = (held as unknown as Record<string, unknown>)[name];
+      // a number that is not a whole number of 0 or more is left out, and so is anything that is not
+      // the kind of word the field is
+      if (kind === "number") {
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0) more += "&" + name + "=" + Math.round(value);
+      } else if (typeof value === "string") more += text(name, value);
+    }
     return "/speech/hold?device=" + held.device + "&end=" + held.end + text("by", held.by) + text("kind", held.kind)
       + text("err", held.err) + "&held=" + held.held + (held.mic >= 0 ? "&mic=" + held.mic : "")
-      + (held.idle ? "&idle=1" : "") + "&pieces=" + held.pieces;
+      + (held.idle ? "&idle=1" : "") + "&pieces=" + held.pieces + more;
   }
   function reportHold(win: Window & typeof globalThis, held: DictationHoldReport) {
     try { Promise.resolve(win.fetch(holdReportUrl(held), { method: "POST", keepalive: true })).catch(() => {}); } catch (error) {}
@@ -1727,6 +1922,11 @@
     // the provider the board's reading names (use), whose own lines a failure is said in
     let using = "";
     const audio = audioPrime(win);
+    // when the page last came on screen, on the clock's time (null until it is known): the page
+    // armed while on screen, a hidden page shown again, or one shown from the back-forward cache.
+    // A hold's report says how long before it that was (shown): every silent hold so far came
+    // soon after the page came on screen
+    let shownAt: number | null = null;
     const sounds = cues(win, clock, page);
     // the browser's Opus encoder, looked at once, when the page is first armed (setOn). The page is
     // idle for making a listening's encoder while none is open and the microphone's audio is at
@@ -1764,6 +1964,7 @@
       },
       provider: () => using,
       report: held => reportHold(win, { ...held, device: page.platform === "phone" ? "phone" : win.facilitatorApp ? "app" : "board" }),
+      shownAt: () => shownAt,
     });
     // the page's sounds started inside a press, or a held key's repeat
     const primeSounds = () => sounds.prime();
@@ -2051,8 +2252,12 @@
       if (box && box.state() !== "idle") return;
       stopAll("blur");
     };
-    const hidden = () => { if (doc.hidden) stopAll("hidden"); };
+    const hidden = () => {
+      if (doc.hidden) stopAll("hidden");
+      else shownAt = clock.now();
+    };
     const pagehide = () => stopAll("hidden");
+    const pageshow = () => { shownAt = clock.now(); };
     // the window says it is offline: with a board that holds, the pieces are kept and sent
     // when the link is back, so the microphone stays on and the give-up clock decides. This
     // is looked at before stopAll, which also stops the space, paperclip and reply box
@@ -2071,6 +2276,7 @@
       [doc, "visibilitychange", hidden, false],
       [win, "blur", blur, false],
       [win, "pagehide", pagehide, false],
+      [win, "pageshow", pageshow, false],
       [win, "offline", offline, false],
     ];
     if (box) for (const type of ["mousedown", "mouseup", "contextmenu"]) hooks.push([doc, type, follow, true]);
@@ -2086,6 +2292,7 @@
       // the page's own rules that hold only while it is armed (the phone's
       // reply box keeps its long press to itself while the keyboard is down)
       if (doc.body) doc.body.classList.toggle("speechon", want);
+      if (want && !doc.hidden) shownAt = clock.now();
       if (want) opus.check();
       if (!want) stopAll("off");
     }

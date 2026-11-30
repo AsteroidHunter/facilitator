@@ -150,6 +150,66 @@ test("a field outside its words, an extra field or a missing one is a 400 and wr
   assert.deepEqual((await since()).filter(line => line.kind === "speechhold"), []);
 });
 
+// every field a hold report may carry past today's, as the page writes it (holdReportUrl) and as the line
+// names it: the times end in _ms, the rest are named as sent
+const NEW_FIELDS: [string, string | number, string][] = [
+  ["since", 700, "since_ms"], ["shown", 61000, "shown_ms"], ["ctx", "suspended", "ctx"], ["ctx_end", "running", "ctx_end"],
+  ["ctx_int", 2, "ctx_int"], ["clock", 1500, "clock_ms"], ["rate", 48000, "rate"], ["mic_rate", 44100, "mic_rate"],
+  ["wakes", 3, "wakes"], ["woke", 1, "woke"], ["resumes", 3, "resumes"], ["resumed", 2, "resumed"],
+  ["frames", 14, "frames"], ["first", 450, "first_ms"], ["gap", 620, "gap_ms"], ["loud", 57, "loud"], ["still", 1, "still"],
+  ["calls", 750, "calls"], ["bare", 0, "bare"], ["perr", 0, "perr"], ["track", "live", "track"], ["track_end", "muted", "track_end"],
+  ["mutes", 1, "mutes"], ["sess_type", "play-and-record", "sess_type"], ["sess", "active", "sess"], ["sess_end", "interrupted", "sess_end"],
+  ["sess_int", 1, "sess_int"], ["enc_in", 14, "enc_in"], ["enc_out", 70, "enc_out"], ["phrases", 2, "phrases"],
+];
+// a minute of its own, so the lines a test writes are not counted against the cap with the ones before it
+const aMinuteOfItsOwn = () => new Promise(resolve => setTimeout(resolve, WINDOW_MS + 200));
+
+test("a report with every new field writes each on the line under its log name", async () => {
+  await aMinuteOfItsOwn();
+  page.Origin = origin;
+  const response = await hold(GOOD + NEW_FIELDS.map(([name, value]) => `&${name}=${value}`).join(""));
+  assert.equal(response.status, 200);
+  const written = (await since()).filter(line => line.kind === "speechhold");
+  assert.equal(written.length, 1);
+  const line = written[0];
+  for (const [, value, log] of NEW_FIELDS) assert.equal(line[log], value, log);
+  // today's fields stay as they were, and the new ones follow them in the page's order
+  assert.deepEqual([line.device, line.end, line.held_ms, line.mic_ms, line.pieces], ["phone", "asked", 900, 7200, 0]);
+  const names = Object.keys(line);
+  assert.deepEqual(names.slice(names.indexOf("pieces") + 1), NEW_FIELDS.map(([, , log]) => log));
+  // none of them is under its query name where the line names it differently
+  for (const name of ["since", "shown", "clock", "first", "gap"]) assert.ok(!(name in line), name + " is logged as " + name + "_ms");
+  // a zero is a value: a count of nothing is written
+  assert.equal(line.bare, 0);
+  assert.equal(line.perr, 0);
+});
+
+test("a new field outside its words or numbers is a 400 and writes nothing", async () => {
+  for (const extra of [
+    "ctx=Running", "ctx=running%20now", "ctx_end=" + "x".repeat(17), "track=" + "x".repeat(17), "track_end=live1", "sess=ACTIVE",
+    "sess_type=play%20and%20record", "sess_end=a_b", "sess_type=" + encodeURIComponent("Built-in Microphone"),
+    "loud=abc", "since=-1", "shown=1.5", "clock=1e3", "frames=1234567890", "rate=48000hz", "enc_in=%20", "phrases=two",
+    "ctx=running&ctx=suspended", "frames=1&frames=2",
+    "label=Built-in", "deviceId=abc", "words=hello", "hidden=1",
+  ]) {
+    const response = await hold(GOOD + "&" + extra);
+    assert.equal(response.status, 400, extra);
+  }
+  assert.deepEqual((await since()).filter(line => line.kind === "speechhold"), []);
+});
+
+test("today's report, with none of the new fields, still writes its line as before", async () => {
+  await aMinuteOfItsOwn();
+  const response = await hold(GOOD);
+  assert.equal(response.status, 200);
+  const [line] = (await since()).filter(one => one.kind === "speechhold");
+  for (const name of NEW_FIELDS.map(([, , log]) => log)) assert.ok(!(name in line), name + " is not in a line that was sent without it");
+  assert.deepEqual([line.device, line.end, line.by, line.reason, line.err, line.held_ms, line.mic_ms, line.idle, line.pieces],
+    ["phone", "asked", "release", "quiet", "NotAllowedError", 900, 7200, true, 0]);
+  assert.deepEqual(Object.keys(line), ["ts", "level", "kind", "device", "end", "held_ms", "mic_ms", "by", "reason", "err", "idle", "pieces"],
+    "the line's fields and their order, as before");
+});
+
 test("only the board's own pages may report: a foreign origin, and a request naming no origin (an agent's) are refused", async () => {
   for (const headers of [{ Origin: "http://evil.example" }, {}] as Record<string, string>[]) {
     assert.equal((await hold(GOOD, headers)).status, 403);

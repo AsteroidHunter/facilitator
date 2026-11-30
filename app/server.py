@@ -1580,7 +1580,7 @@ Endpoints:
                                Nothing heard is written down: the log lines say
                                the provider, the card, how long, how many bytes
                                and how the session ended
-  POST /speech/hold?device=D&end=E&held=MS[&by=W&kind=K&err=N&mic=MS&idle=1&pieces=N]
+  POST /speech/hold?device=D&end=E&held=MS[&by=W&kind=K&err=N&mic=MS&idle=1&pieces=N&...]
                                -> {ok}: how one press-and-hold of speech to
                                text ended, sent by the page once when the
                                listening closes, whether or not any sound was
@@ -1601,9 +1601,36 @@ Endpoints:
                                long the microphone took to open, mic left out
                                when it never did), idle=1 when the page had
                                been idle 10 minutes or more, pieces the pieces
-                               of audio sent. Every field is checked against its
+                               of audio sent. After those, each optional, what
+                               the page read of the hold, so that a hold that
+                               sent no sound says why (HOLD_EXTRA, in this
+                               order, whole numbers unless said): since and shown (ms from
+                               the page's last microphone closing, and from the
+                               page last coming on screen, to the hold's start),
+                               ctx, ctx_end (the audio context's state at the
+                               microphone's opening and closing), ctx_int
+                               (times it turned interrupted), clock (ms its clock
+                               moved), rate, mic_rate (the context's and the
+                               track's sample rates), wakes, woke (the restarts
+                               looked for and the ones that moved the clock),
+                               resumes, resumed (starts asked of the context and
+                               answered), frames, first, gap (sound frames,
+                               ms to the first, the longest ms with none),
+                               loud (the loudest, 0 to 100), still (frames of
+                               pure silence), calls, bare, perr (the capture
+                               step's calls, calls with no input, errors),
+                               track, track_end, mutes (the microphone track's
+                               state at opening and closing, mute events),
+                               sess_type, sess, sess_end, sess_int (the phone's
+                               audio session), enc_in, enc_out (frames fed to
+                               the Opus encoder and the packets it gave) and
+                               phrases (finished phrases, a count, never the
+                               words). A state is a name of 1 to 16 letters and
+                               hyphens (a-z). Every field is checked against its
                                own words or whole number and any other is a 400
-                               with nothing written. One log line, speechhold,
+                               with nothing written; these are numbers and
+                               names of states, never audio, words, a track's
+                               label or a device's id. One log line, speechhold,
                                and nothing else: no audio, words or key. At
                                most 60 lines a minute; the rest are answered
                                the same and counted on the next line (dropped).
@@ -22148,6 +22175,25 @@ HOLD_WORD = re.compile(r"[a-z]{0,16}", re.ASCII)
 HOLD_KIND = re.compile(r"[a-z-]{0,24}", re.ASCII)
 HOLD_ERR = re.compile(r"[A-Za-z]{0,40}", re.ASCII)
 HOLD_NUMBER = re.compile(r"[0-9]{1,9}", re.ASCII)
+HOLD_STATE = re.compile(r"[a-z-]{1,16}", re.ASCII)
+# the fields a hold report may carry past its first nine, each optional, in the order the
+# page writes them and the line shows them: the name in the query, the name in the log line
+# and what it must be, a whole number (HOLD_NUMBER) or a state's name (HOLD_STATE). Numbers
+# and the names of states only, never audio, words, a track's label or a device's id
+HOLD_EXTRA = (
+    ("since", "since_ms", HOLD_NUMBER), ("shown", "shown_ms", HOLD_NUMBER),
+    ("ctx", "ctx", HOLD_STATE), ("ctx_end", "ctx_end", HOLD_STATE), ("ctx_int", "ctx_int", HOLD_NUMBER),
+    ("clock", "clock_ms", HOLD_NUMBER), ("rate", "rate", HOLD_NUMBER), ("mic_rate", "mic_rate", HOLD_NUMBER),
+    ("wakes", "wakes", HOLD_NUMBER), ("woke", "woke", HOLD_NUMBER),
+    ("resumes", "resumes", HOLD_NUMBER), ("resumed", "resumed", HOLD_NUMBER),
+    ("frames", "frames", HOLD_NUMBER), ("first", "first_ms", HOLD_NUMBER), ("gap", "gap_ms", HOLD_NUMBER),
+    ("loud", "loud", HOLD_NUMBER), ("still", "still", HOLD_NUMBER),
+    ("calls", "calls", HOLD_NUMBER), ("bare", "bare", HOLD_NUMBER), ("perr", "perr", HOLD_NUMBER),
+    ("track", "track", HOLD_STATE), ("track_end", "track_end", HOLD_STATE), ("mutes", "mutes", HOLD_NUMBER),
+    ("sess_type", "sess_type", HOLD_STATE), ("sess", "sess", HOLD_STATE), ("sess_end", "sess_end", HOLD_STATE),
+    ("sess_int", "sess_int", HOLD_NUMBER),
+    ("enc_in", "enc_in", HOLD_NUMBER), ("enc_out", "enc_out", HOLD_NUMBER), ("phrases", "phrases", HOLD_NUMBER),
+)
 # speechhold lines in one CLIENT_WINDOW, from every page together, as the pages' other
 # reports are capped: a person makes a few holds a minute, and a page caught in a loop
 # cannot fill the log. The rest are dropped and counted on the next line written
@@ -22164,7 +22210,7 @@ def _post_speech_hold(q: Query, _):
     HOLD_PER_MINUTE a report is answered as any other and only counted."""
     if q.agent or q.operator or not ((q.local and q.same_origin) or q.gated):
         return 403, {"error": "origin refused"}
-    fields = {"device", "end", "held", "by", "kind", "err", "mic", "idle", "pieces"}
+    fields = {"device", "end", "held", "by", "kind", "err", "mic", "idle", "pieces"} | {name for name, _, _ in HOLD_EXTRA}
     device, end = q.one("device"), q.one("end")
     by, kind, err = q.one("by"), q.one("kind"), q.one("err")
     held, mic, pieces, idle = q.one("held"), q.one("mic"), q.one("pieces"), q.one("idle")
@@ -22172,7 +22218,8 @@ def _post_speech_hold(q: Query, _):
             or device not in HOLD_DEVICES or end not in HOLD_ENDS
             or not HOLD_WORD.fullmatch(by) or not HOLD_KIND.fullmatch(kind) or not HOLD_ERR.fullmatch(err)
             or not HOLD_NUMBER.fullmatch(held) or (mic and not HOLD_NUMBER.fullmatch(mic))
-            or (pieces and not HOLD_NUMBER.fullmatch(pieces)) or idle not in ("", "1")):
+            or (pieces and not HOLD_NUMBER.fullmatch(pieces)) or idle not in ("", "1")
+            or any(q.one(name) and not shape.fullmatch(q.one(name)) for name, _, shape in HOLD_EXTRA)):
         return 400, {"error": "bad hold report"}
     with _hold_lock:
         now, dropped = time.monotonic(), 0
@@ -22186,7 +22233,9 @@ def _post_speech_hold(q: Query, _):
     _info("speechhold", device=device, end=end, held_ms=int(held),
           **({"mic_ms": int(mic)} if mic else {}), **({"by": by} if by else {}),
           **({"reason": kind} if kind else {}), **({"err": err} if err else {}),
-          idle=idle == "1", pieces=int(pieces or 0), dropped=dropped or None)
+          idle=idle == "1", pieces=int(pieces or 0), dropped=dropped or None,
+          **{log: int(q.one(name)) if shape is HOLD_NUMBER else q.one(name)
+             for name, log, shape in HOLD_EXTRA if q.one(name)})
     return 200, {"ok": True}
 
 
