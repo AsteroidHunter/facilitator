@@ -43,7 +43,7 @@ const fontSize = (font: string) => {
   assert.ok(m, `no size in ${font}`);
   return m[1];
 };
-// "calc(30px * var(--ts))", "calc(24 * var(--u) * var(--ts))" or "15px": its pixels at a text size of 1
+// "calc(27px * var(--ts))", "calc(21.6 * var(--u) * var(--ts))" or "15px": its pixels at a text size of 1
 const pixels = (size: string) => {
   const m = size.match(/^(?:calc\(\s*)?([\d.]+)(?:px)?\b/);
   assert.ok(m, `no pixels in ${size}`);
@@ -87,17 +87,19 @@ const PAGES = {
 
 test("each page names its title's size as the title's own rule draws it", () => {
   for (const [name, page] of Object.entries(PAGES)) assert.equal(page.named.title, page.title, name);
-  assert.equal(PAGES.mac.title, "calc(30px * var(--ts))");
-  assert.equal(PAGES.phone.title, "calc(24 * var(--u) * var(--ts))");
+  assert.equal(PAGES.mac.title, "calc(27px * var(--ts))");
+  assert.equal(PAGES.phone.title, "calc(21.6 * var(--u) * var(--ts))");
   // the phone's unit is set on #page and #projmenu, so the size is named on each of them
   assert.match(PHONE, /#page, #projmenu\{\s*--u:calc\(1px \* var\(--rest\)\)/);
   // the small card's title is its own, and its headings are sized off it
   assert.equal(named(MAC, "#magic2").title, fontSize(rule(MAC, "#magic2 .mtitle").font));
-  // the onboarding draws the Mac's card and takes the Mac's shares
+  // the onboarding draws the Mac's card and takes the Mac's shares; its title stays at its own 30px, which
+  // its Tab hint (a 12px drop to the middle of a 37.5px line) is set against
   const { title: macTitle, ...macShares } = PAGES.mac.named;
   const { title: onboardingTitle, ...onboardingShares } = PAGES.onboarding.named;
   assert.deepEqual(onboardingShares, macShares);
-  assert.equal(pixels(onboardingTitle), pixels(macTitle));
+  assert.equal(pixels(onboardingTitle), 30);
+  assert.equal(pixels(macTitle), 27);
 });
 
 test("every heading is clearly smaller than the title, and the top two stand above the words", () => {

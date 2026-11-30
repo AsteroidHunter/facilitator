@@ -31,7 +31,7 @@ for (const name of ["index.html", "m.html", "page.html"]){
 // the card's own title and the art beside it, on the two pages that load the
 // shared card logic: [page, the title's font size, the open card's selector
 // prefix and its title size where the page has a separate open-card rule]
-for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "calc\\(30px \\* var\\(--ts\\)\\)"]], ["m.html", "24px", null]] as [string, string, [string, string] | null][]){
+for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel", "calc\\(27px \\* var\\(--ts\\)\\)"]], ["m.html", "21.6px", null]] as [string, string, [string, string] | null][]){
   test(`${name} names the card Omni Card, sizes its art to the title and sweeps it`, () => {
     const html = source(name);
     assert.match(html, /const titleEl = h\("span", "title", omniCardTitle\(b\.title\)\)/,

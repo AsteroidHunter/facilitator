@@ -398,7 +398,7 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
   assert.match(TOKENS, /:root\{--ts:1\}/);
   // the words: a card's title, its prose, the messages, the typing box, the card list
   const words: [string, string, RegExp][] = [
-    ["the Mac title", MAC, /body\.focus \.box\.sel \.title\{[^}]*font:625 calc\(30px \* var\(--ts\)\)\/1\.25 var\(--inter\)/],
+    ["the Mac title", MAC, /body\.focus \.box\.sel \.title\{[^}]*font:625 calc\(27px \* var\(--ts\)\)\/1\.25 var\(--inter\)/],
     ["the Mac answer", MAC, /body\.focus \.box\.sel \.reply\{[^}]*font-size:calc\(18px \* var\(--ts\)\); line-height:1\.55/],
     ["the Mac messages", MAC, /--answ-font:400 calc\(15px \* var\(--ts\)\)\/calc\(20px \* var\(--ts\)\) var\(--inter\); --answ-line:calc\(20px \* var\(--ts\)\);/],
     ["the Mac typing box", MAC, /body\.focus \.box\.sel textarea\{[^}]*font-size:calc\(17px \* var\(--ts\)\); line-height:1\.5/],
@@ -407,7 +407,7 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
     ["the Mac card list's age", MAC, /\.tmeta \.tage\{font:600 calc\(12\.5px \* var\(--ts\)\) var\(--mono\)/],
     ["the Mac card list's engine", MAC, /\.tmeta \.teng\{font:400 calc\(10\.5px \* var\(--ts\)\) var\(--mono\)/],
     ["the Mac card list's empty note", MAC, /\.tempty\{font:calc\(12\.5px \* var\(--ts\)\) var\(--sans\)/],
-    ["the phone title", PHONE, /\.title\{[^}]*font:625 calc\(24 \* var\(--u\) \* var\(--ts\)\)\/calc\(1\.25 \* 24px \* var\(--ts\)\) var\(--inter\)/],
+    ["the phone title", PHONE, /\.title\{[^}]*font:625 calc\(21\.6 \* var\(--u\) \* var\(--ts\)\)\/calc\(1\.25 \* 21\.6px \* var\(--ts\)\) var\(--inter\)/],
     ["the phone answer", PHONE, /\.reply\{[^}]*font-size:calc\(17 \* var\(--u\) \* var\(--ts\)\); line-height:calc\(1\.55 \* var\(--ln\)\)/],
     ["the phone messages", PHONE, /--answ-font:400 calc\(15 \* var\(--u\) \* var\(--ts\)\)\/calc\(21px \* var\(--ts\)\) var\(--inter\); --answ-line:calc\(21 \* var\(--u\) \* var\(--ts\)\);/],
     ["the phone typing box", PHONE, /textarea\{[^}]*font:calc\(17 \* var\(--u\) \* var\(--ts\)\)\/1\.5 var\(--sans\)/],
