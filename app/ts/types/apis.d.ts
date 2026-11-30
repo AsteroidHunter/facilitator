@@ -889,8 +889,12 @@ interface DictationSessionOptions {
   loading?(target: DictationTarget, look: DictationLook): void;
   // the provider in use, whose own lines a failure is said in
   provider?(): string;
-  // told once when each hold ends, how it ended (see holdReport in dictation.ts)
-  report?(report: DictationHoldReport): void;
+  // told once when each hold ends, how it ended (see holdReport in dictation.ts); keys is the
+  // Space key's trail of a hold a Space press began (spaceKeys), and wait the ms the report is to
+  // wait for the trail to take in the presses after the hold
+  report?(report: DictationHoldReport, keys?: SpaceTrail | null, wait?: number): void;
+  // the Space trail the hold being started was begun by, once, or null where no Space press began it
+  keys?(): SpaceTrail | null;
   // when the page last came on screen, on the clock's own time (null where it does not know),
   // which the report says how long before the hold it was (shown)
   shownAt?(): number | null;
@@ -909,6 +913,12 @@ interface DictationSessionOptions {
 // (DictationMicStats, named as there), enc_in the frames an Opus hold fed its encoder and enc_out
 // the packets it gave, not counting its warm-up, and phrases the finished phrases the hold put in
 // the box or handed to a send, a count and never the words.
+// keys, keys_lead and keys_cut are the Space key's own trail, of a hold a Space press began
+// (spaceKeys): each Space keydown and key up, as runs (d a keydown whose repeat flag was false, r
+// one whose flag was true, u a key up, each with its time in ms from the hold's first keydown, and a
+// run of keydowns with the time of its last and how many it was) up to a few seconds after the hold
+// ended, keys_lead the ms from that first keydown to the hold's start (the microphone's time, mic, is
+// counted from there), keys_cut the runs left out past the cap. No other key is in it.
 // by "ahead" is the ask at load, not a hold: its end is allowed (the microphone opened, and was closed
 // at once), denied, error or skipped (it was not asked), and its kind is what the browser said
 // (prompt, granted, denied, unknown) or busy
@@ -952,6 +962,38 @@ interface DictationHoldReport {
   enc_in?: number;
   enc_out?: number;
   phrases?: number;
+  keys?: string;
+  keys_lead?: number;
+  keys_cut?: number;
+}
+// one run of the Space key's trail (spaceKeys): the kind (d keydown, r keydown with the repeat flag
+// set, u key up), when it began and ended in ms from the trail's start, and how many events it holds
+interface SpaceRun {
+  k: "d" | "r" | "u";
+  from: number;
+  to: number;
+  n: number;
+}
+// the Space key's trail of one hold (spaceKeys): the clock time of its first keydown, when the hold
+// began (null until it does), its runs, how many runs past the cap were left out, whether it has
+// been reported, and its fields for the hold's report
+interface SpaceTrail {
+  t0: number;
+  heldAt: number | null;
+  runs: SpaceRun[];
+  cut: number;
+  shut: boolean;
+  fields(): Pick<DictationHoldReport, "keys" | "keys_lead" | "keys_cut">;
+}
+// the Space key's trails (spaceKeys): down and up are told of every Space press and let go of, down
+// saying whether it may begin a hold, adopt takes the trail the press that began the hold made
+// (held once the hold begins), and shut ends one when its report is made
+interface SpaceKeys {
+  down(repeat: boolean, begins: boolean): void;
+  up(): void;
+  adopt(): SpaceTrail | null;
+  shut(trail: SpaceTrail): void;
+  open(): number;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -1046,6 +1088,7 @@ interface DictationRun {
   err: string;
   pieces: number;
   idle: boolean;
+  keys: SpaceTrail | null;
   stats: DictationMicStats | null;
   since: number | undefined;
   shown: number | undefined;
@@ -1152,6 +1195,9 @@ interface SpeechSettingsOptions {
 }
 interface DictationApi {
   HOLD_MS: number;
+  KEYS_TAIL_MS: number;
+  KEYS_RUNS: number;
+  KEYS_GAP_MS: number;
   MOVE_PX: number;
   TAIL_MS: number;
   CAP_MS: number;
@@ -1202,6 +1248,7 @@ interface DictationApi {
   fillStep(voice: number, target: number): number;
   fillLevel(voice: number): number;
   spaceHold(options: SpaceHoldOptions): SpaceHold;
+  spaceKeys(clock: DictationClock): SpaceKeys;
   pressHold(options: PressHoldOptions): PressHold;
   opusEncoder(win: Window & typeof globalThis, clock: DictationClock, idle?: () => boolean): DictationOpus;
   session(options: DictationSessionOptions): DictationSession;

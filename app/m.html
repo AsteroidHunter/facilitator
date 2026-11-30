@@ -1354,13 +1354,13 @@
   /* the title's size, as the rule below draws it, and the share of it a heading
      in the card's words takes at each level (card-tokens.css, "a heading is
      sized off the card's title"). the phone's own shares and not the Mac's: its
-     words are 17 to the title's 24, nearer the title than the Mac's 18 to 30,
+     words are 17 to the title's 21.6, nearer the title than the Mac's 18 to 27,
      so the Mac's shares would put an h2 at the words' own size. named on each
      place --u is, so the size is the one the title is drawn at there */
-  :root, #page, #projmenu{--title-size:calc(24 * var(--u) * var(--ts)); --md-h1:.85; --md-h2:.77; --md-h3:.7}
+  :root, #page, #projmenu{--title-size:calc(21.6 * var(--u) * var(--ts)); --md-h1:.85; --md-h2:.8; --md-h3:.7}
   .title{
     display:block; min-width:0; white-space:normal; overflow-wrap:anywhere;
-    font:625 calc(24 * var(--u) * var(--ts))/calc(1.25 * 24px * var(--ts)) var(--inter); color:var(--ink);
+    font:625 calc(21.6 * var(--u) * var(--ts))/calc(1.25 * 21.6px * var(--ts)) var(--inter); color:var(--ink);
     padding:0 calc(var(--pad-x)*2/3); min-height:1.25em; outline:none;
   }
   .title[contenteditable]:empty::before{content:"Card Name"; color:var(--bubble-fill, #F3F3F3)}
@@ -2429,9 +2429,9 @@
   .box.omni-card .head{display:flex; align-items:center; gap:calc(12 * var(--u));
     padding-left:calc(var(--pad-x)*2/3)}
   /* the card's art stands exactly as tall as the title's letters are set: its
-     font size is the title's own 24px and it is one em high at its natural
+     font size is the title's own 21.6px and it is one em high at its natural
      width, riding the title's first line centred in that line's 1.25 height */
-  .box.omni-card .omni-card-art{display:block; flex:none; font-size:calc(24 * var(--u) * var(--ts)); width:auto; height:1em;
+  .box.omni-card .omni-card-art{display:block; flex:none; font-size:calc(21.6 * var(--u) * var(--ts)); width:auto; height:1em;
     align-self:flex-start; margin-top:.125em; object-fit:contain; object-position:center}
   .box.omni-card .title{flex:1 1 0; padding-left:0}
   /* the light a card, or its row in the ticket list, crosses into and out of

@@ -27,12 +27,12 @@ function between(source: string, start: string, end: string) {
   return source.slice(a, b + end.length);
 }
 
-// the two big titles: the Mac's open card (30px on a 1.25 line) and the phone's
-// (24 of its page pixels at 0.985, on a whole 30px line). widths are the words' room,
+// the two big titles: the Mac's open card (27px on a 1.25 line) and the phone's
+// (21.6 of its page pixels at 0.985, on a whole 27px line). widths are the words' room,
 // the Mac card's and a 375 point phone's, as the two pages lay them out
 const SHEETS = {
-  mac: { fontSize: 30, lineHeight: 37.5, width: 429.07 },
-  phone: { fontSize: 24 * 0.985, lineHeight: 30, width: 332.6 },
+  mac: { fontSize: 27, lineHeight: 33.75, width: 429.07 },
+  phone: { fontSize: 21.6 * 0.985, lineHeight: 27, width: 332.6 },
 };
 const LETTER = 0.56, SPACE = 0.28;
 
@@ -439,9 +439,10 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
     }
     // the size moves where the words' own breaks put it, measured, and not along a
     // few fixed steps: it holds while letters fill the second line and gives way as
-    // a word can move up, so the phone's shorter run has fewer stops than the Mac's
+    // a word can move up, so the phone's shorter run has fewer stops than the Mac's. the
+    // run from the sheet's size down to 20px is short now (27 and 21.3), so one stop is enough
     const between20 = [...new Set(sizes.map(s => s.toFixed(3)))].map(Number).filter(s => s > 20 && s < sheet.fontSize);
-    assert.ok(between20.length >= 3, "measured sizes on the way down: " + between20.join(" "));
+    assert.ok(between20.length >= 1, "measured sizes on the way down: " + between20.join(" "));
     assert.ok(between20.some(s => Math.abs(s * 4 - Math.round(s * 4)) > 0.01), "not a grid of fixed steps: " + between20.join(" "));
     assert.ok(refused > 0, "letters past the limit were refused");
     const full = w.title.textContent;
@@ -538,7 +539,7 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
   });
 }
 
-test("the phone starts from its own title size, the Mac from 30px, and both stop at 20px", () => {
+test("the phone starts from its own title size, the Mac from 27px, and both stop at 20px", () => {
   for (const [name, sheet] of Object.entries(SHEETS)) {
     const w = world(sheet);
     const text = wordsFor(w, 3, sheet.fontSize);
@@ -688,7 +689,7 @@ test("the two cards are stated once, the phone's narrower, and both pages draw t
   assert.match(between(phone, ".title{", "}"), /font:625 [^;]*var\(--inter\)/);
   assert.match(between(phone, ".title{", "}"), /overflow-wrap:anywhere/);
   const macTitle = between(mac, "body.focus .box.sel .title{", "}");
-  assert.match(macTitle, /font:625 calc\(30px \* var\(--ts\)\)\/1\.25 var\(--inter\)/);
+  assert.match(macTitle, /font:625 calc\(27px \* var\(--ts\)\)\/1\.25 var\(--inter\)/);
   assert.doesNotMatch(macTitle, /overflow-wrap/);
   // the Mac card's room holds in every window: the stage is a fixed 1440 wide and scales
   assert.match(mac, /--cw:1440px; --ch:900px;/);

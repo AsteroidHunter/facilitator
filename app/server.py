@@ -22728,10 +22728,16 @@ HOLD_KIND = re.compile(r"[a-z-]{0,24}", re.ASCII)
 HOLD_ERR = re.compile(r"[A-Za-z]{0,40}", re.ASCII)
 HOLD_NUMBER = re.compile(r"[0-9]{1,9}", re.ASCII)
 HOLD_STATE = re.compile(r"[a-z-]{1,16}", re.ASCII)
+# the Space key's trail of a hold a Space press began: runs of d, r or u (a keydown whose repeat flag was
+# false, one whose flag was true, a key up) each with its time in ms, a run of keydowns with the time of
+# its last and its count (d520-2800-24), at most 24 runs joined by dots. Only these letters, digits, dashes and dots
+HOLD_KEYS_RUN = r"[dru][0-9]{1,9}(?:-[0-9]{1,9}-[0-9]{1,5})?"
+HOLD_KEYS = re.compile(HOLD_KEYS_RUN + r"(?:\." + HOLD_KEYS_RUN + r"){0,23}", re.ASCII)
 # the fields a hold report may carry past its first nine, each optional, in the order the
 # page writes them and the line shows them: the name in the query, the name in the log line
-# and what it must be, a whole number (HOLD_NUMBER) or a state's name (HOLD_STATE). Numbers
-# and the names of states only, never audio, words, a track's label or a device's id
+# and what it must be, a whole number (HOLD_NUMBER) or a state's name (HOLD_STATE) or, for the
+# Space key's trail, HOLD_KEYS. Numbers, the names of states and that trail only, never audio, words,
+# a track's label or a device's id
 HOLD_EXTRA = (
     ("since", "since_ms", HOLD_NUMBER), ("shown", "shown_ms", HOLD_NUMBER),
     ("ctx", "ctx", HOLD_STATE), ("ctx_end", "ctx_end", HOLD_STATE), ("ctx_int", "ctx_int", HOLD_NUMBER),
@@ -22745,6 +22751,7 @@ HOLD_EXTRA = (
     ("sess_type", "sess_type", HOLD_STATE), ("sess", "sess", HOLD_STATE), ("sess_end", "sess_end", HOLD_STATE),
     ("sess_int", "sess_int", HOLD_NUMBER),
     ("enc_in", "enc_in", HOLD_NUMBER), ("enc_out", "enc_out", HOLD_NUMBER), ("phrases", "phrases", HOLD_NUMBER),
+    ("keys", "keys", HOLD_KEYS), ("keys_lead", "keys_lead_ms", HOLD_NUMBER), ("keys_cut", "keys_cut", HOLD_NUMBER),
 )
 # speechhold lines in one CLIENT_WINDOW, from every page together, as the pages' other
 # reports are capped: a person makes a few holds a minute, and a page caught in a loop

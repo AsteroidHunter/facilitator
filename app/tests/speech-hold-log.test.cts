@@ -252,3 +252,36 @@ test("the ask at load writes its speechhold line: end allowed or skipped, by ahe
   // the words the route takes are still closed: an end it has no word for is refused
   assert.equal((await hold("device=phone&end=maybe&by=ahead&kind=prompt&held=1")).status, 400);
 });
+
+// the Space key's trail of a hold a Space press began (keys, keys_lead, keys_cut): runs of d (a keydown whose
+// repeat flag was false), r (flag true) and u (a key up) with their times in ms, joined by dots
+test("a report with the Space key's trail writes it on the line, after every other field", async () => {
+  await aMinuteOfItsOwn();
+  const keys = "d0.r300.r2900-3100-3.u3400.d4900.u4980";
+  const response = await hold(GOOD + "&phrases=2&keys=" + keys + "&keys_lead=400&keys_cut=3");
+  assert.equal(response.status, 200);
+  const [line] = (await since()).filter(one => one.kind === "speechhold");
+  assert.equal(line.keys, keys);
+  assert.equal(line.keys_lead_ms, 400);
+  assert.equal(line.keys_cut, 3);
+  const names = Object.keys(line);
+  assert.deepEqual(names.slice(names.indexOf("phrases")), ["phrases", "keys", "keys_lead_ms", "keys_cut"]);
+  // a report from a page without it writes none of the three
+  await aMinuteOfItsOwn();
+  assert.equal((await hold(GOOD)).status, 200);
+  const [plain] = (await since()).filter(one => one.kind === "speechhold");
+  for (const name of ["keys", "keys_lead_ms", "keys_cut"]) assert.ok(!(name in plain), name);
+});
+
+test("a Space trail that is not runs of d, r and u with numbers is a 400 and writes nothing", async () => {
+  await aMinuteOfItsOwn();
+  const runs = (n: number) => Array.from({ length: n }, (_, i) => "d" + i).join(".");
+  assert.equal((await hold(GOOD + "&keys=" + runs(24))).status, 200, "24 runs, the most");
+  for (const extra of [
+    "keys=" + runs(25), "keys=q0", "keys=D0", "keys=d", "keys=d-1", "keys=d1234567890", "keys=d0..u1", "keys=d0.", "keys=.d0",
+    "keys=d0-5", "keys=d0-5-1234567", "keys=d0%20u1", "keys=hello", "keys=d0&keys=u1", "keys_lead=-1", "keys_lead=1234567890", "keys_cut=x",
+  ]) {
+    assert.equal((await hold(GOOD + "&" + extra)).status, 400, extra);
+  }
+  assert.equal((await since()).filter(line => line.kind === "speechhold").length, 1, "only the good one was written");
+});
