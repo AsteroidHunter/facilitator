@@ -444,6 +444,23 @@ class Counts(Board):
                                          "messages_mac_typed": 1, "words_mac_typed": 1,
                                          "messages_phone_typed": 1, "words_phone_typed": 2})
 
+    def test_ticket_rows_count_nothing(self):
+        """The board's hidden tickets (server.py) write rows of kinds of their own, which no count reads:
+        a day of them alone is not a used day, and beside a day's own rows they change none of its numbers."""
+        rows = [{"ts": at(AFTER, 9, 0), "kind": "ticket", "box": "h1", "text": "", "ticket": "request", "by": "board",
+                 "host": "m1", "start": at(AFTER, 9, 0)},
+                {"ts": at(AFTER, 9, 1), "kind": "ticket.event", "box": "h1", "text": "", "what": "worker",
+                 "state": "started", "worker": "w-1"},
+                {"ts": at(AFTER, 9, 2), "kind": "ticket.time", "box": "h1", "text": "", "from": at(AFTER, 9, 0),
+                 "to": at(AFTER, 9, 2)},
+                {"ts": at(AFTER, 9, 3), "kind": "ticket.merge", "box": "h2", "text": "", "into": "h1", "agent": "voice"}]
+        self.write_rows(rows)
+        self.assertNotIn(AFTER, self.counts([AFTER], AFTER + dt.timedelta(days=1)))
+        self.write_rows(fixture_rows())
+        plain = self.counts([BEFORE, DAY, AFTER])
+        self.write_rows(fixture_rows() + [{**r, "ts": at(DAY, 11, n)} for n, r in enumerate(rows)])
+        self.assertEqual(self.counts([BEFORE, DAY, AFTER]), plain)
+
     def test_a_damaged_or_half_written_line_is_passed_over(self):
         with open(self.transcript, "a") as f:
             f.write("not json at all\n")

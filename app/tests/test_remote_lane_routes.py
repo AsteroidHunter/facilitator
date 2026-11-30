@@ -441,7 +441,9 @@ class Nesting(Lane):
         self.assertEqual(status, 200, every)
         self.assertEqual([c["id"] for c in every["cards"]], ["m105", "m106"])
         for card in every["cards"]:
-            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
+            # /props alone names an Omni ticket's current request (hidden tickets)
+            props = {k: v for k, v in self.door("GET", "/props", f"box={card['id']}")[1].items() if k != "request"}
+            self.assertEqual(card, props)
         self.assertEqual(every["cards"][0]["children"], [{"id": "m106", "title": "Sensor wiring", "section": "doing"}])
 
     def test_a_join_across_projects_is_the_macs_alone_and_shows_on_none_of_demos_readings(self):
@@ -458,7 +460,9 @@ class Nesting(Lane):
         self.assertEqual(self.mac("GET", "/props", "box=m107")[1]["parent"]["id"], "m101")
         every = self.door("GET", "/links/all")[1]
         for card in every["cards"]:
-            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
+            # /props alone names an Omni ticket's current request (hidden tickets)
+            props = {k: v for k, v in self.door("GET", "/props", f"box={card['id']}")[1].items() if k != "request"}
+            self.assertEqual(card, props)
         self.assertNotIn("Where we write", json.dumps([door, every, self.door("GET", "/props", "box=m107")[1]]))
         for title in ("Mic check", "Notes plan"):
             self.assertNotIn(title, json.dumps([door, every]))
@@ -1227,6 +1231,79 @@ class Rules(Lane):
         self.assertEqual((status, said["card"], "latest" in said), (200, "m105", False), said)
 
 
+class Tickets(Lane):
+    CARDS = Lane.CARDS + [
+        {"id": "m111", "bucket": "meta", "title": "Omni Ticket #1", "project": "demo"},
+        {"id": "m112", "bucket": "meta", "title": "Omni Ticket #2", "project": "facilitator"},
+    ]
+
+    def ticket_of(self, lane, op):
+        """A hidden ticket of the lane, made by its operator the way the lane's own door lets it."""
+        door = {"lane": lane, "server": "lab", "operator": True}
+        body = asyncio.run(ask(self.app, "POST", "/headless", f"project={lane}&kind=handoff&op={op}", b"",
+                               {"host": "board", **CURL}, server=operator_link.SERVER_MARK, remote=door))
+        self.assertEqual(body[0], 200, body)
+        return body[1]["id"]
+
+    def test_the_door_lets_a_lanes_operator_make_a_ticket_and_read_its_thread_and_refuses_another_lanes(self):
+        status, said = self.door("POST", "/headless", "project=demo&kind=handoff&op=door-op-0000001")
+        self.assertEqual((status, said), (200, {"ok": True, "id": "h1"}), said)
+        self.assertEqual(S._ticket("h1")["project"], "demo")
+        # another lane's key, or none named, is the gate's refusal, and the board is as it was
+        self.refused("POST", "/headless", "project=notes&kind=handoff&op=door-op-0000002")
+        self.refused("POST", "/headless", "project=facilitator&kind=handoff&op=door-op-0000003")
+        self.refused("POST", "/headless", "kind=handoff&op=door-op-0000004")
+        mine = self.door("GET", "/thread", "box=h1")
+        self.assertEqual(mine[0], 200, mine)
+        self.assertEqual([r["kind"] for r in mine[1]["messages"]], ["ticket"])
+        # a ticket of the Mac's lane, and one of another server's, are not read through demo's key
+        with S._lock:
+            S._new_ticket("wake", "facilitator", "operator")
+            S._new_ticket("wake", "crops", "operator")
+            S._save()
+        for tid in ("h2", "h3", "h99"):
+            with self.subTest(ticket=tid):
+                self.refused("GET", "/thread", f"box={tid}")
+        # a card of the lane reads as it did, and the Mac reads every ticket
+        self.said("m105", "demo words")
+        self.assertEqual([r["text"] for r in self.door("GET", "/thread", "box=m105")[1]["messages"]], ["demo words"])
+        self.assertEqual(self.mac("GET", "/thread", "box=h2")[0], 200)
+
+    def test_a_request_is_the_lanes_by_the_card_and_a_ticket_never_passes_for_any_write(self):
+        self.assertEqual(operator_link.AGENT_ROUTES[("POST", "/request")], "box")
+        self.assertEqual(operator_link.AGENT_ROUTES[("POST", "/headless")], "project")
+        self.assertIn("/request", operator_link.KNOWN_ROUTES)
+        self.said("m111", "Phase one.")
+        status, said = self.door("POST", "/request", "box=m111&as=same&agent=claude")
+        self.assertEqual((status, said["request"], said["unchanged"]), (200, "h1", True), said)
+        self.refused("POST", "/request", "box=m101&as=same&agent=claude")
+        self.refused("POST", "/request", "box=m112&as=new&agent=claude")
+        self.assertEqual(self.card("m111")["request"], "h1")
+        # the request ticket of a demo card is read by demo's key, and a Mac card's by none of its
+        self.assertEqual(self.door("GET", "/thread", "box=h1")[0], 200)
+        self.said("m112", "Mac words.")
+        self.assertEqual(self.card("m112")["request"], "h2")
+        self.refused("GET", "/thread", "box=h2")
+        # a ticket's id is a card for no other route: nothing is posted on it, nothing steered by it
+        for method, path, query in (("POST", "/reply", "box=h1&agent=claude"), ("POST", "/steps", "box=h1"),
+                                    ("POST", "/props", "box=h1&status=x"), ("POST", "/bin", "box=h1"),
+                                    ("POST", "/done", "box=h1&v=1"), ("POST", "/tag", "box=h1&tag=x")):
+            with self.subTest(route=path):
+                self.refused(method, path, query, "words")
+
+    def test_a_board_that_cannot_say_a_tickets_lane_refuses_its_thread_as_before(self):
+        self.ticket_of("demo", "door-op-0000005")
+        old = type("Old", (S._RemoteBoard,), {"ticket_lane": None})
+        gate = operator_link.RemoteGate(self.app, old(), routes=self.app)
+        headers = {"host": "board", "authorization": "Bearer " + self.key, **CURL}
+        refused = asyncio.run(ask(gate, "GET", "/thread", "box=h1", b"", headers, server=operator_link.SERVER_MARK))
+        self.assertEqual((refused[0], refused[1]), (403, {"error": "this key is for another project"}))
+        # and a card of the lane is read as before
+        self.said("m105", "demo words")
+        ok = asyncio.run(ask(gate, "GET", "/thread", "box=m105", b"", headers, server=operator_link.SERVER_MARK))
+        self.assertEqual(ok[0], 200)
+
+
 class StillRefused(Lane):
     def test_the_pages_history_and_the_card_removals_stay_refused(self):
         self.said("m105")
@@ -1251,10 +1328,13 @@ class StillRefused(Lane):
 
     def test_the_new_routes_are_the_lanes_by_card(self):
         for key in (("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("GET", "/props"),
-                    ("POST", "/props"), ("GET", "/thread")):
+                    ("POST", "/props")):
             with self.subTest(route=key):
                 self.assertEqual(operator_link.AGENT_ROUTES[key], "box")
                 self.assertIn(key[1], operator_link.KNOWN_ROUTES)
+        # a thread is read by the card, or by a hidden ticket of the lane (the "thread" rule)
+        self.assertEqual(operator_link.AGENT_ROUTES[("GET", "/thread")], "thread")
+        self.assertIn("/thread", operator_link.KNOWN_ROUTES)
 
     def test_the_links_and_the_search_are_the_lanes_by_their_rules(self):
         for key, rule in ((("POST", "/link"), "link"), (("POST", "/unlink"), "link"), (("GET", "/links"), "box"),

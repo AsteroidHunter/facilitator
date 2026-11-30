@@ -247,6 +247,29 @@ class Board(unittest.TestCase):
         self.assertEqual([r["card"] for r in answer["results"]], ["1"])
         self.assertEqual(box.search(q="fence")["mode"], "keyword")
 
+    def test_ticket_rows_are_never_indexed(self):
+        """The board's hidden tickets write rows under ids of their own (kinds ticket, ticket.event, ticket.time,
+        ticket.merge): the index reads rows of cards, so none of a ticket's words is found and no card is made of one."""
+        box = Sandbox(self)
+        box.start()
+        box.until(lambda: box.get("/search/status")[1].get("ready"))
+        omni = box.post("/create?project=facilitator", "omni ticket")["id"]
+        box.post(f"/send?box={omni}", "the first request on the ticket")
+        ticket = box.post("/headless?project=facilitator&kind=wombathandoff&op=op-ticket-search-01")["id"]
+        box.post("/live-work?project=facilitator", json.dumps(
+            {"run": "9f2c4e1a7b3d5f60", "seq": 1, "cards": [ticket], "turns": [ticket], "events": [
+                {"n": 1, "card": ticket, "what": "worker", "state": "started", "id": "wombatworker"}]}))
+        box.post("/live-work?project=facilitator", json.dumps({"run": "9f2c4e1a7b3d5f60", "seq": 2, "cards": []}))
+        status, said = box.get(f"/thread?box={ticket}")
+        self.assertEqual(status, 200, said)
+        self.assertEqual({m["kind"] for m in said["messages"]}, {"ticket", "ticket.event", "ticket.time"})
+        # a word written after the ticket rows is found, which says the index has read past them
+        box.post(f"/send?box={omni}", "the second request mentions marmotword")
+        box.until(lambda: box.ids(q="marmotword") == [omni])
+        for word in ("wombathandoff", "wombatworker", "wombat", ticket):
+            self.assertEqual(box.ids(q=word), [], word)
+        self.assertEqual(box.get("/search/status")[1]["cards"], 2, "a ticket was indexed as a card")
+
     @unittest.skipUnless(HAS_NUMPY, "numpy is not installed in this Python")
     def test_the_fake_model_searches_by_meaning_through_the_route(self):
         box = Sandbox(self, config={"embedder": "fake", "dims": 512})

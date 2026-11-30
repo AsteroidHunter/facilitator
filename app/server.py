@@ -576,6 +576,39 @@ Endpoints:
                                and is sealed for this Mac's operator
                                (operator_link.SEALED_ROUTES); the agent door
                                lets it through by project=
+  POST /headless?project=LANE&kind=KIND&op=OP -> the lane's operator makes a
+                               hidden turn ticket (see hidden tickets) for a
+                               turn of its agent's that has no card, the moment
+                               a subagent starts in it, so no subagent runs tied
+                               to nothing. KIND is one lowercase word for the
+                               turn (handoff, wake, ...), never request; OP
+                               names the operation, made once for the ticket,
+                               so a retry answers from the receipt and one turn
+                               makes one ticket. Answers {"ok": true, "id":
+                               "h12"}. Refused as /live-work is (agent only,
+                               the operator's mark, a project of this board, the
+                               key's own project at the door, never a project on
+                               a server through this Mac's port). The ticket is
+                               green only while /live-work lists it. A route of
+                               its own, so a board older than this answers it
+                               as no route and the operator ties nothing to it
+  POST /request?box=ID&as=new|same&agent=NAME -> the lane's agent says whether
+                               the message it answers on an Omni ticket carries
+                               on the request before it (as=same: the person's
+                               go for the request's next phase, or their answer
+                               to a question about it) or starts a separate one
+                               (as=new, while work of the earlier one still
+                               runs). The board opens a request on its own rule
+                               when the person writes after the agent's answer
+                               with nothing running; with no call that rule
+                               stands. Answers {"ok": true, "request": the
+                               current request's id, "unchanged": bool,
+                               "opened": id or null, "joined": id or null}.
+                               400 for a card that is no Omni ticket or an as=
+                               other than new or same, 403 for a page and for a
+                               name other than the lane's agent's. The Omni
+                               ticket's clock reads the current request's work
+                               time (see hidden tickets)
   POST /ping?box=ID         -> kept for agents from before the lane rule: it
                                changes nothing on the card and, like any
                                request an agent makes on its lane's cards,
@@ -1866,7 +1899,18 @@ Endpoints:
                                transcript (read by the page view's reply
                                history and the dormant chat in magic box 3); a
                                user message an agent sent for the reader
-                               carries by and agent
+                               carries by and agent. With a hidden ticket's id
+                               in box (see hidden tickets) it reads the ticket:
+                               its own rows (kind ticket, ticket.event,
+                               ticket.time, ticket.merge, each with the fields
+                               it has) and, for a request ticket, the host's
+                               messages inside its span of time, in the order
+                               written, and the answer adds "ticket": {id,
+                               kind, host, opened, current, seconds, merged,
+                               joined} while the ticket is in the list. The
+                               agent door lets a lane's agent read the tickets
+                               of its lane. A ticket gone from the list answers
+                               its own rows alone
   GET  /history?box=ID      -> {"replies": [...]}: one card's older final
                                replies, oldest first, without the one the card
                                is showing and without its progress notes, at
@@ -4244,7 +4288,7 @@ LANE_ROUTES = {
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
     "/worker-card/move": "project",
-    "/live-work": "project", "/sound": "box",
+    "/live-work": "project", "/headless": "project", "/request": "box", "/sound": "box",
     "/rule": "box", "/rules": "box", "/rule/cancel": "box", "/rule/pause": "box", "/rule/resume": "box",
     "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project", "/bin": "box",
 }
@@ -5475,6 +5519,16 @@ def _migrate() -> None:
                      and isinstance(e["card"].get("id"), str)]
     binned = {id(e["card"]) for e in _state["bin"]}
     _state["boxes"].extend(e["card"] for e in _state["bin"])
+    # hidden tickets (2026-11-29, see the section of that name): a board from
+    # before them has none and counts from h1, and an entry that is not a ticket
+    # is dropped. Unlike the Bin's cards, a ticket rides through none of the
+    # upgrades below: every field one has is made by the version that made it
+    tickets = _state.get("headless")
+    _state["headless"] = [t for t in (tickets if isinstance(tickets, list) else [])
+                          if isinstance(t, dict) and isinstance(t.get("id"), str) and TICKET_ID.fullmatch(t["id"])]
+    counted = _state.get("next_hid")
+    counted = counted if isinstance(counted, int) and not isinstance(counted, bool) and counted >= 1 else 1
+    _state["next_hid"] = max([counted] + [int(t["id"][1:]) + 1 for t in _state["headless"]])
     _move_card_project_field()
     # lanes come from data, not code: the built-in facilitator, the lanes named
     # in run.config.json, the stored project lanes, and any lane a saved card
@@ -6252,6 +6306,7 @@ def _remove_empty_meta_box(box: dict) -> str:
     _drop_links(box)
     _rules_orphaned(box)
     _history_gone_with(box)
+    _tickets_gone_with(box)
     # its magic box goes with it, once the save that removes the card lands
     if box.get("magic"):
         _magic_sweep_due.append(bid)
@@ -6360,6 +6415,7 @@ def _bin_expire(now: float | None = None) -> list:
         _drop_links(card)
         _rules_orphaned(card)
         _history_gone_with(card)
+        _tickets_gone_with(card)
         if card.get("magic"):
             _magic_sweep_due.append(card["id"])
         _log("expire", card["id"], card.get("title", ""), event_lane=card.get("project", "facilitator"))
@@ -6367,16 +6423,184 @@ def _bin_expire(now: float | None = None) -> list:
 
 
 def _bin_clock() -> None:
-    """The Bin's daily check, for a board that stays up for days."""
+    """The Bin's daily check, for a board that stays up for days; it keeps the
+    hidden tickets' list short on the same clock (_tickets_expire)."""
     while not _STOPPING.wait(BIN_CHECK_EVERY):
         with _lock:
-            if _bin_expire():
+            if bool(_bin_expire()) | _tickets_expire():
                 _save()
 
 
 def _section_name(card: dict) -> str:
     """The section a card sits in, as the Bin and the links name it."""
     return _section_of(card) or "doing"
+
+
+# ---- hidden tickets -----------------------------------------------------------
+# A subagent never runs tied to nothing, and an Omni ticket holds many separate
+# requests: the board keeps a hidden ticket for each, beside the cards and never
+# among them. _state["headless"] is the list, each ticket a card-shaped record
+# with an id of its own (h plus _state["next_hid"], so card numbers never jump and
+# the operator tells a ticket by its id alone). Every reading, list, search,
+# title, link, push, chime and count is built from _state["boxes"] or the Bin, so
+# none of them can show, ring or count a ticket, and the agent routes that find a
+# card with _box() refuse a ticket's id as an unknown card. The routes that reach
+# a ticket on purpose are /headless (the operator makes one), /request (the agent
+# says whether a message goes on the request before it), /thread (reads one),
+# /live-work (the operator's list raises a turn ticket's flag and carries its
+# worker and turn events) and the door's lane check (_remote_ticket_lane).
+#
+# Two kinds. A request ticket (kind "request") is opened by the board for each
+# request on an Omni ticket, or by the agent's call: its host is the Omni ticket,
+# whose card names its current request in box["request"]; it is green while its
+# host is green and it is the host's current request, and its messages are the
+# host's within its span of time (start up to the next request's start). A turn
+# ticket (any other kind: handoff, switch, wind-down, background, helper, wake,
+# ties, unplaced, cycle, loose) is made by the operator for a turn of the agent's
+# that has no card, the moment a subagent starts in it: it has no host and is
+# green while the operator lists it in /live-work, its flag raised as a card's is.
+#
+# A ticket's record: id, kind, project (its lane), ts (made), by (board, agent or
+# operator), agent (the code name, when one made it), green_ts (its current green
+# stretch began), green_sum (its earlier stretches, in seconds), ended (a
+# request: when it stopped being current; a turn ticket: when its last stretch
+# closed); a request ticket also host, start, prev (the request before it on the
+# host), merged (the request it was joined into), joined (the requests joined into
+# it) and workers (the IDs of the host's workers started while it was current,
+# newest REQUEST_WORKERS_KEPT); a turn ticket also flag (the operator lists it).
+# Its rows in the transcript are kinds no reader of the person's things counts:
+# ticket (made), ticket.event (a worker's or a turn's start or end), ticket.time
+# (a green stretch, from and to) and ticket.merge (joined into another).
+# A ticket that ended HEADLESS_KEEP_DAYS ago, or whose host is gone, leaves the
+# list; its rows stay for good.
+TICKET_ID = re.compile(r"h[1-9][0-9]*")
+TICKET_KIND = re.compile(r"[a-z][a-z-]{0,23}")
+HEADLESS_KEEP_DAYS = 7
+HEADLESS_KEEP = HEADLESS_KEEP_DAYS * 86400
+REQUEST_WORKERS_KEPT = 50
+
+
+def _tickets() -> list:
+    """The hidden tickets, the list itself; a missing or malformed one reads
+    empty. Callers hold _lock."""
+    tickets = _state.get("headless")
+    if not isinstance(tickets, list):
+        tickets = _state["headless"] = []
+    return tickets
+
+
+def _ticket(tid) -> dict | None:
+    """The ticket with that id, or None (a card's id, or one dropped from the
+    list). Callers hold _lock."""
+    if not isinstance(tid, str) or not TICKET_ID.fullmatch(tid):
+        return None
+    return next((t for t in _tickets() if t.get("id") == tid), None)
+
+
+def _ticket_lane(t: dict) -> str:
+    """The lane a ticket belongs to: a request ticket's host's lane while the
+    host is on the board or in the Bin (a card can change its project), else the
+    lane the ticket was made in. Callers hold _lock."""
+    host = _followup_card(t["host"]) if t.get("host") else None
+    return (host or t).get("project", "facilitator")
+
+
+def _new_ticket(kind: str, project: str, by: str, agent: str = "", **fields) -> dict:
+    """Make one ticket and log its ticket row. A field given as None is left
+    off, so a record and a row carry only what they have. Callers hold _lock
+    and save."""
+    fields = {k: v for k, v in fields.items() if v is not None}
+    t = {"id": f"h{_state['next_hid']}", "kind": kind, "project": project, "ts": time.time(), "by": by,
+         "green_sum": 0.0, **({"agent": agent} if agent else {}), **fields}
+    _tickets().append(t)
+    _state["next_hid"] += 1
+    _log("ticket", t["id"], "", ticket=kind, by=by, project=project, **({"agent": agent} if agent else {}),
+         **{k: fields[k] for k in ("host", "start", "prev") if k in fields})
+    return t
+
+
+def _ticket_close(t: dict, now: float) -> bool:
+    """End a ticket's current green stretch: its length joins green_sum and a
+    ticket.time row says when it ran. True when there was one to end. Callers
+    hold _lock and save."""
+    since = t.pop("green_ts", None)
+    if not since:
+        return False
+    t["green_sum"] = t.get("green_sum", 0.0) + max(0.0, now - since)
+    _log("ticket.time", t["id"], "", **{"from": since, "to": now})
+    return True
+
+
+def _ticket_row(t: dict, what: str, state: str, worker: str = "", how: str = "") -> None:
+    """One ticket.event row on a ticket: a worker's or a turn's start or end, the
+    worker's ID and how it ended when there are any. Callers hold _lock and save."""
+    _log("ticket.event", t["id"], "", what=what, state=state,
+         **({"worker": worker} if worker else {}), **({"how": how} if how else {}))
+
+
+def _tickets_gone_with(card: dict) -> None:
+    """Drop every ticket whose host is the card that is deleted for good. Their
+    rows stay, as the deleted card's do. Callers hold _lock and save."""
+    _state["headless"] = [t for t in _tickets() if t.get("host") != card["id"]]
+
+
+def _tickets_expire(now: float | None = None) -> bool:
+    """Drop the tickets that are no use: one whose host is on neither the board
+    nor the Bin, and one that ended HEADLESS_KEEP_DAYS ago or more (a turn ticket
+    that never turned green counts from when it was made), has no green stretch
+    open and is no card's current request. True when one went. Their rows stay.
+    Callers hold _lock and save."""
+    now = time.time() if now is None else now
+    cards = _state["boxes"] + [e["card"] for e in _bin_entries()]
+    hosts = {c["id"] for c in cards}
+    current = {c.get("request") for c in cards}
+    kept = [t for t in _tickets()
+            if not (t.get("host") and t["host"] not in hosts)
+            and not (not t.get("green_ts") and t["id"] not in current
+                     and now - (t.get("ended") or t.get("ts") or now) >= HEADLESS_KEEP)]
+    gone = len(kept) != len(_tickets())
+    if gone:
+        _state["headless"] = kept
+    return gone
+
+
+def _current_request(card: dict) -> dict | None:
+    """The request ticket an Omni ticket is on now, or None: the card has no
+    Omni title, names none, or names one that is gone from the list or is not
+    its own. Callers hold _lock."""
+    if _omni_number(card.get("title", "")) is None:
+        return None
+    t = _ticket(card.get("request"))
+    return t if t is not None and t.get("kind") == "request" and t.get("host") == card["id"] else None
+
+
+def _request_due(card: dict) -> bool:
+    """Whether a message that lands on the card now starts a new request (the
+    board's own rule, which the agent may correct with POST /request): the card
+    is an Omni ticket, and either it is on no request that is in the list, or the
+    agent's answer is its newest word and nothing holds it (_answer_in, and not
+    _green_now), which is the person writing again after the answer with
+    nothing running. Read before the message is put on the card. Callers hold
+    _lock."""
+    if _omni_number(card.get("title", "")) is None:
+        return False
+    return _current_request(card) is None or (_answer_in(card) and not _green_now(card))
+
+
+def _request_open(card: dict, by: str, agent: str, start: float) -> dict:
+    """Open a request on an Omni ticket: the one it was on, if any, ends (its
+    green stretch closes and it gets its ended time) and the card names the new
+    one, whose messages are the card's from start on. Callers hold _lock and
+    save."""
+    now = time.time()
+    prev = _current_request(card)
+    if prev is not None:
+        _ticket_close(prev, now)
+        prev["ended"] = now
+    t = _new_ticket("request", card.get("project", "facilitator"), by, agent, host=card["id"], start=start,
+                    prev=prev["id"] if prev else None)
+    card["request"] = t["id"]
+    return t
 
 
 # ---- links between cards ------------------------------------------------------
@@ -7513,6 +7737,9 @@ def _get_titles(q: Query, _):
 # cards hang under it (children, the same, in board order) and when the person
 # pinned it (pinnedTs, 0 when not), read from the join (_nest_parent) and from
 # pinned_ts and kept nowhere else; GET /links/all gives each of its cards the same.
+# An Omni ticket's /props also names its current request (request: the id of the
+# hidden ticket GET /thread reads, or null; see hidden tickets), read from the
+# card's own box["request"].
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
 
@@ -7858,6 +8085,11 @@ def _expire_lists() -> bool:
         if b.get("flag") and b.get("project", "facilitator") in lapsed:
             b["flag"] = False
             moved = True
+    # a hidden turn ticket's flag comes down with a card's
+    for t in _tickets():
+        if t.get("flag") and _ticket_lane(t) in lapsed:
+            t["flag"] = False
+            moved = True
     return moved
 
 
@@ -7931,8 +8163,8 @@ def _green_track(now: float | None = None) -> bool:
     counts again from there. Green is worked out from many facts at once (a
     flag, a claim, a state, the lane staying in touch), so it is read here, in
     the one place every change is saved (_save) and again by the sweep, which
-    covers a change nothing saved. True when a card was stamped or cleared.
-    Callers hold _lock."""
+    covers a change nothing saved. True when a card or a hidden ticket was
+    stamped or cleared. Callers hold _lock."""
     now = time.time() if now is None else now
     moved = False
     for b in _state["boxes"]:
@@ -7943,7 +8175,55 @@ def _green_track(now: float | None = None) -> bool:
         elif "green_ts" in b:
             del b["green_ts"]
             moved = True
+    # the hidden tickets the same way (_ticket_green): a stretch that begins is
+    # dated, one that ends is added to the ticket's time (_ticket_close), and the
+    # ticket.time rows ride in the save this runs in. A turn ticket's last
+    # stretch closing is when it ended
+    cards = {b["id"]: b for b in _state["boxes"]}
+    for t in _tickets():
+        if _ticket_green(t, cards):
+            if not t.get("green_ts"):
+                t["green_ts"] = now
+                if t.get("kind") != "request":
+                    t.pop("ended", None)
+                moved = True
+        elif t.get("green_ts"):
+            _ticket_close(t, now)
+            if t.get("kind") != "request":
+                t["ended"] = now
+            moved = True
     return moved
+
+
+def _ticket_green(t: dict, cards: dict | None = None) -> bool:
+    """Whether a hidden ticket is green now. A request ticket is while its host
+    is on the board, still has an Omni title, names this ticket as its current
+    request and is shown green (_green_shown), so a card in the Bin, one
+    renamed away from Omni, and a request that is no longer the current one
+    are not. A turn ticket is while the operator lists it (its flag) and its
+    lane's flags count (_lane_flags_live), the rule a card's flag follows
+    (_flag_live). cards is {id: card} when the caller has it. Callers hold
+    _lock."""
+    if t.get("kind") == "request":
+        host = (cards if cards is not None else {b["id"]: b for b in _state["boxes"]}).get(t.get("host"))
+        return (host is not None and _omni_number(host.get("title", "")) is not None
+                and host.get("request") == t["id"] and _green_shown(host))
+    return bool(t.get("flag")) and _lane_flags_live(_ticket_lane(t))
+
+
+def _green_since(b: dict) -> float:
+    """What the pages count a card's green time from (greenTs): the card's own
+    green_ts, except for an Omni ticket whose current request is green and has
+    worked before (an agent said, with as=same, that the person's go carries
+    the request on), whose clock shows the whole request's work time across its
+    stretches: the stretch's start less the time already worked. Both readings
+    use it, so the Mac and the phone agree. Callers hold _lock."""
+    since = b.get("green_ts", 0)
+    t = _ticket(b.get("request")) if since else None
+    if (t is not None and t.get("kind") == "request" and t.get("host") == b["id"] and t.get("green_ts")
+            and _omni_number(b.get("title", "")) is not None):
+        return t["green_ts"] - t.get("green_sum", 0.0)
+    return since
 
 
 def _section_of(b: dict) -> str | None:
@@ -8641,6 +8921,10 @@ def _sweep(persist: bool = True) -> bool:
         if b["state"] in GREEN and not _flag_live(b):
             _handover(b)
             b["state"] = _rest(b)
+            moved = True
+    for t in _tickets():
+        if t.get("flag") and not _lane_flags_live(_ticket_lane(t)):
+            t["flag"] = False
             moved = True
     moved = _green_track() or moved
     # a move an agent asked for under its claim, made once the claim has
@@ -9706,8 +9990,10 @@ def _phone_box(b: dict) -> dict:
         "writing": _claim_paints(b),
         "bg": _flag_live(b), "state": _shown(b),
         # when the card turned green, 0 while it is not: the pages show the time
-        # since it, in place of the spinner, after the spinner's first two minutes
-        "greenTs": b.get("green_ts", 0),
+        # since it, in place of the spinner, after the spinner's first two minutes.
+        # An Omni ticket whose current request has worked before reads that much
+        # earlier, so its clock shows the request's whole work time (_green_since)
+        "greenTs": _green_since(b),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -10094,8 +10380,10 @@ def _ui_state() -> dict:
                 # machine's state through the shelf mask, beside the raw
                 # flags above so the page never has to reconcile them
                 "state": _shown(b),
-                # when the card turned green, 0 while it is not (_green_track)
-                "greenTs": b.get("green_ts", 0),
+                # when the card turned green, 0 while it is not (_green_track); an
+                # Omni ticket's current request reads earlier by the time it has
+                # worked already (_green_since)
+                "greenTs": _green_since(b),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
@@ -10753,7 +11041,52 @@ def _get_fresh(q: Query, _):
                                 **({"ack": receipt} if receipt else {})})
 
 
+# the kinds of a hidden ticket's own rows (hidden tickets), which /thread reads on a
+# ticket and no reader of a card's thread counts
+TICKET_ROWS = ("ticket", "ticket.event", "ticket.time", "ticket.merge")
+TICKET_ROW_FIELDS = ("ticket", "host", "start", "by", "agent", "what", "state", "worker", "how",
+                     "from", "to", "into")
+
+
+def _ticket_scope(tid: str) -> dict:
+    """What GET /thread reads for a hidden ticket's id (hidden tickets): the ids
+    whose own rows it shows (the ticket and every request joined into it; a
+    ticket gone from the list shows its own alone), and, for a request ticket
+    still in the list, its host and its span of the host's messages, from its
+    start up to the start of the next request of the host that is not joined
+    into another (open ended for the current one), so a joined request's messages,
+    which fall inside its span, come with it. summary is the answer's "ticket"
+    entry, None for a ticket gone from the list. Callers hold _lock."""
+    t = _ticket(tid)
+    if t is None:
+        return {"ids": {tid}, "host": None, "from": 0.0, "to": None, "summary": None, "lane": None}
+    host, begin, end = None, 0.0, None
+    if t.get("kind") == "request" and t.get("host"):
+        host = t["host"]
+        begin = t.get("start", t.get("ts", 0.0))
+        later = [o.get("start", o.get("ts", 0.0)) for o in _tickets()
+                 if o.get("kind") == "request" and o.get("host") == host and not o.get("merged")
+                 and o.get("start", o.get("ts", 0.0)) > begin]
+        end = min(later) if later else None
+        card = _followup_card(host)
+        current = card is not None and card.get("request") == tid
+    else:
+        current = bool(t.get("green_ts"))
+    now = time.time()
+    seconds = t.get("green_sum", 0.0) + (max(0.0, now - t["green_ts"]) if t.get("green_ts") else 0.0)
+    return {"ids": {tid, *t.get("joined", [])}, "host": host, "from": begin, "to": end, "lane": _ticket_lane(t),
+            "summary": {"id": tid, "kind": t.get("kind"), "host": host, "opened": t.get("ts"), "current": current,
+                        "seconds": seconds, "merged": t.get("merged"), "joined": list(t.get("joined", []))}}
+
+
 def _get_thread(q: Query, _):
+    """A card's last n user, agent and note messages, oldest first (GET /thread,
+    the endpoint text at the top). Asked with a hidden ticket's id, it reads the
+    ticket instead (_ticket_scope): the ticket's own rows (opened, a worker's or a
+    turn's start and end, a green stretch, joined) and, for a request ticket,
+    the host's messages inside its span, all in the order they were written, and
+    the answer adds "ticket": {id, kind, host, opened, current, seconds, merged,
+    joined} while the ticket is in the list."""
     tbid = q.one("box")
     try:
         n = int(q.one("n", "60"))
@@ -10762,9 +11095,12 @@ def _get_thread(q: Query, _):
     out = []
     legacy_reply_rows = True
     seen_ops: set = set()
+    scope = None
     with _lock:
         thread_card = _box(tbid)
-    thread_lane = thread_card.get("project", "facilitator") if thread_card else None
+        if thread_card is None and TICKET_ID.fullmatch(tbid or ""):
+            scope = _ticket_scope(tbid)
+    thread_lane = thread_card.get("project", "facilitator") if thread_card else scope["lane"] if scope else None
     try:
         with TRANSCRIPT_PATH.open() as f:
             for line in f:
@@ -10777,7 +11113,16 @@ def _get_thread(q: Query, _):
                 if _is_reply_schema_boundary(e):
                     legacy_reply_rows = False
                     continue
-                if e.get("box") == tbid and e.get("kind") in ("user", "agent", "note"):
+                if scope is not None and e.get("box") in scope["ids"] and e.get("kind") in TICKET_ROWS:
+                    out.append({"kind": e["kind"], "ts": e.get("ts", 0), "text": e.get("text", ""),
+                                **{k: e[k] for k in TICKET_ROW_FIELDS if k in e}})
+                    continue
+                if scope is None:
+                    mine = e.get("box") == tbid
+                else:
+                    mine = (scope["host"] is not None and e.get("box") == scope["host"]
+                            and scope["from"] <= e.get("ts", 0) and (scope["to"] is None or e.get("ts", 0) < scope["to"]))
+                if mine and e.get("kind") in ("user", "agent", "note"):
                     # a row written twice under one operation id is one event
                     # that a crash between the append and the save made the
                     # retry append again; it is read once
@@ -10815,7 +11160,7 @@ def _get_thread(q: Query, _):
                     out.append(item)
     except FileNotFoundError:
         pass
-    return 200, {"messages": out[-n:]}
+    return 200, {"messages": out[-n:], **({"ticket": scope["summary"]} if scope and scope["summary"] else {})}
 
 
 def _get_history(q: Query, _):
@@ -13939,7 +14284,12 @@ def _post_send(q: Query, text: str):
         # a message written before it was filed from one written after
         if stay:
             msg["stay"] = True
+        # on an Omni ticket the message may start a new request (the board's own
+        # rule, hidden tickets), worked out while the card is as it was before it
+        opens = _request_due(box)
         box["pending"].append(msg)
+        if opens:
+            _request_open(box, "board", "", msg["ts"])
         # the person's words answer a step waiting for their OK: the button they
         # tapped, or words (which count as No) for any other message of theirs
         if waiting is not None:
@@ -16454,6 +16804,9 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
 # one card in one save make one event. The events other sources make (git, the
 # operator's report, the settled and done events derived from them) join the
 # same queue through _event_make, from a stretch of the board's lock that saves.
+# An operator event that names a hidden ticket is no card's: it is written on
+# the ticket as a ticket.event row and makes no event, so no rule ever sees a
+# ticket (see hidden tickets, _operator_events).
 #
 # Matching. _save, before it writes, matches the queued events with the rules
 # on every card, the Bin's too (_rules_match): each rule that fits gets a
@@ -18443,15 +18796,25 @@ def _operator_events(lane: str, events: list, picture: dict) -> bool:
     rules), each only once: one whose n is not above the last taken for the
     lane's run was taken already. A worker stopped or cut off keeps its card
     from settling until the agent takes a turn on it again. Events of a card
-    that is not on the board, or is another lane's, are let go. Caller holds
-    _lock and saves; True when an event was made."""
+    that is not on the board, or is another lane's, are let go. An event that
+    names a hidden turn ticket of the lane is written on the ticket (a
+    ticket.event row) and makes no board event, since no rule ever sees a ticket;
+    one on an Omni ticket that has a current request is also written on a
+    request ticket of it (_request_event). Caller holds _lock and saves; True
+    when an event was made or a ticket's row written."""
     made = False
     for e in sorted(events, key=lambda e: e["n"]):
         if e["n"] <= picture["n"]:
             continue
         picture["n"] = e["n"]
         card = _followup_card(e["card"])
-        if card is None or card.get("project", "facilitator") != lane:
+        if card is None:
+            ticket = _ticket(e["card"])
+            if ticket is not None and ticket.get("kind") != "request" and _ticket_lane(ticket) == lane:
+                _ticket_row(ticket, e["what"], e["state"], e.get("id") or "", e.get("how") or "")
+                made = True
+            continue
+        if card.get("project", "facilitator") != lane:
             continue
         kind = f'{e["what"]}.{e["state"]}'
         data = {"title": card.get("title", "")}
@@ -18464,7 +18827,30 @@ def _operator_events(lane: str, events: list, picture: dict) -> bool:
         elif e["state"] == "started":
             _unsettled.pop(card["id"], None)
         made = bool(_event_make(kind, card["id"], data, lane, "operator")) or made
+        made = _request_event(card, e) or made
     return made
+
+
+def _request_event(card: dict, e: dict) -> bool:
+    """One operator event written on the request ticket of an Omni ticket it
+    belongs to: a worker's start on the current request, which also keeps the
+    worker's ID in its workers (the newest REQUEST_WORKERS_KEPT); a worker's end
+    on the request whose workers hold the ID, else the current one; a turn's
+    start or end on the current one. True when a row was written (the card has
+    no current request, or is no Omni ticket, otherwise). Callers hold _lock and
+    save."""
+    current = _current_request(card)
+    if current is None:
+        return False
+    target, worker = current, e.get("id") or ""
+    if e["what"] == "worker" and worker:
+        if e["state"] == "started":
+            current["workers"] = [w for w in current.get("workers", []) if w != worker][-(REQUEST_WORKERS_KEPT - 1):] + [worker]
+        else:
+            target = next((t for t in _tickets() if t.get("kind") == "request" and t.get("host") == card["id"]
+                           and worker in t.get("workers", [])), current)
+    _ticket_row(target, e["what"], e["state"], worker, e.get("how") or "")
+    return True
 
 
 def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> bool:
@@ -18507,7 +18893,10 @@ def _post_live_work(q: Query, text: str):
     other card of the lane gets its flag lowered, and the sweep that follows
     ends the green of each, handing over the turn a reply deferred under it.
     Ids that are not on the board, are of another lane or are in the Bin are
-    left alone. The answer names the last reply of each card it took
+    left alone, except the lane's hidden turn tickets (hidden tickets): they
+    have their flag raised the same way, and their green is no card's, so no
+    card changes for them. A ticket entering or leaving the turns writes a
+    ticket.event row. The answer names the last reply of each card it took
     (replies), for the operator to see that a result it waits to post can no
     longer be. A list is kept for the lane with its run and seq (_live_work);
     one of the same run with a seq no higher than the last taken is stale and
@@ -18558,6 +18947,7 @@ def _post_live_work(q: Query, text: str):
         if last is not None and last["run"] == run and seq <= last["seq"]:
             return 200, {"ok": True, "stale": True}
         again = last is not None and last["run"] == run
+        before_turns = last["turns"] if again else set()
         # turnsTold: the operator tells the cards its turns are open on (51 and later); for one that does not,
         # a card settles at the reply that ends its turn (_post_reply)
         _live_work[project] = {"run": run, "seq": seq, "at": _lane_now(), "cards": listed, "turns": set(turns),
@@ -18576,6 +18966,16 @@ def _post_live_work(q: Query, text: str):
                 b["flag"] = False
                 _log("workdone", b["id"], "")
                 moved = True
+        # the lane's hidden turn tickets follow the list as the cards do, and the
+        # turns the list names that came or went are written on them
+        turn_tickets = {t["id"]: t for t in _tickets() if t.get("kind") != "request" and _ticket_lane(t) == project}
+        for t in turn_tickets.values():
+            if bool(t.get("flag")) != (t["id"] in listed):
+                t["flag"] = t["id"] in listed
+                moved = True
+        for tid in sorted((before_turns ^ set(turns)) & set(turn_tickets)):
+            _ticket_row(turn_tickets[tid], "turn", "started" if tid in turns else "ended")
+            moved = True
         # the sweep ends the green of each card taken off, handing over a deferred turn
         moved = _sweep(persist=False) or moved
         moved = _settle_checks(project, last if again else None, _live_work[project], events) or moved
@@ -18586,6 +18986,112 @@ def _post_live_work(q: Query, text: str):
             _save()
         replies = {bid: (_box(bid) or {}).get("reply_id", "") for bid in taken}
         return 200, {"ok": True, "cards": sorted(taken), "replies": replies}
+
+
+def _post_headless(q: Query, text: str):
+    """The lane's operator makes a hidden turn ticket (POST /headless, the
+    endpoint text at the top): for a turn of the agent's that has no card, the
+    moment a subagent starts in it, so the subagent never runs tied to nothing.
+    Refused as /live-work is: no agent key (403), no operator mark while the
+    board asks for its key (403), no project or one not on the board (400), at
+    the agent door a project other than the key's (403), and on this Mac's port a
+    project that lives on a paired server (403, its tickets come through the
+    door). Also: no op= (400: the operation is made once for the ticket, so a
+    retry under it answers from the receipt and one turn makes one ticket), and
+    a kind= that is not a lowercase word, or is request (400: request tickets
+    are the board's). Answers {"ok": true, "id": the ticket's}. The ticket is
+    green only while the operator lists it in /live-work."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    if not q.operator and _board_lock:
+        return 403, {"error": "only Facilitator's operator makes a hidden ticket"}
+    project = q.one("project")
+    if not project:
+        return 400, {"error": "name your project with project=YOURLANE"}
+    if project not in LANES:
+        return 400, {"error": f"there is no project {project} on this board"}
+    if q.remote_lane is not None:
+        if q.remote_lane != project:
+            return 403, {"error": "this key is for another project"}
+    elif _lane_server(project):
+        return 403, {"error": "that project's operator is on its server: its tickets come through the agent door"}
+    if not q.one("op"):
+        return 400, {"error": "name the operation with op=, made once for the ticket"}
+    kind = q.one("kind")
+    if not TICKET_KIND.fullmatch(kind) or kind == "request":
+        return 400, {"error": "kind is one lowercase word for the turn, such as handoff or wake"}
+    with _lock:
+        t = _new_ticket(kind, project, "operator")
+        _op_here()
+        _save()
+        return 200, {"ok": True, "id": t["id"]}
+
+
+def _post_request(q: Query, text: str):
+    """The lane's agent says whether the message it is answering on an Omni
+    ticket goes on the request before it or starts a separate one (POST
+    /request?box=ID&as=new|same&agent=NAME, the endpoint text at the top),
+    correcting the board's own rule (_request_due) when that is wrong; with no
+    call the rule stands. Refused: no agent key (403), no card or one that is
+    not an Omni ticket (400, requests are kept for Omni tickets only), an as=
+    that is not new or same (400), and a name other than the lane's agent's when
+    its listen call has named one (403, as /worker-card says it). With cur the
+    current request and since when the agent last replied on the card:
+      as=new   when cur was opened after since, nothing changes, since it already
+               is a new request since the agent's last reply; otherwise a new
+               request opens, its messages those since the oldest the agent has
+               not answered (else from now), the one before it ending
+      as=same  when the board opened cur after since and the request before it is
+               still in the list, is the card's own and is not joined into
+               another, the two become one: the earlier one is the current
+               request again, with the time of both and the workers of both,
+               and cur is marked joined into it; otherwise nothing changes
+    Answers {"ok": true, "request": the current request's id or null,
+    "unchanged": bool, "opened": id or null, "joined": id or null}. Saved only
+    when something changed."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    way = q.one("as")
+    if way not in ("new", "same"):
+        return 400, {"error": "as is new, for a message that starts a separate request, or same, for one that "
+                              "carries on the request before it"}
+    bid, name = q.one("box"), _agent_cut(q.one("agent"))
+    with _lock:
+        box = _box(bid)
+        if box is None or _omni_number(box.get("title", "")) is None:
+            return 400, {"error": f"card {bid} is not an Omni ticket: requests are kept for Omni tickets only"}
+        known = _lane_agent(box.get("project", "facilitator"))
+        if known and known != name:
+            return 403, {"error": f"{name} is not this project's agent, which is {known}: name yourself with the "
+                                  "code name the operator gave you. A worker does not make this call."}
+        cur, since = _current_request(box), box.get("agent_ts", 0)
+        opened = joined = None
+        if way == "new":
+            if cur is None or cur.get("ts", 0) <= since:
+                waiting = [m["ts"] for m in box.get("pending", []) if m.get("ts", 0) > since]
+                opened = _request_open(box, "agent", name, min(waiting) if waiting else time.time())["id"]
+        else:
+            prev = _ticket(cur.get("prev")) if cur is not None else None
+            if (cur is not None and cur.get("by") == "board" and cur.get("ts", 0) > since and prev is not None
+                    and prev.get("host") == box["id"] and not prev.get("merged")):
+                now = time.time()
+                _ticket_close(prev, now)
+                _ticket_close(cur, now)
+                prev["green_sum"] = prev.get("green_sum", 0.0) + cur.get("green_sum", 0.0)
+                prev.pop("ended", None)
+                prev["joined"] = [*prev.get("joined", []), cur["id"], *cur.get("joined", [])]
+                prev["workers"] = [*prev.get("workers", []), *cur.get("workers", [])][-REQUEST_WORKERS_KEPT:]
+                cur["merged"], cur["ended"] = prev["id"], now
+                box["request"] = prev["id"]
+                _log("ticket.merge", cur["id"], "", into=prev["id"], agent=name)
+                joined = cur["id"]
+        changed = opened is not None or joined is not None
+        if changed:
+            _op_here()
+            _save()
+        now_on = _current_request(box)
+        return 200, {"ok": True, "request": now_on["id"] if now_on else None, "unchanged": not changed,
+                     "opened": opened, "joined": joined}
 
 
 def _worker_card_fields(q: Query):
@@ -19487,6 +19993,8 @@ def _get_props(q: Query, _):
         return 200, {"id": bid, "title": card.get("title", ""),
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
+                     # an Omni ticket's current request, the id GET /thread reads (hidden tickets)
+                     "request": (_current_request(card) or {}).get("id"),
                      **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
                      **_sound_row(card), **_settled_row(card), **_nest_fields(card, _nest_kin(q))}
 
@@ -20592,6 +21100,15 @@ def _remote_box_lane(bid: str) -> str | None:
         return b.get("project", "facilitator") if b else None
 
 
+def _remote_ticket_lane(bid: str) -> str | None:
+    """The lane of a hidden ticket still in the list, None for any other id: what
+    the door asks to read a ticket's thread (GET /thread), since a ticket fails
+    _remote_box_lane."""
+    with _lock:
+        t = _ticket(bid)
+        return _ticket_lane(t) if t else None
+
+
 def _remote_bin_lane(bid: str) -> str | None:
     """The project of a card in the Bin, None for any other id: what the door
     asks to bring a card back, since a card in the Bin fails _remote_box_lane."""
@@ -20622,6 +21139,7 @@ class _RemoteBoard:
     """What RemoteGate asks of the board, each in its own short hold of the lock."""
     projects = staticmethod(_remote_projects)
     box_lane = staticmethod(_remote_box_lane)
+    ticket_lane = staticmethod(_remote_ticket_lane)
     bin_lane = staticmethod(_remote_bin_lane)
     lane_cards = staticmethod(_remote_lane_cards)
     wanted = staticmethod(_wanted_now)
@@ -25102,6 +25620,8 @@ ROUTES = [
     # not a state endpoint: it asks the lane's operator and waits, which no hold of the board's lock may
     Route("/worker-card/move", _endpoint(_with_op(_post_worker_card_move, "worker-card/move"), "text"), methods=["POST"]),
     Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
+    Route("/headless", _state_endpoint(_with_op(_post_headless, "headless"), "text"), methods=["POST"]),
+    Route("/request", _state_endpoint(_with_op(_post_request, "request"), "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),
     Route("/settle", _state_endpoint(_with_op(_post_settle, "settle"), "text"), methods=["POST"]),
@@ -25995,6 +26515,7 @@ def main() -> None:
                 if _waiting(b) and b["id"] not in _state["inbox"]:
                     _state["inbox"].append(b["id"])
             _bin_expire()   # cards past their 30 days in the Bin go for good
+            _tickets_expire()   # and the hidden tickets that ended a week ago
             _save()
         # a folder renamed while the board was down is followed before anything
         # answers, the operator's first poll included
