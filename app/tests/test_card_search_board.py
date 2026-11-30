@@ -142,9 +142,9 @@ class Sandbox:
             self.output.close()
             self.child = None
 
-    def _ask(self, method: str, path: str, body: str | None = None):
+    def _ask(self, method: str, path: str, body: str | None = None, headers: dict | None = None):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method,
-                                         data=None if body is None else body.encode())
+                                         data=None if body is None else body.encode(), headers=headers or {})
         try:
             with urllib.request.urlopen(request, timeout=10) as answer:
                 return answer.status, json.loads(answer.read() or b"null")
@@ -155,10 +155,14 @@ class Sandbox:
     def get(self, path: str):
         return self._ask("GET", path)
 
-    def post(self, path: str, body: str = ""):
-        status, answer = self._ask("POST", path, body)
+    def post(self, path: str, body: str = "", headers: dict | None = None):
+        status, answer = self._ask("POST", path, body, headers)
         assert status == 200, (path, status, answer)
         return answer
+
+    def page(self):
+        """The headers the board's own page sends, which the can that deletes for good asks for."""
+        return {"Origin": f"http://127.0.0.1:{self.port}", "Sec-Fetch-Site": "same-origin"}
 
     def search(self, **params):
         status, answer = self.get("/search?" + urllib.parse.urlencode(params))
@@ -215,6 +219,14 @@ class Board(unittest.TestCase):
         status, refused = box.get("/search?section=" + SECRET)
         self.assertEqual(status, 400)
         self.assertNotIn(SECRET, refused["error"])
+
+        # deleted for good from the Bin, the card leaves the index as it does after 30 days
+        box.post(f"/bin?box={made}")
+        box.until(lambda: box.ids(q="downpipe", section="bin") == [made])
+        box.post(f"/bin/delete?box={made}", headers=box.page())
+        box.until(lambda: box.ids(q="downpipe", section="bin") == [])
+        self.assertEqual(box.ids(q="downpipe"), [])
+        self.assertEqual(box.ids(q="fence"), ["1"], "the other card is still found")
 
         box.stop()
         logged = "".join(p.read_text(errors="replace") for p in box.logs.iterdir() if p.is_file())

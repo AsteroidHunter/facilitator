@@ -16,6 +16,7 @@ interface BinRestoreIconElement {
   textContent?: string;
   title?: string;
   innerHTML?: string;
+  disabled?: boolean;
   append(...k: BinRestoreIconElement[]): void;
   appendChild(k: BinRestoreIconElement): void;
   setAttribute(n: string, v: string): void;

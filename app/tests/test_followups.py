@@ -309,6 +309,19 @@ class Deleted(Base):
         self.assertIn(f'Rule {sid}: card m2 ("Second card") was deleted', self.texts()[0])
         self.assertEqual((self.kept(), self.tick()), ([], 0))
 
+    def test_the_card_deleted_from_the_bin_by_the_pages_can_tells_what_waits_on_it(self):
+        sid = self.follow()[1]["id"]
+        self.assertEqual(self.page("POST", "/bin", "box=m2")[0], 200)
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0, "a card only in the Bin fired it")
+        self.assertEqual(self.agent("POST", "/bin/delete", "box=m2")[0], 403, "an agent cannot")
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.page("POST", "/bin/delete", "box=m2")[0], 200)
+        self.assertEqual(self.saved_card()["schedules"][0]["ready"]["why"], "deleted")
+        self.assertEqual(self.tick(), 1)
+        self.assertIn(f'Rule {sid}: card m2 ("Second card") was deleted', self.texts()[0])
+        self.assertEqual((self.kept(), self.tick()), ([], 0))
+
     def test_an_empty_card_removed_tells_what_waits_on_it(self):
         self.follow()
         self.assertEqual(self.page("POST", "/close", "box=m2")[1]["action"], "deleted")
