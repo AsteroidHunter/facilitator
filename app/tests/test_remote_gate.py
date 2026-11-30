@@ -1230,6 +1230,30 @@ class DoorConnections(unittest.TestCase):
         proto, transport = self.take(self.other, ("127.0.0.1", 50000))
         self.assertIs(proto.transport, transport)
 
+    def test_a_close_after_the_caller_reset_ends_at_once(self):
+        # the caller's reset came between the answer's last write and the close:
+        # the half close fails as the system's shutdown does on a reset socket
+        class Reset:
+            closed = False
+
+            def is_closing(self):
+                return self.closed
+
+            def resume_reading(self):
+                pass
+
+            def write_eof(self):
+                raise OSError("Socket is not connected")
+
+            def close(self):
+                self.closed = True
+
+        transport = Reset()
+        stand_in = server._DoorTransport(transport, self.loop, lambda: True)
+        stand_in.close()
+        self.assertTrue(transport.closed)
+        self.assertIsNone(stand_in._timer)
+
     def test_a_connection_on_another_port_is_the_boards_own(self):
         proto, transport = self.take(self.other, ("127.0.0.1", 50000))
         self.assertFalse(transport.aborted)

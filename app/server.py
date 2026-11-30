@@ -26138,7 +26138,13 @@ class _DoorTransport:
         self.lingering = True
         self._left = DOOR_LINGER_BYTES
         self._transport.resume_reading()   # uvicorn may have paused it for a large body
-        self._transport.write_eof()
+        try:
+            self._transport.write_eof()
+        except OSError:
+            # the caller reset it just after the answer's last write, so the
+            # half close fails: there is nothing left to read for
+            self._end()
+            return
         self._timer = self._loop.call_later(DOOR_LINGER_WAIT, self._end)
 
     def discard(self, size: int) -> None:
