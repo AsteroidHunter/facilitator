@@ -818,8 +818,17 @@ Endpoints:
                                when the person asks; through a server's door, a
                                card of the key's own project that is in the Bin.
                                A card BIN_KEEP_DAYS in the Bin is deleted for good,
-                               checked when the board starts and once a day. The
-                               phone's bridge refuses all three Bin routes
+                               checked when the board starts and once a day.
+  POST /bin/delete?box=ID   -> delete a card in the Bin for good at once, the way
+                               its 30 days end: its links to and from other
+                               cards, the rules waiting on it, its reminders, its
+                               hidden tickets and its magic box go with it; its
+                               rows stay in the transcript. The Mac board's own
+                               page alone: an agent is refused (403), and no
+                               server's door or phone reaches it. A card not in
+                               the Bin, restored or already gone, is refused
+                               (400) and nothing changes. {ok, box, rev}. The
+                               phone's bridge refuses all four Bin routes
   POST /upload?name=F[&op=ID] -> body = raw attachment bytes; saves to data/uploads/ at
                                the top of the checkout (ignored by git, never
                                pushed), returns {"url": "/uploads/..."}
@@ -6333,7 +6342,8 @@ def _close_box(box: dict) -> str:
 # stays in the transcript, its attachments in the uploads folder and its magic
 # box in MAGIC_DIR, so a restore brings it back whole, where it was. After
 # BIN_KEEP_DAYS it is deleted for good: checked when the board starts and every
-# BIN_CHECK_EVERY seconds after.
+# BIN_CHECK_EVERY seconds after. The can beside Restore in Settings' Bin deletes
+# a card for good sooner, the same way (_bin_purge).
 BIN_KEEP_DAYS = 30
 BIN_KEEP = BIN_KEEP_DAYS * 86400
 BIN_CHECK_EVERY = 86400
@@ -6398,27 +6408,35 @@ def _restore_binned(entry: dict) -> dict:
     return card
 
 
+def _bin_purge(entry: dict, kind: str = "expire") -> None:
+    """Delete one card in the Bin for good: its entry, its quick note link, its
+    links to and from other cards, the rules waiting on it, its reminders, the
+    hidden tickets it hosts and, once the save lands, its magic box's files.
+    Its rows stay in the transcript. kind is the row it leaves: expire when its
+    BIN_KEEP_DAYS ran out, delete when the person's can in Settings did it.
+    Caller holds _lock and saves."""
+    _bin_entries().remove(entry)
+    card = entry["card"]
+    for note in _state.get("quicknotes", []):
+        if note.get("card") == card["id"]:
+            note["card"] = None
+    _drop_links(card)
+    _rules_orphaned(card)
+    _history_gone_with(card)
+    _tickets_gone_with(card)
+    if card.get("magic"):
+        _magic_sweep_due.append(card["id"])
+    _log(kind, card["id"], card.get("title", ""), event_lane=card.get("project", "facilitator"))
+
+
 def _bin_expire(now: float | None = None) -> list:
     """Delete for good every card that has been in the Bin BIN_KEEP_DAYS or
-    more: its record, its quick note link, its links to and from other cards
-    and, once the save lands, its magic box's files. Answers the ids it
-    deleted. Caller holds _lock and saves."""
+    more (_bin_purge). Answers the ids it deleted. Caller holds _lock and
+    saves."""
     now = time.time() if now is None else now
-    entries = _bin_entries()
-    gone = [e for e in entries if now - e.get("ts", now) >= BIN_KEEP]
+    gone = [e for e in _bin_entries() if now - e.get("ts", now) >= BIN_KEEP]
     for e in gone:
-        entries.remove(e)
-        card = e["card"]
-        for note in _state.get("quicknotes", []):
-            if note.get("card") == card["id"]:
-                note["card"] = None
-        _drop_links(card)
-        _rules_orphaned(card)
-        _history_gone_with(card)
-        _tickets_gone_with(card)
-        if card.get("magic"):
-            _magic_sweep_due.append(card["id"])
-        _log("expire", card["id"], card.get("title", ""), event_lane=card.get("project", "facilitator"))
+        _bin_purge(e)
     return [e["card"]["id"] for e in gone]
 
 
@@ -21695,6 +21713,27 @@ def _post_bin_restore(q: Query, text: str):
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
 
 
+def _post_bin_delete(q: Query, text: str):
+    # the person's can beside Restore in Settings' Bin: one card in the Bin
+    # deleted for good at once, the way its 30 days end (_bin_purge). The Mac
+    # board's own page alone: an agent is refused here, a server's door has no
+    # rule for it (operator_link.AGENT_ROUTES) and the phone's gate refuses it
+    # (bridge_gate.LOCAL_ONLY). Only the Bin is looked in, so a card on the
+    # board, restored a moment ago on another page, is never reached
+    if q.agent:
+        return 403, {"error": "only the board's own page deletes a card for good"}
+    if not (q.local and q.same_origin):
+        return 403, {"error": "origin refused"}
+    bid = q.one("box")
+    with _lock:
+        entry = _binned(bid)
+        if entry is None:
+            return 400, {"error": "not in the bin"}
+        _bin_purge(entry, "delete")
+        _save()
+        return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
+
+
 def _post_ws_goal(q: Query, text: str):
     lane = q.one("project")
     if lane not in LANES:
@@ -25693,6 +25732,7 @@ ROUTES = [
     Route("/bin", _state_endpoint(_get_bin), methods=["GET"]),
     Route("/bin", _state_endpoint(_post_bin, "text"), methods=["POST"]),
     Route("/bin/restore", _state_endpoint(_post_bin_restore, "text"), methods=["POST"]),
+    Route("/bin/delete", _state_endpoint(_post_bin_delete, "text"), methods=["POST"]),
     Route("/ws/goal", _state_endpoint(_post_ws_goal, "text"), methods=["POST"]),
     Route("/ws/task", _state_endpoint(_post_ws_task, "text"), methods=["POST"]),
     Route("/ws/current", _state_endpoint(_post_ws_current, "text"), methods=["POST"]),

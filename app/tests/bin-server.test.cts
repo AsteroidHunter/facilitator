@@ -3,7 +3,9 @@
 // queued messages and magic box, comes back whole and in place on a restore,
 // and is deleted for good after 30 days, checked when the board starts. An agent
 // bins a card, lists the Bin and restores a card when the person asks, as the
-// page does; its bin of a card that is green is refused and changes nothing.
+// page does; its bin of a card that is green is refused and changes nothing. The
+// board's own page deletes a card in the Bin for good at once, the way its 30 days
+// end, and nothing else; an agent is refused.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { readFile, readdir, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -21,7 +23,9 @@ async function noTypingHold({ app }: BoardFixtureFolders) {
 }
 
 let board: BoardFixture;
-before(async () => { board = await startBoard({ prepare: noTypingHold }); });
+// board_db.py is copied beside the server so the reminder history is kept, which a
+// delete for good must end for the reminders on the card
+before(async () => { board = await startBoard({ prepare: noTypingHold, extra: ["board_db.py"] }); });
 after(async () => { if (board) await board.stop(); });
 
 async function call<T = any>(method: string, route: string, body?: string): Promise<{ status: number; body: T }> {
@@ -52,6 +56,8 @@ const agentPost: (route: string, body?: string) => Promise<{ status: number; bod
   return { status: r.status, body: await r.json().catch(() => null) };
 };
 const wait = async () => (await agentGet("/wait?project=facilitator&timeout=1&agent=claude")).body;
+const transcript = async () => (await readFile(path.join(board.data, "transcript.jsonl"), "utf8"))
+  .split("\n").filter(Boolean).map(line => JSON.parse(line));
 
 // an agent's whole turn on one card: claim, confirm, read what is fresh, answer
 async function answer(id: string, words: string) {
@@ -229,10 +235,117 @@ test("an agent's bin of a card with a live working flag is refused with 409 unti
 test("bad ids are refused and the phone's bridge cannot reach the Bin", async () => {
   assert.equal((await call("POST", "/bin?box=nope")).status, 400);
   assert.equal((await call("POST", "/bin/restore?box=nope")).status, 400);
-  for (const [route, method] of [["/bin", "GET"], ["/bin", "POST"], ["/bin/restore", "POST"]]) {
+  assert.equal((await call("POST", "/bin/delete?box=nope")).status, 400);
+  for (const [route, method] of [["/bin", "GET"], ["/bin", "POST"], ["/bin/restore", "POST"], ["/bin/delete", "POST"]]) {
     const r = await fetch(`http://127.0.0.1:${board.port + 1}${route}?box=0`, { method });
     assert.equal(r.status, 404, `${method} ${route} through the phone's port`);
   }
+});
+
+// the cards a delete for good must leave alone: their records, but for the two
+// fields a card on the board loses when a card it linked to or waited on goes
+const withoutWhatTheGoneCardHeld = (boxes: BinServerSavedCard[], keep: string) =>
+  boxes.map(b => (b.id === keep ? { ...b, links: undefined, schedules: undefined, changed: undefined } : b));
+
+test("a card deleted for good from the Bin is gone with everything it held, and nothing else changes", async () => {
+  const keep = await make("Delete for good: stays on the board");
+  const id = await make("Delete for good: goes");
+  const other = await make("Delete for good: stays in the Bin");
+  await post(`/send?box=${id}`, "an answered question");
+  await answer(id, "its answer");
+  await post(`/send?box=${id}`, "a message still queued");
+  for (const box of [keep, id, other]) await post(`/magic?box=${box}&kind=text`, "the box of " + box);
+  await post(`/link?from=${keep}&to=${id}&agent=claude`);
+  await post(`/link?from=${id}&to=${keep}&agent=claude`);
+  const reminder = await agentPost(`/schedule?box=${id}&agent=claude`, JSON.stringify({ text: "look again", every: "1 hour" }));
+  assert.equal(reminder.status, 200, JSON.stringify(reminder.body));
+  const latest = new Date(Date.now() + 40 * 86400e3).toISOString().slice(0, 16);
+  const rule = await agentPost(`/schedule?box=${keep}&agent=claude`, JSON.stringify({ text: "start after it", after: id, latest }));
+  assert.equal(rule.status, 200, JSON.stringify(rule.body));
+  await post(`/bin?box=${id}`);
+  await post(`/bin?box=${other}`);
+  assert.ok((await magicFiles()).some(n => n.startsWith(id + "-")), "the card's magic box is kept while it is in the Bin");
+  const before = await saved();
+  const stayed = withoutWhatTheGoneCardHeld(before.boxes, keep);
+
+  const gone = await call("POST", `/bin/delete?box=${id}`);
+  assert.equal(gone.status, 200, JSON.stringify(gone.body));
+  assert.equal(gone.body.ok, true);
+  assert.equal(gone.body.box, id);
+  assert.deepEqual((await binList()).cards.map(c => c.id), [other], "it is out of the Bin and the other card is not");
+  const state = await saved();
+  assert.ok(!state.bin.some(e => e.card.id === id) && !state.boxes.some(b => b.id === id) && !state.inbox.includes(id));
+  assert.ok(state.bin.some(e => e.card.id === other), "the other card in the Bin is as it was");
+  assert.deepEqual(state.bin.filter(e => e.card.id === other), before.bin.filter(e => e.card.id === other));
+  assert.deepEqual(withoutWhatTheGoneCardHeld(state.boxes, keep), stayed, "the cards on the board are as before");
+  const kept: any = state.boxes.find(b => b.id === keep);
+  assert.ok(!JSON.stringify(kept.links ?? []).includes(id), "its link to the gone card went");
+  assert.equal(kept.schedules[0].ready.why, "deleted", "the rule waiting on the gone card is told");
+  // the sweep of its magic box files runs once the save has landed
+  for (let n = 0; n < 40 && (await magicFiles()).some(f => f.startsWith(id + "-")); n++) await new Promise(r => setTimeout(r, 50));
+  const files = await magicFiles();
+  assert.ok(!files.some(f => f.startsWith(id + "-")), "its magic box files are gone");
+  assert.ok(files.some(f => f.startsWith(keep + "-")) && files.some(f => f.startsWith(other + "-")), "the others' stay");
+  const keptLinks = (await call("GET", `/links?box=${keep}`)).body;
+  assert.ok(!JSON.stringify(keptLinks).includes(`"${id}"`), "no link on the other card names it, either way");
+  const history = (await agentGet(`/schedules/history?box=${id}`)).body.events;
+  assert.equal(history[0].event, "ended");
+  assert.equal(history[0].outcome, "card deleted", "its reminder is ended in the reminder history");
+  const rows = await transcript();
+  assert.ok(rows.some(r => r.kind === "delete" && r.box === id), "the board's record says the person deleted it");
+  assert.ok(rows.some(r => r.box === id && JSON.stringify(r).includes("an answered question")), "its messages stay in the record");
+  assert.equal((await call("GET", `/thread?box=${id}`)).status, 200, "and its thread still reads");
+  assert.equal((await call("POST", `/bin/restore?box=${id}`)).status, 400, "it cannot come back");
+  assert.equal((await call("POST", `/bin/delete?box=${id}`)).status, 400, "nor be deleted twice");
+  const handed = await wait();
+  assert.ok(handed.box !== id && !JSON.stringify(handed).includes("a message still queued"), "no agent is handed anything of it");
+  // the rule goes off at the board's next look, which would hand the stay-behind card a message in a later case
+  assert.equal((await agentPost(`/schedule/cancel?id=${rule.body.id}&box=${keep}&agent=claude`)).status, 200);
+  await post(`/bin/restore?box=${other}`);
+});
+
+test("a card that is not in the Bin is refused and nothing changes", async () => {
+  const id = await make("Delete for good: restored a moment ago");
+  await post(`/send?box=${id}`, "a message on the queue");
+  await post(`/bin?box=${id}`);
+  await post(`/bin/restore?box=${id}`);
+  const before = await saved();
+  const shown = await deskIds();
+  for (const route of [`/bin/delete?box=${id}`, "/bin/delete?box=nope", "/bin/delete", "/bin/delete?box="]) {
+    const r = await call("POST", route);
+    assert.equal(r.status, 400, `${route}: ${JSON.stringify(r.body)}`);
+  }
+  const gone = await make("Delete for good: deleted before");
+  await post(`/bin?box=${gone}`);
+  await post(`/bin/delete?box=${gone}`);
+  assert.equal((await call("POST", `/bin/delete?box=${gone}`)).status, 400, "a card already deleted for good");
+  const now = await saved();
+  assert.deepEqual(now.boxes.filter(b => b.id === id), before.boxes.filter(b => b.id === id), "the card is as it was");
+  assert.deepEqual([now.bin, now.inbox], [before.bin, before.inbox], "the Bin and the queue are as they were");
+  assert.deepEqual(await deskIds(), shown, "the card is still on /state");
+  const claim = await wait();
+  assert.equal(claim.box, id);
+  assert.deepEqual(claim.messages, ["a message on the queue"]);
+  await post(`/ack?project=facilitator&token=${claim.ack}`);
+  await post(`/reply?box=${id}`, "answered");
+});
+
+test("only the board's own page deletes for good", async () => {
+  const id = await make("Delete for good: only the page");
+  await post(`/bin?box=${id}`);
+  const before = await saved();
+  // an agent, with no page headers, and an agent's key beside a page's headers
+  const bare = await agentPost(`/bin/delete?box=${id}&agent=claude`);
+  assert.equal(bare.status, 403, JSON.stringify(bare.body));
+  const keyed = await board.call("POST", `/bin/delete?box=${id}`, "", board.keyed());
+  assert.equal(keyed.status, 403, keyed.text);
+  const elsewhere = await board.call("POST", `/bin/delete?box=${id}`, "", { Origin: "http://example.com", "Sec-Fetch-Site": "cross-site" });
+  assert.equal(elsewhere.status, 403, "a page on another site is refused too");
+  const now = await saved();
+  assert.deepEqual([now.boxes, now.bin, now.inbox], [before.boxes, before.bin, before.inbox], "nothing changed");
+  assert.ok((await binList()).cards.some(c => c.id === id), "the card is still in the Bin");
+  assert.equal((await call("POST", `/bin/delete?box=${id}`)).status, 200, "the page's call then works");
+  assert.ok(!(await binList()).cards.some(c => c.id === id));
 });
 
 test("after 30 days in the Bin a card is deleted for good when the board starts; younger ones stay", async () => {

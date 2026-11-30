@@ -4245,16 +4245,18 @@
   .sp-mac .sp-box .binnote{margin:0; padding:14px 0 2px}
   .sp-mac .binrow .setlabel{cursor:default}
   .sp-mac .binrow .bintitle{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  /* the restore icon: the list's quiet grey, hidden until the pointer is on the
-     row or near it (the row's own padding), then fading in over .2s at its
-     right end and out again when the pointer leaves. a keyboard focus shows it too */
-  .sp-mac .binrow .binrestore{flex:none; display:flex; align-items:center; justify-content:center;
+  /* a row's two icons: Restore and, to its right, the can that deletes the card
+     for good. the list's quiet grey, hidden until the pointer is on the row or
+     near it (the row's own padding), then fading in together over .2s at its
+     right end and out again when the pointer leaves. a keyboard focus shows them too */
+  .sp-mac .binrow .binacts{flex:none; display:flex; gap:2px; opacity:0; transition:opacity .2s ease}
+  .sp-mac .binrow:hover .binacts, .sp-mac .binrow:focus-within .binacts{opacity:1}
+  .sp-mac .binrow .binacts button{display:flex; align-items:center; justify-content:center;
     width:30px; height:30px; padding:0; margin:0; border:none; border-radius:var(--sq);
-    color:var(--sub); background:transparent; cursor:pointer;
-    opacity:0; transition:opacity .2s ease, background-color .15s}
-  .sp-mac .binrow:hover .binrestore, .sp-mac .binrow:focus-within .binrestore{opacity:1}
-  .sp-mac .binrow .binrestore:hover{background:color-mix(in srgb, #000 var(--press), transparent)}
-  .sp-mac .binrow .binrestore:disabled{opacity:.4; cursor:default}
+    color:var(--sub); background:transparent; cursor:pointer; transition:background-color .15s}
+  .sp-mac .binrow .binacts svg{display:block; width:17px; height:17px; stroke-width:1.8}
+  .sp-mac .binrow .binacts button:hover{background:color-mix(in srgb, #000 var(--press), transparent)}
+  .sp-mac .binrow .binacts button:disabled{opacity:.4; cursor:default}
 </style>
 <link rel="stylesheet" href="/card-tokens.css">
 <link id="homesheet" rel="stylesheet" href="/home-widgets.css">
@@ -4965,7 +4967,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.200</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.201</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -16644,9 +16646,10 @@ activityStart();
     });
     if (key === "name" || key === "email") input.addEventListener("input", () => feedback.setReady(profileFilled()));
   }
-  // the Bin (GET /bin and POST /bin/restore in server.py): the cards the garbage
-  // can beside the tickets deleted, newest first, read from the board each time
-  // the page opens. Restore puts a card back in its own place and section
+  // the Bin (GET /bin, POST /bin/restore and POST /bin/delete in server.py): the
+  // cards the garbage can beside the tickets deleted, newest first, read from the
+  // board each time the page opens. Restore puts a card back in its own place and
+  // section; the can beside it deletes the card for good
   const binList = document.getElementById("binlist");
   // the common undo arrow curling back up out of the bin: the can's own line
   // drawing with an arrow rising from its mouth
@@ -16660,6 +16663,19 @@ activityStart();
     if (s < 3600) return say(Math.floor(s / 60), "minute");
     if (s < 86400) return say(Math.floor(s / 3600), "hour");
     return say(Math.floor(s / 86400), "day");
+  };
+  // the icons at a row's right end: Restore (POST /bin/restore) and, to its
+  // right, the ticket list's can, which deletes the card for good (POST
+  // /bin/delete). once either lands the rows move up, so for BIN_CAN_REST_MS no
+  // icon takes a click: a double click acts on one card, never the next one
+  let binRestUntil = 0;
+  const binButton = (cls, label, tip, icon) => {
+    const b = h("button", cls);
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.dataset.tip = tip;
+    b.innerHTML = icon;
+    return b;
   };
   const showBin = cards => {
     binList.textContent = "";
@@ -16675,18 +16691,21 @@ activityStart();
       const words = h("div", "setlabel");
       words.append(h("span", "bintitle", c.title || "Untitled"),
         h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", deleted " + binAgo(c.ts)));
-      const restore = h("button", "binrestore");
-      restore.type = "button";
-      restore.setAttribute("aria-label", "Restore");
-      restore.dataset.tip = "Restore";
-      restore.innerHTML = BIN_RESTORE_ICON;
-      restore.addEventListener("click", async () => {
-        restore.disabled = true;
-        await fetch("/bin/restore?box=" + encodeURIComponent(c.id), { method: "POST" }).catch(() => {});
+      const restore = binButton("binrestore", "Restore", "Restore", BIN_RESTORE_ICON);
+      const gone = binButton("bindelete", "Delete for good", "Delete For Good", BIN_ICON);
+      const act = (route) => async () => {
+        if (Date.now() < binRestUntil) return;
+        restore.disabled = gone.disabled = true;
+        await fetch(route + "?box=" + encodeURIComponent(c.id), { method: "POST" }).catch(() => {});
+        binRestUntil = Date.now() + BIN_CAN_REST_MS;
         readBin();
         poll();
-      });
-      row.append(words, restore);
+      };
+      restore.addEventListener("click", act("/bin/restore"));
+      gone.addEventListener("click", act("/bin/delete"));
+      const acts = h("div", "binacts");
+      acts.append(restore, gone);
+      row.append(words, acts);
       binList.appendChild(row);
     }
   };
