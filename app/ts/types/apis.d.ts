@@ -854,10 +854,13 @@ interface DictationSessionOptions {
 // name in err and kind), opened (it listened and sent no sound), sent (it sent sound).
 // by is what ended the hold (release, blur, hidden, cap and so on, empty when nothing did),
 // held the ms it lasted, mic the ms the microphone took to open (-1 when it never did),
-// idle whether the page had been idle IDLE_MS or more before it, pieces the pieces of audio sent
+// idle whether the page had been idle IDLE_MS or more before it, pieces the pieces of audio sent.
+// by "ahead" is the ask at load, not a hold: its end is allowed (the microphone opened, and was closed
+// at once), denied, error or skipped (it was not asked), and its kind is what the browser said
+// (prompt, granted, denied, unknown) or busy
 interface DictationHoldReport {
   device: "board" | "app" | "phone";
-  end: "early" | "asked" | "denied" | "error" | "opened" | "sent";
+  end: "early" | "asked" | "denied" | "error" | "opened" | "sent" | "allowed" | "skipped";
   by: string;
   kind: string;
   err: string;

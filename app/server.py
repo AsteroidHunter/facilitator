@@ -1601,8 +1601,11 @@ Endpoints:
                                long the microphone took to open, mic left out
                                when it never did), idle=1 when the page had
                                been idle 10 minutes or more, pieces the pieces
-                               of audio sent. Every field is checked against its
-                               own words or whole number and any other is a 400
+                               of audio sent. by=ahead is the page asking for
+                               the microphone at load: its end is allowed,
+                               denied, error or skipped, and its kind is what
+                               the browser said. Every field is checked against
+                               its own words or whole number and any other is a 400
                                with nothing written. One log line, speechhold,
                                and nothing else: no audio, words or key. At
                                most 60 lines a minute; the rest are answered
@@ -22143,7 +22146,7 @@ async def _post_speech_start(q: Query, _):
 
 
 HOLD_DEVICES = ("board", "app", "phone")
-HOLD_ENDS = ("early", "asked", "denied", "error", "opened", "sent")
+HOLD_ENDS = ("early", "asked", "denied", "error", "opened", "sent", "allowed", "skipped")
 HOLD_WORD = re.compile(r"[a-z]{0,16}", re.ASCII)
 HOLD_KIND = re.compile(r"[a-z-]{0,24}", re.ASCII)
 HOLD_ERR = re.compile(r"[A-Za-z]{0,40}", re.ASCII)

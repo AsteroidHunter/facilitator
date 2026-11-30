@@ -343,6 +343,16 @@ function fakePage(over: any = {}) {
   chime.state = over.chime || "running";
   audio.chime = chime;
   const mute = { on: !!over.muted };
+  // the page's localStorage, which a page has only when a test gives it one (over.storage): true
+  // for an empty one, a Map for one the test reads and writes, "throws" for one whose getItem and
+  // setItem throw. The wall time a hold's microphone last closed is kept in it (MIC_USED)
+  const kept: Map<string, string> = over.storage instanceof Map ? over.storage : new Map<string, string>();
+  const storage = over.storage === "throws" ? {
+    getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("SecurityError"); },
+  } : {
+    getItem: (name: string) => (kept.has(name) ? kept.get(name)! : null),
+    setItem: (name: string, value: string) => { kept.set(name, String(value)); },
+  };
   class Node {
     port: any = { onmessage: null, postMessage() {} };
     context: any;
@@ -372,9 +382,12 @@ function fakePage(over: any = {}) {
     AudioContext: Context, AudioWorkletNode: Node, ComposeFormat: compose,
     // over.opus: the browser's Opus encoder (fakeOpus)
     ...(over.opus ? { AudioEncoder: over.opus.AudioEncoder, AudioData: over.opus.AudioData } : {}),
+    ...(over.storage ? { localStorage: storage } : {}),
     navigator: {
-      permissions: { query: async () => ({ state: over.permission || "granted" }) },
-      mediaDevices: { getUserMedia: over.getUserMedia || (async () => {
+      // over.permissions: the browser's permissions (null: a browser that has none)
+      permissions: "permissions" in over ? over.permissions : { query: async () => ({ state: over.permission || "granted" }) },
+      // over.mediaDevices: the browser's microphone door (null: a browser that has none)
+      mediaDevices: "mediaDevices" in over ? over.mediaDevices : { getUserMedia: over.getUserMedia || (async () => {
         audio.opened++;
         const track = { stopped: false, stop() { track.stopped = true; } };
         audio.tracks.push(track);
@@ -425,7 +438,7 @@ function fakePage(over: any = {}) {
     for (const node of audio.nodes)
       if (node.port.onmessage && node.context.draws()) node.port.onmessage({ data: new Float32Array(4800) });
   };
-  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, listens, wiring, frame, classes, mute,
+  return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, listens, wiring, frame, classes, mute, kept,
     keydown: (event: any) => doc.fire("keydown", event), keyup: (event: any) => doc.fire("keyup", event),
     listeners: () => doc.kept.length + win.kept.length };
 }
@@ -3521,7 +3534,9 @@ function askingPage(over: any = {}) {
     page.audio.tracks.push(track);
     return { getTracks: () => [track] };
   };
-  const page = fakePage({ permission: "prompt", getUserMedia: () => (allowed ? opened() : question.promise), ...over });
+  // what each microphone asked for, in the order asked
+  const asks: any[] = [];
+  const page = fakePage({ permission: "prompt", getUserMedia: (constraints: any) => { asks.push(constraints); return allowed ? opened() : question.promise; }, ...over });
   // a hold by the space bar, the Mac's paperclip or a finger on the phone's reply box
   const hold = (by: string) => {
     if (by === "space") page.keydown(key(" "));
@@ -3541,7 +3556,7 @@ function askingPage(over: any = {}) {
     question.resolve({ getTracks: () => [track] });
   };
   const refuse = () => { const e = new Error("no"); e.name = "NotAllowedError"; question.reject(e); };
-  return Object.assign(page, { hold, letGo, allow, refuse });
+  return Object.assign(page, { hold, letGo, allow, refuse, asks });
 }
 
 test("the microphone allowed while the space, the paperclip or the reply box is still held listens on that hold", async () => {
@@ -3790,6 +3805,463 @@ test("the microphone refused says it is off, whenever the question is answered",
     await settle();
     assert.deepEqual(page.notes, [DRAFTS.blockedPhone], name);
     assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the session the board opened is closed");
+  }
+});
+
+// ---- the microphone asked for again at load -------------------------------------------
+// The iPhone asks about the microphone again at every page load (the Home Screen app forgets
+// the Allow), and the person answers by lifting the finger off the reply box, which ends the
+// hold that brought the question and records nothing. A page that loads within ten minutes of
+// a hold's microphone, where the browser says it would ask, asks at once instead, as it opens,
+// and stops the microphone at the answer (askAhead): the next hold opens on an Allow it has.
+
+// where the page keeps the wall time a hold's microphone last closed
+const MIC_USED = "facilitator-mic-used";
+// the time kept for a page that loads this many minutes after a hold's microphone closed
+const usedAgo = (minutes: number) => String(Date.now() - minutes * 60 * 1000);
+// a page whose browser would ask about the microphone (askingPage), loaded this many minutes after
+// a hold's microphone closed (null: no time is kept)
+function loadedPage(minutes: number | null, over: any = {}) {
+  const storage = new Map<string, string>();
+  if (minutes !== null) storage.set(MIC_USED, usedAgo(minutes));
+  return askingPage({ storage, ...over });
+}
+// what the page posted to /speech/hold, and to every other speech route
+const holdPosts = (page: any) => page.board.urls().filter((u: string) => u.startsWith("/speech/hold"));
+const speechPosts = (page: any) => page.board.urls().filter((u: string) => u.startsWith("/speech/") && !u.startsWith("/speech/hold"));
+// the report's address for a page of this platform
+const holdOf = (platform: string, query: string) => "/speech/hold?device=" + (platform === "phone" ? "phone" : "board") + "&" + query;
+// the page's own microphone steps, written down
+function micSteps() {
+  const steps: string[] = [];
+  return { steps, hooks: { beforeMic: () => { steps.push("before"); }, afterMic: () => { steps.push("after"); } } };
+}
+// a hold's reply for the tests that listen: the first words heard
+const hearing = (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [{ kind: "update", text: "so the", n: 1 }] } } : undefined);
+const HOLDS: [string, string][] = [["phone", "box"], ["phone", "space"], ["mac", "space"], ["mac", "paperclip"]];
+
+test("a page loaded within ten minutes of a hold's microphone asks for it at once when the browser says it will ask, and stops it as soon as it is allowed", async () => {
+  for (const platform of ["phone", "mac"]) {
+    for (const minutes of [0, 5, 9.9]) {
+      const name = platform + ", loaded " + minutes + " minutes after the last hold's microphone";
+      const page = loadedPage(minutes, { platform });
+      page.wiring.setOn(true);
+      await settle();
+      assert.deepEqual(page.asks, [{ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }],
+        name + ": asked once, at once, for what a hold asks for");
+      assert.deepEqual(holdPosts(page), [], name + ": nothing is told until it is answered");
+      page.clock.advance(2400);
+      page.allow();
+      await settle();
+      assert.equal(page.audio.tracks.length, 1, name);
+      assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is stopped at its answer");
+      assert.deepEqual(holdPosts(page), [holdOf(platform, "end=allowed&by=ahead&kind=prompt&held=2400&mic=2400&pieces=0")], name);
+    }
+  }
+});
+
+test("after the Allow at load the next hold listens on that hold, with no question, and its microphone writes the time it closed", async () => {
+  for (const [platform, by] of HOLDS) {
+    const name = platform + ", " + by;
+    const page = loadedPage(3, { platform, reply: hearing });
+    const was = page.kept.get(MIC_USED);
+    page.wiring.setOn(true);
+    await settle();
+    page.clock.advance(2000);
+    page.allow();
+    await settle();
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.equal(page.asks.length, 2, name + ": the hold opens its own microphone, which the Allow lets open at once");
+    assert.equal(page.compose.faint().at(-1), "", name + ": the hold listens");
+    assert.ok(page.clip.classList.contains("rec"), name + ": the paperclip is the record button");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=0"), name + ": the audio goes to the board");
+    assert.equal(page.kept.get(MIC_USED), was, name + ": neither the ask nor the open microphone moves the time");
+    page.letGo(by);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": letting go closes the microphone");
+    assert.ok(Math.abs(Date.now() - Number(page.kept.get(MIC_USED))) < 5000, name + ": the microphone wrote the time it closed");
+    assert.deepEqual(page.notes, [], name);
+  }
+});
+
+test("no ask at load when the browser says granted or denied, has no permission query, or its query fails, and the board's log is told which", async () => {
+  const cases: [string, any, string][] = [
+    ["granted", { permission: "granted" }, "granted"],
+    ["denied", { permission: "denied" }, "denied"],
+    ["a state it has no word for", { permission: "restricted" }, "unknown"],
+    ["no permissions at all", { permissions: null }, "unknown"],
+    ["permissions with no query", { permissions: {} }, "unknown"],
+    ["a query that fails", { permissions: { query: async () => { throw new Error("no") } } }, "unknown"],
+    ["a query that throws", { permissions: { query: () => { throw new Error("no") } } }, "unknown"],
+  ];
+  for (const platform of ["phone", "mac"]) {
+    for (const [name, over, kind] of cases) {
+      const page = loadedPage(3, { platform, ...over });
+      page.wiring.setOn(true);
+      await settle();
+      assert.deepEqual(page.asks, [], platform + ", " + name + ": the microphone is not asked for");
+      assert.equal(page.audio.opened, 0, platform + ", " + name);
+      assert.deepEqual(holdPosts(page), [holdOf(platform, "end=skipped&by=ahead&kind=" + kind + "&held=0&pieces=0")], platform + ", " + name + ": the log is told");
+      assert.deepEqual(speechPosts(page), [], platform + ", " + name);
+      assert.deepEqual(page.notes, [], platform + ", " + name);
+    }
+  }
+  // the browser answers some time after the page was armed: a page no longer armed, a hidden one, or one a hold
+  // has opened on by then is busy, and a browser with no microphone door is unknown
+  const busy = async (name: string, change: (page: any) => void | Promise<void>, asks: number) => {
+    const answer = deferred();
+    const page = loadedPage(3, { platform: "mac", permissions: { query: () => answer.promise } });
+    page.wiring.setOn(true);
+    await settle();
+    await change(page);
+    answer.resolve({ state: "prompt" });
+    await settle();
+    assert.equal(page.asks.length, asks, name + ": no microphone of the ask's own");
+    assert.deepEqual(holdPosts(page), [holdOf("mac", "end=skipped&by=ahead&kind=busy&held=0&pieces=0")], name);
+  };
+  await busy("turned off meanwhile", page => page.wiring.setOn(false), 0);
+  await busy("hidden meanwhile", page => { page.doc.hidden = true; }, 0);
+  await busy("a hold meanwhile", async page => {
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+  }, 1);
+  const none = loadedPage(3, { platform: "phone", mediaDevices: null });
+  none.wiring.setOn(true);
+  await settle();
+  assert.deepEqual(holdPosts(none), [holdOf("phone", "end=skipped&by=ahead&kind=unknown&held=0&pieces=0")], "no microphone door");
+});
+
+test("no ask and no line when the microphone was last used ten minutes ago or more, never, at a time still to come, or the kept time cannot be read", async () => {
+  const kept = (value: string) => ({ storage: new Map([[MIC_USED, value]]) });
+  const cases: [string, any][] = [
+    ["ten minutes ago", kept(usedAgo(10))],
+    ["an hour ago", kept(usedAgo(60))],
+    ["never", { storage: new Map() }],
+    ["a page with no storage", {}],
+    ["a time still to come", kept(usedAgo(-5))],
+    ["no number", kept("abc")],
+    ["nothing written", kept("")],
+    ["zero", kept("0")],
+    ["below zero", kept("-5")],
+    ["no end", kept("Infinity")],
+    ["storage that throws", { storage: "throws" }],
+  ];
+  for (const platform of ["phone", "mac"]) {
+    for (const [name, over] of cases) {
+      const page = askingPage({ platform, ...over });
+      page.wiring.setOn(true);
+      await settle();
+      assert.deepEqual(page.asks, [], platform + ", " + name + ": no microphone is asked for");
+      assert.deepEqual(page.board.urls(), [], platform + ", " + name + ": no line, no post of any kind");
+      assert.equal(page.audio.opened, 0, platform + ", " + name);
+    }
+  }
+  // the time is read where it is kept: a hold's microphone that closed a moment ago is within the ten minutes
+  const page = loadedPage(null, { platform: "phone" });
+  page.kept.set(MIC_USED, String(Date.now()));
+  page.wiring.setOn(true);
+  await settle();
+  assert.equal(page.asks.length, 1, "a time written just now asks");
+});
+
+test("one ask per page: speech turned off and on, or the page hidden and shown again, asks no more", async () => {
+  const again = (page: any) => {
+    page.wiring.setOn(false);
+    page.wiring.setOn(true);
+    page.doc.hidden = true;
+    page.doc.fire("visibilitychange", {});
+    page.doc.hidden = false;
+    page.doc.fire("visibilitychange", {});
+  };
+  for (const platform of ["phone", "mac"]) {
+    const page = loadedPage(3, { platform });
+    page.wiring.setOn(true);
+    await settle();
+    assert.equal(page.asks.length, 1, platform);
+    // while the question is up, and after the answer
+    again(page);
+    await settle();
+    assert.equal(page.asks.length, 1, platform + ": none while the question is up");
+    page.allow();
+    await settle();
+    again(page);
+    await settle();
+    assert.equal(page.asks.length, 1, platform + ": none after the answer");
+    assert.equal(holdPosts(page).length, 1, platform + ": one line");
+    // a page that was not asked (no time kept) is not asked later, whatever a hold writes
+    const late = loadedPage(null, { platform });
+    late.wiring.setOn(true);
+    await settle();
+    late.hold(platform === "phone" ? "box" : "space");
+    late.clock.advance(D.HOLD_MS);
+    late.allow();
+    await settle();
+    late.letGo(platform === "phone" ? "box" : "space");
+    await settle();
+    assert.ok(late.kept.has(MIC_USED), platform + ": the hold's microphone wrote the time");
+    again(late);
+    await settle();
+    assert.equal(late.asks.length, 1, platform + ": only the hold's own microphone was asked for");
+    assert.deepEqual(holdPosts(late).map((u: string) => u.includes("by=ahead")), [false], platform + ": no ask's line");
+  }
+});
+
+test("a page loaded hidden asks when it is first shown while the ten minutes still run, and not after", async () => {
+  for (const platform of ["phone", "mac"]) {
+    const page = loadedPage(3, { platform });
+    page.doc.hidden = true;
+    page.wiring.setOn(true);
+    await settle();
+    page.doc.fire("visibilitychange", {});
+    await settle();
+    assert.deepEqual(page.asks, [], platform + ": nothing is asked while it is hidden");
+    assert.deepEqual(page.board.urls(), [], platform + ": and nothing said");
+    page.doc.hidden = false;
+    page.doc.fire("visibilitychange", {});
+    await settle();
+    assert.equal(page.asks.length, 1, platform + ": asked as it is first shown");
+    page.allow();
+    await settle();
+    page.doc.hidden = true;
+    page.doc.fire("visibilitychange", {});
+    page.doc.hidden = false;
+    page.doc.fire("visibilitychange", {});
+    await settle();
+    assert.equal(page.asks.length, 1, platform + ": and no more");
+    // the ten minutes ran out while it was hidden: nothing is asked when it is shown, nor after
+    const old = loadedPage(3, { platform });
+    old.doc.hidden = true;
+    old.wiring.setOn(true);
+    await settle();
+    old.kept.set(MIC_USED, usedAgo(11));
+    old.doc.hidden = false;
+    old.doc.fire("visibilitychange", {});
+    await settle();
+    old.kept.set(MIC_USED, usedAgo(1));
+    old.doc.hidden = true;
+    old.doc.fire("visibilitychange", {});
+    old.doc.hidden = false;
+    old.doc.fire("visibilitychange", {});
+    await settle();
+    assert.deepEqual(old.asks, [], platform + ": too late stays too late");
+    assert.deepEqual(old.board.urls(), [], platform);
+  }
+});
+
+test("the ask at load never moves the ten minutes; a hold's microphone does, the Allow of a hold the question ended included, and a microphone that never opened does not", async () => {
+  for (const platform of ["phone", "mac"]) {
+    for (const how of ["allowed", "refused", "skipped"]) {
+      const page = loadedPage(3, { platform, ...(how === "skipped" ? { permission: "granted" } : {}) });
+      const was = page.kept.get(MIC_USED);
+      page.wiring.setOn(true);
+      await settle();
+      assert.equal(page.asks.length, how === "skipped" ? 0 : 1, platform + ", " + how);
+      page.clock.advance(1500);
+      if (how === "allowed") page.allow();
+      else if (how === "refused") page.refuse();
+      await settle();
+      assert.equal(page.kept.get(MIC_USED), was, platform + ", " + how + ": the time is as it was");
+    }
+  }
+  // the Allow of a hold the question ended opens a microphone, which closes at once, and counts
+  for (const [platform, by] of HOLDS) {
+    const page = loadedPage(null, { platform });
+    page.wiring.setOn(true);
+    questionEndsTheHold(page, by);
+    await settle();
+    assert.equal(page.kept.has(MIC_USED), false, platform + ", " + by + ": nothing while the question is up");
+    page.allow();
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ", " + by);
+    assert.ok(Math.abs(Date.now() - Number(page.kept.get(MIC_USED))) < 5000, platform + ", " + by + ": the Allow's microphone wrote the time");
+  }
+  // a microphone that was refused never opened: no time is written, so the next load asks nothing
+  for (const platform of ["phone", "mac"]) {
+    const page = loadedPage(null, { platform });
+    page.wiring.setOn(true);
+    page.hold("space");
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.refuse();
+    await settle();
+    assert.deepEqual(page.notes, [platform === "phone" ? DRAFTS.blockedPhone : DRAFTS.blockedMac], platform + ": the hold said so");
+    assert.equal(page.kept.has(MIC_USED), false, platform + ": a microphone that never opened writes nothing");
+  }
+});
+
+test("a refusal at load says nothing, leaves the record button and the box alone, and the next hold asks again", async () => {
+  for (const [platform, by] of [["phone", "space"], ["mac", "space"]]) {
+    for (const [name, end, err] of [["NotAllowedError", "denied", "NotAllowedError"], ["SecurityError", "denied", "SecurityError"],
+                                    ["NotFoundError", "error", "NotFoundError"], ["a name that is not a name!", "error", "Error"]]) {
+      const label = platform + ", " + name;
+      const calls: any[] = [];
+      const page: any = fakePage({ platform, permission: "prompt", storage: new Map([[MIC_USED, usedAgo(3)]]), reply: hearing,
+        getUserMedia: async (constraints: any) => {
+          calls.push(constraints);
+          if (calls.length === 1) throw Object.assign(new Error("no"), { name });
+          page.audio.opened++;
+          const track = { stopped: false, stop() { track.stopped = true; } };
+          page.audio.tracks.push(track);
+          return { getTracks: () => [track] };
+        } });
+      page.wiring.setOn(true);
+      await settle();
+      assert.equal(calls.length, 1, label + ": asked at load");
+      assert.deepEqual(page.notes, [], label + ": nothing is said");
+      assert.ok(!page.clip.classList.contains("rec"), label + ": no record button");
+      assert.deepEqual(page.compose.calls, [], label + ": the box is left alone");
+      assert.deepEqual(page.holds, [], label);
+      assert.deepEqual(page.listens, [], label);
+      assert.deepEqual(speechPosts(page), [], label);
+      assert.deepEqual(holdPosts(page), [holdOf(platform, "end=" + end + "&by=ahead&kind=prompt&err=" + err + "&held=0&pieces=0")], label);
+      // the next hold asks again, and listens on an Allow
+      page.keydown(key(" "));
+      page.clock.advance(D.HOLD_MS);
+      await settle();
+      assert.equal(calls.length, 2, label + ": the hold asks again");
+      assert.equal(page.compose.faint().at(-1), "", label + ": the hold listens");
+      page.keyup(key(" "));
+      await settle();
+      assert.deepEqual(page.notes, [], label);
+    }
+  }
+});
+
+test("the ask at load hands the phone's audio back once, and never under a hold that opened meanwhile", async () => {
+  // asked and answered, either way: taken for the question, handed back at the answer, once each
+  for (const how of ["allow", "refuse"]) {
+    const m = micSteps();
+    const page = loadedPage(3, { platform: "phone", hooks: m.hooks });
+    page.wiring.setOn(true);
+    await settle();
+    assert.deepEqual(m.steps, ["before"], how + ": taken for the question");
+    if (how === "allow") page.allow();
+    else page.refuse();
+    await settle();
+    assert.deepEqual(m.steps, ["before", "after"], how + ": handed back at the answer");
+    page.clock.advance(D.END_MS);
+    await settle();
+    assert.deepEqual(m.steps, ["before", "after"], how + ": and nothing after");
+  }
+  // not asked: the phone's audio is not touched
+  const quiet = micSteps();
+  const granted = loadedPage(3, { platform: "phone", permission: "granted", hooks: quiet.hooks });
+  granted.wiring.setOn(true);
+  await settle();
+  assert.deepEqual(quiet.steps, [], "while the gate stays shut nothing touches the audio session");
+  // a hold that opened its own microphone while the question was up hands the audio back itself, when it closes
+  for (const by of ["box", "space"]) {
+    const m = micSteps();
+    const page = loadedPage(3, { platform: "phone", hooks: m.hooks });
+    page.wiring.setOn(true);
+    await settle();
+    page.hold(by);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.deepEqual(m.steps, ["before", "before"], by);
+    page.allow();
+    await settle();
+    assert.deepEqual(m.steps, ["before", "before"], by + ": the ask's answer hands nothing back under the hold's microphone");
+    page.letGo(by);
+    await settle();
+    assert.deepEqual(m.steps, ["before", "before", "after"], by + ": the hold hands it back, once");
+  }
+  // and the hold the question ended: its Allow closes it at once, still one hand back
+  const ended = micSteps();
+  const page = loadedPage(3, { platform: "phone", hooks: ended.hooks });
+  page.wiring.setOn(true);
+  await settle();
+  questionEndsTheHold(page, "box");
+  await settle();
+  page.allow();
+  await settle();
+  assert.deepEqual(ended.steps, ["before", "before", "after"], "the question's hold: one hand back");
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped));
+});
+
+test("the next listening's encoder is not made while the ask at load has the microphone open", async () => {
+  for (const platform of ["phone", "mac"]) {
+    // the encoder's self-test, which the page waits on before it makes the next listening's encoder, runs
+    // out on the clock, so the ask's microphone is open when it does
+    const fake = fakeOpus({ flush: () => new Promise(() => {}) });
+    const page = loadedPage(3, { platform, opus: fake });
+    page.wiring.setOn(true);
+    await settle();
+    assert.equal(page.asks.length, 1, platform + ": the microphone is open");
+    assert.equal(fake.made.length, 1, platform + ": only the self-test's encoder");
+    page.clock.advance(D.CHECK_MS);
+    await settle();
+    page.clock.advance(5 * D.SPARE_MS);
+    await settle();
+    assert.equal(fake.made.length, 1, platform + ": none is made while the ask's microphone is open");
+    page.allow();
+    await settle();
+    page.clock.advance(D.SPARE_MS);
+    await settle();
+    assert.equal(fake.made.length, 2, platform + ": made once it is closed");
+  }
+});
+
+test("the ask at load posts no audio, opens no board session, plays no sound and takes no caret", async () => {
+  for (const platform of ["phone", "mac"]) {
+    const page = loadedPage(3, { platform });
+    page.wiring.setOn(true);
+    await settle();
+    page.clock.advance(2000);
+    page.allow();
+    await settle();
+    page.frame();
+    page.clock.advance(D.END_MS);
+    await settle();
+    assert.equal(page.asks.length, 1, platform);
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ": the microphone is stopped");
+    assert.deepEqual(speechPosts(page), [], platform + ": no session, no audio, no end");
+    assert.equal(holdPosts(page).length, 1, platform + ": its one line");
+    assert.deepEqual(page.audio.heard.sounds.map(cueKind), [], platform + ": no sound plays");
+    assert.deepEqual(page.audio.contexts, [], platform + ": no audio context is made");
+    assert.deepEqual(page.compose.calls, [], platform + ": the box is not touched");
+    assert.deepEqual(page.holds, [], platform + ": the box takes no caret and the keyboard stays down");
+    assert.deepEqual(page.listens, [], platform);
+    assert.ok(!page.clip.classList.contains("rec"), platform + ": no record button");
+    assert.deepEqual(page.notes, [], platform);
+  }
+});
+
+test("the ask's report says by ahead, the end it came to, what the browser said and how long the answer took", async () => {
+  const report = (over: any) => D.holdReportUrl({ device: "phone", end: "allowed", by: "ahead", kind: "prompt", err: "", held: 0, mic: -1, idle: false, pieces: 0, ...over });
+  assert.equal(report({ held: 2400, mic: 2400 }), "/speech/hold?device=phone&end=allowed&by=ahead&kind=prompt&held=2400&mic=2400&pieces=0");
+  assert.equal(report({ device: "app", end: "denied", err: "NotAllowedError", held: 900 }),
+    "/speech/hold?device=app&end=denied&by=ahead&kind=prompt&err=NotAllowedError&held=900&pieces=0");
+  assert.equal(report({ device: "board", end: "skipped", kind: "granted" }), "/speech/hold?device=board&end=skipped&by=ahead&kind=granted&held=0&pieces=0");
+  // as a page posts it: the platform's own name, and the Mac app's
+  for (const [platform, app, device] of [["phone", false, "phone"], ["mac", false, "board"], ["mac", true, "app"]] as const) {
+    const allowed = loadedPage(3, { platform });
+    if (app) (allowed.win as any).facilitatorApp = {};
+    allowed.wiring.setOn(true);
+    await settle();
+    allowed.clock.advance(2400);
+    allowed.allow();
+    await settle();
+    assert.deepEqual(holdPosts(allowed), ["/speech/hold?device=" + device + "&end=allowed&by=ahead&kind=prompt&held=2400&mic=2400&pieces=0"], device + ", allowed");
+    const refused = loadedPage(3, { platform });
+    if (app) (refused.win as any).facilitatorApp = {};
+    refused.wiring.setOn(true);
+    await settle();
+    refused.clock.advance(900);
+    refused.refuse();
+    await settle();
+    assert.deepEqual(holdPosts(refused), ["/speech/hold?device=" + device + "&end=denied&by=ahead&kind=prompt&err=NotAllowedError&held=900&pieces=0"], device + ", refused");
+    const granted = loadedPage(3, { platform, permission: "granted" });
+    if (app) (granted.win as any).facilitatorApp = {};
+    granted.wiring.setOn(true);
+    await settle();
+    assert.deepEqual(holdPosts(granted), ["/speech/hold?device=" + device + "&end=skipped&by=ahead&kind=granted&held=0&pieces=0"], device + ", granted");
   }
 });
 

@@ -10,6 +10,7 @@ const path: typeof import("node:path") = require("node:path");
 const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
+const D: DictationApi = require(path.join(ROOT, "dictation.js"));
 // the fixture's cap on speechhold lines, and the window it counts them over
 const CAP = 3;
 const WINDOW_MS = 1000;
@@ -161,4 +162,33 @@ test("a GET is not a report", async () => {
   const response = await fetch(`${origin}/speech/hold?${GOOD}`, { headers: page });
   assert.notEqual(response.status, 200);
   assert.deepEqual((await since()).filter(line => line.kind === "speechhold"), []);
+});
+
+// the page's ask for the microphone as it loads (dictation.js, askAhead) is not a hold: its report is the same
+// request, by ahead, and says in its end and its reason what came of it
+test("the ask at load writes its speechhold line: end allowed or skipped, by ahead, with what the browser said as its reason", async () => {
+  await new Promise(resolve => setTimeout(resolve, WINDOW_MS + 200));   // a minute of its own
+  await since();
+  const ask = (over: Partial<DictationHoldReport>) =>
+    D.holdReportUrl({ device: "phone", end: "allowed", by: "ahead", kind: "prompt", err: "", held: 0, mic: -1, idle: false, pieces: 0, ...over });
+  const posted = [
+    ask({ held: 2400, mic: 2400 }),
+    ask({ device: "app", end: "skipped", kind: "granted" }),
+    ask({ device: "board", end: "denied", err: "NotAllowedError", held: 900 }),
+  ];
+  for (const url of posted) {
+    const response = await fetch(`${origin}${url}`, { method: "POST", headers: page });
+    assert.equal(response.status, 200, url);
+  }
+  const lines = (await since()).filter(line => line.kind === "speechhold");
+  assert.equal(lines.length, 3);
+  const [allowed, skipped, denied] = lines;
+  assert.deepEqual([allowed.device, allowed.end, allowed.by, allowed.reason, allowed.held_ms, allowed.mic_ms, allowed.idle, allowed.pieces],
+    ["phone", "allowed", "ahead", "prompt", 2400, 2400, false, 0]);
+  assert.ok(!("err" in allowed));
+  assert.deepEqual([skipped.device, skipped.end, skipped.by, skipped.reason, skipped.held_ms], ["app", "skipped", "ahead", "granted", 0]);
+  assert.ok(!("mic_ms" in skipped), "a skipped ask has no microphone time");
+  assert.deepEqual([denied.device, denied.end, denied.by, denied.reason, denied.err, denied.held_ms], ["board", "denied", "ahead", "prompt", "NotAllowedError", 900]);
+  // the words the route takes are still closed: an end it has no word for is refused
+  assert.equal((await hold("device=phone&end=maybe&by=ahead&kind=prompt&held=1")).status, 400);
 });
