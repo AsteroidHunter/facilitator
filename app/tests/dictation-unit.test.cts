@@ -8083,3 +8083,25 @@ test("the audio thread says it exists, how often it ran and how often with no in
   capture.process([[new Float32Array(128)]]);
   assert.deepEqual(status.map(one => one.calls), [0, 1, 2]);
 });
+
+test("a microphone that fails to open takes the listeners its report added off the kept context, the audio session and the track", async () => {
+  const session = sessionStandIn();
+  const page = fakePage({ platform: "phone" });
+  page.win.navigator.audioSession = session;
+  // the browser refuses the capture step's node after the microphone answered
+  page.win.AudioWorkletNode = class { constructor() { throw new Error("no capture step"); } };
+  page.wiring.setOn(true);
+  await settle();
+  for (let i = 0; i < 2; i++) {
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    await letGo(page);
+    assert.equal(page.audio.tracks[i].stopped, true, "hold " + i + ": the microphone is stopped");
+    for (const c of page.audio.contexts) assert.equal(c.kept.length, 0, "hold " + i + ": none left on a context");
+    assert.equal(session.kept.length, 0, "hold " + i + ": none left on the audio session");
+    assert.equal(page.audio.tracks[i].kept.length, 0, "hold " + i + ": none left on the track");
+    page.clock.advance(1000);
+  }
+  assert.equal(holdPosts(page).length, 2, "each hold still reports");
+});

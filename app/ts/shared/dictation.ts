@@ -1379,6 +1379,9 @@
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     const stopTracks = () => { for (const track of stream.getTracks()) track.stop(); };
+    // the listeners the hold's report adds (below), taken off at close, or here when the
+    // microphone fails to open, so none is left on the context kept for the next hold
+    const unlisten: (() => void)[] = [];
     try {
       // What the hold read of itself, for its report (stats): numbers and the names of
       // states, never audio, words, a track's label or a device's id. Every read is in try
@@ -1387,7 +1390,6 @@
       // node's errors) are removed at close, before the context, kept for the next hold, is
       // put to rest
       const said: DictationMicStats = {};
-      const unlisten: (() => void)[] = [];
       const read = <T>(fn: () => T): T | undefined => { try { return fn(); } catch (error) { return undefined; } };
       const whole = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined);
       const word = (value: unknown) => (typeof value === "string" && /^[a-z-]{1,16}$/.test(value) ? value : undefined);
@@ -1545,6 +1547,7 @@
         },
       };
     } catch (error) {
+      for (const off of unlisten) off();
       stopTracks();
       throw error;
     }
