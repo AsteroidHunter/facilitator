@@ -3593,9 +3593,9 @@ function askingPage(over: any = {}) {
   return Object.assign(page, { hold, letGo, allow, refuse, asks });
 }
 
-test("the microphone allowed while the paperclip or the reply box is still held listens on that hold", async () => {
-  // a Space held through the question is not here: it ends at the Allow (the tests below)
-  for (const [platform, by] of [["phone", "box"], ["mac", "paperclip"]]) {
+test("the microphone allowed while the paperclip, the reply box or the Mac's space is still held listens on that hold", async () => {
+  // a Space held through the question on the phone is not here: it ends at the Allow (the tests below)
+  for (const [platform, by] of [["phone", "box"], ["mac", "space"], ["mac", "paperclip"]]) {
     const page = askingPage({ platform });
     page.wiring.setOn(true);
     page.hold(by);
@@ -8674,13 +8674,14 @@ test("a Space hold that ends at the Allow, before its key up came, reports the k
 // Allow a fresh Space press came, which the hold still on dropped as a repeat of its own, so the
 // microphone stayed on until that press was let go. A Space hold the question met (the microphone took
 // ASK_MS or more to answer) ends at the Allow, as the Mac's does by the window's lost focus: the
-// microphone closes at once, nothing is heard, said or played, and the next press is a hold of its own
+// microphone closes at once, nothing is heard, said or played, and the next press is a hold of its own.
+// The phone page only: the Mac hands the page its key up, so a Space still held there is held, and listens
 const holdOk = (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined);
 const listening = (page: any) => page.compose.faint().length > 0 && page.compose.faint().at(-1) === "" && page.clip.classList.contains("rec");
 const urlsOf = (page: any, start: string) => page.board.urls().filter((u: string) => u.startsWith(start));
 
 test("a Space held through the question ends when Allow is tapped, and a fresh press 0.19 s later begins a hold of its own (11:15:58 AM)", async () => {
-  for (const platform of ["phone", "mac"]) {
+  for (const platform of ["phone"]) {
     const name = platform;
     const page = askingPage({ platform, reply: holdOk });
     page.wiring.setOn(true);
@@ -8758,7 +8759,7 @@ test("a Space held through the question ends when Allow is tapped, and a fresh p
 });
 
 test("a Space still held when the question is answered types nothing and listens to nothing until it is let go and pressed again", async () => {
-  for (const platform of ["phone", "mac"]) {
+  for (const platform of ["phone"]) {
     const name = platform;
     const page = askingPage({ platform, reply: holdOk });
     page.wiring.setOn(true);
@@ -8797,9 +8798,10 @@ test("a Space still held when the question is answered types nothing and listens
   }
 });
 
-test("a Space hold whose microphone opens before ASK_MS listens on that hold, and one that opens at ASK_MS ends at the Allow", async () => {
+test("a Space hold whose microphone opens before ASK_MS listens on that hold, and on the phone one that opens at ASK_MS ends at the Allow", async () => {
   for (const platform of ["phone", "mac"]) {
-    for (const [wait, listens] of [[D.ASK_MS - 1, true], [D.ASK_MS, false]] as [number, boolean][]) {
+    // the Mac's Space hold listens either way: only the phone page ends it at the Allow
+    for (const [wait, listens] of [[D.ASK_MS - 1, true], [D.ASK_MS, platform === "mac"]] as [number, boolean][]) {
       const name = platform + ", microphone after " + wait + " ms";
       const page = askingPage({ platform, reply: holdOk });
       page.wiring.setOn(true);
