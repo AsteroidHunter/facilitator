@@ -35,7 +35,10 @@
  * file is on the page, and the space bar, the paperclip and the reply box
  * behave exactly as they did before it existed (wire, setOn).
  *
- * The microphone opens at each hold and closes at its end. While it is open, an
+ * The microphone opens at each hold and closes at its end. A page that loads within
+ * IDLE_MS of a hold's microphone, where the browser says it would ask, asks once at
+ * once and closes the microphone at its answer, so the reload does not take that hold's
+ * Allow away (askAhead). While it is open, an
  * audio context that has stopped drawing, or has not been let start, is started
  * again (WAKE_MS). Its audio is turned
  * into 16 kHz 16-bit mono here (resampler, toPcm16) and posted to the board
@@ -144,9 +147,16 @@
   // to answer: the browser's question about it was on screen (a microphone that is allowed
   // opens in well under a second)
   const ASK_MS = 1500;
-  // a page that has had no hold for this long is idle: the iPhone asks about the microphone
-  // again after ten idle minutes
+  // a page that has had no hold for this long is idle. WebKit forgets an Allow this long after the
+  // microphone last closed (InactiveMediaCaptureStreamRepromptIntervalInMinutes, ten), and the
+  // iPhone's Home Screen app forgets it at every page load: within IDLE_MS of a hold's microphone
+  // a page that has just loaded is asked for it again (askAhead), and after it any page is
   const IDLE_MS = 10 * 60 * 1000;
+  // the page's own storage key for the wall time, in ms, at which a hold's microphone last closed
+  // (markMicUsed), which is all a page keeps to know whether IDLE_MS has run since (micUsedAt)
+  const MIC_USED_KEY = "facilitator-mic-used";
+  // what the microphone is asked for, by a hold (openMic) and by the ask at load (askAhead) alike
+  const MIC_AUDIO = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   // while the microphone is open, its audio context's clock is looked at this often:
   // a clock that has not moved since the last look is a context that draws nothing,
   // so no audio reaches the worklet, and it is started again (openMic)
@@ -1375,9 +1385,7 @@
       none.name = "NotFoundError";
       throw none;
     }
-    const stream = await media.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    const stream = await media.getUserMedia({ audio: MIC_AUDIO });
     const stopTracks = () => { for (const track of stream.getTracks()) track.stop(); };
     // the listeners the hold's report adds (below), taken off at close, or here when the
     // microphone fails to open, so none is left on the context kept for the next hold
@@ -1543,6 +1551,7 @@
           try { node.port.postMessage("stop"); } catch (error) {}
           try { source.disconnect(); node.disconnect(); } catch (error) {}
           stopTracks();
+          markMicUsed(win);
           audio.rest();
         },
       };
@@ -1550,6 +1559,41 @@
       for (const off of unlisten) off();
       stopTracks();
       throw error;
+    }
+  }
+
+  // ---- the microphone's Allow, kept in mind -------------------------------------------
+  // WebKit forgets a page's Allow IDLE_MS after its microphone closes, and the iPhone's Home
+  // Screen app forgets it as the page loads, so a hold that comes first asks the person, who
+  // lifts the finger to answer, which ends the hold. A page that loads within IDLE_MS of its
+  // last hold's microphone asks for the microphone at once instead (askAhead), which needs
+  // the time that microphone last closed: the one thing kept, in the page's storage. Each of
+  // the three catches every error and never throws.
+  // the wall time, in ms, the microphone of a hold last closed, or 0: none kept, unreadable,
+  // or storage that throws
+  function micUsedAt(win) {
+    try {
+      const kept = Number(win.localStorage.getItem(MIC_USED_KEY));
+      return Number.isFinite(kept) && kept > 0 ? kept : 0;
+    } catch (error) {
+      return 0;
+    }
+  }
+  function markMicUsed(win) {
+    try { win.localStorage.setItem(MIC_USED_KEY, String(Date.now())); } catch (error) {}
+  }
+  // whether opening the microphone will ask the person first: "prompt", "granted" or
+  // "denied", and "unknown" where the browser cannot say. WebKit answers from the page's own
+  // grants: it turns the browser's "prompt" into "granted" while the page holds an Allow
+  function micPermission(win) {
+    try {
+      const permissions = win.navigator.permissions;
+      if (!permissions || typeof permissions.query !== "function") return Promise.resolve("unknown");
+      return permissions.query({ name: "microphone" })
+        .then(status => (status.state === "prompt" || status.state === "granted" || status.state === "denied" ? status.state : "unknown"),
+          () => "unknown");
+    } catch (error) {
+      return Promise.resolve("unknown");
     }
   }
 
@@ -1932,10 +1976,16 @@
     // soon after the page came on screen
     let shownAt = null;
     const sounds = cues(win, clock, page);
+    // the ask at load (askAhead): whether it has been made, never again in a page's life
+    // ("done"), whether it has the microphone open, and whether a hold has the microphone
+    // open, between the page's beforeMic and its afterMic
+    let ahead = "none", aheadOpen = false, holdMic = false;
     // the browser's Opus encoder, looked at once, when the page is first armed (setOn). The page is
     // idle for making a listening's encoder while none is open and the microphone's audio is at
-    // rest, so neither a listening nor a press that may become one has it going
-    const opus = opusEncoder(win, clock, () => talk.state() === "idle" && !audio.running());
+    // rest, so neither a listening nor a press that may become one has it going, nor the ask at
+    // load, whose microphone is open for a moment
+    const opus = opusEncoder(win, clock, () => talk.state() === "idle" && !audio.running() && !aheadOpen);
+    const device = () => (page.platform === "phone" ? "phone" : win.facilitatorApp ? "app" : "board");
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
@@ -1952,8 +2002,8 @@
       },
       note: (to, text, report) => page.note(to, text, report),
       shown: to => page.shown(to),
-      beforeMic: page.beforeMic,
-      afterMic: page.afterMic,
+      beforeMic: () => { holdMic = true; if (page.beforeMic) page.beforeMic(); },
+      afterMic: () => { holdMic = false; if (page.afterMic) page.afterMic(); },
       talked: page.talked,
       recording: (to, rec) => record(to, rec),
       // the microphone's two sounds; the page's own context rests once a listening is over
@@ -1967,7 +2017,7 @@
         if (page.listens) page.listens(on);
       },
       provider: () => using,
-      report: held => reportHold(win, { ...held, device: page.platform === "phone" ? "phone" : win.facilitatorApp ? "app" : "board" }),
+      report: held => reportHold(win, { ...held, device: device() }),
       shownAt: () => shownAt,
     });
     // the page's sounds started inside a press, or a held key's repeat
@@ -2258,7 +2308,7 @@
     };
     const hidden = () => {
       if (doc.hidden) stopAll("hidden");
-      else shownAt = clock.now();
+      else { shownAt = clock.now(); askAhead(); }
     };
     const pagehide = () => stopAll("hidden");
     const pageshow = () => { shownAt = clock.now(); };
@@ -2285,6 +2335,51 @@
     ];
     if (box) for (const type of ["mousedown", "mouseup", "contextmenu"]) hooks.push([doc, type, follow, true]);
     let on = false;
+
+    // ---- the microphone asked for at load -----------------------------------------------
+    // A page that loads within IDLE_MS of a hold's microphone (micUsedAt) is one whose
+    // browser, if it says it would ask (micPermission), is about to ask for a microphone
+    // that the reload alone made unallowed, and the question, which the person answers by
+    // lifting the finger, would end their next hold. So it is asked at once, as the page
+    // opens, and the microphone is closed at its answer with no sound read: the next hold
+    // opens on an Allow it already has. Once in a page's life, when the page is armed and
+    // shown (a page that loads hidden asks when it is first shown, if the time still runs),
+    // and it never opens a session, posts audio, plays a sound, touches the box or moves
+    // the time kept (markMicUsed is the hold's own). Its one report, to the board's log
+    // only, says how it came out (/speech/hold, by ahead).
+    function askAhead() {
+      if (ahead !== "none" || !on) return;
+      const used = micUsedAt(win), now = clock.wall ? clock.wall() : Date.now();
+      if (!(used > 0) || used > now || now - used >= IDLE_MS) { ahead = "done"; return; }
+      // WebKit asks only for a document that is shown
+      if (doc.hidden) return;
+      ahead = "done";
+      const tell = (end, kind, held, err = "") => reportHold(win, {
+        device: device(), end, by: "ahead", kind, err, held, mic: end === "allowed" ? held : -1, idle: false, pieces: 0,
+      });
+      micPermission(win).then(async state => {
+        if (state !== "prompt") { tell("skipped", state, 0); return; }
+        if (!on || talk.state() !== "idle" || doc.hidden) { tell("skipped", "busy", 0); return; }
+        const media = win.navigator.mediaDevices;
+        if (!media || typeof media.getUserMedia !== "function") { tell("skipped", "unknown", 0); return; }
+        const t0 = clock.now();
+        aheadOpen = true;
+        try { if (page.beforeMic) page.beforeMic(); } catch (error) {}
+        let end = "allowed", err = "";
+        try {
+          const stream = await media.getUserMedia({ audio: MIC_AUDIO });
+          try { for (const track of stream.getTracks()) track.stop(); } catch (error) {}
+        } catch (error) {
+          const name = error && (error).name;
+          end = name === "NotAllowedError" || name === "SecurityError" ? "denied" : "error";
+          err = typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
+        }
+        aheadOpen = false;
+        // a hold that opened its own microphone meanwhile hands the audio back itself, when it closes
+        if (!holdMic) { try { if (page.afterMic) page.afterMic(); } catch (error) {} }
+        tell(end, "prompt", Math.round(clock.now() - t0), err);
+      }).catch(() => {});
+    }
     function setOn(want) {
       want = !!want;
       if (want === on) return;
@@ -2298,6 +2393,7 @@
       if (doc.body) doc.body.classList.toggle("speechon", want);
       if (want && !doc.hidden) shownAt = clock.now();
       if (want) opus.check();
+      if (want) askAhead();
       if (!want) stopAll("off");
     }
 

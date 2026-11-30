@@ -1601,7 +1601,10 @@ Endpoints:
                                long the microphone took to open, mic left out
                                when it never did), idle=1 when the page had
                                been idle 10 minutes or more, pieces the pieces
-                               of audio sent. After those, each optional, what
+                               of audio sent. by=ahead is the page asking for
+                               the microphone at load: its end is allowed,
+                               denied, error or skipped, and its kind is what
+                               the browser said. After those, each optional, what
                                the page read of the hold, so that a hold that
                                sent no sound says why (HOLD_EXTRA, in this
                                order, whole numbers unless said): since and shown (ms from
@@ -22170,7 +22173,7 @@ async def _post_speech_start(q: Query, _):
 
 
 HOLD_DEVICES = ("board", "app", "phone")
-HOLD_ENDS = ("early", "asked", "denied", "error", "opened", "sent")
+HOLD_ENDS = ("early", "asked", "denied", "error", "opened", "sent", "allowed", "skipped")
 HOLD_WORD = re.compile(r"[a-z]{0,16}", re.ASCII)
 HOLD_KIND = re.compile(r"[a-z-]{0,24}", re.ASCII)
 HOLD_ERR = re.compile(r"[A-Za-z]{0,40}", re.ASCII)

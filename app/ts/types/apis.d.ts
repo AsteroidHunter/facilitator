@@ -908,10 +908,13 @@ interface DictationSessionOptions {
 // first hold), shown the ms from the page last coming on screen to it, the microphone's own
 // (DictationMicStats, named as there), enc_in the frames an Opus hold fed its encoder and enc_out
 // the packets it gave, not counting its warm-up, and phrases the finished phrases the hold put in
-// the box or handed to a send, a count and never the words
+// the box or handed to a send, a count and never the words.
+// by "ahead" is the ask at load, not a hold: its end is allowed (the microphone opened, and was closed
+// at once), denied, error or skipped (it was not asked), and its kind is what the browser said
+// (prompt, granted, denied, unknown) or busy
 interface DictationHoldReport {
   device: "board" | "app" | "phone";
-  end: "early" | "asked" | "denied" | "error" | "opened" | "sent";
+  end: "early" | "asked" | "denied" | "error" | "opened" | "sent" | "allowed" | "skipped";
   by: string;
   kind: string;
   err: string;
