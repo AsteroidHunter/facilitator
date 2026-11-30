@@ -1,9 +1,8 @@
 // one command file of the test channel (root S17, E17): what the hook asks the app
 // to do. only while FACILITATOR_APP_PROFILE is set does the channel exist at all.
-// full-screen, find and window are this build's own, no shared hook verbs:
+// full-screen and window are this build's own, no shared hook verbs:
 // full-screen puts a window that was opened the way Finder opens it, with no driver
-// attached, in or out of native full screen (refused in a background run); find
-// opens Edit > Find with words in it and answers the count; window answers the
+// attached, in or out of native full screen (refused in a background run); window answers the
 // window's id for a picture of that window alone (screencapture -l), its bounds and
 // whether the app or the window ever took the focus, after an op when one is named:
 // minimize, restore, hide or show (shown without activating the app). the driver
@@ -17,7 +16,7 @@
 // dontAsk, for the next "Quit Facilitator?" asked while agents listen
 const path: typeof import("node:path") = require("node:path");
 
-const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen", "find",
+const VERBS = new Set(["probe", "close-window", "reopen", "reload", "quit-menu", "capture", "full-screen",
                        "window", "terminal", "leave", "quit-question", "tray", "login", "setup", "settings-signin"]);
 // the menu bar item's items a test may click (pure/tray-menu.js)
 const TRAY_ITEMS = new Set(["tray-open", "tray-login", "tray-quit"]);
@@ -113,19 +112,15 @@ function parseCommand(text: string): ChannelCommand {
   if (c.do === "capture") {
     if (typeof c.path !== "string" || !path.isAbsolute(c.path) || !c.path.endsWith(".png"))
       return { error: "capture needs an absolute .png path" };
-    // which page: the one on top (the default), the find field's own, the terminal's,
+    // which page: the one on top (the default), the terminal's,
     // or the window's (the board's with the terminal laid over it)
-    if (c.view !== undefined && !["find", "terminal", "window", "setup"].includes(c.view))
-      return { error: "capture's view is find, terminal, window, setup or none" };
+    if (c.view !== undefined && !["terminal", "window", "setup"].includes(c.view))
+      return { error: "capture's view is terminal, window, setup or none" };
     return c.view ? { verb: "capture", path: c.path, view: c.view } : { verb: "capture", path: c.path };
   }
   if (c.do === "full-screen") {
     if (typeof c.on !== "boolean") return { error: "full-screen needs on: true or false" };
     return { verb: "full-screen", on: c.on };
-  }
-  if (c.do === "find") {
-    if (typeof c.text !== "string" || !c.text) return { error: "find needs words" };
-    return { verb: "find", text: c.text };
   }
   if (c.do === "window") {
     if (c.op === undefined) return { verb: "window" };

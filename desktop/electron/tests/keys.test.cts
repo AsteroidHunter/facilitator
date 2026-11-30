@@ -41,7 +41,6 @@ const E8 = [
   ["Edit", "paste", "CommandOrControl+V"],
   ["Edit", "pasteandmatchstyle", "Cmd+Option+Shift+V"],
   ["Edit", "selectall", "CommandOrControl+A"],
-  ["Edit", "Find…", "CommandOrControl+F"],
   ["View", "reload", "CmdOrCtrl+R"],
   ["View", "Actual Size", null],
   ["View", "Zoom In", null],
@@ -69,10 +68,9 @@ const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command
   "[", "]", "\\", "Tab", "Shift+Tab", "Up", "Down", "Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down",
   "Alt+Shift+Left", "Alt+Shift+Right", "Alt+Shift+Up", "Alt+Shift+Down", "Shift+F10", "ContextMenu",
   "Control+Option+Left", "Control+Option+Right"];
-// the Edit items' keys S8 lets the menu keep, because the page sees them first, and
-// Command+F, which the board leaves to the browser on purpose
+// the Edit items' keys S8 lets the menu keep, because the page sees them first
 const EDIT_ALLOWED = new Set(["CommandOrControl+Z", "Shift+CommandOrControl+Z", "CommandOrControl+X",
-  "CommandOrControl+C", "CommandOrControl+V", "Cmd+Option+Shift+V", "CommandOrControl+A", "CommandOrControl+F"]);
+  "CommandOrControl+C", "CommandOrControl+V", "Cmd+Option+Shift+V", "CommandOrControl+A"]);
 // the menu's own keys root S8 names, less the zoom keys the board took, and the
 // terminal's Command+J, which the board leaves alone
 const MENU_OWN = ["Command+Q", "Command+W", "Command+H", "Command+M", "Command+R", "Command+Alt+H",
@@ -458,7 +456,7 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       await board.keyboard.press("Backspace");
       await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
 
-      // 3. the app's Command+F (Find) and Command+J (the terminal) are left to the app
+      // 3. Command+F and Command+J (the terminal) are left to the app
       // while the search panel and the folder picker are open (the links sheet has no
       // way in since v0.2.464)
       const panels: any = {};

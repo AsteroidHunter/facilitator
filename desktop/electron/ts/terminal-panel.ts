@@ -1,5 +1,5 @@
 // View > Show Terminal: a page of its own (desktop/shared/terminal) laid over the
-// bottom of the board window, as the find field and the status view are laid over
+// bottom of the board window, as the status view is laid over
 // it, with a tab per shell. the shells live here in the main process (shells.js);
 // every message between them and the page goes over electron's own ipc and is taken
 // only from this view: no port, no route, nothing on the board's server. the panel

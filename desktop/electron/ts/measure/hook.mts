@@ -2,7 +2,7 @@
 // exit 0, or {"error": ...} and exit 1. the shared scripts run it from the
 // worktree's root through desktop/electron/hook.json. launch, pids, reopen and kill
 // are done here; close-window, reload, quit-menu, probe, capture, and this build's
-// own find and window, are command files the app answers through its test channel,
+// own window, are command files the app answers through its test channel,
 // <profile>/commands/, which exists only while FACILITATOR_APP_PROFILE is set. the
 // verb functions are exported for the tests too
 import { spawn, spawnSync } from "node:child_process";
@@ -209,7 +209,6 @@ export async function main(argv: string[]) {
     case "close-window": return command(profile, { do: "close-window" });
     case "reload": return command(profile, { do: "reload" });
     case "quit-menu": return command(profile, { do: "quit-menu" });
-    case "find": return command(profile, { do: "find", text: a.text || a.rest.join(" ") });
     case "window": return command(profile, a.op ? { do: "window", op: a.op } : { do: "window" });
     case "leave": return command(profile, a.answer ? { do: "leave", answer: a.answer } : { do: "leave" });
     case "reopen": return reopen({ profile, bundle: a.bundle });

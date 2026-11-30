@@ -208,8 +208,9 @@ test("the command parser refuses unknown verbs and relative paths", () => {
   assert.ok(parseCommand("not json").error);
   assert.deepEqual(parseCommand('{"do": "capture", "path": "/abs/a.png"}'), { verb: "capture", path: "/abs/a.png" });
   assert.ok(parseCommand('{"do": "capture", "path": "a.png"}').error);
-  assert.deepEqual(parseCommand('{"do": "capture", "path": "/abs/f.png", "view": "find"}'),
-                   { verb: "capture", path: "/abs/f.png", view: "find" });
+  assert.deepEqual(parseCommand('{"do": "capture", "path": "/abs/f.png", "view": "terminal"}'),
+                   { verb: "capture", path: "/abs/f.png", view: "terminal" });
+  assert.ok(parseCommand('{"do": "capture", "path": "/abs/f.png", "view": "find"}').error, "the find field is gone");
   assert.ok(parseCommand('{"do": "capture", "path": "/abs/f.png", "view": "screen"}').error);
   for (const verb of ["close-window", "reopen", "reload", "quit-menu", "window"])
     assert.deepEqual(parseCommand(JSON.stringify({ do: verb })), { verb });
@@ -220,9 +221,7 @@ test("the command parser refuses unknown verbs and relative paths", () => {
   for (const op of ["minimize", "restore", "hide", "show"])
     assert.deepEqual(parseCommand(JSON.stringify({ do: "window", op })), { verb: "window", op });
   assert.ok(parseCommand('{"do": "window", "op": "focus"}').error, "no op may take the focus");
-  assert.deepEqual(parseCommand('{"do": "find", "text": "standing"}'), { verb: "find", text: "standing" });
-  assert.ok(parseCommand('{"do": "find", "text": ""}').error);
-  assert.ok(parseCommand('{"do": "find"}').error);
+  assert.ok(parseCommand('{"do": "find", "text": "standing"}').error, "the find verb is gone");
 });
 
 test("the permission allowlist: clipboard write, full screen and the microphone, the board's origin only", () => {

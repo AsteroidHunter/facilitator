@@ -79,7 +79,7 @@ const VERSION = (() => {
   return label[1];
 })();
 // pages read by chromium's own file loader, beside the archive (deviation 15)
-const PAGES = [["status", "status.html"], ["status", "status.js"], ["find", "find.html"], ["find", "find.js"]];
+const PAGES = [["status", "status.html"], ["status", "status.js"]];
 const PAGE_NAMES = PAGES.map(([, name]) => name);
 // the first-open screen's page, its sheet, script and the board's mark, and the sign-in box's script and
 // sheet (which Settings on the board's page has the app hand it too, settings-sign-in.ts), in a folder of
@@ -230,7 +230,7 @@ async function check(app: string, kind: BuildKind, staged: PythonStaged | Releas
   results.asar = entries.every(e => e === "/package.json" || e === "/src" || e.startsWith("/src/")) &&
                  !entries.some(e => PAGES.some(([dir, name]) => e === `/src/${dir}/${name}`)) &&
                  !entries.some(e => SETUP_FILES.some(name => e === `/src/setup/${name}`)) &&
-                 entries.includes("/src/find/find-preload.js") && entries.includes("/src/status/status-preload.js") &&
+                 entries.includes("/src/status/status-preload.js") &&
                  entries.includes("/src/setup/setup-preload.js") &&
                  entries.includes("/src/terminal/terminal-preload.js") && entries.includes("/src/terminal/shade-preload.js") &&
                  entries.includes("/src/board/board-preload.js") &&
@@ -479,7 +479,7 @@ async function pack(kind: BuildKind, arch: Chip, bakedFile: string, ptyStage: st
     // the typescript that src/ is erased from, which the app never runs. .npmrc is
     // npm's setting for this folder, which the app never reads either
     ignore: [/^\/(tests|scripts|measure|native|out|\.cache|node_modules|ts)(\/|$)/, /^\/(hook\.json|README\.md|\.npmrc)$/,
-             /^\/src\/status\/status\.(html|js)$/, /^\/src\/find\/find\.(html|js)$/,
+             /^\/src\/status\/status\.(html|js)$/,
              /^\/src\/setup\/(setup\.(html|css|js)|sign-in-box\.(css|js)|mark\.png)$/],
     download: electronDownload(),
     out,

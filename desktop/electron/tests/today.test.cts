@@ -2,8 +2,8 @@
 // app had to learn with it. the first case starts the app as Finder does, through
 // the hook, and reads it only through its own test channel (no driver attached): the
 // board's server started by the app, the home page with the token chart and its
-// picture saved through a blob: download and shown in the board's pop-up, Edit >
-// Find, the magic box's picture, sealed page and website in their frames, the phone
+// picture saved through a blob: download and shown in the board's pop-up, the magic
+// box's picture, sealed page and website in their frames, the phone
 // bridge, the usable clock on the home page, no host in the log, and a clean Quit.
 // the rest use the driver: the pop-up's Share, the port from the board's own config,
 // a board whose files have not moved, or moved half way, a first launch the board
@@ -65,7 +65,7 @@ const listeners = port => h.listenerPids(port);
 const processesOf = info => (spawnSync("/bin/ps", ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8" }).stdout || "")
   .split("\n").filter(line => line.includes(info.board + "/app/server.py") || line.includes("--checkout " + info.board + " "));
 
-test("as Finder starts it: today's board, the chart's picture, Find, the magic box, the bridge, and a clean quit",
+test("as Finder starts it: today's board, the chart's picture, the magic box, the bridge, and a clean quit",
   { timeout: 300000 }, async () => {
     const info = makeFixture();
     let launched = null;
@@ -147,17 +147,6 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
       await hooked.evaluate(info, `document.querySelector(".tk-shot-x").click(), true`);
       await h.waitFor(() => hooked.evaluate(info, `!document.querySelector(".tk-shot-veil")`), gone => gone === true, 5000);
       await hooked.evaluate(info, "setHome(false), true");
-
-      // Edit > Find, through the test channel: the field over the board, the count
-      out.find = await hooked.command(info, { do: "find", text: "Standing" });
-      assert.ok(out.find.matches >= 1 && out.find.open === true, JSON.stringify(out.find));
-      await h.sleep(500);
-      await hooked.command(info, { do: "capture", path: path.join(shots, "find.png") });
-      // the field's own page, a view over the board's, is pictured apart when the
-      // engine offers it as a surface of its own
-      out.findField = await hooked.command(info, { do: "capture", path: path.join(shots, "find-field.png"), view: "find" })
-        .catch(e => ({ notCaptured: String(e.message || e) }));
-      out.findText = await hooked.evaluate(info, `!!window.getSelection && String(window.getSelection())`);
 
       // the magic box: a picture, a sealed page, and a website shown in its frame
       // on the board (the server asks the site first, over the network)
@@ -306,47 +295,6 @@ test("Share in the chart's pop-up hands the picture to the app's share menu", { 
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "today-chart-share");
-    removeFixture(info);
-  }
-});
-
-test("Edit > Find's field: typing finds, Return and Shift+Return step, Escape closes", { timeout: 120000 }, async () => {
-  const info = makeFixture();
-  let app;
-  const out: any = (found.findField = {});
-  try {
-    const began = Date.now();
-    app = await h.launchApp(info);
-    const board = await h.boardPage(app, info.origin, 60000);
-    await h.usable(info, "launch", began, 60000);
-    for (const title of ["Findable card one", "Findable card two"])
-      await h.api(info, "POST", "/create?project=facilitator", title);
-    await h.waitFor(() => board.evaluate(() => document.body.innerText.includes("Findable card two")), ok => ok, 15000);
-    // the menu item's own action, as Edit > Find calls it (the keys go through the
-    // macOS menu, which a background run does not drive)
-    await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("find").click()), 5000);
-    const field = await h.waitFor(() => app.windows().find(p => /\/find\.html(\?|$)/.test(p.url())) || null, p => !!p, 10000);
-    await field.waitForLoadState("domcontentloaded");
-    const count = () => field.evaluate(() => document.getElementById("count").textContent);
-    await field.locator("#text").fill("Findable");
-    out.typed = await h.waitFor(count, t => /^1 of \d+$/.test(t), 5000);
-    await field.locator("#text").press("Enter");
-    out.next = await h.waitFor(count, t => /^2 of \d+$/.test(t), 5000);
-    await field.locator("#text").press("Shift+Enter");
-    out.previous = await h.waitFor(count, t => /^1 of \d+$/.test(t), 5000);
-    await field.locator("#text").fill("no such words anywhere");
-    out.none = await h.waitFor(count, t => t === "No matches", 5000);
-    // Escape closes the field and its page with it, often before the driver hears
-    // back about the key
-    await field.locator("#text").press("Escape").catch(e => {
-      if (!/closed/.test(String(e.message))) throw e;
-    });
-    out.closed =await h.waitFor(() => app.evaluate(() => globalThis.facilitatorTest.findBar().isOpen()), o => o === false, 5000);
-    out.lines = h.logLines(info).filter(l => l.kind === "window" && /^find-/.test(l.event)).map(l => l.event);
-    assert.deepEqual(out.lines, ["find-opened", "find-closed"]);
-  } finally {
-    await h.closeApp(app, info);
-    h.copyEvidence(info, "today-find-field");
     removeFixture(info);
   }
 });
@@ -519,13 +467,12 @@ test("a board with no profile opens on its onboarding, which keeps its two chord
     out.boardHeard = await board.evaluate(() => keysHeard);
     out.after = { board: board.url(), frame: frame.url(), zoom: (await h.windowFacts(app)).zoom,
                   windows: (await h.windowFacts(app)).windows,
-                  find: await h.within(app.evaluate(() => globalThis.facilitatorTest.findBar().isOpen()), 5000),
                   outside: h.openLog(info), denied: h.logLines(info).filter(l => l.kind === "nav-denied") };
     assert.deepEqual(out.heard.map(k => k.cancelled), [true, true, true, true, true, true], JSON.stringify(out.heard));
     assert.deepEqual(out.boardHeard, [], "a key reached the board's page");
     assert.deepEqual(out.page.after, welcome, "the welcome card changed");
     assert.deepEqual(out.field.after, { title: asking.title, words: "Fixture words" }, "the field lost words or the card moved");
-    assert.deepEqual(out.after, { ...before, windows: 1, find: false, outside: [], denied: [] });
+    assert.deepEqual(out.after, { ...before, windows: 1, outside: [], denied: [] });
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "today-onboarding");

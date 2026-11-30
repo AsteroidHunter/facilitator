@@ -4,8 +4,7 @@
 // issue 15496). the zoom items carry no keys: the board cancels Command+0, = and -
 // itself, and Command+0 opens its home page (app/index.html, app/card-logic.js).
 // every accelerator carries Command, and none is a board key except the Edit items,
-// which the page sees first; Command+F is one the board leaves to the browser on
-// purpose. the terminal's own keys (Command+T, W, K and the tab steps) are shown on
+// which the page sees first. the terminal's own keys (Command+T, W, K and the tab steps) are shown on
 // the Shell menu but not registered: the terminal takes them before the page or the
 // menu sees them (terminal-panel.js), and on the board they stay the board's. View >
 // Show Terminal is Command+J, which the board leaves alone. Open at Login carries no
@@ -60,8 +59,6 @@ function buildMenuTemplate({ appName, fullScreen, terminalShown = false, updateC
         { role: "paste", accelerator: "CommandOrControl+V", registerAccelerator: false },
         { role: "pasteAndMatchStyle", accelerator: "Cmd+Option+Shift+V", registerAccelerator: false },
         { role: "selectAll", accelerator: "CommandOrControl+A" },
-        { type: "separator" },
-        { id: "find", label: "Find…", accelerator: "CommandOrControl+F", click: () => on.find() },
       ],
     },
     {

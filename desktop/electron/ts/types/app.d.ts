@@ -29,7 +29,7 @@ interface ChannelCommand {
   verb?: string;
   file?: string;
   path?: string;
-  view?: "find" | "terminal" | "window" | "setup";
+  view?: "terminal" | "window" | "setup";
   on?: boolean;
   text?: string;
   op?: string;
@@ -262,7 +262,6 @@ interface MenuHandlers {
   terminal: (name: string) => void;
   login: () => void;
   checkForUpdates: () => void;
-  find: () => void;
   zoom: (direction: number) => void;
   board: () => void;
   pageView: () => void;

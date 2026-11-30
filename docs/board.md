@@ -113,7 +113,7 @@ The keys, on the Mac board and on the phone with a paired keyboard:
 - On the phone, Control + Shift + comma opens and shuts the card list; with it out, up and down walk the tickets, Enter selects the lifted one and shuts the list, and Escape just shuts it.
 - On the phone, Control + Shift + period opens and shuts the card's magic box the same way. Either key swaps out whatever else is open: the card list, the box or the settings. Between the list and the box the card stays down, and one takes the other's place. On a card with no magic box the period opens nothing, and the card bounces to show the key was heard.
 
-The keys with Command or Control also work from a card's typing box and title. The board turns off browser shortcuts that would get in the way, such as Save Page, Print, zoom and new tabs; Command + F still finds and Command + R still reloads.
+The keys with Command or Control also work from a card's typing box and title. The board turns off browser shortcuts that would get in the way, such as Save Page, Print, zoom and new tabs; Command + R still reloads, and in a web browser Command + F still finds.
 
 While the white screen that says the board isn't answering, is restarting or was updated is up, or the update's progress is showing, typing, clicks, swipes and keys do nothing, from the moment it has fully faded in until it starts to fade out, and what is in the typing box stays as it was. Command shortcuts that act on the app or the browser rather than on the board, such as Quit, Hide and Reload, still work.
 

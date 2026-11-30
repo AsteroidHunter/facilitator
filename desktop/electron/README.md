@@ -57,7 +57,7 @@ for the Desktop, Documents and Downloads folders), the version Electron reports
 `app/assets/m-icon-mac-1024.png` when that is newer), the menu bar item's two template
 images beside the archive (`trayTemplate.png` and `@2x`, made by
 `../shared/icon/make_tray.py` from `app/assets/m-splash-squid.png` when that is
-newer), the archive holding only `package.json` and `src/`, the status and find pages beside it,
+newer), the archive holding only `package.json` and `src/`, the status page beside it,
 the terminal's page (`Resources/terminal/`, byte for byte `../shared/terminal`) and
 node-pty's runtime files (`Resources/node-pty/`: `lib/`, the darwin-arm64 prebuild,
 its license) beside it with `spawn-helper` executable, and no file the board writes
@@ -521,11 +521,10 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
   shells, the board). The question is a sheet that holds the app until it is
   answered. Closing the window (Command+W) only hides it and keeps the page, so it
   asks nothing; a SIGTERM or SIGINT leaves without asking.
-- Edit > Find (Command+F, which the board leaves to the browser): a small field over
-  the window's top right corner; Return and Shift+Return step through the matches,
-  since the board keeps Command+G; Escape closes it. The board's own card search has
-  no key (the search bar in the top bar opens it), so Command+F stays Find in page, as in Chrome, and
-  the search panel and the folder picker leave Command+F and J to the app.
+- The app has no Find of its own: the Edit menu has no Find item, and Command+F does
+  nothing in the app (Electron draws no find bar by itself). The board's own card
+  search has no key (the search bar in the top bar opens it); the search panel and
+  the folder picker leave Command+F and J to the app.
 - A download the board makes itself (the token chart's picture, a `blob:` address)
   is saved into the Downloads folder under the name the board gives it, with Chrome's
   " (1)" added when that name is taken; a web download goes to the default browser.
@@ -585,7 +584,7 @@ to the answer's words, read by a recorder put in before the page's own scripts),
 bubble keys, the response piped out beside a long reply and the board's own folder
 picker), `today` (what the board learned
 since the first build: the chart's picture under the board's own names, its pop-up
-and the pop-up's Share handed to the share menu, Find, the magic box's frames, the port
+and the pop-up's Share handed to the share menu, the magic box's frames, the port
 from the board's config, unmoved and half-moved boards, the first full screen, the
 onboarding in the window's own frame with its two chords kept from anything else,
 the chime, the settings kept at Quit, and a card's unsent words after
@@ -635,8 +634,7 @@ that another app's window covers reads hidden.
 Alive only while `FACILITATOR_APP_PROFILE` is set: command files in
 `<profile>/commands/`, answered in `<profile>/commands/results/`, driven by
 `measure/hook.mjs` (`hook.json`). Besides the shared verbs (`../shared/README.md`,
-The engine hook) it answers `full-screen` (refused in a background run), `find`
-(Edit > Find opened with words in it; the count back), `window` (the window's id,
+The engine hook) it answers `full-screen` (refused in a background run), `window` (the window's id,
 bounds, least size, frames' addresses and focus counts, after an optional `op` of
 `minimize`, `restore`, `hide`, `show` or `size` with a content `width` and `height`),
 `terminal` (an `op` of `open`, `hide`, `command` with a key's `name`, `type` with
@@ -654,7 +652,7 @@ asked last and whether the profile still asks), `tray` (the menu bar item's menu
 back, after an optional `click` of `tray-open`, `tray-login` or `tray-quit` through
 the menu object; the menu is never popped up), `login` (the Open at Login item as the
 menu shows it, what macOS says, and whether this launch started without a window)
-and `capture` with `view: "find"` or `"terminal"` for that page alone, or
+and `capture` with `view: "terminal"` or `"setup"` for that page alone, or
 `"window"` for the board's page with the terminal's shade and the terminal laid over
 it by their own alpha, as the window shows its clear views. A covered window's
 views can have no frame to give, so a run with no driver may not get the terminal's

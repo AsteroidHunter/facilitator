@@ -83,7 +83,6 @@ function run() {
   const { SetupView } = require("./setup-view");
   const { AppReports, macosVersion } = require("./failure-report");
   const { movesToApplications, phoneIsSetUp } = require("./pure/setup");
-  const { FindBar } = require("./find-bar");
   const { TerminalPanel } = require("./terminal-panel");
   const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu } = require("./routing-wiring");
   const { Share } = require("./share");
@@ -151,7 +150,6 @@ function run() {
   let boardWindow = null;
   let status = null;
   let setup = null;
-  let findBar = null;
   let share = null;
   let terminal = null;
   let terminalShown = false;
@@ -299,7 +297,6 @@ function run() {
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow.alive()) load(origin + "/"); },
         pageView: () => { if (origin && boardWindow.alive()) load(origin + "/page"); },
-        find: () => { if (findBar && boardWindow.boardLoaded()) findBar.open().catch(() => {}); },
         devTools: () => { if (boardWindow.alive()) win().webContents.toggleDevTools(); },
       },
     })));
@@ -843,7 +840,6 @@ function run() {
   async function quitSequence() {
     log({ kind: "quit", stage: "unload" });
     if (clock) clock.cancel();
-    if (findBar) findBar.close();
     // the page first. its question holds the main process while it is up, so the
     // timer can fire late and win a race it would have lost: the answer is read from
     // the question itself, never from which side won
@@ -1042,7 +1038,6 @@ function run() {
       ask: () => quitQuestions(quitStart).leave,
     });
     status = new StatusView(w, reports);
-    findBar = new FindBar(w, { log, focus: !background });
     // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
     // run never pops it up
     share = new Share(w, { folder: path.join(app.getPath("userData"), "shared"), origin: boardOrigin, log,
@@ -1173,7 +1168,6 @@ function run() {
           origin: () => origin,
           background: () => background,
           focusSeen: () => ({ ...focusSeen }),
-          findBar: () => findBar,
           terminal: () => terminal,
           setup: () => setup,
           // the share the page asked for last, which a test run notes instead of
@@ -1194,7 +1188,6 @@ function run() {
             if (!boardWindow.fullScreen(on, "test")) throw new Error("full screen is not entered in a background run");
             return { ok: true, t, on };
           },
-          find: ({ text }) => findBar.measure(text),
           // the terminal panel as a person drives it: shown or hidden, a key's or a Shell
           // item's command, words typed into the shown tab, its screen read back, the
           // panel's height, its green button expanding it or putting it back, a frame of
@@ -1305,7 +1298,7 @@ function run() {
                      frames: w.webContents.mainFrame.framesInSubtree.slice(1).map(f => f.url) };
           },
           quitMenu: () => Menu.sendActionToFirstResponder("terminate:"),
-          // view: find or terminal for that page alone; window for the board's page with
+          // view: terminal or setup for that page alone; window for the board's page with
           // the terminal's shade and the terminal laid over it where they lie, as the
           // window shows them
           capture: async ({ path: png, view }) => {
@@ -1320,9 +1313,9 @@ function run() {
               fs.writeFileSync(png, layOver(image, over, w.getContentSize()[0]).toPNG());
               return { ok: true, path: png, attempts: tries.attempts, terminal: !!shown, shade: !!shade };
             }
-            const found = view === "find" ? findBar.webContents() : view === "terminal" ? terminal.webContents()
+            const found = view === "terminal" ? terminal.webContents()
                           : view === "setup" ? (setup ? setup.webContents() : null) : null;
-            if (view && !found) throw new Error(`the ${view === "find" ? "find field" : view === "setup" ? "setup box" : "terminal"} is not open`);
+            if (view && !found) throw new Error(`the ${view === "setup" ? "setup box" : "terminal"} is not open`);
             const image = await captureOf(found || (setup && setup.webContents()) || status.webContents() || w.webContents, tries);
             fs.writeFileSync(png, image.toPNG());
             return { ok: true, path: png, attempts: tries.attempts };

@@ -17965,7 +17965,7 @@ function fadeEnd(el, props, then){
 // wheel on the page itself; a real click, tap or key in a box's frame, which the board
 // sees as the window's user activation and never as a word the frame says (magicView,
 // below); a piece of audio speech to text posted while it listens
-// (dictation.js); and, in the Mac app, an input in its terminal panel or find bar
+// (dictation.js); and, in the Mac app, an input in its terminal panel
 // (facilitator-app-input). Pointer moves and scroll events are not input: a page
 // scrolls itself. While in front with fresh input the page reports at most every 30
 // seconds, so every minute of an active stretch gets a report; nothing is posted
