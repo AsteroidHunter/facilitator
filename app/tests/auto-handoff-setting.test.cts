@@ -48,9 +48,10 @@ for (const [name, setsrc] of Object.entries(VIEWS)) {
   test(`the ${name} settings hold the Auto-handoff field in Default orchestrator, under Effort, with a % and no other words`, () => {
     const section = agents(setsrc());
     assert.equal(section.label, "Default orchestrator");
-    // the two agents' sign-in rows (agentSignInRows, settings-sign-in-rows.test.cts), then Harness, Model, Effort and Auto-handoff
-    assert.equal([...section.html.matchAll(/class="setrow/g)].length, 6, "Default orchestrator holds a row more or less than the two agents', Harness, Model, Effort and Auto-handoff");
-    assert.equal([...section.html.matchAll(/class="setrow agentrow"/g)].length, 2);
+    // the agents' sign-in rows (agentSignInRows, settings-sign-in-rows.test.cts; Gemini's is the third, hidden: test_gemini_hidden.py),
+    // then Harness, Model, Effort and Auto-handoff
+    assert.equal([...section.html.matchAll(/class="setrow/g)].length, 7, "Default orchestrator holds a row more or less than the three agents', Harness, Model, Effort and Auto-handoff");
+    assert.equal([...section.html.matchAll(/class="setrow agentrow"/g)].length, 3);
     assert.match(section.html, /<div class="setrow">\s*<label class="setlabel" for="sethandoff"><span>Auto-handoff<\/span><\/label>\s*<span class="setnum"><input type="text" id="sethandoff" class="setfield" inputmode="numeric" enterkeyhint="done" maxlength="2" autocomplete="off" spellcheck="false"><span class="setnumunit" aria-hidden="true">%<\/span><\/span>\s*<\/div>/,
       "the row is not a number field with its name and a % after it");
     assert.ok(section.html.indexOf('id="seteffort"') < section.html.indexOf('id="sethandoff"'), "the row is not under Effort");

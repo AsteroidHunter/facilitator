@@ -373,11 +373,12 @@ class Page(unittest.TestCase):
             label, html = groups["agents"]
             self.assertEqual(label, "Default orchestrator", page)
             self.assertNotIn(">Agents<", html, page)
-            # each agent's sign-in row (2345588e), then Harness, Model and Effort, then Auto-handoff
-            # (auto-handoff-setting.test.cts)
-            self.assertEqual(len(re.findall(r'class="setrow', html)), 6, page)
+            # each agent's sign-in row (2345588e), Gemini's among them and hidden (test_gemini_hidden.py),
+            # then Harness, Model and Effort, then Auto-handoff (auto-handoff-setting.test.cts)
+            self.assertEqual(len(re.findall(r'class="setrow', html)), 7, page)
             self.assertLess(html.index('id="setagent-claude"'), html.index('id="setagent-codex"'), page)
-            self.assertLess(html.index('id="setagent-codex"'), html.index('id="setharness"'), page)
+            self.assertLess(html.index('id="setagent-codex"'), html.index('id="setagent-gemini"'), page)
+            self.assertLess(html.index('id="setagent-gemini"'), html.index('id="setharness"'), page)
             self.assertLess(html.index('id="setharness"'), html.index('id="setmodel"'), page)
             self.assertLess(html.index('id="setmodel"'), html.index('id="seteffort"'), page)
             self.assertLess(html.index('id="seteffort"'), html.index('id="sethandoff"'), page)
