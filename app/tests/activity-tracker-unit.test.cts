@@ -156,7 +156,7 @@ test("at most one report in 30 seconds, and every minute of an active stretch ge
   assert.deepEqual(p.posts.map(x => x.url), ["/active?age=0", "/active?age=0", "/active?age=0", "/active?age=0"]);
 });
 
-test("the Mac app's window focus counts as in front, and its terminal and find bar as input", () => {
+test("the Mac app's window focus counts as in front, and its terminal as input", () => {
   const p = page({ focused: false });
   p.start();
   p.key();

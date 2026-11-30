@@ -11,7 +11,7 @@ const { contextMenuItems }: import("../../ts/pure/context-menu").Api = require("
 const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem }: import("../../ts/pure/login").Api = require("../../src/pure/login");
 const { trayTemplate, stateLine, boardStateAfter }: import("../../ts/pure/tray-menu").Api = require("../../src/pure/tray-menu");
 
-const on = { zoom: () => {}, board: () => {}, pageView: () => {}, find: () => {}, devTools: () => {}, terminal: () => {},
+const on = { zoom: () => {}, board: () => {}, pageView: () => {}, devTools: () => {}, terminal: () => {},
              login: () => {}, checkForUpdates: () => {} };
 const template = buildMenuTemplate({ appName: "Facilitator", fullScreen: false, on });
 const items: ClickedItem[] = flatten(template);
@@ -27,10 +27,9 @@ const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command
   "Control+Shift+[", "Control+Shift+]", "Control+Shift+\\", "Control+U", "Control+S", "Control+Shift+Enter",
   "Control+Shift+M", "Left", "Right", "Enter", "Escape", "[", "]", "\\", "Tab", "Shift+Tab",
   "Up", "Down", "Alt+Shift+Left", "Alt+Shift+Right", "Alt+Shift+Up", "Alt+Shift+Down"];
-// the Edit items' keys S8 allows on the menu, because the page sees them first, and
-// Command+F, which the board leaves to the browser on purpose
+// the Edit items' keys S8 allows on the menu, because the page sees them first
 const EDIT_ALLOWED = new Set(["CommandOrControl+Z", "Shift+CommandOrControl+Z", "CommandOrControl+X",
-  "CommandOrControl+C", "CommandOrControl+V", "Cmd+Option+Shift+V", "CommandOrControl+A", "CommandOrControl+F"]);
+  "CommandOrControl+C", "CommandOrControl+V", "Cmd+Option+Shift+V", "CommandOrControl+A"]);
 
 function norm(acc: string) {
   const parts = acc.split("+").map(p => ({ CommandOrControl: "Command", CmdOrCtrl: "Command", Cmd: "Command",
@@ -62,7 +61,6 @@ test("the menu holds exactly E8's items and accelerators", () => {
     ["Edit", "paste", "CommandOrControl+V"],
     ["Edit", "pasteAndMatchStyle", "Cmd+Option+Shift+V"],
     ["Edit", "selectAll", "CommandOrControl+A"],
-    ["Edit", "Find…", "CommandOrControl+F"],
     ["View", "reload", "CmdOrCtrl+R"],
     ["View", "Actual Size", null],
     ["View", "Zoom In", null],
@@ -128,11 +126,6 @@ test("every accelerator carries Command, and the zoom items are keyless, not rol
     assert.ok(item && !item.role && typeof item.click === "function", id);
     assert.equal(item.accelerator, undefined, id);
   }
-  let asked = 0;
-  const find: ClickedItem | undefined = flatten(buildMenuTemplate({ appName: "X", fullScreen: false, on: { ...on, find: () => { asked += 1; } } }))
-    .find(i => i.id === "find");
-  find!.click!();
-  assert.equal(asked, 1);
   assert.equal(items.find(i => i.id === "devtools")!.accelerator, undefined);
   assert.equal(items.find(i => i.role === "quit")!.id, "quit");
   for (const role of ["cut", "copy", "paste", "pasteAndMatchStyle"])
@@ -150,11 +143,11 @@ test("no registered accelerator is a board key, apart from the Edit items S8 all
     assert.ok(i.menu === "Shell" || EDIT_ALLOWED.has(i.accelerator!), i.label || i.role);
 });
 
-test("no File, Print, Save or layout items, tab items only on the Shell menu; Find is the one search item", () => {
+test("no File, Print, Save or layout items, tab items only on the Shell menu, and no Find", () => {
   const labels = items.filter(i => i.menu !== "Shell").map(i => (i.label || i.role || "").toLowerCase());
   for (const word of ["file", "print", "save", "tab", "new", "import", "layout"])
     assert.ok(!labels.some(l => l.includes(word)), word);
-  assert.deepEqual(items.map(i => (i.label || i.role || "").toLowerCase()).filter(l => l.includes("find")), ["find…"]);
+  assert.deepEqual(items.map(i => (i.label || i.role || "").toLowerCase()).filter(l => l.includes("find")), []);
   assert.equal(buildMenuTemplate({ appName: "X", fullScreen: true, on })[3].submenu
     .find(i => i.role === "togglefullscreen")!.label, "Exit Full Screen");
 });

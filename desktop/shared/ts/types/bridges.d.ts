@@ -3,13 +3,6 @@
 // terminal's key table, which the terminal page and an engine's main process both
 // read (terminal/keys.js). global, types only
 
-// the find field's bridge (find/find-preload.js)
-interface FacilitatorFind {
-  find: (text: string, forward?: boolean) => void;
-  close: () => void;
-  onResult: (listen: (result: { active: number; matches: number }) => void) => void;
-  onOpen: (listen: (opened: { text?: string } | null) => void) => void;
-}
 
 // a failure report as a page of the app shows it before it goes, its properties in order,
 // and what its send came to (failure-report.js in the main process)
@@ -174,7 +167,6 @@ interface FacilitatorTerminalKeys {
 }
 
 interface Window {
-  facilitatorFind: FacilitatorFind;
   facilitatorSetup: FacilitatorSetup;
   facilitatorStatus: FacilitatorStatus;
   facilitatorTerminal: FacilitatorTerminal;

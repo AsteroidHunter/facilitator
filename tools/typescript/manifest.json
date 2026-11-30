@@ -113,18 +113,6 @@
       "output": "desktop/electron/src/board/board-preload.js"
     },
     {
-      "source": "desktop/electron/ts/find-bar.ts",
-      "output": "desktop/electron/src/find-bar.js"
-    },
-    {
-      "source": "desktop/electron/ts/find/find-preload.ts",
-      "output": "desktop/electron/src/find/find-preload.js"
-    },
-    {
-      "source": "desktop/electron/ts/find/find.ts",
-      "output": "desktop/electron/src/find/find.js"
-    },
-    {
       "source": "desktop/electron/ts/guard.ts",
       "output": "desktop/electron/src/guard.js"
     },

@@ -60,8 +60,6 @@ function buildMenuTemplate({ appName, fullScreen, terminalShown = false, updateC
         { role: "paste", accelerator: "CommandOrControl+V", registerAccelerator: false },
         { role: "pasteAndMatchStyle", accelerator: "Cmd+Option+Shift+V", registerAccelerator: false },
         { role: "selectAll", accelerator: "CommandOrControl+A" },
-        { type: "separator" },
-        { id: "find", label: "Find…", accelerator: "CommandOrControl+F", click: () => on.find() },
       ],
     },
     {

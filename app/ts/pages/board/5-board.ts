@@ -13117,7 +13117,7 @@ if ("serviceWorker" in navigator){
 }
 
 // ---- the Mac page's browser shortcuts ------------------------------------------
-// Find and reload stay Chrome's. The card/editor commands and native window/OS
+// Find and reload stay the browser's (the Mac app has no Find, so Command+F does nothing there). The card/editor commands and native window/OS
 // controls keep their existing paths; only the listed page defaults are held.
 function chromeShortcutBlocked(e: KeyboardEvent){
   if (e.isComposing) return false;

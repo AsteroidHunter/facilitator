@@ -8,7 +8,7 @@ import tseslint from "typescript-eslint";
 
 // page scripts share one global scope: their top-level names are read by other scripts
 const PAGE_SCRIPTS = ["app/ts/shared/**", "app/ts/pages/**", "app/ts/workers/**", "app/ts/parked/**",
-                      "desktop/shared/ts/terminal/**", "desktop/shared/ts/probes/**", "desktop/electron/ts/find/find.ts",
+                      "desktop/shared/ts/terminal/**", "desktop/shared/ts/probes/**",
                       "desktop/electron/ts/status/status.ts"];
 const TESTS = ["app/tests/**", "desktop/electron/tests/**"];
 

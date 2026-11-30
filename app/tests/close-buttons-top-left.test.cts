@@ -3,7 +3,7 @@
 // the right end), the folder picker (the Mac panel's tool bar, the phone's drop and the
 // question about a folder), the chart picture's dialog, the links sheet, the small card, the
 // copy sheet over the magic box, the cards the onboarding page and the sign-in page draw, and
-// the Mac app's terminal panel and find field. Checked in the sources, with no browser. Each
+// the Mac app's terminal panel. Checked in the sources, with no browser. Each
 // cross is first in its bar's markup too, so the keyboard reaches it first, as the eye does,
 // and no sheet reseats it with `order` (the sign-in page's picture of a card, which takes no
 // taps and no keys, is the one exception).
@@ -90,12 +90,10 @@ test("the onboarding card and the sign-in page's picture read as the board's car
   assert.match(gate, /\.histctl\{[^}]*justify-content:flex-end/);
 });
 
-test("the Mac app's terminal panel and find field start with their cross", () => {
+test("the Mac app's terminal panel starts with its cross", () => {
   const terminal = desktop("shared/terminal/terminal.html");
   assert.ok(before(terminal, 'id="hide"', 'id="tabs"') && before(terminal, 'id="add"', 'id="grow"'), "the terminal's bar is not red, pills, plus, green");
   const css = desktop("shared/terminal/terminal.css");
   assert.match(rule(css, "#grow"), /margin-left:auto/);
   assert.doesNotMatch(rule(css, "#hide"), /margin-left:auto/);
-  const find = desktop("electron/src/find/find.html");
-  assert.match(find, /<form id="bar" autocomplete="off">\n  <button id="close" type="button" title="Close \(Escape\)" aria-label="Close">&#x2715;<\/button>\n  <input id="text"/);
 });

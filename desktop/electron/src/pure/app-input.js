@@ -1,6 +1,6 @@
 // the app's own views, which the board page cannot see into, and the active minutes it
-// keeps (app/card-logic.js, "the active minutes"): the terminal panel and the find bar
-// are views of their own over the board window, so a key typed in either never reaches
+// keeps (app/card-logic.js, "the active minutes"): the terminal panel
+// is a view of its own over the board window, so a key typed there never reaches
 // the page. The app tells the page that the person did something there with one plain
 // event that carries nothing: not the key, not where, not which view. A real input in
 // the view counts (a key, a press, a wheel or a touch), and the event goes at most once

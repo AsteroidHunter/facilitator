@@ -1,5 +1,5 @@
 // what the app tells the board page for its active minutes (app/card-logic.js,
-// "the active minutes"): input in the terminal panel or the find bar, which are views
+// "the active minutes"): input in the terminal panel, which is a view
 // of their own the page cannot see into, and whether the board window is the one in
 // front. The forwarding rule is a pure function and is tested alone; the wiring in the
 // views, the window and the page's preload is read from the source, since nothing
@@ -77,8 +77,8 @@ test("each view keeps its own count, and the default clock is the monotonic one"
   assert.match(fs.readFileSync(path.join(__dirname, "..", "..", "ts", "pure", "app-input.ts"), "utf8"), /performance\.now\(\)/);
 });
 
-test("the terminal panel and the find bar forward their views' input, and nothing else of it", () => {
-  for (const file of ["terminal-panel.js", "find-bar.js"]) {
+test("the terminal panel forwards its view's input, and nothing else of it", () => {
+  for (const file of ["terminal-panel.js"]) {
     const source = read(file);
     assert.match(source, /require\("\.\/pure\/app-input"\)/, file);
     assert.match(source, /const heard = inputForwarder\(\(\) => \{ if \(!this\.win\.isDestroyed\(\)\) this\.win\.webContents\.send\("facilitator-app-input"\); \}\);/, file);
