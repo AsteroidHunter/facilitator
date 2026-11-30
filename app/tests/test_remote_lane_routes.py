@@ -441,9 +441,7 @@ class Nesting(Lane):
         self.assertEqual(status, 200, every)
         self.assertEqual([c["id"] for c in every["cards"]], ["m105", "m106"])
         for card in every["cards"]:
-            # /props alone names an Omni ticket's current request (hidden tickets)
-            props = {k: v for k, v in self.door("GET", "/props", f"box={card['id']}")[1].items() if k != "request"}
-            self.assertEqual(card, props)
+            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
         self.assertEqual(every["cards"][0]["children"], [{"id": "m106", "title": "Sensor wiring", "section": "doing"}])
 
     def test_a_join_across_projects_is_the_macs_alone_and_shows_on_none_of_demos_readings(self):
@@ -460,9 +458,7 @@ class Nesting(Lane):
         self.assertEqual(self.mac("GET", "/props", "box=m107")[1]["parent"]["id"], "m101")
         every = self.door("GET", "/links/all")[1]
         for card in every["cards"]:
-            # /props alone names an Omni ticket's current request (hidden tickets)
-            props = {k: v for k, v in self.door("GET", "/props", f"box={card['id']}")[1].items() if k != "request"}
-            self.assertEqual(card, props)
+            self.assertEqual(card, self.door("GET", "/props", f"box={card['id']}")[1])
         self.assertNotIn("Where we write", json.dumps([door, every, self.door("GET", "/props", "box=m107")[1]]))
         for title in ("Mic check", "Notes plan"):
             self.assertNotIn(title, json.dumps([door, every]))

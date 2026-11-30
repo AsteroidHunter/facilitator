@@ -19975,6 +19975,7 @@ def _get_links_all(q: Query, _):
             cards.append({"id": card["id"], "title": card.get("title", ""),
                           "project": card.get("project", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
+                          "request": (_current_request(card) or {}).get("id"),
                           **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
                           **_sound_row(card), **_settled_row(card), **_nest_fields(card, kin)})
         now = time.time()
