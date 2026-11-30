@@ -1620,7 +1620,7 @@ Endpoints:
                                sent. device is board (the Mac's browser), app
                                (the Mac app) or phone; end is early (the hold
                                ended before the microphone opened), asked (the
-                               same, the microphone taking 1.5 s or more, so
+                               same, the microphone taking 1.2 s or more, so
                                the browser's question was on screen), denied
                                (the microphone was refused), error (the
                                microphone failed or the listening ended with
