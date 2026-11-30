@@ -69,6 +69,7 @@ function load(kind: string, store: Map<string, string>, project = "alpha") {
     Object.assign(context, {
       macHost: null, validProjects: new Set(projects), paneFadeGiven: undefined,
       trustPlace: () => ({}),   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
+      listWarm: { due: false, timer: 0, live: false }, queueListWarm() {}, LIST_SWITCH_WARM_MS: 200,   // the list drawn at rest after a project is picked (setTab asks for it)
       paneFadeTake() { return null; }, paneFadeLand() {}, tracePhone() {}, endPhoneTrace() {},
       ensureCard: (id: string) => els[id], syncPhoneHistory() {}, wearEditor() {}, seatScroll() {}, reachLater() {},
     });

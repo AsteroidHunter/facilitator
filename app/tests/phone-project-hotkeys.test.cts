@@ -63,6 +63,7 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
     openAtHead() {}, seatScroll() {}, renderTabs() {}, reachLater() {}, syncSpinner() {},
     // where the folder question would stand (setTab's trustHold), never asked here
     trustPlace: () => ({}),
+    listWarm: { due: false, timer: 0, live: false }, queueListWarm() {}, LIST_SWITCH_WARM_MS: 200,   // the list drawn at rest after a project is picked (setTab asks for it)
     menuOut: () => menu ? nodes[menu] : null,
     // less motion asked for, so a project switch is the plain cut and the
     // crossfade's copy (which needs a real page) is never taken

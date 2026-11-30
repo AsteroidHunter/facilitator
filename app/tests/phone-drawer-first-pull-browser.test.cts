@@ -5,7 +5,9 @@
 // once it was still, so a pull finds the rows, their far marks and the fit in
 // place: no frame runs 50 ms or longer, from the finger's first touch to a second
 // and a half after, on the first pull or on the ones after it, and the list that
-// comes out holds exactly what the reading holds.
+// comes out holds exactly what the reading holds. A project picked just before a
+// pull is the same: the shut list is drawn again for it soon after the pick, and
+// the pull that follows runs as smoothly.
 //
 // It launches no browser: it connects to the test Chrome already running with a
 // remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by default), makes
@@ -85,28 +87,73 @@ after(async () => {
   if (outer) rmSync(outer, { recursive: true, force: true });
 });
 
-test("the first pull of the card list from the edge, and the ones after it, run without a stutter on a board the size of the person's", { timeout: 300000 }, async () => {
-  // a background target of this file's own context, told it has the focus so it paints
-  // and runs its animation frames without anything coming forward
+// a background target of this file's own context, told it has the focus so it paints and runs its
+// animation frames without anything coming forward, a phone's size, the processor slowed, silent,
+// recording its frames; `before` runs in the page ahead of its own scripts
+async function openPhone(problems: string[], before?: () => void) {
   const session = await browser.target().createCDPSession();
   const { targetId } = await session.send("Target.createTarget", { url: "about:blank", background: true, browserContextId: context.id });
   await session.detach().catch(() => {});
   const target = await browser.waitForTarget(t => (t as unknown as { _targetId: string })._targetId === targetId, { timeout: 30000 });
   const page = (await target.page()) as PhoneCardListRowsPage;
-  const problems: string[] = [];
-  try {
-    page.on("pageerror", error => problems.push("pageerror: " + error.message));
-    const cdp = await page.createCDPSession();
-    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await page.setViewport(PHONE);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU_SLOWDOWN });
-    await page.evaluateOnNewDocument(silence);
-    await page.evaluateOnNewDocument(record);
-    await page.goto(board.origin + "/m", { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => lastState !== null, { timeout: 60000 });
-    await page.waitForFunction(() => !document.getElementById("loading")?.isConnected || getComputedStyle(document.getElementById("loading")!).opacity === "0", { timeout: 60000 });
-    assert.equal(await page.evaluate(() => (window as any).__rec.supported), true, "this browser reports no long animation frames");
+  page.on("pageerror", error => problems.push("pageerror: " + error.message));
+  const cdp = await page.createCDPSession();
+  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.setViewport(PHONE);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: CPU_SLOWDOWN });
+  await page.evaluateOnNewDocument(silence);
+  await page.evaluateOnNewDocument(record);
+  if (before) await page.evaluateOnNewDocument(before);
+  await page.goto(board.origin + "/m", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => lastState !== null, { timeout: 60000 });
+  await page.waitForFunction(() => !document.getElementById("loading")?.isConnected || getComputedStyle(document.getElementById("loading")!).opacity === "0", { timeout: 60000 });
+  assert.equal(await page.evaluate(() => (window as any).__rec.supported), true, "this browser reports no long animation frames");
+  return { page, cdp };
+}
 
+// a finger from the left edge across to x 300 (15 steps of 16 ms), watched from the touch to
+// WATCH_MS after: no stutter, the list out, and holding what the reading holds
+async function pullAndWatch(page: PhoneCardListRowsPage, cdp: import("puppeteer-core").CDPSession, label: string) {
+  const mark = await page.evaluate(() => {
+    const rec = (window as any).__rec;
+    rec.frames.length = 0;
+    rec.watching = true;
+    rec.mark = performance.now();
+    return rec.mark as number;
+  });
+  const y = 430, sent: Promise<unknown>[] = [];
+  sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 6, y, id: 1 }] }));
+  for (let i = 1; i <= 15; i++) {
+    await settle(16);
+    sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 6 + i * 19.6, y, id: 1 }] }));
+  }
+  await settle(16);
+  sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
+  await Promise.all(sent);
+  await settle(WATCH_MS + 100);
+  const seen = await page.evaluate(() => {
+    const rec = (window as any).__rec;
+    rec.watching = false;
+    const todo = [...document.querySelectorAll<HTMLElement>('.tikpane[data-view="todo"] .trow')].map(r => r.dataset.id);
+    return { frames: rec.frames as number[], loaf: rec.loaf as { start: number; dur: number }[], open: drawerOpen(),
+             todo, wanted: viewPoolFor(lastState, "todo").map(b => b.id), rows: document.querySelectorAll("#tiksheet .trow").length };
+  });
+  const frames = seen.frames.filter(t => t >= mark && t <= mark + WATCH_MS);
+  const gaps = frames.slice(1).map((t, i) => t - frames[i]);
+  const longest = Math.max(0, ...gaps);
+  const stutters = seen.loaf.filter(l => l.start >= mark && l.start <= mark + WATCH_MS && l.dur >= LONG_FRAME_MS);
+  assert.ok(frames.length > 30, `${label} pull: only ${frames.length} frames were drawn in ${WATCH_MS} ms`);
+  assert.deepEqual(stutters, [], `${label} pull: a frame ran ${LONG_FRAME_MS} ms or longer`);
+  assert.ok(longest < LONG_FRAME_MS, `${label} pull: the longest gap between frames was ${Math.round(longest)} ms`);
+  assert.equal(seen.open, true, `${label} pull: the list did not come out`);
+  assert.ok(seen.rows > 1000 && seen.todo.length > 100, `${label} pull: the list holds ${seen.rows} cards, ${seen.todo.length} in doing`);
+  assert.deepEqual(seen.todo, seen.wanted, `${label} pull: the list does not hold what the reading holds`);
+}
+
+test("the first pull of the card list from the edge, and the ones after it, run without a stutter on a board the size of the person's", { timeout: 300000 }, async () => {
+  const problems: string[] = [];
+  const { page, cdp } = await openPhone(problems);
+  try {
     // the page draws the shut list once it is still: rows in all four sections, and the far ones marked
     await page.waitForFunction(() => !ticketsShown() && document.querySelectorAll("#tiksheet .trow").length > 0 &&
       document.querySelectorAll("#tiksheet .trow.far").length > 0, { timeout: 60000 });
@@ -114,47 +161,51 @@ test("the first pull of the card list from the edge, and the ones after it, run 
     assert.equal(await page.evaluate(() => ticketsShown()), false, "the list was out while it was being drawn at rest");
 
     for (const label of ["first", "second", "third"]) {
-      const mark = await page.evaluate(() => {
-        const rec = (window as any).__rec;
-        rec.frames.length = 0;
-        rec.watching = true;
-        rec.mark = performance.now();
-        return rec.mark as number;
-      });
-      // a finger from the left edge across to x 300: 15 steps of 16 ms
-      const y = 430, sent: Promise<unknown>[] = [];
-      sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 6, y, id: 1 }] }));
-      for (let i = 1; i <= 15; i++) {
-        await settle(16);
-        sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 6 + i * 19.6, y, id: 1 }] }));
-      }
-      await settle(16);
-      sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
-      await Promise.all(sent);
-      await settle(WATCH_MS + 100);
-      const seen = await page.evaluate(() => {
-        const rec = (window as any).__rec;
-        rec.watching = false;
-        const todo = [...document.querySelectorAll<HTMLElement>('.tikpane[data-view="todo"] .trow')].map(r => r.dataset.id);
-        return { frames: rec.frames as number[], loaf: rec.loaf as { start: number; dur: number }[], open: drawerOpen(),
-                 todo, wanted: viewPoolFor(lastState, "todo").map(b => b.id), rows: document.querySelectorAll("#tiksheet .trow").length };
-      });
-      const frames = seen.frames.filter(t => t >= mark && t <= mark + WATCH_MS);
-      const gaps = frames.slice(1).map((t, i) => t - frames[i]);
-      const longest = Math.max(0, ...gaps);
-      const stutters = seen.loaf.filter(l => l.start >= mark && l.start <= mark + WATCH_MS && l.dur >= LONG_FRAME_MS);
-      assert.ok(frames.length > 30, `${label} pull: only ${frames.length} frames were drawn in ${WATCH_MS} ms`);
-      assert.deepEqual(stutters, [], `${label} pull: a frame ran ${LONG_FRAME_MS} ms or longer`);
-      assert.ok(longest < LONG_FRAME_MS, `${label} pull: the longest gap between frames was ${Math.round(longest)} ms`);
-      assert.equal(seen.open, true, `${label} pull: the list did not come out`);
-      assert.ok(seen.rows > 1000 && seen.todo.length > 100, `${label} pull: the list holds ${seen.rows} cards, ${seen.todo.length} in doing`);
-      assert.deepEqual(seen.todo, seen.wanted, `${label} pull: the list does not hold what the reading holds`);
+      await pullAndWatch(page, cdp, label);
 
       // shut again, and let the close finish, before the next pull
       await page.evaluate(() => closeDrawer());
       await page.waitForFunction(() => !ticketsShown() && !listMoving(), { timeout: 10000 });
       await settle(1500);
     }
+    assert.deepEqual(problems, []);
+  } finally {
+    await page.close().catch(() => {});
+  }
+});
+
+test("a pull soon after a project is picked runs without a stutter, onto the new project's list drawn at rest", { timeout: 300000 }, async () => {
+  const problems: string[] = [];
+  // the page opens on pastureland, as the last visit left it
+  const { page, cdp } = await openPhone(problems, () => localStorage.setItem("activeproj", "pastureland"));
+  try {
+    assert.equal(await page.evaluate(() => activeProject), "pastureland");
+    // that lane's rows are drawn at rest: all four sections, the far ones marked
+    await page.waitForFunction(() => !ticketsShown() && document.querySelectorAll("#tiksheet .trow").length > 0 &&
+      document.querySelectorAll("#tiksheet .trow.far").length > 0, { timeout: 60000 });
+    await settle(1500);   // and the fit's own reads, after the frames that lay the rows out
+    assert.equal(await page.evaluate(() => ticketsShown()), false, "the list was out while it was being drawn at rest");
+
+    // another project is picked; 700 ms later the shut list holds that project's rows in every section, drawn at rest
+    await page.evaluate(() => setTab("facilitator"));
+    await settle(700);
+    const shut = await page.evaluate(() => ({
+      project: activeProject, out: ticketsShown(),
+      sections: TICKET_VIEWS.map((view: string) => ({
+        view,
+        rows: [...document.querySelectorAll<HTMLElement>('.tikpane[data-view="' + view + '"] .trow')].map(r => r.dataset.id),
+        wanted: viewPoolFor(lastState, view).map(b => b.id),
+      })),
+    }));
+    assert.equal(shut.project, "facilitator");
+    assert.equal(shut.out, false, "the list came out on its own after the pick");
+    assert.ok(shut.sections.reduce((n: number, section: { wanted: unknown[] }) => n + section.wanted.length, 0) > 1000, "the picked project is not the big lane");
+    for (const section of shut.sections) {
+      assert.deepEqual(section.rows, section.wanted, `${section.view}: the shut list does not hold the picked project's rows 700 ms after the pick`);
+    }
+
+    // and a pull at once runs as the ones on a list drawn at rest do
+    await pullAndWatch(page, cdp, "after a project pick");
     assert.deepEqual(problems, []);
   } finally {
     await page.close().catch(() => {});
