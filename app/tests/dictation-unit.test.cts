@@ -8105,3 +8105,9 @@ test("a microphone that fails to open takes the listeners its report added off t
   }
   assert.equal(holdPosts(page).length, 2, "each hold still reports");
 });
+
+test("a number past the nine digits the board takes is left out of the report's url, and the rest still goes", () => {
+  const base = { device: "board", end: "sent", by: "", kind: "", err: "", held: 1, mic: 0, idle: false, pieces: 1 };
+  assert.equal(D.holdReportUrl({ ...base, since: 1000000000, shown: 999999999, clock: 999999999.6, frames: 3 } as any),
+    "/speech/hold?device=board&end=sent&held=1&mic=0&pieces=1&shown=999999999&frames=3");
+});

@@ -1888,10 +1888,11 @@
     let more = "";
     for (const [name, kind] of HOLD_EXTRA) {
       const value = (held)[name];
-      // a number that is not a whole number of 0 or more is left out, and so is anything that is not
-      // the kind of word the field is
+      // a number that is not a whole number of 0 or more is left out, and so is one past the nine
+      // digits the board takes (HOLD_NUMBER), which would lose the whole report, and anything that
+      // is not the kind of word the field is
       if (kind === "number") {
-        if (typeof value === "number" && Number.isFinite(value) && value >= 0) more += "&" + name + "=" + Math.round(value);
+        if (typeof value === "number" && Number.isFinite(value) && value >= 0 && Math.round(value) <= 999999999) more += "&" + name + "=" + Math.round(value);
       } else if (typeof value === "string") more += text(name, value);
     }
     return "/speech/hold?device=" + held.device + "&end=" + held.end + text("by", held.by) + text("kind", held.kind)
