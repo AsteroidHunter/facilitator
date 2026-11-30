@@ -1089,7 +1089,8 @@ operator wrote, is tied to that note's card, the first listed when it names
 several (_note_card, _tie_to_note), unless it has a card of its own already (a
 later run's); any other
 keeps the card of its turn or cycle, as before, found as it ends, and for a
-blocked step of it once the gather is over. A subagent that ended before
+blocked step of it once the gather is over, except one with no card of its turn or
+cycle that the person sees, which is tied to a hidden ticket (below). A subagent that ended before
 the board answered keeps the card of its turn until it did, and takes the
 named card then, unless a cycle of the agent's own answered its end first,
 which is posted where it was before any call (_Result.later). A Codex
@@ -1107,6 +1108,39 @@ new one (live_cards). Which cards are green follows from that list alone: the
 old card drops off it after LIVE_SETTLE seconds, and the call answers once the
 board was told the new one (Lanes.live_flush). Refused, with nothing changed, for
 a worker that does not run here and an agent that is not this lane's.
+
+Hidden tickets. A subagent never runs tied to nothing: one that starts in a message of
+the operator's own with no card attached (the handoff turn, the switch turn, the turn that
+brings workers to a close, the one that tells of background work, the first message of a
+conversation woken after its handoff, the message about untied workers, the one about work
+that ended and no card is known for), in a turn Claude Code runs by itself that answers no
+card (a cycle), or with no turn and no cycle open, is tied to a hidden ticket the board
+keeps for that turn (POST /headless, cards.new_ticket, once for each turn under one
+operation id however often it is asked, on the binder's thread: _ticket_for), when the board
+named no card for it, the agent did not move it, no earlier run of it has a card, and no note
+tied it (_needs_ticket, _tie_to_ticket). The ticket is the turn's: the tag of each such turn
+holds it (ticket, ticket_op, kind), a second worker of the turn gets the same one, and
+self._loose stands in for no tag at all. It is tied as a card is, by the worker's key and ID
+(_card_for, _task_cards), so a later run keeps it, the record holds it (_record_workers) and a
+restart ties it back (_tie_recorded). A cycle's subagents wait for the cycle to end, as the
+card of the cycle is found then (_cycle_ended); when that is a card they follow it, as before
+tickets, and only a cycle that ends with none (or with a ticket, a hand-back of a ticket
+worker's report) ties them to a ticket (_tie_cycle_workers). The ticket is on the list of cards
+with work running (live_cards) while a worker tied to it runs, its result waits, its late work
+waits, or its turn is open (_open_tickets), and in the list of turns; the board keeps its
+green and its time, and writes the worker and turn events on it. It is never a card: nowhere
+is anything posted on it, read off the board for it or asked on it (_shown_card gives None
+for one). A worker tied to one is treated as a worker with no card wherever a card decides:
+its end is told to the agent once it is quiet, as work with no card known (_settle,
+_settle_ends, _tell_unplaced; a Codex subagent's late work likewise, _late, _wake, and never
+on the agent's most recent card), what the agent writes in answer is posted nowhere
+(_post_result), its request for an OK goes where a cardless worker's does (_ask), its blocked
+steps likewise (_post_stray), the agent's move of it answers from null (move_worker), and
+the message about workers tied to no card counts it as one (_check_ties). A restart tells of
+a ticket's cut-off workers in words that name no card (cards.CUT_OFF_OPEN_NO_CARD_FOR) and
+keeps their tie; an ended one's result is told as unplaced (_restore_ended). A board that does
+not know the ask (a 404, a door's 403) is asked no more (_tickets_known), and subagents are
+tied to no card, as before.
 
 Which cards are green. The operator, not the agent, says which cards have work
 running, since it knows (the board's colour is its record): each lane's
