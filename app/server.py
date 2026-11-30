@@ -6466,8 +6466,10 @@ def _section_name(card: dict) -> str:
 # request: when it stopped being current; a turn ticket: when its last stretch
 # closed); a request ticket also host, start, prev (the request before it on the
 # host), merged (the request it was joined into), joined (the requests joined into
-# it) and workers (the IDs of the host's workers started while it was current,
-# newest REQUEST_WORKERS_KEPT); a turn ticket also flag (the operator lists it).
+# it), workers (the IDs of the host's workers started while it was current,
+# newest REQUEST_WORKERS_KEPT) and answered (when the agent's last answer landed
+# while it was current; a request for the person's OK is none); a turn ticket
+# also flag (the operator lists it).
 # Its rows in the transcript are kinds no reader of the person's things counts:
 # ticket (made), ticket.event (a worker's or a turn's start or end), ticket.time
 # (a green stretch, from and to) and ticket.merge (joined into another).
@@ -18336,6 +18338,14 @@ def _post_reply(q: Query, text: str):
         # deferred and is handed over when that work ends.
         now = time.time()
         box["agent_ts"] = now  # when the agent last replied
+        # an Omni ticket's current request has its answer now (hidden tickets), which
+        # the agent's /request call reads. A request for the person's OK, the steps
+        # alone with one waiting, answers nothing: the turn that asked goes on once
+        # the person presses, and its call comes after it
+        if not (alone and any(s.get("state") == "waiting" for s in taken_steps)):
+            answered = _current_request(box)
+            if answered is not None:
+                answered["answered"] = now
         box["ts"] = now
         if ctx:
             box["context"] = ctx
@@ -19043,7 +19053,8 @@ def _post_request(q: Query, text: str):
     not an Omni ticket (400, requests are kept for Omni tickets only), an as=
     that is not new or same (400), and a name other than the lane's agent's when
     its listen call has named one (403, as /worker-card says it). With cur the
-    current request and since when the agent last replied on the card:
+    current request and since when the agent last answered on the card (a
+    request for the person's OK is no answer):
       as=new   when cur was opened after since, nothing changes, since it already
                is a new request since the agent's last reply; otherwise a new
                request opens, its messages those since the oldest the agent has
@@ -19071,7 +19082,12 @@ def _post_request(q: Query, text: str):
         if known and known != name:
             return 403, {"error": f"{name} is not this project's agent, which is {known}: name yourself with the "
                                   "code name the operator gave you. A worker does not make this call."}
-        cur, since = _current_request(box), box.get("agent_ts", 0)
+        # since: when the agent last answered on the card, which the current request
+        # keeps (answered, _post_reply), as agent_ts cannot: a request for the
+        # person's OK made in the turn before this call moves agent_ts and answers
+        # nothing. A card on no request reads agent_ts
+        cur = _current_request(box)
+        since = cur.get("answered", 0) if cur is not None else box.get("agent_ts", 0)
         opened = joined = None
         if way == "new":
             if cur is None or cur.get("ts", 0) <= since:

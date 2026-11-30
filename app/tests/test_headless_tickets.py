@@ -549,6 +549,33 @@ class Tickets(unittest.TestCase):
         self.say("A new thing.")
         self.assertEqual(self.card("m1")["request"], "h3")
 
+    def test_a_request_for_the_persons_ok_before_the_agents_call_answers_nothing(self):
+        # found on a copy board with a real agent: its curl for as=same asked the person's OK first, and that
+        # request, a reply on the card, moved the time of the agent's last reply past the request the board
+        # opened for the go, so the call changed nothing
+        self.say("Plan the move.")
+        self.answer("Say go for phase two.")
+        self.say("Go ahead with phase two.")
+        asked = json.dumps({"steps": [{"id": "t1", "name": "Run curl", "command": "curl localhost", "tool": "Bash",
+                                       "reason": "Network", "state": "waiting", "explain": "Calls the board."}]})
+        self.assertEqual(self.operator("POST", "/steps", "box=m1&stage=a", asked)[0], 200)
+        claim = self.wait()
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={claim['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/reply", "box=m1&steps=a&alone=1", b"")[0], 200)
+        time.sleep(0.005)
+        self.assertEqual(self.page("POST", "/send", "box=m1&via=allow&step=t1", "Allow it")[0], 200)
+        self.assertNotIn("answered", self.ticket("h2"), "a request for an OK is no answer")
+        self.assertEqual(self.request_call("new")[1]["unchanged"], True, "the go already has a request of its own")
+        status, said = self.request_call("same")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said, {"ok": True, "request": "h1", "unchanged": False, "opened": None, "joined": "h2"})
+        # the turn's answer lands on the request it joined, so the same call again changes nothing
+        claim = self.wait()
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={claim['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", "Phase two started.")[0], 200)
+        self.assertIn("answered", self.ticket("h1"))
+        self.assertEqual(self.request_call("same")[1]["unchanged"], True)
+
     def test_a_card_that_is_not_an_omni_ticket_opens_no_request(self):
         self.say("Hello.", "m2")
         self.answer(bid="m2")
