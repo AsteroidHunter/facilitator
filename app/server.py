@@ -18595,7 +18595,7 @@ def _crash_words(restartable: bool, why: str, agent: str, project: str, title: s
 
 
 def _post_crash(q: Query, text: str):
-    """{"restartable": bool, "why": kind, "agent": "claude"|"codex", "error":
+    """{"restartable": bool, "why": kind, "agent": "claude"|"codex"|"gemini", "error":
     the raw reason, "lines": the program's last lines}, by the card the agent
     was working on, from the lane's operator alone. Answers {ok, id}."""
     global _crash_count
@@ -21364,8 +21364,8 @@ _agent_sign_in_read: dict | None = None      # the read running now: {"done": Ev
 
 def _agent_sign_in_all_unread() -> list:
     """Every agent as unread, Claude Code first, each with whether the board uses it (answered
-    yes at setup, both when setup never asked, as /agent-models picks them). CRASH_AGENTS holds
-    the two agents' names as the board says them."""
+    yes at setup, both when setup never asked, as /agent-models picks them), and Gemini only when
+    the record says yes to it. CRASH_AGENTS holds the agents' names as the board says them."""
     said = operator_link.chosen_here(DATA) if operator_link is not None else None
     return [{"name": name, "label": label, "state": "unread", "used": said is None or said[name]}
             for name, label in CRASH_AGENTS.items() if name != "gemini" or (said is not None and said["gemini"])]
