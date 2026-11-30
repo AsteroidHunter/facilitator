@@ -1645,6 +1645,7 @@
    (the row grows downward). the tick of a signed-in line is the page's green. Sign in wears the page's black
    outline when it is focused, never the Mac's blue ring */
 .sp-pane .setrow.agentrow{display:block}
+.sp-pane .setrow.agentrow[hidden]{display:none}
 .agenttop{display:flex; align-items:center; justify-content:space-between; gap:20px}
 .agentslot{height:0; overflow:hidden}
 .agentslot[hidden]{display:none}

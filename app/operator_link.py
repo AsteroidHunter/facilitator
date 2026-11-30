@@ -956,6 +956,22 @@ def chosen_agents(data: Path):
     return {n: said[n] for n in names}
 
 
+def chosen_here(data: Path):
+    """chosen_agents, plus "gemini" as its bool when the record holds a bool for it, else False:
+    what this Mac's board knows of the person's answers. Only server.py uses it: pairing and a
+    remote update keep sending chosen_agents' exactly two keys (servers on older code refuse any
+    other), and Gemini never starts on a server."""
+    said = chosen_agents(data)
+    if said is None:
+        return None
+    try:
+        record = json.loads((Path(data) / "operator" / "agents" / "chosen.json").read_text())
+    except (OSError, ValueError):
+        return None
+    said["gemini"] = record.get("gemini") is True
+    return said
+
+
 def files_digest(files: dict) -> str:
     """The SHA-256 of a pairing's files as the setup program works it out on
     the server from the files it is sent: of their JSON with sorted keys."""

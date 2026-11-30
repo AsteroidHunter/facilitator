@@ -1269,6 +1269,7 @@ interface AgentSignInOptions {
 interface AgentSignInRow {
   el: HTMLElement;
   name: string;
+  optional: boolean;      // data-optional: the row is hidden until the board's answer lists its agent, and has no Sign in
   state: HTMLElement;
   note: HTMLElement;
   button: HTMLButtonElement;

@@ -18549,7 +18549,11 @@ _crash_count = 0
 CRASH_RESTARTING = ("Your agent for {project} stopped unexpectedly while working on \"{title}\". Facilitator is "
                     "restarting it, and it will pick up where it left off. You don't need to do anything.")
 CRASH_STOPPED = "Your agent for {project} stopped and couldn't be restarted: {why}. {fix}"
-CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex"}
+GEMINI_NAME = "Antigravity CLI"     # a DRAFT for the final pick; the same words as agents.GEMINI_NAME (a test says so)
+CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex", "gemini": GEMINI_NAME}
+# a DRAFT, awaiting approval: the pop-up when the person's own agy is missing or too old
+CRASH_OWN_REASON = "{agent} isn't installed on this Mac or is too old"
+CRASH_OWN_FIX = "Install or update it (in Terminal: agy update), then send a new message on the card."
 # why an agent could not be restarted, and the one step that fixes it, by the operator's
 # kind and the agent. "sign-in" for Claude Code is the approved example
 CRASH_WHY = {
@@ -18564,6 +18568,7 @@ CRASH_WHY = {
                           "Send a new message on the card once the limit resets, and Facilitator will start it again."),
     ("limit", "codex"): ("your ChatGPT plan's usage limit is reached",
                          "Send a new message on the card once the limit resets, and Facilitator will start it again."),
+    ("own", ""): (CRASH_OWN_REASON, CRASH_OWN_FIX),
     ("again", ""): ("it stopped a second time while working on \"{title}\"",
                     "Send a new message on the card, and Facilitator will start it again."),
     ("other", ""): ("{agent} couldn't be started again",
@@ -21337,8 +21342,10 @@ def _get_agent_models(q: Query, _):
     except ImportError:
         default = [{"value": "", "name": "Default"}]
         return 200, {"harnesses": default, "first": "", "models": default, "efforts": {}}
-    said = operator_link.chosen_agents(DATA)
+    said = operator_link.chosen_here(DATA)
     agents = [name for name in ("claude", "codex") if said is None or said[name]]
+    if said is not None and said["gemini"]:
+        agents.append("gemini")     # only a record that says yes, which nothing writes while Gemini is off
     return 200, agent_names.choices(agents)
 
 
@@ -21350,7 +21357,7 @@ def _get_agent_models(q: Query, _):
 # operator got its own. One read runs at a time; a request that comes while one runs
 # waits for it and gets its answer, and nothing is kept once it is done.
 AGENT_SIGN_IN_SECONDS = 50                   # the longest a read may take
-AGENT_SIGN_IN_STATES = ("ok", "signed-out", "api-key", "other-way", "unread")
+AGENT_SIGN_IN_STATES = ("ok", "signed-out", "api-key", "other-way", "unread", "missing", "old")
 _agent_sign_in_lock = threading.Lock()
 _agent_sign_in_read: dict | None = None      # the read running now: {"done": Event, "answer": list}
 
@@ -21359,9 +21366,9 @@ def _agent_sign_in_all_unread() -> list:
     """Every agent as unread, Claude Code first, each with whether the board uses it (answered
     yes at setup, both when setup never asked, as /agent-models picks them). CRASH_AGENTS holds
     the two agents' names as the board says them."""
-    said = operator_link.chosen_agents(DATA) if operator_link is not None else None
+    said = operator_link.chosen_here(DATA) if operator_link is not None else None
     return [{"name": name, "label": label, "state": "unread", "used": said is None or said[name]}
-            for name, label in CRASH_AGENTS.items()]
+            for name, label in CRASH_AGENTS.items() if name != "gemini" or (said is not None and said["gemini"])]
 
 
 def _agent_sign_in_unread(reason: str) -> list:

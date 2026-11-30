@@ -6614,7 +6614,9 @@ class Spinner:
 
 def cmd_agents(args):
     """Setup's download of Facilitator's own copies of Claude Code and Codex, for
-    the agents the person answered y to (_agents --claude y|n --codex y|n). It
+    the agents the person answered y to (_agents --claude y|n --codex y|n, and
+    --gemini y|n as a third pair once setup asks it; the operator refuses that
+    word while it does not). It
     runs the operator's own `agents` command for data/operator and shows what it
     says as it comes: its lines that a copy is ready get the installer's tick, a
     line that starts with the warning sign is shown as a stop on standard error.
@@ -6625,9 +6627,10 @@ def cmd_agents(args):
     to stop for any other reason, 130 on Ctrl+C. Nothing is asked, so copies
     already downloaded are not downloaded again."""
     words = args[1:]
-    if (len(words) != 4 or words[0] not in ("--claude", "--codex") or words[2] not in ("--claude", "--codex")
-            or words[0] == words[2] or any(a not in ("y", "n") for a in (words[1], words[3]))):
-        sys.exit("usage: facilitator _agents --claude y|n --codex y|n")
+    if (len(words) not in (4, 6) or words[0] not in ("--claude", "--codex") or words[2] not in ("--claude", "--codex")
+            or words[0] == words[2] or any(a not in ("y", "n") for a in (words[1], words[3]))
+            or (len(words) == 6 and (words[4] != "--gemini" or words[5] not in ("y", "n")))):
+        sys.exit("usage: facilitator _agents --claude y|n --codex y|n [--gemini y|n]")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     OPERATOR_FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)

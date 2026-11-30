@@ -87,6 +87,11 @@ code_block() {
 CLAUDE_PLANS_URL='https://claude.com/pricing'
 CHATGPT_PLANS_URL='https://chatgpt.com/pricing'
 
+# Whether setup asks the third question, about Gemini. It stays 0 until Gemini is turned on,
+# together with "gemini" in agents.CHOICE (app/agent_operator/agents.py): a test fails if the
+# two disagree.
+OFFER_GEMINI=0
+
 # web_link <address>: the address shown without its https://, so each fits one line of the
 # app's box, as a link (OSC 8) to the whole address, which the box opens in the default
 # browser when it is clicked, when standard error is a terminal; else plain.
@@ -369,8 +374,15 @@ printf '\n'
 # installs no program
 USE_CLAUDE=''
 USE_CODEX=''
+USE_GEMINI=n
+GEMINI_ASKED=''
 ask_key yn 'Do you have a paid Claude plan? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
 ask_key yn 'Do you have a ChatGPT plan? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
+if [ "$OFFER_GEMINI" -eq 1 ]; then
+  # a DRAFT of the question, awaiting approval
+  ask_key yn 'Do you have a Google AI plan? (y / n) ' && USE_GEMINI="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
+  GEMINI_ASKED=1
+fi
 if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
   # in the app, status 3, which the window answers with its Check again button; the
   # plan pages are under the line, and the window opens them in the browser
@@ -416,7 +428,8 @@ fi
 # status 4, for the window to sign the person in; in Terminal it is a stop
 SIGN_IN=0
 agents_status=0
-FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" || agents_status=$?
+FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _agents --claude "$USE_CLAUDE" --codex "$USE_CODEX" \
+  ${GEMINI_ASKED:+--gemini "$USE_GEMINI"} || agents_status=$?
 if [ "$agents_status" -ne 0 ]; then
   if [ "$APP_MODE" -eq 1 ] && [ "$agents_status" -eq 3 ]; then SIGN_IN=1; else exit 1; fi
 fi

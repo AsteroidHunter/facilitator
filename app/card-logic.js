@@ -12689,6 +12689,9 @@ const AGENT_SIGN_IN_WORDS = {
   claudeOtherWay: "Claude Code is signed in without a Claude plan. Facilitator needs your Claude account with a paid plan.",
   codexOtherWay: "Codex is signed in another way. Facilitator needs your ChatGPT account.",
   unread: "Facilitator could not check the sign-in.",
+  // drafts awaiting approval: the states of an agent that runs the person's own program (Gemini's agy)
+  missing: "Not installed",
+  old: "Needs an update: run agy update in Terminal",
   notStarted: "The sign-in could not start.",
 };
 // the line a row shows for an agent's state, and whether it starts with the tick (signed in)
@@ -12698,6 +12701,8 @@ function agentSignInLine(name, state){
   if (state === "api-key" && name === "codex") return { tick: false, text: w.codexApiKey };
   if (state === "other-way") return { tick: false, text: name === "codex" ? w.codexOtherWay : w.claudeOtherWay };
   if (state === "unread") return { tick: false, text: w.unread };
+  if (state === "missing") return { tick: false, text: w.missing };
+  if (state === "old") return { tick: false, text: w.old };
   return { tick: false, text: w.notSignedIn };
 }
 // a CSS cubic-bezier as a function of time, for the row's growth (which moves the section's scroll with it)
@@ -12721,7 +12726,7 @@ function agentSignInRows(opts){
   const bridge = opts.bridge || null;
   const W = AGENT_SIGN_IN_WORDS;
   const rows = [...doc.querySelectorAll(".agentrow")].map(el => ({
-    el, name: el.dataset.agent,
+    el, name: el.dataset.agent, optional: el.dataset.optional !== undefined,
     state: el.querySelector(".agentstate"), note: el.querySelector(".agentnote"),
     button: el.querySelector(".agentsignin"), slot: el.querySelector(".agentslot"),
     slotin: el.querySelector(".agentslotin"),
@@ -12759,9 +12764,10 @@ function agentSignInRows(opts){
     }
     // an agent the board does not use, though it is signed in, is turned on by its button (the operator does it)
     const needs = e.state !== "ok" || e.used === false;
-    row.button.hidden = !(needs && bridge);
+    // an optional agent (Gemini) has no Sign in here: its sign-in route is not built yet
+    row.button.hidden = row.optional || !(needs && bridge);
     row.note.textContent = W.noApp;
-    row.note.hidden = !(e.state !== "ok" && !bridge);
+    row.note.hidden = row.optional || !(e.state !== "ok" && !bridge);
     row.button.disabled = !!open;
   }
   const paintAll = () => rows.forEach(paint);
@@ -12775,6 +12781,8 @@ function agentSignInRows(opts){
       for (const row of rows){
         const found = answer.agents.find(a => a && a.name === row.name);
         if (found){ row.entry = found; row.failed = false; }
+        // an optional agent's row shows only when the board's answer lists it
+        if (row.optional) row.el.hidden = !found;
       }
       paintAll();
     }, () => {});

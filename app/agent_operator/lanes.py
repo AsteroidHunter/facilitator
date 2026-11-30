@@ -1319,10 +1319,10 @@ REFUSAL_WAIT = 5                # seconds the listen call that takes a card to a
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
 # where a start failed, by its refusal's kind, as the reply's report says it ("Report to developer").
 START_STEPS = {"install": "download", "node": "node", "sign-in": "sign-in", "stopped": "program", "folder": "folder",
-               "limit": "plan limit"}
+               "limit": "plan limit", "own": "program"}
 # why an agent whose program stopped could not be started again, by the refusal's kind, as the
 # board words it for its pop-up (server.py, CRASH_WHY)
-CRASH_WHY = {"sign-in": "sign-in", "install": "download", "node": "program", "stopped": "program"}
+CRASH_WHY = {"sign-in": "sign-in", "install": "download", "node": "program", "stopped": "program", "own": "own"}
 # what the log says of a Node that is not ready, and of it being ready (Lanes waiting_words): a paired
 # server's, the default, and the Mac's
 WAITING_WORDS = ("Node or an agent copy is still downloading on this server, so no agent starts or is brought "
@@ -9884,7 +9884,7 @@ class Lanes:
         agent is being started again, else why not (a kind the board words,
         server.py CRASH_WHY), which agent, and the raw reason and the program's
         last lines, which its "Report to developer" sends."""
-        body = {"restartable": restartable, "why": why, "agent": agent if agent in ("claude", "codex") else "",
+        body = {"restartable": restartable, "why": why, "agent": agent if agent in agents.KNOWN else "",
                 "error": str(info.get("reason") or ""), "lines": str(info.get("lines") or "")}
         try:
             status, said = self.board_for(lane).call("POST", "/crash", {"box": card}, body=json.dumps(body).encode())

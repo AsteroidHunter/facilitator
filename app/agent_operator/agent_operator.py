@@ -338,6 +338,8 @@ def download(rec, folder=None, base=None):
         if not said or not said[name]:
             continue
         entry = agents.KNOWN[name]
+        if not entry.get("package"):
+            continue    # the person's own program (Gemini's agy): never downloaded
         label = agents.copy_of(entry["label"])
         try:
             if agents.installed(name, entry, folder=folder) is None:
@@ -1020,9 +1022,11 @@ def unsigned(answers, folder):
     import agents
     lines = []
     for name in agents.CHOICE:
-        if not answers[name]:
+        if not answers.get(name):
             continue
         entry = agents.KNOWN[name]
+        if entry.get("own"):
+            continue    # the person's own program: its sign-in is not read here
         there, why = agents.sign_in_of(name, entry, folder=folder)
         if there and why is None:
             continue
@@ -1060,10 +1064,13 @@ def download_copy(name, entry, folder):
 
 
 def agents_command(words):
-    """agents --claude y|n --codex y|n --folder DIR: record the answers of
-    setup's two questions in DIR/agents/chosen.json, then download Facilitator's
-    copy of each agent answered y, one after another, and then check the sign-in
-    of each (so the check always finds Facilitator's own copy). Exits 0 when
+    """agents --claude y|n --codex y|n [--NAME y|n for each other agent in agents.CHOICE]
+    --folder DIR: record the answers of setup's questions in DIR/agents/chosen.json, then
+    download Facilitator's copy of each agent answered y, one after another, and then check
+    the sign-in of each (so the check always finds Facilitator's own copy). An agent that
+    runs the person's own program (Gemini's agy) is not downloaded: it is only checked to be
+    installed and new enough, and its sign-in is not read. A name outside agents.CHOICE, or
+    one given twice, is refused. Exits 0 when
     every chosen agent is installed and signed in, 1 with the reason when one is
     not installed, 2 when the words are not these, or when both answers are n
     (nothing is written then), and 3 when an agent answered y is not signed in
@@ -1077,14 +1084,14 @@ def agents_command(words):
     while i < len(words):
         word = words[i]
         value = words[i + 1] if i + 1 < len(words) else None
-        if word in ("--claude", "--codex") and value in ("y", "n") and word[2:] not in answers:
+        if word[:2] == "--" and word[2:] in agents.CHOICE and value in ("y", "n") and word[2:] not in answers:
             answers[word[2:]] = value == "y"
         elif word == "--folder" and value and folder is None:
             folder = Path(value)
         else:
             break
         i += 2
-    if i < len(words) or set(answers) != {"claude", "codex"} or folder is None:
+    if i < len(words) or not set(agents.REQUIRED) <= set(answers) or folder is None:
         print("usage: agent_operator.py agents --claude y|n --codex y|n --folder DIR")
         return 2
     if not any(answers.values()):
@@ -1095,9 +1102,16 @@ def agents_command(words):
         print("\N{WARNING SIGN} Could not record the answers: %s." % (problem.strerror or type(problem).__name__))
         return 1
     for name in agents.CHOICE:
-        if not answers[name]:
+        if not answers.get(name):
             continue
-        if download_copy(name, agents.KNOWN[name], folder) != 0:
+        entry = agents.KNOWN[name]
+        if entry.get("own"):
+            state = agents.own_check(entry)[0]
+            if state != "found":
+                print("\N{WARNING SIGN} " + agents.own_setup_line(entry, state))
+                return 1
+            continue
+        if download_copy(name, entry, folder) != 0:
             return 1
     stops = unsigned(answers, folder)
     if stops:
@@ -1110,8 +1124,11 @@ def agents_command(words):
 
 def own_program(name, entry, folder):
     """Facilitator's current copy of an agent: the program that signs in and answers its status,
-    or None when that copy is not downloaded (a new pin leaves it so until it is)."""
+    or None when that copy is not downloaded (a new pin leaves it so until it is), and for an
+    agent that runs the person's own program, which Facilitator has no copy of."""
     import agents
+    if entry.get("own"):
+        return None
     where = agents.installed(name, entry, folder=folder)
     if where is None:
         return None
@@ -1121,8 +1138,12 @@ def own_program(name, entry, folder):
 def state_of(name, entry, folder):
     """Where an agent's sign-in stands (agents.sign_in_state): the operator's own read of
     Facilitator's copy, else of the person's own program (agents.sign_in_of, the same rule a
-    board set up earlier is told by), and "signed-out" when there is neither."""
+    board set up earlier is told by), and "signed-out" when there is neither. For an agent that
+    runs the person's own program, whose sign-in is not read here: "missing" when there is none,
+    "old" when it is too old or does not say its version, else "unread"."""
     import agents
+    if entry.get("own"):
+        return {"missing": "missing", "silent": "old", "old": "old"}.get(agents.own_check(entry)[0], "unread")
     there, why = agents.sign_in_of(name, entry, os.environ, folder=folder)
     return agents.sign_in_state(why) if there else "signed-out"
 
@@ -1205,8 +1226,8 @@ def sign_in_command(words):
         said = left
     found = []
     for name in agents.CHOICE:
-        if not said[name]:
-            continue
+        if not said[name] or agents.KNOWN[name].get("own"):
+            continue    # the person's own program has no sign-in form here
         entry = agents.KNOWN[name]
         program = own_program(name, entry, folder)
         if program is None:
@@ -1221,7 +1242,9 @@ def sign_in_command(words):
 
 def sign_in_for_board(form, folder):
     """The three forms of sign-in the board and Settings ask (see sign_in_command): form is
-    ("--states", None), ("--agent", NAME) or ("--download", NAME)."""
+    ("--states", None), ("--agent", NAME) or ("--download", NAME). For an agent that runs
+    the person's own program, --download is refused with one line and --agent never records a
+    yes (its state is never "ok") and gives argv null."""
     import acp
     import agents
     flag, name = form
@@ -1236,6 +1259,9 @@ def sign_in_for_board(form, folder):
         return 1
     entry = agents.KNOWN[name]
     if flag == "--download":
+        if entry.get("own"):
+            print("Facilitator does not download %s: it uses the one on your Mac." % entry["label"])
+            return 1
         return download_copy(name, entry, folder)
     state = state_of(name, entry, folder)
     if state == "ok" and name not in used:

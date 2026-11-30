@@ -1843,6 +1843,8 @@ class PlanWords(unittest.TestCase):
 
     def test_the_reader_an_entry_names_is_one_plan_used_up_knows(self):
         for name, entry in agents.KNOWN.items():
+            if "limit_error" not in entry:
+                continue    # an agent with none never says its plan ran out (Gemini, until its recorded messages are in)
             with self.subTest(agent=name):
                 kind = entry["limit_error"]
                 self.assertIn(kind, ("claude", "codex"))
@@ -1855,7 +1857,8 @@ class PlanWords(unittest.TestCase):
         # server.py's CRASH_WHY says "your Claude plan's usage limit is reached" and "your ChatGPT plan's ..."
         source = (HERE.parent / "server.py").read_text()
         for name in agents.KNOWN:
-            self.assertIn("your %s plan's usage limit is reached" % agents.KNOWN[name]["plan"], source)
+            if "plan" in agents.KNOWN[name]:
+                self.assertIn("your %s plan's usage limit is reached" % agents.KNOWN[name]["plan"], source)
 
 
 

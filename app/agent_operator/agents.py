@@ -18,6 +18,12 @@ An entry says:
   program      the file to start; without a package, absolute or relative to
                this folder
   args         arguments after the program (optional)
+  own          the person's own program, found by persons_own (agy for Gemini),
+               never downloaded, bundled or changed: launch_from starts what it
+               finds, after own_check (optional)
+  own_floor    for an own program: the oldest version Facilitator starts, as
+               dotted numbers ("1.5.16"); an older one, or one that does not say
+               its version, is refused (optional)
   env          variables the program is started with, besides the few every
                program gets (see acp.clean_environment)
   claude_code  Claude Code inside the installed package, whose sign-in is read
@@ -189,7 +195,7 @@ A refusal (AgentUnavailable) is a plain sentence that names what is missing
 and, where one command fixes it, that command. It also reaches the person: the
 operator answers the project's waiting card with it when the agent it starts by
 itself cannot start (lanes.py). Its kind says which step refused: "node",
-"install", "sign-in", or None.
+"install", "sign-in", "own" (the person's own program is missing or too old), or None.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -213,6 +219,11 @@ import acp
 import fetch
 
 HERE = Path(__file__).resolve().parent
+
+# the name Facilitator uses for Gemini's program in every sentence a person sees. A DRAFT, waiting for a
+# pick: Google calls the program "Antigravity CLI" (command agy) and the models "Gemini ..."
+GEMINI_NAME = "Antigravity CLI"
+GEMINI_FLOOR = "1.5.16"     # the oldest agy Facilitator starts, as own_floor says below
 
 KNOWN = {
     "claude": {
@@ -275,10 +286,32 @@ KNOWN = {
         "late_work": "wake",
         "group_check": True,    # it reports no end of a background terminal: its group is looked at
     },
+    # Gemini runs through the person's own agy (Google's Antigravity CLI), which Facilitator never downloads,
+    # bundles or changes. Left out on purpose until agy's recorded messages show what they need: node, package,
+    # claude_code, codex_native, limit_error, server, server_settings, plan, model, effort, late_work,
+    # background_subagents and group_check. Nothing lists it until "gemini" is in CHOICE.
+    "gemini": {
+        "label": GEMINI_NAME,
+        "own": "agy",
+        "args": ["acp"],
+        # the oldest agy Facilitator starts, from Google's changelog: 1.5.13 runs commands in the session's
+        # folder, not the folder agy was started from; 1.5.15 keeps a turn open while background work runs and
+        # answers an unknown session with -32002; 1.5.16 passes workers' permission requests to the client
+        # instead of stalling 60 seconds
+        "own_floor": GEMINI_FLOOR,
+        # agy's own mode ids from Google's CLI reference, to be confirmed by the recording
+        "mode": "auto",
+        "manual_mode": "default",
+    },
 }
 
-# which agent a project gets when none is named: the first that can start here
+# which agent a project gets when none is named: the first that can start here. This is also the switch that
+# keeps Gemini out of everything a person sees: "gemini" is added here, together with OFFER_GEMINI=1 in
+# install.sh, when it is turned on (tests/test_gemini_hidden.py fails if the two disagree)
 CHOICE = ("claude", "codex")
+# the two answers every record holds; a record without both is no record. Any other name in CHOICE is
+# optional, and is read as no when the record has none
+REQUIRED = ("claude", "codex")
 
 MODE = "auto"               # the mode a session is put in when the entry names none
 MANUAL_MODE = "default"     # and the one when that mode is refused: the Claude agent's Manual
@@ -295,7 +328,8 @@ PIN_CHARS = 16                      # hex digits of that SHA-256 naming an insta
 PIN_NAME = re.compile(r"[0-9a-f]{%d}" % PIN_CHARS)
 INSTALL_LOCK = "install.lock"       # in the operator folder's agents/
 OLD_NPM_FOLDERS = ("npm-cache", "npm-logs")     # in the operator folder's agents/: what installs made before fetch.py left
-CHOSEN_FILE = "chosen.json"         # in the operator folder's agents/: {"claude": bool, "codex": bool}
+CHOSEN_FILE = "chosen.json"         # in the operator folder's agents/: {"claude": bool, "codex": bool}, and one
+                                    # more bool for each optional name in CHOICE (Gemini, once it is on)
 INSTALL_SECONDS = 600
 SIGN_IN_SECONDS = 20
 SIGN_IN_KEPT = 60           # seconds a sign-in answer is used again
@@ -312,7 +346,8 @@ _signed_in_lock = threading.Lock()
 class AgentUnavailable(Exception):
     """The agent cannot be started here; the message says why, in plain words.
     kind: "node" (no Node new enough), "install" (the package could not be
-    installed), "sign-in" (not signed in the one way allowed), or None.
+    installed), "sign-in" (not signed in the one way allowed), "own" (the person's
+    own program is missing, too old or does not say its version), or None.
     programs: for a sign-in, the program whose sign-in was read, {"claude" or
     "codex": its path}, which a paired server's card names its fix by
     (server_words). why: for an install, which kind of trouble stopped it, as
@@ -464,7 +499,10 @@ def installed(name, entry, environ=None, base=None, folder=None, older=False):
     and it holds the program. Nowhere else (see the top of this file). With older,
     when that copy is not there, the newest older copy that is fully installed (a
     pin the lockfile has moved past, its stamp saying so), which an agent may
-    start on while the new copy downloads or after its download failed."""
+    start on while the new copy downloads or after its download failed. None for an
+    entry with no package (the person's own program is never installed)."""
+    if not entry.get("package"):
+        return None
     program = entry["program"]
     wanted = lock_sha256(Path(base or HERE) / entry["package"])
     if folder is not None and wanted is not None:
@@ -1157,7 +1195,8 @@ def launch(name, table=None, environ=None, base=None, folder=None, node_from=Non
     (this folder by default). Raises AgentUnavailable, with the reason in plain
     words, when the name is not in the table, Node is missing or too old, the
     program is not installed and cannot be, Claude Code is not signed in with a
-    Claude plan, or Codex is not signed in with ChatGPT."""
+    Claude plan, or Codex is not signed in with ChatGPT, or the person's own program
+    (Gemini's agy) is missing or too old (kind "own")."""
     argv, env, _ = launch_from(name, table, environ, base, folder, node_from=node_from, server=server)
     return argv, env
 
@@ -1171,7 +1210,8 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, node_fro
     node_from is a paired server's, so a refusal for want of Node says so in a
     server's words and not the Mac's. older: when the pinned copy is not
     installed, start on the newest older copy that is (installed) instead of
-    installing the new one now."""
+    installing the new one now. An entry with an own program starts what
+    persons_own finds, after own_check, with nothing installed."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
@@ -1217,6 +1257,13 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, node_fro
             # Never from the environment.
             extra.update({"CODEX_PATH": str(codex), "CODEX_MANAGED_BY_NPM": "1",
                           "CODEX_MANAGED_PACKAGE_ROOT": str(where / entry.get("codex_package", "node_modules/@openai/codex"))})
+    elif entry.get("own"):
+        # the person's own program, started as it is: no Node, no install, no sign-in read (the program
+        # says a missing sign-in itself, when a session opens)
+        state, found, version = own_check(entry, environ)
+        if state != "found":
+            raise AgentUnavailable(own_refusal(entry, state, version), "own")
+        program = found
     else:
         program = Path(entry["program"])
         if not program.is_absolute():
@@ -1233,33 +1280,39 @@ NEITHER_REASON = "- %s"
 
 
 def chosen(folder):
-    """The person's answers from setup, {"claude": bool, "codex": bool}, or None
+    """The person's answers from setup, one bool for every name in CHOICE, or None
     when this operator folder has none (a board set up before setup asked, or an
-    unreadable or odd record)."""
+    unreadable or odd record). The record must hold a bool for every name in
+    REQUIRED; a name in CHOICE outside it (Gemini) is its bool when the record
+    holds one, else False, so an old two-key record is read as it always was."""
     if folder is None:
         return None
     try:
         said = json.loads((Path(folder) / "agents" / CHOSEN_FILE).read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(said, dict) or not all(isinstance(said.get(n), bool) for n in CHOICE):
+    if not isinstance(said, dict) or not all(isinstance(said.get(n), bool) for n in REQUIRED):
         return None
-    return {n: said[n] for n in CHOICE}
+    return {n: said[n] if isinstance(said.get(n), bool) else False for n in CHOICE}
 
 
 def write_chosen(folder, answers):
-    """Record the answers whole, for this account alone (mode 600)."""
+    """Record the answers whole, for this account alone (mode 600): every name in
+    CHOICE, a name outside REQUIRED as no when answers lack it. While Gemini is
+    out of CHOICE the file is exactly the two keys it always was."""
     room = Path(folder) / "agents"
     room.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _private_write(room / CHOSEN_FILE, json.dumps({n: bool(answers[n]) for n in CHOICE}, sort_keys=True) + "\n")
+    said = {n: bool(answers[n]) if n in REQUIRED else bool(answers.get(n)) for n in CHOICE}
+    _private_write(room / CHOSEN_FILE, json.dumps(said, sort_keys=True) + "\n")
 
 
 def unanswered(known):
-    """The agents a board with no recorded answers may start, in order: every one
-    in the table, Claude Code first, which installs when a start needs it, as the
-    operator did before setup asked. Only a board where detect found no agent the
-    person is signed in to, or could not tell yet, is left to this."""
-    return [name for name in CHOICE if name in known]
+    """The agents a board with no recorded answers may start, in order: every
+    required one in the table, Claude Code first, which installs when a start
+    needs it, as the operator did before setup asked. An optional agent (Gemini)
+    is never tried by a board that was not asked. Only a board where detect found
+    no agent the person is signed in to, or could not tell yet, is left to this."""
+    return [name for name in CHOICE if name in known and name in REQUIRED]
 
 
 def used_before(folder):
@@ -1278,12 +1331,25 @@ def used_before(folder):
 
 
 PERSON_PLACES = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")     # besides PATH, which the app fixes short
+OWN_SECONDS = 15            # the longest `agy --version` may take
+# used only for the version read: Google's troubleshooting page names this variable as the way to keep agy's
+# self-updater from starting, and a version read should change nothing
+OWN_ENV = {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+# every word below is a DRAFT, not yet approved; {name} is the agent's name (GEMINI_NAME) and {floor} the
+# oldest version (GEMINI_FLOOR)
+OWN_MISSING = ("{name} is not installed on this Mac. Install it from antigravity.google/docs/install, "
+               "then send a new message on the card.")
+OWN_OLD = ("{name} on this Mac is version {found}, and Facilitator needs {floor} or newer. "
+           "Run agy update in Terminal, then send a new message on the card.")
+OWN_SILENT = ("{name} on this Mac did not say its version. "
+              "Run agy update in Terminal, then send a new message on the card.")
 
 
 def persons_own(name, environ=None):
-    """The person's own installed program for the agent (claude or codex): the
-    first runnable one on PATH, then in PERSON_PLACES, or None. It is only ever
-    asked for a status, never started as an agent."""
+    """The person's own installed program for the agent: the first runnable one on
+    PATH, then in PERSON_PLACES, or None. For claude and codex it is only ever
+    asked for a status, never started as an agent; for an entry with an own
+    program (agy for Gemini) it is the program launch_from starts."""
     env = os.environ if environ is None else environ
     home = env.get("HOME") or os.path.expanduser("~")
     folders = [f for f in (env.get("PATH") or "").split(os.pathsep) if f]
@@ -1295,13 +1361,75 @@ def persons_own(name, environ=None):
     return None
 
 
+def own_version(program, environ=None):
+    """The version the person's own program says it is, as a tuple of ints (the
+    first dotted number in what `program --version` prints), or None for no
+    answer, a non-zero exit, a time-out or no number. Google's docs do not show
+    what agy prints, so any version number is read. The program is asked in the
+    clean environment with OWN_ENV added, for at most OWN_SECONDS."""
+    try:
+        done = subprocess.run([str(program), "--version"], env=acp.clean_environment(OWN_ENV, environ),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=OWN_SECONDS, start_new_session=True)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if done.returncode != 0:
+        return None
+    found = re.search(r"\d+(?:\.\d+)+", done.stdout.decode("utf-8", "replace"))
+    return tuple(int(part) for part in found.group(0).split(".")) if found else None
+
+
+def _dotted(text):
+    return tuple(int(part) for part in str(text).split("."))
+
+
+def own_check(entry, environ=None):
+    """(state, program, version) for an entry with an own program: "missing"
+    when the person has none (persons_own), "silent" when it does not say its
+    version, "old" when that is below the entry's own_floor, else "found". The
+    program is a path, and the version a tuple of ints, where there is one."""
+    program = persons_own(entry["own"], environ)
+    if program is None:
+        return "missing", None, None
+    version = own_version(program, environ)
+    if version is None:
+        return "silent", program, None
+    if entry.get("own_floor") and version < _dotted(entry["own_floor"]):
+        return "old", program, version
+    return "found", program, version
+
+
+def own_refusal(entry, state, version=None):
+    """The plain sentence for an own program that is missing, silent or old."""
+    label = entry.get("label") or entry.get("own")
+    if state == "missing":
+        return OWN_MISSING.format(name=label)
+    if state == "silent":
+        return OWN_SILENT.format(name=label)
+    return OWN_OLD.format(name=label, found=".".join(str(n) for n in version or ()), floor=entry.get("own_floor"))
+
+
+OWN_SETUP_MISSING = ("{name} is not installed on this Mac. Install it from antigravity.google/docs/install, "
+                     "then run setup again.")
+OWN_SETUP_OLD = "{name} on this Mac is too old. Run agy update in Terminal, then run setup again."
+
+
+def own_setup_line(entry, state):
+    """What setup says, in place of the card's words, when the person's own program is
+    missing (state "missing") or too old to start (any other state but "found")."""
+    label = entry.get("label") or entry.get("own")
+    return (OWN_SETUP_MISSING if state == "missing" else OWN_SETUP_OLD).format(name=label)
+
+
 def sign_in_of(name, entry, environ=None, base=None, folder=None):
     """(found, why) for one agent: whether a program to ask exists, and the
     sign-in reader's answer from it (None when signed in). The question is put to
     Facilitator's own copy when one is installed, else to the person's own program
     (persons_own), which gives the same answer since our copies share their
     sign-in. Nothing is downloaded, only a status is asked, and no sign-in file is
-    read. (False, None) when there is no program, or the entry has no way to ask."""
+    read. (False, None) when there is no program, or the entry has no way to ask:
+    an entry with no package (Gemini's own agy) always answers (False, None), so
+    detect and setup never read a Gemini sign-in."""
     if not isinstance(entry, dict) or not entry.get("package") \
             or not (entry.get("claude_code") or entry.get("codex_native")):
         return False, None
@@ -1320,18 +1448,22 @@ def detect(table=None, environ=None, base=None, folder=None):
     """For a board set up before setup asked its two questions, which agents the
     person already uses, told by which of them is signed in the one way allowed
     (sign_in_of): an agent with no program to ask counts as not used.
-    {"claude": bool, "codex": bool}, or None when nothing can be recorded yet: a
+    {"claude": bool, "codex": bool} (and False for each optional name in CHOICE,
+    which no program is asked about), or None when nothing can be recorded yet: a
     sign-in could not be read (an answer of "could not be read", not of "not
     signed in"), or the person is signed in to neither, so they are asked about
     nothing and the board keeps trying both (unanswered)."""
     known = KNOWN if table is None else table
     found = {}
     for name in CHOICE:
+        if name not in REQUIRED:
+            found[name] = False     # an optional agent is never asked about: no program is run for it
+            continue
         there, why = sign_in_of(name, known.get(name), environ, base, folder)
         if there and why is not None and UNREAD in why:
             return None
         found[name] = there and why is None
-    return found if any(found.values()) else None
+    return found if any(found[n] for n in REQUIRED) else None
 
 
 def wanted_names(known, folder):

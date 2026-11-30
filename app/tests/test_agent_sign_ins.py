@@ -302,6 +302,31 @@ class Board(unittest.TestCase):
         self.restore()
         self.assertEqual([a["state"] for a in self.read()["agents"]], ["ok", "ok"])
 
+    def test_an_operator_answer_with_a_gemini_entry_is_accepted_and_its_new_states_are_known(self):
+        for state in ("missing", "old", "unread"):
+            answer = {"agents": [{"name": "claude", "label": "Claude Code", "state": "ok", "used": True},
+                                 {"name": "codex", "label": "Codex", "state": "signed-out", "used": False},
+                                 {"name": "gemini", "label": agents.GEMINI_NAME, "state": state, "used": True}]}
+            self.break_the_operator("print(%r)" % json.dumps(answer))
+            self.assertEqual(self.read(), answer, state)
+        self.assertEqual(self.logged()[0], [])
+
+    def test_the_fallback_lists_gemini_only_when_the_record_says_yes(self):
+        self.break_the_operator("sys.exit(1)")
+        record = self.operator / "agents" / agents.CHOSEN_FILE
+        self.assertEqual([a["name"] for a in self.read()["agents"]], ["claude", "codex"])
+        record.write_text(json.dumps({"claude": True, "codex": False}))
+        self.assertEqual([a["name"] for a in self.read()["agents"]], ["claude", "codex"])
+        record.write_text(json.dumps({"claude": True, "codex": False, "gemini": False}))
+        self.assertEqual([a["name"] for a in self.read()["agents"]], ["claude", "codex"])
+        record.write_text(json.dumps({"claude": True, "codex": False, "gemini": True}))
+        self.assertEqual([(a["name"], a["label"], a["state"], a["used"]) for a in self.read()["agents"]],
+                         [("claude", "Claude Code", "unread", True), ("codex", "Codex", "unread", False),
+                          ("gemini", agents.GEMINI_NAME, "unread", True)])
+        # no record at all: never Gemini
+        record.unlink()
+        self.assertEqual([a["name"] for a in self.read()["agents"]], ["claude", "codex"])
+
     def test_a_copy_of_the_board_with_no_operator_has_no_agent_to_ask_about(self):
         self.program.unlink()
         self.assertEqual(self.read(), {"agents": []})

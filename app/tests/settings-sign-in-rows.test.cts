@@ -36,7 +36,7 @@ const PANES = { clientHeight: 639, paddingTop: 28, paddingBottom: 40 };
 const LAYOUT = { ...SIGN_IN_LAYOUT, FADE_MS: 5, DONE_HOLD_MS: 5 };
 const BUTTON_ROW = 48;   // the box's button row with its 12px above: as tall as the shared box's sheet makes it
 
-function stand(over: { bridge?: boolean; reduce?: boolean; panesHeight?: number; scrollHeight?: number; entries?: AgentSignInEntry[] | null; assets?: Fake } = {}) {
+function stand(over: { bridge?: boolean; reduce?: boolean; panesHeight?: number; scrollHeight?: number; entries?: AgentSignInEntry[] | null; assets?: Fake; gemini?: boolean } = {}) {
   const { bridge: withBridge = true, reduce = false, panesHeight = PANES.clientHeight, scrollHeight = 1400 } = over;
   const log: string[] = [];
   const el = (name = "el"): Fake => {
@@ -52,7 +52,8 @@ function stand(over: { bridge?: boolean; reduce?: boolean; panesHeight?: number;
   };
   // the section's scroller, its size and scroll
   const panes: Fake = { clientHeight: panesHeight, scrollTop: 0, scrollHeight, getBoundingClientRect: () => ({ top: 0 }) };
-  const rows: Fake[] = ["claude", "codex"].map((name, i) => {
+  // with gemini, a third row as the pages hold it: data-optional, and hidden until the board's answer lists it
+  const rows: Fake[] = (over.gemini ? ["claude", "codex", "gemini"] : ["claude", "codex"]).map((name, i) => {
     const parts: Record<string, Fake> = { ".agentstate": el("state"), ".agentnote": el("note"), ".agentsignin": el("button"), ".agentslot": el("slot"), ".agentslotin": el("slotin") };
     parts[".agentnote"].hidden = true;
     parts[".agentsignin"].hidden = true;
@@ -66,7 +67,7 @@ function stand(over: { bridge?: boolean; reduce?: boolean; panesHeight?: number;
       return parts[".agentslot"].hidden ? 0 : /^[\d.]+px$/.test(h) ? parseFloat(h) : parts[".agentslotin"].offsetHeight;
     } });
     Object.defineProperty(parts[".agentslotin"], "offsetHeight", { get: () => (parseFloat(parts[".agentslotin"].style.paddingTop) || 0) + (parseFloat(parts[".agentslotin"].box?.frame.style.height) || 0) + BUTTON_ROW });
-    return { dataset: { agent: name }, name, parts, querySelector: (sel: string) => parts[sel], closest: (sel: string) => (sel === ".sp-panes" ? panes : null), watched: false };
+    return { dataset: name === "gemini" ? { agent: name, optional: "" } : { agent: name }, hidden: name === "gemini", name, parts, querySelector: (sel: string) => parts[sel], closest: (sel: string) => (sel === ".sp-panes" ? panes : null), watched: false };
   });
   // the shared box, as the page gets it from the app: made in the host, drawn, written to, ended
   const boxes: Fake[] = [];
@@ -608,4 +609,48 @@ test("the board's block caret is never given to the hidden field the box's termi
   const terminal = field("TEXTAREA", true), composer = field("TEXTAREA", false);
   assert.equal(trackable(terminal), null, "the terminal's hidden field takes the block, which stays behind once the terminal hides its cursor");
   assert.equal(trackable(composer), composer, "a page's own text field lost the block");
+});
+
+test("the Gemini row is optional: hidden until the board's answer lists it, then it shows its state, with no Sign in and no line about the app, on the Mac app and on a page", async () => {
+  const two: AgentSignInEntry[] = [{ name: "claude", state: "ok", used: true }, { name: "codex", state: "signed-out", used: true }];
+  for (const bridge of [true, false]) {
+    const s = stand({ gemini: true, bridge, entries: two });
+    const row = s.rows.find((r: Fake) => r.name === "gemini");
+    assert.equal(row.hidden, true, "hidden before any answer");
+    await s.api.read();
+    assert.equal(row.hidden, true, "an answer that does not list it leaves it hidden");
+    assert.equal(s.parts("claude")[".agentstate"].text(), "✓ Signed in with your Claude account");
+    assert.equal(s.parts("codex")[".agentstate"].text(), "Not signed in");
+    assert.equal(s.parts("codex")[".agentsignin"].hidden, !bridge, "Claude Code's and Codex's rows are as they were");
+    const words: Record<string, string> = { missing: "Not installed", old: "Needs an update: run agy update in Terminal",
+      unread: "Facilitator could not check the sign-in." };
+    for (const state of Object.keys(words)) {
+      s.setBoard([...two, { name: "gemini", label: "Antigravity CLI", state, used: true }]);
+      await s.api.read();
+      assert.equal(row.hidden, false, state + " lists the row");
+      assert.equal(s.parts("gemini")[".agentstate"].text(), words[state], state);
+      assert.equal(s.parts("gemini")[".agentsignin"].hidden, true, "no Sign in on the Gemini row, " + state);
+      assert.equal(s.parts("gemini")[".agentnote"].hidden, true, "no line about the app on the Gemini row, " + state);
+    }
+    // an agent signed in and not used would have Sign in as Turn on on a mandatory row; an optional row never does
+    s.setBoard([...two, { name: "gemini", state: "ok", used: false }]);
+    await s.api.read();
+    assert.equal(s.parts("gemini")[".agentsignin"].hidden, true);
+    // listed no more: hidden again
+    s.setBoard(two);
+    await s.api.read();
+    assert.equal(row.hidden, true, "a later answer that leaves it out hides it again");
+  }
+});
+
+test("both pages hold the Gemini row hidden, after Codex's and above Harness, and the sheet makes hidden win over the row's display", () => {
+  for (const [page, name] of [[MAC, "Mac"], [PHONE, "phone"]] as const) {
+    const from = page.indexOf('<div data-section="agents"');
+    const section = page.slice(from, page.indexOf('<div data-section="', from + 10));
+    assert.match(section, /<div class="setrow agentrow" id="setagent-gemini" data-agent="gemini" data-optional hidden>/, name);
+    assert.ok(section.indexOf("setagent-codex") < section.indexOf("setagent-gemini") && section.indexOf("setagent-gemini") < section.indexOf('id="setharness"'), name);
+    assert.equal((section.match(/class="setrow agentrow"/g) || []).length, 3, name);
+  }
+  assert.match(CSS, /\.sp-pane \.setrow\.agentrow\[hidden\]\{display:none\}/);
+  assert.ok(CSS.indexOf(".sp-pane .setrow.agentrow{display:block}") < CSS.indexOf(".sp-pane .setrow.agentrow[hidden]{display:none}"));
 });

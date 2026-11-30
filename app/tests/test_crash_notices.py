@@ -157,6 +157,27 @@ class Board(E.Board):
                 self.assertNotRegex(notice["text"], r"terminal|install\.sh|run |auth login")
         self.run_(go())
 
+    def test_a_gemini_notice_of_kind_own_gets_the_drafted_words_and_the_agents_name(self):
+        # the words are a draft, each in one named constant (server.py CRASH_OWN_REASON and CRASH_OWN_FIX)
+        async def go():
+            await self.crash({"restartable": False, "why": "own", "agent": "gemini"})
+            [notice] = await self.readings()
+            self.assertEqual(notice["text"], "Your agent for facilitator stopped and couldn't be restarted: "
+                             "%s isn't installed on this Mac or is too old. Install or update it (in Terminal: "
+                             "agy update), then send a new message on the card." % S.GEMINI_NAME)
+            self.assertEqual(notice["report"]["step"], "agent could not be restarted (own): gemini")
+            # an agent the board does not know is still "the agent", and the other two read as before
+            await self.crash({"restartable": False, "why": "own", "agent": "other"})
+            [notice] = await self.readings()
+            self.assertIn("the agent isn't installed on this Mac or is too old", notice["text"])
+        self.run_(go())
+        # the board's name and the operator's are the same words, and the operator sends the name of any agent it knows
+        import agents
+        self.assertEqual(S.GEMINI_NAME, agents.GEMINI_NAME)
+        self.assertEqual(S.CRASH_AGENTS["gemini"], agents.KNOWN["gemini"]["label"])
+        self.assertEqual(lanes.CRASH_WHY["own"], "own")
+        self.assertEqual(lanes.START_STEPS["own"], "program")
+
     def test_a_later_notice_for_the_same_agent_replaces_the_earlier_and_another_agents_stays(self):
         async def go():
             with S._lock:

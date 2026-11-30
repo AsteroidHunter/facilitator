@@ -831,6 +831,19 @@ class Board(unittest.TestCase):
         self.addCleanup((self.board.data / "operator" / "agents" / agents.CHOSEN_FILE).unlink)
         self.assertEqual(self.board.call("GET", "/agent-models")[1]["models"], agent_names.model_choices(["codex"]))
 
+    def test_the_lists_are_the_same_for_a_three_key_record(self):
+        record = self.board.data / "operator" / "agents" / agents.CHOSEN_FILE
+        record.parent.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(lambda: record.unlink() if record.exists() else None)
+        for text, names in (('{"claude": true, "codex": true, "gemini": true}', ["claude", "codex"]),
+                            ('{"claude": false, "codex": true, "gemini": true}', ["codex"]),
+                            ('{"claude": true, "codex": false, "gemini": "yes"}', ["claude"])):
+            record.write_text(text)
+            status, said = self.board.call("GET", "/agent-models")
+            self.assertEqual(status, 200)
+            self.assertEqual(said, agent_names.choices(names), text)
+            self.assertNotIn("gemini", json.dumps(said).lower())
+
     def test_the_lists_hold_the_harnesses_and_efforts_with_the_models(self):
         status, said = self.board.call("GET", "/agent-models")
         self.assertEqual(status, 200)
