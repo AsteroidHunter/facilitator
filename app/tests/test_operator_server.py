@@ -87,6 +87,7 @@ import secrets
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -774,6 +775,65 @@ class Operator(unittest.TestCase):
         quiet.start()
         self.addCleanup(quiet.stop)
         return {**self.rec, "board": "http://127.0.0.1:%d" % door_.server_address[1]}, Impostor, heard, wanted
+
+    def cutting_board(self, clean):
+        """A board whose refusal is cut off on its way: a 401's head, then a
+        reset, or a 401's head and part of its body and then a clean close.
+        (its address, the connections it took, what ends it)"""
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        taken, over = [], threading.Event()
+
+        def cutting():
+            while not over.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                taken.append(1)
+                try:
+                    conn.settimeout(5)
+                    conn.recv(65536)
+                    if clean:
+                        conn.sendall(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 100\r\n\r\n{\"error")
+                    else:
+                        conn.sendall(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 100\r\n\r\n")
+                        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                except OSError:
+                    pass
+                finally:
+                    conn.close()
+        threading.Thread(target=cutting, daemon=True).start()
+
+        def end():
+            over.set()
+            listener.close()
+        self.addCleanup(end)
+        return "http://127.0.0.1:%d" % listener.getsockname()[1], taken
+
+    def test_a_refusal_cut_off_on_its_way_is_the_board_out_of_reach(self):
+        key = "a1" * 32
+        for clean in (False, True):
+            with self.subTest(clean=clean):
+                board, taken = self.cutting_board(clean)
+                with self.assertRaises(wire.Unreachable):
+                    wire.door_post(board, "/remote/link", "lab", key, None, {"answers": []}, 5)
+        # and the poll loop takes it as a board out of reach and polls again
+        (self.top / "operator.key").write_text(key + "\n")
+        for clean in (False, True):
+            with self.subTest(loop=clean):
+                board, taken = self.cutting_board(clean)
+                stopping, done = threading.Event(), []
+                with mock.patch.object(agent_operator, "BACKOFF", (0.1,)):
+                    thread = threading.Thread(target=lambda: done.append(agent_operator.poll_loop(
+                        {**self.rec, "board": board}, False, None, stopping, threading.Event())), daemon=True)
+                    thread.start()
+                    time.sleep(1.5)
+                    stopping.set()
+                    thread.join(10)
+                self.assertEqual(done, [0])
+                self.assertGreaterEqual(len(taken), 2)
 
     def test_an_answer_nobody_sealed_for_this_poll_does_nothing(self):
         """Someone else at the board's address while this server's Tailscale is

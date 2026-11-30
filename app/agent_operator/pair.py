@@ -33,6 +33,7 @@ import base64
 import fcntl
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -234,12 +235,13 @@ def post(board, body, headers):
     request = urllib.request.Request(board + PAIR_TARGET, data=body, method="POST",
                                      headers=dict(headers, **{"Content-Type": "application/json"}))
     try:
-        with OPENER.open(request, timeout=60) as response:
-            raw, status = response.read(), response.status
-    except urllib.error.HTTPError as refused:
-        with refused:
-            raw, status = refused.read(), refused.code
-    except (urllib.error.URLError, OSError, ValueError):
+        try:
+            with OPENER.open(request, timeout=60) as response:
+                raw, status = response.read(), response.status
+        except urllib.error.HTTPError as refused:
+            with refused:
+                raw, status = refused.read(), refused.code
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         stop("The board did not answer. Check that the Mac is awake, the board is running and",
              "Tailscale is on, here and there, then run the line again.")
     try:

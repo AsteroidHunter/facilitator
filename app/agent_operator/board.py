@@ -31,6 +31,7 @@ Runs on python3 3.7 and newer, standard library only."""
 
 import hashlib
 import hmac
+import http.client
 import json
 import re
 import secrets
@@ -65,15 +66,16 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def exchange(url, headers, data, timeout):
     """(status, raw answer, the answer's headers) for one POST. Unreachable when
-    nothing answers."""
+    nothing answers, or its answer is cut off on its way."""
     request = urllib.request.Request(url, data=data, method="POST", headers=headers)
     try:
-        with OPENER.open(request, timeout=timeout) as response:
-            return response.status, response.read(), response.headers
-    except urllib.error.HTTPError as refused:
-        with refused:
-            return refused.code, refused.read(), refused.headers
-    except (urllib.error.URLError, OSError, ValueError) as problem:
+        try:
+            with OPENER.open(request, timeout=timeout) as response:
+                return response.status, response.read(), response.headers
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return refused.code, refused.read(), refused.headers
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as problem:
         reason = getattr(problem, "reason", problem)
         raise Unreachable(getattr(reason, "strerror", None) or type(reason).__name__)
 

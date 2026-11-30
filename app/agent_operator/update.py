@@ -62,6 +62,7 @@ Runs on python3 3.7 and newer, standard library only."""
 import fcntl
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -218,7 +219,7 @@ def _json(raw):
 def post(board, server, secret, challenge, body, seconds):
     """One call at the board's door: no key is sent; the call names its server and, given a challenge,
     proves it holds the shared key over it. (status, answer, sealed): answer is None unless the board's
-    seal on it checked. Unreachable when nothing answers."""
+    seal on it checked. Unreachable when nothing answers, or its answer is cut off on its way."""
     data = json.dumps(body).encode()
     nonce = secrets.token_hex(16)
     headers = {"Content-Type": "application/json", NONCE_HEADER: nonce, SERVER_HEADER: server}
@@ -226,12 +227,13 @@ def post(board, server, secret, challenge, body, seconds):
         headers[PROOF_HEADER] = challenge + " " + door_proof(secret, challenge, nonce, "POST", TARGET, data)
     request = urllib.request.Request(board.rstrip("/") + TARGET, data=data, method="POST", headers=headers)
     try:
-        with OPENER.open(request, timeout=seconds) as response:
-            status, raw, head = response.status, response.read(ANSWER_MAX + 1), response.headers
-    except urllib.error.HTTPError as refused:
-        with refused:
-            status, raw, head = refused.code, refused.read(ANSWER_MAX + 1), refused.headers
-    except (urllib.error.URLError, OSError, ValueError) as problem:
+        try:
+            with OPENER.open(request, timeout=seconds) as response:
+                status, raw, head = response.status, response.read(ANSWER_MAX + 1), response.headers
+        except urllib.error.HTTPError as refused:
+            with refused:
+                status, raw, head = refused.code, refused.read(ANSWER_MAX + 1), refused.headers
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as problem:
         reason = getattr(problem, "reason", problem)
         raise Unreachable(getattr(reason, "strerror", None) or type(reason).__name__)
     if len(raw) > ANSWER_MAX or not sealed(secret, nonce, "POST", TARGET, status, raw,

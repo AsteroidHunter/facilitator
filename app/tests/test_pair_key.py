@@ -46,6 +46,7 @@ import os
 import secrets
 import shutil
 import socket
+import struct
 import stat
 import subprocess
 import sys
@@ -514,6 +515,48 @@ class ServerKey(unittest.TestCase):
                          "Tailscale is on, here and there, then run the line again.")
         self.assertLess(took, 10)
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+
+    def test_a_refusal_cut_off_on_its_way_stops_with_the_board_did_not_answer_line(self):
+        # a fake board whose 401 is cut after its head: a reset, then a clean close part way through the body
+        for clean in (False, True):
+            with self.subTest(clean=clean):
+                listener = socket.socket()
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(4)
+
+                def cutting():
+                    while True:
+                        try:
+                            conn, _ = listener.accept()
+                        except OSError:
+                            return
+                        try:
+                            conn.settimeout(5)
+                            conn.recv(65536)
+                            if clean:
+                                conn.sendall(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 100\r\n\r\n{\"error")
+                            else:
+                                conn.sendall(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 100\r\n\r\n")
+                                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                        except OSError:
+                            pass
+                        finally:
+                            conn.close()
+                threading.Thread(target=cutting, daemon=True).start()
+                program = self.work / "pair.py"
+                program.write_bytes(filled())
+                try:
+                    r = subprocess.run([sys.executable, "-B", str(program),
+                                        f"http://127.0.0.1:{listener.getsockname()[1]}"],
+                                       input=CODE + "\n", env={**os.environ, "HOME": str(self.home)},
+                                       capture_output=True, text=True, timeout=30, start_new_session=True)
+                finally:
+                    listener.close()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertEqual(r.stdout.strip(), "The board did not answer. Check that the Mac is awake, the board is running and\n"
+                                 "Tailscale is on, here and there, then run the line again.")
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
 
     def test_the_text_of_an_unsealed_refusal_is_printed_clean_and_capped(self):
         pair = load_pair()

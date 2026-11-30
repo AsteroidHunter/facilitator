@@ -26017,6 +26017,12 @@ def _unframeable(send, scope=None):
 # -- the wire ---------------------------------------------------------------------------
 
 DOOR_KEEPALIVE = (10, 5, 3)   # seconds idle, seconds between probes, probes missed
+# the most a door connection is read for after an answer given before its call was
+# all in (the largest body a door call carries, operator_link.POLL_BODY_MAX, written
+# as a number since operator_link may be None), and the seconds it is read for at
+# most (the wait the door gives a call's body, operator_link._read_body)
+DOOR_LINGER_BYTES = 4 * 1024 * 1024
+DOOR_LINGER_WAIT = 10.0
 
 
 def _door_connection(transport) -> bool:
@@ -26097,6 +26103,59 @@ async def _keep_door(server) -> None:
         _door.open = []
 
 
+class _DoorTransport:
+    """The transport uvicorn is handed for a door connection, which closes in
+    stages when the answer went out before the call was all in. A door answer
+    is often a refusal, given the moment the headers are read, while the body
+    is still on its way. Closing then leaves unread bytes in the kernel, which
+    answers the caller's late body with a reset, and that reset can wipe the
+    answer from the caller's end before it is read. RFC 9112 section 9.6 gives
+    the tear-down for it: stop writing (the rest of the answer goes out, then a
+    FIN), read and discard what still arrives, then close. The discard is
+    bounded by DOOR_LINGER_BYTES and DOOR_LINGER_WAIT, and nothing discarded is
+    parsed, logged or handed to the gate. A call that was all in closes at once,
+    as before. uvicorn closes only by calling close() on the transport it was
+    handed, so this stands in for it and passes everything else through."""
+
+    def __init__(self, transport, loop, arriving) -> None:
+        self._transport = transport
+        self._loop = loop
+        self._arriving = arriving
+        self._timer = None
+        self._left = 0
+        self.lingering = False
+
+    def __getattr__(self, name):
+        return getattr(self._transport, name)
+
+    def is_closing(self) -> bool:
+        return self.lingering or self._transport.is_closing()
+
+    def close(self) -> None:
+        if self.lingering or self._transport.is_closing() or not self._arriving():
+            self._end()
+            return
+        self.lingering = True
+        self._left = DOOR_LINGER_BYTES
+        self._transport.resume_reading()   # uvicorn may have paused it for a large body
+        self._transport.write_eof()
+        self._timer = self._loop.call_later(DOOR_LINGER_WAIT, self._end)
+
+    def discard(self, size: int) -> None:
+        self._left -= size
+        if self._left < 0:
+            self._end()
+
+    def cancel(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _end(self) -> None:
+        self.cancel()
+        self._transport.close()
+
+
 class BoardProtocol(H11Protocol):
     """uvicorn's HTTP/1.1 protocol with two clocks it does not keep itself.
     A connection that has opened and not yet sent a request is cut after
@@ -26111,22 +26170,29 @@ class BoardProtocol(H11Protocol):
     bytes the peer will not take. So the deadline does not defer to the closing
     flag: while the write buffer still holds bytes it forces the connection
     down, with a zero linger so the kernel sends a reset rather than queue a
-    goodbye behind the unread answer."""
+    goodbye behind the unread answer. The one exception is a door connection
+    answered while its request was still arriving: that is closed in stages
+    (_DoorTransport), so the late body does not make the kernel reset it."""
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self._door_transport = None
         self._first_timer = None
         self._stall_timer = None
         self._served_one = False
 
     def connection_made(self, transport) -> None:
-        super().connection_made(transport)
+        door = DOOR_PORT is not None and _door_connection(transport)
+        if door:
+            self._door_transport = _DoorTransport(transport, self.loop,
+                                                  lambda: self.conn.their_state is h11.SEND_BODY)
+        super().connection_made(self._door_transport or transport)
         # a connection on the agent door, told by its port, which is never
         # one of the board's own pair: its requests carry operator_link's mark
         # for an address, which none on the board's own ports can, and
         # RemoteGate decides every one of them. A peer that is not on the
         # tailnet is not read at all
-        if DOOR_PORT is not None and _door_connection(transport):
+        if door:
             peer = transport.get_extra_info("peername")
             if not operator_link.door_peer_ok(peer[0] if peer else None, loopback=DOOR_LOOPBACK):
                 transport.abort()
@@ -26134,6 +26200,12 @@ class BoardProtocol(H11Protocol):
             self.server = operator_link.SERVER_MARK
             _keep_alive(transport.get_extra_info("socket"))
         self._first_timer = self.loop.call_later(FIRST_REQUEST_TIMEOUT, self._first_request_late)
+
+    def data_received(self, data: bytes) -> None:
+        if self._door_transport is not None and self._door_transport.lingering:
+            self._door_transport.discard(len(data))
+            return
+        super().data_received(data)
 
     def on_response_complete(self) -> None:
         self._served_one = True
@@ -26144,6 +26216,8 @@ class BoardProtocol(H11Protocol):
             if timer is not None:
                 timer.cancel()
         self._first_timer = self._stall_timer = None
+        if self._door_transport is not None:
+            self._door_transport.cancel()
         super().connection_lost(exc)
 
     def pause_writing(self) -> None:

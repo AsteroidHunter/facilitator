@@ -1221,10 +1221,188 @@ class DoorConnections(unittest.TestCase):
         self.assertFalse(transport.aborted)
         self.assertEqual(proto.server, operator_link.SERVER_MARK)
 
+    def test_only_a_door_connection_closes_in_stages(self):
+        proto, transport = self.take(self.door, ("100.64.1.2", 50000))
+        self.assertIsInstance(proto.transport, server._DoorTransport)
+        self.assertEqual(proto.transport.get_extra_info("peername"), ("100.64.1.2", 50000))
+        proto.transport.abort()
+        self.assertTrue(transport.aborted)
+        proto, transport = self.take(self.other, ("127.0.0.1", 50000))
+        self.assertIs(proto.transport, transport)
+
     def test_a_connection_on_another_port_is_the_boards_own(self):
         proto, transport = self.take(self.other, ("127.0.0.1", 50000))
         self.assertFalse(transport.aborted)
         self.assertEqual(proto.server, ("127.0.0.1", self.other.getsockname()[1]))
+
+
+class DoorClose(unittest.TestCase):
+    """The door's connections closing after an answer given before the call
+    was all in: uvicorn run in this process on a loopback socket with the
+    board's protocol and the real RemoteGate, raw sockets as the callers."""
+
+    def setUp(self):
+        import threading
+        import uvicorn
+        Gate.setUp(self)
+        self.saved = server.DOOR_PORT, server.DOOR_LOOPBACK, server.DOOR_LINGER_BYTES, server.DOOR_LINGER_WAIT
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        server.DOOR_PORT, server.DOOR_LOOPBACK = self.port, True
+        self.errors = []
+        outer = self
+
+        class Catch(logging.Handler):
+            def emit(self, record):
+                if record.levelno >= logging.ERROR:
+                    outer.errors.append(record.getMessage())
+
+        self.catch = Catch()
+        self.watched = [logging.getLogger(n) for n in ("uvicorn", "uvicorn.error", "facilitator")]
+        for log in self.watched:
+            log.addHandler(self.catch)
+        config = uvicorn.Config(app=self.gate, http=server.BoardProtocol, lifespan="off", log_level="critical")
+        self.srv = server.BoardServer(config)
+        self.thread = threading.Thread(target=lambda: self.srv.run(sockets=[self.sock]), daemon=True)
+        self.thread.start()
+        deadline = time.time() + 10
+        while not self.srv.started and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(self.srv.started)
+
+    def tearDown(self):
+        self.stop()
+        for log in self.watched:
+            log.removeHandler(self.catch)
+        server.DOOR_PORT, server.DOOR_LOOPBACK, server.DOOR_LINGER_BYTES, server.DOOR_LINGER_WAIT = self.saved
+        self.sock.close()
+        Gate.tearDown(self)
+
+    def stop(self):
+        self.srv.should_exit = True
+        self.thread.join(15)
+
+    def connect(self):
+        caller = socket.create_connection(("127.0.0.1", self.port))
+        caller.settimeout(5)
+        return caller
+
+    def head(self, method, path, length, headers=None):
+        lines = ["%s %s HTTP/1.1" % (method, path), "Host: 100.101.102.103:8870",
+                 "Content-Type: application/json", "Content-Length: %d" % length]
+        lines += ["%s: %s" % (k, v) for k, v in (headers or {}).items()]
+        return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+    def whole(self, got):
+        """The status and whether the answer came whole: its head, and its
+        content-length of body."""
+        head, _, body = got.partition(b"\r\n\r\n")
+        length = [int(line.split(b":")[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length")]
+        return int(head.split()[1]), bool(length) and len(body) == length[0]
+
+    def read_whole(self, caller):
+        got = b""
+        while not got or not self.whole(got)[1]:
+            more = caller.recv(65536)
+            self.assertTrue(more, got)
+            got += more
+        return got
+
+    def read_to_end(self, caller):
+        got = b""
+        while True:
+            more = caller.recv(65536)
+            if not more:
+                return got
+            got += more
+
+    def refused_calls(self):
+        nonce = "a" * 32
+        named = {"x-facilitator-server": "farm", "x-facilitator-nonce": nonce}
+        return [("POST", operator_link.UPDATE_TARGET, named), ("POST", "/remote/link?hold=0", named),
+                ("POST", "/remote/join", named), ("POST", "/remote/pair", {"x-facilitator-nonce": nonce}),
+                ("POST", "/reply", {"Authorization": "Bearer " + "z" * 40})]
+
+    def test_a_call_turned_away_before_its_body_came_is_answered_whole_and_closed_cleanly(self):
+        body = b'{"answers": []}'
+        for method, path, headers in self.refused_calls():
+            for n in range(5):
+                with self.subTest(path=path, n=n):
+                    caller = self.connect()
+                    caller.sendall(self.head(method, path, len(body), headers))
+                    time.sleep(0.03)
+                    caller.sendall(body)
+                    got = self.read_to_end(caller)   # a reset raises ConnectionResetError
+                    caller.close()
+                    status, whole = self.whole(got)
+                    self.assertIn(status, (401, 403))
+                    self.assertTrue(whole, got)
+
+    def test_a_call_all_in_before_its_answer_closes_at_once(self):
+        method, path, headers = self.refused_calls()[0]
+        body = b'{"answers": []}'
+        caller = self.connect()
+        caller.sendall(self.head(method, path, len(body), headers) + body)
+        deadline = time.time() + 1
+        while self.srv.server_state.connections and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(self.srv.server_state.connections), 0)
+        caller.close()
+
+    def test_a_caller_that_keeps_sending_is_cut_at_the_cap(self):
+        server.DOOR_LINGER_BYTES = 64 * 1024
+        method, path, headers = self.refused_calls()[0]
+        caller = self.connect()
+        caller.sendall(self.head(method, path, 100 * 1024 * 1024, headers))
+        got, began, ended = b"", time.time(), None
+        import select
+        try:
+            while time.time() - began < 8:
+                caller.sendall(b"x" * 8192)
+                if select.select([caller], [], [], 0)[0]:
+                    more = caller.recv(65536)
+                    if not more:
+                        ended = time.time()
+                        break
+                    got += more
+        except (ConnectionResetError, BrokenPipeError):
+            ended = time.time()
+        caller.close()
+        self.assertIsNotNone(ended)
+        self.assertLess(ended - began, 5)
+        self.assertTrue(self.whole(got)[1], got)
+
+    def test_a_caller_that_stops_sending_is_cut_at_the_wait(self):
+        server.DOOR_LINGER_WAIT = 0.5
+        method, path, headers = self.refused_calls()[0]
+        caller = self.connect()
+        began = time.time()
+        caller.sendall(self.head(method, path, 1000, headers) + b"x" * 10)
+        got = self.read_whole(caller)
+        self.assertLess(time.time() - began, 0.2)
+        self.assertEqual(self.read_to_end(caller), b"")   # the board's half close
+        self.assertEqual(len(self.srv.server_state.connections), 1)
+        while self.srv.server_state.connections and time.time() - began < 5:
+            time.sleep(0.01)
+        gone = time.time() - began
+        self.assertGreater(gone, 0.4)
+        self.assertLess(gone, 2)
+        caller.close()
+
+    def test_a_stop_ends_a_lingering_connection(self):
+        method, path, headers = self.refused_calls()[0]
+        caller = self.connect()
+        caller.sendall(self.head(method, path, 1000, headers) + b"x" * 10)
+        got = self.read_whole(caller)
+        began = time.time()
+        self.stop()
+        self.assertFalse(self.thread.is_alive())
+        self.assertEqual(len(self.srv.server_state.connections), 0)
+        self.assertEqual(self.read_to_end(caller), b"")
+        self.assertLess(time.time() - began, 5)
+        caller.close()
+        self.assertEqual(self.errors, [])
 
 
 class DoorPort(unittest.TestCase):

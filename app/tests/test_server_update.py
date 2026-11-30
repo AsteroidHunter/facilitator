@@ -50,9 +50,12 @@ import os
 import secrets
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -73,6 +76,8 @@ import lanes  # noqa: E402
 import operator_link  # noqa: E402
 import pair  # noqa: E402
 import update  # noqa: E402
+
+REAL_POST = update.post   # the program's own call, before a test puts the in-process board in its place
 
 os.environ["FACILITATOR_TEST_NO_DOWNLOADS"] = "1"
 NEW = operator_link.bundle(CLONE)
@@ -546,6 +551,41 @@ class Refuses(Server):
         self.assertIn("The board did not answer. Check that the Mac is awake, the board is running and", said)
         self.assertIn("Tailscale is on", said)
         self.assertIn("Nothing was changed here.", said)
+        self.assertEqual({k: v for k, v in tree(self.top).items() if k not in ("update.lock", "update.log")}, self.before)
+
+    def test_an_answer_cut_off_on_its_way_says_the_board_did_not_answer(self):
+        # a board whose refusal is cut after its head: a 401's head, then a reset
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(4)
+        stop_it = threading.Event()
+
+        def cutting():
+            while not stop_it.is_set():
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                try:
+                    conn.settimeout(5)
+                    conn.recv(65536)
+                    conn.sendall(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 100\r\n\r\n")
+                    conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                except OSError:
+                    pass
+                finally:
+                    conn.close()
+        threading.Thread(target=cutting, daemon=True).start()
+        try:
+            with mock.patch.object(update, "post", REAL_POST):
+                code, lines = self.run_update("http://127.0.0.1:%d" % listener.getsockname()[1], expect=1)
+        finally:
+            stop_it.set()
+            listener.close()
+        said = " ".join(lines)
+        self.assertIn("The board did not answer. Check that the Mac is awake, the board is running and", said)
+        self.assertIn("Nothing was changed here.", said)
+        self.assertNotIn("Traceback", said)
         self.assertEqual({k: v for k, v in tree(self.top).items() if k not in ("update.lock", "update.log")}, self.before)
 
     def test_an_answer_that_is_not_sealed_with_this_servers_key_did_not_come_from_the_board(self):
