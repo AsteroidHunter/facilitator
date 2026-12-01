@@ -2390,10 +2390,13 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    arc in the ink colour turning every .8s, laid over the reply box's record button, 22 wide
    inside its 28. it stands in the microphone's place from the hold's end until the last words
    have landed (.coming), and turns around the microphone while a piece the board has not
-   answered holds the words up (.stuck). it fades in and out as the microphone does */
+   answered holds the words up (.stuck). it fades in and out as the microphone does.
+   it turns only while it shows, and while it fades out (.ringout, which dictation.js keeps on
+   for the fade): a ring turning unseen keeps the page drawing 60 frames a second */
 .clipbtn svg.recring{position:absolute; left:50%; top:50%; width:calc(22 * var(--u)); height:calc(22 * var(--u));
   margin:calc(-11 * var(--u)) 0 0 calc(-11 * var(--u)); overflow:visible; opacity:0; pointer-events:none;
-  transition:opacity .18s var(--gentle); animation:tsqturn .8s linear infinite}
+  transition:opacity .18s var(--gentle)}
+.clipbtn:is(.stuck, .coming, .ringout) svg.recring{animation:tsqturn .8s linear infinite}
 .recring circle{fill:none; stroke-width:2.5}
 .recring .track{stroke:rgba(33,29,23,.14)}
 .recring .arc{stroke:var(--ink); stroke-linecap:round; stroke-dasharray:65.97; stroke-dashoffset:49.48}

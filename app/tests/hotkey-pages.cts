@@ -198,6 +198,7 @@ const KEYS: Record<string, HotkeyPagesKey> = {
   "ctrl+s": { key: "s", code: "KeyS", ctrlKey: true },
   "ctrl+shift+s": { key: "S", code: "KeyS", ctrlKey: true, shiftKey: true },
   "ctrl+shift+w": { key: "W", code: "KeyW", ctrlKey: true, shiftKey: true },
+  "ctrl+shift+p": { key: "P", code: "KeyP", ctrlKey: true, shiftKey: true },
   "ctrl+u": { key: "u", code: "KeyU", ctrlKey: true },
   "ctrl+shift+]": { key: "}", code: "BracketRight", ctrlKey: true, shiftKey: true },
   "ctrl+shift+[": { key: "{", code: "BracketLeft", ctrlKey: true, shiftKey: true },

@@ -10555,6 +10555,16 @@ const boardShortcutActions: ShortcutActions = {
     const card = !draft && boardResponseCard();
     if (card) answeredKey(e, card.el, shortcut.value);
   },
+  // control+shift+p: the card on screen pinned, or unpinned when it is pinned,
+  // as a press on its ticket's pin does. only where nothing is being typed: in
+  // a text box the chord is the Mac's, and the field keeps it. the card has to
+  // be the one holding the keys, as control+s asks
+  pin(e){
+    const card = !draft && boardResponseCard();
+    if (!card || boardShortcutTyping(e.target)) return;
+    e.preventDefault();
+    togglePin(card.id);
+  },
   // control+shift+enter outside a composer: the move a double Enter's second press
   // makes. a field that is not a composer keeps the key, and a button does not
   // take it as a press. a field the key itself took off the page, as the goal

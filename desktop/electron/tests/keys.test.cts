@@ -64,7 +64,7 @@ const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command
   "Command+N", "Command+S", "Command+[", "Command+]", "Command+/", "Shift+Command+K", "Command+I", "Command+Left",
   "Command+Right", "Command+Up", "Command+Down", "Control+Shift+Left", "Control+Shift+Right", "Control+Shift+Up",
   "Control+Shift+Down", "Control+Shift+[", "Control+Shift+]", "Control+Shift+\\", "Control+Shift+Enter",
-  "Control+U", "Control+S", "Control+Shift+M", "Left", "Right", "Enter", "Shift+Enter", "Escape",
+  "Control+U", "Control+S", "Control+Shift+M", "Control+Shift+P", "Left", "Right", "Enter", "Shift+Enter", "Escape",
   "[", "]", "\\", "Tab", "Shift+Tab", "Up", "Down", "Alt+Left", "Alt+Right", "Alt+Up", "Alt+Down",
   "Alt+Shift+Left", "Alt+Shift+Right", "Alt+Shift+Up", "Alt+Shift+Down", "Shift+F10", "ContextMenu",
   "Control+Option+Left", "Control+Option+Right"];

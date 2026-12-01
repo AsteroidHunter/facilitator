@@ -7153,6 +7153,17 @@ const phoneShortcutActions: ShortcutActions = {
     const card = phoneResponseCard();
     if (card) answeredKey(e, card.el, shortcut.value);
   },
+  // control+shift+p: the card on screen pinned, or unpinned when it is pinned,
+  // as a hold on its ticket's menu does. only where nothing is being typed: in
+  // a reply box the chord is the system's, and the field keeps it. with the
+  // card list out it pins the card the list lifts, and the list stays out;
+  // never mid-swipe
+  pin(e){
+    const id = selectedId;
+    if (!id || !els[id] || document.body.classList.contains("carddrag") || phoneShortcutTyping(e.target)) return;
+    e.preventDefault();
+    togglePin(id);
+  },
   // control+shift+enter outside a reply box: the move a double Enter's second press
   // makes. a field that is not a reply box keeps the key
   advance(e){

@@ -220,3 +220,27 @@ test("with the card list shut, Control + Shift + ' from the phone's title still 
   assert.deepEqual(calls, []);
   assert.equal(e.defaultPrevented, false);
 });
+
+// Control + Shift + P pins the card where nothing is typed. In a box it is the
+// Mac's own key (it selects a line up), so no box gives it to the page
+test("Control + Shift + P stays with every box being typed in, on both pages", () => {
+  const asked: string[] = [];
+  const catchPins = (f: { ctx: { fetch: unknown } }) => {
+    f.ctx.fetch = (url: string) => { asked.push(String(url)); return new Promise(() => {}); };
+  };
+  for (const place of ["composer", "title", "small card box", "small card title", "goal editor", "file editor"]) {
+    const f = macPage();
+    catchPins(f);
+    const { e, calls } = f.press(place, "ctrl+shift+p");
+    assert.deepEqual(calls, [], `${place}`);
+    assert.equal(e.defaultPrevented, false, `${place} took the key from the box`);
+  }
+  for (const place of ["composer", "title", "settings field"]) {
+    const f = phonePage();
+    catchPins(f);
+    const { e, calls } = f.press(place, "ctrl+shift+p");
+    assert.deepEqual(calls, [], `phone ${place}`);
+    assert.equal(e.defaultPrevented, false, `phone ${place} took the key from the box`);
+  }
+  assert.deepEqual(asked, [], "a pin was asked of the board from a box");
+});
