@@ -38,12 +38,13 @@ PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
   expand: from => { phoneMagicBig(from); return PB.view.big; },
   moving: () => !!PB.move,
   // an agent's page stays loaded, hidden, once its card is left, for the last
-  // three, so going back to a card has it in the drawer as it was, with no
-  // second load and no second reading of a widget's record over the line
-  // (magicView's keep). none are made ahead here, as the Mac's are: the
-  // phone's frames run on the page's own thread, beside its swipes. only a
-  // page that has loaded is kept: one still loading goes with its card, so
-  // the rest of its load never holds a swipe on the next (phoneMagicSoon)
+  // three while the page is shown, so going back to a card has it in the
+  // drawer as it was, with no second load and no second reading of a widget's
+  // record over the line (magicView's keep). none are made ahead here, as the
+  // Mac's are: the phone's frames run on the page's own thread, beside its
+  // swipes. only a page that has loaded is kept: one still loading goes with
+  // its card, so the rest of its load never holds a swipe on the next
+  // (phoneMagicSoon)
   keep: 3, keepLoaded: true,
   // the page shown has loaded: the box stops showing it as on its way
   loaded: () => phoneMagicLoading(),
@@ -327,6 +328,9 @@ function phoneMagicFit(){
   if (PB.held) phoneMagicHeld();
 }
 addEventListener("resize", () => phoneMagicFit());
+// the page hidden lets go of the kept pages, as the Mac board's does; the card
+// on show keeps its own
+document.addEventListener("visibilitychange", () => { if (document.hidden) PB.view.keepOnly(new Set<string>()); });
 // a picture's own size against the box's frame as it is drawn: its edge lines
 // across, and down its edge lines and its bar, which stand in for the head,
 // each at the fraction of a pixel it is drawn at, so the picture meets the
