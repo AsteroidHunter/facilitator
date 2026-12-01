@@ -397,7 +397,9 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   // and the folder picker's, the links sheet's and the home page's widgets' sheets (folder-picker.css,
   // graph.css, home-widgets.css), plain styles that serve nothing;
   // and the optional in-process search's package list (requirements-search-transformers.txt),
-  // versions and fingerprints for a hand-run install, which serves nothing
+  // versions and fingerprints for a hand-run install, which serves nothing;
+  // and the two agent connectors' lockfiles (agents/claude and agents/codex package-lock.json),
+  // the versions and checksums the operator downloads each agent's copy from, which serve nothing
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
