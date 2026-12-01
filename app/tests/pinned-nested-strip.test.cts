@@ -275,7 +275,7 @@ function desktop() {
     draw(boxes: Pool) {
       const s = read2(boxes);
       paint(s);
-      paintSection(section, unpinnedPool(viewPoolFor(s, "todo")), "todo", s, "lane");
+      paintSection(section, unpinnedPool(viewPoolFor(s, "todo")), "todo");
     },
   };
 }
@@ -300,7 +300,7 @@ function phone() {
       const pool = poolOf(s);
       const held = paint.paintPhoneStrip(s, pool, noop).held;
       const here = pool.filter((b: Partial<BoardBox>) => viewFilterFor(b, "todo") && !held.has(b.id));
-      paint.paintPhonePane(section, here, "todo", s, noop);
+      paint.paintPhonePane(section, here, "todo", noop);
     },
   };
 }
@@ -327,7 +327,7 @@ for (const [where, make] of Object.entries(SURFACES)) {
     assert.equal(k1.dataset.id, "q1", "the wrapper carries the card's id, which the glide reads");
     const full = k1.children[0], short = k2.children[0];
     assert.ok(!full.classList.contains("short") && !full.classList.contains("pinned"), "the question waiting on the reader is a full ticket, not a pinned row");
-    assert.ok(part(full, "teng"), "and names its agent");
+    assert.equal(part(full, "teng"), null, "and names no agent: no ticket does");
     assert.ok(short.classList.contains("short") && !short.classList.contains("pinned"), "the answered one is a short row, not a pinned one");
     assert.equal(part(short, "teng"), null);
     assert.ok(short.classList.contains("queuedc"), "and keeps the colour of its state");
@@ -371,8 +371,8 @@ for (const [where, make] of Object.entries(SURFACES)) {
 
 test("both pages hand the strip's shape to the rows and leave the strip's own rows short and pinned", () => {
   assert.match(HTML.desktop, /const \{ cards: pool, shape \} = pinnedStrip\(state\);/);
-  assert.match(HTML.desktop, /paintRows\(strip, pool, state, "pins", "pins\|" \+ selectedTask, shape, true, false\);/);
-  assert.match(HTML.desktop, /const r = strip && !kid \? ticketRow\(b, state, ages, true\) : ticketRow\(b, state, ages, !!kid\?\.short, false\);/);
+  assert.match(HTML.desktop, /paintRows\(strip, pool, "pins", "pins\|" \+ selectedTask, shape, true, false\);/);
+  assert.match(HTML.desktop, /const r = strip && !kid \? ticketRow\(b, ages, true\) : ticketRow\(b, ages, !!kid\?\.short, false\);/);
   assert.match(HTML.phone, /const \{ cards: pinned, shape \} = pinnedStrip\(state, pool\);/);
   assert.match(HTML.phone, /strip\.appendChild\(questionNode\(part\.row, r\.kid\)\);/);
   assert.equal(read("card-logic.js").split("'#tikpins .trow, #tiksheet .tikpane[").length - 1, 2, "the glide reads the strip's nested rows too: where they stood and where they stand");

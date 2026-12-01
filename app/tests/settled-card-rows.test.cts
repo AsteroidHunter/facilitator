@@ -1,5 +1,5 @@
 // A settled card's row, and what a reply that landed settled does on the Mac, without a browser. Any
-// card its agent has marked settled (its last reply leaves the reader nothing to do there) is a white, short row
+// card its agent has marked settled (its last reply leaves the reader nothing to do there) is a full row in its warm white
 // in every section of the Mac's list (index.html, paintTicketPane) and of the phone's (m.html,
 // paintPhonePane), and not only a question card stepped in under its card. It reads as a reply as new to
 // the reader as any: the darker title (no .seen) until the reader opens the card, then the relaxed one. And the reply
@@ -129,7 +129,7 @@ function desktop(read: Record<string, number>) {
   )(Date, queueState, cardState, h, read, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady,
     appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
   const pane = new Node("div");
-  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, { agents: {} }, "lane") };
+  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view) };
 }
 function phone(read: Record<string, number>) {
   const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
@@ -139,7 +139,7 @@ function phone(read: Record<string, number>) {
   )(queueState, cardState, h, read, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, omniRowFace,
     noop, noop, noop, noop, false, noop, () => false, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
   const pane = new Node("div");
-  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, { agents: {} }, noop) };
+  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, noop) };
 }
 const SURFACES = { "the Mac": desktop, "the phone": phone };
 
@@ -152,13 +152,13 @@ const part = (node: Node, name: string): Node | null => node.classList.contains(
 const row = (pane: Node, id: string): Node => pane.children.find(c => (c.dataset.id) === id)!;
 
 for (const [where, make] of Object.entries(SURFACES)) {
-  test(`${where}: a settled card is a white, short row with no agent name, in Doing and in every other section`, () => {
+  test(`${where}: a settled card is a full row in its warm white, with no agent name, in Doing and in every other section`, () => {
     for (const view of ["todo", "docked", "deferred"]) {
       const { pane, paint } = make({});
       paint([settledCard("s"), card("y"), card("g", { state: "queued", ball: "me" })], view);
       const s = row(pane, "s");
       assert.ok(s.classList.contains("settled") && s.classList.contains("queuedc"), `${view}: settled, on the grey colour`);
-      assert.ok(s.classList.contains("short"), `${view}: short`);
+      assert.ok(!s.classList.contains("short"), `${view}: a full ticket, as every ticket but a pinned or a nested one is`);
       assert.ok(!s.classList.contains("pinned"), `${view}: not a pinned row`);
       assert.equal(part(s, "teng"), null, `${view}: no agent name`);
       assert.ok(part(s, "tage"), `${view}: the time stays`);
@@ -169,16 +169,16 @@ for (const [where, make] of Object.entries(SURFACES)) {
     }
   });
 
-  test(`${where}: a card turns short and white when it is settled, and full and yellow again when it is not`, () => {
+  test(`${where}: a card turns white when it is settled, and yellow again when it is not, at one height all the while`, () => {
     const { pane, paint } = make({});
     paint([card("c")]);
     assert.ok(!row(pane, "c").classList.contains("short"));
     paint([settledCard("c")]);
-    assert.ok(row(pane, "c").classList.contains("short") && row(pane, "c").classList.contains("settled"));
+    assert.ok(!row(pane, "c").classList.contains("short") && row(pane, "c").classList.contains("settled"));
     assert.equal(part(row(pane, "c"), "teng"), null);
     paint([card("c")]);
     assert.ok(!row(pane, "c").classList.contains("short") && !row(pane, "c").classList.contains("settled"));
-    assert.ok(part(row(pane, "c"), "teng"), "its agent name is back");
+    assert.equal(part(row(pane, "c"), "teng"), null, "no ticket names an agent");
   });
 
   test(`${where}: a settled reply is unread until the reader opens the card, as any reply is`, () => {

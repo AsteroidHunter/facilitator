@@ -282,7 +282,7 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady, appendOmniRowArt,
       sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
-    paint(pane, pool, "todo", { agents: {} }, "lane");
+    paint(pane, pool, "todo");
     return pane.children;
   },
   "the phone": pool => {
@@ -292,7 +292,7 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
     )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
       sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
-    paint(pane, pool, "todo", { agents: {} }, noop);
+    paint(pane, pool, "todo", noop);
     return pane.children;
   },
   "the typed page": pool => {

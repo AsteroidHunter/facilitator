@@ -132,7 +132,7 @@ function desktop() {
   )(Date, queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady,
     appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
   const pane = new Node("div");
-  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, { agents: {} }, "lane") };
+  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view) };
 }
 function phone() {
   const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
@@ -142,7 +142,7 @@ function phone() {
   )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, omniRowFace,
     noop, noop, noop, noop, false, noop, () => false, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
   const pane = new Node("div");
-  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, { agents: {} }, noop) };
+  return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, noop) };
 }
 const SURFACES = { "the Mac": desktop, "the phone": phone };
 
@@ -172,7 +172,7 @@ for (const [where, make] of Object.entries(SURFACES)) {
     assert.deepEqual(shown(pane), ["w", "qkid[q1>q1]", "qkid[q2>q2]", "qkid qlast[q3>q3]"]);
     const [, k1, k2, k3] = pane.children;
     assert.ok(!k1.children[0].classList.contains("short"), "the one waiting on the reader is full size");
-    assert.ok(part(k1.children[0], "teng"), "and names its agent");
+    assert.equal(part(k1.children[0], "teng"), null, "and names no agent: no ticket does");
     for (const [wrap, colour] of [[k2, "queuedc"], [k3, "working"]] as const) {
       const row = wrap.children[0];
       assert.ok(row.classList.contains("short"), "answered: a short row");
@@ -195,7 +195,7 @@ for (const [where, make] of Object.entries(SURFACES)) {
     if (where === "the phone") assert.equal(pane.children[1].children[0], row, "the phone changes the same row");
     paint([work("w"), asks("q1", "w")]);
     assert.ok(!pane.children[1].children[0].classList.contains("short"));
-    assert.ok(part(pane.children[1].children[0], "teng"), "its agent name is back");
+    assert.equal(part(pane.children[1].children[0], "teng"), null, "and no ticket names an agent");
     assert.deepEqual(rowIds(pane), ["w", "q1"]);
   });
 

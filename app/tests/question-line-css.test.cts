@@ -110,19 +110,25 @@ for (const [where, html] of Object.entries(PAGES)) {
     const pane = only(page, ".tikpane");
     const row = only(page, ".trow");
     assert.ok(pane["--q-row"], "the section sets --q-row");
-    assert.equal(pane["--q-row"], row.height, "--q-row is the ticket's own height");
+    // the phone's full ticket is the --q-row it sets; the board's full ticket is now 51 of the stage's 900 (--tik-row, 20261130,
+    // a mock pick) and --q-row stays the 0.072 the step-in and the line were drawn at, as in the ticket-variety mock's pick
+    if (html === PAGES["the board"]) {
+      assert.equal(row.height, "var(--tik-row)");
+      assert.equal(pane["--q-row"], "calc(var(--ch)*0.072)", "--q-row is the size the step-in and the line were drawn at");
+    } else assert.equal(pane["--q-row"], row.height, "--q-row is the ticket's own height");
   });
 }
 
 test("the phone's gap between tickets is the one the line crosses, written once", () => {
   const pane = only(rules(styleOf(PAGES["the phone"])), ".tikpane");
-  assert.equal(pane["--tik-gap"], "calc(6 * var(--u))");
+  assert.equal(pane["--tik-gap"], "calc(7 * var(--u))");   // the gap between two tickets is 7 (20261130)
   assert.equal(pane.gap, "var(--tik-gap)");
 });
 
-test("the board's gap between tickets is its own --tik-gap", () => {
+test("the board's gap between tickets is its own --tik-gap, set from the gap between two tickets", () => {
   const pane = only(rules(styleOf(PAGES["the board"])), ".tikpane");
   assert.equal(pane.gap, "var(--tik-gap)");
+  assert.equal(pane["--tik-gap"], "var(--tik-row-gap)");
   assert.match(styleOf(PAGES["the board"]), /--tik-gap:calc\(var\(--ch\)\*0\.007\)/);
 });
 

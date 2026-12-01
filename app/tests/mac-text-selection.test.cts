@@ -89,7 +89,7 @@ function check(element: MacTextSelectionNode, value: string, name: string) {
 
 test("ticket titles, age/offline labels and all three clock lines are unselectable", () => {
   const row = node("div", "trow"), inner = node("div", "trowin", row);
-  for (const cls of ["ttl", "tage", "teng"]) {
+  for (const cls of ["ttl", "tage"]) {   // no ticket names an agent (20261130)
     assert.ok(html.includes(`"${cls}"`), `shipped ticket class ${cls}`);
     check(node("span", cls, inner), "none", cls);
   }

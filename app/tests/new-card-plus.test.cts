@@ -166,19 +166,26 @@ test("the list is as tall as its section needs, up to the height it had", () => 
   assert.match(list, /flex:0 1 var\(--tik-fit, 100%\); min-height:0; overflow:clip;/);
   assert.doesNotMatch(list, /transition|animation/, "no height motion of its own");
   assert.match(rule(MAC, "  body.focus #tickets{"), /height:calc\(var\(--ch\)\*var\(--tik-h\)\);/, "the holder, and so the most, is unchanged");
-  // the rows share the gap token
+  // the rows share the gap token: the board's own stays what it was (the pinned strip's air and the plus stand off
+  // it), and the sections and the strip take the gap between two tickets, 7 of the stage's 900 (20261130)
   assert.match(MAC, /\n    --tik-gap:calc\(var\(--ch\)\*0\.007\);/);
+  assert.match(MAC, /--tik-row:calc\(var\(--ch\)\*0\.0567\); --tik-row-gap:calc\(var\(--ch\)\*0\.00778\);/);
   assert.match(rule(MAC, "  .tikpane{"), /gap:var\(--tik-gap\);/);
+  assert.match(rule(MAC, "  .tikpane{"), /--tik-gap:var\(--tik-row-gap\);/);
   // the script: the section's padding plus its rows and the gaps between them, up to whole pixels
   const code = between(MAC, "function fitTicketList(){", '\nif (window.ResizeObserver && document.getElementById("tickets"))');
-  const fit = (n: number, { rowH = 61.2, gapPx = 5.6, pad = [14.4, 30.4] } = {}) => {
-    const style: Record<string, string> = {}, pane = { kind: "pane", children: Array.from({ length: n }, () => ({ kind: "row" })) };
+  // a row is full (rowH) or short (shortH, a question card under its card that does not wait on the reader): each is read once
+  const fit = (n: number, { rowH = 61.2, shortH = 24.4, shorts = 0, gapPx = 5.6, pad = [14.4, 30.4] } = {}) => {
+    const style: Record<string, string> = {}, rows = Array.from({ length: n }, (_, i) => ({ kind: i < n - shorts ? "row" : "short" }));
+    const pane = { kind: "pane", children: rows,
+      querySelectorAll: (sel: string) => sel === ".trow.short" ? rows.filter(r => r.kind === "short") : rows,
+      querySelector: (sel: string) => sel === ".trow.short" ? rows.find(r => r.kind === "short") || null : rows.find(r => r.kind === "row") || null };
     const ctx = vm.createContext({
       curView: () => "todo",
       document: { getElementById: () => ({ style: { getPropertyValue: k => style[k] || "", setProperty: (k, v) => { style[k] = v; } },
         classList: { contains: () => false },
         querySelector: sel => sel === '.tikpane[data-view="todo"]' ? pane : null } satisfies NewCardPlusFitElement) },
-      getComputedStyle: el => el.kind === "pane" ? { paddingTop: pad[0] + "px", paddingBottom: pad[1] + "px", rowGap: gapPx + "px" } : { height: rowH + "px" },
+      getComputedStyle: el => el.kind === "pane" ? { paddingTop: pad[0] + "px", paddingBottom: pad[1] + "px", rowGap: gapPx + "px" } : { height: (el.kind === "short" ? shortH : rowH) + "px" },
     } satisfies { getComputedStyle(el: { kind: string }): object; [name: string]: unknown });
     vm.runInContext(code + "\nfitTicketList();", ctx);
     return style["--tik-fit"];
@@ -187,6 +194,8 @@ test("the list is as tall as its section needs, up to the height it had", () => 
   assert.equal(fit(1), Math.ceil(14.4 + 30.4 + 61.2) + "px", "one ticket has no gap in it");
   assert.equal(fit(30), Math.ceil(14.4 + 30.4 + 30 * 61.2 + 29 * 5.6) + "px", "more than fit: it asks for more and the holder caps it");
   assert.equal(fit(0), Math.ceil(14.4 + 30.4) + "px", "a section with nothing in it asks for its padding only");
+  assert.equal(fit(5, { shorts: 2 }), Math.ceil(14.4 + 30.4 + 3 * 61.2 + 2 * 24.4 + 4 * 5.6) + "px", "short rows are counted at their own height");
+  assert.equal(fit(2, { shorts: 2 }), Math.ceil(14.4 + 30.4 + 2 * 24.4 + 5.6) + "px", "a section of short rows only");
 });
 
 test("the fit is read whenever a section is drawn or shown, and when the holder is sized", () => {

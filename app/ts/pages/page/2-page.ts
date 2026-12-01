@@ -1646,15 +1646,15 @@ function renderCarousel(state: PageState){
   // panel tab from the one state: done -> done, parked -> deferred, else doing
   const pool = all.filter(b => { const s = cardState(b);
     return view === "done" ? s === "done" : view === "deferred" ? s === "parked" : (s !== "done" && s !== "parked"); });
-  const lane = state.agents?.[activeProject!];
-  const sig = view + "|" + (lane ? lane.name + lane.alive : "") + "|" +
+  // no agent's name is drawn on a ticket (20261130), so neither the lane's agent nor a card's is in it
+  const sig = view + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       ((seenReplies[b.id] || 0) >= (b.agentTs || 0) ? "r" : "") +
                       (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
                       // the marker rides the signature so a mark or a clear
                       // repaints the row
                       (testReady(b) ? "T" : "") +
-                      Math.floor((Date.now() / 1000 - (b.agentTs || 0)) / 60) + (b.agent || "")).join(",") +
+                      Math.floor((Date.now() / 1000 - (b.agentTs || 0)) / 60)).join(",") +
               "|" + selectedTask;
   if (tik.dataset.sig !== sig){
     tik.dataset.sig = sig;
@@ -1689,12 +1689,7 @@ function renderCarousel(state: PageState){
       const meta = h("div", "tmeta");
       const ageSpan = h("span", "tage");
       clockText(ageSpan, busy ? spinGlyph(b.id) : shortAge(b.agentTs));
-      meta.appendChild(ageSpan);
-      // the agent whose reply landed on the card, else the lane's live agent
-      const ag = state.agents?.[b.project];
-      const engTag = h("span", "teng", (b.agentShown ?? b.agent) || (ag ? (ag.alive ? (ag.nameShown ?? ag.name) : "offline") : ""));
-      engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
-      meta.appendChild(engTag);
+      meta.appendChild(ageSpan);   // no agent's name is drawn on a ticket, as on the board and the phone
       inner.appendChild(meta);
       r.appendChild(inner);
       r.dataset.id = b.id;

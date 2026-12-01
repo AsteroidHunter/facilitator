@@ -190,16 +190,15 @@ test("index.html keeps a section's scroll on a routine repaint and reveals only 
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   const clock = { now: 1_000_000 };
   const { paintTicketPane, pane } = paneRendererFrom(html, clock);
-  const state = { agents: { facilitator: { name: "facilitator", alive: true } } };
   const cards = pool(clock);   // one fixed pool, so advancing the clock crosses an age boundary
-  paintTicketPane(pane, cards, "todo", state, "facilitator|true");
+  paintTicketPane(pane, cards, "todo");
   assert.equal(pane.scrollCalls, 1, "the first render of a section reveals its selected row");
   pane.scrollCalls = 0;
   pane.scrollTop = 320;
   const firstSignature = pane.dataset.sig;
   const rows = [...pane.children];
   clock.now += 61_000;
-  paintTicketPane(pane, cards, "todo", state, "facilitator|true");
+  paintTicketPane(pane, cards, "todo");
   assert.equal(pane.dataset.sig, firstSignature, "an age turning over is not a change to the section's rows");
   assert.ok(pane.children.every((row, i) => row === rows[i]), "the rows are the very same nodes");
   assert.equal(pane.children[0].children[0].children.find(c => c.className === "tmeta")!.children[0].textContent, "1m", "the age is written in place");
@@ -207,7 +206,7 @@ test("index.html keeps a section's scroll on a routine repaint and reveals only 
   assert.equal(pane.scrollTop, 320, "the reader's scroll within the section is kept");
   // a title changing is a change: the section is drawn again, the scroll still kept and still no reveal
   cards[3].title = "Renamed";
-  paintTicketPane(pane, cards, "todo", state, "facilitator|true");
+  paintTicketPane(pane, cards, "todo");
   assert.notEqual(pane.dataset.sig, firstSignature, "a changed title draws its row again");
   assert.equal(pane.scrollCalls, 0, "a routine repaint must not reveal the selected row");
   assert.equal(pane.scrollTop, 320, "the reader's scroll within the section is kept");

@@ -181,7 +181,7 @@ test("the phone card list lists tickets with no embedded well around them", asyn
   // with the names above
   const pane = declsFor(rules, ".tikpane");
   assert.equal(pane.gap, "var(--tik-gap)");
-  assert.equal(pane["--tik-gap"], "calc(6 * var(--u))");
+  assert.equal(pane["--tik-gap"], "calc(7 * var(--u))");   // the gap between two tickets is 7 (20261130)
   assert.equal(pane["overflow-y"], "auto");
   assert.match(pane.padding, /var\(--list-side\)/);
   assert.match(declsFor(rules, "#tikhead").padding, /^calc\(6 \* var\(--u\)\) 0 0$/);

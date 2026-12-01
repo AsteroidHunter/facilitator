@@ -489,7 +489,7 @@ const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[], before?: st
       appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     if (before) greenBefore(new Set(before));
     const pane = new FakeElement("div");
-    paint(pane, pool, "todo", { agents: {} }, "lane");
+    paint(pane, pool, "todo");
     return pane.children;
   },
   phone: (pool, _before) => {
@@ -501,7 +501,7 @@ const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[], before?: st
     )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, clockText, "none", testReady, appendOmniRowArt, noop,
       noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
-    paint(pane, pool, "todo", { agents: {} }, noop);
+    paint(pane, pool, "todo", noop);
     return pane.children;
   },
 };

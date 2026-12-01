@@ -238,14 +238,13 @@ interface HomeBrand {
 }
 
 // one ticket of the card list (phoneRow): the row, the node the section holds for it (the
-// row, or the wrapper of a question card, questionNode), its title, its age and its
-// engine, and the marks it wears (rowMarks)
+// row, or the wrapper of a question card, questionNode), its title and its age, and the
+// marks it wears (rowMarks)
 interface PhoneRowParts {
   row: HTMLDivElement;
   node: HTMLElement;
   ttl: HTMLDivElement;
   age: HTMLSpanElement;
-  eng: HTMLSpanElement;
   marks: number;
   short: boolean;
 }

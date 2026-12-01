@@ -165,12 +165,12 @@ const PAINT = {
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, () => view, "none", null, testReady,
       appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
-    paint(pane, pool, view, { agents: {} }, "lane");
+    paint(pane, pool, view);
     return pane.children;
   },
   phone: (pool: Partial<BoardBox>[], view = "todo") => {
     const pane = new FakeElement("div");
-    phonePainter()(pane, pool, view, { agents: {} }, noop);
+    phonePainter()(pane, pool, view, noop);
     return pane.children;
   },
   page: (pool: Partial<BoardBox>[], view = "todo") => {
@@ -454,10 +454,10 @@ for (const where of Object.keys(SIG) as (keyof typeof SIG)[]) {
 test("phone: an unfold changes the row in place, so the fold does not stay on screen", async () => {
   foldPx = 12;
   const paint = phonePainter(), pane = new FakeElement("div");
-  paint(pane, [card()], "todo", { agents: {} }, noop);
+  paint(pane, [card()], "todo", noop);
   const row = rowOf(pane.children, "m1");
   assert.ok(classes(row).includes("testc"), "the card was not folded to begin with");
-  paint(pane, [card({ testing: false })], "todo", { agents: {} }, noop);
+  paint(pane, [card({ testing: false })], "todo", noop);
   assert.equal(pane.children.length, 1);
   assert.equal(rowOf(pane.children, "m1"), row, "the row was drawn again rather than changed");
   assert.ok(!classes(row).includes("testc"), "unfolding left the folded row standing");
