@@ -165,3 +165,123 @@ test("the table entry and the Mac action are the same ones the phone uses", () =
   assert.match(MAC, /drawerSection\(e, shortcut\)\{/);
   assert.doesNotMatch(fs.readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8"), /Only the phone's list answers them/);
 });
+
+// ---- Control + Shift + P: pin or unpin the card on screen ----------------------
+// the real pin toggle (togglePin in card-logic.js) runs; only the request it
+// sends is caught, in full, so the test sees which way it asked
+const PIN = "ctrl+shift+p";
+function pinning(f: HotkeyPagesMac) {
+  const asked: string[] = [];
+  f.ctx.fetch = (url: string, init?: { method?: string }) => { asked.push(String(url) + " " + (init && init.method)); return new Promise(() => {}); };
+  return asked;
+}
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+test("control shift P is the pin key: the table names it, and the small card, Command, Option and a repeat are not it", () => {
+  const f = board();
+  const key = { key: "P", code: "KeyP", ctrlKey: true, shiftKey: true, metaKey: false, altKey: false, repeat: false,
+    isComposing: false, defaultPrevented: false };
+  assert.deepEqual(plain(f.ctx.cardShortcut(key)), { action: "pin", value: true });
+  assert.deepEqual(plain(f.ctx.cardShortcut({ ...key, key: "p" })), { action: "pin", value: true }, "caps lock off");
+  // a layout that types another letter on that key still has it
+  assert.deepEqual(plain(f.ctx.cardShortcut({ ...key, key: "з" })), { action: "pin", value: true });
+  assert.equal(f.ctx.cardShortcut(key, "mini"), null, "the small card took the pin key");
+  for (const over of [{ metaKey: true }, { altKey: true }, { repeat: true }, { isComposing: true }, { defaultPrevented: true },
+                      { shiftKey: false }, { ctrlKey: false }]) {
+    assert.notEqual(f.ctx.cardShortcut({ ...key, ...over })?.action, "pin", JSON.stringify(over));
+  }
+  // the neighbours are as they were
+  assert.equal(f.ctx.cardShortcut({ ...key, key: "M", code: "KeyM" })?.action, "diagnostic");
+  assert.equal(f.ctx.cardShortcut({ ...key, key: "W", code: "KeyW" })?.action, "bubble");
+});
+
+test("the key pins the card on screen, and on a pinned card it unpins, as the pin's own click does", () => {
+  for (const place of ["board", "card button", "copy button", "sent box button", "section name"]) {
+    const f = board(), asked = pinning(f);
+    const { e } = f.press(place, PIN);
+    assert.deepEqual(asked, ["/pin?box=c1&v=1 POST"], `${place} did not pin`);
+    assert.equal(e.defaultPrevented, true, `${place}: the key was left to the browser`);
+    const g = board(), again = pinning(g);
+    g.ctx.lastState.boxes[0].pinnedTs = 123;
+    g.press(place, PIN);
+    assert.deepEqual(again, ["/pin?box=c1&v=0 POST"], `${place} did not unpin`);
+  }
+  // the same request the pin's click makes
+  const f = board(), keyed = pinning(f);
+  f.press("board", PIN);
+  const g = board(), byClick = pinning(g);
+  g.ctx.togglePin("c1");
+  assert.deepEqual(keyed, byClick);
+});
+
+test("a card browsed to with the arrows, not selected, is the card the key pins", () => {
+  const f = board(), asked = pinning(f);
+  f.ctx.browsing = true;
+  f.ctx.selectedId = "c2";
+  f.press("board", PIN);
+  assert.deepEqual(asked, ["/pin?box=c2&v=1 POST"]);
+});
+
+test("a card in Done is not pinned by the key, and a card the board has not made yet keeps its pin for later", () => {
+  const f = board(), asked = pinning(f);
+  Object.assign(f.ctx.lastState.boxes[0], { done: true, state: "done" });
+  f.press("board", PIN);
+  assert.deepEqual(asked, [], "a card in Done cannot be pinned");
+  // not made yet: the pin waits on the device (standHold), nothing is asked of the board
+  const g = board(), sent = pinning(g), kept: unknown[] = [];
+  g.ctx.standKeep = (stand: string, change: (kept: { later?: unknown[] }) => void) => { const k: { later?: unknown[] } = {}; change(k); kept.push([stand, k.later]); };
+  g.ctx.lastState.boxes.push({ id: "p~new", project: "one", bucket: "meta", state: "new" });
+  g.ctx.els["p~new"] = g.a.el;
+  g.ctx.selectedId = "p~new";
+  g.press("board", PIN);
+  assert.deepEqual(sent, [], "a request went to a card the board has not made");
+  assert.deepEqual(plain(kept), [["p~new", [{ kind: "pin", id: "p~new", args: ["pin", true] }]]]);
+});
+
+test("in the reply box, a renamed title and any other field the key stays the field's own", () => {
+  for (const place of ["composer", "title", "small card box", "small card title", "goal editor", "file editor", "another card's title"]) {
+    const f = board(), asked = pinning(f);
+    const { e, calls } = f.press(place, PIN);
+    assert.deepEqual(asked, [], `${place} pinned the card`);
+    assert.deepEqual(calls, [], `${place} did something else`);
+    assert.equal(e.defaultPrevented, false, `${place}: the key was taken from the field, which selects a line up with it`);
+  }
+});
+
+test("with no card open, the small card holding the keys, a picture, a new tab, the settings, the home page or a blank page, it does nothing and is left alone", () => {
+  const held: Record<string, (f: HotkeyPagesMac) => void> = {
+    "no card": f => { f.ctx.selectedId = null; },
+    "small card clicked": f => { f.ctx.miniHold(true); },
+    picture: f => { f.ctx.p3Zoom = {}; },
+    "new tab": f => { f.ctx.draft = { screen: "home", from: "one" }; },
+    settings: f => { f.ctx.setOpen = true; },
+    "home page": f => { f.ctx.homeOpen = true; },
+  };
+  for (const [name, hold] of Object.entries(held)) {
+    const f = board(), asked = pinning(f);
+    hold(f);
+    const { e, calls } = f.press("board", PIN);
+    assert.deepEqual(asked, [], name);
+    assert.deepEqual(calls, [], name);
+    assert.equal(e.defaultPrevented, false, name);
+  }
+  const blank = macPage({ page: "blank" }), asked = pinning(blank);
+  assert.equal(blank.press("board", PIN).e.defaultPrevented, false, "blank page");
+  assert.deepEqual(asked, []);
+});
+
+test("Command, Option, a missing modifier or a repeat is not the pin key", () => {
+  for (const over of [{ metaKey: true }, { altKey: true }, { repeat: true }, { shiftKey: false }, { ctrlKey: false }]) {
+    const f = board(), asked = pinning(f);
+    const { e } = f.press("board", PIN, over);
+    assert.deepEqual(asked, [], JSON.stringify(over));
+    assert.equal(e.defaultPrevented, false, JSON.stringify(over));
+  }
+});
+
+test("the other keys keep their jobs beside it: section chords, the bubbles and the list's section keys", () => {
+  const f = board();
+  assert.deepEqual(f.press("board", "ctrl+shift+]").calls, ["section c1 docked"]);
+  assert.equal(f.press("board", NEXT).e.defaultPrevented, true);
+  assert.deepEqual(f.press("board", "ctrl+shift+w").calls, []);
+});

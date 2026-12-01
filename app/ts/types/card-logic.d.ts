@@ -421,6 +421,7 @@ interface CardShortcutValues {
   sectionKey: string;
   drawerSection: number;
   bubble: string;
+  pin: true;
   responseScroll: true;
 }
 // what cardShortcut recognized in a key: the action, and its value
