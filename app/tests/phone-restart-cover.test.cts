@@ -169,7 +169,7 @@ function fakes(kept = new Map<string, string>()){
     spinner,
     spinLine: () => say().kids.findIndex(p => p.kids.includes(spinner()!)),
     document: {
-      hidden: true,
+      hidden: false,
       body,
       activeElement: { tagName: "BODY", isContentEditable: false } as { tagName: string; isContentEditable: boolean },
       addEventListener(type: string, fn: Listener){ (listeners[type] ||= []).push(fn); },
@@ -540,6 +540,28 @@ test("in the Mac's narrow view the cover is the phone's, over the whole window",
   assert.equal(page.spinLine(), 1);
   // the rules it had in the card are gone
   assert.doesNotMatch(HTML, /#pane > #restarting/);
+});
+
+test("a page that is not on screen holds its reload, which goes ahead once when it is shown", () => {
+  const { page, codeSeen } = pageParts();
+  codeSeen("A");
+  page.document.hidden = true;
+  codeSeen("B");
+  page.clock.advance(5000);
+  codeSeen("C");
+  page.clock.advance(5000);
+  assert.equal(page.on(), false, "the cover came up on a page nobody sees");
+  assert.equal(page.reloads, 0, "a hidden page reloaded");
+  page.document.hidden = false;
+  page.fire("visibilitychange");
+  page.clock.advance(0);
+  assert.deepEqual(page.lines(), UPDATED);
+  page.clock.advance(1000);
+  assert.equal(page.reloads, 1);
+  assert.equal(page.kept.get("facilitator-page-reload"), "C");
+  page.fire("visibilitychange");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 1, "shown twice, reloaded twice");
 });
 
 test("a new mark of the page's files reloads it once nothing is typed or composed, after the lines", () => {
