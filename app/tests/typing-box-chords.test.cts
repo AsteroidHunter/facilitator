@@ -225,7 +225,7 @@ test("with the card list shut, Control + Shift + ' from the phone's title still 
 // Mac's own key (it selects a line up), so no box gives it to the page
 test("Control + Shift + P stays with every box being typed in, on both pages", () => {
   const asked: string[] = [];
-  const catchPins = (f: { ctx: { fetch: unknown } }) => {
+  const catchPins = (f: HotkeyPagesMac | HotkeyPagesPhone) => {
     f.ctx.fetch = (url: string) => { asked.push(String(url)); return new Promise(() => {}); };
   };
   for (const place of ["composer", "title", "small card box", "small card title", "goal editor", "file editor"]) {
