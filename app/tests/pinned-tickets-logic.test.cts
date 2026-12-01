@@ -198,7 +198,7 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
 
   test(`${name}: the strip's rows are short, take one line and carry no agent`, () => {
     assert.match(html, /\.trow\.short\{height:calc\((52 \* var\(--u\)|var\(--ch\)\*0\.072) ?\* ?\.62\)\}/);
-    assert.match(html, /\.trow\.short \.ttl\{-webkit-line-clamp:1; display:block; white-space:nowrap; text-overflow:ellipsis\}/);
+    assert.match(html, /\n  \.ttl\{[^}]*display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis\}/, "every title takes one line (20261130), a short row's too");
     assert.match(html, /\.tikpane\.allpinned \.tempty\{display:none\}/, "a section of pinned cards says nothing of being empty");
   });
 

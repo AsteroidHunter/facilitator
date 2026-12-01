@@ -130,7 +130,7 @@ const idsOf = (page: import("puppeteer-core").Page, view: string) => page.evalua
 const wantedIds = (page: import("puppeteer-core").Page, view: string) => page.evaluate(v => viewPoolFor(lastState, v).map(b => b.id), view);
 
 // differences between the list on screen and one drawn from scratch out of the
-// same reading, row by row: classes, title, age, engine, art and element count
+// same reading, row by row: classes, title, age, art and element count
 function compareWithFreshDraw() {
   const bad: string[] = [];
   const sheet = document.getElementById("tiksheet")!;
@@ -140,7 +140,7 @@ function compareWithFreshDraw() {
     const working = r.classList.contains("working");
     return [r.dataset.id, [...r.classList].filter(c => c !== "on" && c !== "far").sort().join(" "),
             r.querySelector(".ttl")!.textContent, working ? "*" : r.querySelector(".tage")!.textContent,
-            r.querySelector(".teng")!.textContent, art ? art.getAttribute("src") : "-",
+            art ? art.getAttribute("src") : "-",
             r.querySelector(".omni-sweep") ? "sweep" : "-", r.querySelectorAll("*").length].join("|");
   });
   const fresh: (name: string) => PhoneCardListRowsPane = name => {
@@ -162,8 +162,6 @@ function compareWithFreshDraw() {
       const age = h("span", "tage");
       clockText(age, busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)));
       meta.appendChild(age);
-      const ag = lastState.agents?.[b.project];
-      meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
       inner.appendChild(meta);
       r.appendChild(inner);
       r.appendChild(h("i", "pinmark"));

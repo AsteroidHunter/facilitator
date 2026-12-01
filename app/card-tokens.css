@@ -500,14 +500,15 @@
 .qkid:not(.qlast)::after{top:calc(50% + var(--q-line) / 2 - var(--q-round)); bottom:0}
 
 /* a card its agent has settled (its last reply leaves the person nothing to do there, .settled
-   beside .queuedc, which the board and the phone both write): drawn white with the board's grey
-   edge, and short like any question card the reader has answered (.short, each page's own rule), in Doing,
-   Docked, Deferred and the pinned strip alike. its title follows the reply as any card's does:
-   the darker title of a reply the reader has not opened until the reader opens the card, then the relaxed one
-   (.trow.seen, each page's own rule, which the page writes on a settled row too). the fill is on
-   the row, inside the wrapper, and the joining line is the wrapper's own drawing outside the
-   row's box, so no fill ever lies over it */
-.trow.queuedc.settled{background:#FFFFFF; border-color:var(--line)}
+   beside .queuedc, which the board and the phone both write): drawn in a warm white (#FFFEF5, the
+   pick of 20261130) with the board's grey edge, in Doing, Docked, Deferred and the pinned strip
+   alike. a settled ticket is a full ticket; it is short only where every ticket is short, in the
+   pinned strip and as a question card under its card (.short, each page's own rule). its title
+   follows the reply as any card's does: the darker title of a reply the reader has not opened until the reader
+   opens the card, then the relaxed one (.trow.seen, each page's own rule, which the page writes
+   on a settled row too). the fill is on the row, inside the wrapper, and the joining line is the
+   wrapper's own drawing outside the row's box, so no fill ever lies over it */
+.trow.queuedc.settled{background:#FFFEF5; border-color:var(--line)}
 
 /* a card the board has not made yet (.pendc) and one that did not get through (.failc): the
    ticket is the grey of a queued card, faint, and carries the mark a message bubble carries while it

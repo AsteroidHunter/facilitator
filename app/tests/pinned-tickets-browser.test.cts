@@ -316,7 +316,8 @@ test("Mac: the strip holds the pinned cards from every section, in the order the
   assert.equal(geo.agent, false, "no agent's name on a short row");
   assert.equal(geo.pinned, true);
   assert.equal(geo.oneLine, true);
-  assert.ok(geo.heights.every(h => Math.abs(h - geo.plain * .62) < .6), `short rows are .62 of a ticket: ${geo.heights} of ${geo.plain}`);
+  // a short row is .62 of the full ticket it was drawn against, 0.072 of the stage; a full ticket is now 0.0567 of it (20261130)
+  assert.ok(geo.heights.every(h => Math.abs(h - geo.plain * .62 * .072 / .0567) < .6), `short rows are .62 of the old full ticket: ${geo.heights} of ${geo.plain}`);
   assert.equal(new Set(geo.left).size, 1, "the rows stand across the list as the tickets do");
   for (const title of ["Golf docked", "Alpha card", "Hotel deferred"]) assert.ok(Math.abs((await pseudo(page, title)).opacity - .75) < .02, title + " wears the pin");
   // a row opens its card

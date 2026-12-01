@@ -136,8 +136,8 @@ function section() {
   let sig = pane.dataset.sig, rebuilds = 0;
   return {
     pane,
-    paint(paint: (pane: FakeElement, pool: Partial<BoardBox>[], view: string, state: { agents: Record<string, LaneAgent> }, laneSig: string) => void, pool: Partial<BoardBox>[], view = "done", laneSig = "claudetrue") {
-      paint(pane, pool, view, { agents: { lane: { name: "claude", alive: true } } }, laneSig);
+    paint(paint: (pane: FakeElement, pool: Partial<BoardBox>[], view: string) => void, pool: Partial<BoardBox>[], view = "done") {
+      paint(pane, pool, view);
       if (pane.dataset.sig !== sig) { rebuilds++; sig = pane.dataset.sig; return true; }
       return false;
     },
@@ -243,7 +243,6 @@ test("everything else a row shows still draws it again, and only that row", () =
   s.paint(paint, base(), "todo");
   const cases: Record<string, (p: Partial<BoardBox>[]) => void> = {
     "a title": p => { p[1].title = "Renamed"; },
-    "the agent's tag": p => { p[1].agent = "codex"; },
     "the ball": p => { p[1].ball = "me"; },
     "a job working": p => { p[1].bg = true; },
     "a claim": p => { p[1].writing = true; },
@@ -280,7 +279,7 @@ test("everything else a row shows still draws it again, and only that row", () =
   assert.equal(ages(s.pane)[0], "5h", "the done row went 3h to 5h, written in place");
 });
 
-test("the open card's mark moves between rows with no signature change, and the selected task and the lane still draw the section", () => {
+test("the open card's mark moves between rows with no signature change, and the selected task still draws the section", () => {
   const pool = [done(1, 3 * HOUR), done(2, 4 * HOUR)];
   const s = section();
   s.paint(painter(), pool);
@@ -296,8 +295,9 @@ test("the open card's mark moves between rows with no signature change, and the 
   assert.equal(s.paint(painter({ selected: "m2", task: "t1" }), pool), true, "a selected task");
   assert.equal(s.paint(painter({ selected: "m2", task: "t1", seen: { m1: 1 } }), pool), true, "a read mark");
   assert.equal(s.paint(painter({ selected: "m2", task: "t1", seen: { m1: 1 } }), pool), false, "nothing new");
-  // the lane's agent
-  assert.equal(s.paint(painter({ selected: "m2", task: "t1", seen: { m1: 1 } }), pool, "done", "codextrue"), true, "the lane's agent");
+  // no agent's name is on a ticket, so a card's agent or the lane's agent draws nothing again
+  pool[1].agent = "codex";
+  assert.equal(s.paint(painter({ selected: "m2", task: "t1", seen: { m1: 1 } }), pool, "done"), false, "the agent's name is not on the row");
 });
 
 test("a rebuild keeps the section's scroll and glides the rows that moved", () => {

@@ -121,13 +121,13 @@ test("the page's own sheet makes everything unselectable with no callout, and th
   assert.doesNotMatch(mac, /what a long press can pick/, "the Mac does not take the phone's block");
 });
 
-test("the ticket list is unselectable: rows, titles, ages, agent names, tabs and their arrows", () => {
-  for (const cls of ["trow", "trowin", "ttl", "tage", "teng"]) assert.ok(phone.includes(`"${cls}`), `shipped class ${cls}`);
+test("the ticket list is unselectable: rows, titles, ages, tabs and their arrows", () => {
+  for (const cls of ["trow", "trowin", "ttl", "tage"]) assert.ok(phone.includes(`"${cls}`), `shipped class ${cls}`);
   const pane = node("div", "tikpane", node("div", "", node("div", "", node("aside", "", node("div", "", page, {}, "tikwin"), {}, "tickets"), {}, "tiklist"), {}, "tiksheet"));
   const row = node("div", "trow working", pane), inner = node("div", "trowin", row);
   chrome(row, "row");
   chrome(inner, "row inner");
-  for (const cls of ["ttl", "tage", "teng"]) chrome(node(cls === "ttl" ? "div" : "span", cls, inner), cls);
+  for (const cls of ["ttl", "tage"]) chrome(node(cls === "ttl" ? "div" : "span", cls, inner), cls);
   chrome(node("img", "omni-art", inner), "ticket art");
   const head = node("div", "", node("aside", "", node("div", "", page, {}, "tikwin"), {}, "tickets"), {}, "tikhead");
   const pair = node("div", "tikpair", node("div", "", node("div", "", head, {}, "tiklabels"), {}, "tiknames"));

@@ -2963,7 +2963,7 @@ document.addEventListener("DOMContentLoaded", () => {
 // Doing a question card's row stands in a .qkid (questionNode) that holds it stepped
 // in under the card it asks about, with the line (card-tokens.css): the part's node is
 // what the section holds, the row or its wrapper
-function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: PhoneBoard, touch: () => void){
+function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, touch: () => void){
   let kept = phonePanes.get(pane);
   if (!kept){ kept = { rows: new Map(), none: null }; phonePanes.set(pane, kept); }
   const rows = kept.rows;
@@ -2987,12 +2987,11 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
     const marks = rowMarks(b, s, busy);
     const age = b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
-    const eng = agentOf(state, b);
     const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
       touch();
-      part = phoneRow(b, marks, age, eng, !!kid?.short || settledShown(b), false);
+      part = phoneRow(b, marks, age, !!kid?.short, false);
       part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
@@ -3007,14 +3006,12 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (r.classList.contains("on") !== on){ touch(); r.classList.toggle("on", on); }
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); clockText(part.age, age); }
-      if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
-      // a question card turns short once the reader has answered it, and full again when it waits on the reader; a settled card is short too
-      const short = !!kid?.short || settledShown(b);
+      // a question card turns short once the reader has answered it, and full again when it waits on the reader
+      const short = !!kid?.short;
       if (part.short !== short){
         touch();
         part.short = short;
         r.classList.toggle("short", short);
-        if (short) part.eng.remove(); else part.age.after(part.eng);
       }
       // the step-in: a row moves into a wrapper or out of one, or the last question changes.
       // the node it stood in leaves the section (it is gone from it, or holds the row no
@@ -3046,11 +3043,6 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
   if (keep != null && (pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut"))) pane.scrollTop = keep;
   return spin;
 }
-// the agent a row names: the one whose reply landed on the card, or the lane's live agent
-function agentOf(state: PhoneBoard, b: HostBox){
-  const ag = state.agents?.[b.project!];
-  return agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
-}
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }
 const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc"];   // one bit each, in this order
 const ROW_FOLDED = 1 << 5;
@@ -3065,7 +3057,7 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
          (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0) |
-         (settledShown(b) ? ROW_SETTLED : 0) |   // a card its agent has settled, drawn white
+         (settledShown(b) ? ROW_SETTLED : 0) |   // a card its agent has settled, drawn in its warm white
          (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0);
 }
 function setRowMarks(row: Element, marks: number){
@@ -3087,7 +3079,7 @@ function pickTicket(id: string){
   lastTicketTap = drawerOpen() && !twice ? { id, project: activeProject, view: curView(), at } : null;
   if (twice) closeDrawer();
 }
-function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = false, pinned = short): PhoneRowParts{
+function phoneRow(b: HostBox, marks: number, age: string, short = false, pinned = short): PhoneRowParts{
   const r = h("div", "trow" + (b.id === selectedId ? " on" : "") +
               ROW_MARKS.map((name, i) => (marks & (1 << i) ? " " + name : "")).join("") +
               (short ? " short" : "") + (pinned ? " pinned" : ""));
@@ -3096,17 +3088,15 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = f
   const ttl = h("div", "ttl", b.title);
   inner.appendChild(ttl);
   const meta = h("div", "tmeta");
-  const ageEl = h("span", "tage"), engEl = h("span", "teng", eng);
+  const ageEl = h("span", "tage");
   clockText(ageEl, age);
   if (marks & (ROW_PEND | ROW_FAIL)) standMark(meta, marks & ROW_PEND ? "ring" : "fail");
-  engEl.title = eng;   // the whole name on hover: the label cuts a long one short
-  meta.appendChild(ageEl);
-  if (!short) meta.appendChild(engEl);   // a short row (pinned, or a question the reader answered) names no agent
+  meta.appendChild(ageEl);   // no agent's name is drawn on a ticket
   inner.appendChild(meta);
   r.appendChild(inner);
   r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
-  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks, short };
+  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, marks, short };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick
@@ -3154,7 +3144,7 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
         // the list is out and still and its rows are about to stand in another order: where each stood
         // is read first, for the glide after the pass. A pass that moves nothing reads no place
         const was = name === curView() && tickets.classList.contains("drawer-settled") && paneMoves(pane, here) ? paneTops(pane) : null;
-        if (paintPhonePane(pane, here, name, state, touch)) spin = true;
+        if (paintPhonePane(pane, here, name, touch)) spin = true;
         if (was) paneGlide(pane, was);
       }
       // rows that came, went or moved are marked again; until the rows' size is known none is marked
@@ -3211,12 +3201,12 @@ function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader, with the agent named
-    const kid = shape.get(b.id) || null, short = !kid || !!kid.short || settledShown(b);
-    return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)), eng: short ? "" : agentOf(state, b) };
+    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader
+    const kid = shape.get(b.id) || null, short = !kid || !!kid.short;
+    return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
   });
   const ids = pinned.map(b => b.id).join(",");
-  const sig = shown.map(r => r.b.id + "." + r.marks + "." + (r.busy ? "~" : r.age) + "." + r.b.title + "." + r.eng +
+  const sig = shown.map(r => r.b.id + "." + r.marks + "." + (r.busy ? "~" : r.age) + "." + r.b.title +
     (r.kid ? (r.kid.last ? "K" : "k") + (r.short ? "s" : "") : "") + (r.b.id === selectedId ? "!" : "")).join("|");
   let glide = null;
   if (strip.dataset.sig !== sig){
@@ -3227,7 +3217,7 @@ function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
     const keep = strip.scrollTop;
     strip.textContent = "";
     for (const r of shown){
-      const part = phoneRow(r.b, r.marks, r.age, r.eng, r.short, !r.kid);
+      const part = phoneRow(r.b, r.marks, r.age, r.short, !r.kid);
       strip.appendChild(questionNode(part.row, r.kid));
     }
     strip.scrollTop = keep;
@@ -3301,7 +3291,7 @@ function pinMenuOpen(row: HTMLElement){
 // more than FAR_BELOW below it, is marked .far, and the stylesheet (m.html) keeps what is
 // inside it out of style, layout and paint. the row keeps its box and its fixed size, so
 // everything that walks, measures or scrolls to rows reads what it always read. that size
-// is one of two, a full row's or a short row's (a settled card, an answered question card),
+// is one of two, a full row's or a short row's (a pinned card, a question card that does not wait on the reader),
 // and each row is counted at its own, so the rows below a short one are never taken for
 // higher than they stand, and a row standing in the list is never marked. a row that
 // is not marked is drawn as it was, so a mark that is missed or late costs a drawing and

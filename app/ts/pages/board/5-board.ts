@@ -2518,10 +2518,15 @@ function fitTicketList(){
     need += parseFloat(ps.height) + parseFloat(ps.marginTop) + parseFloat(ps.marginBottom);
   }
   if (first){
-    // the rows share one height, so one read stands for all of them. a question
-    // card's row stands in a wrapper (.qkid) exactly as tall as the row and is never
-    // the first, so the pane's children are one height each all the same
-    need += rows.length * parseFloat(getComputedStyle(first).height) + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
+    // a row is full or short (a question card under its card that does not wait on the reader), so
+    // one read of each stands for all of that kind. a question card's row stands in a wrapper
+    // (.qkid) exactly as tall as the row and is never the first, so the pane's children are one
+    // height each all the same
+    const tall = (el: Element | null) => el ? parseFloat(getComputedStyle(el).height) : 0;
+    const shorts = pane.querySelectorAll(".trow.short").length;
+    const fullRow = pane.querySelector(".trow:not(.short)");
+    const fullH = fullRow ? tall(fullRow) : tall(first), shortH = shorts ? tall(pane.querySelector(".trow.short")) : 0;
+    need += (rows.length - shorts) * fullH + shorts * shortH + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
   }
   const fit = Math.ceil(need) + "px";
   if (list.style.getPropertyValue("--tik-fit") !== fit) list.style.setProperty("--tik-fit", fit);
@@ -8948,9 +8953,9 @@ function carouselRow(state: BoardReading){
 // question card's row stands in a .qkid (questionNode) that holds it stepped in
 // under the card it asks about, with the line (card-tokens.css); the wrapper is
 // the pane's child, with the card's data-id, so the glide below moves it whole
-function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state: BoardReading, laneSig: string){
+function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string){
   const shape = view === "todo" ? questionRows(pool) : null;
-  paintRows(pane, pool, state, view, view + "|" + laneSig + "|" + selectedTask, shape, false, view === curView());
+  paintRows(pane, pool, view, view + "|" + selectedTask, shape, false, view === curView());
 }
 // the rows of a section or of the pinned strip, kept by card (as the phone's list keeps
 // its own, paintPhonePane): a reading touches the rows that differ and leaves the rest
@@ -8958,10 +8963,10 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
 // and not the whole section. a row's face (rowFace) is what a rebuild is drawn from. the
 // open card's mark and each row's age are not in it: they are written in place, on every
 // reading, the age the way the clock writes it (drawClock). wide is what all the rows share
-// (the section, the lane's agent, the selected task): a change in it draws every row again.
+// (the section, the selected task): a change in it draws every row again.
 // a rise of the rows that moved is made here for a section (strip false); the strip's
 // is made by glideRows, over the sections too. reveal brings a newly selected row into view
-function paintRows(pane: TicketPane, pool: HostBox[], state: BoardReading, view: string, wide: string,
+function paintRows(pane: TicketPane, pool: HostBox[], view: string, wide: string,
                    shape: Map<string, { last: boolean, short: boolean }> | null, strip: boolean, reveal: boolean){
   const rows = pane.rows || (pane.rows = new Map());
   const faces = pool.map(b => rowFace(b, shape?.get(b.id)));
@@ -8996,7 +9001,7 @@ function paintRows(pane: TicketPane, pool: HostBox[], state: BoardReading, view:
       if (part && !all && part.face === faces[i]) continue;
       const kid = shape?.get(b.id) || null;
       const ages: PaneAge[] = [];
-      const r = strip && !kid ? ticketRow(b, state, ages, true) : ticketRow(b, state, ages, !!kid?.short, false);
+      const r = strip && !kid ? ticketRow(b, ages, true) : ticketRow(b, ages, !!kid?.short, false);
       const old = part?.node;
       // the same tickets in the same order while rows are still gliding, which is
       // how the board's reading of a move lands: a gliding row is kept and only its
@@ -9071,13 +9076,13 @@ function paintRows(pane: TicketPane, pool: HostBox[], state: BoardReading, view:
 // what a row draws apart from the open card's mark and its age, which are written in
 // place (paintRows): the state its colour is drawn from, which the board can move (a due
 // card turning green, a note) with no flag above changing; the marker, so a mark or a clear
-// draws the row; a settled card, drawn white and short; and a question card's step-in, and
-// whether it is the last under its card
+// draws the row; a settled card, drawn in its warm white; and a question card's step-in, and
+// whether it is the last under its card. the agent's name is not drawn on a ticket, so it is not here
 function rowFace(b: HostBox, kid?: { last: boolean, short?: boolean } | null){
   const s = queueState(b);
   return b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending + s +
          ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.task || "") + b.title +
-         (testReady(b) ? "T" : "") + (settledShown(b) ? "S" : "") + (b.agent || "") + (b.agentShown || "") +
+         (testReady(b) ? "T" : "") + (settledShown(b) ? "S" : "") +
          (b.standIn || "") +   // a card the board has not made yet: its ring, or its red arrow
          (kid ? (kid.last ? "K" : "k") + (kid.short ? "s" : "") : "");
 }
@@ -9090,13 +9095,13 @@ function rowFace(b: HostBox, kid?: { last: boolean, short?: boolean } | null){
 let greenBefore: Set<string> | null = null;   // the cards green at the list's last draw; null before its first
 function sweepsNow(b: HostBox){ return greenBefore !== null && !greenBefore.has(b.id); }
 // one ticket's row: its fill from the card's state, its title, its time (or the
-// work clock while the card works) and the agent that answered it, or, for the pinned
-// strip's short, pinned row (short), no agent; a question card the reader has answered, and a settled
-// card, are short rows that are not pinned. ages is where the time is kept for drawClock
-function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false, pinned = short){
+// work clock while the card works); no agent's name is drawn on a ticket. a ticket is a full row,
+// except the pinned strip's short, pinned row (short) and a question card under its card that does not
+// wait on the reader (short, not pinned); a settled card is a full row like any other. ages is where the
+// time is kept for drawClock
+function ticketRow(b: HostBox, ages: PaneAge[], short = false, pinned = short){
   const s = queueState(b);   // working covers claimed and a worker's job behind it
   const settled = settledShown(b);
-  if (settled) short = true;   // a settled card is a short row wherever it is drawn (pinned stays as asked)
   // quirks kept: a claimed done row still pulses, and an untouched row
   // falls in with yours or queued by where the ball sits
   const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
@@ -9125,12 +9130,6 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
   if (!busy && !b.standIn) ages.push({ span: ageSpan, id: b.id, text: ageText! });
   // a card the board has not made yet wears the bubble's ring, or its red arrow once it did not get through
   if (b.standIn) standMark(meta, b.standIn === "pending" ? "ring" : "fail");
-  // the tag is the agent whose reply landed on the card; a card no agent
-  // has answered shows the lane's live agent
-  const ag = state.agents?.[b.project!];
-  const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
-  engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
-  if (!short) meta.appendChild(engTag);
   inner.appendChild(meta);
   r.appendChild(inner);
   r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
@@ -9154,8 +9153,6 @@ function renderCarousel(state: BoardReading){
   const chips = document.getElementById("chips")!;
   const w = curWs(state);
   paintViewTabs();
-  const lane = state.agents?.[activeProject!];
-  const laneSig = lane ? lane.name + lane.alive : "";
   // every section is drawn, so the middle group is really there to be passed on a
   // two-section jump; each is its own group's pool
   if (sheet){
@@ -9167,7 +9164,7 @@ function renderCarousel(state: BoardReading){
       const pane = sheet.querySelector<TicketPane>('.tikpane[data-view="' + name + '"]');
       if (!pane) continue;
       const all = viewPoolFor(state, name), rest = unpinnedPool(all);
-      paintTicketPane(pane, rest, name, state, laneSig);
+      paintTicketPane(pane, rest, name);
       // a section whose every card is pinned has nothing to say it is empty
       pane.classList.toggle("allpinned", all.length > 0 && !rest.length);
     }
@@ -9233,7 +9230,7 @@ function paintPinStrip(state: BoardReading){
   const moved = strip.dataset.ids !== ids;
   const was = moved ? rowTops() : null;
   strip.dataset.ids = ids;
-  paintRows(strip, pool, state, "pins", "pins|" + selectedTask, shape, true, false);
+  paintRows(strip, pool, "pins", "pins|" + selectedTask, shape, true, false);
   strip.classList.toggle("on", pool.length > 0);
   list.classList.toggle("pins", pool.length > 0);
   return was;

@@ -6,8 +6,10 @@
 //
 // the top is the card's age, counted from agentTs (when its agent last wrote to
 // it, a progress note included) for a done card exactly as for any other, never
-// the word "done". the bottom is the agent: the card's own `agent` when an agent
-// has answered it, else the lane's live agent, else "offline".
+// the word "done". the bottom of the typed page's ticket is the agent: the card's own
+// `agent` when an agent has answered it, else the lane's live agent, else "offline".
+// the desktop board's and the phone's tickets name no agent (20261130), so there
+// the column is the age alone.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -119,7 +121,7 @@ const PAINT = {
     )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => view, "none", null, testReady,
       appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
-    paint(pane, pool, view, { agents }, "lane");
+    paint(pane, pool, view);
     return pane.children;
   },
   phone: (pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>) => {
@@ -130,7 +132,7 @@ const PAINT = {
     )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, noop,
       noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
-    paint(pane, pool, view, { agents }, noop);
+    paint(pane, pool, view, noop);
     return pane.children;
   },
   page: (pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>) => {
@@ -158,7 +160,8 @@ const find = (node: FakeElement, cls: string): FakeElement | null => {
 const ticket = (where: keyof typeof PAINT, pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>, id: string) => {
   const row = PAINT[where](pool, view, agents).find(r => r.dataset.id === id);
   assert.ok(row, `${where}: card ${id} is not in the ${view} list`);
-  return { age: find(row, "tage")!.textContent, agent: find(row, "teng")!.textContent };
+  const tag = find(row, "teng");
+  return { age: find(row, "tage")!.textContent, agent: tag ? tag.textContent : null };
 };
 
 const NOW = Date.now() / 1000;
@@ -180,28 +183,30 @@ for (const where of Object.keys(PAINT) as (keyof typeof PAINT)[]) {
     assert.equal(ticket(where, [card({ agentTs: 0 })], "todo", live("opus"), "m1").age, "");
   });
 
-  test(`${where}: each ticket names the agent that answered its card`, () => {
+  // the typed page still names the agent that answered each card; the board's and the phone's tickets do not
+  const named = where === "page";
+  test(`${where}: ${named ? "each ticket names the agent that answered its card" : "no ticket names an agent"}`, () => {
     const pool = [done({ id: "m1", agent: "astra" }), done({ id: "m2", agent: "opus" })];
-    assert.equal(ticket(where, pool, "done", live("sonnet"), "m1").agent, "astra");
-    assert.equal(ticket(where, pool, "done", live("sonnet"), "m2").agent, "opus");
-    assert.equal(ticket(where, [card({ agent: "astra" })], "todo", live("opus"), "m1").agent, "astra");
+    assert.equal(ticket(where, pool, "done", live("sonnet"), "m1").agent, named ? "astra" : null);
+    assert.equal(ticket(where, pool, "done", live("sonnet"), "m2").agent, named ? "opus" : null);
+    assert.equal(ticket(where, [card({ agent: "astra" })], "todo", live("opus"), "m1").agent, named ? "astra" : null);
   });
 
-  test(`${where}: a card no agent has answered keeps the lane's agent, or offline`, () => {
-    assert.equal(ticket(where, [done()], "done", live("opus"), "m1").agent, "opus");
-    assert.equal(ticket(where, [done({ agent: "" })], "done", live("opus"), "m1").agent, "opus");
-    assert.equal(ticket(where, [done()], "done", { lane: { name: "opus", alive: false } }, "m1").agent, "offline");
-    assert.equal(ticket(where, [done()], "done", {}, "m1").agent, "");
+  test(`${where}: ${named ? "a card no agent has answered keeps the lane's agent, or offline" : "a card no agent has answered, or a lane offline, shows no agent either"}`, () => {
+    assert.equal(ticket(where, [done()], "done", live("opus"), "m1").agent, named ? "opus" : null);
+    assert.equal(ticket(where, [done({ agent: "" })], "done", live("opus"), "m1").agent, named ? "opus" : null);
+    assert.equal(ticket(where, [done()], "done", { lane: { name: "opus", alive: false } }, "m1").agent, named ? "offline" : null);
+    assert.equal(ticket(where, [done()], "done", {}, "m1").agent, named ? "" : null);
   });
 
-  test(`${where}: a card's own agent shows even while the lane is offline`, () => {
-    assert.equal(ticket(where, [done({ agent: "sonnet" })], "done", { lane: { name: "opus", alive: false } }, "m1").agent, "sonnet");
+  test(`${where}: ${named ? "a card's own agent shows even while the lane is offline" : "a card's own agent is not shown while the lane is offline either"}`, () => {
+    assert.equal(ticket(where, [done({ agent: "sonnet" })], "done", { lane: { name: "opus", alive: false } }, "m1").agent, named ? "sonnet" : null);
   });
 }
 
-test("the phone and the typed page draw the same column as the desktop for the same cards", () => {
+test("the phone and the typed page draw the same age as the desktop for the same cards, and the phone the same column as the desktop", () => {
   const pool = [done({ id: "m1", agent: "astra" }), done({ id: "m2" }), done({ id: "m3", agentTs: 0, agent: "opus" })];
   const column: (where: keyof typeof PAINT) => ReturnType<typeof ticket>[] = where => pool.map(b => ticket(where, pool, "done", live("sonnet"), b.id!));
   assert.deepEqual(column("phone"), column("desktop"));
-  assert.deepEqual(column("page"), column("desktop"));
+  assert.deepEqual(column("page").map(t => t.age), column("desktop").map(t => t.age));
 });
