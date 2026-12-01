@@ -882,7 +882,7 @@ async function listeningPhone(real = false){
     // the board's sound switch, read as the page starts and as each hold starts: not muted here
     fetch: async (url: string) => { assert.equal(url, "/settings"); return { ok: true, json: async () => ({ values: {} }) }; },
     // the window the page's count of its active minutes listens on (activityStart, card-logic.js);
-    // the page is hidden, so it never looks
+    // the page has no visibilityState, so it never looks
     // (and the hold's own listeners, on the window's capture pass: they stand in the page's window listeners, which fireWindow runs)
     window: { document: doc, addEventListener: page.window.addEventListener },
   });
