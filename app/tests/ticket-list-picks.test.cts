@@ -11,7 +11,7 @@ const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
-const MAC = read("index.html"), PHONE = read("m.html"), TOKENS = read("card-tokens.css");
+const MAC = read("index.html"), PHONE = read("m.html"), PAGE = read("page.html"), TOKENS = read("card-tokens.css");
 
 const rule = (html: string, head: string) => {
   const at = html.indexOf(head);
@@ -37,16 +37,21 @@ test("the phone's gap between two tickets is 7, and its full and short tickets k
   assert.match(PHONE, /\.trow\.short\{height:calc\(52 \* var\(--u\) \* \.62\)\}/);
 });
 
-test("every title is one line cut with an ellipsis, on the board and the phone, for a short ticket too", () => {
-  for (const [name, html] of [["the board", MAC], ["the phone", PHONE]] as const) {
+test("the typed page's ticket is the board's full ticket, 51 of the stage's 900, 7 apart", () => {
+  assert.match(rule(PAGE, "  .trow{"), /height:calc\(var\(--ch\)\*0\.0567\);/);
+  assert.match(rule(PAGE, "  #tiklist{"), /gap:calc\(var\(--ch\)\*0\.00778\);/);
+});
+
+test("every title is one line cut with an ellipsis, on the board, the phone and the typed page, for a short ticket too", () => {
+  for (const [name, html] of [["the board", MAC], ["the phone", PHONE], ["the typed page", PAGE]] as const) {
     assert.match(html, /\n  \.ttl\{[^}]*display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis\}/, name);
     assert.doesNotMatch(rule(html, "  .ttl{"), /-webkit-line-clamp/, `${name} keeps no two-line title rule`);
     assert.doesNotMatch(html, /\.short \.ttl/, `${name}: the short ticket's own one-line rule is gone, since every title is one line`);
   }
 });
 
-test("neither list draws an agent's name on a ticket", () => {
-  for (const [name, html] of [["the board", MAC], ["the phone", PHONE]] as const) {
+test("no list draws an agent's name on a ticket", () => {
+  for (const [name, html] of [["the board", MAC], ["the phone", PHONE], ["the typed page", PAGE]] as const) {
     assert.doesNotMatch(html, /"teng"/, `${name} draws no .teng`);
     assert.doesNotMatch(html, /\.tmeta \.teng/, `${name} styles none`);
   }

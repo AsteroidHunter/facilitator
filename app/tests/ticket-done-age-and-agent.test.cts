@@ -6,10 +6,8 @@
 //
 // the top is the card's age, counted from agentTs (when its agent last wrote to
 // it, a progress note included) for a done card exactly as for any other, never
-// the word "done". the bottom of the typed page's ticket is the agent: the card's own
-// `agent` when an agent has answered it, else the lane's live agent, else "offline".
-// the desktop board's and the phone's tickets name no agent (20261130), so there
-// the column is the age alone.
+// the word "done". no ticket names an agent (20261130), on any surface, so the
+// column is the age alone, whatever the card's own agent or the lane's.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -183,30 +181,28 @@ for (const where of Object.keys(PAINT) as (keyof typeof PAINT)[]) {
     assert.equal(ticket(where, [card({ agentTs: 0 })], "todo", live("opus"), "m1").age, "");
   });
 
-  // the typed page still names the agent that answered each card; the board's and the phone's tickets do not
-  const named = where === "page";
-  test(`${where}: ${named ? "each ticket names the agent that answered its card" : "no ticket names an agent"}`, () => {
+  test(`${where}: no ticket names an agent`, () => {
     const pool = [done({ id: "m1", agent: "astra" }), done({ id: "m2", agent: "opus" })];
-    assert.equal(ticket(where, pool, "done", live("sonnet"), "m1").agent, named ? "astra" : null);
-    assert.equal(ticket(where, pool, "done", live("sonnet"), "m2").agent, named ? "opus" : null);
-    assert.equal(ticket(where, [card({ agent: "astra" })], "todo", live("opus"), "m1").agent, named ? "astra" : null);
+    assert.equal(ticket(where, pool, "done", live("sonnet"), "m1").agent, null);
+    assert.equal(ticket(where, pool, "done", live("sonnet"), "m2").agent, null);
+    assert.equal(ticket(where, [card({ agent: "astra" })], "todo", live("opus"), "m1").agent, null);
   });
 
-  test(`${where}: ${named ? "a card no agent has answered keeps the lane's agent, or offline" : "a card no agent has answered, or a lane offline, shows no agent either"}`, () => {
-    assert.equal(ticket(where, [done()], "done", live("opus"), "m1").agent, named ? "opus" : null);
-    assert.equal(ticket(where, [done({ agent: "" })], "done", live("opus"), "m1").agent, named ? "opus" : null);
-    assert.equal(ticket(where, [done()], "done", { lane: { name: "opus", alive: false } }, "m1").agent, named ? "offline" : null);
-    assert.equal(ticket(where, [done()], "done", {}, "m1").agent, named ? "" : null);
+  test(`${where}: a card no agent has answered, or a lane offline, shows no agent either`, () => {
+    assert.equal(ticket(where, [done()], "done", live("opus"), "m1").agent, null);
+    assert.equal(ticket(where, [done({ agent: "" })], "done", live("opus"), "m1").agent, null);
+    assert.equal(ticket(where, [done()], "done", { lane: { name: "opus", alive: false } }, "m1").agent, null);
+    assert.equal(ticket(where, [done()], "done", {}, "m1").agent, null);
   });
 
-  test(`${where}: ${named ? "a card's own agent shows even while the lane is offline" : "a card's own agent is not shown while the lane is offline either"}`, () => {
-    assert.equal(ticket(where, [done({ agent: "sonnet" })], "done", { lane: { name: "opus", alive: false } }, "m1").agent, named ? "sonnet" : null);
+  test(`${where}: a card's own agent is not shown while the lane is offline either`, () => {
+    assert.equal(ticket(where, [done({ agent: "sonnet" })], "done", { lane: { name: "opus", alive: false } }, "m1").agent, null);
   });
 }
 
-test("the phone and the typed page draw the same age as the desktop for the same cards, and the phone the same column as the desktop", () => {
+test("the phone and the typed page draw the same column as the desktop for the same cards", () => {
   const pool = [done({ id: "m1", agent: "astra" }), done({ id: "m2" }), done({ id: "m3", agentTs: 0, agent: "opus" })];
   const column: (where: keyof typeof PAINT) => ReturnType<typeof ticket>[] = where => pool.map(b => ticket(where, pool, "done", live("sonnet"), b.id!));
   assert.deepEqual(column("phone"), column("desktop"));
-  assert.deepEqual(column("page").map(t => t.age), column("desktop").map(t => t.age));
+  assert.deepEqual(column("page"), column("desktop"));
 });

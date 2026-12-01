@@ -598,13 +598,15 @@
     position:relative; top:var(--edge-drawn)}
   .tvb:hover{color:var(--ink)}
   .tvb.on{color:var(--ink); background:var(--card); border-color:var(--line)}
+  /* a ticket is 51 of the stage's 900 and the gap between two is 7, as on the board
+     (20261130, the ticket-variety mock's picks) */
   #tiklist{flex:1; overflow-y:auto; display:flex; flex-direction:column;
-    gap:calc(var(--ch)*0.007);
+    gap:calc(var(--ch)*0.00778);
     padding:calc(var(--ch)*0.012) 0.6vw calc(var(--ch)*0.012) 0.7vw}
   /* the list and the other card views scroll with no bar and no lane reserved
      for one: the page-wide rule above hides every bar, so none is styled here. */
   .trow{
-    position:relative; flex:none; height:calc(var(--ch)*0.072);
+    position:relative; flex:none; height:calc(var(--ch)*0.0567);
     border:var(--edge) solid var(--line); border-radius:5px; background:#fff;
     box-shadow:0 1px 4px rgba(60,45,20,.05);
     display:flex; flex-direction:column;
@@ -616,7 +618,7 @@
     padding:0 var(--sp-x)}
   .trow.seen .ttl{color:#847A6B}   /* read but still awaiting: the title relaxes */
   .ttl{flex:1; min-width:0; font:500 17px/1.3 var(--sans); color:var(--ink);
-    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+    display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}   /* every title is one line, cut with an ellipsis (20261130) */
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:2px}
   .tmeta .tage{font:600 12.5px var(--mono); color:var(--sub); font-variant-numeric:tabular-nums;
     min-height:16px}
@@ -627,12 +629,6 @@
      colour, so it keeps its room and the digits never move */
   .colon.off{color:color-mix(in srgb, currentColor 12%, transparent)}
   @media (prefers-reduced-motion: reduce){.colon.off{color:inherit}}
-  /* an agent's name past 16 characters is cut with an ellipsis, and the whole
-     name shows on hover (the span's title), so a long one never crowds the title.
-     A pixel over 16ch: the ch unit comes out a hair under a glyph's width, which
-     would cut a character more and leave a gap at the right edge */
-  .tmeta .teng{font:400 10.5px var(--mono); color:#B4AA99;
-    max-width:calc(16ch + 1px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   /* the number lives inside the title text, so it sits on the title's first
      line by construction, wrapped or not. it inherits the title's typeface,
      size and line-height, with a lighter weight and grey colour */
@@ -3138,15 +3134,15 @@ function renderCarousel(state){
   // panel tab from the one state: done -> done, parked -> deferred, else doing
   const pool = all.filter(b => { const s = cardState(b);
     return view === "done" ? s === "done" : view === "deferred" ? s === "parked" : (s !== "done" && s !== "parked"); });
-  const lane = state.agents?.[activeProject];
-  const sig = view + "|" + (lane ? lane.name + lane.alive : "") + "|" +
+  // no agent's name is drawn on a ticket (20261130), so neither the lane's agent nor a card's is in it
+  const sig = view + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       ((seenReplies[b.id] || 0) >= (b.agentTs || 0) ? "r" : "") +
                       (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
                       // the marker rides the signature so a mark or a clear
                       // repaints the row
                       (testReady(b) ? "T" : "") +
-                      Math.floor((Date.now() / 1000 - (b.agentTs || 0)) / 60) + (b.agent || "")).join(",") +
+                      Math.floor((Date.now() / 1000 - (b.agentTs || 0)) / 60)).join(",") +
               "|" + selectedTask;
   if (tik.dataset.sig !== sig){
     tik.dataset.sig = sig;
@@ -3181,12 +3177,7 @@ function renderCarousel(state){
       const meta = h("div", "tmeta");
       const ageSpan = h("span", "tage");
       clockText(ageSpan, busy ? spinGlyph(b.id) : shortAge(b.agentTs));
-      meta.appendChild(ageSpan);
-      // the agent whose reply landed on the card, else the lane's live agent
-      const ag = state.agents?.[b.project];
-      const engTag = h("span", "teng", (b.agentShown ?? b.agent) || (ag ? (ag.alive ? (ag.nameShown ?? ag.name) : "offline") : ""));
-      engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
-      meta.appendChild(engTag);
+      meta.appendChild(ageSpan);   // no agent's name is drawn on a ticket, as on the board and the phone
       inner.appendChild(meta);
       r.appendChild(inner);
       r.dataset.id = b.id;
