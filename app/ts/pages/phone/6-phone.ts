@@ -2246,6 +2246,9 @@ function reachCards(){
   // building and taking down wait for a pull of the drawer or a swipe of the
   // card to be over: neither is a time to be laying out a card
   if (pullGoing()){ reachTimer = setTimeout(reachCards, REACH_DRAG_MS); return; }
+  // not while a new answer's page turns: the cards around are built and taken down
+  // once it has landed, so nothing of it falls inside the glide
+  if (turnsGoing()){ const asked = reachAsk; turnsLanded().then(() => { if (asked === reachAsk && reachTimer === null) reachTimer = setTimeout(reachCards, 0); }); return; }
   const { build, keep } = nearbyCards();
   for (const id of build) ensureCard(id);
   const reach = editorReach();

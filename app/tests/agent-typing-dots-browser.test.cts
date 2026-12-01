@@ -385,9 +385,8 @@ test("the sign on the Mac board and the phone, from the first word to the reply"
 
     // reply: the answer lands and the page turns with the sign still standing. the
     // message it answers only rises, from where it stood over the sign to the head of
-    // the card. the two sent after the claim wait on at the foot, standing still through
-    // the turn, and the sign goes from under them once it has landed, so they come down
-    // gently by its row. words after the reply bring nothing back
+    // the card. the two sent after the claim wait on at the foot, and the sign's row shuts as
+    // the page turns, so they come down gently by its row once, during the glide. words after the reply bring nothing back
     const rising = pages.map(([, page]) => watchTop(page, id, "Can you look at how the cards line up?"));
     const waiting = pages.map(([, page]) => watchTop(page, id, "And the spacing under it, please"));
     assert.equal((await call("agent", "POST", "/reply?box=" + id, "The cards line up now.")).status, 200);
@@ -403,10 +402,12 @@ test("the sign on the Mac board and the phone, from the first word to the reply"
       assert.equal(seen.at(-1)!.where, "panel", name + ": the answered message is not at the head of the card");
       const during = moved(stood[i].filter(s => s.turning)), after = moved(stood[i].slice(stood[i].findLastIndex(s => s.turning)));
       t.diagnostic(name + " reply, the waiting message " + JSON.stringify({ during, after }));
-      assert.ok(during.places === 1, name + ": the waiting message moved while the page turned");
-      assert.ok(after.up <= 0.5 && after.places >= 4, name + ": the waiting message did not come down gently: " + JSON.stringify(after));
+      // it settles once, on the glide itself (the sign's row shuts as the page turns), and nothing
+      // is left to do when the glide lands
+      assert.ok(during.up <= 0.5 && during.places >= 4, name + ": the waiting message did not come down on the glide: " + JSON.stringify(during));
+      assert.ok(after.places === 1 || (after.up <= 0.5 && after.to - after.from <= 1), name + ": the waiting message moved again after the glide: " + JSON.stringify(after));
       const rise = moved(came[i]);
-      near(after.to - after.from, rise.from - rise.to, name + ": the waiting message did not come down by the sign's row");
+      near(during.to - during.from, rise.from - rise.to, name + ": the waiting message did not come down by the sign's row");
     }
     assert.equal(await typed(id, ack), 409, "the board took a word after the reply");
     for (const [name, page] of pages){

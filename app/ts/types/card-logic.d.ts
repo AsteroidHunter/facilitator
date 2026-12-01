@@ -1020,6 +1020,8 @@ interface TurnRun {
   sheet?: HTMLElement;
   page?: HTMLElement;
   region?: HTMLElement;
+  seat?: HTMLElement;
+  stays?: number;
   timer?: number;
 }
 // one of the card's three flags as a tap sets it (FLAG_KINDS): its kind, the card's field

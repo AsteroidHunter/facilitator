@@ -8568,8 +8568,8 @@ function sentTypingDraw(el){
     return;
   }
   if (!el.agentTyping && !(sign && !el.signAnswered && el.agentHolds)){
-    // under bubbles still standing it closes as it fades out, once a page turning
-    // over them has landed (turnEnd draws it again)
+    // under bubbles still standing it closes as it fades out; while a page turns
+    // over them it has been closing since the glide began (turnGo, turnSignShut)
     if (sign && !el.turning) signMove(el, false);
     return;
   }
@@ -8593,7 +8593,7 @@ function sentTypingDraw(el){
 // and the clock ends it rather than the animation, so a page that draws no frames is
 // not left holding it
 const SIGN_SHUT = { height:"0px", marginTop:"0px", marginBottom:"0px", opacity:"0" };
-function signMove(el, open){
+function signMove(el, open, over){
   const sign = el.sentSign, was = el.signRun || null;
   if (was && was.open === open) return;
   const moves = !stillMotion() && typeof sign.animate === "function" && sentMotionVisible(el.sentwrap);
@@ -8604,7 +8604,7 @@ function signMove(el, open){
     return;
   }
   const whole = signRow(sign), start = from || whole, to = open ? whole : SIGN_SHUT;
-  const length = SENT_GLIDE_MS * Math.min(1, Math.abs(signDepth(to) - signDepth(start)) / (signDepth(whole) || 1));
+  const length = over || SENT_GLIDE_MS * Math.min(1, Math.abs(signDepth(to) - signDepth(start)) / (signDepth(whole) || 1));
   const motion = sign.animate([{ ...start, clipPath:"inset(0px)" }, { ...to, clipPath:"inset(0px)" }],
     { duration:length, easing:SENT_GLIDE_EASE, fill:"forwards" });
   const run = el.signRun = { open, motion, timer:setTimeout(() => {
@@ -9841,6 +9841,15 @@ function stillCopy(el, { noIds = false, leave = null } = {}){
 const TURN_GLIDE_MS = 560;    // the sheet's --turn-glide
 const PRINT_MS = 780;         // the sheet's print: the last blocks start at 400ms and take 380
 const TURN_WAIT = "wait";
+// the turns going on the page, and who waits for them to land: the rest of a
+// reading that brought a new answer is held until the glide is over, so the
+// ticket list and the cards around are not redrawn in the middle of it
+let turnsOn = 0;
+let turnWaiters = [];
+function turnsGoing(){ return turnsOn > 0; }
+function turnsLanded(){
+  return turnsOn ? new Promise(done => { turnWaiters.push(done); }) : Promise.resolve();
+}
 
 function scrollCardTop(el){
   (el.replyview || el.reply).scrollTop = 0;
@@ -9960,6 +9969,8 @@ function turnPicture(el, node, turn, shift){
   if (node === el.replyview)
     copy.style.setProperty("--boxband", (typeof boxBand === "function" ? boxBand(node, el.pendwrap) +
       (typeof waitAir === "function" ? waitAir(el) : 0) : 0) + "px");
+  // the new page opens at its head: no leftover fade from where the reader had scrolled
+  if (shift) copy.style.setProperty("--upband", "0px");
   for (const one of [copy, ...copy.querySelectorAll(".arrive, .printing, .markin, .markout")])
     one.classList.remove("arrive", "printing", "markin", "markout");
   return copy;
@@ -10053,8 +10064,9 @@ function turnSheet(el, turn, b){
   parts.region.appendChild(sheet);
   // each picture of a scroller stands at the scroll the reader left it at
   for (const [node, copy] of pictures) if (node.scrollTop) copy.scrollTop = node.scrollTop;
-  Object.assign(turn, { sheet, page, region: parts.region });
+  Object.assign(turn, { sheet, page, region: parts.region, seat: seatCopy, stays: stays.length });
   el.turning = turn;
+  turnsOn++;
   // a sheet never outlives its glide, whatever becomes of the pass that laid it
   turn.timer = setTimeout(() => { if (el.turning === turn) turnEnd(el); }, TURN_GLIDE_MS + 80);
 }
@@ -10076,9 +10088,27 @@ function turnGo(el, turn){
   const fresh = turnParts(el).after.filter(node => node && node.getBoundingClientRect().height)
     .map(node => turnPicture(el, node, turn, lift));
   turn.page.prepend(...fresh);
+  // the picture of the old messages ends where the new panel ends, so it never lies
+  // over the reply's first lines: the pictured sign goes first, then the picture's
+  // foot comes up to the panel's foot. the reply starts as far below its place as
+  // the picture loses, so its first line is out of sight until the picture is clear
+  const seat = turn.seat, panel = el.answwrap ? el.answwrap.getBoundingClientRect().height : 0;
+  const was = seat ? parseFloat(seat.style.height) || 0 : 0, cut = Math.min(was, panel);
+  const lower = seat && panel && cut < was ? was - cut + 2 : 0;
   void turn.page.offsetWidth;   // the sheet stands as the reader left it before it moves
   turn.page.classList.add("gliding");
   turn.page.style.transform = "translate3d(0, " + (-lift) + "px, 0)";
+  if (seat && lower && typeof seat.animate === "function"){
+    seat.style.overflow = "hidden";
+    seat.querySelector(".sentsign")?.animate([{ opacity:1 }, { opacity:0 }],
+      { duration:TURN_GLIDE_MS * .14, fill:"both" });
+    seat.animate([{ height:was + "px" }, { height:cut + "px" }],
+      { duration:TURN_GLIDE_MS * .2, delay:TURN_GLIDE_MS * .14, easing:TIK_EASE, fill:"both" });
+    for (const one of fresh)
+      one.animate([{ transform:"translate3d(0, " + lower + "px, 0)" }, { transform:"translate3d(0, 0, 0)" }],
+        { duration:TURN_GLIDE_MS, easing:TIK_EASE, fill:"both" });
+  }
+  turnSignShut(el, turn);
   // the sent bubbles are on their way to being the panel over the answer, which
   // carries no word: their marks fade out on the way up, and a bubble still
   // faded takes its full grey and ink with it. the seat's picture also gives
@@ -10100,6 +10130,23 @@ function turnGo(el, turn){
   turn.timer = setTimeout(done, TURN_GLIDE_MS + 80);
 }
 
+// the agent's sign the answer left standing under bubbles still waiting closes on the
+// glide itself, with the sheet's foot following the bubble over it down, so the bubble
+// moves once, in step with the glide, instead of standing raised and dropping after it.
+// as it was, the sign closed when the glide had landed (turnEnd)
+function turnSignShut(el, turn){
+  const sign = el.sentSign, sheet = turn.sheet;
+  if (!sign || !sheet || !turn.stays || !sentPanels(el).length) return;
+  if (el.agentTyping || (!el.signAnswered && el.agentHolds)) return;   // it stays for words again
+  const depth = signDepth(signRow(sign));
+  if (!(depth > 0)) return;
+  signMove(el, false, TURN_GLIDE_MS);
+  if (!el.signRun || typeof sheet.animate !== "function") return;
+  const region = parseFloat(sheet.style.height) || 0;
+  sheet.animate([{ height:region + "px" }, { height:(region + depth) + "px" }],
+    { duration:TURN_GLIDE_MS, easing:SENT_GLIDE_EASE, fill:"both" });
+}
+
 // the glide has landed, or is cut short by a newer answer: the pictures go, and
 // the new page they were copied from stands where they stood
 function turnEnd(el){
@@ -10108,8 +10155,12 @@ function turnEnd(el){
   el.turning = null;
   clearTimeout(turn.timer);
   if (turn.sheet) turn.sheet.remove();
-  // the agent's sign the answer left standing under bubbles still waiting goes now,
-  // so they stand still for the whole glide (sentTypingDraw)
+  if (turnsOn > 0 && --turnsOn === 0){
+    const waiting = turnWaiters;
+    turnWaiters = [];
+    for (const done of waiting) done();
+  }
+  // the agent's sign, if the glide did not already close it (turnSignShut)
   if (el.sentSign) sentTypingDraw(el);
 }
 
