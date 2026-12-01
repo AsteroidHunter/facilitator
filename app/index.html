@@ -3088,16 +3088,18 @@
   .ccard.wait{background:var(--green-bg); border-color:var(--line)}  /* answered: theirs */
   .ccard.donec{background:var(--green-bg); border-color:var(--line); opacity:.7}
   /* the working shimmer, kept identical to the iterated version: a
-     full width soft wash crossing the row, transform driven, only while green.
+     full width soft wash crossing the row, transform driven. the wash crosses
+     once, as the card turns green while the board is open (the row's .sweep,
+     5-board.ts), and is still afterwards, so no animation runs while a card works.
      the row clips nothing (the pin stands in the margin), so the row's inner box
      clips the wash. it takes no z-index, so the open row's shade above it still
      falls over it, as it did when the wash was the row's own ::after */
   .trow.working > .trowin{position:relative; overflow:hidden; border-radius:inherit}
-  .trow.working > .trowin::after{
+  .trow.working.sweep > .trowin::after{
     content:""; position:absolute; inset:0;
     background:linear-gradient(90deg, transparent 0%, rgba(255,255,255,.55) 50%, transparent 100%);
-    animation:ticket-working-shimmer 1.6s linear infinite;
-    will-change:transform; pointer-events:none;
+    animation:ticket-working-shimmer 1.6s linear both;
+    pointer-events:none;
   }
   @keyframes ticket-working-shimmer{0%{transform:translateX(-100%)} 100%{transform:translateX(100%)}}
   .tocadd{
@@ -14055,6 +14057,13 @@ function rowFace(b, kid){
          (b.standIn || "") +   // a card the board has not made yet: its ring, or its red arrow
          (kid ? (kid.last ? "K" : "k") + (kid.short ? "s" : "") : "");
 }
+// the light that crosses a working row crosses it once, when its card turns green while the
+// list is on screen: the row takes the class "sweep" only if the card was not green at the
+// list's last draw (greenBefore, set by renderCarousel after each draw from every project's
+// cards). the list's first draw, so a page load, a card green already, a row drawn again as its
+// age turns and a project switched give none, and a row kept as it was is never played again
+let greenBefore = null;   // the cards green at the list's last draw; null before its first
+function sweepsNow(b){ return greenBefore !== null && !greenBefore.has(b.id); }
 // one ticket's row: its fill from the card's state, its title, its time (or the
 // work clock while the card works) and the agent that answered it, or, for the pinned
 // strip's short, pinned row (short), no agent; a question card the reader has answered, and a settled
@@ -14070,7 +14079,7 @@ function ticketRow(b, state, ages, short = false, pinned = short){
   const isYours = s === "yours" || (s === "new" && b.ball === "you");
   const isMatch = selectedTask && b.task === selectedTask;
   const isTest = testReady(b);
-  const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
+  const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" + (sweepsNow(b) ? " sweep" : "") : "") +
               ((s === "yours" || settled) && read >= (b.replies || 0) ? " seen" : "") +
               (isYours ? " yours" : "") +
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
@@ -14173,6 +14182,7 @@ function renderCarousel(state){
   }
   fitTicketList();
   syncSpinner();
+  greenBefore = new Set(state.boxes.filter(b => ticketGreen(b)).map(b => b.id));
   binCanFollow();
 }
 

@@ -181,10 +181,10 @@ const PAINT = {
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
-      "spinNote", "spinGreen", "spinSeen", "spinGlyph", "clockText", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
+      "spinNote", "spinGreen", "spinSeen", "greenBefore", "spinGlyph", "clockText", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
       () => "5m", noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
-      record("select"), own.onFold, own.unfoldTicket, () => {}, new Map(), new Map(), () => SPIN[0], CLOCK_TEXT);
+      record("select"), own.onFold, own.unfoldTicket, () => {}, new Map(), new Map(), null, () => SPIN[0], CLOCK_TEXT);
     render({ agents: {}, boxes: pool });
     return tiklist.children;
   },
@@ -501,7 +501,7 @@ test("ticket inner layers carry only the fold, the Mac's working shimmer and the
     const layers = new Set(rulesOf(css).flatMap(r => r.sels).filter(s => /trowin::?(before|after)/.test(s)));
     const expected = where === "phone" ? ["#tickets .trow.drawer-pick > .trowin::after",
       "#tickets .trow.drawer-pick.testc > .trowin::before", ".trow.testc > .trowin::before"]
-      : where === "desktop" ? [".trow.working > .trowin::after", ".trow.testc > .trowin::before"]
+      : where === "desktop" ? [".trow.working.sweep > .trowin::after", ".trow.testc > .trowin::before"]
       : [".trow.testc > .trowin::before"];
     assert.deepEqual([...layers], expected,
       `${where}: an unexpected mark draws on a ticket's inner layers`);

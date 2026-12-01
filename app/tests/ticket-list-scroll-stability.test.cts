@@ -126,12 +126,12 @@ function pageRendererFrom(html: string, clock: { now: number }) {
     "cardState", "h", "seenReplies", "shortAge", "syncSpinner",
     "SPIN_FRAMES", "spinFrame", "activeProject", "curView", "paintViewTabs",
     "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-    "spinNote", "spinGreen", "spinSeen", "spinGlyph", "clockText", `${source}; return renderCarousel;`,
+    "spinNote", "spinGreen", "spinSeen", "greenBefore", "spinGlyph", "clockText", `${source}; return renderCarousel;`,
   )(
     document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true,
     () => "queued", () => "queued", h, {}, () => "1m", () => {},
     ["|", "/", "-", "\\"], 0, "facilitator", () => "todo", () => {},
-    "m1", null, () => false, () => null, () => {}, new Map(), new Map(), () => "|", CLOCK_TEXT,
+    "m1", null, () => false, () => null, () => {}, new Map(), new Map(), null, () => "|", CLOCK_TEXT,
   );
   return { renderCarousel, tiklist };
 }

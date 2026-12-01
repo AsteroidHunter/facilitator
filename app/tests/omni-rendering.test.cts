@@ -107,9 +107,9 @@ for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel
   });
 }
 
-test("a working Omni row runs the ordinary white shimmer and no light of its own", () => {
+test("a working Omni row runs the ordinary white shimmer, once as its card turns green, and no light of its own", () => {
   const html = source("index.html");
-  assert.match(html, /\.trow\.working > \.trowin::after\{[^}]*rgba\(255,255,255,\.55\) 50%[^}]*animation:ticket-working-shimmer 1\.6s linear infinite/);
+  assert.match(html, /\.trow\.working\.sweep > \.trowin::after\{[^}]*rgba\(255,255,255,\.55\) 50%[^}]*animation:ticket-working-shimmer 1\.6s linear both/);
   // the shimmer is drawn in the row's inner box, which clips it, since the row itself clips nothing (the pin shows in the margin)
   assert.match(html, /\.trow\.working > \.trowin\{position:relative; overflow:hidden; border-radius:inherit\}/);
   // no rule reaches an Omni row's own ::before or ::after, so the ordinary one applies unchanged

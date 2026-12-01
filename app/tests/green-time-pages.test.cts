@@ -477,19 +477,22 @@ function functionSource(html: string, name: string, nextName: string) {
 }
 // each page's painter, handed one pool, answers with the rows it drew. the spinner is
 // the page's real one, on the test's clock
-const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElement[]> = {
-  desktop: pool => {
-    const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
+// the desktop painter can be told the cards that were green at the list's last draw (greenBefore, which
+// renderCarousel sets after each draw): none means the list's first draw
+const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[], before?: string[]) => FakeElement[]> = {
+  desktop: (pool, before) => {
+    const [paint, greenBefore] = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket", "questionRows", "questionNode", "agentShown", "settledShown",
-      `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+      `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return [paintTicketPane, set => { greenBefore = set; }];`,
     )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, clockText, () => "todo", "none", null, testReady,
       appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
+    if (before) greenBefore(new Set(before));
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, "lane");
     return pane.children;
   },
-  phone: pool => {
+  phone: (pool, _before) => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "clockText", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
       "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
@@ -582,6 +585,60 @@ for (const where of ["desktop", "phone"] as const) {
     }
   });
 }
+
+// ---- the light that crosses a working row, once ---------------------------------------------
+// the Mac's row gets the class "sweep" when its card turns green while the list is on screen: the card was not
+// green at the list's last draw (greenBefore, which renderCarousel sets after every draw from every project's
+// cards). a first draw, so a page load, a card already green, a redraw of a green card as its age turns and a
+// project switched to all give none. the sheet plays the light once on that class
+test("desktop: a working row sweeps once, as its card turns green, and never on a list's first draw or a green card drawn again", () => {
+  at(0);
+  const green = working("sw1", { greenTs: START });
+  const classes = (before?: string[]) => PAINT.desktop([green], before).find(r => r.dataset.id === "sw1")!.className.split(/\s+/);
+  assert.ok(classes().includes("working"));
+  assert.ok(!classes().includes("sweep"), "the list's first draw plays none: a card already green when the page loads");
+  assert.ok(classes([]).includes("sweep"), "a card that was not green at the last draw plays the light");
+  assert.ok(classes(["another"]).includes("sweep"), "whatever else was green");
+  assert.ok(!classes(["sw1"]).includes("sweep"), "a card green at the last draw plays none: its row drawn again as its age turns");
+  assert.ok(!classes(["sw1", "another"]).includes("sweep"));
+  // a card that works with its card put away (done and green) is a working row too
+  const doneGreen = working("sw2", { done: true, state: "done", bg: true, greenTs: START });
+  const row2 = PAINT.desktop([doneGreen], []).find(r => r.dataset.id === "sw2")!;
+  assert.ok(row2.classList.contains("working") && row2.classList.contains("sweep"));
+  // a row that does not work never takes the class, whatever the list held
+  const idle = { id: "sw3", title: "A card", project: "lane", ball: "you", replies: 1, agentTs: START - 600, ts: START - 600,
+                 pending: 0, pendingStamps: [], state: "yours", greenTs: 0 } as Partial<BoardBox>;
+  const row3 = PAINT.desktop([idle], []).find(r => r.dataset.id === "sw3")!;
+  assert.ok(!row3.classList.contains("working") && !row3.classList.contains("sweep"));
+});
+
+test("desktop: the cards green at a draw are those the row's own test calls working, from every project's cards, after the spinner is synced", () => {
+  const board = HTML.desktop.slice(HTML.desktop.indexOf("function renderCarousel("));
+  assert.match(board, /syncSpinner\(\);\s*greenBefore = new Set\(state\.boxes\.filter\(b => ticketGreen\(b\)\)\.map\(b => b\.id\)\);/);
+  // ticketGreen is the very test the row's working class is made from
+  const { ticketGreen } = sandbox;
+  at(0);
+  for (const b of [working("tg1", { greenTs: START }), working("tg2", { done: true, state: "done", bg: true, greenTs: START }),
+                   working("tg3", { bg: false, state: "yours", ball: "you" }), working("tg4", { parked: true, state: "parked", bg: true })]) {
+    const drawn = PAINT.desktop([b], []).find(r => r.dataset.id === b.id)!.classList.contains("working");
+    assert.equal(ticketGreen(b), drawn, `${b.id}: the green test and the row's working class agree`);
+  }
+});
+
+test("no working row's rule in the board's or the page view's sheet loops or holds a layer: the light plays once on the sweep class", () => {
+  for (const [name, html] of [["index.html", HTML.desktop], ["page.html", read("page.html")]] as const) {
+    const css = html.replace(/\/\*[\s\S]*?\*\//g, "");
+    const workingRules = [...css.matchAll(/([^{}]*\.trow\.working[^{}]*)\{([^{}]*)\}/g)].map(m => [m[1].trim().replace(/\s+/g, " "), m[2]] as const);
+    assert.ok(workingRules.length >= 2, `${name}: the working row's rules were not found`);
+    for (const [sel, body] of workingRules) assert.doesNotMatch(body, /infinite|will-change/, `${name}: ${sel} loops or holds a layer`);
+    const light = workingRules.filter(([sel]) => /::after$/.test(sel));
+    assert.equal(light.length, 1, `${name}: one rule draws the light`);
+    assert.equal(light[0][0], name === "index.html" ? ".trow.working.sweep > .trowin::after" : ".trow.working.sweep::after");
+    assert.match(light[0][1], /animation:ticket-working-shimmer 1\.6s linear both;/);
+    assert.match(light[0][1], /pointer-events:none/);
+    assert.doesNotMatch(css, /\.trow\.working(?!\.sweep)[^{},]*::after/, `${name}: a working row without the class draws a light`);
+  }
+});
 
 // ---- the colon and the writer of a clock -------------------------------------------------
 test("a clock is written as hours, a colon of its own and minutes; an age is plain text", () => {

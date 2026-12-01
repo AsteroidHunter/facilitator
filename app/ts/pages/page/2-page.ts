@@ -1621,6 +1621,11 @@ function syncSpinner(){
   }
   spinBlink();
 }
+// the light that crosses a working row crosses it once, when its card turns green while
+// the page is open: a card green at the list's last draw plays none, so a row drawn again
+// (every minute, as its age turns), a card already green when the page loads and a
+// project switched to play none
+let greenBefore: Set<string> | null = null;   // the cards green at the list's last draw; null before its first
 function renderCarousel(state: PageState){
   const tik = document.getElementById("tiklist")!;
   const chips = document.getElementById("chips")!;
@@ -1669,7 +1674,8 @@ function renderCarousel(state: PageState){
       const isYours = s === "yours" || (s === "new" && b.ball === "you");
       const isMatch = selectedTask && b.task === selectedTask;
       const isTest = testReady(b);
-      const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
+      const r = h("div", "trow" + (b.id === selectedId ? " on" : "") +
+                  (busy ? " working" + (greenBefore !== null && !greenBefore.has(b.id) ? " sweep" : "") : "") +
                   (s === "yours" && seenTs >= (b.agentTs || 0) ? " seen" : "") +
                   (isYours ? " yours" : "") +
                   (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
@@ -1744,6 +1750,7 @@ function renderCarousel(state: PageState){
     }
   }
   syncSpinner();
+  greenBefore = greenNow;
 }
 
 function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }

@@ -9023,6 +9023,13 @@ function rowFace(b: HostBox, kid?: { last: boolean, short?: boolean } | null){
          (b.standIn || "") +   // a card the board has not made yet: its ring, or its red arrow
          (kid ? (kid.last ? "K" : "k") + (kid.short ? "s" : "") : "");
 }
+// the light that crosses a working row crosses it once, when its card turns green while the
+// list is on screen: the row takes the class "sweep" only if the card was not green at the
+// list's last draw (greenBefore, set by renderCarousel after each draw from every project's
+// cards). the list's first draw, so a page load, a card green already, a row drawn again as its
+// age turns and a project switched give none, and a row kept as it was is never played again
+let greenBefore: Set<string> | null = null;   // the cards green at the list's last draw; null before its first
+function sweepsNow(b: HostBox){ return greenBefore !== null && !greenBefore.has(b.id); }
 // one ticket's row: its fill from the card's state, its title, its time (or the
 // work clock while the card works) and the agent that answered it, or, for the pinned
 // strip's short, pinned row (short), no agent; a question card the reader has answered, and a settled
@@ -9038,7 +9045,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
   const isYours = s === "yours" || (s === "new" && b.ball === "you");
   const isMatch = selectedTask && b.task === selectedTask;
   const isTest = testReady(b);
-  const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
+  const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" + (sweepsNow(b) ? " sweep" : "") : "") +
               ((s === "yours" || settled) && read >= (b.replies || 0) ? " seen" : "") +
               (isYours ? " yours" : "") +
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
@@ -9141,6 +9148,7 @@ function renderCarousel(state: BoardReading){
   }
   fitTicketList();
   syncSpinner();
+  greenBefore = new Set(state.boxes.filter(b => ticketGreen(b)).map(b => b.id));
   binCanFollow();
 }
 
