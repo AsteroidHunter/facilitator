@@ -751,6 +751,119 @@ class GreenTotal(unittest.TestCase):
         self.tick(2)
         self.assertEqual(self.total("m1"), 2.0)
 
+    # -- a server's own count (bob): its figure, through the door, sets the total after any gap
+    def test_a_servers_card_after_an_eight_hour_sleep_reads_the_servers_figure_20(self):
+        """The Mac sleeps 8 hours while bob's worker runs 10 more minutes; the first list after the wake
+        carries bob's count, 20, and the card reads 20, never the night."""
+        self.remote = DOOR
+        self.live("m1", green={"m1": 0.0})
+        self.tick(10)
+        self.assertEqual(self.total("m1"), 10.0)
+        self.tick(8 * 60, slept=True)
+        self.live("m1", green={"m1": 20 * MIN})
+        self.assertEqual(self.total("m1"), 20.0)
+        self.live(green={"m1": 20 * MIN})
+        self.assertEqual(self.kept("m1"), 20.0, "the result posting after the figure changed the total")
+
+    def test_a_servers_card_after_a_forty_minute_link_drop_reads_46(self):
+        """The link drops for 40 minutes with the Mac awake: the board's list lapses at ten minutes and
+        its own count stops, while bob counts on; bob's next list sets the card to 45 and it carries on."""
+        self.remote = DOOR
+        self.live("m1", green={"m1": 0.0})
+        self.tick(5)
+        for _ in range(40):
+            self.wall += MIN
+            self.mono += MIN
+            with S._lock:
+                S._sweep_clocks()
+        self.live("m1", green={"m1": 45 * MIN})
+        self.tick(1)
+        self.assertEqual(self.total("m1"), 46.0)
+
+    def test_the_first_figure_keeps_the_boards_earlier_count_and_the_same_list_again_saves_nothing(self):
+        """A server updated mid-work sends its first figure small: the board keeps the 30 minutes it
+        counted before (green_base) and adds what the server counts from there; the list sent again every
+        30 seconds with a matching figure changes nothing, and the board's revision stands."""
+        self.remote = DOOR
+        self.live("m1")
+        self.tick(30)
+        self.live("m1", green={"m1": 60.0})
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 35.0)
+        rev = S._state["rev"]
+        self.live("m1", green={"m1": 60.0 + 5 * MIN})
+        self.assertEqual(S._state["rev"], rev, "a figure that matches the board's own count saved the board")
+        self.assertEqual(self.total("m1"), 35.0)
+
+    def test_a_lower_figure_starts_a_new_base_and_the_total_never_goes_back(self):
+        """A server whose count began again (a lower figure than its last) puts the board's total under
+        the new count, never below what it had."""
+        self.remote = DOOR
+        self.live("m1")
+        self.tick(30)
+        self.live("m1", green={"m1": 60.0})
+        self.tick(5)
+        self.live("m1", green={"m1": 60.0 + 5 * MIN})
+        self.live("m1", green={"m1": 30.0})
+        self.tick(2)
+        self.assertEqual(self.total("m1"), 37.0)
+
+    def test_a_list_with_no_green_changes_nothing_and_a_green_of_another_shape_is_a_400(self):
+        self.remote = DOOR
+        self.live("m1")
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 5.0)
+        card = self.saved()
+        self.assertTrue(all(k not in card for k in ("green_base", "green_srv")), card)
+        for told in ({"green": 5}, {"green": [["m1", 5]]}, {"green": "m1"}, {"green": {"m1": "5"}},
+                     {"green": {"m1": -1}}, {"green": {"m1": True}}, {"green": {"m1": float("inf")}},
+                     {"green": {"": 5}}, {"green": {"x" * (S.LIVE_ID_MAX + 1): 5}},
+                     {"green": {f"m{n}": 1 for n in range(S.LIVE_WORK_MAX + 1)}}):
+            with self.subTest(told=str(told)[:40]):
+                self.seq += 1
+                body = json.dumps({"run": self.run_id, "seq": self.seq, "cards": ["m1"], **told}).encode()
+                status, said = self.agent("POST", "/live-work", "project=facilitator", body)
+                self.assertEqual(status, 400, said)
+                self.assertIn("green", said["error"])
+        self.assertEqual(self.total("m1"), 5.0)
+
+    def test_green_on_this_macs_own_port_changes_nothing(self):
+        """Only a server's operator, through the door, gives the board a count: on the board's own port
+        the figure is ignored and the board's own count stands."""
+        self.live("m1", green={"m1": 99 * MIN})
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 5.0)
+        card = self.saved()
+        self.assertTrue(all(k not in card for k in ("green_base", "green_srv")), card)
+
+    def test_a_figure_for_an_id_that_is_not_on_the_board_or_is_in_the_bin_is_ignored(self):
+        self.remote = DOOR
+        self.live("m1", green={"m1": 0.0, "nope": 50.0})
+        self.tick(5)
+        self.live("m1", green={"m1": 5 * MIN, "nope": 50.0})
+        self.assertEqual(self.total("m1"), 5.0)
+        self.assertEqual(self.page("POST", "/bin", "box=m2")[0], 200)
+        self.live("m1", green={"m1": 5 * MIN, "m2": 90 * MIN})
+        entry = next(e for e in json.loads(S.STATE_PATH.read_text())["bin"] if e["card"]["id"] == "m2")
+        self.assertTrue(all(k not in entry["card"] for k in ("green_base", "green_sum")), entry["card"])
+
+    def test_an_omni_hosts_correction_moves_its_current_request_by_the_same_step(self):
+        """A server's figure for an Omni-titled card moves the card's own total and its current
+        request's by the same step, so the ticket (the request's clock) shows the correction too."""
+        with S._lock:
+            S._box("m1")["title"] = "Omni Ticket #4"
+            S._save()
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"Please look at the logs.")[0], 200)
+        self.remote = DOOR
+        self.live("m1")
+        self.tick(10)
+        self.live("m1", green={"m1": 0.0})
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 15.0)
+        self.live("m1", green={"m1": 8 * MIN})
+        self.assertEqual(self.total("m1"), 18.0)
+        self.assertEqual(self.saved()["green_sum"] + (self.wall - self.saved()["green_ts"]), 18 * MIN)
+
     # -- an outage: work a dropped network stopped
     def test_a_card_the_list_names_waiting_stays_green_with_its_clock_held(self):
         """A worker a dropped network stopped (the operator lists its card as waiting): the card stays

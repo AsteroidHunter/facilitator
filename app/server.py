@@ -556,7 +556,14 @@ Endpoints:
                                a dropped network stopped, at most 500, ids of the
                                list only; none is left off], which the board
                                keeps green with their time held (greenStop)
-                               until the operator lists them without it. Answers {"ok": true,
+                               until the operator lists them without it, and,
+                               from a server's operator through the agent door
+                               alone, "green": {card id: the seconds work has
+                               run on the card on the server, at most 500}, the
+                               server's own count, which sets that card's total
+                               after any gap (a Mac asleep, a lost link, the
+                               board down) and is ignored on the board's own
+                               port. Answers {"ok": true,
                                "cards": [the ids it took: cards of the lane on
                                the board, sorted], "replies": {each id it
                                took: that card's last reply's id, "" for a
@@ -573,7 +580,8 @@ Endpoints:
                                there. Kept in memory only: a restart of the
                                board forgets it until the next one comes.
                                400 for no project, a project not on the
-                               board or a body of another shape; 403 for a
+                               board or a body of another shape (waiting or
+                               green too); 403 for a
                                page, for an agent without the operator's mark
                                once the board asks for its key, and on the
                                board's own port for a project that lives on a
@@ -19039,6 +19047,43 @@ def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> b
     return made
 
 
+GREEN_SLACK = 5.0   # seconds a server's figure may differ from the board's own count before it is taken
+
+
+def _green_figures(lane: str, figures: dict) -> bool:
+    """A server's own count of the seconds work ran on each card of its lane
+    (the cards of its list, and each one whose count moved since the last list
+    it got through), taken as the card's total: the first figure for a card
+    sets green_base, what the board counted before it, so the total is
+    green_base plus the figure from then on; one lower than the last (green_srv)
+    starts a new base, so the total never goes back. The total is set only when
+    it differs from the board's own by more than GREEN_SLACK, so the list sent
+    again every 30 seconds saves nothing. An Omni ticket's current request takes
+    the same step. Ids that are not cards of the lane on the board are ignored.
+    True when a card changed. The caller holds _lock and saves."""
+    now, moved = time.time(), False
+    for b in _state["boxes"]:
+        if b.get("project", "facilitator") != lane or b["id"] not in figures:
+            continue
+        s = float(figures[b["id"]])
+        total = b.get("green_sum", 0.0) + (max(0.0, now - b["green_ts"]) if b.get("green_ts") else 0.0)
+        if "green_base" not in b or s < b.get("green_srv", 0.0):
+            b["green_base"] = max(0.0, total - s)
+            moved = True
+        b["green_srv"] = s
+        step = b["green_base"] + s - total
+        if abs(step) <= GREEN_SLACK:
+            continue
+        b["green_sum"] = max(0.0, total + step)
+        if b.get("green_ts"):
+            b["green_ts"] = now
+        t = _current_request(b)
+        if t is not None:
+            t["green_sum"] = max(0.0, t.get("green_sum", 0.0) + step)
+        moved = True
+    return moved
+
+
 def _post_live_work(q: Query, text: str):
     """The lane's operator tells the board, whole, which cards of the lane have
     work running (POST /live-work, the endpoint text at the top): the cards on
@@ -19055,9 +19100,11 @@ def _post_live_work(q: Query, text: str):
     longer be. A list is kept for the lane with its run and seq (_live_work);
     one of the same run with a seq no higher than the last taken is stale and
     changes nothing, so a message that arrives late or twice cannot undo a
-    newer one. Saved once, and only when something moved: the operator sends
-    the same list again every 30 seconds, which must not save the board. The
-    operator's alone: its mark is the nonce this Mac's operator sends with its
+    newer one. A list may name the cards waiting for the internet (waiting: they
+    stay green with their clock held) and, through a server's door, that
+    server's own count of each card's work (green, _green_figures). Saved once,
+    and only when something moved: the operator sends the same list again every
+    30 seconds, which must not save the board. The operator's alone: its mark is the nonce this Mac's operator sends with its
     calls (Query.operator), the lane's own key at the agent door; on this
     board's own port a project that lives on a paired server is refused, as its
     list comes through its door."""
@@ -19100,6 +19147,12 @@ def _post_live_work(q: Query, text: str):
             or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in waiting):
         return 400, {"error": "waiting is the list of the lane's card ids whose only work is workers a dropped "
                               "network stopped"}
+    figures = told.get("green")
+    if figures is not None and not (
+            isinstance(figures, dict) and len(figures) <= LIVE_WORK_MAX
+            and all(isinstance(k, str) and 0 < len(k) <= LIVE_ID_MAX and isinstance(v, (int, float))
+                    and not isinstance(v, bool) and 0 <= v < float("inf") for k, v in figures.items())):
+        return 400, {"error": "green is {card id: the seconds work has run on the card on the server}"}
     listed = set(ids)
     with _lock:
         last = _live_work.get(project)
@@ -19142,6 +19195,8 @@ def _post_live_work(q: Query, text: str):
                 moved = True
         # the sweep ends the green of each card taken off, handing over a deferred turn
         moved = _sweep(persist=False) or moved
+        if figures and q.remote_lane is not None:
+            moved = _green_figures(project, figures) or moved
         moved = _settle_checks(project, last if again else None, _live_work[project], events) or moved
         if project in _rule_turns:
             _rule_turn_over(project, _rule_turns[project]["card"])

@@ -15,7 +15,8 @@ this process with the network stood in for, and a scratch home for the server's
             runs, says what it waits on once, and then stops the operator,
             swaps and starts the new one; a record in the wrong folder, and a
             stale word or another operator's, are not read
-  keeps     both keys, lanes/, handoffs/, agents.json, Node and the agent copy
+  keeps     both keys, lanes/, handoffs/, agents.json, green.json (a server's count
+            of the time its agents worked on each card), Node and the agent copy
             of the pin the new files name stay; a copy of an old pin goes
   refuses   a board that does not answer, an answer with no seal or another
             key's, a forgotten server, a board with no update, files that do
@@ -261,6 +262,7 @@ class Server(unittest.TestCase):
         (old / "lanes" / "app.key").write_text("a-lanes-key-0123456789abcdef\n")
         (old / "handoffs" / "app").mkdir(parents=True)
         (old / "handoffs" / "app" / "doc.md").write_text("a handoff\n")
+        (old / "green.json").write_text(json.dumps({"version": 1, "lanes": {"app": {"m1": 130.0}}}) + "\n")
         self.record([])
 
     def record(self, entries, folder=None):
@@ -435,6 +437,7 @@ class OperatorChange(Server):
         self.assertEqual((op / "lanes" / "app.key").read_text(), "a-lanes-key-0123456789abcdef\n")
         self.assertEqual((op / "handoffs" / "app" / "doc.md").read_text(), "a handoff\n")
         self.assertEqual(json.loads((op / "agents.json").read_text())["agents"][0]["lane"], "app")
+        self.assertEqual(json.loads((op / "green.json").read_text()), {"version": 1, "lanes": {"app": {"m1": 130.0}}})
         version, _ = fetch.node_pin()
         self.assertTrue((op / "node" / ("v" + version) / "bin" / "node").is_file())
         wanted = agents.lock_sha256(OPERATOR / agents.KNOWN["claude"]["package"])

@@ -665,6 +665,30 @@ class Gate(unittest.TestCase):
         self.assertTrue(self.reached("POST", "/magic", "box=m2&kind=text", key=self.notes, body=b"words"))
         self.assertEqual(self.outer.scopes, [])
 
+    def test_a_lanes_list_with_waiting_and_green_reaches_its_route_whole_for_its_own_lane_only(self):
+        got = []
+
+        async def route(scope, receive, send):
+            body = b""
+            while True:
+                event = await receive()
+                body += event.get("body", b"")
+                if not event.get("more_body"):
+                    break
+            got.append((scope.get("facilitator.remote"), json.loads(body)))
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"{}"})
+
+        gate = operator_link.RemoteGate(self.outer, server._RemoteBoard(), routes=route)
+        told = {"run": "a" * 16, "seq": 1, "cards": ["m1", "m6"], "waiting": ["m6"], "green": {"m1": 12.3, "m6": 700.0}}
+        self.assertEqual(call(gate, "POST", "/live-work", "project=demo", key=self.demo,
+                              body=json.dumps(told).encode())[0], 200)
+        self.assertEqual(got, [({"lane": "demo", "server": "lab", "operator": True}, told)])
+        # a key is for its own lane's list alone, and no key is no list
+        self.assertEqual(call(gate, "POST", "/live-work", "project=notes", key=self.demo, body=b"{}")[0], 403)
+        self.assertEqual(call(gate, "POST", "/live-work", "project=demo", body=b"{}")[0], 401)
+        self.assertEqual(len(got), 1)
+
     def test_the_magic_box_body_reaches_its_route_whole(self):
         got = []
 

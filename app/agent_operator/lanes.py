@@ -1172,6 +1172,16 @@ names; the list carries them as waiting, and a change in them alone sends a list
 The board keeps those cards green and holds their time, which counts again once the agent
 carries the workers on.
 
+A server's count. On a paired server (Lanes.door) the sender also counts, on the server's own
+clock, the seconds each card's agent works (the third set of live_split: a worker running or
+paused, a turn open, the agent told of an end, a command after its turn; never a result or a
+reply that only waits to reach the Mac, and never a worker that only waits for the internet).
+The seconds of each card are kept in green.json in the operator's folder and go as "green" with
+the lists: the figure of each card on the list or its turns, and of each card whose count moved
+since the board took a list. The board takes the figure as the card's total, so the time of a
+card on a server stays right across a Mac asleep, a lost link or a board that was down. This
+Mac's operator counts nothing and writes no file.
+
 What the board's rules hear. The same call carries the rules' facts, so there is no
 second report: the cards a turn of the agent is open on (Orchestrator.live_turns),
 and each time a worker or a turn on a card started or ended, one fact with the next
@@ -1355,6 +1365,9 @@ WORK_KEPT = 200                 # facts for the board's rules (work_event) kept 
                                 # the most one /live-work message may carry (the board's LIVE_EVENTS_MAX)
 WORK_ID_MAX = 200               # characters of a worker's id or name in one fact, as the board takes it
 LIVE_CLOSE = 3                  # seconds each empty list told at the operator's end may take (Lanes.close_all)
+GREEN_FILE = "green.json"       # a server's count of the seconds its agents worked on each card, kept beside agents.json
+GREEN_KEPT = 1000               # cards each lane's count keeps: the most recently counted
+GREEN_SENT = 500                # figures one list carries at most (the board's LIVE_WORK_MAX)
 RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
 STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
 THREAD_STOPPED = ("interrupted", "cancelled", "shutdown")   # and how a Codex subagent the agent stopped ends
@@ -8191,6 +8204,15 @@ class Lanes:
         self._live_gone = set()         # lanes the board has no project for: left out of the rounds until they run
         self._live_boards = {}          # lane -> the board the lane's lists are told to, kept so the board's proof of
                                         # itself is asked for once, not at every list
+        # a server's count of the seconds its agents work on each card (see the top of this file), guarded by
+        # _green_lock; counted and written by the sender thread, and once more at the operator's end
+        self._green_lock = threading.Lock()
+        self._green_clock = time.monotonic      # the clock the count runs on, the server's own; a test turns it by hand
+        self._green = self._green_read() if door is not None else {}    # lane -> {card: seconds}, least recently counted first
+        self._green_seen = {}           # lane -> (when, the cards with work running) at the last look
+        self._green_moved = {lane: set(kept) for lane, kept in self._green.items()}    # lane -> the cards whose figure
+                                        # the board was not told since it moved (all of them when this operator starts)
+        self._green_dirty = False       # a count moved since green.json was written
         self._live_thread = threading.Thread(target=self._live_loop, name="live-work", daemon=True)
         self._live_thread.start()
 
@@ -10128,11 +10150,11 @@ class Lanes:
                 out = self._live_out.setdefault(lane, {})
             mine = running.get(lane)
             try:
-                current, waiting = set(), set()
+                current, waiting, running_now = set(), set(), set()
                 if mine is not None and not mine.stopping.is_set():
                     split = getattr(mine, "live_split", None)
                     if split is not None:
-                        current, waiting, _ = split()
+                        current, waiting, running_now = split()
                     else:
                         current = mine.live_cards()     # a stand-in that only lists its cards: nothing waits
                 waiting = waiting & current
@@ -10142,6 +10164,9 @@ class Lanes:
                 with self._live_cv:
                     self._live_due[lane] = now + BACKOFF[-1]
                 continue
+            # a server counts the time the cards in running_now work, whether or not the board can be reached
+            self._green_count(lane, running_now, self._green_clock())
+            self._green_save()
             held, due = set(), None
             with self._live_cv:
                 for card in list(out):
@@ -10181,8 +10206,9 @@ class Lanes:
             turns = mine.live_turns() if mine is not None else set()
         except Exception:
             turns = set()
+        figures, told_figures = self._green_told(lane, set(wanted) | set(turns))
         try:
-            said, known = self._live_send(lane, wanted, turns=turns, events=facts, waiting=waiting)
+            said, known = self._live_send(lane, wanted, turns=turns, events=facts, waiting=waiting, green=figures)
         except cards.Refused as problem:
             with self._live_cv:
                 self._work_out.pop(lane, None)
@@ -10231,21 +10257,25 @@ class Lanes:
                 self._live_waiting[lane] = frozenset(waiting)
                 self._live_done[lane] = marks.get(lane, 0)
                 self._live_cv.notify_all()
+        if known:
+            self._green_taken(lane, told_figures)
         if not known and not told:
             self.note("the board does not know the list of cards with work running (an older board, or a door that "
                       "does not let it through), so it is told at the rounds only and the agent's own working calls "
                       "keep the green (lane %s)" % lane)
         return known
 
-    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None, waiting=None):
+    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None, waiting=None, green=None):
         """(said, known) of one list for lane, under the next seq, with the cards a turn is open on, the facts
-        for the board's rules and the cards that only wait for the internet when they are given."""
+        for the board's rules, the cards that only wait for the internet and a server's count of the seconds
+        its agent worked on cards, when they are given."""
         with self._live_send_lock:
             seq = self._live_seq[lane] = self._live_seq.get(lane, 0) + 1
             board = self._live_boards.get(lane)
             if board is None:
                 board = self._live_boards[lane] = board_of(self, lane)
-            more = {name: value for name, value in (("turns", turns), ("events", events), ("waiting", waiting))
+            more = {name: value for name, value in (("turns", turns), ("events", events), ("waiting", waiting),
+                                                    ("green", green))
                     if value is not None}
             return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout, **more)
 
@@ -10254,13 +10284,95 @@ class Lanes:
         green of their cards ends at once (the agents are ended). The first board that cannot be reached ends it."""
         with self._live_cv:
             lanes = (set(self._live_sent) | {o.lane for o in mine}) - self._live_old - self._live_gone
+        # a server makes its last count, nothing running any more, and writes it before the empty lists, which carry
+        # the figures the board was not told
+        with self._green_lock:
+            seen = set(self._green_seen)
+        now = self._green_clock()
+        for lane in sorted(lanes | seen):
+            self._green_count(lane, set(), now)
+        self._green_save()
         for lane in sorted(lanes):
             try:
-                self._live_send(lane, (), LIVE_CLOSE)
+                self._live_send(lane, (), LIVE_CLOSE, green=self._green_told(lane, ())[0])
             except cards.Refused:
                 continue
             except cards.BoardError:
                 return
+
+    # -- a server's count of the seconds its agents work on each card (see the top of this file)
+    def _green_read(self):
+        """green.json as far as it is good, {lane: {card: seconds}} with the GREEN_KEPT cards of a lane counted last;
+        nothing for a file that is missing or cannot be read."""
+        try:
+            data = json.loads((self.folder / GREEN_FILE).read_text())
+        except (OSError, ValueError):
+            return {}
+        found = data.get("lanes") if isinstance(data, dict) else None
+        out = {}
+        for lane, kept in (found.items() if isinstance(found, dict) else ()):
+            if not isinstance(kept, dict):
+                continue
+            good = [(card, float(seconds)) for card, seconds in kept.items()
+                    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < float("inf")]
+            if good:
+                out[lane] = dict(good[-GREEN_KEPT:])
+        return out
+
+    def _green_count(self, lane, running, now):
+        """The sender looks at lane at now, on the server's own clock (only lengths of time ever leave it): the
+        seconds since its last look go to each card that had work running then, and the cards running now are kept
+        for the next look. A hidden ticket is never counted. A card past GREEN_KEPT that was counted longest ago is
+        dropped, and one that comes back starts again from zero, which the board takes as a new base. Only on a
+        server."""
+        if self.door is None:
+            return
+        with self._green_lock:
+            at, was = self._green_seen.get(lane) or (now, ())
+            self._green_seen[lane] = (now, {card for card in running if not cards.is_ticket(card)})
+            if now <= at or not was:
+                return
+            kept = self._green.setdefault(lane, {})
+            moved = self._green_moved.setdefault(lane, set())
+            for card in sorted(was):
+                kept[card] = kept.pop(card, 0.0) + (now - at)
+                moved.add(card)
+            while len(kept) > GREEN_KEPT:
+                moved.discard(next(iter(kept)))
+                del kept[next(iter(kept))]
+            self._green_dirty = True
+
+    def _green_save(self):
+        """green.json written whole when a count moved since it was written, for this account alone; one that could
+        not be written is tried again at the next change."""
+        with self._green_lock:
+            if not self._green_dirty:
+                return
+            counts = {lane: {card: round(seconds, 1) for card, seconds in kept.items()}
+                      for lane, kept in self._green.items() if kept}
+            try:
+                private_write(self.folder / GREEN_FILE, json.dumps({"version": 1, "lanes": counts}) + "\n")
+            except OSError:
+                return
+            self._green_dirty = False
+
+    def _green_told(self, lane, ids):
+        """({card: seconds}, the cards of it that moved since the board took a list): the figure of each card of ids
+        (the list and its turns) that has a count and of each card whose count moved since the board last took a
+        list, the GREEN_SENT counted last."""
+        with self._green_lock:
+            kept = self._green.get(lane)
+            if not kept:
+                return {}, set()
+            moved = self._green_moved.get(lane, set())
+            names = [card for card in kept if card in ids or card in moved][-GREEN_SENT:]
+            return {card: round(kept[card], 1) for card in names}, {card for card in names if card in moved}
+
+    def _green_taken(self, lane, told):
+        """The board took a list with the figures of told: they are told again only when they move."""
+        if told:
+            with self._green_lock:
+                self._green_moved.get(lane, set()).difference_update(told)
 
     # -- start and stop
     def start(self, lane, agent, name, model, folder, project):

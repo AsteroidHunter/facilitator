@@ -116,7 +116,7 @@ class Routes(unittest.TestCase):
         self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
 
     def test_the_operator_is_of_a_later_version(self):
-        self.assertEqual(agent_operator.VERSION, "81")
+        self.assertEqual(agent_operator.VERSION, "82")
 
 
 class BoardSide(unittest.TestCase):
@@ -926,18 +926,21 @@ class Sender(unittest.TestCase):
         self.boards = {}
         self.cards = {}
         self.waits = {}
+        self.running = {}
+        self.clock = [1000.0]       # the seconds a server's count runs on, turned by hand
         patch = mock.patch.object(lanes, "board_of", lambda owner, lane: self.boards.setdefault(lane, FakeBoard()))
         patch.start()
         self.addCleanup(patch.stop)
 
-    def make(self, *names, **patches):
+    def make(self, *names, door=None, **patches):
         for key, value in patches.items():
             patch = mock.patch.object(lanes, key, value)
             patch.start()
             self.addCleanup(patch.stop)
         notes = []
-        mine = lanes.Lanes(self.root, "http://127.0.0.1:1", self.root / "key", note=notes.append)
+        mine = lanes.Lanes(self.root, "http://127.0.0.1:1", self.root / "key", note=notes.append, door=door)
         mine.notes = notes
+        mine._green_clock = lambda: self.clock[0]
         self.addCleanup(mine.close_all)
         for lane in names:
             self.cards[lane] = set()
@@ -1212,6 +1215,118 @@ class Sender(unittest.TestCase):
         source = (HERE.parent / "agent_operator" / "agent_operator.py").read_text()
         connected = source.index('note(rec, "connected to the board")')
         self.assertIn("lanes.live_resend()", source[connected:connected + 300])
+
+    # -- a server's count: the seconds its agent works on each card, kept in green.json and sent as green
+    def server(self, *names, **patches):
+        """Lanes of a paired server (a door stand-in), each lane's stand-in agent saying which cards are listed and
+        which have work really running (self.cards, self.running)."""
+        door = SimpleNamespace(base="http://127.0.0.1:1", key=lambda lane: "key")
+        mine = self.make(*names, door=door, **patches)
+        for lane in names:
+            self.running[lane] = set()
+            mine._running[lane].live_split = lambda lane=lane: (set(self.cards[lane]), set(), set(self.running[lane]))
+        return mine
+
+    def looked(self, mine, lane="demo"):
+        """Wake the lane's sender and wait until it has looked at the moment self.clock says."""
+        mine.live_changed(lane)
+        self.assertTrue(until(lambda: mine._green_seen.get(lane, (None,))[0] == self.clock[0], 3),
+                        "the sender did not look at the lane")
+
+    def kept(self):
+        try:
+            return json.loads((self.root / lanes.GREEN_FILE).read_text())
+        except (OSError, ValueError):
+            return None
+
+    def test_a_servers_operator_counts_a_running_card_while_the_board_is_unreachable_and_keeps_it_across_its_restart(self):
+        self.boards["demo"] = FakeBoard(raises=cards.BoardError("the board did not answer /live-work"))
+        mine = self.server("demo")
+        self.cards["demo"], self.running["demo"] = {"m1", "m2"}, {"m1"}      # m2: a result waiting to post
+        self.looked(mine)
+        self.clock[0] += 120
+        self.looked(mine)
+        self.assertTrue(until(lambda: self.kept() == {"version": 1, "lanes": {"demo": {"m1": 120.0}}}, 3), self.kept())
+        self.assertEqual(oct(os.stat(self.root / lanes.GREEN_FILE).st_mode & 0o777), "0o600")
+        self.assertEqual(mine._green["demo"], {"m1": 120.0}, "a card with no work running was counted")
+        # the operator ends 10 seconds later: the last count is made and written before the empty lists
+        self.clock[0] += 10
+        mine.close_all()
+        self.assertEqual(self.kept()["lanes"]["demo"], {"m1": 130.0})
+        # a new operator on the same folder reads the file, and sends the figure with the first list the board takes
+        self.boards["demo"] = FakeBoard()
+        again = self.server("demo")
+        self.assertEqual(again._green, {"demo": {"m1": 130.0}})
+        self.cards["demo"], self.running["demo"] = set(), set()
+        again.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.assertEqual(self.lists("demo")[0]["green"], {"m1": 130.0}, "the figure of a card that left the list "
+                                                                       "was not told")
+        # the board took it: the same figure is not told again unless the card is on the list
+        again.live_resend()
+        self.assertTrue(until(lambda: len(self.lists("demo")) >= 2, 3))
+        self.assertNotIn("green", self.lists("demo")[1])
+        self.cards["demo"] = {"m1"}
+        again.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) >= 3, 3))
+        self.assertEqual(self.lists("demo")[2]["green"], {"m1": 130.0}, "a listed card's figure goes with its list")
+
+    def test_a_card_stops_counting_at_the_wake_that_ends_its_turn_and_a_hidden_ticket_is_never_counted(self):
+        mine = self.server("demo")
+        self.cards["demo"], self.running["demo"] = {"m1", "h7"}, {"m1", "h7"}
+        self.looked(mine)
+        self.clock[0] += 60
+        self.running["demo"] = set()            # the turn ended: its settle wakes the sender at once
+        self.looked(mine)
+        self.clock[0] += 600                    # the next round is far off: nothing more counts for the card
+        self.looked(mine)
+        self.assertEqual(mine._green["demo"], {"m1": 60.0})
+
+    def test_a_lane_keeps_the_figures_of_its_most_recently_counted_cards_only(self):
+        mine = self.server("demo", GREEN_KEPT=2)
+        for card in ("m1", "m2", "m3", ""):
+            self.running["demo"] = {card} if card else set()
+            self.looked(mine)
+            self.clock[0] += 10
+        self.looked(mine)
+        self.assertEqual(list(mine._green["demo"]), ["m2", "m3"], "the card counted longest ago was kept")
+
+    def test_a_green_file_that_is_damaged_or_odd_is_read_as_far_as_it_is_good(self):
+        (self.root / lanes.GREEN_FILE).write_text("{not json")
+        self.assertEqual(self.server("demo")._green, {})
+        (self.root / lanes.GREEN_FILE).write_text(json.dumps({"version": 1, "lanes": {
+            "demo": {"m1": 5.5, "m2": -1, "m3": "x", "m4": True, "m5": float("inf")}, "side": [1], "idle": {}}}))
+        self.assertEqual(self.server("demo")._green, {"demo": {"m1": 5.5}})
+
+    def test_this_macs_operator_counts_nothing_sends_no_green_and_writes_no_file(self):
+        mine = self.make("demo")
+        mine._running["demo"].live_split = lambda: ({"m1"}, set(), {"m1"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.clock[0] += 100
+        mine.live_changed("demo")
+        time.sleep(0.4)
+        mine.close_all()
+        for sent in self.lists("demo"):
+            self.assertNotIn("green", sent)
+        self.assertFalse((self.root / lanes.GREEN_FILE).exists())
+        self.assertEqual(mine._green, {})
+
+    def test_the_figures_go_in_the_body_rounded_to_a_tenth_and_only_when_there_are_some(self):
+        board = FakeBoard()
+        cards.send_live_work(board, "demo", "a" * 16, 1, ["m1"], green={"m1": 12.345, "m2": 7})
+        cards.send_live_work(board, "demo", "a" * 16, 2, ["m1"], green={})
+        cards.send_live_work(board, "demo", "a" * 16, 3, ["m1"])
+        first, second, third = board.lists()
+        self.assertEqual(first["green"], {"m1": 12.3, "m2": 7})
+        self.assertNotIn("green", second)
+        self.assertNotIn("green", third)
+
+    def test_a_turns_end_wakes_the_sender_before_its_reply_is_posted(self):
+        source = (HERE.parent / "agent_operator" / "lanes.py").read_text()
+        settle = source[source.index("        def settle(turn):"):]
+        settle = settle[:settle.index("            return turn")]
+        self.assertLess(settle.index("self._live_flush()"), settle.index("self._live()"))
 
 
 # ---- end to end

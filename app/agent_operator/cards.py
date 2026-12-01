@@ -2177,7 +2177,8 @@ def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
     return ticket, True
 
 
-def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None, events=None, waiting=None):
+def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None, events=None, waiting=None,
+                   green=None):
     """Tell the board, whole, which cards of the lane have work running
     (POST /live-work): the board makes exactly those cards' flags up and every
     other card of the lane's down, so which cards are green is the operator's
@@ -2187,7 +2188,9 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None,
     same moment (events and rules in the board's server.py): the cards a turn
     of the agent is open on, and what started or ended since the last list the
     board took, each with its n. waiting is the listed cards that are green only
-    for workers a network drop killed: the board holds their time. (said, known): said is the board's answer
+    for workers a network drop killed: the board holds their time. green, from a paired server's operator alone,
+    is its own count of the seconds its agent worked on cards, {card: seconds}: the board takes it as the cards'
+    totals (its door only; on this Mac's own port it is ignored). (said, known): said is the board's answer
     when it took the list, {"ok": true, "cards": [the ids it took]}, or
     {"ok": true, "stale": true}; known is False, with no answer, for a 404 or a
     403, sealed or not (an Unsealed with that status too): a board older than
@@ -2203,6 +2206,8 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None,
         sent["events"] = list(events)       # turns and workers that started or ended, each once by its n
     if waiting:
         sent["waiting"] = sorted(waiting)   # the listed cards green only for workers a network drop killed
+    if green:
+        sent["green"] = {card: round(seconds, 1) for card, seconds in green.items()}    # a server's own count
     body = json.dumps(sent).encode("utf-8")
     try:
         status, said = board.call("POST", "/live-work", {"project": lane}, body=body, timeout=timeout)
