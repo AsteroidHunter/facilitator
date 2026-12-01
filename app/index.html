@@ -18222,7 +18222,9 @@ if ("serviceWorker" in navigator){
 }
 
 // The portrait view is the phone document itself. The adapter knows state,
-// never its layout. Both pages stay mounted, including every unsaved Mac panel.
+// never its layout. This page stays mounted, with every unsaved Mac panel; the phone
+// page is loaded on the first narrow and let go two minutes after the board is back
+// on show (MacPhoneView's drop), then loaded again on the next narrow.
 {
   const view = MacPhoneView;
   const adapter = {

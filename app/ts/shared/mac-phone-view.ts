@@ -1,6 +1,9 @@
 /* The Mac's narrow view hosts the real phone document. No phone markup or
    styling belongs here. Handoffs are synchronous, after both live pages are
-   ready, so input cannot arrive between taking a draft and handing it over. */
+   ready, so input cannot arrive between taking a draft and handing it over.
+   The phone page is loaded on the first narrow and kept while the window may
+   narrow again; two minutes after the board is back on show it is let go (drop),
+   with everything this host holds of it, and the next narrow loads it afresh. */
 (function (root) {
   "use strict";
   function portrait(width: number, height: number, leftRight: number, wasPortrait?: boolean) {
@@ -35,6 +38,13 @@
     // the phone document hears the board's live line through the board's own
     // (options.line, board-line.js relay) and opens none of its own
     let relay: BoardLineClient | null = null;
+    // the phone page is let go this long after the board is back on show. A kept
+    // hidden page costs memory and a reading of the board on every change, and a
+    // fresh load costs about half a second more on the next narrow: at the rate the
+    // board changes in use, two minutes is where the page's upkeep adds up to that
+    // load, and a drag back or a display change returns within seconds, well inside it
+    const DROP_MS = options.dropMs ?? 120000, DROP_RETRY_MS = 5000;
+    let dropTimer: number | null = null;
     const doc: PhoneViewDocument = options.window.document, win = options.window;
     const status = doc.createElement("div");
     status.id = "phoneviewstatus"; status.setAttribute("role", "status"); status.hidden = true;
@@ -46,23 +56,45 @@
       if (timer) return;
       timer = win.setTimeout(() => { timer = null; tick(); }, 120);
     }
+    function stopDrop() { if (dropTimer) win.clearTimeout(dropTimer); dropTimer = null; }
+    // the board is on show with the phone page still held: the wait before it is let go begins
+    function armDrop() { if (!wanted && frame && !dropTimer) dropTimer = win.setTimeout(drop, DROP_MS); }
+    // lets the phone page go: only a page that is not on show, is not wanted, and has
+    // handed everything over, and not while it holds typing, attachments or sends. What
+    // this host holds of the page (its window, adapter, relay and last copy) goes before
+    // the frame does, so the page's own pagehide (lost) finds nothing and says nothing,
+    // and the document can be collected
+    function drop() {
+      stopDrop();
+      if (!frame || wanted || active || transferring || recovering || reloading) return false;
+      if (child && (composing || child.busy())) { dropTimer = win.setTimeout(drop, DROP_RETRY_MS); return false; }
+      if (relay) { relay.stop(); relay = null; }
+      const gone = frame;
+      frame = null; child = null; childWindow = null; lastPhone = null; failed = false;
+      gone.remove();
+      note("");
+      return true;
+    }
     function mount() {
       if (frame) return;
-      frame = doc.createElement("iframe"); frame.id = "phoneview";
+      stopDrop();
+      const made = frame = doc.createElement("iframe"); frame.id = "phoneview";
       frame.title = "Facilitator phone view";
       frame.hidden = true;
       // the microphone for the phone page's speech to text, as on the phone
       frame.setAttribute("allow", "clipboard-read; clipboard-write; microphone");
       frame.src = "/m?mac=1";
+      // a frame that was let go says nothing
       frame.addEventListener("load", () => {
+        if (frame !== made) return;
         if (!child) {
           failed = true; note("Phone view could not load. Reload to try again.");
           // a page that reloaded itself (lost) and did not come back gives the Mac back
-          if (!active && !frame!.hidden) show(false);
+          if (!active && !made.hidden) show(false);
         }
         tick();
       });
-      frame.addEventListener("error", () => { failed = true; tick(); });
+      frame.addEventListener("error", () => { if (frame !== made) return; failed = true; tick(); });
       doc.body.appendChild(frame);
     }
     function show(on: boolean) {
@@ -96,7 +128,12 @@
       const target = wanted;
       if (target && !frame) mount();
       // the view turned off while its page reloaded itself: the Mac, which holds the words, comes back
-      if (target === active) { if (reloading && !target) show(false); note(""); return; }
+      if (target === active) {
+        if (reloading && !target) show(false);
+        note("");
+        armDrop();
+        return;
+      }
       if (!child) {
         note(failed ? "Phone view could not load. Reload to try again." : reloading ? "" : "Loading phone view\u00a0...");
         if (!failed) schedule();
@@ -118,6 +155,7 @@
         show(target);
         into.focus?.(state);
         note("");
+        armDrop();
       } catch (_) {
         note("Keeping your draft here until the other view is ready.");
         schedule();
@@ -126,7 +164,12 @@
       options.changed?.();
     }
     return {
-      request(on) { wanted = !!on; tick(); },
+      request(on) {
+        wanted = !!on;
+        if (wanted) stopDrop();
+        tick();
+      },
+      drop,
       connect(source, adapter) {
         if (!frame || source !== frame.contentWindow) return false;
         try { if (source.location.origin !== win.location.origin) return false; }

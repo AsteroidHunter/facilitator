@@ -348,6 +348,10 @@ interface PhoneViewHost {
   current(): PhoneViewState | null;
   active(): boolean;
   refresh(): void;
+  // lets the phone page go (the frame, and all this host holds of it) when the board is on
+  // show and the page holds nothing; true when it went. The host calls it itself, two
+  // minutes after the board is back on show (options.dropMs); a check may call it
+  drop(): boolean;
   // the phone page is going: closed, navigated away, or reloading itself onto new code
   // (reloading), when the view stays on screen and the new page is handed the words back
   lost(source: Window, reloading?: boolean): void;
@@ -364,6 +368,9 @@ interface PhoneViewHostOptions {
   window: Window;
   adapter: PhoneViewAdapter;
   line?: BoardLineClient | null;
+  // how long after the board is back on show the phone page is let go; the board passes
+  // none (two minutes), a check passes a shorter wait
+  dropMs?: number;
   childConnected?(child: Window): void;
   changed?(): void;
 }
