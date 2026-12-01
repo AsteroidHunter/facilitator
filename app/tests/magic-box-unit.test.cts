@@ -17,7 +17,11 @@
 // lowered card sits level with it, on the phone too. And the page's wiring: the box is never one
 // of the regions the fit, the layout or edit mode work on, a click or the focus
 // says which of the two is held, and a page in the box never takes the keys by
-// itself. People and agents know it as the magic box, `facilitator magic`.
+// itself. People and agents know it as the magic box, `facilitator magic`. And
+// how it loads: only the open boxes of the project on screen, on cards not done,
+// are read ahead, the heights pages say are kept in the browser across loads, one
+// page is made ahead beside the one left last, and the kept pages go as the
+// window hides.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -701,10 +705,11 @@ test("flipping to a card shows its box and lines in the same frame: what it hold
   const load = html.slice(html.indexOf("function magicLoad(id, rev, fresh){"), html.indexOf("function magicFetch("));
   assert.ok(!/async|await/.test(load), "the switch waits on something");
   assert.match(load, /const have = MB\.bodies\.get\(id\);\s*if \(have && have\.rev === rev && have\.box\)\{ magicDraw\(have\.box\); return; \}/);
-  // every reading of the board fetches what every open box holds, whichever
-  // card is on screen, once for each revision
+  // every reading of the board fetches what the open boxes of the project on
+  // screen, on cards not done, hold, whichever card is on screen, once for
+  // each revision
   assert.match(html, /MB\.known = new Set\([^;]*\);\s*magicAhead\(\);/);
-  assert.match(html, /if \(x\.magic\.open\) magicFetch\(x\.id, x\.magic\.rev\);/);
+  assert.match(html, /for \(const x of mine\) magicFetch\(x\.id, x\.magic\.rev\);/);
   assert.match(html, /function magicFetch\(id, rev\)\{\s*const have = MB\.bodies\.get\(id\);\s*if \(have && have\.rev === rev\) return have\.wait;/);
   // a picture fetched and read ahead, so the box takes its shape at once;
   // the view shows it at once when its size is known
@@ -715,7 +720,7 @@ test("flipping to a card shows its box and lines in the same frame: what it hold
   // a page's height said once is kept and taken at once the next time, and a
   // page never shown is measured ahead in a sealed frame of its own, unseen,
   // which runs as the shown one does and goes when it is done
-  assert.match(html, /heard: \(height, width\) => \{ if \(MB\.id\) MB\.heights\.set\(MB\.id \+ ":" \+ MB\.rev, \{ w: width, h: height \}\); \}/);
+  assert.match(html, /heard: \(height, width\) => \{ if \(MB\.id\)\{ MB\.heights\.set\(MB\.id \+ ":" \+ MB\.rev, \{ w: width, h: height \}\); magicHeightsDirty = true; \} \},/);
   // (but not a height said while the box is expanded, at a width it never has beside its card)
   assert.match(view, /if \(tall > 0 && hooks\.heard && !view\.big\) hooks\.heard\(tall, run\.frame\.clientWidth\);/);
   const measure = html.slice(html.indexOf("function magicMeasure(){"), html.indexOf("function magicDraw("));
@@ -724,7 +729,7 @@ test("flipping to a card shows its box and lines in the same frame: what it hold
   assert.match(measure, /frame\.inert = true;/);
   assert.match(measure, /visibility: "hidden", pointerEvents: "none"/);
   assert.match(measure, /frame\.remove\(\);/);
-  assert.match(measure, /if \(!MB\.el \|\| MB\.measuring\) return;/, "more than one page measured at a time");
+  assert.match(measure, /if \(!MB\.el \|\| MB\.measuring \|\| magicUnseen\(\)\) return;/, "more than one page measured at a time");
   // the height is taken only at the width it was said at, within the pixel
   // and a half the box's edge rounds to
   const src = html.slice(html.indexOf("function magicHeight("), html.indexOf("\n}\n", html.indexOf("function magicHeight(")) + 3);
@@ -734,6 +739,249 @@ test("flipping to a card shows its box and lines in the same frame: what it hold
   assert.equal(ctx.magicHeight("c:2", 394.6), 145);
   assert.equal(ctx.magicHeight("c:2", 360), 0);
   assert.equal(ctx.magicHeight("c:3", 393), 0);
+});
+
+// the board's box loading, run on stand-ins: the page's own slices of the built
+// index.html (the heights store, magicUnseen to magicPrepare, and the window's
+// listeners) over card-logic.js's own walkOrder and viewFilterFor, with a
+// storage, a window that can be hidden and a view that records what it is asked
+type LoadCard = Partial<BoardBox>;
+function loadCard(id: string, more: LoadCard = {}): LoadCard {
+  return { id, title: "Card " + id, project: "lane", state: "yours", ball: "you", replies: 1, pending: 0, agentTs: 1000, ts: 1000, pinnedTs: 0,
+    magic: { open: true, kind: "html", rev: 1 } as CardMagic, ...more };
+}
+function boxLoading(boxes: LoadCard[]) {
+  const html = read("index.html");
+  const store = new Map<string, string>(), written: string[] = [], calls: string[] = [], on: Record<string, () => void> = {}, onWindow: Record<string, () => void> = {};
+  const noop = () => {};
+  const classes = new Set<string>();
+  const node = (): MagicBoxUnitStandIn => ({ classList: { add: noop, remove: noop, contains: () => false, toggle: noop }, style: {}, dataset: {}, children: [],
+    addEventListener: noop, appendChild: noop, setAttribute: noop, getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 64 }) });
+  const kept: { said: boolean; age: number }[] = [];
+  const MB = { el: {}, id: null as string | null, rev: 0, bodies: new Map(), pictures: new Map(), heights: new Map(), measuring: null as object | null,
+    view: { keepOnly: (ids: Set<string>) => calls.push("keepOnly " + [...ids].sort().join(",")), kept: () => kept,
+      prepare: (box: { html: string }, ids: Set<string>) => { calls.push("prepare " + [...ids].join(",")); return true; } } };
+  const doc = { hidden: false, body: { classList: { contains: (c: string) => classes.has(c) } }, createElement: node, getElementById: () => null,
+    querySelector: () => null, querySelectorAll: () => [], addEventListener: (type: string, fn: () => void) => { on[type] = fn; } };
+  const ctx = vm.createContext({ document: doc, MB, FOCUS: true, phoneWanted: false, shownId: "s", selectedId: null, activeProject: "lane", els: {}, lastSel: {},
+    lastState: { boxes, agents: {}, now: 2000, fetchedAt: 2e6 }, localStorage: { getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); written.push(k); } },
+    magicFetch: (id: string, rev: number) => calls.push("fetch " + id + ":" + rev), magicMeasure: () => calls.push("measure"),
+    setInterval: noop, setTimeout: noop, clearInterval: noop, clearTimeout: noop, requestAnimationFrame: noop, console,
+    navigator: {}, location: {}, getComputedStyle: () => ({ getPropertyValue: () => " 16px" }), fetch: () => new Promise(noop), poll: noop, apply: noop,
+    addEventListener: (type: string, fn: () => void) => { onWindow[type] = fn; },
+    CardMarkdown: { render: (text: string) => String(text || "") } } satisfies MagicBoxUnitSandbox);
+  vm.runInContext(read("card-logic.js"), ctx);
+  const from = (a: string, b: string, after = 0) => html.slice(html.indexOf(a), html.indexOf(b, html.indexOf(a) + after));
+  // the heights store, from MAGIC_KEEP to the box (MB here), then a page's height taken at a width,
+  // magicUnseen, magicMine, magicAhead and magicPrepare, as the page has them
+  vm.runInContext(from("const MAGIC_KEEP = 2;", "const MB = {"), ctx);
+  vm.runInContext(from("function magicHeight(key, width){", "// a page's height measured before its card is first shown"), ctx);
+  const windowCode = from("// the window hidden: the kept pages are let go", "function magicDraw(");
+  return { ctx, MB, doc, store, written, calls, classes, kept, on, onWindow, windowCode,
+    run: (code: string) => vm.runInContext(code, ctx),
+    ids: (list: LoadCard[] | null) => list && [...list].map(b => b.id) };
+}
+function reads<T>(list: Iterable<T>){ return [...list]; }
+
+test("the board reads ahead only the open boxes of the project on screen, on cards not done, the section on show first", () => {
+  const cards = [
+    loadCard("s"), loadCard("docked-open", { docked: true }), loadCard("other", { project: "elsewhere" }),
+    loadCard("done", { done: true, state: "done" }), loadCard("closed", { magic: { open: false, kind: "html", rev: 1 } as CardMagic }),
+    loadCard("none", { magic: undefined }), loadCard("doing-2"),
+  ];
+  const w = boxLoading(cards);
+  assert.deepEqual(w.ids(w.ctx.magicMine()), ["s", "doing-2", "docked-open"], "Doing is on show, so its boxes come first");
+  w.run('setTicketViewOf("lane", "docked")');
+  assert.deepEqual(w.ids(w.ctx.magicMine()), ["docked-open", "s", "doing-2"], "and Docked's, when Docked is on show");
+  // no box can show: the window hidden, home up, the narrow window's phone view up, no reading yet or the board not in focus
+  w.doc.hidden = true;
+  assert.equal(w.ctx.magicMine(), null, "the window is hidden");
+  assert.equal(w.ctx.magicUnseen(), true);
+  w.doc.hidden = false; w.classes.add("home");
+  assert.equal(w.ctx.magicMine(), null, "home is up");
+  w.classes.delete("home"); w.ctx.phoneWanted = true;
+  assert.equal(w.ctx.magicMine(), null, "the phone's view is up");
+  w.ctx.phoneWanted = false; w.ctx.FOCUS = false;
+  assert.equal(w.ctx.magicMine(), null, "the board is not the page in focus");
+  w.ctx.FOCUS = true; w.ctx.lastState = null;
+  assert.equal(w.ctx.magicMine(), null, "no reading yet");
+  w.ctx.lastState = { boxes: cards, agents: {}, now: 2000, fetchedAt: 2e6 };
+  assert.equal(w.ctx.magicUnseen(), false);
+  assert.deepEqual(w.ids(w.ctx.magicMine()), ["docked-open", "s", "doing-2"]);
+});
+
+test("heights kept across loads: read back only if a number and above 0, written once changed, in tenths, and taken at their width", () => {
+  const w = boxLoading([]);
+  w.store.set("magicheights", '{"a:1": [384, 320], "b:2": [384, 0], "c:3": "x", "d:4": [null, 5], "e:5": [384]}');
+  const stored = w.ctx.magicHeightsStored();
+  assert.deepEqual(reads<[string, { w: number; h: number }]>(stored).map(([key, seen]) => [key, seen.w, seen.h]), [["a:1", 384, 320]], "one height of the five");
+  for (const odd of ["not json", "[1, 2]", "null", "7", '"x"', ""]) {
+    w.store.set("magicheights", odd);
+    assert.equal(w.ctx.magicHeightsStored().size, 0, "nothing from " + JSON.stringify(odd));
+  }
+  w.ctx.localStorage.getItem = () => { throw new Error("storage is off"); };
+  assert.equal(w.ctx.magicHeightsStored().size, 0, "nothing from a storage that throws");
+  // the store: nothing written while nothing has changed, and once a height has, the widths to a tenth, and one write
+  w.store.clear(); w.written.length = 0;
+  w.MB.heights.set("a:1", { w: 384.04, h: 320 });
+  w.MB.heights.set("b:2", { w: 393.26, h: 645 });
+  w.ctx.magicHeightsSave();
+  assert.deepEqual(w.written, [], "not dirty, nothing written");
+  w.run("magicHeightsDirty = true");
+  w.ctx.magicHeightsSave();
+  assert.deepEqual(w.written, ["magicheights"]);
+  assert.deepEqual(JSON.parse(w.store.get("magicheights")!), { "a:1": [384, 320], "b:2": [393.3, 645] });
+  assert.equal(w.run("magicHeightsDirty"), false);
+  w.ctx.magicHeightsSave();
+  assert.equal(w.written.length, 1, "and not again until another changes");
+  // a page that throws on a full storage leaves the board running
+  w.ctx.localStorage.setItem = () => { throw new Error("full"); };
+  w.run("magicHeightsDirty = true");
+  w.ctx.magicHeightsSave();
+  // what is stored comes back through the box's own taking of a height, at its width, to within a pixel and a half
+  const back = boxLoading([]);
+  back.store.set("magicheights", w.store.get("magicheights")!);
+  back.MB.heights = back.ctx.magicHeightsStored();
+  assert.equal(back.ctx.magicHeight("a:1", 384), 320);
+  assert.equal(back.ctx.magicHeight("a:1", 385), 320);
+  assert.equal(back.ctx.magicHeight("b:2", 393.3), 645);
+  assert.equal(back.ctx.magicHeight("b:2", 360), 0, "at another width it is measured again");
+  assert.equal(back.ctx.magicHeight("c:3", 384), 0);
+  // the page's own start reads it, and the hook that hears a height marks the store
+  const html = read("index.html");
+  assert.match(html, /bodies: new Map\(\), pictures: new Map\(\), heights: magicHeightsStored\(\), measuring: null \};/);
+  assert.match(html, /const MAGIC_KEEP = 2;/);
+  assert.match(html, /const MAGIC_HEIGHTS = "magicheights";/);
+});
+
+test("every reading lets go of the bodies of other projects' and done cards but the one on screen's, and of a height no box has", () => {
+  const cards = [
+    loadCard("s"), loadCard("mine"), loadCard("other", { project: "elsewhere" }), loadCard("done", { done: true, state: "done" }),
+    loadCard("on-screen", { done: true, state: "done" }), loadCard("old", { magic: { open: true, kind: "html", rev: 3 } as CardMagic }),
+  ];
+  const w = boxLoading(cards);
+  const body = (rev: number) => ({ rev, box: { kind: "html", html: "<p>x</p>" } });
+  for (const id of ["s", "mine", "other", "done", "on-screen", "gone"]) w.MB.bodies.set(id, body(1));
+  w.MB.bodies.set("old", body(1));
+  w.MB.bodies.set("waiting", { rev: 1, wait: Promise.resolve() });
+  w.MB.id = "on-screen"; w.MB.rev = 1;
+  for (const key of ["s:1", "other:1", "on-screen:1", "mine:1"]) w.MB.pictures.set(key, { src: "x" });
+  w.MB.heights.set("s:1", { w: 384, h: 320 });
+  w.MB.heights.set("gone:1", { w: 384, h: 200 });
+  w.MB.heights.set("other:1", { w: 384, h: 220 });
+  w.store.set("magicheights", "{}");
+  w.ctx.magicAhead();
+  assert.deepEqual(w.calls.filter(c => c.startsWith("fetch")), ["fetch s:1", "fetch mine:1", "fetch old:3"], "only the project on screen's open boxes, on cards not done");
+  assert.deepEqual(reads(w.MB.bodies.keys()).sort(), ["mine", "on-screen", "s", "waiting"], "other projects', done cards' and revisions passed are let go, the card on screen's kept, a read in flight left");
+  assert.deepEqual(reads<string>(w.MB.pictures.keys()).sort(), ["mine:1", "on-screen:1", "s:1"], "a picture goes with its body");
+  // a height of a card gone is dropped and writes the store; another project's, a box the board still has, is kept
+  assert.deepEqual(reads<string>(w.MB.heights.keys()).sort(), ["other:1", "s:1"]);
+  assert.deepEqual(w.written, ["magicheights"]);
+  assert.deepEqual(JSON.parse(w.store.get("magicheights")!), { "s:1": [384, 320], "other:1": [384, 220] });
+  assert.equal(w.run("magicHeightsDirty"), false);
+  assert.deepEqual(w.calls.filter(c => !c.startsWith("fetch")), ["keepOnly mine:1,old:3,other:1,s:1", "measure"],
+    "the pages kept go with a box closed, filled again or its card done; then the measuring");
+  // a reading that changes no height writes nothing
+  w.written.length = 0; w.calls.length = 0;
+  w.ctx.magicAhead();
+  assert.deepEqual(w.written, []);
+  // with no box able to show (the window hidden) nothing is fetched and no body of another project is let go, but a card's gone
+  w.doc.hidden = true;
+  w.MB.bodies.set("other", body(1)); w.MB.bodies.set("gone", body(1)); w.calls.length = 0;
+  w.ctx.magicAhead();
+  assert.deepEqual(w.calls.filter(c => c.startsWith("fetch")), []);
+  assert.ok(w.MB.bodies.has("other") && !w.MB.bodies.has("gone"));
+});
+
+test("the page made ahead is the next card in the list's order with an open html page, round to the top, and none while no box can show", () => {
+  const page = (id: string, more: LoadCard = {}) => loadCard(id, more);
+  const cards = [page("s"), loadCard("no-box", { magic: undefined }), loadCard("closed", { magic: { open: false, kind: "html", rev: 1 } as CardMagic }),
+    loadCard("picture", { magic: { open: true, kind: "image", rev: 1 } as CardMagic }), page("done", { done: true, state: "done" }),
+    page("elsewhere", { project: "other" }), page("next"), page("last")];
+  const w = boxLoading(cards);
+  const hold = (id: string, rev = 1) => w.MB.bodies.set(id, { rev, box: { kind: "html", html: "<p>" + id + "</p>" } });
+  for (const id of ["s", "no-box", "closed", "picture", "done", "elsewhere", "next", "last"]) hold(id);
+  const order = () => w.ctx.walkOrder(w.ctx.lastState, w.ctx.viewPool(w.ctx.lastState)).map((b: LoadCard) => b.id);
+  assert.deepEqual(reads(order()), ["s", "no-box", "closed", "picture", "next", "last"], "the arrows' order: this project's cards in Doing");
+  // from the card on screen, the next with an open html page: not a card with no box, a closed box or a picture
+  w.ctx.shownId = "s"; w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, ["prepare next:1"]);
+  // on the next, its own follows; from the last it goes round to the top
+  w.calls.length = 0; w.ctx.shownId = "next"; w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, ["prepare last:1"]);
+  w.calls.length = 0; w.ctx.shownId = "last"; w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, ["prepare s:1"], "round to the top");
+  // nothing when the next is the card on screen: the one open page left
+  const alone = boxLoading([page("s"), loadCard("none", { magic: undefined })]);
+  alone.MB.bodies.set("s", { rev: 1, box: { kind: "html", html: "<p>" } });
+  alone.ctx.magicPrepare();
+  assert.deepEqual(alone.calls, [], "the next in line is the card on screen");
+  // nothing while its page is not read yet, or at another revision, or while one page is being measured, or another is still loading
+  w.calls.length = 0; w.ctx.shownId = "s";
+  w.MB.bodies.delete("next"); w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, [], "its page is not read yet");
+  hold("next", 2); w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, [], "an old revision");
+  hold("next"); w.MB.measuring = {}; w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, [], "one page is being measured");
+  w.MB.measuring = null; w.kept.push({ said: false, age: 1200 }); w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, [], "a page made ahead is still loading");
+  w.kept.length = 0; w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, ["prepare next:1"]);
+  // none while no box can show
+  w.calls.length = 0;
+  w.doc.hidden = true; w.ctx.magicPrepare();
+  w.doc.hidden = false; w.classes.add("home"); w.ctx.magicPrepare();
+  w.classes.delete("home"); w.ctx.phoneWanted = true; w.ctx.magicPrepare();
+  w.ctx.phoneWanted = false; w.ctx.FOCUS = false; w.ctx.magicPrepare();
+  assert.deepEqual(w.calls, [], "hidden, home, the phone's view and no focus");
+  // the measuring's own guard says the same, and the page made ahead is one page, with the card left last the two kept
+  const html = read("index.html");
+  assert.match(html, /const MAGIC_KEEP = 2;/);
+  assert.match(html, /keep: MAGIC_KEEP, made: \(\) => magicPrepare\(\),/);
+});
+
+test("the window hidden lets go of the kept pages and writes the heights, and shown again the board reads ahead again; the phone's page lets go too", () => {
+  const w = boxLoading([loadCard("s")]);
+  w.ctx.magicAhead = () => w.calls.push("ahead");
+  for (const k of Object.keys(w.on)) delete w.on[k];
+  for (const k of Object.keys(w.onWindow)) delete w.onWindow[k];
+  w.run(w.windowCode);
+  assert.deepEqual(Object.keys(w.on), ["visibilitychange"]);
+  assert.deepEqual(Object.keys(w.onWindow), ["pagehide"]);
+  w.MB.heights.set("a:1", { w: 384, h: 320 });
+  w.run("magicHeightsDirty = true");
+  w.doc.hidden = true; w.on.visibilitychange();
+  assert.deepEqual(w.calls, ["keepOnly "], "the pages kept are let go, the page on screen not named");
+  assert.deepEqual(JSON.parse(w.store.get("magicheights")!), { "a:1": [384, 320] }, "the heights are written");
+  assert.deepEqual(w.calls.filter(c => c === "ahead"), [], "nothing is read ahead while hidden");
+  // shown: the board reads ahead (magicAhead), which makes the next in line again
+  w.calls.length = 0; w.doc.hidden = false; w.on.visibilitychange();
+  assert.deepEqual(w.calls, ["ahead"]);
+  // shown before the first reading: nothing to read ahead
+  w.calls.length = 0; w.ctx.lastState = null; w.on.visibilitychange();
+  assert.deepEqual(w.calls, []);
+  // the page going: the heights are written
+  w.written.length = 0; w.run("magicHeightsDirty = true"); w.onWindow.pagehide();
+  assert.deepEqual(w.written, ["magicheights"]);
+  // without a box (a page that has none) nothing is listened for
+  const none = boxLoading([]);
+  none.MB.el = null as unknown as object;
+  for (const k of Object.keys(none.on)) delete none.on[k];
+  for (const k of Object.keys(none.onWindow)) delete none.onWindow[k];
+  none.run(none.windowCode);
+  assert.deepEqual([Object.keys(none.on), Object.keys(none.onWindow)], [[], []]);
+  // the phone's page: the kept pages go as it hides, the card on show keeps its own; the count of three is unchanged
+  const phone = read("m.html"), line = phone.match(/document\.addEventListener\("visibilitychange", \(\) => \{ if \(document\.hidden\) PB\.view\.keepOnly\(new Set\(\)\); \}\);/);
+  assert.ok(line, "the phone's listener is in the page");
+  const heard: Record<string, () => void> = {}, let_go: string[] = [], pdoc = { hidden: false, addEventListener: (type: string, fn: () => void) => { heard[type] = fn; } };
+  vm.runInContext(line![0], vm.createContext({ document: pdoc, PB: { view: { keepOnly: (ids: Set<string>) => let_go.push("keepOnly " + ids.size) } } }));
+  heard.visibilitychange();
+  assert.deepEqual(let_go, [], "shown: nothing let go");
+  pdoc.hidden = true; heard.visibilitychange();
+  assert.deepEqual(let_go, ["keepOnly 0"], "hidden: the kept pages are let go");
+  assert.match(phone, /keep: 3, keepLoaded: true,/);
 });
 
 // the one line, run outside the page on stand-ins
@@ -2086,7 +2334,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     classList: { add: c => paneClasses.add(c), remove: c => paneClasses.delete(c), contains: c => paneClasses.has(c) },
     addEventListener: (type, fn) => { paneListeners[type] = fn; } } satisfies MagicBoxUnitStandIn;
   const ctx: MagicBoxUnitPhoneContext = {
-    document: { getElementById: id => parts[id], createElement: () => notch, body: { classList: { add() {} }, append() {} } },
+    document: { getElementById: id => parts[id], createElement: () => notch, body: { classList: { add() {} }, append() {} }, addEventListener() {} },
     getComputedStyle: el => el.style,
     tickets, settings, innerWidth: 402, homeOpen: false, shownId: "a", activeProject: "p", page: pageEl,
     tikwin: { getAnimations: () => [], animate: animate("window"), style: { top: "0px" } }, cardPane, tikArrows: [],
