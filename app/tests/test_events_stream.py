@@ -86,7 +86,7 @@ DESK = {
     "frame": {"epoch", "delta", "count", "gone", "after", "ids", "keys", "set"},
 }
 DESK_CARD = {
-    "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies",
+    "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies", "sends",
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
@@ -105,7 +105,7 @@ SETUP = {"by": "a1b2c3d4", "run": 1, "state": "running", "now": "claude",
          "items": [{"agent": "claude", "state": "downloading"}], "done": 10, "total": 100}
 PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashes", "checks", "setup"}, "clock": {"listenerGap"}}
 PHONE_CARD = {
-    "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
+    "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "sends", "ball", "docked",
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
               "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "agentTs", "agent",
               "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "greenStop", "magic",

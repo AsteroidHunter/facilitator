@@ -262,8 +262,10 @@ test("the section chord needs control and shift, no command or option, and ignor
     assert.equal(resolve(event(key, { ctrlKey: true, code })), null, `${code} control alone`);
     assert.equal(resolve(event(shifted, { shiftKey: true, code })), null, `${code} shift alone`);
   }
-  // other keys under control and shift are not a section
-  assert.equal(resolve(event("P", { ...CHORD, code: "KeyP" })), null);
+  // other keys under control and shift are not a section; P is the pin key,
+  // never a section, and Q is nothing
+  assert.deepEqual(plain(resolve(event("P", { ...CHORD, code: "KeyP" }))), { action: "pin", value: true });
+  assert.equal(resolve(event("Q", { ...CHORD, code: "KeyQ" })), null);
 });
 
 test("command shift with \\ is no command, and never a section", async () => {

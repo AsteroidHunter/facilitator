@@ -3,7 +3,8 @@
 // cards from any section, none in Done, the order they were pinned), which the sections keep, how a tap
 // is held on screen until the board answers it, where a pointer pressing a row's pin is
 // found, and that the pages draw the strip as the approved mock has it (one place under the names, the
-// thin line gone, the gap above it and the gap below it the one size) and add no keyboard shortcut.
+// thin line gone, the gap above it and the gap below it the one size) and answer Control + Shift + P (the key's own
+// tests are in mac-list-section-keys, phone-list-chords and typing-box-chords).
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -202,10 +203,9 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
     assert.match(html, /\.tikpane\.allpinned \.tempty\{display:none\}/, "a section of pinned cards says nothing of being empty");
   });
 
-  test(`${name} adds no keyboard shortcut for pinning`, () => {
-    assert.doesNotMatch(html, /\n  pin\(e[,)]/, "no action named pin in a shortcut table");
-    assert.doesNotMatch(html, /action: "pin"|action === "pin"/);
-    assert.doesNotMatch(LOGIC, /action: ?"pin"|action === "pin"|"pin":\s*\{/);
+  test(`${name} pins from Control + Shift + P with the pin's own toggle, and only where nothing is typed`, () => {
+    assert.match(html, /\n  pin\(e\)\{[\s\S]*?\n    togglePin\(/, "the page's pin action ends in the same toggle a press on the pin makes");
+    assert.match(LOGIC, /action: "pin", mini: false,/, "the small card never takes it");
   });
 }
 

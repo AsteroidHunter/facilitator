@@ -1392,6 +1392,18 @@ const CARD_SHORTCUT_DEFINITIONS = [
       !e.repeat && !e.isComposing && !e.defaultPrevented
       ? (e.key === "w" || e.key === "W" ? "answered" : e.key === "s" || e.key === "S" ? "sent" : null) : null,
   },
+  // control+shift+p pins the card on screen, or unpins it when it is pinned, as
+  // a press on its ticket's pin does (togglePin). the same chord in a text box
+  // is the Mac's own, which extends the selection up a line, so each page
+  // answers it only where nothing is being typed and leaves it to the field
+  // everywhere else. read off the letter the key types, as control+shift+w is,
+  // or off the physical key where the layout types something else
+  {
+    action: "pin", mini: false,
+    match: e => e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey &&
+      !e.repeat && !e.isComposing && !e.defaultPrevented &&
+      cardCommandKey(e) === "p" ? true : null,
+  },
   // control+s scrolls the selected card's response while held: down, or up
   // when a tap is followed at once by a hold. A held key's repeats are
   // recognized too, so the page can keep them from the editor and the browser,
@@ -2355,16 +2367,18 @@ function omniTicket(title){
 // ---- the line an empty typing box shows -------------------------------------
 // a new reader could not tell where a card's typing box was, so an empty one
 // shows one of these lines in light grey where the words go, and it goes the
-// moment anything is typed. a card keeps its line until a message is sent on
-// it, and each send gives it a new one. the new line comes from a shuffled bag
-// of all twenty that belongs to the card: no line comes back until the other
-// nineteen have been shown, then the bag is shuffled again, and never opens
-// with the line just shown. a card with nothing saved starts with a random
-// line. each card's line and bag are kept in this browser's localStorage, so
-// reopening the card, switching cards, typing and deleting, or reloading the
-// page does not change the line, and the Mac and the phone each keep their own.
-// a card that is gone from the board loses its entry. the onboarding page's box
-// and a card's title never show one
+// moment anything is typed. nothing is saved: a card's line is worked out from
+// its id and from how many messages the reader has sent on it, a count the board
+// keeps with the card (sends). each card walks a shuffled order of all twenty
+// that is its own, one line to a send: no line comes back until the other
+// nineteen have been shown, and then the card takes a new shuffled order, which
+// never opens with the line just shown. a card that has had no send shows the
+// first of its order. so the card shows the same line on the Mac board, its
+// narrow phone view and the phone, and keeps it until a message is sent on it,
+// through reopening, switching cards, typing and deleting, and reloading. a
+// send moves the line at the press, on the page that sent it, before the board
+// has counted the message. the onboarding page's box and a card's title never
+// show one
 const COMPOSE_LINES = [
   "Make Opus 6 and no mistakes pls …",
   "Make me a billion dollar company …",
@@ -2387,79 +2401,95 @@ const COMPOSE_LINES = [
   "Reply in under 900 words?",
   "Make the error bars smaller …",
 ];
-const COMPOSE_STORE = "composelines";
-let composeMemory = {};   // the same map, for a browser that will not keep it
-function composeRead(){
-  try {
-    const kept = JSON.parse(localStorage.getItem(COMPOSE_STORE) || "null");
-    if (kept && typeof kept === "object" && !Array.isArray(kept)) return kept;
-  } catch (e) {}
-  return composeMemory;
+// the line this page showed before the lines were worked out was kept in this
+// browser's storage under this name; one call takes it away
+try { localStorage.removeItem("composelines"); } catch (e) {}
+// the board's count of the reader's sends on each card, as this page last read it
+let composeBoard = {};
+// the count this page has reached by its own presses that no reading has brought
+// yet: a send moves the line at the press, and a reading asked for before the
+// board took the message does not take it back. dropped once the board's count
+// has caught up
+const composeOwn = {};
+// each card's line at the count it was last worked out for
+const composeMemo = {};
+function composeHash(s){
+  let n = 2166136261;
+  for (let i = 0; i < s.length; i++) n = Math.imul(n ^ s.charCodeAt(i), 16777619) >>> 0;
+  return n;
 }
-function composeWrite(all){
-  composeMemory = all;
-  try { localStorage.setItem(COMPOSE_STORE, JSON.stringify(all)); } catch (e) {}
-}
-// a saved entry is { line, bag }: the shown line and the lines still to come,
-// both as places in COMPOSE_LINES. one that does not add up is not trusted
-function composeEntryOk(e){
-  const n = COMPOSE_LINES.length;
-  const place = x => Number.isInteger(x) && x >= 0 && x < n;
-  return !!e && place(e.line) && Array.isArray(e.bag) && e.bag.length < n &&
-    e.bag.every(place) && new Set(e.bag).size === e.bag.length && !e.bag.includes(e.line);
-}
-function composeShuffled(){
-  const bag = COMPOSE_LINES.map((_, i) => i);
-  for (let i = bag.length - 1; i > 0; i--){
-    const j = Math.floor(Math.random() * (i + 1));
-    [bag[i], bag[j]] = [bag[j], bag[i]];
-  }
-  return bag;
-}
-// the next line for a card: the bag's next, and a new shuffled bag when it is
-// empty, turned over if it would open with the line just shown. the bag is
-// dealt from its end
-function composeDraw(entry){
-  let bag = entry ? entry.bag.slice() : [];
-  if (!bag.length){
-    bag = composeShuffled();
-    if (entry && bag[bag.length - 1] === entry.line){
-      const j = Math.floor(Math.random() * (bag.length - 1));
-      [bag[bag.length - 1], bag[j]] = [bag[j], bag[bag.length - 1]];
+// the card's shuffled order of the twenty for its round-th run of twenty sends.
+// each round is shuffled from the card's id and the round alone, and one that
+// would open with the line the round before it ended on has its first line
+// swapped with another, which is how a new run never opens with the line just shown
+function composeOrder(key, round){
+  const len = COMPOSE_LINES.length;
+  let last = -1, order = [];
+  for (let r = 0; r <= round; r++){
+    let seed = composeHash(key + "/" + r);
+    const rnd = () => {
+      seed = (seed + 0x6D2B79F5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+    order = COMPOSE_LINES.map((_, i) => i);
+    for (let i = len - 1; i > 0; i--){
+      const j = Math.floor(rnd() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
     }
+    if (order[0] === last){
+      const j = 1 + composeHash(key + "#" + r) % (len - 1);
+      [order[0], order[j]] = [order[j], order[0]];
+    }
+    last = order[len - 1];
   }
-  return { line: bag.pop(), bag };
+  return order;
 }
-// the card's line as it stands: a card with nothing saved draws its first
+// the place in COMPOSE_LINES of the line a card shows after n sends
+function composeAt(key, n){
+  const len = COMPOSE_LINES.length;
+  return composeOrder(key, Math.floor(n / len))[n % len];
+}
+// how many sends the card stands at on this page: the board's count, or the
+// page's own when its press has not been counted yet
+function composeCount(id){
+  const key = String(id == null ? "" : id);
+  return Math.max(composeBoard[key] || 0, composeOwn[key] || 0);
+}
+// a reading of the board is the page's: each card's count is taken from it
+function composeSync(boxes){
+  const board = {};
+  for (const b of boxes) board[b.id] = b.sends || 0;
+  composeBoard = board;
+  for (const key of Object.keys(composeOwn))
+    if (!(key in board) || board[key] >= composeOwn[key]) delete composeOwn[key];
+}
+// the card's line as it stands
 function composeLine(id){
-  const key = String(id == null ? "" : id);
-  const all = composeRead();
-  if (!composeEntryOk(all[key])) composeWrite({ ...all, [key]: composeDraw(null) });
-  return COMPOSE_LINES[composeRead()[key].line];
+  const key = String(id == null ? "" : id), n = composeCount(key);
+  const kept = composeMemo[key];
+  if (kept && kept.n === n) return kept.line;
+  const line = COMPOSE_LINES[composeAt(key, n)];
+  composeMemo[key] = { n, line };
+  return line;
 }
-// a message has been sent on the card: it takes the next line
-function composeNext(id){
-  const key = String(id == null ? "" : id);
-  const all = composeRead();
-  composeWrite({ ...all, [key]: composeDraw(composeEntryOk(all[key]) ? all[key] : null) });
-  return composeLine(key);
-}
-// the cards on the board are the only ones that keep an entry
-function composeKeep(ids){
-  const all = composeRead(), live = new Set([...ids].map(String));
-  const gone = Object.keys(all).filter(key => !live.has(key));
-  if (!gone.length) return;
-  const kept = {};
-  for (const key of Object.keys(all)) if (live.has(key)) kept[key] = all[key];
-  composeWrite(kept);
-}
-// a send on the card: its box takes the next line now, in the plain field and
-// in the editor that may be standing in for it. el is the page's object for the
-// card, with its ta and its field
-function composeTurn(id, el){
-  const line = composeNext(id);
+// the card's box takes the line the card stands at, in the plain field and in the
+// editor that may be standing in for it. el is the page's object for the card,
+// with its ta and its field. a box already showing it is left alone, so a page
+// can ask on every reading
+function composeShow(id, el){
+  const line = composeLine(id);
+  if (!el.ta || el.ta.placeholder === line) return;
   if (el.field && el.field.refreshPlaceholder) el.field.refreshPlaceholder();
   else el.ta.placeholder = line;
+}
+// a send on the card: its box takes the next line now, before the board has counted the message
+function composeTurn(id, el){
+  const key = String(id == null ? "" : id);
+  composeOwn[key] = composeCount(key) + 1;
+  composeShow(id, el);
 }
 // ---- the words a card's row was left holding ------------------------------------
 // what is typed in a card's row and not sent is kept in this browser's

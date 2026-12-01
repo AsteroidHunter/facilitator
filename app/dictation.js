@@ -257,6 +257,9 @@
   // laid over the button, added to it once
   const RECORD_RING = '<svg class="recring" viewBox="0 0 24 24" aria-hidden="true">' +
     '<circle class="track" cx="12" cy="12" r="10.5"/><circle class="arc" cx="12" cy="12" r="10.5"/></svg>';
+  // how long the ring keeps turning once .stuck or .coming is off it: its fade out (.18s,
+  // card-tokens.css), and a little over. After that it stands still, where nobody sees it
+  const RING_OUT_MS = 200;
 
   // The record button's red. While a reply box listens its record button is
   // a microphone in black, with red filling it from its lowest point up to a
@@ -2283,7 +2286,7 @@
       if (fillFrame) { win.cancelAnimationFrame(fillFrame); fillFrame = 0; }
       if (recButton) {
         recButton.classList.remove("rec");
-        recButton.classList.remove("stuck");
+        ringOff(recButton, "stuck");
         for (const name of Object.keys(recNames)) {
           const value = recNames[name];
           if (value === null) recButton.removeAttribute(name);
@@ -2317,14 +2320,28 @@
       if (typeof el.querySelector === "function" && !el.querySelector(".recring") && typeof el.insertAdjacentHTML === "function")
         el.insertAdjacentHTML("beforeend", RECORD_RING);
     }
+    // The ring turns only while it shows: while the button wears .stuck or .coming, and for its
+    // fade out after the last of them is off, which .ringout keeps it turning for (RING_OUT_MS).
+    // A ring turning where nobody sees it keeps the page drawing 60 frames a second until it
+    // reloads
+    const ringTimers = new Map();
+    function ringOff(el, name) {
+      if (!el.classList.contains(name)) return;
+      el.classList.remove(name);
+      if (el.classList.contains("stuck") || el.classList.contains("coming")) return;
+      el.classList.add("ringout");
+      const old = ringTimers.get(el);
+      if (old) clock.cancel(old);
+      ringTimers.set(el, clock.wait(RING_OUT_MS, () => { ringTimers.delete(el); el.classList.remove("ringout"); }));
+    }
     function loading(to, look) {
       if (look === "stuck") {
         if (recButton) recButton.classList.add("stuck");
         return;
       }
-      if (recButton) recButton.classList.remove("stuck");
+      if (recButton) ringOff(recButton, "stuck");
       if (comeButton && look === null) {
-        comeButton.classList.remove("coming");
+        ringOff(comeButton, "coming");
         for (const name of Object.keys(comeNames)) {
           const value = comeNames[name];
           if (value === null) comeButton.removeAttribute(name);

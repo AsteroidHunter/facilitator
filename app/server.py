@@ -54,7 +54,11 @@ Endpoints:
                                A card that asks the person about work on another
                                card carries asks: {to, ts}, that card's id and
                                when the question was asked, until the person
-                               writes on it (see POST /reply)
+                               writes on it (see POST /reply). Every card
+                               carries sends, how many messages the person has
+                               sent on it (an agent's message and a button's
+                               answer are not counted): the pages work the grey
+                               line in the card's empty typing box out from it
   GET  /state?since=R[&delta=E] -> the same reading for a page that holds one
                                (the Mac board). since blank, or a reading
                                this run cannot build on, is the whole reading
@@ -104,7 +108,7 @@ Endpoints:
                                {status: applied|unknown, result} in the same
                                reading. Every reading carries speech as /state
                                does, while speech to text is on, and a card's
-                               asks as /state does
+                               asks and sends as /state does
   GET  /op?id=OP            -> one operation id's receipt: {status, kind, box,
                                result, rev}; status unknown for an id the board
                                holds no receipt of. A receipt is kept well past
@@ -10101,6 +10105,9 @@ def _phone_box(b: dict) -> dict:
         "id": b["id"], "bucket": b["bucket"], "title": b["title"],
         "replyFull": b.get("reply_full", b.get("reply", "")),
         "done": b["done"], "replies": b["replies"], "olderReplies": _older_replies(b),
+        # how many messages the reader has sent on the card: the grey line in its
+        # empty typing box is worked out from it, so it is the same on every device
+        "sends": b.get("sends", 0),
         "ball": b.get("ball", "you"),
         "docked": b.get("docked", False), "dockedTs": b.get("docked_ts", 0),
         "parked": b.get("parked", False), "ts": b.get("ts", 0), "project": lane,
@@ -10448,6 +10455,8 @@ def _ui_state() -> dict:
                 # request later. replies above counts progress notes too and
                 # is no answer to this
                 "olderReplies": _older_replies(b),
+                # how many messages the reader has sent on the card (see _phone_box)
+                "sends": b.get("sends", 0),
                 "ball": b.get("ball", "you"),
                 "docked": b.get("docked", False),
                 "parked": b.get("parked", False),
@@ -14468,6 +14477,10 @@ def _post_send(q: Query, text: str):
             waiting["answer"] = via
         elif not by:
             _steps_words(box)
+            # the reader's own words: one more send on the card, the count the pages
+            # work the card's grey line in its empty typing box out from (a button's
+            # answer and an agent's message are no send of the reader's)
+            box["sends"] = box.get("sends", 0) + 1
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
         if not stay:

@@ -783,6 +783,7 @@ function ensureCard(id: string){
 function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
+    composeShow(b.id, el);   // a message sent from another device gives the empty box its next line
     const rawReply = replyFull(b);
     const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
@@ -4806,7 +4807,7 @@ function apply(state: PhoneBoard){
   // first, ahead of the tabs and the list that draw from them
   seenSync(state);
   const onBoard = new Set(state.boxes.map(b => b.id));
-  composeKeep(onBoard);   // a deleted card's saved line goes with it
+  composeSync(state.boxes);   // the board's count of each card's sends, which its line is worked out from
   for (const id of Object.keys(els)){
     if (!onBoard.has(id)){
       if (hist && hist.id === id) hist = null;
@@ -7151,6 +7152,17 @@ const phoneShortcutActions: ShortcutActions = {
   bubble(e, shortcut){
     const card = phoneResponseCard();
     if (card) answeredKey(e, card.el, shortcut.value);
+  },
+  // control+shift+p: the card on screen pinned, or unpinned when it is pinned,
+  // as a hold on its ticket's menu does. only where nothing is being typed: in
+  // a reply box the chord is the system's, and the field keeps it. with the
+  // card list out it pins the card the list lifts, and the list stays out;
+  // never mid-swipe
+  pin(e){
+    const id = selectedId;
+    if (!id || !els[id] || document.body.classList.contains("carddrag") || phoneShortcutTyping(e.target)) return;
+    e.preventDefault();
+    togglePin(id);
   },
   // control+shift+enter outside a reply box: the move a double Enter's second press
   // makes. a field that is not a reply box keeps the key

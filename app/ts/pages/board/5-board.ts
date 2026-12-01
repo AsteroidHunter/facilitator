@@ -2682,6 +2682,7 @@ function build(state: BoardReading){
   // a board of a thousand cards
   const outside = [sections, toc].map<[HTMLElement, ParentNode, ChildNode | null]>(el => [el, el.parentNode!, el.nextSibling]);
   for (const [el] of outside) el.remove();
+  composeSync(state.boxes);   // each card's line is worked out from the board's count of its sends
   state.boxes.forEach((b, i) => makeBox(b, i, state));
   addRows();
   for (const [el, parent, next] of outside) parent.insertBefore(el, next);
@@ -3843,7 +3844,7 @@ function drawIdle(){
 // after them, so apply can run it whole and applySliced a slice at a time
 function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   const onBoard = new Set(state.boxes.map(b => b.id));
-  composeKeep(onBoard);   // a deleted card's saved line goes with it
+  composeSync(state.boxes);   // the board's count of each card's sends, which its line is worked out from
   for (const id of Object.keys(els)){    // deleted boxes leave the page
     if (!onBoard.has(id)){
       if (hist && hist.id === id) hist = null;
@@ -3907,6 +3908,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   for (const b of state.boxes){
     const el = els[b.id];
     if (!el) continue;
+    composeShow(b.id, el);   // a message sent from another device gives the empty box its next line
     const rawReply = replyFull(b);
     const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
@@ -8852,6 +8854,7 @@ function renderMiniCards(state: BoardReading){
                              tick: fit };
       list.appendChild(box);
     }
+    composeShow(b.id, el);   // the large card's send, or another device's, gives this box its next line too
     // one card at a time; the rest stay built so their half-typed messages
     // survive a walk away and back
     el.box.classList.toggle("off", b.id !== miniId);
@@ -10551,6 +10554,16 @@ const boardShortcutActions: ShortcutActions = {
   bubble(e, shortcut){
     const card = !draft && boardResponseCard();
     if (card) answeredKey(e, card.el, shortcut.value);
+  },
+  // control+shift+p: the card on screen pinned, or unpinned when it is pinned,
+  // as a press on its ticket's pin does. only where nothing is being typed: in
+  // a text box the chord is the Mac's, and the field keeps it. the card has to
+  // be the one holding the keys, as control+s asks
+  pin(e){
+    const card = !draft && boardResponseCard();
+    if (!card || boardShortcutTyping(e.target)) return;
+    e.preventDefault();
+    togglePin(card.id);
   },
   // control+shift+enter outside a composer: the move a double Enter's second press
   // makes. a field that is not a composer keeps the key, and a button does not

@@ -25,7 +25,7 @@ const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command
   "Command+]", "Command+/", "Shift+Command+K", "Command+I", "Command+Left", "Command+Right", "Command+Up",
   "Command+Down", "Control+Shift+Left", "Control+Shift+Right", "Control+Shift+Up", "Control+Shift+Down",
   "Control+Shift+[", "Control+Shift+]", "Control+Shift+\\", "Control+U", "Control+S", "Control+Shift+Enter",
-  "Control+Shift+M", "Left", "Right", "Enter", "Escape", "[", "]", "\\", "Tab", "Shift+Tab",
+  "Control+Shift+M", "Control+Shift+P", "Left", "Right", "Enter", "Escape", "[", "]", "\\", "Tab", "Shift+Tab",
   "Up", "Down", "Alt+Shift+Left", "Alt+Shift+Right", "Alt+Shift+Up", "Alt+Shift+Down"];
 // the Edit items' keys S8 allows on the menu, because the page sees them first
 const EDIT_ALLOWED = new Set(["CommandOrControl+Z", "Shift+CommandOrControl+Z", "CommandOrControl+X",
