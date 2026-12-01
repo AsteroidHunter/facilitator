@@ -868,7 +868,7 @@ async function listeningPhone(real = false){
     },
   };
   const field = { closest: (sel: string) => (sel.includes("textarea") ? field : null) };
-  const clip = { classList: { add(){}, remove(){} }, getAttribute: () => null, setAttribute(){}, removeAttribute(){} };
+  const clip = { classList: { add(){}, remove(){}, contains: () => false }, getAttribute: () => null, setAttribute(){}, removeAttribute(){} };
   const notes: string[] = [];
   const ctx = vm.createContext({
     ...sandbox(page),

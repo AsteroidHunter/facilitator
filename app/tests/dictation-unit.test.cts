@@ -2771,7 +2771,8 @@ test("the ring's markup and rules are in both pages and the shared sheet, and th
   const tokens = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  assert.match(tokens, /\.clipbtn svg\.recring\{[^}]*animation:tsqturn \.8s linear infinite/, "it turns as the tray's ring does");
+  assert.match(tokens, /\.clipbtn:is\(\.stuck, \.coming, \.ringout\) svg\.recring\{animation:tsqturn \.8s linear infinite\}/, "it turns as the tray's ring does, while it shows and while it fades out");
+  assert.doesNotMatch(tokens, /\.clipbtn svg\.recring\{[^}]*animation:/, "and never turns at rest, where it keeps the page drawing");
   assert.match(tokens, /\.clipbtn svg\.recring\{[^}]*width:calc\(22 \* var\(--u\)\)/, "22 wide");
   assert.match(tokens, /\.clipbtn:is\(\.stuck, \.coming\) svg\.recring\{opacity:1\}/);
   assert.match(mac, /body\.focus \.box\.sel \.clipbtn:is\(\.rec, \.coming\) svg:not\(\.recring\)\{opacity:0\}/, "the Mac, in both layouts");
