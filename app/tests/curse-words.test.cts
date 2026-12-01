@@ -199,6 +199,16 @@ test("a widget's message is saved masked, in its record and on its way to the ag
   assert.deepEqual((await rows("10", "widget")).map(r => r.text), [WIDGET_KEPT]);
 });
 
+test("a curse word joined to more letters is saved as one [expletive] when what is left of the word is a curse word too", async () => {
+  // an example, ass + the F word with -ing + hole typed as one word, which was kept as ass[expletive]hole
+  ok(await page("/send?box=8&op=joinedpage001", "what an assfuckinghole you are"), "the page's send");
+  ok(await phone("/send?box=8&op=joinedphone01", "FUCKINGASS, and unfuckingbelievable"), "the phone's send");
+  const kept = ["what an [expletive] you are", "[expletive], and un[expletive]believable"];
+  assert.deepEqual((await stored("8"))!.pending.slice(-2).map(m => m.text), kept);
+  assert.deepEqual((await rows("8")).slice(-2).map(r => r.text), kept);
+  assert.doesNotMatch(JSON.stringify((await live("8"))!.pendingTexts!.slice(-2)), /ass|fuck/i, "the Mac board's reading");
+});
+
 test("an agent's own message is kept as it came, with the switch on", async () => {
   const words = "an agent quoting the reader: what the fuck";
   ok(await agent("/send?box=9", words), "the agent's send");

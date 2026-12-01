@@ -27,10 +27,23 @@ headings:
 Every letter of a root may repeat ("fuuuck"), case does not matter, and each
 root takes the endings in ENDINGS. A root in [anywhere] that sits inside a
 joined word takes only -ing or -in there, so "unfuckingbelievable" becomes
-"un[expletive]believable" and "fuckface" becomes "[expletive]face". The text
-around a match is kept exactly as it was, and the same words always give the
-same result. The file is read again when it changes, so adding a word is one
-line and needs no restart.
+"un[expletive]believable" and "fuckface" becomes "[expletive]face".
+
+A joined word is a run of letters typed together (a hyphen, an apostrophe, a
+space or a digit ends it). Once the roots in it are swapped, what is left of
+it is looked up in the list too: when the leftover pieces put together are a
+word on the list, the whole joined word is one swap ("assfuckinghole", whose
+"ass" and "hole" make "asshole", and "fuckingass" become "[expletive]"); when
+they are not, each piece that is a word on the list by itself is swapped on
+its own ("assfuckingbelievable" becomes "[expletive][expletive]believable"),
+and a piece that is not stays ("unfuckingbelievable"). Only a joined word
+that already holds a root takes part, so a normal word is never reached, and
+a leftover of more than JOIN_MAX letters is not looked up. A joined word that
+runs into a link or address is left to the plain matches.
+
+The text around a match is kept exactly as it was, and the same words always
+give the same result. The file is read again when it changes, so adding a
+word is one line and needs no restart.
 
 The command, which reads data/transcript.jsonl and writes nothing anywhere:
 
@@ -69,7 +82,10 @@ SECTIONS = ("anywhere", "alone", "never")
 ENDINGS = ("iest", "ier", "ies", "ings", "ing", "in'", "in’", "in", "ers", "ery", "er", "ed", "es", "d", "s", "y")
 # the endings a root in [anywhere] takes in the middle of a joined word
 INFIXES = ("ing", "in")
+# the most letters of a joined word's leftover that are looked up in the list
+JOIN_MAX = 64
 LETTER = r"[^\W\d_]"
+RUN = re.compile(rf"{LETTER}+")
 ENTRY = re.compile(r"[a-z]+")
 HEADING = re.compile(r"\[([a-z]+)\]")
 
@@ -189,12 +205,11 @@ class WordList:
     def __len__(self) -> int:
         return len(self.anywhere) + len(self.alone)
 
-    def swaps(self, text: str) -> list:
-        """Each match the swap replaces, in order: (start, end, the tag), for
-        every match that touches no link or address (links), with LINK_TAG in
-        the words of a markdown link and TAG everywhere else."""
+    def _find(self, text: str) -> tuple:
+        """Each match that touches no link or address, as (start, end, tag),
+        with the links' spans and their starts as links() has them."""
         if not self.pattern or not text:
-            return []
+            return [], [], []
         kept, words = links(text)
         kept_at, words_at = [s for s, _ in kept], [s for s, _ in words]
         out = []
@@ -204,7 +219,71 @@ class WordList:
             s, e = m.span("hit")
             if not _inside(kept, kept_at, s, e):
                 out.append((s, e, LINK_TAG if _inside(words, words_at, s, e) else TAG))
+        return out, kept, kept_at
+
+    def matches(self, text: str) -> list:
+        """Each match the pattern finds, in order: (start, end, the tag), for
+        every one that touches no link or address, before any joined word is
+        worked out (swaps)."""
+        return self._find(text)[0]
+
+    def swaps(self, text: str) -> list:
+        """Each swap, in order: (start, end, the tag). It is each match
+        (matches), with a joined word that holds a root worked out from what
+        is left of it (_joined): LINK_TAG in the words of a markdown link and
+        TAG everywhere else."""
+        hits, kept, kept_at = self._find(text)
+        return self._joined(text, hits, kept, kept_at) if hits else hits
+
+    def _curse(self, word: str) -> bool:
+        """Whether the word, read as one on its own, is a word on the list
+        (a [never] word is not)."""
+        m = self.pattern.fullmatch(word)
+        return m is not None and m.group("hit") is not None
+
+    def _joined(self, text: str, hits: list, kept: list, kept_at: list) -> list:
+        """The matches, with each joined word that holds one worked out from
+        what is left of it (_leftover)."""
+        runs = [m.span() for m in RUN.finditer(text)]
+        starts = [s for s, _ in runs]
+        out, i = [], 0
+        while i < len(hits):
+            k = bisect.bisect_right(starts, hits[i][0]) - 1
+            if k < 0 or hits[i][0] >= runs[k][1]:
+                out.append(hits[i])
+                i += 1
+                continue
+            j = i
+            while j < len(hits) and hits[j][0] < runs[k][1]:
+                j += 1
+            out += self._leftover(text, runs[k], hits[i:j], kept, kept_at)
+            i = j
         return out
+
+    def _leftover(self, text: str, run: tuple, group: list, kept: list, kept_at: list) -> list:
+        """The swaps of one joined word (a run of letters) and the matches in
+        it. The pieces of it between the matches are what is left: when they
+        put together are a word on the list, the whole word is one swap; if
+        not, each piece that is a word on the list by itself is swapped too."""
+        rs, re_ = run
+        end = max(re_, group[-1][1])   # the last match may take the ' of -in'
+        if _inside(kept, kept_at, rs, end):
+            return group
+        pieces, at = [], rs
+        for s, e, _ in group:
+            if s > at:
+                pieces.append((at, s))
+            at = e
+        if at < re_:
+            pieces.append((at, re_))
+        if not pieces:
+            return group
+        tag = group[0][2]
+        rest = "".join(text[a:b] for a, b in pieces)
+        if len(rest) <= JOIN_MAX and self._curse(rest):
+            return [(rs, end, tag)]
+        extra = [(a, b, tag) for a, b in pieces if b - a <= JOIN_MAX and self._curse(text[a:b])]
+        return sorted(group + extra) if extra else group
 
     def spans(self, text: str) -> list:
         """Where each match the swap replaces is: (start, end) pairs, in order."""
@@ -294,7 +373,7 @@ def page_rules(path=LIST_PATH) -> dict:
     read raises OSError."""
     words = word_list(path)
     return {"anywhere": list(words.anywhere), "alone": list(words.alone), "never": list(words.never),
-            "endings": list(ENDINGS), "infixes": list(INFIXES), "tag": TAG, "linkTag": LINK_TAG}
+            "endings": list(ENDINGS), "infixes": list(INFIXES), "joinMax": JOIN_MAX, "tag": TAG, "linkTag": LINK_TAG}
 
 
 # ---- the scan and the dry run ------------------------------------------------------
@@ -456,8 +535,9 @@ def dryrun(transcript, words: WordList, limit: int = 150) -> str:
     distinct replaced word with counts, and for review every message where a
     replacement touched something that may not be a curse word, which is a
     match with letters or a hyphen joining it to more of a word
-    ("un-fucking-believable", "pushitem"), or a match that is also a normal
-    word ("hell", "cocked")."""
+    ("un-fucking-believable", "pushitem"), a match that is also a normal
+    word ("hell", "cocked"), or a swap of what was left of a joined word
+    ("assfuckinghole")."""
     dictionary = _dictionary()
     replaced, review = Counter(), Counter()
     why, examples = {}, defaultdict(list)
@@ -469,10 +549,21 @@ def dryrun(transcript, words: WordList, limit: int = 150) -> str:
             continue
         changed += 1
         hits += len(spans)
+        plain = {(s, e) for s, e, _ in words.matches(text)}
+        # the joined words swapped from what was left of them, each reviewed once
+        reworked = {_word_at(text, s, e)[1:] for s, e in spans if (s, e) not in plain}
+        reviewed = set()
         for s, e in spans:
             part = text[s:e].lower()
             replaced[part] += 1
             whole, ws, we = _word_at(text, s, e)
+            if (ws, we) in reworked:
+                if (ws, we) not in reviewed:
+                    reviewed.add((ws, we))
+                    review[whole.lower()] += 1
+                    why[whole.lower()] = "joined word swapped from what was left of it"
+                    examples[whole.lower()].append((text, ws, we))
+                continue
             joined = (ws < s or we > e) and "joined to more letters"
             if not joined:
                 if (s > 1 and text[s - 1] == "-" and text[s - 2].isalpha()) or (

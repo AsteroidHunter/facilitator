@@ -1683,18 +1683,25 @@ interface CurseRules {
   never: string[];
   endings?: string[];
   infixes?: string[];
+  joinMax?: number;
   tag: string;
   linkTag: string;
 }
-// the list made into patterns (curseWords): the words, the tags and what an address is
+// the list made into patterns (curseWords): the words, the tags, what an address is, one word
+// read whole, a run of letters, and the most letters of a joined word's leftover looked up
 interface CurseWords {
   pattern: RegExp;
   tag: string;
   linkTag: string;
   address: RegExp;
+  whole: RegExp;
+  run: RegExp;
+  joinMax: number;
 }
 // a span of a text, from its start to its end (curseMarkdownLinks, curseMerged)
 type CurseSpan = [number, number];
+// a swap: from its start to its end, and the tag that takes its place (curseMask)
+type CurseSwap = [number, number, string];
 // what the page knows of the board's curse words (SENT_CURSES): the switch as last read,
 // the list as patterns, the page's own read of the switch, and its asks
 interface SentCurses {
