@@ -807,9 +807,19 @@ test("the page turn carries the sign up as it stands, and leaves it with bubbles
   // new answer comes up in its room with nothing over it
   assert.match(SHEET, /\n@keyframes turnsign\{45%, to\{opacity:0\}\}\n\.turnpage\.gliding > \.sentwrap > \.sentsign\{animation:turnsign var\(--turn-glide\) var\(--gentle\) both\}/);
   assert.match(SHEET, /\n@keyframes turnhand\{45%\{opacity:1\} to\{opacity:0\}\}/);
-  // and drawn again once the glide has landed, so bubbles that stay stand still through it
+  // under bubbles that stay, its row closes on the glide itself (turnGo), with the sheet's foot
+  // following the bubble over it down, so that bubble settles once and never stands raised
+  const go = LOGIC.slice(LOGIC.indexOf("function turnGo("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function turnGo(")));
+  assert.match(go, /turnSignShut\(el, turn\);/);
+  const shut = LOGIC.slice(LOGIC.indexOf("function turnSignShut("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function turnSignShut(")));
+  assert.match(shut, /signMove\(el, false, TURN_GLIDE_MS\);/);
+  assert.match(shut, /sheet\.animate\(\[\{ height:region \+ "px" \}, \{ height:\(region \+ depth\) \+ "px" \}\],\s+\{ duration:TURN_GLIDE_MS, easing:SENT_GLIDE_EASE, fill:"both" \}\);/);
+  // and drawn again once the glide has landed, for a sign the glide did not close
   const end = LOGIC.slice(LOGIC.indexOf("function turnEnd("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function turnEnd(")));
-  assert.match(end, /if \(turn\.sheet\) turn\.sheet\.remove\(\);\s+\/\/[^\n]*\n\s+\/\/[^\n]*\n\s+if \(el\.sentSign\) sentTypingDraw\(el\);\s*$/);
+  assert.match(end, /if \(turn\.sheet\) turn\.sheet\.remove\(\);[\s\S]*\/\/[^\n]*\n\s+if \(el\.sentSign\) sentTypingDraw\(el\);\s*$/);
+  // the rest of the reading that brought the answer waits for the glide: the board's draw pass and the phone's building of cards
+  assert.match(fs.readFileSync(path.join(APP, "index.html"), "utf8"), /if \(turnsGoing\(\)\)\{\s+await turnsLanded\(\);/);
+  assert.match(PHONE, /if \(turnsGoing\(\)\)\{ const asked = reachAsk; turnsLanded\(\)/);
   // a seat drawn again with the same bubbles still lets go of a sign whose answer landed
   const sync = LOGIC.slice(LOGIC.indexOf("function syncSent("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function syncSent(")));
   assert.match(sync, /if \(el\.sent && el\.sentKey === key\)\{\s+if \(el\.signAnswered\) sentTypingDraw\(el\);\s+return;\s+\}/);

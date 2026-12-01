@@ -885,7 +885,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
   deselect = function(){ deselectCard(); phoneMagicSync(); };
   openDrawer = function(){ PB.held = false; drawerFace(false); openList(); };
   reachCards = function(){
-    const later = !lastState || pullGoing();
+    const later = !lastState || pullGoing() || turnsGoing();   // nor while a new answer's page turns
     buildCards();
     if (!later) phoneMagicAhead();
   };

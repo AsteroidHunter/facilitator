@@ -8849,11 +8849,17 @@ async function applySliced(state){
   const gen = ++drawGen;
   const pass = applyPass(state);
   for (;;){
+    // the page turning over a new answer is not drawn through: the rest of the
+    // reading, down to the ticket list's own redraw, waits for the glide to land
+    if (turnsGoing()){
+      await turnsLanded();
+      if (gen !== drawGen) return false;
+    }
     const left = await drawIdle();
     if (gen !== drawGen) return false;
     const end = performance.now() + Math.min(DRAW_SLICE_MS, left);
     let step;
-    do step = pass.next(); while (!step.done && performance.now() < end);
+    do step = pass.next(); while (!step.done && performance.now() < end && !turnsGoing());
     if (step.done) return true;
   }
 }
