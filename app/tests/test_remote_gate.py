@@ -303,7 +303,7 @@ class Gate(unittest.TestCase):
                              ("POST", "/thread"), ("PUT", "/props"), ("DELETE", "/props"),
                              ("GET", "/link"), ("GET", "/unlink"), ("POST", "/links"), ("POST", "/links/all"),
                              ("POST", "/search"), ("PUT", "/link"), ("GET", "/bin/restore"), ("PUT", "/bin"),
-                             ("DELETE", "/bin"), ("POST", "/bin/restore/all")):
+                             ("DELETE", "/bin"), ("POST", "/bin/restore/all"), ("POST", "/bin/delete")):
             with self.subTest(route=path, method=method):
                 self.assertEqual(call(self.gate, method, path, "box=m1&from=m1&to=m6", key=self.demo)[0], 403)
         self.nothing_behind()

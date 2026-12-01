@@ -797,6 +797,32 @@ class Bin(Lane):
         self.assertEqual(self.behind("POST", "/bin", "box=m105")[0], 200)
         self.assertEqual(self.behind("POST", "/bin/restore", "box=m105")[0], 200)
 
+    def test_a_card_in_the_bin_is_deleted_for_good_by_the_page_alone(self):
+        for bid in ("m105", "m101"):
+            self.bin(bid)
+        before = self.board()
+        # through the door: no rule for it, so the gate refuses it, whatever card it names
+        for bid in ("m105", "m101", "nope"):
+            with self.subTest(card=bid):
+                self.refused("POST", "/bin/delete", f"box={bid}&agent=claude")
+        # past the gate, the route itself refuses an agent the door vouched for
+        self.assertEqual(self.behind("POST", "/bin/delete", "box=m105")[0], 403)
+        # and an agent on the Mac, on the board's own port
+        self.assertEqual(self.mac("POST", "/bin/delete", "box=m105&agent=claude")[0], 403)
+        self.assertEqual(self.mac("POST", "/bin/delete", "box=m101")[0], 403)
+        self.assertEqual(self.board(), before, "the board is as it was after every refusal")
+        self.assertEqual(sorted(self.in_bin()), ["m101", "m105"])
+        status, said = self.page("POST", "/bin/delete", "box=m105")
+        self.assertEqual(status, 200, said)
+        self.assertEqual((said["ok"], said["box"]), (True, "m105"))
+        self.assertEqual(self.in_bin(), ["m101"])
+        self.assertIsNone(self.card("m105"))
+        self.assertEqual(self.page("POST", "/bin/restore", "box=m105")[0], 400, "it cannot come back")
+        self.assertEqual(self.page("POST", "/bin/delete", "box=m105")[0], 400, "nor be deleted twice")
+        self.assertEqual(self.page("POST", "/bin/delete", "box=m102")[0], 400, "a card on the board is no card in the Bin")
+        self.assertIsNotNone(self.card("m102"))
+        self.assertEqual(self.in_bin(), ["m101"])
+
     def test_the_mac_bins_lists_and_restores_every_lanes_cards_as_before(self):
         self.assertEqual(self.mac("POST", "/bin", "box=m101&agent=claude")[0], 200)
         self.assertEqual(self.mac("POST", "/bin", "box=m108&agent=claude")[0], 200)
@@ -1321,6 +1347,11 @@ class StillRefused(Lane):
         self.assertIn("/bin", bridge_gate.LOCAL_ONLY)
         self.assertIn("/bin/restore", bridge_gate.LOCAL_ONLY)
         self.assertEqual(S.LANE_ROUTES["/bin"], "box")
+        # deleting for good is the board's own page's alone: no rule at a server's door,
+        # no lane route, and the phone's gate refuses it
+        self.assertIn("/bin/delete", bridge_gate.LOCAL_ONLY)
+        self.assertNotIn(("POST", "/bin/delete"), operator_link.AGENT_ROUTES)
+        self.assertNotIn("/bin/delete", S.LANE_ROUTES)
 
     def test_the_new_routes_are_the_lanes_by_card(self):
         for key in (("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("GET", "/props"),

@@ -7569,7 +7569,10 @@ function sentUndelivered(m: PanelMessage){ return m.stage === "local"; }
 //    the dotted and dotless i for i, the Kelvin sign for k and the long s for
 //    s, and the pattern is built without the i flag, which would make a
 //    combining mark (U+0345) a letter;
-//  - white space is what Python's \s and str.strip() take.
+//  - white space is what Python's \s and str.strip() take;
+//  - a joined word (a run of letters) that holds a match is worked out from what
+//    is left of it, as WordList._leftover does, with the same most letters
+//    (joinMax) looked up.
 // A browser that cannot build the pattern (no lookbehind) works nothing out,
 // and its bubbles take the board's words when they come, as before.
 const CURSE_LETTER = "[\\p{L}\\p{Nl}\\p{No}]";
@@ -7602,9 +7605,13 @@ function curseWords(rules: CurseRules | null | undefined){
     hit.push("(?:" + rules.anywhere.map(stretch).join("|") + ")(?:(?:" + ends + ")(?!" + L + ")|(?:" + infix + "))?");
   if (!hit.length) return null;
   const keep = rules.never.length ? "(?<keep>(?<!" + L + ")(?:" + rules.never.map(lit).join("|") + ")(?!" + L + "))|" : "";
+  // a joined word's leftover is looked up only when the board says how many letters of it (an older board says none)
+  const joinMax = Number.isInteger(rules.joinMax) && rules.joinMax! > 0 ? rules.joinMax! : 0;
   try {
-    return { pattern:new RegExp(keep + "(?<hit>" + hit.join("|") + ")", "gu"), tag:String(rules.tag), linkTag:String(rules.linkTag),
-      address:new RegExp("(?:" + lit("http") + curseChar("s") + "?:\\/\\/|\\/" + lit("uploads") + "\\/)[^" + CURSE_SPACE + "<>]*", "gu") };
+    const body = keep + "(?<hit>" + hit.join("|") + ")";
+    return { pattern:new RegExp(body, "gu"), tag:String(rules.tag), linkTag:String(rules.linkTag),
+      address:new RegExp("(?:" + lit("http") + curseChar("s") + "?:\\/\\/|\\/" + lit("uploads") + "\\/)[^" + CURSE_SPACE + "<>]*", "gu"),
+      whole:new RegExp("^(?:" + body + ")$", "u"), run:new RegExp(L + "+", "gu"), joinMax };
   } catch (e) { return null; }
 }
 const CURSE_EDGES = new RegExp("^[" + CURSE_SPACE + "]+|[" + CURSE_SPACE + "]+$", "gu");
@@ -7655,6 +7662,52 @@ function curseInside(spans: CurseSpan[], s: number, e: number){
   while (lo < hi){ const mid = (lo + hi) >> 1; if (spans[mid][0] < e) lo = mid + 1; else hi = mid; }
   return lo > 0 && spans[lo - 1][1] > s;
 }
+// whether the word, read as one on its own, is a word on the list (WordList._curse): a
+// [never] word is not
+function curseWord(words: CurseWords, word: string){
+  const m = words.whole.exec(word);
+  return m !== null && m.groups!.hit !== undefined;
+}
+// the swaps of one joined word (a run of letters) and the matches in it, as
+// WordList._leftover works them out. the pieces of it between the matches are
+// what is left: when they put together are a word on the list, the whole word
+// is one swap; if not, each piece that is a word on the list by itself is
+// swapped too. a word that runs into a link or address is left to the matches
+function curseLeftover(words: CurseWords, text: string, run: CurseSpan, group: CurseSwap[], keep: CurseSpan[]){
+  const [rs, re] = run;
+  const end = Math.max(re, group[group.length - 1][1]);   // the last match may take the ' of -in'
+  if (curseInside(keep, rs, end)) return group;
+  const pieces: CurseSpan[] = [];
+  let at = rs;
+  for (const [s, e] of group){
+    if (s > at) pieces.push([at, s]);
+    at = e;
+  }
+  if (at < re) pieces.push([at, re]);
+  if (!pieces.length) return group;
+  const tag = group[0][2];
+  const looked = (word: string) => [...word].length <= words.joinMax && curseWord(words, word);
+  if (looked(pieces.map(([a, b]) => text.slice(a, b)).join(""))) return [[rs, end, tag]] as CurseSwap[];
+  const extra = pieces.filter(([a, b]) => looked(text.slice(a, b))).map<CurseSwap>(([a, b]) => [a, b, tag]);
+  return extra.length ? [...group, ...extra].sort((x, y) => x[0] - y[0]) : group;
+}
+// the matches, with each joined word that holds one worked out from what is
+// left of it (WordList._joined)
+function curseJoined(words: CurseWords, text: string, hits: CurseSwap[], keep: CurseSpan[]){
+  if (!hits.length || !words.joinMax) return hits;
+  const runs = [...text.matchAll(words.run)].map<CurseSpan>(m => [m.index, m.index + m[0].length]);
+  const out: CurseSwap[] = [];
+  let i = 0, k = 0;
+  while (i < hits.length){
+    while (k < runs.length && runs[k][1] <= hits[i][0]) k++;
+    if (k >= runs.length || runs[k][0] > hits[i][0]){ out.push(hits[i]); i++; continue; }
+    let j = i;
+    while (j < hits.length && hits[j][0] < runs[k][1]) j++;
+    for (const swap of curseLeftover(words, text, runs[k], hits.slice(i, j), keep)) out.push(swap);
+    i = j;
+  }
+  return out;
+}
 // the text with every curse word replaced by its tag, as WordList.mask does:
 // a link or address left alone, the words of a markdown link taking the
 // escaped tag. place, when given, is a character of the text: it is moved to
@@ -7671,18 +7724,21 @@ function curseMask(words: CurseWords | null, text: string, place?: { at: number 
     if ((target.startsWith("<") && target.endsWith(">")) || !CURSE_ANY_SPACE.test(target)) kept.push([s, e]);
   }
   const keep = curseMerged(kept), inLabel = curseMerged(labels);
-  let out = "", at = 0, any = false;
+  const hits: CurseSwap[] = [];
   for (const m of text.matchAll(words.pattern)){
     if (m.groups!.hit === undefined) continue;
     const s = m.index, e = s + m[0].length;
     if (curseInside(keep, s, e)) continue;
-    const tag = curseInside(inLabel, s, e) ? words.linkTag : words.tag;
+    hits.push([s, e, curseInside(inLabel, s, e) ? words.linkTag : words.tag]);
+  }
+  const swaps = curseJoined(words, text, hits, keep);
+  let out = "", at = 0;
+  for (const [s, e, tag] of swaps){
     out += text.slice(at, s) + tag;
     if (place && e <= was) place.at += tag.length - (e - s);
     at = e;
-    any = true;
   }
-  return any ? out + text.slice(at) : text;
+  return swaps.length ? out + text.slice(at) : text;
 }
 // the words the board will keep of a send of text, when the switch is on and
 // they are not the words typed; null when nothing changes or the page cannot

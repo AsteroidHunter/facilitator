@@ -151,8 +151,10 @@
   const OPEN_MS = 3000;
   // a hold that ended before the microphone opened, the microphone taking this long or more
   // to answer: the browser's question about it was on screen (a microphone that is allowed
-  // opens in well under a second)
-  const ASK_MS = 1500;
+  // opens in well under a second, at most 0.9 s on the phone; the quickest question took
+  // 1.27 s). On the phone page a Space hold still held when the microphone answers after this
+  // long met the question and ends there (wire)
+  const ASK_MS = 1200;
   // a page that has had no hold for this long is idle. WebKit forgets an Allow this long after the
   // microphone last closed (InactiveMediaCaptureStreamRepromptIntervalInMinutes, ten), and the
   // iPhone's Home Screen app forgets it at every page load: within IDLE_MS of a hold's microphone
@@ -2066,11 +2068,29 @@
     const keys = spaceKeys(clock);
     let heldTrail: SpaceTrail | null = null;
     const waiting = new Set<() => void>();
+    // the hold's microphone calls made so far: only the newest one's answer can end a Space hold
+    let micCalls = 0;
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
       platform: page.platform,
-      mic: () => openMic(win, audio, clock),
+      // A Space hold that met the browser's question (the microphone took ASK_MS or more to answer)
+      // ends when the question is answered, as the Mac's does by the window's lost focus (blur).
+      // The iPhone's question takes no focus and may not hand the page the key up of a Space let go
+      // of while it was on screen, so the hold stayed on, listening by itself from the Allow, and
+      // took the next press as one of its own repeats until that press was let go of. The microphone
+      // then closes at the Allow, and the next Space press, which clears the stopper, is a new hold.
+      // The phone page only: the Mac hands the page its key up (its 3.9 s first microphone of Nov 28
+      // ended by release), so a Space still held there as a slow microphone opens is held, and listens
+      mic: async () => {
+        const call = ++micCalls, asked = clock.now();
+        const heard = await openMic(win, audio, clock);
+        if (page.platform === "phone" && call === micCalls && space.state() === "held" && clock.now() - asked >= ASK_MS) {
+          stopper = true;
+          space.stop("question");
+        }
+        return heard;
+      },
       opus,
       // the newest piece's loudness, for the record button's red (record)
       sound: loud => { heardRms = loud; heardAt = clock.now(); },
@@ -2326,8 +2346,9 @@
     }
 
     // a Space still held when the window's lost focus ended its hold (the
-    // Mac's question about the microphone takes the focus as it comes up): its
-    // repeats come back with the focus until it is let go, and type nothing
+    // Mac's question about the microphone takes the focus as it comes up), or when
+    // the question's answer did on the phone (mic, above): its repeats come back until it
+    // is let go, and type nothing; a new press clears it
     let stopper = false;
     const keydown = (event: KeyboardEvent) => {
       // the Space key's trail: only Space, before anything below can return

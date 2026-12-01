@@ -112,7 +112,7 @@ PAGE_OPENS = frozenset({"/m", "/"})
 LOCAL_ONLY = frozenset({"/spotify/session", "/open-in-browser", "/usage/email",
                         "/onboarding", "/onboarding/sample", "/startup-sound", "/assets/phone_app_on_stand.webp",
                         "/magic", "/magic/reopen", "/magic/answer", "/magic/check-page", "/bin", "/bin/restore",
-                        "/update", "/update/later", "/update/look", "/update/app"})
+                        "/bin/delete", "/update", "/update/later", "/update/look", "/update/app"})
 
 
 def _device(headers):

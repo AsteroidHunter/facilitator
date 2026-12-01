@@ -878,6 +878,21 @@ class Tickets(unittest.TestCase):
         self.assertIsNone(S._box("m2"))
         self.assertEqual([t["id"] for t in S._state["headless"]], [other])
 
+    def test_a_hosts_deletion_for_good_from_the_pages_can_drops_its_tickets_and_keeps_their_rows(self):
+        self.say("Phase one.")
+        self.answer()
+        self.say("Phase two.")
+        other = self.make("wake")
+        self.assertEqual(self.page("POST", "/bin", "box=m1")[0], 200)
+        self.assertEqual([t["id"] for t in S._state["headless"]], ["h1", "h2", other])
+        self.assertEqual(self.agent("POST", "/bin/delete", "box=m1")[0], 403, "an agent cannot")
+        self.assertEqual([t["id"] for t in S._state["headless"]], ["h1", "h2", other])
+        self.assertEqual(self.page("POST", "/bin/delete", "box=m1")[0], 200)
+        self.assertEqual([t["id"] for t in S._state["headless"]], [other], "the card's tickets leave with it")
+        self.assertEqual(len(self.rows("ticket", box="h1")) + len(self.rows("ticket", box="h2")), 2,
+                         "and their rows stay in the transcript")
+        self.assertIsNone(S._binned("m1"))
+
     def test_an_ended_ticket_past_the_keep_time_is_dropped_and_a_current_request_never(self):
         self.say("Phase one.")
         old, fresh, green, never = self.make("a-old", "op-old-000001"), self.make("b-fresh", "op-fresh-0001"), \

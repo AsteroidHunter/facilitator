@@ -11614,9 +11614,10 @@ activityStart();
     });
     if (key === "name" || key === "email") input.addEventListener("input", () => feedback.setReady(profileFilled()));
   }
-  // the Bin (GET /bin and POST /bin/restore in server.py): the cards the garbage
-  // can beside the tickets deleted, newest first, read from the board each time
-  // the page opens. Restore puts a card back in its own place and section
+  // the Bin (GET /bin, POST /bin/restore and POST /bin/delete in server.py): the
+  // cards the garbage can beside the tickets deleted, newest first, read from the
+  // board each time the page opens. Restore puts a card back in its own place and
+  // section; the can beside it deletes the card for good
   const binList = document.getElementById("binlist")!;
   // the common undo arrow curling back up out of the bin: the can's own line
   // drawing with an arrow rising from its mouth
@@ -11630,6 +11631,19 @@ activityStart();
     if (s < 3600) return say(Math.floor(s / 60), "minute");
     if (s < 86400) return say(Math.floor(s / 3600), "hour");
     return say(Math.floor(s / 86400), "day");
+  };
+  // the icons at a row's right end: Restore (POST /bin/restore) and, to its
+  // right, the ticket list's can, which deletes the card for good (POST
+  // /bin/delete). once either lands the rows move up, so for BIN_CAN_REST_MS no
+  // icon takes a click: a double click acts on one card, never the next one
+  let binRestUntil = 0;
+  const binButton = (cls: string, label: string, tip: string, icon: string) => {
+    const b = h("button", cls);
+    b.type = "button";
+    b.setAttribute("aria-label", label);
+    b.dataset.tip = tip;
+    b.innerHTML = icon;
+    return b;
   };
   const showBin: (cards: { id: string; title: string; project: string; ts: number }[]) => void = cards => {
     binList.textContent = "";
@@ -11645,18 +11659,21 @@ activityStart();
       const words = h("div", "setlabel");
       words.append(h("span", "bintitle", c.title || "Untitled"),
         h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", deleted " + binAgo(c.ts)));
-      const restore = h("button", "binrestore");
-      restore.type = "button";
-      restore.setAttribute("aria-label", "Restore");
-      restore.dataset.tip = "Restore";
-      restore.innerHTML = BIN_RESTORE_ICON;
-      restore.addEventListener("click", async () => {
-        restore.disabled = true;
-        await fetch("/bin/restore?box=" + encodeURIComponent(c.id), { method: "POST" }).catch(() => {});
+      const restore = binButton("binrestore", "Restore", "Restore", BIN_RESTORE_ICON);
+      const gone = binButton("bindelete", "Delete for good", "Delete For Good", BIN_ICON);
+      const act = (route: string) => async () => {
+        if (Date.now() < binRestUntil) return;
+        restore.disabled = gone.disabled = true;
+        await fetch(route + "?box=" + encodeURIComponent(c.id), { method: "POST" }).catch(() => {});
+        binRestUntil = Date.now() + BIN_CAN_REST_MS;
         readBin();
         poll();
-      });
-      row.append(words, restore);
+      };
+      restore.addEventListener("click", act("/bin/restore"));
+      gone.addEventListener("click", act("/bin/delete"));
+      const acts = h("div", "binacts");
+      acts.append(restore, gone);
+      row.append(words, acts);
       binList.appendChild(row);
     }
   };

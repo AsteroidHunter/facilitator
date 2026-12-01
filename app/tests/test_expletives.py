@@ -6,6 +6,10 @@
              endings, hyphenated and joined compounds, a word only on its own
   normal     normal words that hold a root are left alone: class, assume,
              hello, shell, Dickens, Scunthorpe and more
+  joined     a word typed as one with a curse word inside it is masked whole
+             when what is left of it is a curse word too (ass + the F word +
+             hole), and a left over piece that is a curse word is masked on
+             its own; any other joined word keeps the rest of its letters
   kept       the text around a match is kept exactly; the swap is the same
              every time and does nothing to text it already swapped
   links      an attached file's address, a web link and a markdown link's
@@ -166,6 +170,194 @@ class Normal(unittest.TestCase):
         text = ("Michelle passed the class assessment in Scunthorpe on Saturday, then said hello to "
                 "Dickens fans and parsed the shell script for a classic cocktail.")
         self.assertEqual(mask(text), text)
+
+
+class Joined(unittest.TestCase):
+    """A word typed as one that holds a root from [anywhere]: once the root is
+    swapped, what is left of the word is looked up in the list too."""
+
+    def test_the_joined_example_in_every_order(self):
+        # ass + the F word with -ing + hole, which was saved as ass[expletive]hole
+        cases = {
+            "assfuckinghole": T,
+            "assfuckinhole": T,
+            "assfuckhole": T,
+            "assfuckingholes": T,
+            # the F word first, and last
+            "fuckingass": T,
+            "fuckingasses": T,
+            "assfucking": T,
+            "assfuck": T,
+            "fuckass": T,
+            "fuckinghell": T,
+            "hellfucking": T,
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mask(text), want)
+                self.assertEqual(mask(f"you {text}, then"), f"you {want}, then")
+
+    def test_case_and_repeated_letters(self):
+        for text in ("ASSFUCKINGHOLE", "AssFuckingHole", "assFUUUCKINGhole", "aaassfuuuckingholllle",
+                     "ASSFUCKINHOLE", "asssfuckingholes"):
+            with self.subTest(text=text):
+                self.assertEqual(mask(text), T)
+
+    def test_a_leftover_that_is_a_word_on_the_list_by_itself(self):
+        # what is left is a word that is swapped on its own (ass, cock, hell, piss)
+        for text in ("shitass", "cockshit", "hellshit", "shithell", "pissfuck", "Fuckpiss"):
+            with self.subTest(text=text):
+                self.assertEqual(mask(text), T)
+
+    def test_leftover_pieces_that_are_each_a_curse_word_are_each_swapped(self):
+        self.assertEqual(mask("assfuckingdick"), f"{T}{T}{T}")
+        self.assertEqual(mask("dickfuckingcock"), f"{T}{T}{T}")
+
+    def test_a_piece_that_is_a_curse_word_is_swapped_beside_a_normal_one(self):
+        self.assertEqual(mask("assfuckingbelievable"), f"{T}{T}believable")
+        self.assertEqual(mask("unbelievablefuckingass"), f"unbelievable{T}{T}")
+        self.assertEqual(mask("hellfuckingyeah"), f"{T}{T}yeah")
+        self.assertEqual(mask("helloassfucking"), f"helloass{T}")
+
+    def test_a_leftover_that_is_not_a_curse_word_is_kept(self):
+        cases = {
+            "unfuckingbelievable": f"un{T}believable",
+            "fuckface": f"{T}face",
+            "fuckhead": f"{T}head",
+            "facefuckingpalm": f"face{T}palm",
+            "fuckyourself": f"{T}yourself",
+            "spoonfeedingfuck": f"spoonfeeding{T}",
+            "classfucking": f"class{T}",
+            "passfucking": f"pass{T}",
+            "assumefucking": f"assume{T}",
+            "fuckingassumption": f"{T}assumption",
+            "shellfuck": f"shell{T}",
+            "helloshit": f"hello{T}",
+            "fuckinghello": f"{T}hello",
+            "assessmentfucking": f"assessment{T}",
+            "fuckingholes": f"{T}holes",
+            "holefucking": f"hole{T}",
+            "ashfucking": f"ash{T}",
+            "fuckingsass": f"{T}sass",
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mask(text), want)
+
+    def test_two_roots_in_one_word_are_two_swaps_as_they_were(self):
+        cases = {
+            "fuckshit": f"{T}{T}",
+            "shitfuck": f"{T}{T}",
+            "fuckingshitting": f"{T}{T}",
+            "fuckshitface": f"{T}{T}face",
+            "fuckingshitbelievable": f"{T}{T}believable",
+            "unfuckingshitbelievable": f"un{T}{T}believable",
+            "fuckingbelievableshit": f"{T}believable{T}",
+            "fuckcuntfuck": f"{T}{T}{T}",
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mask(text), want)
+
+    def test_a_hyphen_or_an_apostrophe_still_parts_the_words(self):
+        cases = {
+            "ass-fucking-hole": f"{T}-{T}-hole",
+            "un-fucking-believable": f"un-{T}-believable",
+            "fucking-ass": f"{T}-{T}",
+            "mother-fucker": f"mother-{T}",
+            "assfuckin'hole": f"{T}'hole",
+            "ass'fuckinghole": f"{T}'{T}hole",
+            "fuckin' ass": f"{T} {T}",
+        }
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mask(text), want)
+
+    def test_the_text_around_the_word_is_kept(self):
+        self.assertEqual(mask("Oh, assfuckinghole!\n\tAnd (fuckingass) again."), f"Oh, {T}!\n\tAnd ({T}) again.")
+        self.assertEqual(mask("assfuckinghole assfuckinghole"), f"{T} {T}")
+        self.assertEqual(mask("what an assfuckinghole you are, ass"), f"what an {T} you are, {T}")
+        # the apostrophe of -in' goes with the word, as it does for any -in'
+        self.assertEqual(mask("assfuckin'"), T)
+        self.assertEqual(mask("fuckin'"), T)
+
+    def test_normal_words_never_change(self):
+        for word in ("class", "assume", "assessment", "Scunthorpe", "shell", "hello", "cocked", "classes", "passage",
+                     "hellfire", "Hellenic", "assassin", "Dickens", "cocktail", "peacock", "shellfish", "helmet",
+                     "ashen", "hole", "holes", "believable", "unbelievable", "Michelle", "Atlassian"):
+            for text in (word, word.upper(), f"a {word}, then"):
+                with self.subTest(text=text):
+                    self.assertEqual(mask(text), text)
+
+    def test_every_never_word_is_left_alone(self):
+        for word in expletives.word_list().never:
+            for text in (word, word.upper(), word.capitalize(), f"the {word}."):
+                with self.subTest(text=text):
+                    self.assertEqual(mask(text), text)
+
+    def test_a_never_word_is_not_a_piece_to_swap(self):
+        self.assertEqual(mask("cockedfucking"), f"cocked{T}")
+        self.assertEqual(mask("fuckingcocked"), f"{T}cocked")
+        self.assertEqual(mask("cockyfuckinghole"), f"cocky{T}hole")
+
+    def test_links_and_addresses_are_left_alone(self):
+        L = expletives.LINK_TAG
+        self.assertEqual(mask("https://example.com/assfuckinghole"), "https://example.com/assfuckinghole")
+        self.assertEqual(mask("/uploads/1-assfuckinghole.png"), "/uploads/1-assfuckinghole.png")
+        self.assertEqual(mask("[assfuckinghole](https://example.com/assfuckinghole)"),
+                         f"[{L}](https://example.com/assfuckinghole)")
+        self.assertEqual(mask("see https://example.com/x assfuckinghole"), f"see https://example.com/x {T}")
+        self.assertEqual(mask("assfuckinghole/uploads/1-x.png"), f"{T}/uploads/1-x.png")
+        # a word that runs into an address is not read as one word with it
+        self.assertEqual(mask("assfuckinghttps://example.com/x"), f"ass{T}https://example.com/x")
+        self.assertEqual(mask("shithttps://example.com/x"), f"{T}https://example.com/x")
+
+    def test_the_swap_is_the_same_every_time(self):
+        for text in ("assfuckinghole", "assfuckingbelievable", "assfuckingdick", "un-fucking-believable"):
+            with self.subTest(text=text):
+                once = mask(text)
+                self.assertEqual(mask(text), once)
+                self.assertEqual(mask(once), once, "the tag itself was swapped")
+
+    def test_a_place_in_the_text_moves_with_a_word_swapped_whole(self):
+        text = "an assfuckinghole, I think so."
+        masked, moved = expletives.mask_from(text, text.index("I think"))
+        self.assertEqual(masked, f"an {T}, I think so.")
+        self.assertEqual(masked[moved:], "I think so.")
+        # a place inside the word is not moved by it
+        at = text.index("fucking")
+        self.assertEqual(expletives.mask_from(text, at)[1], at)
+
+    def test_a_long_run_of_letters_is_read_quickly(self):
+        for text in ("fuck" + "ass" * 4000, "ass" * 4000 + "fucking", "fuck" + "x" * 50000 + "fuck", "fuck" * 20000,
+                     "assfucking" * 5000, "fuck" + "ass" * 40 + "hole"):
+            with self.subTest(start=text[:8], size=len(text)):
+                started = time.monotonic()
+                mask(text)
+                self.assertLess(time.monotonic() - started, 2)
+
+    @unittest.skipUnless(expletives.DICTIONARY_PATH.exists(), "no system dictionary")
+    def test_a_normal_word_beside_a_root_is_never_swapped_with_it(self):
+        # for a sample of the system dictionary: a word of it that is not a curse
+        # word, next to a root, keeps every letter the plain match leaves
+        words = expletives.word_list()
+
+        def plain(text):
+            out, at = [], 0
+            for s, e, tag in words.matches(text):
+                out += [text[at:s], tag]
+                at = e
+            return "".join(out) + text[at:]
+
+        checked = 0
+        for word in sorted(w for w in expletives._dictionary() if w.isalpha() and w.isascii() and len(w) > 2)[::37]:
+            hit = words.pattern.fullmatch(word)
+            if hit and hit.group("hit") is not None:
+                continue
+            for text in (word + "fucking", "fucking" + word, word + "shit" + word):
+                checked += 1
+                self.assertEqual(mask(text), plain(text), text)
+        self.assertGreater(checked, 1000)
 
 
 class Kept(unittest.TestCase):
@@ -382,6 +574,19 @@ class Command(unittest.TestCase):
             self.ROWS = rows
         self.assertIn("Messages read: 5; messages a swap would change: 3; words replaced: 4", out)
         self.assertNotIn("crap", out)
+
+    def test_dryrun_shows_a_joined_word_swapped_from_what_was_left_of_it(self):
+        rows = self.ROWS
+        self.ROWS = rows + [{"kind": "user", "box": "1", "text": "what an assfuckinghole, and assfuckingbelievable", "ts": 8}]
+        try:
+            out = self.run_command("dryrun")
+        finally:
+            self.ROWS = rows
+        self.assertIn("Messages read: 5; messages a swap would change: 4; words replaced: 7", out)
+        self.assertIn(f"assfuckinghole  -> {T}  (joined word swapped from what was left of it)", out)
+        self.assertIn(f"assfuckingbelievable  -> {T}{T}believable  (joined word swapped from what was left of it)", out)
+        self.assertIn("[assfuckinghole] what an <<assfuckinghole>>, and assfuckingbelievable", out)
+        self.assertIn("[assfuckingbelievable] what an assfuckinghole, and <<assfuckingbelievable>>", out)
 
     def test_a_missing_transcript_is_said_plainly(self):
         err = io.StringIO()

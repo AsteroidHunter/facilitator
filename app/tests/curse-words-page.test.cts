@@ -76,6 +76,20 @@ const SENTENCES = [
   // hyphens and joined words
   "un-fucking-believable", "unfuckingbelievable", "fuckface", "fuck-you", "motherfucking", "motherfucker",
   "bullshitters", "re-assess the ass", "half-assed", "dumbass", "jackass", "smartass-ery",
+  // a joined word with a root inside it, worked out from what is left of it: the leftover together a
+  // word on the list, a leftover piece that is one on its own, and a leftover that is not
+  "assfuckinghole", "assfuckinhole", "assfuckhole", "ASSFUCKINGHOLE", "AssFuckingHole", "aaassfuuuckingholllle",
+  "assfuckingholes", "assfuckingholes!", "fuckingass", "fuckingasses", "assfucking", "assfuck", "fuckass", "fuckinghell",
+  "hellfucking", "shitass", "cockshit", "pissfuck", "assfuckingdick", "dickfuckingcock", "assfuckingbelievable",
+  "unbelievablefuckingass", "hellfuckingyeah", "helloassfucking", "classfucking", "assumefucking", "fuckingassumption",
+  "fuckshit", "fuckingshitting", "fuckingshitbelievable", "fuckingbelievableshit", "cockedfucking", "fuckingcocked",
+  "cockyfuckinghole", "assfuckin'hole", "assfuckin'", "ass'fuckinghole", "ass-fucking-hole", "fuckin' ass",
+  "oh, assfuckinghole assfuckinghole!", "(fuckingass) and fuckface", "assfuckingholeß", "ßassfuckinghole", "assfuckinghole2",
+  "[assfuckinghole](https://x.y/assfuckinghole)", "https://x.y/assfuckinghole assfuckinghole", "assfuckinghttps://x.y/z",
+  "shithttps://x.y/z", "assfuckinghole/uploads/1-x.png", "[x](assfuckinghole)", "[assfuckinghole](<a b>)",
+  // a leftover of exactly the most letters looked up, and of one more
+  "a" + "s".repeat(63) + "fucking", "a" + "s".repeat(64) + "fucking", "fucking" + "a" + "s".repeat(63), "fucking" + "a" + "s".repeat(64),
+  "ass" + "x".repeat(70) + "fucking", "fuck".repeat(300), "assfucking".repeat(40),
   // words only on their own, and normal words holding a root
   "you ass", "a classy assessment", "hello shell", "Hell!", "HELL?", "what the hell", "Scunthorpe", "cocked",
   "the cocktail", "Dickens", "assume", "passing grass", "shell-shocked", "hellish",
@@ -109,6 +123,11 @@ test("the page's rules give the board's words on every sentence", () => {
   assert.equal(diff, null, `the page and the board part: ${JSON.stringify(diff)}`);
   // and the cases the check rests on do swap
   assert.equal(got[0], "[expletive] it");
+  for (const joined of ["assfuckinghole", "fuckingass", "ASSFUCKINGHOLE", "assfuckin'"])
+    assert.equal(got[SENTENCES.indexOf(joined)], "[expletive]", joined);
+  assert.equal(got[SENTENCES.indexOf("assfuckingbelievable")], "[expletive][expletive]believable");
+  assert.equal(got[SENTENCES.indexOf("unfuckingbelievable")], "un[expletive]believable");
+  assert.equal(got[SENTENCES.indexOf("[assfuckinghole](https://x.y/assfuckinghole)")], "[\\[expletive\\]](https://x.y/assfuckinghole)");
   assert.equal(got[SENTENCES.indexOf("[fuck you](https://x.y/fuck)")], "[\\[expletive\\] you](https://x.y/fuck)");
   assert.equal(got[SENTENCES.indexOf("/uploads/123-fuck.png fuck")], "/uploads/123-fuck.png [expletive]");
 });
@@ -166,6 +185,8 @@ test("every character reads the same on both sides: as a letter beside a word, a
   }
   const shapes: ((c: string) => string)[] = [
     c => "ass" + c, c => c + "ass", c => "fuc" + c, c => "sh" + c + "t", c => "a" + c + c, c => "http://a" + c + "fuck",
+    // a character beside a root in a joined word: a letter joins the word, anything else parts it
+    c => "ass" + c + "fucking", c => "assfucking" + c + "hole", c => "fuckingass" + c, c => c + "fuckingass",
   ];
   for (const shape of shapes) {
     const text = chars.map(shape).join("\n");

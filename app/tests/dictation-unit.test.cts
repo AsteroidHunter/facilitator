@@ -3593,8 +3593,9 @@ function askingPage(over: any = {}) {
   return Object.assign(page, { hold, letGo, allow, refuse, asks });
 }
 
-test("the microphone allowed while the space, the paperclip or the reply box is still held listens on that hold", async () => {
-  for (const [platform, by] of [["phone", "space"], ["phone", "box"], ["mac", "space"], ["mac", "paperclip"]]) {
+test("the microphone allowed while the paperclip, the reply box or the Mac's space is still held listens on that hold", async () => {
+  // a Space held through the question on the phone is not here: it ends at the Allow (the tests below)
+  for (const [platform, by] of [["phone", "box"], ["mac", "space"], ["mac", "paperclip"]]) {
     const page = askingPage({ platform });
     page.wiring.setOn(true);
     page.hold(by);
@@ -8620,9 +8621,10 @@ test("a Space hold's report says each Space keydown with its repeat flag and the
   assert.equal(report.by, "release");
 });
 
-test("a Space hold that ends before its key up came reports the keydowns that stopped and came back with the microphone open", async () => {
-  // the phone's question about the microphone: no key event for 2 s, the microphone opens at Allow, the
-  // key's repeats come back (flag set), and the key up arrives only then (the Nov 29 12:29 PM sequence)
+test("a Space hold that ends at the Allow, before its key up came, reports the keydowns that stopped and came back with the microphone open", async () => {
+  // the phone's question about the microphone: no key event for 2 s, the microphone opens at Allow (which ends
+  // the hold), the key's repeats come back (flag set), and the key up arrives only then (the Nov 29 12:29 PM
+  // sequence)
   const page = askingPage({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined) });
   page.wiring.setOn(true);
   spaceDown(page);
@@ -8660,7 +8662,221 @@ test("a Space hold that ends before its key up came reports the keydowns that st
   assert.equal(report.keys, "d0.r300.r2900-3100-3.u3400.d4900.u4980");
   assert.equal(report.keys_lead, 400);
   assert.equal(report.mic, 2100, "the microphone, counted from the hold's start");
-  assert.equal(report.by, "release");
+  // the hold ended at the Allow, where the question was answered, and the trail still has every press after it
+  assert.equal(report.by, "question");
+  assert.equal(report.end, "asked");
+});
+
+// ---- a Space hold the question met ends when the question is answered ----------------------
+
+// The fault on the phone, from the board's log at 11:15:58 AM on Nov 30: a Space hold met the iPhone's
+// question about the microphone, the page was handed no key up while it was on screen, and 0.19 s after
+// Allow a fresh Space press came, which the hold still on dropped as a repeat of its own, so the
+// microphone stayed on until that press was let go. A Space hold the question met (the microphone took
+// ASK_MS or more to answer) ends at the Allow, as the Mac's does by the window's lost focus: the
+// microphone closes at once, nothing is heard, said or played, and the next press is a hold of its own.
+// The phone page only: the Mac hands the page its key up, so a Space still held there is held, and listens
+const holdOk = (url: string) => (url.startsWith("/speech/hold") ? { status: 200, data: { ok: true } } : undefined);
+const listening = (page: any) => page.compose.faint().length > 0 && page.compose.faint().at(-1) === "" && page.clip.classList.contains("rec");
+const urlsOf = (page: any, start: string) => page.board.urls().filter((u: string) => u.startsWith(start));
+
+test("a Space held through the question ends when Allow is tapped, and a fresh press 0.19 s later begins a hold of its own (11:15:58 AM)", async () => {
+  for (const platform of ["phone"]) {
+    const name = platform;
+    const page = askingPage({ platform, reply: holdOk });
+    page.wiring.setOn(true);
+    // Space goes down (d0), the hold begins at HOLD_MS and the question comes up, with one repeat just after
+    spaceDown(page);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.clock.advance(9);
+    spaceDown(page, true);
+    await settle();
+    // then 2.3 s with no Space event, and Allow: the microphone took 2318 ms
+    page.clock.advance(2309);
+    page.allow();
+    await settle();
+    // the hold ended at the Allow: nothing listens, no record button, no sound, nothing said, nothing sent
+    assert.equal(page.audio.tracks.length, 1, name);
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the Allow's microphone is closed at once");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": no record button from the Allow");
+    assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing listened for");
+    assert.deepEqual(page.compose.words(), [], name);
+    assert.deepEqual(page.audio.heard.sounds.map(cueKind), [], name + ": no sound plays");
+    assert.deepEqual(page.notes, [], name);
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(urlsOf(page, "/speech/audio").length, 0, name + ": no audio goes to the board");
+    assert.equal(urlsOf(page, "/speech/end").length, 1, name + ": the session the board opened is closed");
+    // 194 ms after the microphone opened (2318 ms after the hold began, at 400), a fresh press: not a repeat,
+    // so it types its space as any press does, and nothing is listening yet
+    page.clock.advance(194 - D.PIECE_MS);
+    const fresh = spaceDown(page);
+    assert.equal(fresh.prevented, false, name + ": the fresh press types its space, as a press does");
+    assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, name + ": not yet a hold");
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.ok(listening(page), name + ": the fresh press became a hold that listens");
+    assert.equal(page.audio.tracks.length, 2, name + ": on a microphone of its own");
+    assert.ok(page.audio.tracks[0].stopped && !page.audio.tracks[1].stopped, name);
+    // its key repeats as a held key does, the first 409 ms after the key down, ten of them in all, none typing
+    page.clock.advance(9);
+    page.frame();
+    for (const gap of [0, 100, 100, 100, 100, 100, 100, 100, 100, 102]) {
+      page.clock.advance(gap);
+      assert.equal(spaceDown(page, true).prevented, true, name + ": a held Space's repeat types nothing");
+      await settle();
+    }
+    assert.ok(listening(page), name + ": still listening");
+    page.clock.advance(23);
+    page.frame();
+    spaceUp(page);
+    await settle();
+    // its release ends it: the audio went to the board and the microphone is closed
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": letting go closes the microphone");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": the record button is the paperclip again");
+    assert.ok(urlsOf(page, "/speech/audio").length >= 1, name + ": the second hold's audio goes to the board");
+    assert.equal(urlsOf(page, "/speech/start").length, 2, name + ": the second hold opened a session of its own");
+    assert.equal(urlsOf(page, "/speech/end").length, 2, name);
+    assert.deepEqual(page.notes, [], name);
+    // the reports: each hold is recorded, with the press after it in its trail
+    page.clock.advance(D.KEYS_TAIL_MS);
+    await settle();
+    const [first, second] = reportsOf(page);
+    assert.equal(holdPosts(page).length, 2, name);
+    assert.equal(first.end, "asked", name);
+    assert.equal(first.by, "question", name + ": the first hold ended at the Allow");
+    assert.equal(first.held, 2318, name);
+    assert.equal(first.mic, 2318, name);
+    assert.equal(first.keys, "d0.r409.d2912.r3321-4223-10.u4246", name + ": the press after the hold is in its trail");
+    assert.equal(first.keys_lead, D.HOLD_MS, name);
+    assert.equal(second.end, "sent", name);
+    assert.equal(second.by, "release", name + ": the fresh press's hold ended by its release");
+    assert.equal(second.keys, "d0.r409-1311-10.u1334", name);
+    assert.equal(second.keys_lead, D.HOLD_MS, name);
+  }
+});
+
+test("a Space still held when the question is answered types nothing and listens to nothing until it is let go and pressed again", async () => {
+  for (const platform of ["phone"]) {
+    const name = platform;
+    const page = askingPage({ platform, reply: holdOk });
+    page.wiring.setOn(true);
+    spaceDown(page);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.clock.advance(2000);
+    page.allow();
+    await settle();
+    // the key's repeats (flag set) come back with the Allow, about every 35 ms, for as long as it is held
+    for (let at = 35; at <= 3000; at += 35) {
+      page.clock.advance(35);
+      await settle();
+      assert.equal(spaceDown(page, true).prevented, true, name + ": the repeat at " + at + " ms types nothing");
+    }
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
+    assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing listened for");
+    assert.ok(!page.clip.classList.contains("rec"), name + ": no record button");
+    assert.equal(urlsOf(page, "/speech/start").length, 1, name + ": no second listening starts by itself");
+    assert.deepEqual(page.notes, [], name);
+    // let go, the next press is a hold of its own, and listens
+    spaceUp(page);
+    await settle();
+    spaceDown(page);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.ok(listening(page), name + ": the next press listens");
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(urlsOf(page, "/speech/audio").length >= 1, name + ": its audio goes to the board");
+    spaceUp(page);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": letting go closes the microphone");
+    assert.deepEqual(page.notes, [], name);
+  }
+});
+
+test("a Space hold whose microphone opens before ASK_MS listens on that hold, and on the phone one that opens at ASK_MS ends at the Allow", async () => {
+  for (const platform of ["phone", "mac"]) {
+    // the Mac's Space hold listens either way: only the phone page ends it at the Allow
+    for (const [wait, listens] of [[D.ASK_MS - 1, true], [D.ASK_MS, platform === "mac"]] as [number, boolean][]) {
+      const name = platform + ", microphone after " + wait + " ms";
+      const page = askingPage({ platform, reply: holdOk });
+      page.wiring.setOn(true);
+      spaceDown(page);
+      page.clock.advance(D.HOLD_MS);
+      await settle();
+      page.clock.advance(wait);
+      page.allow();
+      await settle();
+      assert.equal(page.compose.faint().filter((w: any) => w !== null).length > 0, listens, name + ": listens " + listens);
+      page.frame();
+      page.clock.advance(D.PIECE_MS);
+      await settle();
+      assert.equal(urlsOf(page, "/speech/audio").length > 0, listens, name + ": audio goes " + listens);
+      spaceUp(page);
+      await settle();
+      assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
+      page.clock.advance(D.KEYS_TAIL_MS);
+      await settle();
+      const report = reportOf(page);
+      assert.equal(report.by, listens ? "release" : "question", name);
+      assert.equal(report.end, listens ? "sent" : "asked", name);
+    }
+  }
+});
+
+test("a Space hold with no question is unchanged: it listens from the microphone's answer, however long it is held, and ends by its release", async () => {
+  for (const platform of ["phone", "mac"]) {
+    const name = platform;
+    // the browser says it will not ask, and the microphone opens at once
+    const page = askingPage({ platform, permission: "granted", reply: holdOk });
+    page.wiring.setOn(true);
+    spaceDown(page);
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.clock.advance(60);
+    page.allow();
+    await settle();
+    assert.ok(listening(page), name + ": listening from the answer");
+    // a long hold, its repeats typing nothing, never ended by the answer
+    for (let at = 0; at < 20000; at += 100) {
+      page.clock.advance(100);
+      page.frame();
+      await settle();
+      assert.equal(spaceDown(page, true).prevented, true, name + ": a repeat types nothing");
+    }
+    assert.ok(listening(page), name + ": still listening after 20 s");
+    assert.ok(page.audio.tracks.every((t: any) => !t.stopped), name + ": the microphone is open");
+    assert.ok(urlsOf(page, "/speech/audio").length > 0, name + ": the audio goes to the board");
+    assert.equal(urlsOf(page, "/speech/end").length, 0, name + ": the board is not told early");
+    spaceUp(page);
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": its release closes the microphone");
+    assert.equal(urlsOf(page, "/speech/end").length, 1, name);
+    page.clock.advance(D.KEYS_TAIL_MS);
+    await settle();
+    const report = reportOf(page);
+    assert.equal(report.by, "release", name);
+    assert.equal(report.end, "sent", name);
+    assert.equal(report.mic, 60, name);
+    assert.deepEqual(page.notes, [], name);
+  }
+});
+
+test("a Space hold the question met is not ended by a microphone that never opens, and a refusal is still said", async () => {
+  const page = askingPage({ platform: "phone", reply: holdOk });
+  page.wiring.setOn(true);
+  spaceDown(page);
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.clock.advance(3000);
+  page.refuse();
+  await settle();
+  assert.deepEqual(page.notes, [DRAFTS.blockedPhone], "the microphone is off, said once");
+  assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, "nothing listened for");
 });
 
 test("repeats whose flag is false and repeats whose flag is true are told apart, and a stuck repeat is one run", async () => {

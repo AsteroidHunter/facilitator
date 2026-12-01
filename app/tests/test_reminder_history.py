@@ -276,6 +276,14 @@ class Deleted(Base):
             S._save()
         self.assertEqual(self.events("box=m2"), [("set", "", "opus"), ("ended", "card deleted", "board")])
 
+    def test_a_card_deleted_for_good_by_the_pages_can_ends_the_reminders_on_it(self):
+        self.schedule({"text": "Gone", "every": "1 hour"}, box="m2")
+        self.assertEqual(self.page("POST", "/bin", "box=m2")[0], 200)
+        self.assertEqual(self.agent("POST", "/bin/delete", "box=m2")[0], 403, "an agent cannot")
+        self.assertEqual(self.events("box=m2"), [("set", "", "opus")])
+        self.assertEqual(self.page("POST", "/bin/delete", "box=m2")[0], 200)
+        self.assertEqual(self.events("box=m2"), [("set", "", "opus"), ("ended", "card deleted", "board")])
+
 
 class Save(Base):
     def test_a_save_that_fails_records_nothing(self):
