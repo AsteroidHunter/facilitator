@@ -2469,9 +2469,9 @@ function composeLine(id: string | null | undefined){
 // can ask on every reading
 function composeShow(id: string, el: Partial<CardParts>){
   const line = composeLine(id);
-  if (el.ta!.placeholder === line) return;
+  if (!el.ta || el.ta.placeholder === line) return;
   if (el.field && el.field.refreshPlaceholder) el.field.refreshPlaceholder();
-  else el.ta!.placeholder = line;
+  else el.ta.placeholder = line;
 }
 // a send on the card: its box takes the next line now, before the board has counted the message
 function composeTurn(id: string, el: Partial<CardParts>){

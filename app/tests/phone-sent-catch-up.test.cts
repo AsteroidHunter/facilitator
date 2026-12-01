@@ -99,6 +99,7 @@ function page(): PhoneSentCatchUpPage{
     tracePhone: () => null, endPhoneTrace(){}, phoneTraceState: () => ({}), noteDoing(){},
     validateProjects(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
     sendHoldPress(){}, sendHoldDone(){},   // the card's grey while a send is out (send-grey-hold.test.cts)
+    composeShow(){},   // the card's empty typing box takes its line again (compose-lines-unit.test.cts): no box here
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, downScreen(){},
     cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){}, speechWatch(){},
     sentTyping(){}, agentTypingOn: () => false,

@@ -2469,7 +2469,7 @@ function composeLine(id){
 // can ask on every reading
 function composeShow(id, el){
   const line = composeLine(id);
-  if (el.ta.placeholder === line) return;
+  if (!el.ta || el.ta.placeholder === line) return;
   if (el.field && el.field.refreshPlaceholder) el.field.refreshPlaceholder();
   else el.ta.placeholder = line;
 }
