@@ -17543,9 +17543,12 @@ function appMoveView(host, opts){
 // files, which the board sends with no-store, as reopening it would: once no box
 // holds the caret (typing), no input method is composing, no reply box listens
 // (listens: the words in a box are kept as they are typed, draftSave; a hold that
-// talks into a box puts no caret in it, and the words it heard land when it ends)
-// and nothing else the page names holds it (held), with "Facilitator was updated."
-// and "Reloading" on the cover for RELOAD_SAY_MS first. The mark it reloads for
+// talks into a box puts no caret in it, and the words it heard land when it ends),
+// nothing else the page names holds it (held) and the page is on screen (a hidden
+// window draws nothing, so a page reloaded there would build out of sight and show
+// its startup screen for a blink: it reloads once when it is shown, for the newest
+// mark), with "Facilitator was updated." and "Reloading" on the cover for
+// RELOAD_SAY_MS first. The mark it reloads for
 // is kept for the tab under the page's own key (kept), and a page told that mark
 // again does not reload for it a second time, so a page that still comes up on the
 // old files cannot reload over and over.
