@@ -65,6 +65,7 @@ type PhoneDrawerReal = {
   editing: typeof editing;
   applyShell: typeof applyShell;
   pullGoing: typeof pullGoing;
+  turnsGoing: typeof turnsGoing;
   phoneShortcutActions: typeof phoneShortcutActions;
   menuShortcutActions: typeof menuShortcutActions;
   drawerPane: typeof drawerPane;

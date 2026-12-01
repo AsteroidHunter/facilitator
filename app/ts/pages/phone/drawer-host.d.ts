@@ -68,6 +68,7 @@ interface PhoneDrawerHost {
   editing: () => boolean | undefined;
   applyShell: (obstructed: boolean | undefined, top: number, height: number, base: number) => void;
   pullGoing: () => boolean;
+  turnsGoing: () => boolean;
   phoneShortcutActions: ShortcutActions;
   menuShortcutActions: ShortcutActions;
   drawerPane: () => HTMLElement | null;

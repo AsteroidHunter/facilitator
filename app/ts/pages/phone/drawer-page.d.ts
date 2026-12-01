@@ -63,6 +63,7 @@ declare var runMenu: PhoneDrawerHost["runMenu"];
 declare var editing: PhoneDrawerHost["editing"];
 declare var applyShell: PhoneDrawerHost["applyShell"];
 declare var pullGoing: PhoneDrawerHost["pullGoing"];
+declare var turnsGoing: PhoneDrawerHost["turnsGoing"];
 declare const phoneShortcutActions: PhoneDrawerHost["phoneShortcutActions"];
 declare const menuShortcutActions: PhoneDrawerHost["menuShortcutActions"];
 declare var drawerPane: PhoneDrawerHost["drawerPane"];
