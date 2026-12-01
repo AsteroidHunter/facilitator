@@ -170,7 +170,7 @@ test("the page reads at load and runs today's timed refresh until the first line
   assert.equal(d.polls.length, 2, "a line that opens does not read once");
 });
 
-test("a ring on a window on screen reads on the timer's own path, and on a hidden one plain", async () => {
+test("a ring reads on the timer's own path, on screen or hidden", async () => {
   const shown = desk();
   await upAt5(shown);
   assert.equal(shown.polls[1].timed, true, "the first line's reading on screen was not poll(true)");
@@ -184,7 +184,7 @@ test("a ring on a window on screen reads on the timer's own path, and on a hidde
   hidden.sources[0].say({ rev: 6, quiet: "q1" });
   await hidden.advance(1000);
   assert.equal(hidden.polls.length, 3);
-  assert.equal(hidden.polls[2].timed, false, "a ring on a hidden window did not draw whole");
+  assert.equal(hidden.polls[2].timed, true, "a ring on a hidden window did not take the timed path");
 });
 
 test("a beat that matches what the page holds reads nothing; a new revision or a new mark reads", async () => {

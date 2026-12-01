@@ -131,6 +131,8 @@ function board(){
     setupCover: { isOpen: () => false }, setupWatch(){},
     // the cover over a move into the Mac app (appMoveView, app-move-view-unit.test.cts), never up here
     appMoves: { isOpen: () => false }, appMoveWatch(){},
+    // the settings' revision, which the still branch hands on (the page's settingsStore)
+    settingsStore: { notice(){} },
     reportProblem(_kind: string, e: Error){ throw e; },
   });
   vm.runInContext(COVER + "\n" + LOCK + "\n" + BOARD_COVER + "\n" +

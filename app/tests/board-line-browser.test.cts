@@ -3,7 +3,9 @@
 //
 //   shared    two board windows (one on screen, one hidden) and a /page view:
 //             one worker, one line held open at the board, and a new card
-//             drawn in all three, the hidden one too
+//             drawn on screen in two of them; the hidden one takes it into
+//             its reading, takes a mute in, draws nothing, and draws the card
+//             once when it is shown
 //   fallback  a board that refuses the line (its copy answers /events with
 //             503 while a file says so): the page reads every 1.2 s as it
 //             always did, and once the line is let through it is up within
@@ -31,6 +33,13 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const ENDPOINT = (process.env.FACILITATOR_CDP_ENDPOINT || "").replace(/\/$/, "");
 const skip = ENDPOINT ? false : "set FACILITATOR_CDP_ENDPOINT to a running Chrome's debugging address";
 const settle: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms));
+// run in every page before it loads: no media, no audio node and no speech makes a sound
+const SILENCE = `(() => {
+  try { HTMLMediaElement.prototype.play = function(){ return Promise.resolve(); }; } catch (e) {}
+  try { AudioScheduledSourceNode.prototype.start = function(){}; } catch (e) {}
+  try { AudioContext.prototype.resume = function(){ return Promise.resolve(); }; } catch (e) {}
+  try { speechSynthesis.speak = function(){}; } catch (e) {}
+})();`;
 
 // the board's copy answers the line with 503 while app/events-off exists
 const REFUSE = [
@@ -82,6 +91,8 @@ class Browser {
     await s("Page.enable");
     await s("Runtime.enable");
     await s("Network.enable");
+    // nothing a page loads here may make a sound on the machine's speakers
+    await s("Page.addScriptToEvaluateOnNewDocument", { source: SILENCE });
     if (shown) await s("Emulation.setFocusEmulationEnabled", { enabled: true });
     await s("Page.navigate", { url });
     const t: BoardLineTab = {
@@ -99,6 +110,7 @@ class Browser {
           await settle(50);
         }
       },
+      async show(){ await s("Emulation.setFocusEmulationEnabled", { enabled: true }); },
       reads: since => requests.filter(r => r.at >= since && /\/state(\?|$)/.test(new URL(r.url).pathname + new URL(r.url).search)).length,
     };
     return t;
@@ -155,7 +167,7 @@ test("the board serves the line's two files as scripts", { skip }, async () => {
   }
 });
 
-test("two board windows and a /page view share one line, and a change is drawn in each", { skip }, async () => {
+test("two board windows and a /page view share one line, and a change is drawn on screen and kept by the hidden window until it is shown", { skip }, async () => {
   const shown = await browser.tab(board.origin + "/");
   const hidden = await browser.tab(board.origin + "/", { shown: false });
   const view = await browser.tab(board.origin + "/page");
@@ -181,15 +193,28 @@ test("two board windows and a /page view share one line, and a change is drawn i
   const quiet = Date.now();
   await settle(4000);
   for (const t of [shown, hidden, view]) assert.equal(t.reads(quiet), 0, "a page read a board that did not change");
-  // a new card: each page draws it, the hidden one too
+  // a new card: the board on screen and the /page view draw it; the hidden board
+  // takes it into its reading and owes a draw, and draws nothing
   const made = await (await fetch(board.origin + "/create?project=facilitator", { method: "POST", body: "A card the line rings for" })).json();
   const asked = Date.now();
   const drawn = await Promise.all([
     shown.until(id => !!els[id], "the card on the board on screen", 5000, made.id),
-    hidden.until(id => !!els[id], "the card on the hidden board", 5000, made.id),
+    hidden.until(id => !!deskHeld && deskHeld.cards.has(id) && deskOwed, "the card in the hidden board's reading", 5000, made.id),
     view.until(id => lastState.boxes.some(b => b.id === id), "the card on the /page view", 5000, made.id),
   ]);
-  for (const at of drawn) assert.ok(at - asked < 3000, `a page drew the change ${at - asked} ms after it`);
+  for (const at of drawn) assert.ok(at - asked < 3000, `a page took the change in ${at - asked} ms after it`);
+  assert.equal(await hidden.eval(id => !!els[id], made.id), false, "the hidden board drew a card nobody can see");
+  // a mute pressed on the phone reaches the hidden board while it stays hidden
+  const muted = await fetch(board.origin + "/settings", { method: "POST", body: JSON.stringify({ chimemuted: "1" }) });
+  assert.equal(muted.status, 200);
+  await hidden.until(() => settingsStore.getItem("chimemuted") === "1", "the mute in the hidden board's settings", 5000);
+  assert.equal(await hidden.eval(() => document.hidden), true, "the board was shown while it waited");
+  // shown, it draws the card once, at its first reading
+  const shownAt = Date.now();
+  await hidden.show();
+  const at = await hidden.until(id => !!els[id], "the card on the board once shown", 3000, made.id);
+  assert.ok(at - shownAt < 3000, `the board drew the card ${at - shownAt} ms after it was shown`);
+  assert.equal(await hidden.eval(() => deskOwed), false, "the draw on show left a draw owed");
   await fetch(board.origin + "/delete?box=" + encodeURIComponent(made.id), { method: "POST" });
   // the three go: each says bye, and the worker closes the line
   await browser.closeMine();
@@ -240,6 +265,7 @@ test("under the board's lock the worker's line carries the window's cookie", { s
   const made = await (await fetch(locked.origin + "/create?project=facilitator", { method: "POST", headers: locked.keyed(),
     body: "A card on the locked board" })).json();
   await first.until(id => !!els[id], "the card on the first window", 5000, made.id);
-  await second.until(id => !!els[id], "the card on the second window", 5000, made.id);
+  // the second window is hidden: it holds the card in its reading and draws nothing
+  await second.until(id => !!deskHeld && deskHeld.cards.has(id), "the card in the second window's reading", 5000, made.id);
   await browser.closeMine();
 });

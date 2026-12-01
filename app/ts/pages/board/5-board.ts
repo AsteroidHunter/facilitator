@@ -9846,6 +9846,9 @@ function leaveOnboarding(open: () => void){
 // draw slower, a thousand cards made a second ago reading slower than ones made
 // a moment ago.
 let deskHeld: DeskHeld | null = null;   // { rev, epoch, run, reading, cards, order }, as the board sent it
+// a reading a hidden window kept and has not drawn (readState's keep): the next
+// reading drawn on screen is drawn whatever it brings (deskStill)
+let deskOwed = false;
 function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
   if (data.delta == null){
     if (!Array.isArray(data.boxes)) return null;
@@ -10000,9 +10003,12 @@ function deskBehind(reading: object){
 // answer that is no reading at all (a busy or failed board's {error}) is handed
 // on as it came, as it always was, and the reading held stays held. same says
 // the caller would rather have DESK_SAME for an answer that moved only the clock,
-// and pause, when given, has the copy made in slices with pause between them. An
-// answer older than the reading held is DESK_SAME whatever was asked (deskOlder)
-async function readState(same = false, pause: (() => Promise<unknown>) | null = null){
+// and pause, when given, has the copy made in slices with pause between them. keep,
+// for a window nobody can see, takes any answer into the reading held and hands on
+// DESK_SAME with nothing copied, and marks a draw owed (deskOwed) when the answer
+// brought more than the clock. An answer older than the reading held is DESK_SAME
+// whatever was asked (deskOlder)
+async function readState(same = false, pause: (() => Promise<unknown>) | null = null, keep = false){
   const base = deskHeld;
   const ask = base && base.epoch !== null ? "/state?since=" + base.rev + "&delta=" + encodeURIComponent(base.epoch) : "/state?since=";
   const data = await lockChecked(await fetch(ask));
@@ -10025,6 +10031,7 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
     held = deskMerge(null, whole);
   }
   deskHeld = held;
+  if (keep){ deskOwed = true; return DESK_SAME; }
   const out = pause ? await deskCopy(held!.reading, pause) : JSON.parse(JSON.stringify(held!.reading));
   deskFrom.set(out, held!);
   await deskYield();
@@ -10066,10 +10073,11 @@ let drawnAsked = 0;  // when the reading the page last drew whole was asked for
 // whole draw: the page has drawn a reading, and holds nothing of its own that
 // only a draw of the board's word lets go of (a seen mark, a flag's tap, a card
 // put in the Bin, the bar's order still held at the last draw, a second Enter's
-// window, a send out or landed since the last draw, the onboarding); while one
-// stands, every reading is drawn whole
+// window, a send out or landed since the last draw, the onboarding, a reading a
+// hidden window kept and did not draw); while one stands, every reading is drawn
+// whole
 function deskStill(){
-  return !!lastState && !onboard.frame && !enterAgain && !binGone.size &&
+  return !!lastState && !deskOwed && !onboard.frame && !enterAgain && !binGone.size &&
     !Object.keys(seenHeld).length && !Object.keys(flagHolds).length &&
     !(tabsHeld && tabsHeld.until > drawnAsked) &&
     !Object.values(els).some(el => (el.sendGuard || 0) > drawnAsked);
@@ -10088,8 +10096,12 @@ function deskStill(){
 // (DESK_SAME) draws only what the clock moves (drawClock) rather than the
 // whole board again, as long as the page holds nothing of its own that waits
 // for the board's word (deskStill); one that brings a change is copied and
-// drawn in slices between the page's frames (deskCopy, applySliced). a reading
-// asked for by anything else is drawn whole, as it always was
+// drawn in slices between the page's frames (deskCopy, applySliced). a timed
+// reading in a window nobody can see (document.hidden) keeps what it brings in
+// the reading held and draws nothing (readState's keep): the watches a still
+// board runs go on, and the page owes a draw (deskOwed) that the next timed
+// reading on screen makes. a reading asked for by anything else is drawn whole,
+// as it always was
 async function poll(timed = false){
   noteDoing("poll");
   let state;
@@ -10097,8 +10109,10 @@ async function poll(timed = false){
   // a click made on this page knows nothing about that card and may not repaint
   // it. The phone's readings carry the same stamp for the same reason
   const asked = Date.now();
+  // the first reading is always drawn, hidden or not
+  const keep = timed && document.hidden && !!lastState;
   try {
-    state = await readState(timed && deskStill(), timed && lastState ? drawIdle : null);
+    state = await readState(keep || (timed && deskStill()), timed && lastState ? drawIdle : null, keep);
     if (state !== DESK_SAME) state.fetchedAt = asked;
   } catch (e) {
     curtainTrouble();
@@ -10122,9 +10136,9 @@ async function poll(timed = false){
   // the board has answered: it is asked once about each message held on a card
   // that did not get through, so one that landed after all is not left as failed
   for (const el of [...Object.values(els), ...Object.values(miniEls)]) if (el.sentHeld && el.sentHeld.length) sentAskHeld(el);
-  // the board stood still, or the answer was older than the reading held: the
-  // watches below read the reading held, which has taken the newest clock in,
-  // and only what the clock moves is drawn
+  // the board stood still, or the answer was older than the reading held, or the
+  // window is hidden and kept it: the watches below read the reading held, which
+  // has taken the newest clock in, and only what the clock moves is drawn
   if (state === DESK_SAME){
     const clock = { ...deskHeld!.reading, fetchedAt: asked };
     try { onboardingWatch(clock); } catch (e) {
@@ -10149,7 +10163,11 @@ async function poll(timed = false){
     try { magicChecks(clock.checks); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { chimeWatch(clock); drawClock(clock); } catch (e) {
+    // the settings' revision, so a mute pressed on the phone reaches a hidden window
+    try { if (settingsStore.notice) settingsStore.notice(clock.settingsRev); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
+    try { chimeWatch(clock); if (!keep) drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
     return;
@@ -10216,6 +10234,7 @@ async function poll(timed = false){
     holdFlags(state);
     state.boxes = macWithStands(state.boxes);   // the cards the board is still making stay on screen
     drawnAsked = asked;
+    deskOwed = false;
     if (timed && lastState){
       // the timed refresh draws in slices between the page's frames, with the
       // reading already the page's own, so a redraw asked for while it runs
@@ -13042,15 +13061,17 @@ applySavedLayout();
 // The board rings this page whenever it changes (board-line.js says how): each
 // line names the revision on disk and a mark of what moves with no save, and a
 // page holding anything else reads the board, the same reading the 1.2 s timer
-// made, drawn the same way. A window on screen takes the timer's own path
-// (poll's timed: a board standing still draws only what the clock moves, and a
-// changed one is drawn in slices between the page's frames); a hidden window
-// draws whole, since the slices wait on idle time a hidden page gives late and
-// nobody scrolls a hidden window. The reply chime comes before the draw either
-// way. A ring that lands in a panel's run or a page turn (cardsMoving in
-// card-logic.js) is put off a moment and tried again, never dropped, since the
-// change it brings has to be drawn; one reading at a time, at most one started
-// by a ring each second.
+// made, drawn the same way. Every ring takes the timer's own path (poll's timed:
+// a board standing still draws only what the clock moves, and a changed one is
+// drawn in slices between the page's frames). A hidden window (closed to the
+// Dock, minimized, covered, a tab behind others: document.hidden) draws nothing:
+// the reading it holds takes the change in, the watches a still board runs go on
+// (the chime, the pop-ups, the update, the settings), and the change is drawn
+// once, in slices, at the first reading after the window is shown, which the
+// line asks for as it is shown (deskOwed). A ring that lands in a panel's run or
+// a page turn (cardsMoving in card-logic.js) is put off a moment and tried again,
+// never dropped, since the change it brings has to be drawn; one reading at a
+// time, at most one started by a ring each second.
 //
 // While the line is down, and until the first line comes, the timed refresh
 // runs exactly as it did before there was a line (deskTimed), and it stops when
@@ -13083,7 +13104,7 @@ function deskTick(){
 // keeps the timed refresh for good
 const deskLine = typeof BoardLine === "object" ? BoardLine.connect({
   held: () => deskHeld ? deskHeld.rev : null,
-  read: () => document.hidden ? poll() : poll(true),
+  read: () => poll(true),
   moving: cardsMoving,
   failed: () => pollFails > 0,
   up: () => deskTimed(false),

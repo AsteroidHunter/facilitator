@@ -381,6 +381,43 @@ test("a timed reading of a board standing still is DESK_SAME, and any change is 
   await sameAsWhole(field, "a timed reading after a changed setting");
 });
 
+test("a kept reading (a window nobody can see) takes any change in, copies nothing and owes a draw; the clock alone owes none", async () => {
+  const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
+  const fetchBoard: DeskLeanReadsFetch = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
+  const fresh = () => {
+    const ctx = vm.createContext({ MessageChannel, fetch: fetchBoard });
+    vm.runInContext(block + "\nglobalThis.probe = { readState, DESK_SAME, get held(){ return deskHeld; }, get owed(){ return deskOwed; } };", ctx);
+    return ctx.probe;
+  };
+  const probe = fresh();
+  await probe.readState();
+  // an agent the tests above had listening may still be going quiet on the board,
+  // which is a change; once that has settled only the clock moves
+  let still = null;
+  for (let n = 0; n < 20 && still !== probe.DESK_SAME; n++){
+    await new Promise(r => setTimeout(r, 300));
+    still = await probe.readState(true);
+  }
+  assert.equal(still, probe.DESK_SAME, "the board did not settle");
+  assert.equal(probe.owed, false, "a reading that was not kept owes a draw");
+  // a changed card: taken into the reading held, handed on as DESK_SAME, a draw owed
+  await post("/title?box=m62", "Changed while nobody could see");
+  assert.equal(await probe.readState(true, null, true), probe.DESK_SAME, "a kept reading was copied and handed on");
+  const card = probe.held.reading.boxes.find((b: { id: string, title: string }) => b.id === "m62");
+  assert.equal(card.title, "Changed while nobody could see", "the reading held did not take the change in");
+  assert.equal(probe.owed, true, "a kept reading that brought a change owes no draw");
+  // a plain reading after it is the whole reading, as it always was
+  await sameAsWhole(await probe.readState(), "a plain reading after a kept one");
+  // a kept reading that moved only the clock: DESK_SAME, nothing owed
+  const clockOnly = fresh();
+  await clockOnly.readState();
+  const nowWas = clockOnly.held.reading.now;
+  await new Promise(r => setTimeout(r, 1100));
+  assert.equal(await clockOnly.readState(true, null, true), clockOnly.DESK_SAME);
+  assert.ok(clockOnly.held.reading.now > nowWas, "the reading held did not take the new clock in");
+  assert.equal(clockOnly.owed, false, "a kept reading that moved only the clock owes a draw");
+});
+
 test("a field the board sends again as the page holds it is no change, and one it sends changed is", async () => {
   const p = page();
   await p.read();
