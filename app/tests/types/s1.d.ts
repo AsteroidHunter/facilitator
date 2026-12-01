@@ -134,12 +134,14 @@ interface BoardLineTargetInfo {
 // one background tab board-line-browser.test made (Browser.tab): its target, the
 // requests it has sent and when, a function (or its source) run in the page on an
 // argument with its value handed back, a wait for such a function to come true that
-// answers when it did, and how many readings of /state it has made since a time
+// answers when it did, a show (the tab drawn as on screen, by focus emulation) and
+// how many readings of /state it has made since a time
 interface BoardLineTab {
   targetId: string;
   requests: { url: string; at: number }[];
   eval(fn: string | ((arg: any) => unknown), arg?: unknown): Promise<any>;
   until(fn: string | ((arg: any) => unknown), what: string, ms?: number, arg?: unknown): Promise<number>;
+  show(): Promise<void>;
   reads: (since: number) => number;
 }
 
