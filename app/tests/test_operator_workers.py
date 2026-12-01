@@ -1556,6 +1556,8 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.prompts_seen()[sent:], [])
         self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
         self.assertEqual(orchestrator.live_cards(), {card})
+        # the card is green only for work the dropped network stopped: listed, waiting for the internet, no work running
+        self.assertEqual(orchestrator.live_split(), ({card}, {card}, set()))
         self.assertFalse(orchestrator._nothing_running(hold=False))
         self.assertIn("_dropped", [name for name, _ in orchestrator._blockers(False)])
         self.assertEqual(self.workers_recorded(lane), [], "no result is kept for it")
@@ -1573,6 +1575,8 @@ class Workers(unittest.TestCase):
         self.assertIn("- alpha (agent ID a1)", told)
         self.assertNotIn("Facilitator quit", told)
         self.assertTrue(until(lambda: told in self.prompts_seen(), 30), (self.prompts_seen()[-2:], mine.notes[-5:]))
+        # from the telling turn on the card is not waiting for the internet: the agent works on it
+        self.assertEqual(mine._running[lane].live_split()[1], set())
         # exactly one message, and no "check the result"
         self.assertEqual(self.prompts_seen()[sent:], [told])
         # the fake carries it on: a new run of the same task, which the record names, for the same card

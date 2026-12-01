@@ -751,6 +751,62 @@ class GreenTotal(unittest.TestCase):
         self.tick(2)
         self.assertEqual(self.total("m1"), 2.0)
 
+    # -- an outage: work a dropped network stopped
+    def test_a_card_the_list_names_waiting_stays_green_with_its_clock_held(self):
+        """A worker a dropped network stopped (the operator lists its card as waiting): the card stays
+        green, both readings carry the same moment it was held, and the faces show the total standing still;
+        once the worker is carried on the clock counts again from there."""
+        self.live("m1")
+        self.tick(10)
+        self.live("m1", waiting=["m1"])
+        self.tick(30)
+        desk, phone = self.readings("m1")
+        self.assertGreater(desk["greenStop"], 0)
+        self.assertEqual(desk["greenStop"], phone["greenStop"])
+        self.assertTrue(desk["bg"], "a card held for the internet is still green")
+        self.assertEqual(self.total("m1"), 10.0)
+        self.live("m1")
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 15.0)
+        self.assertEqual(self.readings("m1")[0]["greenStop"], 0)
+
+    def test_a_held_card_stays_held_across_a_board_restart_until_the_operators_first_list(self):
+        self.live("m1")
+        self.tick(10)
+        self.live("m1", waiting=["m1"])
+        self.tick(5)
+        self.restart(down=2)
+        self.tick(1)
+        self.assertEqual(self.total("m1"), 10.0, "the board counted the outage before the operator's first list")
+        self.live("m1", waiting=["m1"])
+        self.tick(3)
+        self.assertEqual(self.total("m1"), 10.0)
+
+    def test_the_agents_turn_on_a_held_card_counts(self):
+        """The message that tells the agent of its cut-off workers is the agent's own work: the card
+        counts again while the lane holds it."""
+        self.live("m1")
+        self.tick(10)
+        self.live("m1", waiting=["m1"])
+        self.tick(5)
+        self.claim("m1")
+        self.tick(4)
+        self.assertEqual(self.total("m1"), 14.0)
+
+    def test_a_waiting_id_that_is_not_on_the_list_is_ignored_and_one_of_another_shape_is_a_400(self):
+        self.live("m1", waiting=["m2", "nope"])
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 5.0, "a waiting id that is not a listed card held another card")
+        self.assertIsNone(self.total("m2"))
+        for told in ({"waiting": "m1"}, {"waiting": [1]}, {"waiting": [""]}, {"waiting": ["x" * (S.LIVE_ID_MAX + 1)]},
+                     {"waiting": ["m1"] * (S.LIVE_WORK_MAX + 1)}, {"waiting": {"m1": 1}}):
+            with self.subTest(told=str(told)[:40]):
+                self.seq += 1
+                body = json.dumps({"run": self.run_id, "seq": self.seq, "cards": ["m1"], **told}).encode()
+                status, said = self.agent("POST", "/live-work", "project=facilitator", body)
+                self.assertEqual(status, 400, said)
+                self.assertIn("waiting", said["error"])
+
     # -- sections and the Bin
     def test_green_through_doing_deferred_and_done_reads_30_and_ends_there(self):
         self.live("m1")

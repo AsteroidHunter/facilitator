@@ -1515,16 +1515,22 @@ function shortAge(ts: number){
 // moment the board says the card turned green (its greenTs, which it moves back
 // by the time the card has worked before, so the clock shows the time worked in
 // all) and kept moving by the same interval; a card the board gives no greenTs
-// keeps its spinner.
+// keeps its spinner. a card the board holds while only a dropped network keeps it
+// green (greenStop) shows the same total standing still.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
 const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
 let spinFrame = 0, spinTimer: number | null = null;
 const spinGreen = new Map<string, number>();    // card id -> the greenTs its last reading carried
+const spinStop = new Map<string, number>();     // card id -> the greenStop its last reading carried, while it is held
 function spinNote(b: PageBox | null | undefined){
   if (!b || !b.id) return;
   if (typeof b.greenTs === "number"){
     if (b.greenTs > 0) spinGreen.set(b.id, b.greenTs);
     else spinGreen.delete(b.id);
+    // a card green only for workers a dropped network stopped is held: its clock stands at the moment the board
+    // held it, and counts again from there once a reading comes with no such moment
+    if (b.greenTs > 0 && typeof b.greenStop === "number" && b.greenStop > 0) spinStop.set(b.id, b.greenStop);
+    else spinStop.delete(b.id);
   }
 }
 // the time a card has been green, as a clock: hours, a colon and two-digit
@@ -1579,7 +1585,7 @@ function clockText(el: Element, text: string){
 }
 // what a green row's slot shows: the clock once it has been green long enough, else the frame
 function spinGlyph(id: string){
-  return greenClock(spinGreen.get(id), Date.now() / 1000) || SPIN_FRAMES[spinFrame];
+  return greenClock(spinGreen.get(id), spinStop.get(id) || Date.now() / 1000) || SPIN_FRAMES[spinFrame];
 }
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working");

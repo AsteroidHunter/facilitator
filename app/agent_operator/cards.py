@@ -2177,7 +2177,7 @@ def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
     return ticket, True
 
 
-def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None, events=None):
+def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None, events=None, waiting=None):
     """Tell the board, whole, which cards of the lane have work running
     (POST /live-work): the board makes exactly those cards' flags up and every
     other card of the lane's down, so which cards are green is the operator's
@@ -2186,7 +2186,8 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None,
     twice for what it is (stale). turns and events are the rules' view of the
     same moment (events and rules in the board's server.py): the cards a turn
     of the agent is open on, and what started or ended since the last list the
-    board took, each with its n. (said, known): said is the board's answer
+    board took, each with its n. waiting is the listed cards that are green only
+    for workers a network drop killed: the board holds their time. (said, known): said is the board's answer
     when it took the list, {"ok": true, "cards": [the ids it took]}, or
     {"ok": true, "stale": true}; known is False, with no answer, for a 404 or a
     403, sealed or not (an Unsealed with that status too): a board older than
@@ -2200,6 +2201,8 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None,
         sent["turns"] = sorted(turns)       # the cards a turn is open on, for the board's rules (card.settled)
     if events:
         sent["events"] = list(events)       # turns and workers that started or ended, each once by its n
+    if waiting:
+        sent["waiting"] = sorted(waiting)   # the listed cards green only for workers a network drop killed
     body = json.dumps(sent).encode("utf-8")
     try:
         status, said = board.call("POST", "/live-work", {"project": lane}, body=body, timeout=timeout)

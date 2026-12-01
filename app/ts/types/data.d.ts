@@ -144,6 +144,9 @@ interface BoardBox {
   // while it is not green (_green_since): the pages show the time since it, in place of the
   // spinner, once the card has been green two minutes, so the clock is the time worked in all
   greenTs: number;
+  // when the board held the card, in seconds, and 0 while it is not held: green only for workers a dropped
+  // network stopped, so the pages count to this moment and the same total stands still (_green_held)
+  greenStop?: number;
   testing: boolean;
   // when the reader pinned the card to the top of its list, 0 while it is not pinned (POST /pin)
   pinnedTs?: number;
@@ -444,6 +447,8 @@ interface PhoneBox {
   state: CardShownState;
   // as on the board's card (_green_since)
   greenTs: number;
+  // as on the board's card (_green_held)
+  greenStop?: number;
   magic?: CardMagic;
   testing: boolean;
   // as on the board's card (POST /pin)

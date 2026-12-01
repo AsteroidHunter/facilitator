@@ -551,7 +551,12 @@ Endpoints:
                                or "ended", "id": the worker's, "how": for a
                                worker's end, finished, stopped or cut off}],
                                an event whose n is not above the last taken
-                               being one already taken. Answers {"ok": true,
+                               being one already taken, and "waiting": [the
+                               cards of the list that are green only for workers
+                               a dropped network stopped, at most 500, ids of the
+                               list only; none is left off], which the board
+                               keeps green with their time held (greenStop)
+                               until the operator lists them without it. Answers {"ok": true,
                                "cards": [the ids it took: cards of the lane on
                                the board, sorted], "replies": {each id it
                                took: that card's last reply's id, "" for a
@@ -6374,6 +6379,7 @@ def _bin_box(box: dict) -> None:
     # a card in the Bin is green nowhere, so its open stretch ends into the
     # total the card keeps; one restored under a live flag carries on from there
     _stretch_close(box, time.time())
+    box.pop("green_held", None)
     # and so does its pin: a card brought back from the Bin comes back unpinned
     box.pop("pinned_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
@@ -6464,7 +6470,9 @@ def _section_name(card: dict) -> str:
 #
 # A ticket's record: id, kind, project (its lane), ts (made), by (board, agent or
 # operator), agent (the code name, when one made it), green_ts (its current green
-# stretch began), green_sum (its earlier stretches, in seconds), ended (a
+# stretch began; none while a turn ticket is held, listed by the operator as
+# waiting for the internet, which a card records as green_held, a card field
+# only), green_sum (its earlier stretches, in seconds), ended (a
 # request: when it stopped being current; a turn ticket: when its last stretch
 # closed); a request ticket also host, start, prev (the request before it on the
 # host), merged (the request it was joined into), joined (the requests joined into
@@ -8173,6 +8181,29 @@ GREEN_SLEPT = 5.0   # seconds the wall clock may run ahead of the lane's clock b
 _green_clocks: tuple | None = None   # (wall clock, lane clock) at _green_track's last look, this run only
 
 
+def _green_held(b: dict) -> bool:
+    """Whether the card is green only for workers a dropped network stopped:
+    its lane's list names it as waiting, its flag counts (_flag_live) and no
+    confirmed claim paints it, so the agent's own turn on it counts. Before the
+    lane's first list of this run, a card saved held stays held under the same
+    two conditions, so a board restart does not count the outage until the
+    operator's first list. Callers hold _lock."""
+    listed = _live_work.get(b.get("project", "facilitator"))
+    if listed is None:
+        return bool(b.get("green_held")) and _flag_live(b) and not _claim_paints(b)
+    return b["id"] in listed.get("waiting", ()) and _flag_live(b) and not _claim_paints(b)
+
+
+def _ticket_held(t: dict, cards: dict) -> bool:
+    """_green_held for a hidden ticket: a request ticket while its host is held,
+    a turn ticket while its lane's list names it as waiting. Callers hold _lock."""
+    if t.get("kind") == "request":
+        host = cards.get(t.get("host"))
+        return host is not None and _green_held(host)
+    listed = _live_work.get(_ticket_lane(t))
+    return listed is not None and t["id"] in listed.get("waiting", ())
+
+
 def _green_slept(now: float) -> bool:
     """The Mac slept since the last look when the wall clock ran ahead of the
     lane's clock, which stands still in sleep: every open stretch, of a card or
@@ -8233,7 +8264,10 @@ def _green_track(now: float | None = None) -> bool:
     moves the start back by the total). A card shown green with no green_ts is
     stamped now; one that is not green has its stretch closed into green_sum
     (_stretch_close), so a card that drops out of green and turns green again
-    carries on from its total. A Mac that slept moves every open stamp forward
+    carries on from its total. A card that is green only for workers a dropped
+    network stopped (_green_held) stays green with its stretch closed and
+    green_held set to when, so its clock stands still until it is carried on.
+    A Mac that slept moves every open stamp forward
     by the sleep first (_green_slept), so the sleep is never counted. Green is
     worked out from many facts at once (a flag, a claim, a state, the lane
     staying in touch), so it is read here, in the one place every change is
@@ -8243,12 +8277,21 @@ def _green_track(now: float | None = None) -> bool:
     now = time.time() if now is None else now
     moved = _green_slept(now)
     for b in _state["boxes"]:
-        if _green_shown(b):
+        if _green_shown(b) and not _green_held(b):
+            if b.pop("green_held", None) is not None:
+                moved = True
             if not b.get("green_ts"):
                 b["green_ts"] = now
                 moved = True
-        elif "green_ts" in b:
+            continue
+        if "green_ts" in b:
             _stretch_close(b, now)
+            moved = True
+        if _green_shown(b):
+            if not b.get("green_held"):
+                b["green_held"] = now
+                moved = True
+        elif b.pop("green_held", None) is not None:
             moved = True
     # the hidden tickets the same way (_ticket_green): a stretch that begins is
     # dated, one that ends is added to the ticket's time (_ticket_close), and the
@@ -8256,7 +8299,7 @@ def _green_track(now: float | None = None) -> bool:
     # stretch closing is when it ended
     cards = {b["id"]: b for b in _state["boxes"]}
     for t in _tickets():
-        if _ticket_green(t, cards):
+        if _ticket_green(t, cards) and not _ticket_held(t, cards):
             if not t.get("green_ts"):
                 t["green_ts"] = now
                 if t.get("kind") != "request":
@@ -8289,19 +8332,25 @@ def _ticket_green(t: dict, cards: dict | None = None) -> bool:
 def _green_since(b: dict) -> float:
     """What the pages count a card's green time from (greenTs): the card's
     green_ts less its total, green_sum, so the clock shows the time worked in
-    all, every phase and handoff added up and the pauses left out. An Omni
+    all, every phase and handoff added up and the pauses left out. A card held
+    for the internet (green_held) counts to the moment it was held, which the
+    reading sends as greenStop, so its clock stands still. An Omni
     ticket keeps its per-request clock instead: its current request's own
     stretch start less the time that request worked before (an agent said, with
     as=same, that the person's go carries the request on), and with no such
     request the bare stretch, never the card's own total. Both readings use it,
     so the Mac and the phone agree. Callers hold _lock."""
-    since = b.get("green_ts", 0)
+    held = b.get("green_held", 0)
+    since = b.get("green_ts") or held
     if not since:
         return 0
     if _omni_number(b.get("title", "")) is not None:
         t = _ticket(b.get("request"))
-        if t is not None and t.get("kind") == "request" and t.get("host") == b["id"] and t.get("green_ts"):
-            return t["green_ts"] - t.get("green_sum", 0.0)
+        if t is not None and t.get("kind") == "request" and t.get("host") == b["id"]:
+            if t.get("green_ts"):
+                return t["green_ts"] - t.get("green_sum", 0.0)
+            if held:
+                return held - t.get("green_sum", 0.0)
         return since
     return since - b.get("green_sum", 0.0)
 
@@ -10073,8 +10122,10 @@ def _phone_box(b: dict) -> dict:
         # since it, in place of the spinner, after the spinner's first two minutes.
         # It reads as much earlier as the card has worked before, so the clock
         # shows the time worked in all (an Omni ticket's, its current request's
-        # alone: _green_since)
-        "greenTs": _green_since(b),
+        # alone: _green_since). greenStop is when the card was held, 0 while it
+        # is not: green only for workers a dropped network stopped, the faces
+        # count to that moment and show the same total standing still
+        "greenTs": _green_since(b), "greenStop": b.get("green_held", 0),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -10463,8 +10514,9 @@ def _ui_state() -> dict:
                 "state": _shown(b),
                 # when the card turned green, 0 while it is not (_green_track),
                 # read earlier by the time the card has worked before, so the
-                # clock shows the time worked in all (_green_since)
-                "greenTs": _green_since(b),
+                # clock shows the time worked in all (_green_since); greenStop is
+                # the moment it was held for the internet, 0 while it is not
+                "greenTs": _green_since(b), "greenStop": b.get("green_held", 0),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
@@ -19043,6 +19095,11 @@ def _post_live_work(q: Query, text: str):
     if not isinstance(events, list) or len(events) > LIVE_EVENTS_MAX or not all(_operator_event_ok(e) for e in events):
         return 400, {"error": f"events is at most {LIVE_EVENTS_MAX} of {{n, card, what (worker or turn), state "
                               "(started or ended), id, how (for a worker's end)}"}
+    waiting = told.get("waiting", [])
+    if not isinstance(waiting, list) or len(waiting) > LIVE_WORK_MAX \
+            or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in waiting):
+        return 400, {"error": "waiting is the list of the lane's card ids whose only work is workers a dropped "
+                              "network stopped"}
     listed = set(ids)
     with _lock:
         last = _live_work.get(project)
@@ -19053,7 +19110,8 @@ def _post_live_work(q: Query, text: str):
         # turnsTold: the operator tells the cards its turns are open on (51 and later); for one that does not,
         # a card settles at the reply that ends its turn (_post_reply)
         _live_work[project] = {"run": run, "seq": seq, "at": _lane_now(), "cards": listed, "turns": set(turns),
-                               "turnsTold": "turns" in told, "n": last["n"] if again else 0}
+                               "turnsTold": "turns" in told, "n": last["n"] if again else 0,
+                               "waiting": set(waiting) & listed}
         moved = _operator_events(project, events, _live_work[project])
         taken = []
         for b in _state["boxes"]:

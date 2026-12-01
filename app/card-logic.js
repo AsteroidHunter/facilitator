@@ -11782,7 +11782,8 @@ function histDraw(el, id, list, step){
 // the board moves greenTs back by the time the card has worked before, so the
 // clock shows the time worked in all, every phase and handoff added up; a card
 // that drops out of green and turns green again carries on from that total, and
-// one the board gives no greenTs keeps its spinner.
+// one the board gives no greenTs keeps its spinner. a card the board holds while
+// only a dropped network keeps it green (greenStop) shows the same total standing still.
 // the ticket and the card's own spinner draw that one clock from that one function
 // (spinGlyph and clockText), so they can never read differently.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
@@ -11797,12 +11798,17 @@ function spinRowsWhen(shown){ spinRowsShown = shown; }
 const spinStarts = new Map();   // card id -> the tick it was first drawn working (no ts)
 const spinTs = new Map();       // card id -> the ts its last reading carried
 const spinGreen = new Map();    // card id -> the greenTs its last reading carried
+const spinStop = new Map();     // card id -> the greenStop its last reading carried, while it is held
 function spinNote(b){
   if (!b || !b.id) return;
   if (typeof b.ts === "number" && b.ts > 0) spinTs.set(b.id, b.ts);
   if (typeof b.greenTs === "number"){
     if (b.greenTs > 0) spinGreen.set(b.id, b.greenTs);
     else spinGreen.delete(b.id);
+    // a card green only for workers a dropped network stopped is held: its clock stands at the moment the board
+    // held it, and counts again from there once a reading comes with no such moment
+    if (b.greenTs > 0 && typeof b.greenStop === "number" && b.greenStop > 0) spinStop.set(b.id, b.greenStop);
+    else spinStop.delete(b.id);
   }
 }
 // the time a card has been green, as a clock: hours, a colon and two-digit
@@ -11824,7 +11830,7 @@ function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now()
 // clock once it has been green two minutes, else the frame
 function spinGlyph(id, b){
   spinNote(b);
-  return greenClock(spinGreen.get(id), spinClock() / 1000) || spinFrameOf(id);
+  return greenClock(spinGreen.get(id), spinStop.get(id) || spinClock() / 1000) || spinFrameOf(id);
 }
 // a clock is drawn as its hours, a colon of its own and its minutes, so that the
 // colon alone can fade each second (.colon in the style sheet) while the digits stay

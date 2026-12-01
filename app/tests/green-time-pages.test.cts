@@ -248,6 +248,65 @@ test("a card that drops out of green and turns green again is counted from the n
   at(12 * MIN + 30);  assert.equal(spinGlyph("s4"), "0:02", "counted from the new date, not the old one");
 });
 
+// the board moves greenTs back by the time the card worked before, so a card that has just turned green
+// again shows its total at once; a held card (greenStop, set while only a dropped network keeps it green)
+// shows its total standing still
+test("a greenTs moved back by an earlier total shows the clock on the first frame of a card that has just turned green again", () => {
+  at(0);
+  const again = { id: "s5", ts: START, greenTs: START - 30 * MIN, state: "working", bg: true };
+  assert.equal(spinGlyph("s5", again), "0:30", "the ticket shows the total at once, not the spinner");
+  const spin = spinner("s5");
+  spin.classList.toggle("on", false);
+  cardSpinning(again);
+  setCardSpinner(spin, true);
+  assert.equal(spin.dataset.f, "0:30", "and so does the card's top");
+  assert.ok(spin.classList.contains("timed"));
+  // a card that has worked a minute in all is under the spinner's two minutes still
+  assert.ok(isFrame(spinGlyph("s5b", { id: "s5b", ts: START, greenTs: START - 60 })));
+});
+
+test("a reading with greenStop holds the clock while time passes, and the next reading without it counts again", () => {
+  at(0);
+  const held = { id: "s6", ts: START, greenTs: START - 10 * MIN, greenStop: START };
+  assert.equal(spinGlyph("s6", held), "0:10");
+  at(30 * MIN);
+  assert.equal(spinGlyph("s6"), "0:10", "the timer asks with the id alone and reads the held moment it was last given");
+  // carried on at the 30 minute mark: the reading has no greenStop and its start is moved back by the 10 minutes
+  assert.equal(spinGlyph("s6", { id: "s6", ts: START, greenTs: START + 20 * MIN }), "0:10");
+  at(35 * MIN);
+  assert.equal(spinGlyph("s6"), "0:15", "it counts again from the total");
+  // held under two minutes in all: the spinner has the slot still
+  assert.ok(isFrame(spinGlyph("s7", { id: "s7", ts: START, greenTs: START + 35 * MIN - 60, greenStop: START + 35 * MIN })));
+  // held again, and then the board says the card is not green: the hold goes with its date
+  spinGlyph("s6", { id: "s6", ts: START, greenTs: START + 35 * MIN - 600, greenStop: START + 35 * MIN });
+  at(50 * MIN);
+  assert.equal(spinGlyph("s6"), "0:10");
+  spinGlyph("s6", { id: "s6", ts: START, greenTs: 0 });
+  assert.ok(isFrame(spinGlyph("s6")), "a card that is not green keeps no hold");
+});
+
+test("the interval keeps a held row and the card's top standing still, and moves them on once the hold ends", () => {
+  rows = [row("t2")]; cards = [spinner("t2")];
+  at(0);
+  const held = { id: "t2", ts: START - 7200, greenTs: START - 10 * MIN, greenStop: START, state: "working", bg: true } as Partial<BoardBox>;
+  spinGlyph("t2", held);
+  syncSpinner();
+  const tick = (seconds: number) => { at(seconds); ticker!(); };
+  tick(30 * MIN);
+  assert.equal(rows[0].age.textContent, "0:10");
+  settle();
+  assert.equal(cards[0].dataset.f, "0:10");
+  tick(90 * MIN);
+  assert.equal(rows[0].age.textContent, "0:10", "an hour on, the held row still reads the total");
+  // carried on at the 90 minute mark
+  spinGlyph("t2", { id: "t2", ts: START - 7200, greenTs: START + 80 * MIN, state: "working", bg: true } as Partial<BoardBox>);
+  tick(95 * MIN);
+  assert.equal(rows[0].age.textContent, "0:15");
+  rows = []; cards = [];
+  syncSpinner();
+  assert.equal(ticker, null);
+});
+
 // ---- the rows of both pages, drawn by their own painters -----------------------------
 function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
@@ -311,6 +370,12 @@ for (const where of ["desktop", "phone"] as const) {
     const done = { id: "r8", title: "Done card", project: "lane", done: true, state: "done", ball: "you", replies: 1,
                    agentTs: START - 3 * 3600, pending: 0, pendingStamps: [], greenTs: 0 } as Partial<BoardBox>;
     assert.equal(age(where, done), "3h");
+  });
+
+  test(`${where}: a held row shows the total standing still, and a row that turned green again shows its total at once`, () => {
+    at(40 * MIN);
+    assert.equal(age(where, working("r10", { greenTs: START - 10 * MIN, greenStop: START })), "0:10");
+    assert.equal(age(where, working("r11", { greenTs: START + 40 * MIN - 30 * MIN })), "0:30");
   });
 
   test(`${where}: a card put away while it works is still timed`, () => {
@@ -724,6 +789,22 @@ test("the page view's row shows the spinner for two minutes and then the clock, 
   pageRows = [];
   tick(48 * 3600 + 1);
   assert.equal(pageTicker, null, "with no green row the interval stops");
+});
+
+test("the page view's copy holds a clock while a reading carries greenStop and counts again without it", () => {
+  at(0);
+  page.spinNote({ id: "g3", greenTs: START - 10 * MIN, greenStop: START } as Partial<BoardBox>);
+  assert.equal(page.spinGlyph("g3"), "0:10");
+  at(30 * MIN);
+  assert.equal(page.spinGlyph("g3"), "0:10", "held: the same total however long it is held");
+  page.spinNote({ id: "g3", greenTs: START + 20 * MIN } as Partial<BoardBox>);
+  assert.equal(page.spinGlyph("g3"), "0:10", "carried on from its total");
+  at(35 * MIN);
+  assert.equal(page.spinGlyph("g3"), "0:15");
+  page.spinNote({ id: "g3", greenTs: START + 35 * MIN - 600, greenStop: START + 35 * MIN } as Partial<BoardBox>);
+  page.spinNote({ id: "g3", greenTs: 0 } as Partial<BoardBox>);
+  at(50 * MIN);
+  assert.ok(pageFrames.includes(page.spinGlyph("g3")), "a card that is not green keeps no hold");
 });
 
 test("the page view draws each green row from its date, and notes every card's date as it draws", () => {

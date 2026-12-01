@@ -191,13 +191,15 @@ class Tickets(unittest.TestCase):
         self.assertEqual(self.agent("POST", "/reply", f"box={bid}", text)[0], 200)
         time.sleep(0.005)
 
-    def live(self, cards=(), turns=None, events=None, project="facilitator"):
+    def live(self, cards=(), turns=None, events=None, project="facilitator", waiting=None):
         self.seq += 1
         body = {"run": RUN, "seq": self.seq, "cards": list(cards)}
         if turns is not None:
             body["turns"] = list(turns)
         if events is not None:
             body["events"] = events
+        if waiting is not None:
+            body["waiting"] = list(waiting)
         status, said = self.operator("POST", "/live-work", f"project={project}", json.dumps(body))
         self.assertEqual(status, 200, said)
         return said
@@ -419,6 +421,25 @@ class Tickets(unittest.TestCase):
         self.assertNotIn("ended", t)
         self.assertAlmostEqual(t["green_sum"], 600, delta=5)
         self.assertAlmostEqual(t["green_ts"], time.time(), delta=5)
+
+    def test_a_turn_ticket_the_list_names_waiting_holds_its_stretch_and_carries_on_when_listed_without_it(self):
+        tid = self.make()
+        self.live([tid])
+        self.backdate_green(tid, 600)
+        # its workers a dropped network stopped: green still, its clock held
+        self.live([tid], waiting=[tid])
+        t = self.ticket(tid)
+        self.assertEqual(t["flag"], True)
+        self.assertNotIn("green_ts", t)
+        self.assertAlmostEqual(t["green_sum"], 600, delta=5)
+        [row] = self.rows("ticket.time", box=tid)
+        self.assertAlmostEqual(row["to"] - row["from"], 600, delta=5)
+        # carried on: it counts again from there, its time kept
+        self.live([tid])
+        t = self.ticket(tid)
+        self.assertAlmostEqual(t["green_ts"], time.time(), delta=5)
+        self.assertAlmostEqual(t["green_sum"], 600, delta=5)
+        self.assertNotIn("ended", t)
 
     def test_a_lapsed_list_and_a_quiet_lane_take_a_tickets_flag_down(self):
         tid = self.make()

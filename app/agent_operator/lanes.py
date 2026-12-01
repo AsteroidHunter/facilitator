@@ -1166,6 +1166,12 @@ nothing. The operator's end tells every lane's list empty (close_all), and after
 restart of the board the next poll's connection tells every list again
 (live_resend).
 
+Waiting for the internet. Orchestrator.live_split gives the list together with the cards
+that are on it only for workers a network drop killed (_dropped) and that nothing else
+names; the list carries them as waiting, and a change in them alone sends a list at once.
+The board keeps those cards green and holds their time, which counts again once the agent
+carries the workers on.
+
 What the board's rules hear. The same call carries the rules' facts, so there is no
 second report: the cards a turn of the agent is open on (Orchestrator.live_turns),
 and each time a worker or a turn on a card started or ended, one fact with the next
@@ -3478,6 +3484,9 @@ class Orchestrator:
             # work this turn started is on the board's list of cards with work running before its reply is posted,
             # so the reply lands under the green and the person is handed the card when the work ends
             self._live_flush()
+            # and the sender looks at the lane the moment the turn is over, so a server's count of the time its agent
+            # works on the card stops there and not at the next round
+            self._live()
             return turn
 
         def ask(text):
@@ -4250,8 +4259,15 @@ class Orchestrator:
         return (self.table.get(self.agent) or {}).get("late_work") == agents.LATE_WAKE
 
     def live_cards(self):
-        """The cards of this lane with work running now, as the board is told them (Lanes sends the lists, see the
-        top of this file): the card of each worker (a subagent running, a paused one included; one whose card the
+        """The cards of this lane with work running now, as the board is told them: the first of live_split's
+        three sets."""
+        return self.live_split()[0]
+
+    def live_split(self):
+        """(live, waiting, running): one look at the lane's work, as three sets of cards.
+
+        live is the cards of this lane with work running now, as the board is told them (Lanes sends the lists, see
+        the top of this file): the card of each worker (a subagent running, a paused one included; one whose card the
         board has not said yet counts for no card, so a worker named for card B never shows on the card of the
         turn that started it), of each result not posted yet (pending or posting, its card known), of each worker a network drop killed that the
         agent is not told to carry on yet (_dropped), of each card
@@ -4261,11 +4277,22 @@ class Orchestrator:
         message telling the agent of cut-off workers, or of work that ended); less the card a request for the
         person's OK is asked on, which is the person's turn. A turn under the lane's claim is not on it: the claim
         already keeps its card green. Each source is read under its own lock, one after the other; a card that
-        slips between two reads is held by the sender's settle (LIVE_SETTLE). Empty once the agent is ending."""
+        slips between two reads is held by the sender's settle (LIVE_SETTLE). Empty once the agent is ending.
+
+        waiting is the cards of live that are there only for workers a network drop killed (_dropped) and that
+        nothing else names: no worker running, no result posting, and no turn of the agent's about the cut-off
+        workers (_tell_dropped_card). Their green is the board's to hold, as no work runs on them until the
+        connection is back.
+
+        running is the cards with work really running now, for a server's count of the time its agent works on each
+        card: a worker (running or paused), a card being told of an end, late work, a command after its turn, the
+        hidden ticket of an open turn and the card of every turn still running (claim turns and message turns
+        alike). Not a result that only waits to be posted, not a worker that only waits for the internet and not a
+        turn that ended whose reply waits to be posted: none of those is work on bob's side of the link."""
         if self.stopping.is_set():
-            return set()
+            return set(), set(), set()
         self._reconcile()
-        live, asking = set(), None
+        live, running, dropped, asking = set(), set(), set(), None
         with self._ask_lock:
             for key, one in self._workers.items():
                 with self._bind_lock:
@@ -4274,26 +4301,37 @@ class Orchestrator:
                     continue
                 card = self._card_for(key, one.get("id"), one["tag"], wait=False)
                 if card is not None:
-                    live.add(card)
-                    live.update(self._also_cards(key, one))
+                    both = {card} | set(self._also_cards(key, one))
+                    live.update(both)
+                    running.update(both)
             live.update(r.card for r in self._results
                         if r.state in ("pending", "posting") and r.card is not None and r.later is None)
-            live.update(one["card"] for one in self._dropped)
-            live.update(card for card, count in self._telling.items() if count > 0)
-            live.update(card or self._last_card for card, _, _ in self._late_work if card or self._last_card)
+            dropped.update(one["card"] for one in self._dropped)
+            told = {card for card, count in self._telling.items() if count > 0}
+            late = {card or self._last_card for card, _, _ in self._late_work if card or self._last_card}
+            live.update(told, late)
+            running.update(told, late)
             if self._asking is not None:
                 asking = self._asking.card
         with self._handed_lock:
             live.update(h.card for h in self._open_hands if h.mine is None and h.recorded and not h.finished)
+            running.update(h.card for h in self._open_hands if h.card and h.open())
         client = self.client
         # the hidden ticket of every turn open now (a subagent started in a message with no card made one): green
         # while the turn runs, and while a worker tied to it does (above)
-        live.update(self._open_tickets())
+        tickets = self._open_tickets()
+        live.update(tickets)
+        running.update(tickets)
         if client is not None and self._late_work_wakes():
-            live.update(tag.card or getattr(tag, "ticket", None) for tag in client.open_call_tags(workers=False)
-                        if isinstance(tag, _Hand) and not tag.open() and (tag.card or getattr(tag, "ticket", None)))
-        live.discard(asking)
-        return live
+            after = {tag.card or getattr(tag, "ticket", None) for tag in client.open_call_tags(workers=False)
+                     if isinstance(tag, _Hand) and not tag.open() and (tag.card or getattr(tag, "ticket", None))}
+            live.update(after)
+            running.update(after)
+        waiting = dropped - live
+        live.update(dropped)
+        for each in (live, waiting, running):
+            each.discard(asking)
+        return live, waiting, running
 
     def replies_seen(self, replies):
         """The board's answer to a list of cards with work running names the last reply of each card it took
@@ -8139,6 +8177,7 @@ class Lanes:
         self._work_n = {}               # lane -> the n of the last fact made, counted from 1 within this run
         self._live_seq = {}             # lane -> the seq of the last list sent
         self._live_sent = {}            # lane -> the cards of the last list the board took
+        self._live_waiting = {}         # lane -> the cards of it that only wait for the internet, as the board took them
         self._live_out = {}             # lane -> {card: when it left the list}, told gone once LIVE_SETTLE has passed
         self._live_dirty = set()        # lanes whose list may have changed since the sender last looked
         self._live_tick = 0
@@ -10089,7 +10128,14 @@ class Lanes:
                 out = self._live_out.setdefault(lane, {})
             mine = running.get(lane)
             try:
-                current = mine.live_cards() if mine is not None and not mine.stopping.is_set() else set()
+                current, waiting = set(), set()
+                if mine is not None and not mine.stopping.is_set():
+                    split = getattr(mine, "live_split", None)
+                    if split is not None:
+                        current, waiting, _ = split()
+                    else:
+                        current = mine.live_cards()     # a stand-in that only lists its cards: nothing waits
+                waiting = waiting & current
             except Exception as problem:
                 self.note("could not tell which cards of lane %s have work running: unexpected %s"
                           % (lane, type(problem).__name__))
@@ -10112,7 +10158,7 @@ class Lanes:
                 else:
                     self._live_due.pop(lane, None)
             wanted = current | held
-            changed = sent is None or wanted != sent
+            changed = sent is None or wanted != sent or waiting != self._live_waiting.get(lane, frozenset())
             with self._live_cv:
                 facts = bool(self._work_out.get(lane))
             # facts go at once to a board that takes them; one that knows no such route hears the rounds alone
@@ -10121,9 +10167,9 @@ class Lanes:
                     self._live_done[lane] = marks.get(lane, 0)
                     self._live_cv.notify_all()
                 continue
-            self._live_tell(lane, wanted, now, marks)
+            self._live_tell(lane, wanted, now, marks, waiting)
 
-    def _live_tell(self, lane, wanted, now, marks):
+    def _live_tell(self, lane, wanted, now, marks, waiting=frozenset()):
         """One list on the wire for lane. True when the board took it. A list the board did not take is tried
         again after the usual BACKOFF; a board with no such route is told at the rounds only (one line in the log),
         and one with no such project is left out of the rounds until the lane runs again."""
@@ -10136,12 +10182,13 @@ class Lanes:
         except Exception:
             turns = set()
         try:
-            said, known = self._live_send(lane, wanted, turns=turns, events=facts)
+            said, known = self._live_send(lane, wanted, turns=turns, events=facts, waiting=waiting)
         except cards.Refused as problem:
             with self._live_cv:
                 self._work_out.pop(lane, None)
                 self._live_gone.add(lane)
                 self._live_sent.pop(lane, None)
+                self._live_waiting.pop(lane, None)
                 self._live_due.pop(lane, None)
                 self._live_done[lane] = marks.get(lane, 0)
                 self._live_cv.notify_all()
@@ -10181,6 +10228,7 @@ class Lanes:
                 told = True
                 self._live_old.discard(lane)
                 self._live_sent[lane] = frozenset(wanted)
+                self._live_waiting[lane] = frozenset(waiting)
                 self._live_done[lane] = marks.get(lane, 0)
                 self._live_cv.notify_all()
         if not known and not told:
@@ -10189,15 +10237,16 @@ class Lanes:
                       "keep the green (lane %s)" % lane)
         return known
 
-    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None):
-        """(said, known) of one list for lane, under the next seq, with the cards a turn is open on and the facts
-        for the board's rules when they are given."""
+    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None, waiting=None):
+        """(said, known) of one list for lane, under the next seq, with the cards a turn is open on, the facts
+        for the board's rules and the cards that only wait for the internet when they are given."""
         with self._live_send_lock:
             seq = self._live_seq[lane] = self._live_seq.get(lane, 0) + 1
             board = self._live_boards.get(lane)
             if board is None:
                 board = self._live_boards[lane] = board_of(self, lane)
-            more = {name: value for name, value in (("turns", turns), ("events", events)) if value is not None}
+            more = {name: value for name, value in (("turns", turns), ("events", events), ("waiting", waiting))
+                    if value is not None}
             return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout, **more)
 
     def _live_close(self, mine):

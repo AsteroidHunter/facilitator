@@ -90,7 +90,7 @@ DESK_CARD = {
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
-              "engine", "writing", "state", "greenTs", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
+              "engine", "writing", "state", "greenTs", "greenStop", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
 }
 PHONE_READING = {
@@ -108,7 +108,7 @@ PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
               "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "agentTs", "agent",
-              "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "magic",
+              "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "greenStop", "magic",
               "testing", "pinnedTs", "queuePos", "asks", "replyRefs"},
     "swept": {"bg"},
 }

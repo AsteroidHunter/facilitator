@@ -80,8 +80,9 @@ def tearDownModule():
     shutil.rmtree(L.LOGS, ignore_errors=True)
 
 
-async def ask(app, method, path, query="", body=b"", headers=None, remote=None):
-    """One request through app: (status, answer). remote is what the agent door puts on a request of a server's lane."""
+async def ask(app, method, path, query="", body=b"", headers=None, remote=None, server=None):
+    """One request through app: (status, answer). remote is what the agent door puts on a request of a server's lane;
+    server is the address it arrives on, when not the board's own port."""
     sent, given = [], [False]
 
     async def receive():
@@ -93,7 +94,7 @@ async def ask(app, method, path, query="", body=b"", headers=None, remote=None):
     async def send(message):
         sent.append(message)
 
-    scope = L.scope_of(method, path, query, headers, server=operator_link.SERVER_MARK if remote else None)
+    scope = L.scope_of(method, path, query, headers, server=operator_link.SERVER_MARK if remote else server)
     if remote:
         scope["facilitator.remote"] = remote
     await app(scope, receive, send)
@@ -203,6 +204,11 @@ class BoardSide(unittest.TestCase):
 
     def card(self, bid):
         status, board = self.page("GET", "/state")
+        self.assertEqual(status, 200)
+        return next(b for b in board["boxes"] if b["id"] == bid)
+
+    def phone_card(self, bid):
+        status, board = self.run_(ask(self.app, "GET", "/m/state", "", headers=L.PAGE_READ, server=("127.0.0.1", S.BRIDGE_PORT)))
         self.assertEqual(status, 200)
         return next(b for b in board["boxes"] if b["id"] == bid)
 
@@ -509,6 +515,33 @@ class BoardSide(unittest.TestCase):
         self.assertFalse(self.flag("m3"))
         self.assertTrue(self.flag("m4"))
 
+    def test_a_list_that_names_a_card_waiting_holds_its_clock_for_any_operator_and_through_the_door(self):
+        """waiting: the lane's cards green only for workers a dropped network stopped; the board keeps them
+        green and holds their time (greenStop), on this Mac's operator and on a server's alike."""
+        def told(project, cards_, waiting, **how):
+            self.seqs[project] = self.seqs.get(project, 0) + 1
+            body = json.dumps({"run": RUN, "seq": self.seqs[project], "cards": cards_, "waiting": waiting}).encode()
+            return self.agent("POST", "/live-work", "project=" + project, body, how.get("headers") or OPERATOR, how.get("remote"))
+        self.assertEqual(self.live(["m1"])[0], 200)
+        self.later(120)
+        self.assertEqual(self.card("m1")["greenStop"], 0)
+        self.assertEqual(told("facilitator", ["m1"], ["m1"])[0], 200)
+        held = self.card("m1")
+        self.assertEqual((held["bg"], held["state"]), (True, "working"), "a waiting card is still green")
+        self.assertGreater(held["greenStop"], 0)
+        self.assertEqual(self.phone_card("m1")["greenStop"], held["greenStop"])
+        # the next list that does not name it waiting takes the hold away
+        self.assertEqual(self.live(["m1"])[0], 200)
+        self.assertEqual(self.card("m1")["greenStop"], 0)
+        # a server's operator, through the door, for its own lane
+        door = {"lane": "demo", "server": "lab", "operator": True}
+        self.assertEqual(told("demo", ["m3"], ["m3"], headers=L.CURL, remote=door)[0], 200)
+        self.assertGreater(self.card("m3")["greenStop"], 0)
+        # a card the list does not name is not held by naming it waiting, and a list of another shape is a 400
+        self.assertEqual(told("demo", ["m3"], ["m1"], headers=L.CURL, remote=door)[0], 200)
+        self.assertEqual(self.card("m3")["greenStop"], 0)
+        self.assertEqual(told("demo", ["m3"], "m3", headers=L.CURL, remote=door)[0], 400)
+
     def test_a_server_lanes_agent_moves_a_worker_through_the_door_and_the_board_asks_that_servers_operator(self):
         door = {"lane": "demo", "server": "lab", "operator": True}
         asked = []
@@ -791,6 +824,74 @@ class CardList(unittest.TestCase):
         mine._asking = None
         self.assertEqual(mine.live_cards(), {"m1", "m2"})
 
+    # -- live_split: the same moment as three sets, the list, the cards that only wait for the internet, and the
+    # cards with work really running (a server's count)
+    def test_live_split_lists_a_dropped_worker_as_waiting_and_not_running(self):
+        mine = self.orchestrator()
+        mine._dropped.append({"card": "m1", "name": "beta", "id": "a1", "call": "toolu_1"})
+        self.assertEqual(mine.live_split(), ({"m1"}, {"m1"}, set()))
+        self.assertEqual(mine.live_cards(), {"m1"}, "live_cards is the first of the three, as it was")
+        # a worker of the same card that runs: the card is listed, running and not waiting
+        binding = lanes._Binding()
+        binding.done.set()
+        mine._bindings["toolu_2"] = binding
+        self.worker(mine, "toolu_2", lanes._Hand({"box": "m1"}, 1, "text"))
+        self.assertEqual(mine.live_split(), ({"m1"}, set(), {"m1"}))
+        del mine._workers["toolu_2"]
+        # a result still posting for the same card: listed, not waiting, not running
+        mine._results.append(lanes._Result("m1"))
+        self.assertEqual(mine.live_split(), ({"m1"}, set(), set()))
+        mine._results.clear()
+        # the message that tells the agent of the cut-off workers (a turn with no claim): the agent works on it
+        told = lanes._Hand({"box": "m1"}, None, "text")
+        told.turns = [SimpleNamespace(done=threading.Event())]
+        with mine._handed_lock:
+            mine._open_hands.add(told)
+        self.assertEqual(mine.live_split(), ({"m1"}, set(), {"m1"}))
+
+    def test_live_split_counts_work_running_and_leaves_out_what_only_waits_to_reach_the_board(self):
+        mine = self.orchestrator()
+        # a result waiting to post, and a turn that ended while its reply waits: listed, none of it running
+        mine._results.append(lanes._Result("m1"))
+        ended = lanes._Hand({"box": "m2"}, None, "text")
+        ended.turns = [SimpleNamespace(done=threading.Event())]
+        ended.turns[0].done.set()
+        with mine._handed_lock:
+            mine._open_hands.add(ended)
+        self.assertEqual(mine.live_split(), ({"m1", "m2"}, set(), set()))
+        # the turn the lane holds the claim for, while it runs: running, never on the list
+        claimed = lanes._Hand({"box": "m3"}, 3, "text")
+        claimed.turns = [SimpleNamespace(done=threading.Event())]
+        with mine._handed_lock:
+            mine._open_hands.add(claimed)
+        self.assertEqual(mine.live_split(), ({"m1", "m2"}, set(), {"m3"}))
+        claimed.finished = True
+        # a worker paused, a card being told of an end, and the hidden ticket of an open turn
+        binding = lanes._Binding()
+        binding.done.set()
+        mine._bindings["toolu_3"] = binding
+        self.worker(mine, "toolu_3", lanes._Hand({"box": "m4"}, 4, "text"), paused=True)
+        mine._telling["m5"] = 1
+        mine.client = SimpleNamespace(open_tags=lambda: [SimpleNamespace(ticket="h7")],
+                                      open_call_tags=lambda workers=True: [])
+        live, waiting, running = mine.live_split()
+        self.assertEqual((live, waiting, running), ({"m1", "m2", "m4", "m5", "h7"}, set(), {"m4", "m5", "h7"}))
+
+    def test_live_split_leaves_the_card_a_request_for_an_ok_is_asked_on_out_of_all_three(self):
+        mine = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        hand.turns = [SimpleNamespace(done=threading.Event())]
+        with mine._handed_lock:
+            mine._open_hands.add(hand)
+        mine._dropped.append({"card": "m1", "name": "beta", "id": "a1", "call": "toolu_1"})
+        mine._dropped.append({"card": "m2", "name": "beta", "id": "a2", "call": "toolu_2"})
+        # m1's claim turn is no source of the list: the board's own check, that a claim paints its card, decides
+        self.assertEqual(mine.live_split(), ({"m1", "m2"}, {"m1", "m2"}, {"m1"}))
+        mine._asking = lanes._Asking(SimpleNamespace(), "m1", hand)
+        self.assertEqual(mine.live_split(), ({"m2"}, {"m2"}, set()))
+        mine.stopping.set()
+        self.assertEqual(mine.live_split(), (set(), set(), set()))
+
     def test_an_agent_that_is_ending_has_nothing_on_the_list(self):
         mine = self.orchestrator()
         mine._results.append(lanes._Result("m1"))
@@ -824,6 +925,7 @@ class Sender(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.boards = {}
         self.cards = {}
+        self.waits = {}
         patch = mock.patch.object(lanes, "board_of", lambda owner, lane: self.boards.setdefault(lane, FakeBoard()))
         patch.start()
         self.addCleanup(patch.stop)
@@ -867,6 +969,51 @@ class Sender(unittest.TestCase):
         self.assertTrue(until(lambda: len(self.lists("demo")) == 2, 3))
         self.assertEqual(self.lists("demo")[1]["cards"], ["m1", "m2", "m3"])
         self.assertEqual((self.lists("demo")[1]["seq"], self.lists("demo")[1]["run"]), (2, sent["run"]))
+
+    def waiting_of(self, lane, mine, cards_=(), waiting=()):
+        """Make the lane's stand-in agent say which cards are listed and which only wait for the internet."""
+        self.cards[lane], self.waits[lane] = set(cards_), set(waiting)
+        mine._running[lane].live_split = lambda lane=lane: (set(self.cards[lane]), set(self.waits[lane]), set())
+
+    def test_a_waiting_set_goes_as_waiting_in_the_body_and_a_change_in_it_alone_sends_a_list_at_once(self):
+        mine = self.make("demo")
+        self.waits = {}
+        self.waiting_of("demo", mine, {"m1", "m2"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.assertNotIn("waiting", self.lists("demo")[0], "nothing waits: the body says nothing of it")
+        # the worker of m1 dies of a network drop: the card stays listed, and the list goes at once for the change alone
+        self.waiting_of("demo", mine, {"m1", "m2"}, {"m1"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) == 2, 3))
+        self.assertEqual((self.lists("demo")[1]["cards"], self.lists("demo")[1]["waiting"]), (["m1", "m2"], ["m1"]))
+        # the same list again changes nothing, and the connection back takes the word away
+        mine.live_changed("demo")
+        time.sleep(0.4)
+        self.assertEqual(len(self.lists("demo")), 2, "an unchanged waiting set was told again")
+        self.waiting_of("demo", mine, {"m1", "m2"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) == 3, 3))
+        self.assertNotIn("waiting", self.lists("demo")[2])
+
+    def test_a_waiting_card_that_left_the_list_is_not_told_as_waiting(self):
+        mine = self.make("demo", LIVE_SETTLE=0.5)
+        self.waits = {}
+        self.waiting_of("demo", mine, {"m1"}, {"m1"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.waiting_of("demo", mine, set(), set())
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) >= 2, 3))
+        for sent in self.lists("demo")[1:]:
+            self.assertNotIn("waiting", sent, "a card held on the list for the settle second was told waiting")
+
+    def test_a_stand_in_agent_with_only_live_cards_sends_no_waiting(self):
+        mine = self.make("demo")
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.assertNotIn("waiting", self.lists("demo")[0])
 
     def test_the_boards_answer_with_each_cards_last_reply_goes_to_the_lanes_agent(self):
         self.boards["demo"] = FakeBoard(said={"ok": True, "cards": ["m1"], "replies": {"m1": "r4"}})
