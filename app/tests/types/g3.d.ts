@@ -3,11 +3,11 @@
 // ---- compose-lines-unit -----------------------------------------------------------
 
 // the window card-logic.js runs in for the empty typing box's line: its stand-in
-// storage, and the page's globals the vm leaves on it (composeLine, composeNext,
-// composeKeep, composeTurn, read back as any) (compose-lines-unit.test.cts)
+// storage, and the page's globals the vm leaves on it (composeSync, composeLine,
+// composeShow, composeTurn, read back as any) (compose-lines-unit.test.cts)
 interface ComposeLinesSandbox {
   [name: string]: any;
-  localStorage: Pick<Storage, "getItem" | "setItem">;
+  localStorage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }
 
 // ---- compose-multi-field-browser ----------------------------------------------------

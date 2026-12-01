@@ -83,6 +83,9 @@ interface BoardBox {
   done: boolean;
   replies: number;
   olderReplies: number;
+  // how many messages the reader has sent on the card (_post_send): the grey line in its empty
+  // typing box is worked out from it (composeLine); absent from a reading an older board made
+  sends?: number;
   ball: string;
   docked: boolean;
   parked: boolean;
@@ -397,6 +400,8 @@ interface PhoneBox {
   done: boolean;
   replies: number;
   olderReplies: number;
+  // as on the board's card (_post_send)
+  sends?: number;
   ball: string;
   docked: boolean;
   dockedTs: number;

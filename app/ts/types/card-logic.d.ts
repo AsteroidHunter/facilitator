@@ -784,13 +784,6 @@ interface ResponseScrollRun extends ResponseScrollPress {
 // ticketGreen)
 type StateCard = Omit<HostBox, "state"> & { state?: CardShownState | null };
 
-// a card's line in its empty typing box as kept (composeRead): the line shown and the
-// lines still to come, as places in COMPOSE_LINES
-interface ComposeEntry {
-  line: number;
-  bag: number[];
-}
-
 // a file a card's kept draft holds (draftFile): the board's address for its upload, and
 // what its square on the tray shows
 interface DraftFile {

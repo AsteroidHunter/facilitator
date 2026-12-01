@@ -783,6 +783,7 @@ function ensureCard(id: string){
 function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "reply") : null;
   try {
+    composeShow(b.id, el);   // a message sent from another device gives the empty box its next line
     const rawReply = replyFull(b);
     const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
@@ -4806,7 +4807,7 @@ function apply(state: PhoneBoard){
   // first, ahead of the tabs and the list that draw from them
   seenSync(state);
   const onBoard = new Set(state.boxes.map(b => b.id));
-  composeKeep(onBoard);   // a deleted card's saved line goes with it
+  composeSync(state.boxes);   // the board's count of each card's sends, which its line is worked out from
   for (const id of Object.keys(els)){
     if (!onBoard.has(id)){
       if (hist && hist.id === id) hist = null;
