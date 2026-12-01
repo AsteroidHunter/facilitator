@@ -158,7 +158,10 @@ function compareWithFreshDraw() {
       appendOmniRowArt(r, inner, b);
       inner.appendChild(h("div", "ttl", b.title));
       const meta = h("div", "tmeta");
-      meta.appendChild(h("span", "tage", busy ? "*" : shortAge(ticketTs(b))));
+      // a working card's time slot holds its clock, the digits and a colon of their own (clockText); the digest below keeps only that it works
+      const age = h("span", "tage");
+      clockText(age, busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)));
+      meta.appendChild(age);
       const ag = lastState.agents?.[b.project];
       meta.appendChild(h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : "")));
       inner.appendChild(meta);
@@ -428,7 +431,7 @@ test("an open card list changes only the rows that changed, and shows every chan
   }
 });
 
-test("a working card shows the spinner in its row, and a list that was away catches up when opened", async () => {
+test("a working card shows its clock in its row from 0:00, and a list that was away catches up when opened", async () => {
   const job = await create("A job running behind a card");
   const idle = await create("A card that waits");
   await api(`/reply?box=${idle}`, "Waiting reply");
@@ -439,12 +442,18 @@ test("a working card shows the spinner in its row, and a list that was away catc
     await settle(400);
     await api(`/working?box=${job}&v=1`);
     await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"]`)?.classList.contains("working"), { timeout: 6000 }, job);
-    const frames = new Set<string | null>();
-    for (let i = 0; i < 8; i++) {
-      frames.add(await page.evaluate(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!.textContent, job));
+    // the clock reads 0:00 from the moment the card works, and its colon switches on and off once a second
+    const clocks = new Set<string | null>(), colons = new Set<boolean>();
+    for (let i = 0; i < 12; i++) {
+      const look = await page.evaluate(id => {
+        const age = document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)!;
+        return { text: age.textContent, off: age.querySelector(".colon")!.classList.contains("off") };
+      }, job);
+      clocks.add(look.text); colons.add(look.off);
       await settle(120);
     }
-    assert.ok(frames.size > 1, `the spinner did not turn (${[...frames]})`);
+    assert.deepEqual([...clocks], ["0:00"], `the clock did not read 0:00 from the start (${[...clocks]})`);
+    assert.equal(colons.size, 2, "the clock's colon did not switch on and off");
     await sameAsFreshDraw(page);
     await shot(page, "3-working.png");
 

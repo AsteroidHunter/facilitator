@@ -620,12 +620,13 @@
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:2px}
   .tmeta .tage{font:600 12.5px var(--mono); color:var(--sub); font-variant-numeric:tabular-nums;
     min-height:16px}
-  /* the colon of a working row's clock fades out and back in once a second, to show
+  /* the colon of a working row's clock switches off and back on once a second, to show
      the clock is still running, as card-tokens.css has it on the board and the phone,
-     which this page does not load. it keeps its room, so the digits never move */
-  .colon{animation:clockcolon 1s ease-in-out infinite}
-  @keyframes clockcolon{0%, 100%{opacity:1} 50%{opacity:.12}}
-  @media (prefers-reduced-motion: reduce){.colon{animation:none}}
+     which this page does not load: the page's one timer puts .off on every colon for
+     the second half of each second, a hard step with no fade. it only changes its
+     colour, so it keeps its room and the digits never move */
+  .colon.off{color:color-mix(in srgb, currentColor 12%, transparent)}
+  @media (prefers-reduced-motion: reduce){.colon.off{color:inherit}}
   /* an agent's name past 16 characters is cut with an ellipsis, and the whole
      name shows on hover (the span's title), so a long one never crowds the title.
      A pixel over 16ch: the ch unit comes out a hair under a glyph's width, which
@@ -2991,26 +2992,28 @@ function shortAge(ts){
   if (sec < 86400) return Math.floor(sec / 3600) + "h";
   return Math.floor(sec / 86400) + "d";
 }
-// while a row works its age is noise; the slot carries a terminal spinner
-// instead, the ten braille frames at 100ms a step. one interval serves every
-// green row and only lives while one exists; each rebuild stamps the current
-// frame itself (see the tage line below), so the ticker and the poll-driven
-// re-renders never fight over the text. ages return on the next quiet poll.
-// a row that has been green for GREEN_SPIN_SECS shows how long instead of the
-// frame, as a clock ("0:47", "1:05"), as the board's and the phone's rows do. this
-// page loads no card-logic.js, so GREEN_SPIN_SECS, greenClock, CLOCK_TEXT and
-// clockText are copied from it character for character
-// (tests/green-time-pages.test.cts keeps the two the same), counted from the
+// a working row's slot carries the time the card has worked, as a clock ("0:00",
+// "0:47", "1:05"), from the moment it turns green, as the board's and the phone's
+// rows do, in place of the time since its last message. this page loads no
+// card-logic.js, so CLOCK_BLINK_MS, greenClock, CLOCK_TEXT, colonLit, colonSync,
+// clockText and spinBlink are copied from it character for character
+// (tests/green-time-pages.test.cts keeps the two the same). it counts from the
 // moment the board says the card turned green (its greenTs, which it moves back
 // by the time the card has worked before, so the clock shows the time worked in
-// all) and kept moving by the same interval; a card the board gives no greenTs
-// keeps its spinner. a card the board holds while only a dropped network keeps it
+// all); a card the board gives no greenTs counts from when this page first drew it
+// working. a card the board holds while only a dropped network keeps it
 // green (greenStop) shows the same total standing still.
-const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
-const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
-let spinFrame = 0, spinTimer = null;
+// one timer serves every clock and runs only while a green row is in the list and the
+// list is on show (never in the page view, which keeps the list hidden): it wakes on each half second of the wall clock, writes the minutes
+// that have turned and switches every colon on for the first half of the second and
+// off for the second half, so the colons blink together, once a second, with no fade.
+// nothing runs while the page is hidden; the clocks are written afresh as it comes back
+const CLOCK_BLINK_MS = 500;   // the colon is on for the first half of each second and off for the second
+let spinTimer = null, spinHooked = false;
+const spinSeen = new Map();     // card id -> when this page first drew it working, in seconds (no greenTs)
 const spinGreen = new Map();    // card id -> the greenTs its last reading carried
 const spinStop = new Map();     // card id -> the greenStop its last reading carried, while it is held
+const spinColons = new Set();          // the colons drawn (clockText), which the timer switches
 function spinNote(b){
   if (!b || !b.id) return;
   if (typeof b.greenTs === "number"){
@@ -3023,34 +3026,30 @@ function spinNote(b){
   }
 }
 // the time a card has been green, as a clock: hours, a colon and two-digit
-// minutes ("0:02", "0:47", "1:05", "12:30"), the hours running on past 24 for a
-// card green a day or more ("25:10"). empty while the spinner still has the slot
-// (under GREEN_SPIN_SECS) and when the card has no start to count from. since and
-// now are seconds
+// minutes ("0:00", "0:47", "1:05", "12:30"), the hours running on past 24 for a
+// card green a day or more ("25:10"). empty when the card has no start to count
+// from. a start a moment ahead of this device's clock (the phone's clock and the
+// Mac's never quite agree) reads 0:00. since and now are seconds
 function greenClock(since, now){
   if (!since || !(since > 0)) return "";
-  const sec = now - since;
-  if (!(sec >= GREEN_SPIN_SECS)) return "";
+  const sec = Math.max(0, now - since);
   const min = Math.floor(sec / 60);
   return Math.floor(min / 60) + ":" + String(min % 60).padStart(2, "0");
 }
 // a clock is drawn as its hours, a colon of its own and its minutes, so that the
-// colon alone can fade each second (.colon in the style sheet) while the digits stay
-// where they are; the colon keeps its room when it fades. every colon's fade is set
-// to the turn of the second, so all the colons on the page blink together, whenever
-// each was drawn. a fade runs only while its colon is in the page and shown: a colon
-// made in a row that is put in the list afterwards is set on the next frame, before
-// it is painted, and one whose fade starts later, when its card is opened, its list
-// shown or reduced motion turned off, is set as the fade starts. the minutes and
-// hours are written into their text nodes, so the colon is never drawn again, and
-// its fade not started again, when a minute turns. a frame or an age is plain text.
+// colon alone can blink (.colon.off in the style sheet) while the digits stay where
+// they are; the colon keeps its room when it is off. a colon is drawn on or off as
+// the colons already on the page are (colonLit, from the wall clock), so all of
+// them blink together, whenever each was drawn, and the timer switches them all at
+// once (spinBlink). the minutes and hours are written into their text nodes, so
+// the colon is never drawn again when a minute turns. a time since the last message
+// ("5m") is plain text.
 // kept in step with card-logic.js, which this page does not load
 const CLOCK_TEXT = /^(\d+):(\d\d)$/;
+function colonLit(){ return Date.now() % 1000 < CLOCK_BLINK_MS; }
 function colonSync(colon){
-  if (typeof colon.getAnimations !== "function") return;
-  const turn = () => { for (const fade of colon.getAnimations()) fade.startTime = (document.timeline.currentTime) - Date.now() % 1000; };
-  colon.addEventListener("animationstart", turn);
-  if (colon.isConnected) turn(); else requestAnimationFrame(turn);
+  spinColons.add(colon);
+  colon.classList.toggle("off", !colonLit());
 }
 function clockText(el, text){
   const clock = CLOCK_TEXT.exec(text);
@@ -3059,7 +3058,7 @@ function clockText(el, text){
     return;
   }
   const colon = el.firstElementChild;
-  if (colon && colon.className === "colon" && el.childNodes.length === 3){
+  if (colon && colon.classList.contains("colon") && el.childNodes.length === 3){
     const hours = colon.previousSibling, minutes = colon.nextSibling;
     if (hours.data !== clock[1]) hours.data = clock[1];
     if (minutes.data !== clock[2]) minutes.data = clock[2];
@@ -3072,25 +3071,45 @@ function clockText(el, text){
   el.appendChild(document.createTextNode(clock[2]));
   colonSync(blink);
 }
-// what a green row's slot shows: the clock once it has been green long enough, else the frame
+// every colon on the page on or off with the wall clock's half second; one gone from the page is let go
+function spinBlink(){
+  const lit = colonLit();
+  for (const colon of spinColons){
+    if (!colon.isConnected){ spinColons.delete(colon); continue; }
+    if (colon.classList.contains("off") === lit) colon.classList.toggle("off", !lit);
+  }
+}
+// what a green row's slot shows: the time it has worked
 function spinGlyph(id){
-  return greenClock(spinGreen.get(id), spinStop.get(id) || Date.now() / 1000) || SPIN_FRAMES[spinFrame];
+  const now = Date.now() / 1000;
+  if (!spinGreen.has(id) && !spinSeen.has(id)) spinSeen.set(id, now);
+  return greenClock(spinGreen.get(id) || spinSeen.get(id), spinStop.get(id) || now);
+}
+// the list on show: the page not hidden and not in the page view, whose sheet keeps the
+// list's stage display:none (body.docview #stage), so no timer runs behind a list nobody sees
+function spinListShown(){ return !document.hidden && !document.body.classList.contains("docview"); }
+function spinTick(){
+  spinTimer = null;
+  const rows = spinListShown() ? document.querySelectorAll("#tiklist .trow.working") : [];
+  if (!rows.length) return;
+  for (const r of rows){
+    const age = r.querySelector(".tage");
+    if (age) clockText(age, spinGlyph(r.dataset.id));
+  }
+  spinBlink();
+  spinTimer = setTimeout(spinTick, CLOCK_BLINK_MS - Date.now() % CLOCK_BLINK_MS);
 }
 function syncSpinner(){
-  const has = document.querySelector("#tiklist .trow.working");
-  if (has && spinTimer == null){
-    spinTimer = setInterval(() => {
-      const rows = document.querySelectorAll("#tiklist .trow.working");
-      if (!rows.length){ clearInterval(spinTimer); spinTimer = null; return; }
-      spinFrame = (spinFrame + 1) % SPIN_FRAMES.length;
-      for (const r of rows){
-        const age = r.querySelector(".tage");
-        if (age) clockText(age, spinGlyph(r.dataset.id));
-      }
-    }, 180);
-  } else if (!has && spinTimer != null){
-    clearInterval(spinTimer); spinTimer = null;
+  if (!spinHooked){ spinHooked = true; document.addEventListener("visibilitychange", syncSpinner); }
+  const run = spinListShown() && !!document.querySelector("#tiklist .trow.working");
+  if (run && spinTimer == null) spinTimer = setTimeout(spinTick, CLOCK_BLINK_MS - Date.now() % CLOCK_BLINK_MS);
+  else if (!run && spinTimer != null){ clearTimeout(spinTimer); spinTimer = null; }
+  if (!run) return;
+  for (const r of document.querySelectorAll("#tiklist .trow.working")){
+    const age = r.querySelector(".tage");
+    if (age) clockText(age, spinGlyph(r.dataset.id));
   }
+  spinBlink();
 }
 function renderCarousel(state){
   const tik = document.getElementById("tiklist");
@@ -3101,6 +3120,10 @@ function renderCarousel(state){
   for (const b of all) spinNote(b);
   const held = new Set(state.boxes.map(b => b.id));
   for (const id of [...spinGreen.keys()]) if (!held.has(id)) spinGreen.delete(id);
+  // the cards that work now, in every project: a card that stops is forgotten, so it counts from the start the next time it works
+  const greenNow = new Set(state.boxes.filter(b => { const s = queueState(b);
+    return s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working"); }).map(b => b.id));
+  for (const id of [...spinSeen.keys()]) if (!greenNow.has(id)) spinSeen.delete(id);
   // this project's own tab, never the last project's: the buttons and the rows
   // below are drawn from the one read
   const view = curView();

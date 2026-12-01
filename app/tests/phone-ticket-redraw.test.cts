@@ -1,10 +1,9 @@
-// A turn of the working spinner changes one character in one ticket, every
-// 180ms, while the list is on show. With nothing round the ticket to stop it,
-// that change laid out and painted the whole list, a 40 to 57ms frame on the
-// Simulator, and the drawer's slides caught on it. Each ticket is contained in
-// size and layout now, so the turn stays inside its own ticket. These checks
-// read the page's sheets and run the real spinner code; no browser, so they
-// prove what is written and touched, not the frames a phone paints.
+// A tick of the work clock writes the minutes that turned in the tickets that work, and switches
+// their colons, twice a second at most, while the list is on show. With nothing round the ticket to
+// stop it, a change in one ticket laid out and painted the whole list, a 40 to 57ms frame on the
+// Simulator, and the drawer's slides caught on it. Each ticket is contained in size and layout now,
+// so a tick stays inside its own ticket. These checks read the page's sheets and run the real
+// clock code; no browser, so they prove what is written and touched, not the frames a phone paints.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
@@ -72,74 +71,118 @@ test("nothing sizes a ticket by what it holds, so containing its size changes no
   }
 });
 
-test("a spinner turn writes only the glyph in its own ticket's age slot", () => {
-  const from = LOGIC.indexOf("const SPIN_FRAMES"), to = LOGIC.indexOf("// ---- the card's own spinner");
-  assert.ok(from > 0 && to > from, "the list's spinner code is where it was");
-  const writes: [string, string, any, any][] = [];
-  // a ticket that lets the turn read its id and find its age slot, logs every
-  // write, and has nothing else to call
-  const ticket = (id: string, glyph: string) => {
-    const age = new Proxy<PhoneTicketRedrawSlot>({ textContent: glyph }, { set(o, k, v){ writes.push([id, "age", k, v]); o[k] = v; return true; } });
-    const dataset = new Proxy<PhoneTicketRedrawSlot>({ id }, { set(o, k, v){ writes.push([id, "dataset", k, v]); o[k] = v; return true; } });
-    return new Proxy<PhoneTicketRedrawRow>({ dataset, querySelector: sel => sel === ".tage" ? age : null, age },
-      { set(o, k, v){ writes.push([id, "row", k, v]); o[k] = v; return true; } });
-  };
-  const rows = [ticket("a", "|"), ticket("b", "|")];
-  let now = 1_000_000, tick: (() => void) | null = null;
-  const context = vm.createContext({
-    Date: { now: () => now },
-    setInterval: fn => { tick = fn; return 1; }, clearInterval(){},
-    lastState: { boxes: [{ id: "a", ts: 990 }, { id: "b" }, { id: "c", ts: 10 }] },
-    ticketGreen: b => b.id !== "c",
-    document: {
-      querySelectorAll: sel => sel === "#tiklist .trow.working" ? rows : [],
-      querySelector: sel => sel.startsWith("#tiklist .trow.working") ? (sel.includes(".tage") ? rows[0].age : rows[0]) : null,
-    },
-  } satisfies PhoneTicketRedrawSandbox);
-  vm.runInContext(LOGIC.slice(from, to), context);
-  vm.runInContext("syncSpinner()", context);
-  assert.equal(typeof tick, "function", "the ticker runs while a ticket works");
-  const frames = vm.runInContext("SPIN_FRAMES", context);
-  const seen: Record<string, Set<unknown>> = { a: new Set(), b: new Set() };
-  for (let i = 0; i < 8; i++){
-    writes.length = 0;
-    now += 180;
-    tick!();
-    for (const [id, where, key, value] of writes){
-      assert.equal(where, "age", `a turn wrote ${where}.${key} on ticket ${id}`);
-      assert.equal(key, "textContent");
-      assert.ok(frames.includes(value));
-      seen[id].add(value);
-    }
+// a ticket's age slot as little of a document as a clock needs: its text nodes and its colon, each
+// logging the one write the clock makes to it (a text node's data, a colon's class), so what a tick
+// writes is read off the log
+type ClockLog = [string, string, unknown][];
+class ClockPart {
+  declare tag: string;
+  declare id: string;
+  declare log: ClockLog;
+  declare held: string;
+  declare parent: ClockPart | null;
+  declare nodes: ClockPart[];
+  declare classes: Set<string>;
+  declare classList: { contains(name: string): boolean; toggle(name: string, force?: boolean): boolean };
+  constructor(tag: string, id: string, log: ClockLog, data = "") {
+    this.tag = tag; this.id = id; this.log = log; this.held = data; this.parent = null; this.nodes = []; this.classes = new Set();
+    this.classList = {
+      contains: name => this.classes.has(name),
+      toggle: (name, force) => {
+        const want = force === undefined ? !this.classes.has(name) : !!force;
+        if (want) this.classes.add(name); else this.classes.delete(name);
+        this.log.push([this.id, "colon." + name, want]);
+        return want;
+      },
+    };
   }
-  // both tickets turned through every frame, one character at a time
-  assert.equal(seen.a.size, 4);
-  assert.equal(seen.b.size, 4);
-});
+  get data() { return this.held; }
+  set data(value: string) { this.log.push([this.id, "digits", value]); this.held = value; }
+  get isConnected() { return true; }
+  get childNodes() { return this.nodes; }
+  get firstElementChild(): ClockPart | null { return this.nodes.find(n => n.tag !== "#text") || null; }
+  get previousSibling(): ClockPart | null { const at = this.parent ? this.parent.nodes.indexOf(this) : -1; return at > 0 ? this.parent!.nodes[at - 1] : null; }
+  get nextSibling(): ClockPart | null { const at = this.parent ? this.parent.nodes.indexOf(this) : -1; return at < 0 ? null : this.parent!.nodes[at + 1] || null; }
+  get textContent(): string { return this.tag === "#text" ? this.held : this.nodes.map(n => n.textContent).join(""); }
+  set textContent(value: string) {
+    this.log.push([this.id, "age.textContent", value]);
+    for (const n of this.nodes) n.parent = null;
+    this.nodes = [];
+    if (value !== "") this.appendChild(new ClockPart("#text", this.id, this.log, value));
+  }
+  appendChild(part: ClockPart) { part.parent = this; this.nodes.push(part); this.log.push([this.id, "age.appendChild", part.tag]); return part; }
+}
 
-test("a spinner turn stamps the spinning tickets and asks no other card of the board whether it works", () => {
-  const from = LOGIC.indexOf("const SPIN_FRAMES"), to = LOGIC.indexOf("// ---- the card's own spinner");
-  const age = { textContent: "|" };
-  const rows = [{ dataset: { id: "a" }, querySelector: (sel: string) => sel === ".tage" ? age : null }];
-  // a board of many cards, one of them working
-  const boxes = [{ id: "a", ts: 990 }, ...Array.from({ length: 1000 }, (_, i) => ({ id: "c" + i, ts: 10 }))];
-  let now = 1_000_000, tick: (() => void) | null = null, asked = 0;
+// the list's work clock as it stands in card-logic.js, from its constants to the card's own clock, run on a clock
+// of its own with one timeout kept; wake() runs that timeout half a second on, as the page would
+function clockSandbox(log: ClockLog, boxes: { id: string; ts?: number }[], green: (b: { id: string }) => boolean, rows: unknown[]) {
+  const from = LOGIC.indexOf("const CLOCK_BLINK_MS"), to = LOGIC.indexOf("// ---- the card's own clock");
+  assert.ok(from > 0 && to > from, "the list's work clock code is where it was");
+  const state = { now: 1_000_000, timer: null as (() => void) | null, waits: [] as number[] };
   const context = vm.createContext({
-    Date: { now: () => now },
-    setInterval: (fn: () => void) => { tick = fn; return 1; }, clearInterval(){},
+    Date: { now: () => state.now },
+    setTimeout: (fn: () => void, ms: number) => { state.timer = fn; state.waits.push(ms); return 1; },
+    clearTimeout() { state.timer = null; },
     lastState: { boxes },
-    ticketGreen: (b: { id: string }) => { asked++; return b.id === "a"; },
+    ticketGreen: green,
+    h: (tag: string, _cls?: string, text?: string) => {
+      const part = new ClockPart(tag, "colon", log); part.classes.add("colon");
+      if (text) part.appendChild(new ClockPart("#text", "colon", log, text));
+      return part;
+    },
     document: {
+      hidden: false,
+      addEventListener() {},
+      createTextNode: (text: string) => new ClockPart("#text", "text", log, text),
       querySelectorAll: (sel: string) => sel === "#tiklist .trow.working" ? rows : [],
-      querySelector: (sel: string) => sel.startsWith("#tiklist .trow.working") ? (sel.includes(".tage") ? age : rows[0]) : null,
+      querySelector: (sel: string) => sel.startsWith("#tiklist .trow.working") ? rows[0] || null : null,
     },
   });
   vm.runInContext(LOGIC.slice(from, to), context);
+  const wake = () => { const fn = state.timer; assert.ok(fn, "the clock keeps a timeout"); state.timer = null; state.now += 500; fn(); };
+  return { context, state, wake };
+}
+
+test("a clock tick writes only the minutes that turned in its own ticket's age slot, and the colon's class", () => {
+  const log: ClockLog = [];
+  const ticket = (id: string) => {
+    const age = new ClockPart("span", id, log);
+    return new Proxy<PhoneTicketRedrawRow>({ dataset: new Proxy<PhoneTicketRedrawSlot>({ id }, { set(o, k, v){ log.push([id, "dataset." + String(k), v]); o[k] = v; return true; } }),
+      querySelector: sel => sel === ".tage" ? age : null, age },
+      { set(o, k, v){ log.push([id, "row." + String(k), v]); o[k] = v; return true; } });
+  };
+  const rows = [ticket("a"), ticket("b")];
+  const { context, state, wake } = clockSandbox(log, [{ id: "a", ts: 990 }, { id: "b" }, { id: "c", ts: 10 }], b => b.id !== "c", rows);
+  vm.runInContext("syncSpinner()", context);
+  assert.ok(state.timer, "the timer runs while a ticket works");
+  assert.equal(rows[0].age.textContent, "0:00", "the first draw writes the clock from 0:00");
+  assert.equal(rows[1].age.textContent, "0:00");
+  assert.ok(state.waits.every(ms => ms > 0 && ms <= 500), "the wake is the next half second of the wall clock");
+  log.length = 0;
+  for (let i = 0; i < 125; i++) wake();   // 62.5 seconds on
+  for (const [id, where, value] of log) {
+    assert.ok(where === "digits" || where === "colon.off", `a tick wrote ${where} on ticket ${id}`);
+    if (where === "digits") assert.equal(value, "01", "only the minutes that turned are written");
+  }
+  assert.equal(log.filter(w => w[1] === "digits").length, 2, "one write for each ticket, when its minute turned");
+  assert.equal(rows[0].age.textContent, "0:01");
+  assert.equal(rows[1].age.textContent, "0:01");
+  assert.ok((rows[0].age as ClockPart).firstElementChild!.classes.has("colon"), "the colon stays the one element, switched by its class");
+});
+
+test("a clock tick stamps the working tickets and asks no other card of the board whether it works", () => {
+  const log: ClockLog = [];
+  const age = new ClockPart("span", "a", log);
+  const rows = [{ dataset: { id: "a" }, querySelector: (sel: string) => sel === ".tage" ? age : null }];
+  // a board of many cards, one of them working
+  const boxes = [{ id: "a", ts: 990 }, ...Array.from({ length: 1000 }, (_, i) => ({ id: "c" + i, ts: 10 }))];
+  let asked = 0;
+  const { context, wake } = clockSandbox(log, boxes, b => { asked++; return b.id === "a"; }, rows);
   vm.runInContext("syncSpinner()", context);
   assert.equal(asked, boxes.length, "the draw no longer forgets the cards that stopped working");
   asked = 0;
-  const glyphs = new Set();
-  for (let i = 0; i < 8; i++){ now += 180; tick!(); glyphs.add(age.textContent); }
-  assert.equal(asked, 0, "a spinner turn walked the board's cards");
-  assert.equal(glyphs.size, 4, "the spinning ticket did not turn through every frame");
+  const seen = new Set<string>([age.textContent]);
+  for (let i = 0; i < 250; i++){ wake(); seen.add(age.textContent); }
+  assert.equal(asked, 0, "a clock tick walked the board's cards");
+  assert.deepEqual([...seen], ["0:00", "0:01", "0:02"], "the working ticket's clock moved on by itself, from 0:00");
 });

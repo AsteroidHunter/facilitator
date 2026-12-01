@@ -69,6 +69,8 @@
       active = on; reloading = false;
       win.macPhoneInactive = on;
       if (childWindow) childWindow.macPhoneInactive = !on;
+      // each page's clocks run only while it is the one on show (card-logic.js syncSpinner)
+      if (typeof Event === "function") for (const w of [win, childWindow]) w?.dispatchEvent?.(new Event("macphoneview"));
       frame.hidden = !on;
       doc.body.classList.toggle("phoneview-active", on);
       // Inert siblings preserve their layout boxes for the unchanged fit math.

@@ -301,9 +301,9 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      "spinNote", "spinGreen", "spinGlyph", "clockText", `${functionSource(SURFACES["the typed page"].html, "renderCarousel", "ord")}; return renderCarousel;`,
+      "spinNote", "spinGreen", "spinSeen", "spinGlyph", "clockText", `${functionSource(SURFACES["the typed page"].html, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
-      () => "5m", noop, SPIN, 0, "lane", () => "todo", noop, "none", null, testReady, appendOmniRowArt, () => {}, new Map(), () => SPIN[0], CLOCK_TEXT);
+      () => "5m", noop, SPIN, 0, "lane", () => "todo", noop, "none", null, testReady, appendOmniRowArt, () => {}, new Map(), new Map(), () => SPIN[0], CLOCK_TEXT);
     render({ agents: {}, boxes: pool });
     return tiklist.children;
   },

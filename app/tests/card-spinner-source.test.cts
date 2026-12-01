@@ -12,7 +12,8 @@ test("the spinner's sheet rules carry no pixel number, no colour of their own an
   const fadeRule = ".topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}";
   const last = css.indexOf(fadeRule, from);
   assert.notEqual(last, -1, "the sun's fade rule is missing");
-  const rules = css.slice(from, last + fadeRule.length);
+  // the colon's off look (.colon.off) stands among them: it is the clock's own ink at 12 percent, not the spinner's colour
+  const rules = css.slice(from, last + fadeRule.length).replace(/\.colon\.off\{[^}]*\}/g, "");
   assert.doesNotMatch(rules, /\d\s*px/, "a pixel number is written in the spinner's rules");
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|color-mix\(/, "the spinner names a colour of its own");
   assert.doesNotMatch(rules, /--accent|purple|violet/i, "the spinner's rules use the accent");
@@ -128,9 +129,9 @@ test("the marks beside the clock slide, on the sheet's own curve, when the clock
   assert.match(slide, /translate: by \+ "px 0" \}, \{ translate: "0 0" \}/, "a mark does not slide on its own translate, from where it was drawn to its place");
   assert.match(slide, /prefers-reduced-motion: reduce/, "reduced motion gets a slide");
   assert.match(js, /const TOP_MARKS = ":scope > \.xbtn, :scope > \.arcbtn, :scope > \.dockbtn, :scope > \.sunbtn";/, "the four marks of the bar are not the ones that slide");
-  // the places the room changes: a clock showing and replaced by a frame or a frame by a clock or a clock by one of another width (cardPaint),
+  // the places the room changes: a clock showing and replaced by one of another width (cardPaint),
   // and a clock turned on or off (setCardSpinner)
-  const paint = js.slice(js.indexOf("function cardPaint("), js.indexOf("function cardFace("));
+  const paint = js.slice(js.indexOf("function cardPaint("), js.indexOf("function spinShown("));
   assert.match(paint, /\(spin\.dataset\.f \|\| ""\)\.length !== text\.length/, "a digit gained at ten hours does not slide the marks");
   assert.match(paint, /if \(room\) slideTopMarks\(spin, paint\); else paint\(\);/, "a changed clock is not painted through the slide");
   const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- quick notes"));

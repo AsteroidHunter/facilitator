@@ -1,19 +1,23 @@
-// The card's own spinner: the | / - \ twin of the green ticket's, in the top bar.
-// On both pages it stands in the sun's square, centred on the sun's mark, and
+// The card's own work clock: the green clock of the ticket's time slot, in the top bar.
+// On both pages it stands in the sun's seat, takes the sun's mark's place, and
 // cross-fades with that mark.
 //
 // It shows exactly when the card's ticket is green (never on a done or deferred
-// card), fades in and out with the board's own fade, turns on the ticket's
-// clock, and showing or hiding it moves nothing else on the card. It is sized by
-// its own named size, 11px, and the sun, the moon and the cross by the top row's
-// mark size, 10px; both names are written once, in the shared sheet.
+// card), fades in and out with the board's own fade, reads the ticket's own clock
+// from 0:00 the moment the card turns green (no | / - \ frame ever shows on a working
+// card), and showing or hiding it moves nothing else on the card. The colon of every
+// clock switches on and off with the wall clock's half second, a hard step, and one
+// timer woken on each half second serves every clock and runs only while one is on
+// show. The restart cover's spinner and the update panel's keep their frames. The
+// spinner's named size is 11px, and the sun, the moon and the cross are sized by the
+// top row's mark size, 10px; both names are written once, in the shared sheet.
 //
 // It launches no browser: it connects to the test Chrome already running with a
 // remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by default), opens
 // each page as a background tab it never brings forward, silences it before its
 // scripts run, closes its own tabs and leaves the browser standing.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
-const { after, before, test }: typeof import("node:test") = require("node:test");
+const { after, afterEach, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
@@ -132,11 +136,15 @@ function readBar() {
     named[key] = parseFloat(getComputedStyle(probe).width);
     probe.remove();
   }
-  const centre: (r: DOMRect) => number[] = r => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
   const seatRect = seat.getBoundingClientRect(), markRect = mark.getBoundingClientRect(), sunRect = sun.getBoundingClientRect();
   const moonRect = moon.querySelector("svg")!.getBoundingClientRect();
   const before = getComputedStyle(seat, "::before");
   const line = getComputedStyle(cross, "::before");
+  const green = document.createElement("div");
+  green.style.cssText = "position:absolute; visibility:hidden; color:var(--green)";
+  bar.appendChild(green);
+  const greenInk = getComputedStyle(green).color;
+  green.remove();
   const squares = [...box.querySelectorAll(".histbtn"), sun, dock, moon, cross]
     .map(el => { const r = el.getBoundingClientRect(); return [r.width / scale, r.height / scale]; });
   return {
@@ -144,9 +152,9 @@ function readBar() {
     squares,
     order: [...bar.children].map(c => String(c.className).split(" ")[0]),
     hasRun: !!box.querySelector(".histrun"),
-    spinnerWidth: parseFloat(before.width),
-    spinnerHeight: parseFloat(before.height),
-    spinnerFont: parseFloat(before.fontSize),
+    frame: before.display,
+    clock: seat.textContent,
+    timed: seat.classList.contains("timed"),
     markWidth: markRect.width / scale,
     markHeight: markRect.height / scale,
     dockWidth: dock.querySelector("svg")!.getBoundingClientRect().width / scale,
@@ -155,11 +163,10 @@ function readBar() {
     moonHeight: moonRect.height / scale,
     crossLength: parseFloat(line.width),
     crossThickness: parseFloat(line.height),
-    seatOffset: [(centre(seatRect)[0] - centre(markRect)[0]) / scale, (centre(seatRect)[1] - centre(markRect)[1]) / scale],
-    inSun: seatRect.left >= sunRect.left - 0.01 && seatRect.right <= sunRect.right + 0.01 &&
-      seatRect.top >= sunRect.top - 0.01 && seatRect.bottom <= sunRect.bottom + 0.01,
+    seatLeft: (seatRect.left - sunRect.left) / scale,
+    seatMiddle: ((seatRect.top + seatRect.bottom) / 2 - (sunRect.top + sunRect.bottom) / 2) / scale,
     color: getComputedStyle(seat).color,
-    titleColor: getComputedStyle(box.querySelector(".title")!).color,
+    greenInk,
   };
 }
 
@@ -228,12 +235,10 @@ function readSeat(id: string) {
   };
 }
 
-function freeze(frame: string) {
-  clearInterval(spinTimer);
+// the work clock stood still: its timer let go, so nothing is written while a layout is read
+function freeze() {
+  clearTimeout(spinTimer);
   spinTimer = -1;
-  for (const seat of document.querySelectorAll(".cardspin.on")) seat.dataset.f = frame;
-  const age = document.querySelector("#tiklist .trow.working .tage");
-  if (age) age.textContent = frame;
 }
 
 function unfreeze() {
@@ -241,16 +246,27 @@ function unfreeze() {
   syncSpinner();
 }
 
-function countIntervals() {
-  const live = new Set();
+// what the page asks of its timers, hung on it before its own scripts run: every timeout the work clock sets
+// (spinTick) with the wait it was given and the wall clock it will land on, and every interval of 180 ms (the
+// old spinner's step), which no working card keeps now
+function trackClock() {
+  const live = new Map<number, { wait: number; lands: number }>();
   window.__tickers = live;
-  const set = window.setInterval.bind(window), clear = window.clearInterval.bind(window);
-  (window as any).setInterval = (fn: TimerHandler, ms: number, ...rest: any[]) => {
-    const timer = set(fn, ms, ...rest);
-    if (ms === 180) live.add(timer);
+  window.__spinIntervals = 0;
+  const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
+  (window as any).setTimeout = (fn: TimerHandler, ms?: number, ...rest: any[]) => {
+    if (typeof fn !== "function" || fn.name !== "spinTick") return set(fn, ms, ...rest);
+    const wrapped = Object.defineProperty(() => { live.delete(timer); fn(); }, "name", { value: "spinTick" });
+    const timer = set(wrapped, ms, ...rest);
+    live.set(timer, { wait: ms || 0, lands: Date.now() + (ms || 0) });
     return timer;
   };
-  window.clearInterval = timer => { live.delete(timer); return clear(timer); };
+  window.clearTimeout = timer => { live.delete(timer as number); return clear(timer); };
+  const interval = window.setInterval.bind(window);
+  (window as any).setInterval = (fn: TimerHandler, ms?: number, ...rest: any[]) => {
+    if (ms === 180) window.__spinIntervals++;
+    return interval(fn, ms, ...rest);
+  };
 }
 
 // a page that makes no sound: its media play nothing and nothing it builds in the
@@ -368,6 +384,12 @@ before(async () => {
   session = await browser.target().createCDPSession();
 });
 
+// a test that failed half way leaves its tab open, and the next page's load is then aborted: every tab is closed
+// when its test is over
+afterEach(async () => {
+  for (const page of [...opened]) { try { await page.close(); } catch {} }
+});
+
 after(async () => {
   // only the tabs this file made are closed, and the browser is let go of, never closed
   for (const page of [...opened]) { try { await page.close(); } catch {} }
@@ -381,7 +403,7 @@ after(async () => {
 });
 
 for (const kind of ["desktop", "phone"]) {
-  test(`${kind}: the spinner stands in the sun's square, centred on the sun's mark, 11px against the marks' 10px`, async () => {
+  test(`${kind}: the clock stands in the sun's seat from 0:00, over the frame's 11px square, against the marks' 10px`, async () => {
     await clearLane();
     const id = await answeredCard(`Spinner position on the ${kind}`);
     await turnGreen(id);
@@ -408,12 +430,13 @@ for (const kind of ["desktop", "phone"]) {
       assert.ok(near(bar.crossLength, MARK), `${what}: the cross is ${bar.crossLength} long`);
       assert.ok(Math.abs(bar.crossThickness / bar.crossLength - 1.2 / 9) <= 0.001,
         `${what}: the cross is ${bar.crossThickness} thick over ${bar.crossLength}, not the proportion it had`);
-      assert.ok(near(bar.spinnerWidth, SPIN) && near(bar.spinnerHeight, SPIN) && near(bar.spinnerFont, SPIN),
-        `${what}: the spinner is ${bar.spinnerWidth} by ${bar.spinnerHeight} in ${bar.spinnerFont}px type, not ${SPIN}`);
-      assert.ok(Math.abs(bar.seatOffset[0]) <= 0.01 && Math.abs(bar.seatOffset[1]) <= 0.01,
-        `${what}: the spinner's centre is ${bar.seatOffset} off the sun's mark`);
-      assert.ok(bar.inSun, `${what}: the spinner is not inside the sun's square`);
-      assert.equal(bar.color, bar.titleColor, `${what}: the spinner is not in the title's colour`);
+      // a working card shows its clock from the moment it turns green, in the sun's seat: the frame's own square is under it
+      // and hidden, and the clock is the app's working green (its geometry is card-clock-fit-browser's)
+      assert.ok(bar.timed && /^\d+:\d\d$/.test(bar.clock!), `${what}: the seat holds "${bar.clock}", not a clock`);
+      assert.equal(bar.frame, "none", `${what}: a frame shows under the clock`);
+      assert.ok(bar.seatLeft >= -0.01 && bar.seatLeft <= bar.named.square, `${what}: the clock starts ${bar.seatLeft} from the sun's square`);
+      assert.ok(Math.abs(bar.seatMiddle) <= 0.5 * bar.named.square, `${what}: the clock's middle is ${bar.seatMiddle} off the sun's`);
+      assert.equal(bar.color, bar.greenInk, `${what}: the clock is not in the app's working green`);
     };
     await measure("opened");
     // the window is resized with the card open: nothing is fixed to a pixel
@@ -614,69 +637,93 @@ for (const kind of ["desktop", "phone"]) {
     await page.close();
   });
 
-  test(`${kind}: the spinner turns on the same four frames as the ticket's`, async () => {
+  test(`${kind}: a card that turns green shows its clock from 0:00 on its ticket and its top alike, the colon switching on and off`, async () => {
     await clearLane();
     const id = await answeredCard(`Spinner clock on the ${kind}`);
     await turnGreen(id);
     const { page, problems } = await openCard(kind, id);
     await seatIs(page, id, true);
-    const reads = await page.evaluate(() => new Promise<[string, string | null][]>(resolve => {
-      const out: [string, string | null][] = [];
-      const seat = document.querySelector("article.box.sel .cardspin")!;
-      const timer = setInterval(() => {
-        const age = document.querySelector("#tiklist .trow.working .tage");
-        out.push([seat.dataset.f!, age ? age.textContent : null]);
-        if (out.length >= 40) { clearInterval(timer); resolve(out); }
-      }, 50);
-    }));
-    const seen = reads.map(r => r[0]);
-    assert.ok(seen.every(f => FRAMES.includes(f)), `a frame outside the four: ${seen.join("")}`);
-    assert.deepEqual([...new Set(seen)].sort(), [...FRAMES].sort(), "not all four frames were shown");
-    const steps = seen.filter((f, i) => i === 0 || f !== seen[i - 1]);
-    steps.slice(1).forEach((f, i) => assert.equal(FRAMES.indexOf(f), (FRAMES.indexOf(steps[i]) + 1) % 4, `the frames skipped: ${steps.join("")}`));
-    for (const [frame, age] of reads) if (age !== null) assert.equal(age, frame, "the card and its ticket show different frames");
-    if (kind === "desktop") assert.ok(reads.some(r => r[1] !== null), "the green ticket's row was never read");
+    // the phone's list is shut until it is opened: a shut list's tickets are not written, so its ticket is read open
+    if (kind === "phone") {
+      await page.evaluate(() => openDrawer());
+      await page.waitForFunction(() => ticketsShown(), { timeout: 3000 });
+      await settle(400);
+    }
+    const reads = await page.evaluate(sampleClock, id, 44, 50);
+    assert.equal(reads[0].error, undefined, `reading the clock failed: ${reads[0].error}`);
+    for (const r of reads) {
+      assert.equal(r.card, "0:00", "the card's top reads 0:00 from the moment it turns green");
+      assert.ok(!FRAMES.includes(r.card!) && !FRAMES.includes(r.data!), "a frame shows on a working card");
+      assert.ok(r.timed, "the clock is in its own class");
+      assert.equal(r.data, r.card, "the clock is kept in data-f too");
+      assert.equal(r.frame, "none", "the clock covers the frame");
+      if (r.row !== null) assert.equal(r.row, r.card, "the card and its ticket read different clocks");
+      if (r.row !== null) assert.equal(r.rowOff, r.cardOff, "the card's colon and the ticket's are not switched together");
+    }
+    assert.ok(reads.some(r => r.row !== null), "the green ticket's row was never read");
+    // the colon is on for the first half of each second and off for the second, by the wall clock; a read in the 80 ms after a
+    // half second is not held to it, which is the timer's own wake
+    for (const r of reads) {
+      if (r.ms % 500 < 80) continue;
+      assert.equal(r.cardOff, r.ms >= 500, `the colon is ${r.cardOff ? "off" : "on"} at ${r.ms} ms of the second`);
+    }
+    assert.deepEqual([...new Set(reads.map(r => r.cardOff))].sort(), [false, true], "the colon never switched, or never came back");
+    // a hard step: no transition or animation is on it
+    const motion = await page.evaluate(() => {
+      const colon = document.querySelector("article.box.sel .cardspin .colon")!;
+      const style = getComputedStyle(colon);
+      return { animations: colon.getAnimations().length, transition: style.transitionDuration, animation: style.animationName };
+    });
+    assert.equal(motion.animations, 0, "an animation runs on the colon");
+    assert.equal(motion.animation, "none");
+    assert.match(motion.transition, /^0s(, 0s)*$/);
     assert.deepEqual(problems, []);
     await page.close();
   });
 }
 
-// the frame each of two cards and their rows show, read together in one instant
-function samplePhases(a: string, b: string, count: number, gap: number) {
-  return new Promise<CardSpinnerPhase[]>(resolve => {
-    const out: CardSpinnerPhase[] = [];
-    const row: (id: string) => string | null = id => {
-      const age = document.querySelector(`#tiklist .trow.working[data-id="${id}"] .tage`);
-      return age ? age.textContent : null;
-    };
-    // the frame the card's own last-message time says it should show at the
-    // clock of the timer's last tick: whole 180 ms steps, four to a turn
-    const should: (id: string) => string = id => {
-      const ts = lastState.boxes.find(x => x.id === id).ts;
-      const step = Math.floor((spinNow - ts * 1000) / 180);
-      return ["|", "/", "-", "\\"][((step % 4) + 4) % 4];
-    };
+// what the card's clock and its ticket show, read together in one instant, with where the second stood: the clock's
+// own text and data-f, its class and the frame under it, the ticket's text, and whether each colon is off
+interface SpinnerClockRead {
+  error?: string; card?: string; data?: string; timed?: boolean; frame?: string;
+  row: string | null; cardOff: boolean | null; rowOff: boolean | null; ms: number;
+}
+function sampleClock(id: string, count: number, gap: number) {
+  return new Promise<SpinnerClockRead[]>(resolve => {
+    const out: SpinnerClockRead[] = [];
+    const off: (el: Element | null) => boolean | null = el => el ? el.classList.contains("off") : null;
     const timer = setInterval(() => {
       try {
+        const seat = els[id].cardSpin;
+        const age = document.querySelector(`#tiklist .trow.working[data-id="${id}"] .tage`);
         out.push({
-          cardA: els[a].cardSpin.dataset.f, cardB: els[b].cardSpin.dataset.f,
-          rowA: row(a), rowB: row(b),
-          shouldA: should(a), shouldB: should(b),
+          card: seat.textContent, data: seat.dataset.f, timed: seat.classList.contains("timed"),
+          frame: getComputedStyle(seat, "::before").display,
+          row: age ? age.textContent : null, cardOff: off(seat.querySelector(".colon")), rowOff: off(age ? age.querySelector(".colon") : null),
+          ms: Date.now() % 1000,
         });
-      } catch (err) { clearInterval(timer); resolve([{ error: String(err) }]); return; }
+      } catch (err) { clearInterval(timer); resolve([{ error: String(err), row: null, cardOff: null, rowOff: null, ms: 0 }]); return; }
       if (out.length >= count) { clearInterval(timer); resolve(out); }
     }, gap);
   });
 }
 
+// the work clock's live timeouts at each look: how long each was told to wait and where on the wall clock it lands
 function sampleTimers(count: number, gap: number) {
-  return new Promise<number[]>(resolve => {
-    const out: number[] = [];
+  return new Promise<{ wait: number; lands: number }[][]>(resolve => {
+    const out: { wait: number; lands: number }[][] = [];
     const timer = setInterval(() => {
-      out.push(window.__tickers.size);
+      out.push([...window.__tickers.values()]);
       if (out.length >= count) { clearInterval(timer); resolve(out); }
     }, gap);
   });
+}
+
+// the page's own clock 90 seconds on, hung on it before its scripts run: a clock counted from the board's date reads
+// 0:01 on it, and one counted from when the page first drew the card would read 0:00
+function ninetySecondsOn() {
+  const real = Date.now.bind(Date);
+  Date.now = () => real() + 90_000;
 }
 
 const working = (id: string, on: boolean) => api(`/working?box=${id}&v=${on ? 1 : 0}`);
@@ -688,34 +735,27 @@ async function workingCard(title: string) {
 }
 
 for (const kind of ["desktop", "phone"]) {
-  test(`${kind}: working cards with different last-message times show different frames right after a load, and a reload keeps them`, async () => {
+  test(`${kind}: working cards count their clocks from the board's date, a reload and a new message keep them, and a card lets go when it stops`, async () => {
     await clearLane();
-    const a = await workingCard(`Phase first on the ${kind}`);
-    await settle(350);   // between one and three steps, so the two frames can never coincide
-    const b = await workingCard(`Phase second on the ${kind}`);
+    const a = await workingCard(`Clock kept on the ${kind}`);
+    const b = await workingCard(`Clock kept beside it on the ${kind}`);
     assert.equal((await working(a, true)).status, 200);
     assert.equal((await working(b, true)).status, 200);
-    const { page, problems } = await openCard(kind, a);
+    const { page, problems } = await openCard(kind, a, ninetySecondsOn);
     if (kind === "phone") await page.evaluate(() => openDrawer());
     await seatIs(page, a, true);
     await seatIs(page, b, true);
-    const stamps = await page.evaluate(ids => ids.map(id => lastState.boxes.find(x => x.id === id).ts), [a, b]);
-    const apart = (stamps[1] - stamps[0]) * 1000;
-    assert.ok(apart > 200 && apart < 520, `the two cards' last-message times are ${apart} ms apart`);
-
-    const check: (what: string) => Promise<void> = async what => {
-      const samples = await page.evaluate(samplePhases, a, b, 30, 40);
-      assert.equal(samples[0].error, undefined, `${what}: reading the frames failed: ${samples[0].error}`);
-      for (const s of samples) {
-        assert.equal(s.cardA, s.shouldA, `${what}: a card is not on the frame its last-message time gives`);
-        assert.equal(s.cardB, s.shouldB, `${what}: a card is not on the frame its last-message time gives`);
-        assert.notEqual(s.cardA, s.cardB, `${what}: cards with different last-message times show the same frame`);
-        if (s.rowA !== null) assert.equal(s.rowA, s.cardA, `${what}: a ticket and its card show different frames`);
-        if (s.rowB !== null) assert.equal(s.rowB, s.cardB, `${what}: a ticket and its card show different frames`);
-        if (kind === "desktop") assert.ok(s.rowA !== null && s.rowB !== null, `${what}: a working ticket was not in the list`);
+    const clocks: () => Promise<string[]> = () => page.evaluate(ids => ids.map(id => els[id].cardSpin.textContent!), [a, b]);
+    const rows: () => Promise<(string | null)[]> = () => page.evaluate(ids => ids.map(id => document.querySelector(`#tiklist .trow.working[data-id="${id}"] .tage`)?.textContent ?? null), [a, b]);
+    const agree: (what: string) => Promise<void> = async what => {
+      for (let look = 0; look < 6; look++) {
+        assert.deepEqual(await clocks(), ["0:01", "0:01"], `${what}: a card's clock is not the time since the board dated it`);
+        for (const row of await rows()) if (row !== null) assert.equal(row, "0:01", `${what}: a ticket and its card read different clocks`);
+        await settle(100);
       }
     };
-    await check("first load");
+    await agree("at first");
+    if (kind === "desktop") assert.ok((await rows()).every(row => row !== null), "a working ticket was not in the list");
 
     for (let again = 1; again <= 2; again++) {
       await settle(500 + again * 130);
@@ -724,45 +764,17 @@ for (const kind of ["desktop", "phone"]) {
       if (kind === "phone") await page.evaluate(() => openDrawer());
       await seatIs(page, a, true);
       await seatIs(page, b, true);
-      assert.deepEqual(await page.evaluate(ids => ids.map(id => lastState.boxes.find(x => x.id === id).ts), [a, b]), stamps, "a last-message time moved");
-      await check(`reload ${again}`);
+      await agree(`reload ${again}`);
     }
-    assert.deepEqual(problems, []);
-    await page.close();
-  });
-
-  test(`${kind}: a card keeps the frame its last-message time gives through polls, re-renders and a new message, and lets go when it stops`, async () => {
-    await clearLane();
-    const a = await workingCard(`Phase kept on the ${kind}`);
-    await settle(350);
-    const b = await workingCard(`Phase kept beside it on the ${kind}`);
-    assert.equal((await working(a, true)).status, 200);
-    assert.equal((await working(b, true)).status, 200);
-    const { page, problems } = await openCard(kind, a);
-    if (kind === "phone") await page.evaluate(() => openDrawer());
-    await seatIs(page, a, true);
-    await seatIs(page, b, true);
-
-    const agree: (what: string) => Promise<void> = async what => {
-      const samples = await page.evaluate(samplePhases, a, b, 40, 50);
-      assert.equal(samples[0].error, undefined, `${what}: reading the frames failed: ${samples[0].error}`);
-      for (const s of samples) {
-        assert.equal(s.cardA, s.shouldA, `${what}: a card left the frame its last-message time gives`);
-        assert.equal(s.cardB, s.shouldB, `${what}: a card left the frame its last-message time gives`);
-        if (s.rowA !== null) assert.equal(s.rowA, s.cardA, `${what}: a ticket and its card show different frames`);
-        if (s.rowB !== null) assert.equal(s.rowB, s.cardB, `${what}: a ticket and its card show different frames`);
-      }
-    };
-    await agree("at first");
 
     // a new card on the board and several polls redraw the cards and the list
-    const other = await create(`Phase bystander on the ${kind}`);
+    const other = await create(`Clock bystander on the ${kind}`);
     assert.equal((await api(`/reply?box=${other}`, "Answer.")).status, 200);
     await page.waitForFunction(id => lastState.boxes.some(x => x.id === id), { timeout: 5000 }, other);
     await settle(1500);
     await agree("after polls and a redraw");
 
-    // a message on a working card moves its last-message time, and its frame follows it
+    // a message on a working card does not start its clock again
     assert.equal((await api(`/send?box=${a}`, "One more thing.")).status, 200);
     await page.waitForFunction(id => lastState.boxes.find(x => x.id === id).pending > 0, { timeout: 5000 }, a);
     await settle(400);
@@ -770,24 +782,30 @@ for (const kind of ["desktop", "phone"]) {
 
     assert.equal((await working(a, false)).status, 200);
     await seatIs(page, a, false);
-    await page.waitForFunction(id => !spinTs.has(id), { timeout: 5000 }, a);
-    assert.equal(await page.evaluate(id => spinTs.has(id), b), true, "the other card lost its time");
+    await page.waitForFunction(id => !spinGreen.has(id), { timeout: 5000 }, a);
+    assert.equal(await page.evaluate(id => spinGreen.has(id), b), true, "the other card lost its date");
     assert.deepEqual(problems, []);
     await page.close();
   });
 
-  test(`${kind}: one 180 ms timer turns every spinner, and none runs when nothing works`, async () => {
+  test(`${kind}: one timer, woken on each half second, turns every clock, and none runs when nothing works`, async () => {
     await clearLane();
     const a = await workingCard(`Timer first on the ${kind}`);
     const b = await workingCard(`Timer second on the ${kind}`);
-    const { page, problems } = await openCard(kind, a, countIntervals);
+    const { page, problems } = await openCard(kind, a, trackClock);
     assert.equal(await page.evaluate(() => window.__tickers.size), 0, "a timer ran with nothing working");
     assert.equal((await working(a, true)).status, 200);
     await seatIs(page, a, true);
     assert.equal((await working(b, true)).status, 200);
     await seatIs(page, b, true);
-    const counts = await page.evaluate(sampleTimers, 30, 100);
-    assert.deepEqual([...new Set(counts)], [1], `timers alive while two cards worked: ${counts}`);
+    const looks = await page.evaluate(sampleTimers, 30, 100);
+    assert.deepEqual([...new Set(looks.map(look => look.length))], [1], `timers alive while two cards worked: ${looks.map(look => look.length)}`);
+    for (const [timer] of looks) {
+      assert.ok(timer.wait > 0 && timer.wait <= 500, `a wake waits ${timer.wait} ms`);
+      const off = timer.lands % 500;
+      assert.ok(Math.min(off, 500 - off) <= 8, `a wake lands ${off} ms into the half second`);
+    }
+    assert.equal(await page.evaluate(() => window.__spinIntervals), 0, "a 180 ms interval still turns a spinner");
     assert.equal((await working(a, false)).status, 200);
     assert.equal((await working(b, false)).status, 200);
     await page.waitForFunction(() => window.__tickers.size === 0, { timeout: 5000 });
@@ -796,46 +814,58 @@ for (const kind of ["desktop", "phone"]) {
   });
 }
 
-test("phone: a working ticket in the shut list keeps its frame and shows its current frame when the list opens", async () => {
+test("phone: a working ticket in the shut list keeps its clock unwritten, and shows the right clock when the list opens", async () => {
   await clearLane();
   const shown = await workingCard("Spinner list: the card on show, idle");
   const job = await workingCard("Spinner list: the job behind it");
   assert.equal((await working(job, true)).status, 200);
-  const { page, problems } = await openCard("phone", shown, countIntervals);
+  const { page, problems } = await openCard("phone", shown, trackClock);
   // the page draws the shut list once it is still, and the working ticket is among its rows
   await page.waitForFunction(id => !ticketsShown() && !!document.querySelector(`#tiksheet .trow.working[data-id="${id}"] .tage`),
     { timeout: 8000 }, job);
   const tage: () => Promise<string | null | undefined> = () => page.evaluate(id =>
     document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)?.textContent, job);
-  // the job's own card turns its spinner whether or not its ticket is on show, so the one 180 ms timer
-  // may run; it writes nothing into the shut list: the ticket keeps the frame it was drawn with
+  const goOn: (ms: number) => Promise<void> = ms => page.evaluate(by => { const real = Date.now.bind(Date); Date.now = () => real() + by; }, ms);
   const drawn = await tage();
-  assert.ok(FRAMES.includes(drawn!), `the shut list's working ticket shows ${drawn}`);
-  for (let i = 0; i < 8; i++) {
+  assert.equal(drawn, "0:00", `the shut list's working ticket shows ${drawn}`);
+  // the colon of a ticket in a shut list is kept in step with the rest, so it is right when the list opens
+  for (let i = 0; i < 12; i++) {
+    await settle(90);
+    const look = await page.evaluate(id => {
+      const colon = document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage .colon`);
+      return { off: colon ? colon.classList.contains("off") : null, ms: Date.now() % 1000 };
+    }, job);
+    if (look.ms % 500 >= 80) assert.equal(look.off, look.ms >= 500, `the shut ticket's colon is ${look.off ? "off" : "on"} at ${look.ms} ms of the second`);
+  }
+  // the job's own card, which is not the one on show, counts on its own clock whether or not its ticket is on show, so
+  // the one timer runs: five minutes go by, and the card reads them while the shut list's ticket is not written
+  await goOn(5 * 60_000);
+  await page.waitForFunction(id => els[id].cardSpin.textContent === "0:05", { timeout: 3000 }, job);
+  for (let i = 0; i < 6; i++) {
     await settle(125);
-    assert.equal(await tage(), drawn, "a shut list's working ticket turned");
+    assert.equal(await tage(), "0:00", "a shut list's working ticket was written");
   }
 
-  // the list opens: the ticket shows the frame it should now, and turns
+  // the list opens: the ticket shows the clock it should now, and counts on
   await page.evaluate(() => openDrawer());
   await page.waitForFunction(() => ticketsShown(), { timeout: 3000 });
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(0))));
-  assert.equal(await tage(), await page.evaluate(id => spinGlyph(id), job), "the opened list shows another frame than the card's own");
-  const frames = new Set<string | null | undefined>();
-  for (let i = 0; i < 8; i++) {
-    frames.add(await tage());
-    await settle(120);
-  }
-  assert.ok(frames.size > 1, `the opened list's ticket did not turn (${[...frames]})`);
+  assert.equal(await tage(), "0:05", "the opened list shows another clock than the card's own");
+  assert.equal(await tage(), await page.evaluate(id => spinGlyph(id), job));
+  await goOn(60_000);
+  await page.waitForFunction(id => document.querySelector(`#tiksheet .trow[data-id="${id}"] .tage`)?.textContent === "0:06", { timeout: 3000 }, job);
 
   // and it shuts again: once the list has gone, its ticket stands still again
   await page.evaluate(() => closeDrawer());
   await page.waitForFunction(() => !ticketsShown() && !listMoving(), { timeout: 5000 });
   await settle(400);
   const stood = await tage();
-  for (let i = 0; i < 8; i++) {
+  assert.equal(stood, "0:06");
+  await goOn(60_000);
+  await page.waitForFunction(id => els[id].cardSpin.textContent === "0:07", { timeout: 3000 }, job);
+  for (let i = 0; i < 6; i++) {
     await settle(125);
-    assert.equal(await tage(), stood, "a ticket in the list turned after the list was shut");
+    assert.equal(await tage(), stood, "a ticket in the list was written after the list was shut");
   }
   assert.deepEqual(problems, []);
   await page.close();

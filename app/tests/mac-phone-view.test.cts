@@ -6,8 +6,9 @@ const fs: typeof import("node:fs") = require('node:fs');
 const path: typeof import("node:path") = require('node:path');
 const vm: typeof import("node:vm") = require('node:vm');
 const ROOT = process.env.MAC_PHONE_SOURCE_ROOT || path.join(__dirname, '..');
-function api() {
-  const scope = vm.createContext({});
+// extra globals the controller's own script may find, as a page has them (Event, when a test wants it)
+function api(extra: Record<string, unknown> = {}) {
+  const scope = vm.createContext({ ...extra });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'mac-phone-view.js'), 'utf8'), scope);
   return scope.MacPhoneView;
 }
@@ -32,7 +33,7 @@ function adapter(state: MacPhoneViewState): MacPhoneViewAdapter {
     focus(value) { this.focused = structuredClone(value); },
   };
 }
-function fixture(state: MacPhoneViewState = { project: 'one', id: 'a', drafts: { a: { value: 'unsent', start: 2, end: 4 } } }) {
+function fixture(state: MacPhoneViewState = { project: 'one', id: 'a', drafts: { a: { value: 'unsent', start: 2, end: 4 } } }, events?: string[]) {
   const body = node('body'), doc = node('document');
   const tasks: { token: object; fn: () => void }[] = [];
   const source: MacPhoneViewSource = { location: { origin: 'http://127.0.0.1:12345' }, focus() { this.focusCount = (this.focusCount || 0) + 1; } };
@@ -40,13 +41,18 @@ function fixture(state: MacPhoneViewState = { project: 'one', id: 'a', drafts: {
     setTimeout(fn) { const token = {}; tasks.push({ token, fn }); return token; },
     clearTimeout(token) { const i = tasks.findIndex(t => t.token === token); if (i >= 0) tasks.splice(i, 1); },
   };
+  // a page that has Event and windows that take events: each window says which event it was handed, and who was inactive then
+  if (events) {
+    win.dispatchEvent = event => { events.push('board:' + event.type + ':' + win.macPhoneInactive); return true; };
+    source.dispatchEvent = event => { events.push('phone:' + event.type + ':' + source.macPhoneInactive); return true; };
+  }
   doc.body = body;
   doc.createElement = tag => { const el = node(tag); if (tag === 'iframe') el.contentWindow = source; return el; };
   const stage = node('main'), alreadyInert = node('aside'); alreadyInert.inert = true;
   body.append(stage, alreadyInert);
   const desktop = adapter(state), phone = adapter({ project: 'old', id: 'old', drafts: {} });
   let changes = 0;
-  const host = api().createHost({ window: win, adapter: desktop, changed() { changes++; } });
+  const host = api(events ? { Event: class { type: string; constructor(type: string) { this.type = type; } } } : {}).createHost({ window: win, adapter: desktop, changed() { changes++; } });
   return { host, desktop, phone, source, win, doc, body, stage, alreadyInert,
     frame: () => body.children.find(e => e.tagName === 'IFRAME'),
     status: () => body.children.find(e => e.id === 'phoneviewstatus'),
@@ -105,6 +111,34 @@ test('portrait loads the real phone page once and retains both documents across 
   f.host.request(true);
   assert.equal(f.frame(), frame);
   assert.equal(f.body.children.filter(e => e.tagName === 'IFRAME').length, 1);
+});
+
+test('each switch tells both pages by a "macphoneview" event, once their own flags are set, so their clocks stop or start', () => {
+  const events: string[] = [];
+  const f = fixture(undefined, events);
+  f.host.request(true); f.connect();
+  assert.deepEqual(events, ['board:macphoneview:true', 'phone:macphoneview:false'], 'the Mac page is the one off and the phone page the one on show');
+  events.length = 0;
+  f.host.request(false);
+  assert.deepEqual(events, ['board:macphoneview:false', 'phone:macphoneview:true']);
+  events.length = 0;
+  f.host.request(true);
+  assert.deepEqual(events, ['board:macphoneview:true', 'phone:macphoneview:false']);
+});
+
+test('a page with no Event, or a window that takes no event, switches as before', () => {
+  // the fixture's windows have no dispatchEvent and its script has no Event: nothing throws and the flags are still set
+  const f = fixture();
+  f.host.request(true); f.connect();
+  assert.equal(f.win.macPhoneInactive, true);
+  assert.equal(f.source.macPhoneInactive, false);
+  // an Event but windows that cannot take one
+  const events: string[] = [];
+  const g = fixture(undefined, events);
+  delete g.win.dispatchEvent; delete g.source.dispatchEvent;
+  g.host.request(true); g.connect();
+  assert.equal(g.host.active(), true);
+  assert.deepEqual(events, []);
 });
 
 test('both directions retain project, selected card, all drafts, carets and Home', () => {

@@ -409,6 +409,7 @@ interface MacPhoneViewSource {
   focusCount?: number;
   macPhoneInactive?: boolean;
   focus(): void;
+  dispatchEvent?(event: { type: string }): boolean;
 }
 // the Mac page's stand-in window (win): its document, origin and focus, its timers,
 // which the check runs itself, and whether the controller set it inactive
@@ -418,6 +419,7 @@ interface MacPhoneViewWindow {
   location: { origin: string };
   macPhoneInactive?: boolean;
   focus(): void;
+  dispatchEvent?(event: { type: string }): boolean;
   setTimeout(fn: () => void): object;
   clearTimeout(token: object): void;
 }

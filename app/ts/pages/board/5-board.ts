@@ -2761,7 +2761,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     histctl.append(histPos, histDown, histUp);
     histUp.addEventListener("click", () => histStep(b.id, 1));
     histDown.addEventListener("click", () => histStep(b.id, -1));
-    // the working spinner is placed with the chips below, in the sun's square.
+    // the working clock is placed with the chips below, in the sun's square.
     // apply() turns it on with the ticket's own green
     const cardSpin = makeCardSpinner();
     box.appendChild(topbar);
@@ -2806,7 +2806,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     topbar.appendChild(dock);
     const sun = sunChip("sunbtn", b.id);
     topbar.appendChild(sun);
-    // the working spinner follows the four, and the bar's grid seats it in its
+    // the working clock follows the four, and the bar's grid seats it in its
     // own section's cell
     topbar.appendChild(cardSpin);
     // the reply history is the last of the bar, at its right end
@@ -4112,7 +4112,7 @@ function writeAge(el: CardParts, b: BoardBox){
 // standing still (poll), and for the reading held while the line is up
 // (deskTick, with gone as drawListeners takes it): each card's age in the
 // outline and each row's in the list (the ones paintTicketPane keeps; a
-// working row's spinner has its own clock), each written only where it now
+// working row's clock has its own timer), each written only where it now
 // reads differently, and the line that names a lane whose agent has gone quiet
 function drawClock(state: BoardReading, gone = 0){
   const cards = new Map();
@@ -8882,8 +8882,8 @@ function carouselRow(state: BoardReading){
   return [...you, ...wait, ...done];
 }
 
-// shortAge, ticketTs (the stamp it counts from) and the list's spinner
-// (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
+// shortAge, ticketTs (the stamp it counts from) and the list's work clock
+// (syncSpinner, spinGlyph, clockText) are shared with the phone page in card-logic.js
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,
 // and the row-glide of survivors. drawn only when its own group's signature
 // changes, so a change in one section never rebuilds the others. in Doing a
@@ -8996,7 +8996,7 @@ function paintRows(pane: TicketPane, pool: HostBox[], state: BoardReading, view:
   if (target && !target.row.classList.contains("on")) target.row.classList.add("on");
   pane.on = target ? selectedId : null;
   // each row's age as drawn, which a reading that brings only the clock moves
-  // on in place too (drawClock); a working row shows its spinner instead
+  // on in place too (drawClock); a working row shows its work clock instead
   const ages: PaneAge[] = [];
   for (const b of pool){
     const age = rows.get(b.id)!.age;
@@ -9024,7 +9024,7 @@ function rowFace(b: HostBox, kid?: { last: boolean, short?: boolean } | null){
          (kid ? (kid.last ? "K" : "k") + (kid.short ? "s" : "") : "");
 }
 // one ticket's row: its fill from the card's state, its title, its time (or the
-// spinner while the card works) and the agent that answered it, or, for the pinned
+// work clock while the card works) and the agent that answered it, or, for the pinned
 // strip's short, pinned row (short), no agent; a question card the reader has answered, and a settled
 // card, are short rows that are not pinned. ages is where the time is kept for drawClock
 function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false, pinned = short){

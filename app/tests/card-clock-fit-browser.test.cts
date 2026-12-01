@@ -159,8 +159,8 @@ async function clearLane() {
   }
 }
 
-// a card whose agent has taken its message: green, and counted green from now
-async function greenCard(title: string) {
+// a card that has had two answered rounds and waits, not green
+async function answeredCard(title: string) {
   await clearLane();
   const made = await api("/create?project=facilitator", title);
   assert.equal(made.status, 200);
@@ -169,10 +169,21 @@ async function greenCard(title: string) {
     await api(`/send?box=${id}`, `Person message ${round}.`);
     await api(`/reply?box=${id}`, `Reply ${round}.\n\n- one point\n- another point`);
   }
+  return id;
+}
+
+// the agent takes the card's message: it turns green, and is counted green from now
+async function turnGreen(id: string) {
   await api(`/send?box=${id}`, "Please do more.");
   const claim = await (await fetch(fixture.origin() + "/wait?project=facilitator&timeout=5")).json();
   assert.equal(claim.box, id, "the claim was for another card");
   assert.equal((await api(`/ack?project=facilitator&token=${encodeURIComponent(claim.ack)}`)).status, 200);
+}
+
+// a card whose agent has taken its message: green, and counted green from now
+async function greenCard(title: string) {
+  const id = await answeredCard(title);
+  await turnGreen(id);
   return id;
 }
 
@@ -278,8 +289,8 @@ const SURFACES = [
 ];
 
 for (const surface of SURFACES) {
-  const cardOpen = async (title: string) => {
-    const id = await greenCard(title);
+  // the card's tab, open on the card; the card is green, or, said not to be, only answered, for the check to turn it green
+  const cardOpenAs = async (id: string) => {
     const tab = await open(surface.route(id), surface.viewport, { quiet: true });
     opened.add(tab.page);
     await surface.pick(tab.page, id);
@@ -288,6 +299,7 @@ for (const surface of SURFACES) {
     await settle(600);
     return tab.page;
   };
+  const cardOpen = async (title: string) => cardOpenAs(await greenCard(title));
 
   test(`${surface.name}: in doing the clock's digits are as tall as the marks, level with them, and as far from the cloud as the marks are from each other`, async t => {
     if (!ready) return t.skip("no browser on the debugging port");
@@ -410,13 +422,16 @@ for (const surface of SURFACES) {
   for (const section of ["docked", "deferred", "done"] as const) {
     test(`${surface.name}: in ${section} the marks on the clock's right slide when it comes, gains a digit and goes, and the marks on its left stay`, async t => {
       if (!ready) return t.skip("no browser on the debugging port");
-      const page = await cardOpen(`Clock slide in ${section} on the ${surface.name}`);
+      // the card is answered and open; it turns green once it stands in its section, and its clock comes in at 0:00
+      const id = await answeredCard(`Clock slide in ${section} on the ${surface.name}`);
+      const page = await cardOpenAs(id);
       try {
         await inSection(page, section);
         await hookSlides(page);
         const before = await placesOf(page);
-        // the clock comes: the marks on its right slide to the room it takes
-        await showClock(page, "9:59");
+        // the clock comes, as the card turns green: the marks on its right slide to the room it takes
+        await turnGreen(id);
+        await showClock(page, "0:00");
         let slides = await slidesNoted(page);
         const say = `${surface.name} ${section}`;
         assert.deepEqual(slides.map(s => s.mark).sort(), [...MOVERS[section]].sort(), `${say}: the marks that slide when the clock comes are ${JSON.stringify(slides)}`);
@@ -430,8 +445,11 @@ for (const surface of SURFACES) {
         const nine = await placesOf(page);
         assert.ok(nine.sun.left > before.sun.left + 10, `${say}: the clock made room: the sun stood at ${round(before.sun.left)} and now stands at ${round(nine.sun.left)}`);
         assert.equal(await page.evaluate(() => [...document.querySelectorAll("article.box.sel .topbar > :is(.xbtn, .arcbtn, .dockbtn, .sunbtn)")].map(el => getComputedStyle(el).translate).join()), "none,none,none,none", `${say}: a slide leaves a mark displaced`);
-        // the clock gains a digit: the marks on its right slide by about one digit, forward
+        // the clock counts on to 9:59 in the room it took, and gains a digit at ten hours: the marks on its right slide by about one
+        // digit, forward
         await hookSlides(page);
+        await showClock(page, "9:59");
+        assert.deepEqual(await slidesNoted(page), [], `${say}: a mark slides as the clock counts on within its room`);
         await showClock(page, "10:00");
         slides = await slidesNoted(page);
         assert.deepEqual(slides.map(s => s.mark).sort(), [...MOVERS[section]].sort(), `${say}: the marks that slide when the clock gains a digit are ${JSON.stringify(slides)}`);

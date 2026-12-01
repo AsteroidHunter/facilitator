@@ -3296,7 +3296,7 @@ function makeBox(b){
   // then the reply history at the right end; the keyboard goes in that order
   const sun = sunChip("sunbtn", b.id);
   const dock = dockChip("dockbtn", b.id);
-  // the working spinner follows the four chips, and the bar's grid seats it in its
+  // the working clock follows the four chips, and the bar's grid seats it in its
   // own section's cell; apply() turns it on with the ticket's own green
   const cardSpin = makeCardSpinner();
   topbar.append(x, arc, dock, sun, cardSpin, histctl);
@@ -6006,7 +6006,7 @@ function paneGlide(pane, was){
 // card stepped in under it, joined to it by the line, as they stand in Doing (questionNode),
 // drawn again only when what its rows show changes. held is their ids, question cards
 // included, which the sections leave out; spin says a pinned card is working, for the
-// list's spinner; glide is where the rows stood before, when the cards in the strip are not the
+// list's clock; glide is where the rows stood before, when the cards in the strip are not the
 // ones it held and the list is out and still, for glideRows to move the rows that stay on the
 // page to where they now stand. a section whose every card is pinned says nothing of being empty
 function paintPhoneStrip(state, pool, touch){
@@ -7651,7 +7651,7 @@ function apply(state){
   syncSelectedHistory();
   renderTabs(state);
   renderTickets(state);
-  syncSpinner();   // a card's spinner may have come on or gone while the drawer, and so its rows, were shut
+  syncSpinner();   // a card's clock may have come on or gone while the drawer, and so its rows, were shut
   queueListWarm();   // the list drawn at rest, after a load or a return (the card list drawn at rest, below)
   if (state.title && document.title !== state.title) document.title = state.title;
   // and the name an iPhone offers when the page is added to the home screen:
@@ -7718,7 +7718,7 @@ if (curtain.isConnected){
   gone.observe(curtain.parentNode, { childList: true });
 }
 // the list coming on show or going: an open does its own draw, so nothing is due after it, and the
-// list's green tickets turn only while it is out (spinRowsWhen, below)
+// list's green tickets count only while it is out (spinRowsWhen, below)
 new MutationObserver(() => {
   const live = tickets.classList.contains("live");
   if (live === listWarm.live) return;
@@ -7726,7 +7726,7 @@ new MutationObserver(() => {
   if (live){ listWarm.due = false; clearTimeout(listWarm.timer); listWarm.timer = 0; }
   syncSpinner();
 }).observe(tickets, { attributes: true, attributeFilter: ["class"] });
-// the list's green tickets turn while it is on show or still moving off, and not while it is shut
+// the list's green tickets count while it is on show or still moving off, and not while it is shut
 spinRowsWhen(() => ticketsShown() || listMoving());
 // the board's own default title is the tool's lowercase lane name, which the
 // board keeps as it is. under a home screen icon it is the app's name, so it

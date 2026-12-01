@@ -107,30 +107,32 @@
   --sunk-deep:inset 0 3px 7px rgba(60,45,20,.22), inset 0 1px 2px rgba(60,45,20,.14);
 }
 
-/* ---- the top bar's marks, and the card's working spinner ------------------ */
+/* ---- the top bar's marks, and the card's work clock ----------------------- */
 /* --hist-glyph-w and --hist-glyph-h are the chevron each history arrow draws,
    centred in its seat. each page sets the seat itself, --hist-cell, on its own
    bar, from the square every element of its top row stands in.
    --bar-mark is the size of the sun, the moon and the cross, drawn across
-   inside those squares, and --cardspin-s the size of the working spinner. they
-   are two sizes on purpose: the marks are one thing and the spinner another,
-   and each is written here once so the board and the phone cannot part. the
-   cross's two lines are --cross-t thick, the share of their length
-   --cross-weight they had when they were 9px long and 1.2px thick, so the
-   cross keeps its proportions at any mark size.
-   the spinner is always in the bar and only its strength changes, so showing
+   inside those squares, and --cardspin-s the size of the card's work clock and of
+   the restart cover's spinner. they are two sizes on purpose: the marks are one
+   thing and the clock another, and each is written here once so the board and
+   the phone cannot part. the cross's two lines are --cross-t thick, the share of
+   their length --cross-weight they had when they were 9px long and 1.2px thick,
+   so the cross keeps its proportions at any mark size.
+   the card's clock is always in the bar and only its strength changes, so showing
    or hiding it moves nothing. the fade is the history arrows' own, --spin-fade
-   on the --gentle curve. its line is the working ticket's | / - \ , drawn in
-   the title's ink in the board's mono at the box's size, --cardspin-s.
-   in doing, where the sun is off, the spinner of a green card takes the sun's
+   on the --gentle curve. a working card shows no | / - \ frame, since its clock
+   ("0:00" from the moment it turns green) takes the place of the frame's
+   ::before (.timed, below). the restart cover's spinner, the update panel's and
+   Home's refresh marker still turn that frame, drawn in the title's ink in the
+   board's mono at the box's size, --cardspin-s.
+   in doing, where the sun is off, the clock of a green card takes the sun's
    place on both pages: it stands in the sun's own cell of the bar's grid,
    centred, so it shares the centre of the sun's mark by construction, and the
    two cross-fade on one curve and one clock. the sun's mark is faded and not
    the button, so the button keeps the off fade the chips give it and the sun
-   returns to exactly that look. the glyph is not lifted, so it is centred on
-   the sun's mark. a green card the person put in docked, deferred or done
-   keeps its sun, below. once the card has been green two minutes the frame
-   gives way to the time, which stands in the same place, below */
+   returns to exactly that look. a green card the person put in docked,
+   deferred or done keeps its sun, below. the clock stands in the same place
+   whatever the card's age, below */
 :root{
   --hist-glyph-w:11px; --hist-glyph-h:7px;
   --bar-mark:10px; --cardspin-s:11px;
@@ -151,16 +153,15 @@
   font:600 var(--cardspin-s)/var(--cardspin-s) var(--mono);
   text-align:center; white-space:nowrap;
 }
-/* after its first two minutes green the card shows how long instead of a frame,
-   as a clock, "0:47", "1:05", "25:10" (card-logic.js greenClock): the spinner's
-   own children, its hours, a colon (.colon, below) and its minutes, so the
+/* from the moment it turns green the card shows how long it has worked, as a
+   clock, "0:00", "0:47", "1:05", "25:10" (card-logic.js greenClock): the card's
+   clock's own children, its hours, a colon (.colon, below) and its minutes, so the
    frame's ::before makes way for it. its ink is the app's working green, the one
-   a working card wears, and the sun's mark makes way for it as it does for the
-   frame. a change between frame and clock fades out, swaps and fades in, on the
-   spinner's own fade (.swapping). in doing the off sun's seat, a white square at
-   the off fade, is drawn over the spinner, which veils a frame to the tone it has
-   always had but would veil a clock's green to a pale one, so the clock is lifted
-   over that seat and reads the app's green whole in every section.
+   a working card wears, and the sun's mark makes way for it. the minutes are
+   written straight over each other, with no fade between one clock and the next. in
+   doing the off sun's seat, a white square at the off fade, is drawn over the
+   clock, which would veil its green to a pale one, so the clock is lifted over
+   that seat and reads the app's green whole in every section.
    its digits are as tall as the marks beside them are drawn: --clock-digit-h is
    the mean of the cloud's, the moon's and the cross's drawn heights (11.25, 9 and
    7.5 at --bar-mark 10), and the face's digits stand .745 of its size (a flat 1,
@@ -185,17 +186,18 @@
 .cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--mono);
   font-variant-numeric:tabular-nums; white-space:nowrap; text-align:center}
 .cardspin.timed::before{display:none}
-.cardspin.swapping{opacity:0}
 /* the colon of a clock, on the card's top and on its ticket alike (card-logic.js
-   clockText), fades out and back in once a second, as the colon of a clock does,
-   to show that the clock is still running. it only fades, so it keeps its room
-   and the digits on either side never move or change width. it takes its ink from
-   the clock it stands in: green on the card's top, the ticket's own on a ticket.
-   clockText sets every colon's fade to the turn of the second, so they all
-   blink together. with the system's reduced motion on, the colon stays whole */
-.colon{animation:clockcolon 1s ease-in-out infinite}
-@keyframes clockcolon{0%, 100%{opacity:1} 50%{opacity:.12}}
-@media (prefers-reduced-motion: reduce){.colon{animation:none}}
+   clockText), switches off and on once a second, as the colon of a clock does,
+   to show that the clock is still running: on for the first half of each second,
+   off for the second half, a hard step with no fade. the page's one timer puts
+   .off on every colon at once (spinBlink), so they all blink together. it only
+   changes its colour, so it keeps its room and the digits on either side never
+   move or change width. it takes its ink from the clock it stands in, green on
+   the card's top and the ticket's own on a ticket, and off is 12 percent of that
+   ink, which paints without laying anything out again. with the system's
+   reduced motion on, the colon stays whole */
+.colon.off{color:color-mix(in srgb, currentColor 12%, transparent)}
+@media (prefers-reduced-motion: reduce){.colon.off{color:inherit}}
 .topbar > .cardspin{grid-area:sun; align-self:center; justify-self:start; width:var(--bar-sq); margin:var(--m-sun)}
 .topbar > .cardspin:not(.timed){display:grid; place-items:center}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
