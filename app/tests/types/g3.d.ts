@@ -350,6 +350,8 @@ interface MacPhoneViewNode {
   inert: boolean;
   dataset: Record<string, string>;
   children: MacPhoneViewNode[];
+  parent?: MacPhoneViewNode;
+  removed?: boolean;
   id?: string;
   src?: string;
   textContent?: string;
@@ -358,6 +360,7 @@ interface MacPhoneViewNode {
   createElement?: (tag: string) => MacPhoneViewNode;
   append(...items: MacPhoneViewNode[]): void;
   appendChild(item: MacPhoneViewNode): MacPhoneViewNode;
+  remove(): void;
   setAttribute(k: string, v: unknown): void;
   hasAttribute(k: string): boolean;
   addEventListener(k: string, fn: (value: object) => void): void;
@@ -420,7 +423,7 @@ interface MacPhoneViewWindow {
   macPhoneInactive?: boolean;
   focus(): void;
   dispatchEvent?(event: { type: string }): boolean;
-  setTimeout(fn: () => void): object;
+  setTimeout(fn: () => void, ms?: number): object;
   clearTimeout(token: object): void;
 }
 // a card's parts a draft is written back to (writeDraft's out): its typing row with the
