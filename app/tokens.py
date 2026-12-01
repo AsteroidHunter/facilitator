@@ -340,6 +340,11 @@ class TokenLedger:
         self.operator_sessions = operator_sessions      # a function giving the operator's conversation ids
         self.roots = {tool: tuple(folders.get(tool, ())) for tool in TOOLS}
         self.cache_path = Path(cache_path) if cache_path else None
+        if self.cache_path and self.cache_path.suffix == ".json":
+            # a server.py from before the cache file, still running while this
+            # file is already updated, names the old file: the cache file goes
+            # beside it and takes it over, never in its place
+            self.cache_path = self.cache_path.with_suffix(".sqlite")
         self.lock = threading.Lock()
         self.limits = None
         self.searched = False

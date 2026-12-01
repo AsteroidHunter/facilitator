@@ -13,7 +13,8 @@ how a day's tokens split by it, and the cache taken over from before it.
             unknown, a later helper line makes it a yes, a reread gives a full
             answer, and the old file is gone once the new cache holds it, never
             before (a takeover that fails part way leaves it for the next
-            start); any other old version is started over
+            start); any other old version is started over; a server.py from
+            before, given the old file's name, takes it over the same way
   damaged   a cache file with a damaged page is started over from the logs,
             as an unreadable tokens-cache.json was
 
@@ -334,6 +335,18 @@ class TakenOver(Logs):
         self.assertFalse(self.old.exists(), "the old cache file was left behind")
         self.assertEqual(list(self.answers().values()), [None, None])
         self.assertEqual(self.split(ledger), {"board": 0, "off_board": 0, "board_unknown": 2 + 4})
+
+    def test_a_ledger_given_the_old_file_name_takes_it_over_beside_it(self):
+        self.put(self.claude / "s.jsonl", [claude("m1", [1, 0, 0, 1])])
+        gone = self.put(self.claude / "gone.jsonl", [claude("m2", [2, 0, 0, 2])])
+        before = self.ledger().tally()
+        self.make_old_cache(limits=False)
+        gone.unlink()
+        ledger = tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]}, self.old)
+        self.addCleanup(ledger.close)
+        self.assertEqual(ledger.tally()["claude"], before["claude"], "the old file's counts were lost")
+        self.assertFalse(self.old.exists(), "the old cache file was left behind")
+        self.assertEqual(len(rows(self.cache)["files"]), 2)
 
     def test_any_other_version_is_started_over(self):
         self.put(self.claude / "s.jsonl", [claude("m1", [1, 0, 0, 1])])
