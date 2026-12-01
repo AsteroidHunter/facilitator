@@ -15131,7 +15131,8 @@ async function readState(same = false, pause = null, keep = false){
 // (restartCover), as on the phone: the page's cover, over the whole window, handed
 // what each reading says (poll). Every reading names the run of the board (epoch)
 // and the files this page is made of by a mark (code, server.py _board_code_mark).
-// Besides what holds the phone's, the reload onto new files waits while the narrow
+// Besides what holds the phone's, which includes a window that is not on screen (the
+// reload goes ahead once, when it is shown), the reload onto new files waits while the narrow
 // view is on show (MacPhoneView), whose page has the cover and the reload of its
 // own and stands over this one, until the board is on show again (changed), and
 // while a file in the panel has work not saved, which a reload would ask about

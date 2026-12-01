@@ -102,6 +102,7 @@ function board(){
   const document = {
     body: Object.assign(body, { classList: Object.assign(body.classList, { add: (k: string) => { if (k === "offline") state.offline = true; } }) }),
     activeElement: { tagName: "BODY", isContentEditable: false },
+    hidden: false,
     addEventListener(type: string, fn: () => void){ (listeners[type] ||= []).push(fn); },
     getElementById: (id: string) => (id === "offline" ? offlineLine : null),
   };
@@ -281,6 +282,54 @@ test("the board's reload waits for the caret, the narrow view and unsaved files,
   assert.deepEqual(b.lines(), UPDATED);
   b.c.advance(1000);
   assert.equal(b.state.reloads, 1);
+});
+
+test("a window that is not on screen holds the reload, which goes ahead once when it is shown", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  b.document.hidden = true;
+  // several new marks while hidden: nothing reloads, no cover, and the page keeps reading as it did
+  await b.read({ run: "E1", code: "B" });
+  b.c.advance(5000);
+  await b.read({ run: "E1", code: "C" });
+  b.c.advance(5000);
+  assert.equal(b.on(), false, "the cover came up over a window nobody sees");
+  assert.equal(b.state.reloads, 0, "a hidden page reloaded");
+  assert.equal(b.kept.get("facilitator-board-reload"), undefined);
+  // a retry or a box letting go of the caret while hidden changes nothing
+  b.p.restart.retry();
+  b.fire("focusout");
+  b.c.advance(5000);
+  assert.equal(b.state.reloads, 0);
+  assert.equal(b.p.restart.waiting(), true);
+  // shown: the cover and its words come up, and the reload runs once, for the newest mark
+  b.document.hidden = false;
+  b.fire("visibilitychange");
+  b.c.advance(0);
+  assert.equal(b.on(), true);
+  assert.deepEqual(b.lines(), UPDATED);
+  b.c.advance(1000);
+  assert.equal(b.state.reloads, 1);
+  assert.equal(b.kept.get("facilitator-board-reload"), "C");
+  b.fire("visibilitychange");
+  b.p.restart.retry();
+  b.c.advance(5000);
+  assert.equal(b.state.reloads, 1, "shown twice, reloaded twice");
+  // shown while a box holds the caret: the other holds still hold
+  const c = board();
+  await c.read({ run: "E1", code: "A" });
+  c.document.hidden = true;
+  await c.read({ run: "E1", code: "B" });
+  c.document.activeElement = { tagName: "TEXTAREA", isContentEditable: false };
+  c.document.hidden = false;
+  c.fire("visibilitychange");
+  c.c.advance(5000);
+  assert.equal(c.state.reloads, 0, "a box with the caret did not hold a page that was shown");
+  c.document.activeElement = { tagName: "BODY", isContentEditable: false };
+  c.fire("focusout");
+  c.c.advance(1000);
+  c.c.advance(0);
+  assert.equal(c.state.reloads, 1);
 });
 
 test("the board hands its reply box's listening to the cover and tries a waiting reload when the board is back on show", () => {

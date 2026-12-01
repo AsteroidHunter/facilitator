@@ -17543,9 +17543,12 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // files, which the board sends with no-store, as reopening it would: once no box
 // holds the caret (typing), no input method is composing, no reply box listens
 // (listens: the words in a box are kept as they are typed, draftSave; a hold that
-// talks into a box puts no caret in it, and the words it heard land when it ends)
-// and nothing else the page names holds it (held), with "Facilitator was updated."
-// and "Reloading" on the cover for RELOAD_SAY_MS first. The mark it reloads for
+// talks into a box puts no caret in it, and the words it heard land when it ends),
+// nothing else the page names holds it (held) and the page is on screen (a hidden
+// window draws nothing, so a page reloaded there would build out of sight and show
+// its startup screen for a blink: it reloads once when it is shown, for the newest
+// mark), with "Facilitator was updated." and "Reloading" on the cover for
+// RELOAD_SAY_MS first. The mark it reloads for
 // is kept for the tab under the page's own key (kept), and a page told that mark
 // again does not reload for it a second time, so a page that still comes up on the
 // old files cannot reload over and over.
@@ -17599,7 +17602,8 @@ const COVER_ICONS = {
 };
 // the cover, built once into root, the page's body. o: kept, the tab's key for the
 // mark the page last reloaded for; typing() and held(), what holds a reload back
-// on this page; back(), whether another screen of the page's own stands for the
+// on this page, besides a window that is not on screen (a hidden page reloads when
+// it is shown, once); back(), whether another screen of the page's own stands for the
 // restart now; leaving(), what the page does just before it reloads; and reload()
 function restartCover(o: RestartCoverOptions): RestartCoverApi{
   const cover = h("div");
@@ -17681,7 +17685,7 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     faded = setTimeout(() => { faded = null; turning(false); cover.classList.remove("said"); }, COVER_FADE_MS);
   }
   function reloadNow(){
-    if (wanted === null || reloading || composing || listening || o.typing() || o.held?.() || o.back?.()) return;
+    if (wanted === null || reloading || composing || listening || document.hidden || o.typing() || o.held?.() || o.back?.()) return;
     reloading = true;
     try { sessionStorage.setItem(o.kept, wanted); } catch (_) {}
     o.leaving?.();
@@ -17717,6 +17721,10 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   document.addEventListener("compositionstart", () => { composing = true; }, true);
   document.addEventListener("compositionend", () => { composing = false; setTimeout(reloadNow, 0); }, true);
   document.addEventListener("focusout", () => setTimeout(reloadNow, 0));
+  // a window that is not on screen draws nothing, so a page reloaded there would build the
+  // board out of sight and show the startup screen for a blink: the reload waits until the
+  // window is shown, once, whatever marks came while it was away
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(reloadNow, 0); });
   return {
     // a reading the board did not answer
     away(){
