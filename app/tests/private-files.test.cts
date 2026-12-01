@@ -66,7 +66,7 @@ const octal: (file: string) => string = file => `${path.basename(file)} is ${mod
 test("every file a fresh board writes is readable by this account alone", async () => {
   const b = await board();
   await exercise(b);
-  const written = ["state.json", "transcript.jsonl", "settings.json", "vapid-key.pem", "tokens-cache.json", "usage-active.json", "server.lock"]
+  const written = ["state.json", "transcript.jsonl", "settings.json", "vapid-key.pem", "tokens-cache.sqlite", "usage-active.json", "server.lock"]
     .map(name => path.join(b.data, name));
   written.push(...logsOf(b, /^server-\d{8}(\.\d+)?\.log$/));
   assert.ok(written.length >= 8, "the server's log file is among them");
@@ -88,7 +88,7 @@ test("files an earlier board left readable by others are tightened at startup, a
     path.join(b.app, "server.py"), path.join(b.app, "index.html"), path.join(b.data, "seed.json")];
   const oldBackup = "state.json.bak-20200101T000000";
   const ours = ["state.json", oldBackup, "state.tmp", "transcript.jsonl", "settings.json", "settings.json.tmp",
-    "settings.json.bad-20200101T000000", "vapid-key.pem", "bridge-auth.json", "tokens-cache.json", "claude-limits.json",
+    "settings.json.bad-20200101T000000", "vapid-key.pem", "bridge-auth.json", "tokens-cache.json", "tokens-cache.sqlite", "claude-limits.json",
     "usage-active.json", "usage-active.json.tmp", "server.lock"].map(name => path.join(b.data, name));
   const olderLogs = ["server-20200101.log", "client-20200101.jsonl", "bridge-20200101.log"].map(name => path.join(b.logs, name));
   const kept = [path.join(uploads, "picture.png"), path.join(uploads, ".half.part"), path.join(legacyUploads, "old.png")];

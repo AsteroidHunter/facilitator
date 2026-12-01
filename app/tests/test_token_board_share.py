@@ -9,9 +9,11 @@ how a day's tokens split by it, and the cache taken over from before it.
   split     each day's tokens are board, off_board or board_unknown, and the
             three add up to the tools' own totals
   kept      the cache holds a yes or no per file and never the command
-  taken     a version 2 cache keeps every count with its answer unknown, a
-            later helper line makes it a yes, a reread gives a full answer;
-            any other old version is started over
+  taken     a version 2 tokens-cache.json keeps every count with its answer
+            unknown, a later helper line makes it a yes, a reread gives a full
+            answer, and the old file is gone once the new cache holds it, never
+            before (a takeover that fails part way leaves it for the next
+            start); any other old version is started over
 
 Every log here is invented, in a temporary folder; nothing reads a real one.
 
@@ -26,9 +28,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
 import tokens  # noqa: E402
+from token_cache_rows import old_cache, rows  # noqa: E402
 
 DAY = "2026-10-04"
 AT = DAY + "T12:00:00Z"        # noon UTC is the same calendar day in nearly every zone
@@ -86,7 +90,8 @@ class Logs(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.claude = self.dir / "claude" / "projects" / "proj"
         self.codex = self.dir / "codex" / "sessions"
-        self.cache = self.dir / "tokens-cache.json"
+        self.cache = self.dir / "tokens-cache.sqlite"
+        self.old = self.dir / "tokens-cache.json"
 
     def put(self, path, rows, mode="w"):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,15 +101,17 @@ class Logs(unittest.TestCase):
         return path
 
     def ledger(self):
-        return tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]},
-                                  self.cache)
+        ledger = tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]},
+                                    self.cache)
+        self.addCleanup(ledger.close)
+        return ledger
 
     def split(self, ledger=None):
         tally = (ledger or self.ledger()).tally()
         return {share: sum(tally[share].get(DAY, [0])) for share in tokens.SHARES}
 
     def answers(self):
-        files = json.loads(self.cache.read_text())["files"]
+        files = rows(self.cache)["files"]
         return {os.path.relpath(path, self.dir): rec["board"] for path, rec in files.items()}
 
 
@@ -192,10 +199,10 @@ class Helper(Logs):
         self.put(self.claude / "plain.jsonl", [claude("m3", [1, 0, 0, 1], "grep -n onboard.py notes.md")])
         self.put(self.codex / "rollout-a.jsonl", [shell(WAIT), record("r1", 100, 60, 10)])
         self.ledger().tally()
-        kept = self.cache.read_text()
+        kept = self.cache.read_bytes().decode("latin-1")
         for secret in SECRETS:
             self.assertNotIn(secret, kept)
-        self.assertEqual(json.loads(kept)["version"], 3)
+        self.assertEqual(rows(self.cache)["version"], 1)
         self.assertEqual(sorted(self.answers().values()), [False, True, True, True])
         # a restarted board reads the answers back without opening a file
         again = self.ledger()
@@ -210,8 +217,10 @@ class OperatorSessions(Logs):
     PAST = "11111111-2222-3333-4444-555555555555"
 
     def ledger_for(self, *ids):
-        return tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]},
-                                  self.cache, lambda: list(ids))
+        ledger = tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]},
+                                    self.cache, lambda: list(ids))
+        self.addCleanup(ledger.close)
+        return ledger
 
     def test_a_claude_file_named_for_a_session_and_its_subagents_are_board(self):
         self.put(self.claude / (self.SESSION + ".jsonl"), [claude("m1", [10, 0, 0, 10])])
@@ -234,6 +243,7 @@ class OperatorSessions(Logs):
             raise OSError("no record")
         ledger = tokens.TokenLedger({"claude": [self.dir / "claude" / "projects"], "codex": [self.codex]},
                                     self.cache, broken)
+        self.addCleanup(ledger.close)
         self.assertEqual(self.split(ledger), {"board": 0, "off_board": 20, "board_unknown": 0})
 
 
@@ -244,14 +254,14 @@ class TakenOver(Logs):
     def make_old_cache(self, limits=True):
         """Counts every log as the board before did and writes the cache back
         as that board left it."""
-        self.ledger().tally()
-        data = json.loads(self.cache.read_text())
-        for rec in data["files"].values():
-            del rec["board"]
-        data["version"] = 2
+        counted = self.ledger()
+        counted.tally()
+        counted.close()
+        data = old_cache(self.cache, 2, limits=False)
         if limits:
             data["limits"] = {"at": 1.0, "primary": {"used_percent": 12.0, "window_minutes": 300.0, "resets_at": 2.0}}
-        self.cache.write_text(json.dumps(data))
+        self.old.write_text(json.dumps(data))
+        self.cache.unlink()     # the next ledger finds only the old file and takes it over
 
     def test_every_count_stays_and_every_file_is_unknown(self):
         self.put(self.claude / "lane.jsonl", [claude("m1", [10, 100, 1000, 5], WAIT)])
@@ -284,8 +294,7 @@ class TakenOver(Logs):
         self.put(redone, [claude("m7", [7, 0, 0, 7], text="again")])          # rewritten: read from the start
         self.assertEqual(self.split(ledger), {"board": 2 + 10, "off_board": 14,
                                               "board_unknown": 4 + 12 + 8 + 10})
-        saved = json.loads(self.cache.read_text())
-        self.assertEqual(saved["version"], 3)
+        self.assertFalse(self.old.exists(), "the old cache file was left behind")
         self.assertEqual(self.answers(), {
             "claude/projects/proj/lane.jsonl": True,
             "claude/projects/proj/quiet.jsonl": None,
@@ -306,13 +315,30 @@ class TakenOver(Logs):
         self.assertEqual(self.split(ledger), {"board": 8, "off_board": 0, "board_unknown": 2 + 4 + 6})
         self.assertTrue(sub.exists())
 
+    def test_a_takeover_that_fails_part_way_keeps_the_old_file_for_the_next_start(self):
+        self.put(self.claude / "a.jsonl", [claude("m1", [1, 0, 0, 1])])
+        self.put(self.claude / "b.jsonl", [claude("m2", [2, 0, 0, 2])])
+        self.make_old_cache(limits=False)
+        whole = self.old.read_text()
+        broken = json.loads(whole)
+        broken["files"]["/after/the/others.jsonl"] = {"tool": "claude", "ids": ["not", "a", "map"]}
+        self.old.write_text(json.dumps(broken))
+        with self.assertRaises(Exception):
+            self.ledger()
+        self.assertEqual(json.loads(self.old.read_text()), broken, "the old file was changed or deleted")
+        self.old.write_text(whole)
+        ledger = self.ledger()
+        self.assertFalse(self.old.exists(), "the old cache file was left behind")
+        self.assertEqual(list(self.answers().values()), [None, None])
+        self.assertEqual(self.split(ledger), {"board": 0, "off_board": 0, "board_unknown": 2 + 4})
+
     def test_any_other_version_is_started_over(self):
         self.put(self.claude / "s.jsonl", [claude("m1", [1, 0, 0, 1])])
         gone = self.put(self.claude / "gone.jsonl", [claude("m2", [2, 0, 0, 2])])
         self.make_old_cache(limits=False)
-        data = json.loads(self.cache.read_text())
+        data = json.loads(self.old.read_text())
         data["version"] = 1
-        self.cache.write_text(json.dumps(data))
+        self.old.write_text(json.dumps(data))
         gone.unlink()
         self.assertEqual(self.split(), {"board": 0, "off_board": 2, "board_unknown": 0})
 

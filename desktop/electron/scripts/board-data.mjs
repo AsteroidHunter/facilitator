@@ -7,7 +7,8 @@ import path from "node:path";
 
 export const BOARD_DATA = ["state.json", "transcript.jsonl", "settings.json", "profile.json", "run.config.json",
   "seed.json", "vapid-key.pem", "bridge-auth.json", "bridge-auth.lock", "server.lock", "tokens-cache.json",
-  "claude-limits.json", "usage-counts.json", "usage-install.json", "usage-phone.json",
+  "tokens-cache.sqlite", "tokens-cache.sqlite-journal", "claude-limits.json", "usage-counts.json",
+  "usage-install.json", "usage-phone.json",
   // card search's index and sqlite's files beside it while it is open (app/server.py)
   "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
   // the board's own database and sqlite's files beside it while it is open (app/board_db.py)

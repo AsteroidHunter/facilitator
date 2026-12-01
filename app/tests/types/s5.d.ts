@@ -61,18 +61,21 @@ interface TokensRouteBoard {
   days(n: number): Promise<TokensDaily>;
   total(n?: number): Promise<number>;
 }
-// one log file's row in the token counts' cache file, data/tokens-cache.json
-// (tokens.py; tokens-route test): how far it was read, and whether the board
-// wrote it (null where a cache from before did not say)
+// one log file's row in the token counts' cache file, data/tokens-cache.sqlite
+// (tokens.py; tokens-route test, as tests/token_cache_rows.py reads it): how far
+// it was read, and whether the board wrote it (null where a cache from before did
+// not say)
 interface TokensRouteCacheRow {
   offset: number;
   board?: boolean | null;
 }
-// the token counts' cache file (tokens-route test): its version and a row per
-// log file
+// what token_cache_rows.py rows gives for the token counts' cache file
+// (tokens-route and limits tests): the layout's version, a row per log file, and
+// the kept limits (null when none)
 interface TokensRouteCache {
   version: number;
   files: Record<string, TokensRouteCacheRow>;
+  limits: Record<string, any> | null;
 }
 
 // one raw request's answer in the upload-route test (send): its status and

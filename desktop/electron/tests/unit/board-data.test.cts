@@ -26,13 +26,14 @@ test("the walk finds the search index, the board's database, the app's record an
     "Contents/Resources/remote/keys.json", "Contents/Resources/remote/notes.txt", "Contents/Resources/desktop-app.json",
     "Contents/Resources/other/servers.json", "Contents/Resources/keys.json", "Contents/Resources/usage-counts.json",
     "Contents/Resources/state.json", "Contents/Resources/board.sqlite", "Contents/Frameworks/y/board.sqlite-shm",
+    "Contents/Resources/tokens-cache.sqlite",
   ]);
   try {
     assert.deepEqual(boardDataIn(root).sort(), [
       "Contents/Frameworks/x/search-index.sqlite-wal", "Contents/Resources/desktop-app.json",
       "Contents/Resources/remote/keys.json", "Contents/Resources/search-index.sqlite", "Contents/Resources/state.json",
       "Contents/Resources/usage-counts.json", "Contents/Resources/board.sqlite",
-      "Contents/Frameworks/y/board.sqlite-shm"].sort());
+      "Contents/Frameworks/y/board.sqlite-shm", "Contents/Resources/tokens-cache.sqlite"].sort());
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

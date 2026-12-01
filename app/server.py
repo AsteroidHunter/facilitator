@@ -11659,9 +11659,10 @@ def _get_log(q: Query, _):
 # the token counter is its own file beside this one, loaded the first time the
 # home page asks or the daily usage counts need a day's tokens, so a board
 # nobody opens the home page on, with sharing off, never reads a log.
-# its counts are kept in tokens-cache.json beside state.json (gitignored), so a
-# restart reads only what the logs gained while the board was down
-TOKENS_CACHE = DATA / "tokens-cache.json"
+# its counts are kept in tokens-cache.sqlite beside state.json (in data/, which
+# is gitignored), so a restart reads only what the logs gained while the board
+# was down, and the ids it has counted stay on disk, not in this process
+TOKENS_CACHE = DATA / "tokens-cache.sqlite"
 TOKENS_MAX_DAYS = 3660
 _token_ledger = None
 _token_ledger_lock = threading.Lock()
@@ -11698,9 +11699,12 @@ def _ledger():
     global _token_ledger
     with _token_ledger_lock:
         # the folders are read fresh like every other config key, and a change
-        # to them starts a ledger over them from the same cache
-        if _token_ledger is None or _token_ledger.roots != folders:
+        # to them points the same ledger, and the one cache file it holds
+        # open, at the new folders
+        if _token_ledger is None:
             _token_ledger = tokens.TokenLedger(folders, TOKENS_CACHE, _operator_session_ids)
+        elif _token_ledger.roots != folders:
+            _token_ledger.use_folders(folders)
         return _token_ledger
 
 
@@ -14057,7 +14061,8 @@ def _sweep_upload_parts() -> None:
 # below. server.py, the pages and run.config.json are not among them.
 PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.jsonl", "settings.json",
                  "settings.json.tmp", "settings.json.bad-*", "vapid-key.pem", "bridge-auth.json",
-                 "tokens-cache.json", "tokens-cache.json.tmp", "claude-limits.json",
+                 "tokens-cache.json", "tokens-cache.json.tmp", "tokens-cache.sqlite",
+                 "tokens-cache.sqlite-journal", "claude-limits.json",
                  "claude-limits.json.tmp", "usage-counts.json", "usage-counts.json.tmp",
                  "usage-install.json", "usage-install.json.tmp", "usage-active.json", "usage-active.json.tmp",
                  "usage-baseline.json", "usage-baseline.json.tmp", "profile.json", "profile.json.tmp",

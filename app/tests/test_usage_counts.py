@@ -71,9 +71,11 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT))
 import tokens  # noqa: E402
 import usage_counts as uc  # noqa: E402
+from token_cache_rows import old_cache, rows  # noqa: E402
 
 DAY = dt.date(2026, 10, 4)           # the day the fixture board was used
 BEFORE = DAY - dt.timedelta(days=1)  # one person message on this day too
@@ -1633,15 +1635,17 @@ class TokenBoard(Board):
         self.home = self.dir / "home"
         self.projects = self.home / ".claude" / "projects" / "p"
         self.sessions = self.home / ".codex" / "sessions" / "2026" / "10" / "04"
-        self.cache = self.dir / "tokens-cache.json"
+        self.cache = self.dir / "tokens-cache.sqlite"
+        self.old = self.dir / "tokens-cache.json"
         self.baseline = self.dir / "usage-baseline.json"
         self.first_day, self.reads = FIRST.isoformat(), 0
         gone = self.log(self.projects / "gone.jsonl", [claude_line("m0", DAY, [1, 2, 30, 4])])
-        self.ledger().tally()
-        old = json.loads(self.cache.read_text())
-        for rec in old["files"].values():
-            del rec["board"]
-        self.cache.write_text(json.dumps({**old, "version": 2}))
+        counted = self.ledger()
+        counted.tally()
+        counted.close()
+        # a board from before the answer was kept left this: the counter takes it over
+        self.old.write_text(json.dumps(old_cache(self.cache, 2)))
+        self.cache.unlink()
         gone.unlink()
         self.log(self.projects / "lane.jsonl", [claude_line("m1", DAY, [10, 200, 3000, 40], WAIT)])
         self.log(self.projects / "lane" / "subagents" / "agent-a1.jsonl", [claude_line("m2", DAY, [5, 100, 1000, 20])])
@@ -1660,7 +1664,9 @@ class TokenBoard(Board):
         return path
 
     def ledger(self):
-        return tokens.TokenLedger(tokens.roots(home=self.home, env={}), self.cache)
+        ledger = tokens.TokenLedger(tokens.roots(home=self.home, env={}), self.cache)
+        self.addCleanup(ledger.close)
+        return ledger
 
     def tally(self):
         self.reads += 1
@@ -1764,11 +1770,12 @@ class Tokens(TokenBoard):
         said = json.dumps([r["body"] for r in self.net.requests]) + json.dumps(self.lines)
         for word in (*SECRETS, *COMMAND_WORDS, "wait", "/Users/", "m1", "r1"):
             self.assertNotIn(word, said)
-        kept = self.cache.read_text()   # its keys are the logs' own paths, by design
+        kept = self.cache.read_bytes().decode("latin-1")   # its keys are the logs' own paths, by design
         for word in COMMAND_WORDS:
             self.assertNotIn(word, kept)
-        self.assertEqual(json.loads(kept)["version"], 3)
-        self.assertEqual({rec["board"] for rec in json.loads(kept)["files"].values()}, {True, False, None})
+        saved = rows(self.cache)
+        self.assertEqual(saved["version"], 1)
+        self.assertEqual({rec["board"] for rec in saved["files"].values()}, {True, False, None})
 
     def test_without_the_counter_no_token_numbers_and_no_baseline_go(self):
         self.after_day()

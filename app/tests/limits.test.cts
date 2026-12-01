@@ -7,10 +7,11 @@
 // points into the fixture, so no real log is read.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, test }: typeof import("node:test") = require("node:test");
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { ROOT, installCodex, installCopy, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
+const { ROOT, PYTHON, installCodex, installCopy, codexReply, windowOf, logLine, py, serve }: import("./limits-fixture.cts").Api = require("./limits-fixture.cts");
 
 const FUTURE = 4102444800;      // the year 2100
 const PAST = 1000000000;        // the year 2001
@@ -18,6 +19,9 @@ const lit: (value: unknown) => string = value => `json.loads(${JSON.stringify(JS
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-limits-unit-")));
 const folders: string[] = [];
 const scratch = () => { const d = tmp(); folders.push(d); return d; };
+// the token counts' cache file's rows (limits among them), from the test helper beside this file
+const HELPER = path.join(__dirname, "token_cache_rows.py");
+const cacheRows: (db: string) => TokensRouteCache = db => JSON.parse(execFileSync(PYTHON, [HELPER, "rows", db], { encoding: "utf8" }));
 const boards: Awaited<ReturnType<typeof serve>>[] = [];
 const board: (options?: Parameters<typeof serve>[0]) => ReturnType<typeof serve> = async options => { const b = await serve(options); boards.push(b); return b; };
 
@@ -582,16 +586,15 @@ test("with no copy of Codex, the newest limits in its session logs answer, never
   assert.deepEqual(answer, { codex: { five_hour: { used: 31, resets: FUTURE }, weekly: { used: 62, resets: FUTURE } } });
   assert.equal(b.codex, null, "no codex was started: there is no copy");
   // what the board keeps of them is numbers and nothing else
-  const kept = JSON.parse(fs.readFileSync(b.cacheFile, "utf8")).limits;
+  const kept = cacheRows(b.cacheFile).limits!;
   numbers(kept, "kept");
   assert.deepEqual(Object.keys(kept).sort(), ["at", "primary", "secondary"]);
   assert.deepEqual(Object.keys(kept.primary).sort(), ["resets_at", "used_percent", "window_minutes"]);
   // a cache from before the limits were kept has read the file whole and will
   // not read it again, so the file's end is searched once
   await b.stop();
-  const cache = JSON.parse(fs.readFileSync(b.cacheFile, "utf8"));
-  delete cache.limits;
-  fs.writeFileSync(b.cacheFile, JSON.stringify(cache));
+  execFileSync(PYTHON, [HELPER, "old", b.cacheFile, "3", path.join(path.dirname(b.cacheFile), "tokens-cache.json"), "--no-limits"]);
+  fs.unlinkSync(b.cacheFile);
   await b.start();
   assert.deepEqual(await rows(b), answer);
 });

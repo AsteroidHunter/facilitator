@@ -12,8 +12,9 @@
 //   cache      an unchanged file is never opened again, an appended one is read
 //              from where it stopped, a shrunk one from the start, a deleted one
 //              keeps its counts, a restarted board carries on from the cache
-//              file, and that file holds no log text; a cache from before the
-//              board kept its yes or no per file keeps every count
+//              file (tokens-cache.sqlite), and that file holds no log text; a
+//              tokens-cache.json from before the board kept its yes or no per
+//              file keeps every count, is taken over once and is deleted
 //   midnight   days are the local calendar day, a half hour zone included
 //   folders    run.config.json and the tools' own variables move the folders;
 //              no folders at all is zeros
@@ -35,6 +36,11 @@ const wait = (ms = 25) => new Promise(resolve => setTimeout(resolve, ms));
 // a calendar day counted back from today in UTC, the zone most boards below run in
 const day: (back: number) => string = back => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
 const ROUND = 1_700_000_000;   // a stamp in whole seconds, which every layer reads back exactly
+// the cache file's rows, and the tokens-cache.json an older board would have
+// written for the same counts, from the test helper beside this file
+const HELPER = path.join(__dirname, "token_cache_rows.py");
+const rows: (db: string) => TokensRouteCache = db => JSON.parse(execFileSync(PYTHON, [HELPER, "rows", db], { encoding: "utf8" }));
+const oldCache: (db: string, version: number, out: string) => void = (db, version, out) => { execFileSync(PYTHON, [HELPER, "old", db, String(version), out]); };
 
 // ---- invented log lines -----------------------------------------------------------
 // the padding makes a Claude line longer than the fingerprinted head, so a
@@ -103,7 +109,7 @@ async function board({ config }: { config?: Record<string, unknown> } = {}) {
   const origin = `http://127.0.0.1:${await freePortPair()}`;
   const b: TokensRouteBoard = {
     dir, home, origin, child: null,
-    cache: path.join(dataOf(dir), "tokens-cache.json"),
+    cache: path.join(dataOf(dir), "tokens-cache.sqlite"),
     async start(extra = {}) {
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TZ: "UTC", PATH: bin, FACILITATOR_TEST_PORT: new URL(origin).port,
                     FACILITATOR_LOG_DIR: path.join(dir, "logs"), ...extra };
@@ -213,7 +219,7 @@ test("each day is the four kinds added up, every message and response counted on
   }
 
   // what is kept between runs is counts: no id, no thread, no word of any line
-  const cache = fs.readFileSync(b.cache, "utf8");
+  const cache = fs.readFileSync(b.cache, "latin1");
   for (const secret of ["msg_one", "resp_two", "thread-one", "invented words", "no usage"])
     assert.ok(!cache.includes(secret), `${secret} reached the cache file`);
   assert.match(fs.readFileSync(path.join(ROOT, "..", ".gitignore"), "utf8"), /^\/data\/$/m);
@@ -270,7 +276,7 @@ test("a streamed reply counts at the largest usage any of its lines carries", as
   assert.equal(days[d1].total, 1455);
   assert.equal(days[d0].total, 59);
 
-  const cache = fs.readFileSync(b.cache, "utf8");
+  const cache = fs.readFileSync(b.cache, "latin1");
   for (const secret of ["msg_a", "msg_b", "msg_c", "msg_d", "msg_e", "invented words"])
     assert.ok(!cache.includes(secret), `${secret} reached the cache file`);
 });
@@ -311,7 +317,7 @@ test("a message that two files carry counts once, whichever file holds the most 
   await b.start();
   assert.equal(await b.total(), 186);
 
-  const cache = fs.readFileSync(b.cache, "utf8");
+  const cache = fs.readFileSync(b.cache, "latin1");
   for (const secret of ["msg_x", "msg_y", "msg_z", "invented words"])
     assert.ok(!cache.includes(secret), `${secret} reached the cache file`);
 });
@@ -374,7 +380,7 @@ test("the cache reads only what changed, keeps what has gone and outlives a rest
   stamp(s1, ROUND); stamp(s2, ROUND);
   await b.start();
   assert.equal(await b.total(), 1120);
-  const offsetOf: (file: string) => number = file => JSON.parse(fs.readFileSync(b.cache, "utf8")).files[file].offset;
+  const offsetOf: (file: string) => number = file => rows(b.cache).files[file].offset;
   assert.equal(offsetOf(s1), fs.statSync(s1).size);
 
   // same size, same stamp: not opened, so the new number is not seen
@@ -427,27 +433,26 @@ test("a cache from before the board kept a yes or no per file keeps every count,
   await b.start();
   assert.equal(await b.total(), 110);
   await b.stop();
-  // the cache as the board before this one left it: version 2, no yes or no
-  const old: TokensRouteCache = JSON.parse(fs.readFileSync(b.cache, "utf8"));
-  assert.equal(old.version, 3);
-  for (const rec of Object.values(old.files)) {
-    assert.equal(rec.board, false);
-    delete rec.board;
-  }
-  fs.writeFileSync(b.cache, JSON.stringify({ ...old, version: 2 }));
+  // the cache as the board before this one left it: tokens-cache.json, version 2, no yes or no
+  const oldFile = path.join(path.dirname(b.cache), "tokens-cache.json");
+  for (const rec of Object.values(rows(b.cache).files)) assert.equal(rec.board, false);
+  oldCache(b.cache, 2, oldFile);
+  assert.equal(JSON.parse(fs.readFileSync(oldFile, "utf8")).version, 2);
+  fs.unlinkSync(b.cache);
   fs.unlinkSync(gone);   // cleared away by Claude Code while the board was down
   await b.start();
   const answer = await b.days(3);
   assert.equal(answer.total, 110, "a count was lost when the old cache was taken over");
   assert.deepEqual(byDay(answer)[day(1)], { date: day(1), total: 110, input: 1, cache_write: 2, cache_read: 3,
                                             output: 104, claude: 110, codex: 0 });
-  // the next save writes the new version with every row kept and no answer guessed
+  // the cache file holds every row with no answer guessed, and the old file is gone
   append(kept, claude("m3", at, [0, 0, 0, 5]) + "\n");
   assert.equal(await b.total(), 115);
-  const now: TokensRouteCache = JSON.parse(fs.readFileSync(b.cache, "utf8"));
-  assert.equal(now.version, 3);
+  const now = rows(b.cache);
+  assert.equal(now.version, 1);
   assert.deepEqual(Object.keys(now.files).sort(), [gone, kept].sort());
   assert.deepEqual(Object.values(now.files).map(rec => rec.board), [null, null]);
+  assert.ok(!fs.existsSync(oldFile), "the old cache file was left behind");
 });
 
 // ---- midnight -------------------------------------------------------------------------

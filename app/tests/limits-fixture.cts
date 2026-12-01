@@ -183,7 +183,7 @@ async function serve({ codex = null, claude = null, level = "info", every = 0 }:
     codex: codex ? installCopy(path.join(dataOf(dir), "operator"), { code: dir, ...codex }) : null,
     origin: `http://127.0.0.1:${await freePortPair()}`,
     claudeFile: path.join(dataOf(dir), "claude-limits.json"),
-    cacheFile: path.join(dataOf(dir), "tokens-cache.json"),
+    cacheFile: path.join(dataOf(dir), "tokens-cache.sqlite"),
     async start() {
       const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, TZ: "UTC", PATH: bin, FACILITATOR_LOG_LEVEL: level,
                     FACILITATOR_TEST_PORT: new URL(board.origin).port, FACILITATOR_LOG_DIR: path.join(dir, "logs") };
