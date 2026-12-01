@@ -356,11 +356,12 @@ class TokenLedger:
         return sqlite3.connect(self.cache_path, timeout=5, check_same_thread=False, isolation_level=None)
 
     def _open(self) -> sqlite3.Connection:
-        """The cache file, made when it is missing, cannot be read or was laid
-        out by another version. A new one takes over what an older board's
-        tokens-cache.json beside it holds, in the same transaction, and that
-        file is deleted once the new one holds it. No cache_path keeps it all
-        in memory."""
+        """The cache file, made when it is missing, cannot be read, has a
+        damaged page or was laid out by another version: started over, as an
+        unreadable tokens-cache.json was. A new one takes over what an older
+        board's tokens-cache.json beside it holds, in the same transaction, and
+        that file is deleted once the new one holds it. No cache_path keeps it
+        all in memory."""
         if not self.cache_path:
             db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
             self._create(db, {}, None)
@@ -369,7 +370,8 @@ class TokenLedger:
         db, current = None, False
         try:
             db = self._connect()
-            current = db.execute("PRAGMA user_version").fetchone()[0] == DB_VERSION
+            current = (db.execute("PRAGMA user_version").fetchone()[0] == DB_VERSION
+                       and db.execute("PRAGMA quick_check").fetchone()[0] == "ok")
         except sqlite3.DatabaseError:
             pass
         if not current:

@@ -14,6 +14,8 @@ how a day's tokens split by it, and the cache taken over from before it.
             answer, and the old file is gone once the new cache holds it, never
             before (a takeover that fails part way leaves it for the next
             start); any other old version is started over
+  damaged   a cache file with a damaged page is started over from the logs,
+            as an unreadable tokens-cache.json was
 
 Every log here is invented, in a temporary folder; nothing reads a real one.
 
@@ -23,6 +25,7 @@ Every log here is invented, in a temporary folder; nothing reads a real one.
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -341,6 +344,31 @@ class TakenOver(Logs):
         self.old.write_text(json.dumps(data))
         gone.unlink()
         self.assertEqual(self.split(), {"board": 0, "off_board": 2, "board_unknown": 0})
+
+
+
+class Damaged(Logs):
+    def test_a_cache_file_with_a_damaged_page_is_started_over(self):
+        for table in ("files", "ids"):
+            with self.subTest(table=table):
+                for name in (self.cache, self.claude / "gone.jsonl"):
+                    name.unlink(missing_ok=True)
+                self.put(self.claude / "s.jsonl", [claude("m1", [1, 0, 0, 1])])
+                gone = self.put(self.claude / "gone.jsonl", [claude("m2", [2, 0, 0, 2])])
+                ledger = self.ledger()
+                ledger.tally()
+                ledger.close()
+                db = sqlite3.connect(self.cache)
+                size = db.execute("PRAGMA page_size").fetchone()[0]
+                page = db.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+                db.close()
+                with open(self.cache, "r+b") as f:
+                    f.seek((page - 1) * size)
+                    f.write(b"\xa5" * size)
+                gone.unlink()   # only the damaged file still had its counts: they go with it
+                ledger = self.ledger()
+                self.put(self.claude / "new.jsonl", [claude("m3", [3, 0, 0, 3])])
+                self.assertEqual(self.split(ledger), {"board": 0, "off_board": 2 + 6, "board_unknown": 0})
 
 
 if __name__ == "__main__":
