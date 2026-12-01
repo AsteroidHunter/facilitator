@@ -78,6 +78,7 @@ declare var __styled: any;
 declare var __tap: any;
 declare var __tickers: any;
 declare var __spinIntervals: any;
+declare var __lights: any;
 declare var __ticketClicks: any;
 declare var __tops: any;
 declare var __transforms: any;

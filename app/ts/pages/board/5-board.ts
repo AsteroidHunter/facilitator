@@ -9027,7 +9027,8 @@ function rowFace(b: HostBox, kid?: { last: boolean, short?: boolean } | null){
 // list is on screen: the row takes the class "sweep" only if the card was not green at the
 // list's last draw (greenBefore, set by renderCarousel after each draw from every project's
 // cards). the list's first draw, so a page load, a card green already, a row drawn again as its
-// age turns and a project switched give none, and a row kept as it was is never played again
+// age turns and a project switched give none. a row kept as it was keeps its class until the
+// light has crossed (below renderCarousel)
 let greenBefore: Set<string> | null = null;   // the cards green at the list's last draw; null before its first
 function sweepsNow(b: HostBox){ return greenBefore !== null && !greenBefore.has(b.id); }
 // one ticket's row: its fill from the card's state, its title, its time (or the
@@ -9151,6 +9152,11 @@ function renderCarousel(state: BoardReading){
   greenBefore = new Set(state.boxes.filter(b => ticketGreen(b)).map(b => b.id));
   binCanFollow();
 }
+// a row's light, once it has crossed, takes its class with it: a browser plays the light again on a row
+// moved in the list or shown again after it was hidden, and a working row is kept as long as its face holds
+document.addEventListener("animationend", e => {
+  if (e.animationName === "ticket-working-shimmer") (e.target as Element).closest(".trow.sweep")?.classList.remove("sweep");
+});
 
 // ---- the pinned strip -----------------------------------------------------------
 // the cards the reader pinned (pinnedStrip, card-logic.js), one short row each in the

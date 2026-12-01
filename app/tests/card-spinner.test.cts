@@ -682,6 +682,54 @@ for (const kind of ["desktop", "phone"]) {
   });
 }
 
+// the light crosses a working ticket once, as its card turns green on the Mac (the phone has none). a browser plays a
+// row's light again when the row is moved in the list or shown again after it was hidden, so the row's class goes once
+// the light has crossed, and neither plays it a second time
+test("desktop: the light crosses a ticket once as its card turns green, and a row moved or shown again plays none", async () => {
+  await clearLane();
+  const id = await answeredCard("A light that crosses once");
+  const { page, problems } = await openCard("desktop", id);
+  await page.evaluate(() => {
+    window.__lights = [];
+    document.addEventListener("animationstart", e => {
+      if (e.animationName === "ticket-working-shimmer") window.__lights.push((e.target as Element).closest<HTMLElement>(".trow")?.dataset.id);
+    });
+  });
+  const read = () => page.evaluate(cardId => {
+    const row = document.querySelector<HTMLElement>(`#tiklist .trow[data-id="${cardId}"]`);
+    const running = document.getAnimations().filter(a => (a as CSSAnimation).animationName === "ticket-working-shimmer" && a.playState === "running");
+    return { found: !!row, working: !!row?.classList.contains("working"), sweep: !!row?.classList.contains("sweep"),
+             running: running.length, starts: (window.__lights as string[]).filter(x => x === cardId).length };
+  }, id);
+  let r = await read();
+  assert.ok(r.found && !r.working && !r.sweep && r.running === 0 && r.starts === 0, `before the turn: ${JSON.stringify(r)}`);
+  await turnGreen(id);
+  await page.waitForFunction(cardId => !!document.querySelector(`#tiklist .trow.working[data-id="${cardId}"]`), { timeout: 5000 }, id);
+  // the light has crossed: its class is gone and nothing runs
+  await page.waitForFunction(cardId => !document.querySelector(`#tiklist .trow.sweep[data-id="${cardId}"]`), { timeout: 4000 }, id);
+  await settle(300);
+  r = await read();
+  assert.equal(r.starts, 1, `the light did not cross once as the card turned green: ${JSON.stringify(r)}`);
+  assert.ok(r.working && !r.sweep && r.running === 0, `the light is still on the row once it crossed: ${JSON.stringify(r)}`);
+  // the row moved to the foot of its list, then the list hidden and shown again
+  await page.evaluate(cardId => {
+    const row = document.querySelector<HTMLElement>(`#tiklist .trow[data-id="${cardId}"]`)!;
+    const node = row.parentElement!.classList.contains("qkid") ? row.parentElement! : row;
+    node.parentElement!.appendChild(node);
+    const list = document.getElementById("tiklist")!;
+    list.style.display = "none";
+    void list.offsetHeight;
+    list.style.display = "";
+    void list.offsetHeight;
+  }, id);
+  await settle(300);
+  r = await read();
+  assert.equal(r.starts, 1, `a row moved or shown again played the light again: ${JSON.stringify(r)}`);
+  assert.equal(r.running, 0);
+  assert.deepEqual(problems, []);
+  await page.close();
+});
+
 // what the card's clock and its ticket show, read together in one instant, with where the second stood: the clock's
 // own text and data-f, its class and the frame under it, the ticket's text, and whether each colon is off
 interface SpinnerClockRead {
