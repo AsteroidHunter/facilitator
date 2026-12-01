@@ -103,6 +103,11 @@ test("mini scope exposes only its established command subset", async () => {
     { action: "sectionChord", value: "docked" });
   assert.deepEqual(plain(resolve(event("\\", { code: "Backslash" }), "mini")),
     { action: "sectionKey", value: "deferred" });
+  // and so does the pin key, typing or not, whatever the editor did with the event first
+  assert.deepEqual(plain(resolve(event("P", { ...CHORD, code: "KeyP" }), "mini")), { action: "pin", value: true });
+  assert.deepEqual(plain(resolve(event("P", { ...CHORD, code: "KeyP", defaultPrevented: true }), "mini")),
+    { action: "pin", value: true });
+  assert.equal(resolve(event("p", { ctrlKey: true, code: "KeyP" }), "mini"), null);
   assert.equal(resolve(event("Backspace"), "mini"), null);
   assert.equal(resolve(event("n", { ctrlKey: true }), "mini"), null);
   assert.equal(resolve(event("]", { metaKey: true, shiftKey: true }), "mini"), null);
@@ -265,6 +270,8 @@ test("the section chord needs control and shift, no command or option, and ignor
   // other keys under control and shift are not a section; P is the pin key,
   // never a section, and Q is nothing
   assert.deepEqual(plain(resolve(event("P", { ...CHORD, code: "KeyP" }))), { action: "pin", value: true });
+  // the composer's editor cancels the chord on its way up, and the key still counts, as a section chord does
+  assert.deepEqual(plain(resolve(event("P", { ...CHORD, code: "KeyP", defaultPrevented: true }))), { action: "pin", value: true });
   assert.equal(resolve(event("Q", { ...CHORD, code: "KeyQ" })), null);
 });
 

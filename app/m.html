@@ -9955,13 +9955,16 @@ const phoneShortcutActions = {
     if (card) answeredKey(e, card.el, shortcut.value);
   },
   // control+shift+p: the card on screen pinned, or unpinned when it is pinned,
-  // as a hold on its ticket's menu does. only where nothing is being typed: in
-  // a reply box the chord is the system's, and the field keeps it. with the
-  // card list out it pins the card the list lifts, and the list stays out;
+  // as a hold on its ticket's menu does, typing or not. it comes from where the
+  // section chords may come from: the card's own reply box and title, and any
+  // place nothing is being typed. in every other text box the chord is the
+  // system's, and the field keeps it. the key is cancelled so a chord typed in
+  // the reply box never leaves a selection change or a character behind. with
+  // the card list out it pins the card the list lifts, and the list stays out;
   // never mid-swipe
   pin(e){
-    const id = selectedId;
-    if (!id || !els[id] || document.body.classList.contains("carddrag") || phoneShortcutTyping(e.target)) return;
+    const id = selectedId, el = id && els[id];
+    if (!id || !el || document.body.classList.contains("carddrag") || !sectionChordSource(e.target, el)) return;
     e.preventDefault();
     togglePin(id);
   },

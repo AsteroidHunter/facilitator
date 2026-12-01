@@ -8621,6 +8621,15 @@ const miniShortcutActions: ShortcutActions = {
     if (cardShortcutEditing(e.target)) return;
     miniSectionMove(e, shortcut.value);
   },
+  // control+shift+p pins the card the small card is showing, or unpins it, as
+  // the key does the large card, from where its section chords may come from.
+  // taken here in capture, so its composer's editor never sees the chord
+  pin(e){
+    const el = miniId && miniEls[miniId];
+    if (!el || !sectionChordSource(e.target, { ta: el.ta, titleEl: el.title })) return;
+    e.preventDefault(); e.stopPropagation();
+    togglePin(miniId!);
+  },
 };
 // done is the small cross's own close
 function miniSectionMove(e: KeyboardEvent, section: string){
@@ -10556,12 +10565,16 @@ const boardShortcutActions: ShortcutActions = {
     if (card) answeredKey(e, card.el, shortcut.value);
   },
   // control+shift+p: the card on screen pinned, or unpinned when it is pinned,
-  // as a press on its ticket's pin does. only where nothing is being typed: in
-  // a text box the chord is the Mac's, and the field keeps it. the card has to
-  // be the one holding the keys, as control+s asks
+  // as a press on its ticket's pin does, typing or not. it comes from where the
+  // section chords may come from: the card's own composer and title, and any
+  // place nothing is being typed. in every other text box the chord is the
+  // Mac's, which extends the selection up a line, and the field keeps it. the
+  // key is cancelled so a chord typed in the composer never leaves a selection
+  // change or a character behind. the card has to be the one holding the keys,
+  // as control+s asks
   pin(e){
     const card = !draft && boardResponseCard();
-    if (!card || boardShortcutTyping(e.target)) return;
+    if (!card || !sectionChordSource(e.target, card.el)) return;
     e.preventDefault();
     togglePin(card.id);
   },

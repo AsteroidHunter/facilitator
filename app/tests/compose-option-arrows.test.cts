@@ -312,6 +312,53 @@ test("the stock keymap binds none of the three chords on a Mac and only control+
   }
 });
 
+// Control with Shift and P pins or unpins the card while typing too. On a Mac
+// the stock keymap gives the chord to selectLineUp (the emacs-style Ctrl-p
+// with Shift), so the composer claims it the way it claims the section chords:
+// a binding that takes it and changes nothing, so the editor keeps it from its
+// own commands and from the text, and the event goes on to the page.
+const PIN_CHORD = { key: "p", ctrl: true, shift: true };
+
+for (const platform of Object.keys(PLATFORMS)) {
+  test(`${platform}: the composer claims Control+Shift+P for the page and changes no text`, () => {
+    const { C, api } = load(platform);
+    const composer = resolve(composerState(C, api), C, platform);
+    const stock = resolve(stockState(C), C, platform);
+    const page = composer.get(chordName({ key: "ArrowUp", ctrl: true, shift: true }))!.runs[0];
+    const name = chordName(PIN_CHORD);
+    const entry = composer.get(name);
+    assert.ok(entry, `${name} is not claimed in the composer`);
+    const first = entry.runs[0];
+    assert.ok(!(stock.get(name)?.runs || []).includes(first), `${name} first reaches a stock command`);
+    assert.equal(first.toString(), page.toString(), `${name} is not claimed the way the arrow chords are`);
+    const result = press(composerState(C, api), C, platform, PIN_CHORD);
+    assert.equal(result.outcome, "ran", `${name} was not taken`);
+    assert.deepEqual(result.reached, [first], `${name} ran on past the page's claim`);
+    assert.equal(result.text, TEXT, `${name} changed the message`);
+  });
+
+  test(`${platform}: Control+P, Command+Shift+P and Control+Option+Shift+P are not claimed for the page`, () => {
+    const { C, api } = load(platform);
+    const composer = resolve(composerState(C, api), C, platform);
+    const stock = resolve(stockState(C), C, platform);
+    for (const chord of [{ key: "p", ctrl: true }, { key: "p", meta: true, shift: true },
+                         { key: "p", ctrl: true, alt: true, shift: true }]) {
+      const name = chordName(chord);
+      assert.deepEqual(composer.get(name)?.runs || [], stock.get(name)?.runs || [], `${name} changed in the composer`);
+    }
+  });
+}
+
+// what the claim takes from the stock keymap: the selection up a line on a
+// Mac, and nothing elsewhere
+test("the stock keymap binds Control+Shift+P on a Mac only", () => {
+  for (const platform of Object.keys(PLATFORMS)) {
+    const { C } = load(platform);
+    const stock = resolve(stockState(C), C, platform);
+    assert.equal(stock.has(chordName(PIN_CHORD)), platform === "mac", platform);
+  }
+});
+
 test("mac: Option with Left or Right is the stock word jump and its selecting form", () => {
   const { C, api } = load("mac");
   const composer = resolve(composerState(C, api), C, "mac");

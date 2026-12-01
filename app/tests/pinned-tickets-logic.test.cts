@@ -4,7 +4,7 @@
 // is held on screen until the board answers it, where a pointer pressing a row's pin is
 // found, and that the pages draw the strip as the approved mock has it (one place under the names, the
 // thin line gone, the gap above it and the gap below it the one size) and answer Control + Shift + P (the key's own
-// tests are in mac-list-section-keys, phone-list-chords and typing-box-chords).
+// tests are in mac-list-section-keys, phone-list-chords, typing-box-chords and compose-option-arrows).
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -203,9 +203,17 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
     assert.match(html, /\.tikpane\.allpinned \.tempty\{display:none\}/, "a section of pinned cards says nothing of being empty");
   });
 
-  test(`${name} pins from Control + Shift + P with the pin's own toggle, and only where nothing is typed`, () => {
-    assert.match(html, /\n  pin\(e\)\{[\s\S]*?\n    togglePin\(/, "the page's pin action ends in the same toggle a press on the pin makes");
-    assert.match(LOGIC, /action: "pin", mini: false,/, "the small card never takes it");
+  test(`${name} pins from Control + Shift + P with the pin's own toggle, typing or not, from the boxes the section chords may come from`, () => {
+    // the Mac board has the key for the large card and for the small card, the phone for its card
+    const actions = [...html.matchAll(/\n  pin\(e\)\{([\s\S]*?)\n  \},/g)].map(m => m[1]);
+    assert.equal(actions.length, html === MAC ? 2 : 1, "the page's pin actions");
+    for (const body of actions) {
+      assert.match(body, /\n    togglePin\(/, "the page's pin action ends in the same toggle a press on the pin makes");
+      assert.match(body, /sectionChordSource\(e\.target, /, "the page's pin action asks where the key came from as the section chords do");
+      assert.doesNotMatch(body, /ShortcutTyping\(|cardShortcutEditing\(/, "the page's pin action keeps the key from a text box");
+    }
+    assert.match(LOGIC, /action: "pin", mini: true,/, "the small card's own set lacks the pin key");
+    assert.doesNotMatch(LOGIC, /action: "pin"[\s\S]{0,200}defaultPrevented/, "an event the editor already cancelled does not count");
   });
 }
 

@@ -2,7 +2,8 @@
 // with Command or Control go on to the page (pageChord in card-logic.js): a
 // card's title while it is renamed on both pages, and on the Mac the small
 // card's title and box and the goal box. The card's own title counts as the
-// card's own box for Control + S, Control + U and the section chords. Each
+// card's own box for Control + S, Control + U, Control + Shift + P and the
+// section chords. Each
 // key that used to do nothing in these boxes is pressed here through the
 // pages' real handlers, beside the keys that stay with the box on purpose.
 // No browser (see hotkey-pages.cts).
@@ -221,26 +222,82 @@ test("with the card list shut, Control + Shift + ' from the phone's title still 
   assert.equal(e.defaultPrevented, false);
 });
 
-// Control + Shift + P pins the card where nothing is typed. In a box it is the
-// Mac's own key (it selects a line up), so no box gives it to the page
-test("Control + Shift + P stays with every box being typed in, on both pages", () => {
+// Control + Shift + P pins or unpins the card typing or not, from the boxes the
+// section chords may come from: the card's own box and its renamed title on both
+// pages, and on the Mac the small card's box and title, which pin the card the
+// small card shows. In every other field it is the Mac's own key (it selects a
+// line up) and the field keeps it. The real pin toggle runs; only its request is
+// caught, and the box's words must come out as they went in
+const PIN = "ctrl+shift+p";
+function catchPins(f: HotkeyPagesMac | HotkeyPagesPhone) {
   const asked: string[] = [];
-  const catchPins = (f: HotkeyPagesMac | HotkeyPagesPhone) => {
-    f.ctx.fetch = (url: string) => { asked.push(String(url)); return new Promise(() => {}); };
-  };
-  for (const place of ["composer", "title", "small card box", "small card title", "goal editor", "file editor"]) {
-    const f = macPage();
-    catchPins(f);
-    const { e, calls } = f.press(place, "ctrl+shift+p");
-    assert.deepEqual(calls, [], `${place}`);
+  f.ctx.fetch = (url: string, init?: { method?: string }) => { asked.push(String(url) + " " + (init && init.method)); return new Promise(() => {}); };
+  return asked;
+}
+const WORDS = "a half-written reply";
+
+test("Control + Shift + P pins from the card's own box and title and the small card's, and leaves the words", () => {
+  const macBoxes: [string, (f: HotkeyPagesMac) => HotkeyPagesNode, string][] = [
+    ["composer", f => f.a.parts.ta, "c1"], ["title", f => f.a.parts.title, "c1"],
+    ["small card box", f => f.mta, "m1"], ["small card title", f => f.mtitle, "m1"],
+  ];
+  for (const [place, box, id] of macBoxes) {
+    const f = macPage(), asked = catchPins(f);
+    if (box(f).tag === "textarea") box(f).value = WORDS;
+    const before = box(f).value;
+    const { e, calls } = f.press(place, PIN);
+    assert.deepEqual(asked, [`/pin?box=${id}&v=1 POST`], `${place} did not pin`);
+    assert.deepEqual(calls, [], `${place} did something else`);
+    assert.equal(e.defaultPrevented, true, `${place}: the key was left to the box, which selects a line up with it`);
+    assert.equal(box(f).value, before, `${place}: the words changed`);
+    assert.deepEqual(f.sent, [], `${place}: something was sent`);
+    // pinned already, it unpins
+    const g = macPage(), again = catchPins(g);
+    g.ctx.lastState.boxes.find((b: { id: string }) => b.id === id).pinnedTs = 123;
+    g.press(place, PIN);
+    assert.deepEqual(again, [`/pin?box=${id}&v=0 POST`], `${place} did not unpin`);
+  }
+  const phoneBoxes: [string, (f: HotkeyPagesPhone) => HotkeyPagesNode][] = [
+    ["composer", f => f.a.parts.ta], ["title", f => f.a.parts.title],
+  ];
+  for (const [place, box] of phoneBoxes) {
+    const f = phonePage(), asked = catchPins(f);
+    if (box(f).tag === "textarea") box(f).value = WORDS;
+    const before = box(f).value;
+    const { e, calls } = f.press(place, PIN);
+    assert.deepEqual(asked, ["/pin?box=c1&v=1 POST"], `phone ${place} did not pin`);
+    assert.deepEqual(calls, [], `phone ${place} did something else`);
+    assert.equal(e.defaultPrevented, true, `phone ${place}: the key was left to the box`);
+    assert.equal(box(f).value, before, `phone ${place}: the words changed`);
+    const g = phonePage(), again = catchPins(g);
+    g.ctx.lastState.boxes[0].pinnedTs = 123;
+    g.press(place, PIN);
+    assert.deepEqual(again, ["/pin?box=c1&v=0 POST"], `phone ${place} did not unpin`);
+  }
+});
+
+test("Control + Shift + P stays with the fields that are not the card's own, on both pages", () => {
+  for (const place of ["goal editor", "file editor", "another card's title"]) {
+    const f = macPage(), asked = catchPins(f);
+    const { e, calls } = f.press(place, PIN);
+    assert.deepEqual(calls, [], place);
     assert.equal(e.defaultPrevented, false, `${place} took the key from the box`);
+    assert.deepEqual(asked, [], `${place} pinned the card`);
   }
-  for (const place of ["composer", "title", "settings field"]) {
-    const f = phonePage();
-    catchPins(f);
-    const { e, calls } = f.press(place, "ctrl+shift+p");
-    assert.deepEqual(calls, [], `phone ${place}`);
-    assert.equal(e.defaultPrevented, false, `phone ${place} took the key from the box`);
-  }
-  assert.deepEqual(asked, [], "a pin was asked of the board from a box");
+  const f = phonePage(), asked = catchPins(f);
+  const { e, calls } = f.press("settings field", PIN);
+  assert.deepEqual(calls, [], "phone settings field");
+  assert.equal(e.defaultPrevented, false, "the settings field's key was taken");
+  assert.deepEqual(asked, [], "a pin was asked of the board from the settings");
+});
+
+test("the small card's box pins the card it shows, never the large card, and keeps the key from the large card's page", () => {
+  const f = macPage(), asked = catchPins(f);
+  const { e } = f.press("small card box", PIN);
+  assert.deepEqual(asked, ["/pin?box=m1&v=1 POST"]);
+  assert.equal(e.cancelBubble, true, "the key went on to the large card");
+  // clicked into with nothing typed, it is the small card's too
+  const g = macPage(), clicked = catchPins(g);
+  g.press("small card clicked", PIN);
+  assert.deepEqual(clicked, ["/pin?box=m1&v=1 POST"]);
 });

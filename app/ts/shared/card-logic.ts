@@ -1393,16 +1393,19 @@ const CARD_SHORTCUT_DEFINITIONS: CardShortcutDefinition[] = [
       ? (e.key === "w" || e.key === "W" ? "answered" : e.key === "s" || e.key === "S" ? "sent" : null) : null,
   },
   // control+shift+p pins the card on screen, or unpins it when it is pinned, as
-  // a press on its ticket's pin does (togglePin). the same chord in a text box
-  // is the Mac's own, which extends the selection up a line, so each page
-  // answers it only where nothing is being typed and leaves it to the field
-  // everywhere else. read off the letter the key types, as control+shift+w is,
-  // or off the physical key where the layout types something else
+  // a press on its ticket's pin does (togglePin), typing or not, from where the
+  // section chords may come from (sectionChordSource). the same chord in a text
+  // box is the Mac's own, which extends the selection up a line; the card's
+  // own boxes give it up, and every other field keeps it. read off the letter
+  // the key types, as control+shift+w is, or off the physical key where the
+  // layout types something else. the composer's editor is told to leave it to
+  // the page (PAGE_CHORDS in compose-format.js), which cancels it on the way,
+  // so an event already cancelled still counts here, as it does for the
+  // section chords
   {
-    action: "pin", mini: false,
+    action: "pin", mini: true,
     match: e => e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey &&
-      !e.repeat && !e.isComposing && !e.defaultPrevented &&
-      cardCommandKey(e) === "p" ? true : null,
+      !e.repeat && !e.isComposing && cardCommandKey(e) === "p" ? true : null,
   },
   // control+s scrolls the selected card's response while held: down, or up
   // when a tap is followed at once by a hold. A held key's repeats are

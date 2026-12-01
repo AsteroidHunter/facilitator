@@ -148,14 +148,36 @@ test("a card in Done is not pinned, and one the board has not made yet keeps its
   assert.deepEqual(JSON.parse(JSON.stringify(kept)), [["p~new", [{ kind: "pin", id: "p~new", args: ["pin", true] }]]]);
 });
 
-test("in the reply box, a renamed title and the settings' fields the key stays the field's own", () => {
-  for (const place of ["composer", "title", "settings field"]) {
+test("typing in the reply box or a renamed title pins the card, with the list shut or out, and the box keeps its words", () => {
+  for (const place of ["composer", "title"]) {
     const f = phonePage(), asked = pinning(f);
+    f.a.parts.ta.value = "a half-written reply";
     const { e, calls } = f.press(place, PIN);
-    assert.deepEqual(asked, [], place);
-    assert.deepEqual(calls, [], place);
-    assert.equal(e.defaultPrevented, false, `${place}: the key was taken from the field`);
+    assert.deepEqual(asked, ["/pin?box=c1&v=1 POST"], `${place} did not pin`);
+    assert.deepEqual(calls, [], `${place} did something else`);
+    assert.equal(e.defaultPrevented, true, `${place}: the key was left to the field, which selects a line up with it`);
+    assert.equal(f.a.parts.ta.value, "a half-written reply", `${place}: the words changed`);
+    const g = phonePage(), again = pinning(g);
+    g.ctx.lastState.boxes[0].pinnedTs = 123;
+    g.press(place, PIN);
+    assert.deepEqual(again, ["/pin?box=c1&v=0 POST"], `${place} did not unpin`);
   }
+  // the list out, the reply box still holding the caret
+  const f = phonePage(), asked = pinning(f);
+  f.ctx.showMenu(f.tickets);
+  f.a.parts.ta.focus();
+  const { e } = f.send(f.a.parts.ta, PIN);
+  assert.deepEqual(asked, ["/pin?box=c1&v=1 POST"], "the list out, the reply box did not pin");
+  assert.equal(e.defaultPrevented, true);
+  assert.equal(f.ctx.drawerOpen(), true, "the list was put away");
+});
+
+test("in the settings' fields the key stays the field's own", () => {
+  const f = phonePage(), asked = pinning(f);
+  const { e, calls } = f.press("settings field", PIN);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(calls, []);
+  assert.equal(e.defaultPrevented, false, "the settings field's key was taken");
 });
 
 test("with no card open, the settings out, the home page up or a swipe under way it does nothing and is left alone", () => {
@@ -164,6 +186,7 @@ test("with no card open, the settings out, the home page up or a swipe under way
     settings: ["settings", () => {}],
     home: ["home", () => {}],
     swipe: ["card", f => { f.doc.body.classList.add("carddrag"); }],
+    "swipe, reply box": ["composer", f => { f.doc.body.classList.add("carddrag"); }],
   };
   for (const [name, [place, hold]] of Object.entries(held)) {
     const f = phonePage(), asked = pinning(f);
