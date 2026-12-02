@@ -116,6 +116,7 @@ import fetch  # noqa: E402
 import lanes  # noqa: E402
 import operator_link  # noqa: E402
 import pair  # noqa: E402
+from scratch_board import operator_log  # noqa: E402
 
 LOGS = Path(tempfile.mkdtemp(prefix="operator-server-logs-"))
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
@@ -881,7 +882,7 @@ class Operator(unittest.TestCase):
         self.assertTrue(got and got[0] == wanted)
         self.assertEqual(poll_for("replay", False, 1.0), ([], False, [0]))
         self.assertTrue((self.folder / "node").is_dir(), "something nobody sealed removed the downloads")
-        self.assertIn("could not be checked as your board's", (self.top / "operator.log").read_text())
+        self.assertIn("could not be checked as your board's", operator_log(self.top))
         # a forgetting the board sealed ends the loop, to remove what was downloaded
         self.assertEqual(poll_for("board", True, 1.0), ([], True, [1]))
         self.assertTrue(heard)
@@ -1201,10 +1202,7 @@ class EndToEnd(unittest.TestCase):
         return until(lambda: (lambda r: r if r and r != other_than else None)(self.box(card).get("reply")), seconds)
 
     def log(self):
-        try:
-            return (self.top / "operator.log").read_text()
-        except OSError:
-            return ""
+        return operator_log(self.top)
 
     def prompts_seen(self):
         if not self.prompts.exists():

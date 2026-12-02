@@ -741,6 +741,23 @@ OPERATOR_STOP_WAIT = 60     # and a stop: it waits for the operator to end its a
 KEEP_OPERATOR = "FACILITATOR_KEEP_OPERATOR"
 
 
+def operator_log_file():
+    """The file the operator's lines go to now: today's, operator-YYYYMMDD.log in its folder, or the
+    operator-YYYYMMDD.1.log (and on) it moved to when the day's first one filled. The name today's first
+    would have when there is none yet. The operator is a program of its own, which this does not import
+    (agent_operator.py, log_name)."""
+    day, newest = time.strftime("%Y%m%d", time.localtime()), 0
+    try:
+        for name in os.listdir(str(OPERATOR_FOLDER)):
+            found = re.fullmatch(r"operator-(\d{8})(?:\.(\d+))?\.log", name)
+            if found and found.group(1) == day:
+                newest = max(newest, int(found.group(2) or 0))
+    except OSError:
+        pass
+    roll = f".{newest}" if newest else ""
+    return OPERATOR_FOLDER / f"operator-{day}{roll}.log"
+
+
 def operator_command(*words, wait=OPERATOR_WAIT):
     """The operator's own program, run for this Mac's folder, its words and
     whether it said it worked: (ok, output)."""
@@ -2605,7 +2622,7 @@ def cmd_run(args):
                 link_said = True
         print(f"Board up on http://127.0.0.1:{port}")
         if OPERATOR_PROGRAM.is_file() and not start_operator(port):
-            print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
+            print(f"The program that keeps your agents running could not start. The reason may be in {operator_log_file()}.")
         print("Facilitator is live!")
         print(NO_APP_LINE_DEV if developer_install() else NO_APP_LINE)
     if dry and OPERATOR_PROGRAM.is_file():
@@ -2754,7 +2771,7 @@ def cmd_restart(args):
     # no app: one that runs finds the board again by itself; one of an earlier version is
     # replaced, as the app's restart does through its guard
     if OPERATOR_PROGRAM.is_file() and not start_operator(port):
-        print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
+        print(f"The program that keeps your agents running could not start. The reason may be in {operator_log_file()}.")
 
 
 def restart_through_app(app, port, dry):

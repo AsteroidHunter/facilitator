@@ -860,7 +860,7 @@ MASKS = (
 def masked(text, most):
     """text on one line with what looks like a key, a token, a password, a web
     address or an IP address hidden, then cut to most characters with the cut
-    marked: a command or title that goes to the log (operator.log never holds a
+    marked: a command or title that goes to the log (the operator's log never holds a
     key or an address)."""
     plain = " ".join(str(text or "").split())
     for pattern, hidden in MASKS:

@@ -54,6 +54,7 @@ import agents  # noqa: E402
 import fetch  # noqa: E402
 import operator_link  # noqa: E402
 import pair  # noqa: E402
+from scratch_board import operator_log  # noqa: E402
 
 VERSION = "22.1.1"
 MACHINE = ("linux", "x64")
@@ -528,7 +529,7 @@ class Operator(unittest.TestCase):
         self.assertIn("pinned SHA-256", down["node"]["why"])
         self.assertEqual(down["claude"]["state"], "failed")
         self.assertEqual(down["codex"], {"state": "ready"})
-        log = (Path(self.rec["home"]) / "operator.log").read_text()
+        log = operator_log(self.rec["home"])
         self.assertIn("pinned SHA-256", log)
 
     def test_an_agent_already_installed_is_not_downloaded_again(self):

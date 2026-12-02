@@ -66,6 +66,23 @@ def free_pair():
         return port
 
 
+def operator_log_files(folder):
+    """The files of an operator's log in its folder, oldest first: a file for each day,
+    operator-YYYYMMDD.log, and operator-YYYYMMDD.1.log and on for a second the same day."""
+    found = [(m.group(1), int(m.group(2) or 0), name) for name, m in
+             ((name, re.fullmatch(r"operator-(\d{8})(?:\.(\d+))?\.log", name)) for name in os.listdir(str(folder))) if m]
+    return [Path(folder) / name for _, _, name in sorted(found)]
+
+
+def operator_log(folder):
+    """What the operator wrote in its log, all its files in order as one text; empty when it wrote none or
+    the folder is not there. The operator.log an operator of before the files of days wrote is not read."""
+    try:
+        return "".join(p.read_text() for p in operator_log_files(folder))
+    except OSError:
+        return ""
+
+
 def until(check, seconds=20.0):
     ends = time.monotonic() + seconds
     while time.monotonic() < ends:

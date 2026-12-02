@@ -102,6 +102,8 @@ WAIT_POLL = 3                          # seconds between looks at the agents whi
 STOP_SECONDS = 90                      # for the operator's own stop, which waits for its agents to end
 CONNECT_WAIT = 15                      # seconds the new operator is given to reach the board before this says so
 LOG_MAX = 256 * 1024
+LOG_FILE = re.compile(r"operator-(\d{8})(?:\.(\d+))?\.log")   # a day's file of the operator's log (agent_operator.LOG_FILE)
+LOG_TAIL = 64 * 1024                   # bytes from the end of that file that are read for its last line
 QUIET_FILE = "quiet.json"              # in ~/.facilitator: the operator's word that nothing of its agents runs
 QUIET_FRESH = 20                       # seconds the word counts as the running operator's current one
 # what at_work names when only the operator's word says something of its agents runs
@@ -806,11 +808,25 @@ class Update:
                 signal.signal(s, old)
 
     def last_log_line(self):
+        """The last line of the operator's log: of its newest file that has one. The operator keeps a file for
+        each day, operator-YYYYMMDD.log, and operator-YYYYMMDD.1.log and on for a second the same day; one of
+        before that wrote operator.log, which is read when no file of a day gave a line."""
         try:
-            lines = (self.top / "operator.log").read_text(errors="replace").strip().splitlines()
+            found = [LOG_FILE.fullmatch(name) for name in os.listdir(str(self.top))]
         except OSError:
-            return ""
-        return printable(lines[-1]) if lines else ""
+            found = []
+        newest = sorted((m for m in found if m), key=lambda m: (m.group(1), int(m.group(2) or 0)), reverse=True)
+        for name in [m.group(0) for m in newest] + ["operator.log"]:
+            try:
+                with open(str(self.top / name), "rb") as f:
+                    f.seek(0, os.SEEK_END)
+                    f.seek(max(0, f.tell() - LOG_TAIL))
+                    lines = f.read().decode("utf-8", "replace").strip().splitlines()
+            except OSError:
+                continue
+            if lines:
+                return printable(lines[-1])
+        return ""
 
     def clean(self):
         for tmp in (self.skill_new, self.op_new):

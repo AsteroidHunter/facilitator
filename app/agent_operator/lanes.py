@@ -403,7 +403,7 @@ from before take=0 hands the card over all the same, and the moment comes at
 the end of that card's turn. No listen call is ever cut for the
 moment: the board may be handing it the lane's next card at that instant.
 When a due handoff (or a step of one) finds no safe moment at a listen call's
-check, one line in the log (operator.log) names every condition that blocks it
+check, one line in the operator's log names every condition that blocks it
 (Orchestrator._say_what_blocks): the open tool calls (id, tool, title or
 command cut, whether a worker's, when it started), the processes counted as
 work (pid, start, command cut, parent), each non-empty list or flag of
