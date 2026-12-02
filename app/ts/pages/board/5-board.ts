@@ -9062,7 +9062,7 @@ function paintRows(pane: TicketPane, pool: readonly HostBox[], view: string, wid
       // face is written anew. a row taken out and put back mid-glide starts over
       // from where the page last drew it, which trails the screen by as long as the
       // redraw has run, and the ticket dropped back down before it rose again
-      if (old && old.style?.transition && old.classList.contains("qkid") === !!kid &&
+      if (old && rowGlides.get(old)?.playState === "running" && old.classList.contains("qkid") === !!kid &&
           (!kid || old.classList.contains("qlast") === kid.last)){
         const face = kid ? old.firstElementChild as HTMLElement : old;
         face.className = r.className;
@@ -9075,7 +9075,6 @@ function paintRows(pane: TicketPane, pool: readonly HostBox[], view: string, wid
       if (old){ pane.replaceChild(node, old); moved = true; }
       rows.set(b.id, { node, row: r, face: faces[i], age: ages[0] || null });
     }
-    if (shifted) for (const row of pane.children) if (row.style.transition && oldPos[row.dataset.id!] != null){ row.style.transition = ""; row.style.translate = ""; }
     // the rows in the order of the list, moving only those out of line
     let at = pane.firstElementChild as HTMLElement | null;
     for (const b of pool){
@@ -9091,21 +9090,12 @@ function paintRows(pane: TicketPane, pool: readonly HostBox[], view: string, wid
     }
     if (moved && pane.scrollTop !== keepScroll) pane.scrollTop = keepScroll;   // a rebuild must not throw away where the reader had scrolled
     // surviving rows glide to their new spots, the 220ms rise of the sister
-    // board, instead of teleporting on every re-sort. the glide moves the row's
-    // translate and leaves its transform to the selected row's lift: moving the
-    // transform took the lift away and dropped the row a pixel as it set off
-    if (shifted) for (const row of pane.children){
-      const was = row.dataset && oldPos[row.dataset.id!];
-      if (was == null) continue;
-      const dy = was - row.getBoundingClientRect().top;
-      if (Math.abs(dy) < 2) continue;
-      row.style.transition = "none";
-      row.style.translate = "0 " + dy + "px";
-      void row.offsetHeight;
-      row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
-      row.style.translate = "";
-      row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
-    }
+    // board, instead of teleporting on every re-sort (glideFrom, card-logic.js, as
+    // the phone's list and the pinned strip glide: every new place read after one
+    // layout, each move played by the row's own animation of its translate, which
+    // leaves the transform to the selected row's lift: moving the transform took
+    // the lift away and dropped the row a pixel as it set off)
+    if (shifted) glideFrom(pane.children as HTMLCollectionOf<HTMLElement>, oldPos);
   }
   // the open card's mark moves from the row that wore it to its own
   const target = selectedId ? rows.get(selectedId) : undefined;

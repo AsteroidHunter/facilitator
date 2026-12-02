@@ -93,6 +93,8 @@ class Node {
     return null;
   }
   scrollIntoView() {}
+  // a glide (glideFrom) plays on the row's own animation
+  animate(_frames: unknown, _options: unknown) { return { playState: "running" }; }
 }
 const h = (tag: string, className?: string, text?: string) => new Node(tag, className, text);
 const noop = () => {};
@@ -108,7 +110,9 @@ const sandbox: TicketLogicSandbox = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
-const { cardState, queueState, testReady, appendOmniRowArt, omniRowFace, questionRows, questionNode, shortAge, ticketTs } = sandbox;
+const { cardState, queueState, testReady, appendOmniRowArt, omniRowFace, questionRows, questionNode, shortAge, ticketTs, glideFrom } = sandbox;
+// the animations of the rows that glide (card-logic.js): a row with one running is gliding
+const rowGlides: WeakMap<object, { playState: string }> = vm.runInContext("rowGlides", sandbox);
 
 // the painters write a row's time through clockText (card-logic.js), handed in by name like the rest. these
 // rows hold ages and frames, which it writes as plain text; the clock is held in green-time-pages.test.cts
@@ -128,9 +132,9 @@ function desktop() {
   const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-    "agentShown", "settledShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+    "agentShown", "settledShown", "glideFrom", "rowGlides", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
   )(Date, queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady,
-    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
+    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown, glideFrom, rowGlides);
   const pane = new Node("div");
   return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view) };
 }
@@ -285,7 +289,7 @@ test("the Mac: a redraw while the rows glide with the same shape rewrites each r
   const { pane, paint } = desktop();
   paint([work("w"), asks("q1", "w"), asks("q2", "w")]);
   const nodes = [...pane.children], rows = pane.children.slice(1).map(c => c.children[0]);
-  for (const node of pane.children) node.style.transition = "translate 220ms";
+  for (const node of pane.children) rowGlides.set(node, { playState: "running" });
   paint([work("w"), { ...asks("q1", "w"), title: "First, renamed" }, { ...asks("q2", "w"), ball: "me", state: "queued", pending: 1 }]);
   assert.ok(pane.children.every((c, i) => c === nodes[i]), "the nodes the glide is moving are kept");
   assert.ok(pane.children.slice(1).every((c, i) => c.children[0] === rows[i] && c.children.length === 1), "each wrapper still holds its row, once");
@@ -297,7 +301,7 @@ test("the Mac: a redraw while the rows glide with the same shape rewrites each r
 test("the Mac: a redraw while the rows glide with another shape draws the rows fresh", () => {
   const { pane, paint } = desktop();
   paint([work("w"), asks("q1", "w"), asks("q2", "w")]);
-  for (const node of pane.children) node.style.transition = "translate 220ms";
+  for (const node of pane.children) rowGlides.set(node, { playState: "running" });
   paint([work("w"), plain("q1"), asks("q2", "w")]);
   assert.deepEqual(shown(pane), ["w", "q1", "qkid qlast[q2>q2]"]);
   assert.deepEqual(rowIds(pane), ["w", "q1", "q2"]);
