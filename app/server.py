@@ -26148,7 +26148,8 @@ class BoardLock(SiteGuard):
     settings asks for. /operator/poll is let through to its route, which lets
     in only this Mac's operator, by its proof (OperatorPollRoute). The
     phone's door is the bridge gate's and passes through untouched. Refusals
-    are written down as SiteGuard writes its own.
+    are written down as SiteGuard writes its own, except the 401 of a key check
+    (a GET of /state that carries a board nonce), which is a DEBUG line.
 
     A request that carries a board nonce (operator_link.BOARD_NONCE_HEADER) is
     answered with the board's proof that it holds the agent key
@@ -26171,8 +26172,15 @@ class BoardLock(SiteGuard):
         await self._refuse(scope, receive, send, "no key or window cookie")
 
     async def _refuse(self, scope, receive, send, reason: str) -> None:
-        self._note(scope, reason, code=401)
         method, path = scope.get("method", ""), scope.get("path", "")
+        if method == "GET" and path == "/state" and _proof_nonce(scope):
+            # the key check this Mac's operator and the facilitator command make
+            # before they send the key: it asks with no key and is answered, with
+            # the proof, as it expects, so it is a DEBUG line like any call the
+            # board expects, and not one of the refusals a stranger leaves
+            _debug("proofcheck", route=_route_name(path), code=401)
+        else:
+            self._note(scope, reason, code=401)
         if method in ("GET", "HEAD") and path in NAVIGATION_PAGES:
             again = (_fetch_header(scope, "site") == "cross-site"
                      and _fetch_header(scope, "mode") == "navigate")
@@ -26185,16 +26193,22 @@ class BoardLock(SiteGuard):
         await answer(scope, receive, send)
 
 
+def _proof_nonce(scope: dict) -> str:
+    """The board nonce a request asks for the board's proof under, or "" when
+    it carries none of the right shape or the board has no key to prove."""
+    if not _agent_key or operator_link is None:
+        return ""
+    nonce = operator_link.header_of(scope, operator_link.BOARD_NONCE_HEADER)
+    return nonce if operator_link.NONCE_SHAPE.fullmatch(nonce) else ""
+
+
 def _proving(scope: dict, send):
     """send, with the board's proof that it holds the agent key on the answer's
     start when the request carries a board nonce and the board has a key."""
-    key = _agent_key
-    if not key or operator_link is None:
+    nonce = _proof_nonce(scope)
+    if not nonce:
         return send
-    nonce = operator_link.header_of(scope, operator_link.BOARD_NONCE_HEADER)
-    if not operator_link.NONCE_SHAPE.fullmatch(nonce):
-        return send
-    proof = operator_link.board_proof(key, PORT, nonce).encode()
+    proof = operator_link.board_proof(_agent_key, PORT, nonce).encode()
 
     async def proven(message) -> None:
         if message.get("type") == "http.response.start":
