@@ -12332,8 +12332,7 @@ def _get_laneimg(q: Query, _):
 # the two sheets the phone page links in its head: the shared card sheet its
 # first frame is drawn with, and Home's panel sheet. /m is served with each
 # sheet's own text in place of its link, so the startup curtain is painted from
-# the page's bytes alone instead of after a second request. Home's sheet keeps
-# its id, which homeBundle looks for before it adds the link itself. the files
+# the page's bytes alone instead of after a second request. the files
 # stay the one copy: the desktop page still asks for them by name, and a sheet
 # that cannot be read leaves its link, which asks for it the way the page
 # always did. each entry is the link, the file, and the tag it goes out in

@@ -373,7 +373,7 @@ test("signed in, /m carries the shared card sheet's own text in place of its lin
   assert.equal(served.text.includes(SHEET_LINK), false, "the served page still links the sheet");
   assert.equal(/href="\/card-tokens\.css"/.test(served.text), false, "the served page still asks for the sheet");
   const inline = `<style data-sheet="/card-tokens.css">\n${sheet}</style>`;
-  // Home's sheet is folded in the same way, keeping the id homeBundle looks for
+  // Home's sheet is folded in the same way, keeping its id
   const home = await readFile(path.join(ROOT, "home-widgets.css"), "utf8");
   assert.ok(file.includes(HOME_LINK), "the file itself lost Home's link");
   const homeInline = `<style id="homesheet" data-sheet="/home-widgets.css">\n${home}</style>`;
