@@ -3955,12 +3955,13 @@
   body.focus.home :is(#home, #homelimits) .tk-panel{container-type:normal}
   #homelimits{display:none}
   body.focus.home #homelimits:not([hidden]){display:block; position:relative; flex:none; margin-top:var(--home-gap); pointer-events:auto}
-  /* the two stand on the page with no boxes, and one line runs between them,
-     drawn from the screenshot on the card (20261013): 1px in the board's line
-     colour, reaching 3px past the column on each side, and 39% of the way down
-     the gap, so the words above it stand nearer it than the heading below.
-     it goes with the limits, so no line stands under the tokens alone */
-  body.focus.home #homelimits:not([hidden])::before{content:""; position:absolute; left:-3px; right:-3px;
+  /* the two stand on the page with no boxes, and one line runs between them:
+     1px in the board's line colour, as wide as the words it stands between (in
+     from each side by the panel's 14px padding and its edge, home-widgets.css),
+     and 39% of the way down the gap, so the words above it stand nearer it than
+     the heading below. it goes with the limits, so no line stands under the
+     tokens alone */
+  body.focus.home #homelimits:not([hidden])::before{content:""; position:absolute; left:calc(14px + var(--edge)); right:calc(14px + var(--edge));
     top:calc(var(--home-gap) * -.61); height:1px; background:var(--line); pointer-events:none}
   /* the narrow part: a rounded box of the board's glass (.qn-glass, with the
      bar's one line top rim, as the update pop-up wears it) holding the pill's
@@ -4983,7 +4984,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.232</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.233</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>

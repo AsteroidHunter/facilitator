@@ -719,12 +719,12 @@ test("the box stands in the home page's wide part, the charts fill it and scroll
   assert.match(panel, /border:var\(--edge\) solid transparent/);
   assert.doesNotMatch(panel, /background|box-shadow|border-radius/);
   assert.match(rule(".tk-lane::after"), /linear-gradient\(to left, var\(--tk-ground\), transparent\)/);
-  // one line between the two, from the screenshot on the card: 1px of the line
-  // colour, 3px past the column each side, 39% of the way down the gap
-  assert.match(HTML, /body\.focus\.home #homelimits:not\(\[hidden\]\)::before\{content:""; position:absolute; left:-3px; right:-3px;\s*top:calc\(var\(--home-gap\) \* -\.61\); height:1px; background:var\(--line\); pointer-events:none\}/);
+  // one line between the two: 1px of the line colour, as wide as the words (in by
+  // the panel's 14px padding and its edge), 39% of the way down the gap
+  assert.match(HTML, /body\.focus\.home #homelimits:not\(\[hidden\]\)::before\{content:""; position:absolute; left:calc\(14px \+ var\(--edge\)\); right:calc\(14px \+ var\(--edge\)\);\s*top:calc\(var\(--home-gap\) \* -\.61\); height:1px; background:var\(--line\); pointer-events:none\}/);
   // the phone's home page draws the same line at the same share of its 8px gap,
-  // across the panels' own width, clear of the screen's edges
-  assert.match(read("m.html"), /#home #homelimits:not\(\[hidden\]\)::before\{content:""; position:absolute; left:0; right:0;\s*top:calc\(8 \* var\(--u\) \* -\.61\); height:1px; background:var\(--line\); pointer-events:none\}/);
+  // as wide as the words: in by the panels' 22 and their edge
+  assert.match(read("m.html"), /#home #homelimits:not\(\[hidden\]\)::before\{content:""; position:absolute; left:calc\(22 \* var\(--u\) \+ var\(--edge\)\); right:calc\(22 \* var\(--u\) \+ var\(--edge\)\);\s*top:calc\(8 \* var\(--u\) \* -\.61\); height:1px; background:var\(--line\); pointer-events:none\}/);
   // the box: in the wide part of the page's frame (the rectangle under the bar,
   // inset --app-inset each side), which is split at --home-split with the list
   // of projects in the narrow part. one column under the logo, laid out at

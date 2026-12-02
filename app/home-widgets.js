@@ -2461,9 +2461,9 @@
   // Fable limit, there only for a plan that has one
   const LIMIT_ROWS = [["claude", "five_hour", "Claude 5-hour"], ["claude", "weekly", "Claude weekly"],
                       ["claude", "fable", "Fable weekly"], ["codex", "five_hour", "Codex 5-hour"], ["codex", "weekly", "Codex weekly"]];
-  // the bars wear the chart's colours: the daily line's colour for the fill and
-  // the heatmap's second tint for the track
-  const LIMIT_FILL = LINE, LIMIT_TRACK = PALETTE[2];
+  // the bars: the fill wears the daily line's colour, and the track is white with
+  // a soft line, as the board's nested parts are, so an empty bar looks empty
+  const LIMIT_FILL = LINE, LIMIT_TRACK = "#FFFFFF", LIMIT_LINE = "#E2DDD5";
   const LIMITS_KEY = "home.limits";
   // while the server says it is renewing its reading the box asks again, this
   // often and at most this many times in a row
@@ -2505,7 +2505,7 @@
       .then(r => { if (!r.ok) throw new Error("limits " + r.status); return r.json(); }));
     const el = (tag, cls, text) => element(doc, tag, cls, text);
     const box = el("div", "tk-panel lm-box");
-    box.appendChild(el("span", "lm-title", "Usage Limits"));
+    box.appendChild(el("span", "lm-title", "Usage limits"));
     const content = el("div", "lm-rows");
     box.appendChild(content);
     const status = statusLine(doc, box, "lm-updated");
@@ -2537,6 +2537,7 @@
           bar.setAttribute("aria-valuemax", "100");
           bar.setAttribute("aria-valuenow", String(used));
           bar.style.background = LIMIT_TRACK;
+          bar.style.borderColor = LIMIT_LINE;
           const fill = el("span", "lm-fill");
           fill.style.width = used + "%";
           fill.style.background = LIMIT_FILL;
@@ -2619,6 +2620,6 @@
     SHOT_GLIDE_MS, SHOT_GLIDE_EASE, SHOT_STILL_MS, SHOT_COVER_MS, SHOT_COVER_EASE,
     heatmapModel, heatmapSvg, heatPin, heatTip, drawHeatmap,
     lineModel, lineSvg, linePin, lineTip, drawLine,
-    viewHtml, seat, panel, limitRows, ago, limits, LIMIT_FILL, LIMIT_TRACK, LIMITS_KEY, TOKENS_KEY,
+    viewHtml, seat, panel, limitRows, ago, limits, LIMIT_FILL, LIMIT_TRACK, LIMIT_LINE, LIMITS_KEY, TOKENS_KEY,
   };
 })();
