@@ -4108,15 +4108,14 @@ function pickInRow(state: HostState, project: string){
 // the smallest and largest a box may be dragged to, in whole grid cells (one
 // cell is a step, 5.76 stage pixels, half the star pitch; the stage is 250 by
 // 156 cells). the conversation card starts at 90 by 133, the ticket list at 63
-// by 89, the spotify box at about 49 by 22 and the clock at 38 by 18 (the
-// layout mock's). a box not named here keeps the plain four-cell floor
-// and no ceiling. these are starting numbers, meant to be tuned, and the same
-// sizes they were in the old 11.52 cells, so every one is the old number doubled
+// by 89 and the spotify box at about 49 by 22 (the layout mock's). a box
+// not named here keeps the plain four-cell floor and no ceiling. these are
+// starting numbers, meant to be tuned, and the same sizes they were in the old
+// 11.52 cells, so every one is the old number doubled
 const RESIZE_LIMITS: Record<string, ResizeLimit> = {
   main:     { minW: 60, maxW: 140, minH: 80, maxH: 152 },   // the conversation card
   tickets:  { minW: 44, maxW: 92,  minH: 32, maxH: 126 },   // no taller than the card starts
   magic1:   { minW: 32, maxW: 80,  minH: 16, maxH: 48 },    // the spotify box
-  clockbox: { minW: 28, maxW: 68,  minH: 14, maxH: 32 },
 };
 // one step of an edge-handle drag, as pure arithmetic: s is the box when the
 // grab began (left, top, w, h and the snapped far edges right and bottom, all

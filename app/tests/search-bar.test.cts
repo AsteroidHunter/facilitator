@@ -74,12 +74,16 @@ test("it is the mock's capsule at the width of its contents: the circles' 32px h
   assert.equal(search["border-radius"], px(MOCK.r, high) + "px", "50% of its height is a full capsule");
   assert.equal(search["padding"], "0 " + px(MOCK.pad, high) + "px");
   assert.equal(search["gap"], px(MOCK.gap, high) + "px");
-  assert.equal(search["font"], "400 " + px(MOCK.text, high) + "px/17px var(--sans)");
+  // the word's face and its faint ink are one rule with the date line's, so the date line wears whatever Search wears
+  assert.equal(rule("body.focus :is(#searchbtn, #dateline)")["font"], "400 " + px(MOCK.text, high) + "px/17px var(--sans)");
   assert.equal(px(MOCK.icon, high), 15, "the magnifier is the bar's 15px");
   // the words in the board's faint ink, as its placeholders are
-  const words = rule("body.focus #searchwords");
+  const words = rule("body.focus :is(#searchwords, #dateline)");
   assert.equal(words["color"], "var(--sub)");
   assert.equal(words["opacity"], ".6");
+  assert.equal(search["font"], undefined, "the capsule takes its face from the shared rule, not a copy of it");
+  assert.equal(rule("body.focus #searchwords")["color"], undefined, "and so does its word");
+  assert.equal(rule("body.focus #searchwords")["opacity"], undefined);
 });
 
 test("it holds its width until the window leaves the bar no room, and then it alone narrows, the word cut short by an ellipsis", () => {
@@ -99,9 +103,11 @@ test("it holds its width until the window leaves the bar no room, and then it al
   // the least it narrows to holds the ends' room, the magnifier and the gap: the word may go, the magnifier never does
   const ends = 2 * parseFloat(search["padding"].split(" ")[1]);
   assert.equal(parseFloat(search["min-width"]), ends + 15 + parseFloat(search["gap"]));
-  // it still holds the right edge's run, left of the speaker, whose margin keeps the run's even spacing
-  assert.equal(rule("body.focus .bar #searchbtn")["margin-left"], "auto");
-  assert.equal(rule("body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn)")["margin-left"], "3px");
+  // it still holds the right edge's run, left of the speaker. the date line's room (#datebar) takes all the room the bar has over,
+  // so the run stands at the right edge, and the capsule's margin is the speaker's, which keeps the run's even spacing, the date
+  // line included: the same 8px and 3px lie before the capsule as before the speaker
+  assert.equal(rule("body.focus #datebar")["flex"], "1 1 0");
+  assert.equal(rule("body.focus .bar :is(#searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn)")["margin-left"], "3px");
   assert.equal(rule("body.focus .bar")["gap"], "8px");
   // and nothing else sizes or places it: every rule that names it is one of these
   const named = [...sheet.matchAll(/([^{}]+)\{/g)].map(m => m[1].trim()).filter(s => s.includes("#searchbtn"));
@@ -109,8 +115,9 @@ test("it holds its width until the window leaves the bar no room, and then it al
     "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn)",
     "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn):hover",
     "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn) svg",
-    "body.focus .bar #searchbtn",
     "body.focus #searchbtn",
+    "body.focus :is(#searchbtn, #dateline)",
+    "body.focus .bar :is(#searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn)",
     "body.focus.searchopen #searchbtn",
     "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill).pressed",
     "body.focus #searchbtn.pressed",

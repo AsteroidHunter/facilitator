@@ -684,9 +684,10 @@ test("the search bar is a glass capsule in the bar just left of the speaker, its
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn\):hover\{color:var\(--ink\)\}/);
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
   assert.match(HTML, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"\]/);
-  // the four at the right stand evenly apart, the search bar starting the run
-  assert.equal(ruleOf("body.focus .bar #searchbtn"), "margin-left:auto");
-  assert.equal(ruleOf("body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn)"), "margin-left:3px");
+  // the five at the right stand evenly apart, the search bar starting the run and the date line's room before it
+  // taking the bar's room over (it stands the same distance from the search bar)
+  assert.equal(ruleOf("body.focus .bar :is(#searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn)"), "margin-left:3px");
+  assert.match(ruleOf("body.focus #datebar"), /^display:flex; flex:1 1 0;/);
   assert.doesNotMatch(SHEET, /body\.focus \.bar #chimebtn\{margin-left:auto\}/, "the speaker still pushes the right run");
   // pressed while the search is open, as the house is while Home is up
   assert.equal(ruleOf("body.focus.searchopen #searchbtn"), "color:var(--ink); --qn-tint:.95; --qn-edge:3");

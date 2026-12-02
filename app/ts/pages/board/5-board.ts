@@ -4144,22 +4144,23 @@ function drawClock(state: BoardReading, gone = 0){
   drawListeners(state, gone);
 }
 
-// ---- the clock: day, time, date, plain text, upper left -------------------
-const DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-const MONTHS = ["January","February","March","April","May","June","July",
-                "August","September","October","November","December"];
+// ---- the clock: the date as one line in the top row, the time then the short
+// day and date ("3:47:47 PM  Tue, Dec 1st"), just left of the search bar --------
+const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const dateTime = document.getElementById("dl-time")!, dateDay = document.getElementById("dl-day")!;
 function tickClock(){
   const n = new Date();
   let hr = n.getHours();
   const ap = hr >= 12 ? "PM" : "AM";
   hr = hr % 12 || 12;
-  const day = DAYS[n.getDay()];
   const time = hr + ":" + String(n.getMinutes()).padStart(2, "0") + ":" +
                String(n.getSeconds()).padStart(2, "0") + " " + ap;
-  const date = MONTHS[n.getMonth()] + " " + ord(n.getDate());
-  document.getElementById("ck-day")!.textContent = day;
-  document.getElementById("ck-time")!.textContent = time;
-  document.getElementById("ck-date")!.textContent = date;
+  const day = DAYS[n.getDay()] + ", " + MONTHS[n.getMonth()] + " " + ord(n.getDate());
+  // each is written only where it now reads differently, so the line is only
+  // laid out again when a second or a day has really turned
+  if (dateTime.textContent !== time) dateTime.textContent = time;
+  if (dateDay.textContent !== day) dateDay.textContent = day;
 }
 
 // ---- workspaces and the trio (rail / goal box / task box) -----------------
@@ -5888,7 +5889,7 @@ if (MB.el) addEventListener("keydown", e => {
 // row stands in rises to its second step, as tall as leaves the response's
 // first two lines whole under the card's head (pipeTall, rowRise), and the card's response is
 // piped out beside the card (pipeSync), to be read while the reply is typed. it
-// stands right of the card, or left of it, over the ticket list and the clock,
+// stands right of the card, or left of it, over the ticket list,
 // when the card's magic box stands on the right or the right has no room for
 // it. it is a second magic box: placed and sized as the box is
 // (MagicBox.place), with its first line lowered level with the card's
@@ -5909,7 +5910,7 @@ const PIPE_STROKE = LINE.width / 2;
 const BRACE = { share: 52 / 488, dash: 6, space: 4 };
 const PIPE: PipeBox = { el: document.getElementById("pipebox")!, line: document.getElementById("pipeline")!,
   ground: document.getElementById("pipeground")!, id: null, raw: null, ms: PIPE_MS,
-  aside: ["tickets", "clockbox"].map(id => document.getElementById(id)!).filter(Boolean), dim: pipeDim,
+  aside: ["tickets"].map(id => document.getElementById(id)!).filter(Boolean), dim: pipeDim,
   dimmed: null, dimAt: { reply: "", aside: "" },
   side: null, came: null, top: null, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null } };
 if (PIPE.el){
@@ -6165,7 +6166,7 @@ function pipeSink(){
 
 // what it dims as it comes out, on its own rise (magicRiseSet, p the rise
 // eased): the card's own copy of the response, and on the card's left the
-// ticket list and the clock it lies over, each down to a tenth (PIPE_DIM) once
+// ticket list it lies over, each down to a tenth (PIPE_DIM) once
 // it is risen and whole again once it is flat, on the same frames. hidden for
 // want of room, or off the page, it dims nothing. each is written only when it
 // changes, so the card's watch (follow) hears nothing of a placing that moved nothing
@@ -10754,17 +10755,26 @@ const STAGE_W = 1440, STAGE_H = 900, STAGE_BAR = 41;
 // app frame instead of seating the lowest region directly on the frame line.
 const FRAME_CLEAR = 16;
 let stageScale = 1, stageTx = 0, stageTy = 0;
+// the ticket list's seat (seatTicketBox): what it last wrote on the list, and what the
+// list held before it wrote it
+let ticketSeat: { top: string; height: string; was: { top: string; height: string } } | null = null;
+// the window's height and the lowest the board may stand in it, as the last fit saw them: a
+// height-only resize is frozen, so the list's share is of the height the board was fitted to
+let fitWindow = { height: 0, bottom: 0 };
+const TICKET_BOX_SHARE = 0.734;                    // the list's height, as a share of the window's
+const TICKET_BOX_WAS = { top: 172.8, height: 512.64 };   // the stylesheet's own top and height, stage pixels
+const MIN_TICKET_BOX = 120;   // a window so short that nothing fits still leaves the list a list
 let respMode = "wide";
 let phoneWanted = false;
 let lastFitW: number | null = null;   // innerWidth at the last fit; a height-only resize keeps it
 // the arrangeable regions, by id, used to measure how far the visible board
 // actually reaches so the fit shrinks only as much as real content needs
-const FIT_REGIONS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2",
+const FIT_REGIONS = ["main", "rail", "tickets", "magic1", "magic2",
   "magic3", "magic4", "goalbox"];
-// the two-pane split: the left plus middle group (time, tickets, player and the
+// the two-pane split: the left plus middle group (tickets, player and the
 // conversation) always shows; the right group only appears when the window is
 // wide enough or by panning to it
-const LEFT_MID_REGIONS = ["main", "clockbox", "rail", "tickets", "magic1"];
+const LEFT_MID_REGIONS = ["main", "rail", "tickets", "magic1"];
 const RIGHT_REGIONS = ["magic2", "magic3", "magic4", "goalbox"];
 // below this fit scale the whole board is no longer comfortably readable, so a
 // narrower layout takes over. A small hysteresis band keeps the mode from
@@ -10846,6 +10856,9 @@ function fitStage(){
   // every edge, so a region fitted to the window bottom lands past the frame line.
   const lim = frameLimits();
   const availH = lim.bottom - STAGE_BAR;   // room from the stage top to the frame's inner foot
+  // the list's own seat is lifted for the measure, so the fit never reads the
+  // height it is about to be given from the scale it is about to find
+  liftTicketSeat();
   const availW = lim.right - lim.left;     // room across the frame's inner width
   // measure the real content extent with the card's foot-clearance clamp lifted,
   // so the clamp seatPagePill applies afterwards can never feed back into the
@@ -10909,6 +10922,7 @@ function fitStage(){
     ty = Math.min(ty, Math.max(even, -all.top * scale));
   }
   stageScale = scale; stageTx = tx; stageTy = ty;
+  fitWindow = { height: innerHeight, bottom: lim.bottom };
   stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
   lastFitW = innerWidth;
   // slide the window-wide star field so its phase matches the stage's origin,
@@ -10917,7 +10931,69 @@ function fitStage(){
     `calc(${tx}px - var(--step) / 2) calc(${STAGE_BAR + ty}px - var(--step) / 2)`;
   applyRespNav();   // show or hide the pan arrow for the current mode and pane
   seatPagePill();   // the stage's foot has moved, and the pill sits against it
+  seatTicketBox();  // the card's height has settled, and the list stands on its middle
   magicSync();      // and the card's magic box follows the card, or goes in the phone view
+}
+
+// the ticket list's height and place: it stands TICKET_BOX_SHARE of the window's
+// height tall, whatever the stage's scale is, with its middle exactly on the
+// card's middle, and no further up or down than the window leaves it (the bar's
+// foot and the frame's foot, each FRAME_CLEAR clear) so it never leaves the window: a
+// window too short for that height gives it the most that stays inside. the
+// list's width is still the stylesheet's (24 percent of a 1512 window). what is
+// under it, the section names, the pinned strip, the rows and the plus after
+// them (which stands under the list's foot, outside this height, as it always
+// has), keep their own rules, and the rows' glides, fade and scroll are the list's own.
+// a tab whose list was arranged by hand (a place or size saved that is not the
+// stylesheet's own, which is what every tab held before the list was seated) keeps
+// that arrangement and is not seated. a seat is a stage length, in 64ths of a
+// pixel as the browser lays them out, and is nudged by what is left of the
+// middle's distance from the card's, so the two middles meet to better than a
+// hundredth of a pixel. seen again on every fit and every change of the card's
+// size (the card is shortened above the page pill in a short window). the height
+// it is a share of is the window's as the last fit saw it, so a drag of the
+// window's height alone, which the fit leaves frozen, moves nothing here either
+function liftTicketSeat(){
+  const box = document.getElementById("tickets");
+  if (!box || !ticketSeat) return;
+  if (box.style.top === ticketSeat.top && box.style.height === ticketSeat.height){
+    box.style.top = ticketSeat.was.top;
+    box.style.height = ticketSeat.was.height;
+  }
+  ticketSeat = null;
+}
+function seatTicketBox(){
+  const box = document.getElementById("tickets"), card = document.querySelector("main");
+  if (!FOCUS || !box || !card) return;
+  liftTicketSeat();
+  const was = { top: box.style.top, height: box.style.height };
+  const arranged = (value: string, own: number) => value !== "" && Math.abs(parseFloat(value) - own) > 0.01;
+  if (arranged(was.top, TICKET_BOX_WAS.top) || arranged(was.height, TICKET_BOX_WAS.height)) return;
+  if (box.classList.contains("region-off") || getComputedStyle(box).display === "none") return;
+  const cr = card.getBoundingClientRect();
+  const stage = document.getElementById("stage");
+  const S = stageScale;
+  if (cr.height < 1 || !stage || !(S > 0) || !(fitWindow.height > 0)) return;
+  const middle = (cr.top + cr.bottom) / 2;
+  const room = 2 * Math.min(middle - (STAGE_BAR + FRAME_CLEAR), fitWindow.bottom - middle);
+  const tall = Math.max(Math.min(TICKET_BOX_SHARE * fitWindow.height, room), MIN_TICKET_BOX);
+  const origin = stage.getBoundingClientRect().y;
+  const q = (v: number) => Math.round(v * 64) / 64;
+  let top = q((middle - tall / 2 - origin) / S), height = q(tall / S);
+  box.style.top = top + "px";
+  box.style.height = height + "px";
+  // the middles, a 128th of a stage pixel at a time: a step of the top moves the
+  // middle by a 64th, a step of the height by half of that
+  const r = box.getBoundingClientRect();
+  const n = Math.round((middle - (r.top + r.bottom) / 2) / S * 128);
+  if (n){
+    const odd = ((n % 2) + 2) % 2;
+    top += (n - odd) / 2 / 64;
+    height += odd / 64;
+    box.style.top = top + "px";
+    box.style.height = height + "px";
+  }
+  ticketSeat = { top: box.style.top, height: box.style.height, was };
 }
 
 // the edge arrow that pans between the two panes. It only exists when the mode
@@ -11043,6 +11119,12 @@ document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
   CardMarkdown.downloadPicture(b);
 });
 fitStage();
+// the card made taller or shorter with no fit (it is held above the page pill, or
+// another window changed its saved size): the list stays on its middle
+{
+  const card = document.querySelector("main");
+  if (card && window.ResizeObserver) new ResizeObserver(() => seatTicketBox()).observe(card);
+}
 
 // every region on the canvas moves: hold Option and drag; positions snap to
 // the star lines and persist per project. a step is half the drawing's star
@@ -11052,7 +11134,7 @@ fitStage();
 // line comes back as the very same number
 const GRID = 1440 * 0.008 / 2;     // one step on the stage, half the star pitch
 const onStar: (v: number) => number = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
-const REGION_SEL = "main, #clockbox, #rail, #tickets, #magic1, #magic2, #magic3, #magic4, #goalbox";
+const REGION_SEL = "main, #rail, #tickets, #magic1, #magic2, #magic3, #magic4, #goalbox";
 function regionId(el: Element){ return el.tagName === "MAIN" ? "main" : el.id; }
 // each tab keeps its own layout, and a tab that has never been arranged at all
 // starts from the facilitator tab's; the first drag or resize inside a tab
@@ -11150,7 +11232,7 @@ function hadLegacyVisibility(project: string){
   if (project === "facilitator" || localStorage.getItem("activeproj") === project ||
       localStorage.getItem("tikview." + project) || localStorage.getItem("activepage." + project))
     return true;
-  for (const id of ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"]){
+  for (const id of ["main", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"]){
     if (["pos", "size", "hide"].some(kind => settingsStore.getItem(kind + "." + project + "." + id)))
       return true;
   }
@@ -11972,7 +12054,7 @@ addEventListener("pointermove", e => {
   const dx = (e.clientX - s.px) / stageScale, dy = (e.clientY - s.py) / stageScale;
   // widths and heights stay whole cells, never under four; a west or north
   // pull moves the origin to a star line and keeps the far edge pinned. the
-  // card, the tickets, the spotify box and the clock also stop at their own
+  // card, the tickets and the spotify box also stop at their own
   // smallest and largest size (RESIZE_LIMITS in card-logic.js)
   const fit = clampResize(s, s.dir, dx, dy, GRID, RESIZE_LIMITS[regionId(s.el)]);
   const w = fit.w, h = fit.h;

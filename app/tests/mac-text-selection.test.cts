@@ -87,15 +87,18 @@ function check(element: MacTextSelectionNode, value: string, name: string) {
     assert.equal(selection(element, property), value, `${name}: ${property}`);
 }
 
-test("ticket titles, age/offline labels and all three clock lines are unselectable", () => {
+test("ticket titles, age/offline labels and the date line in the top row are unselectable", () => {
   const row = node("div", "trow"), inner = node("div", "trowin", row);
   for (const cls of ["ttl", "tage"]) {   // no ticket names an agent (20261130)
     assert.ok(html.includes(`"${cls}"`), `shipped ticket class ${cls}`);
     check(node("span", cls, inner), "none", cls);
   }
-  for (const id of ["ck-day", "ck-time", "ck-date"]) {
+  const bar = node("div", "bar"), datebar = node("span", "", bar, {}, "datebar"), line = node("span", "", datebar, {}, "dateline");
+  check(datebar, "none", "datebar");
+  check(line, "none", "dateline");
+  for (const id of ["dl-time", "dl-day"]) {
     assert.ok(html.includes(`id="${id}"`));
-    check(node("div", "", node("div", "", body, {}, "clockbox"), {}, id), "none", id);
+    check(node("span", "", line, {}, id), "none", id);
   }
 });
 

@@ -630,7 +630,7 @@ test("the brace is a { to a response on the card's right and a } to one on its l
 const LEAD = 17.86, INK = 4.68;
 function placer({ box = false, roomRight = true, roomLeft = true, want = 400, card = null, S = 1, sy = 0 }: PipedReplyPlacerOptions = {}): PipedReplyPlacer {
   const classes = new Set(["on"]), style: Record<string, string> = {}, body = { scrollTop: 0 };
-  const tickets = { style: { opacity: "" } }, clock = { style: { opacity: "" } };
+  const tickets = { style: { opacity: "" } };
   const view = { scrollTop: 0 };
   const reply = { style: { opacity: "" }, get first(){
     if (!card) return null;
@@ -641,7 +641,7 @@ function placer({ box = false, roomRight = true, roomLeft = true, want = 400, ca
     el: { classList: { contains: c => classes.has(c) }, style,
       getBoundingClientRect: () => ({ top: sy + (parseFloat(style.top) || 0) * S }) },
     line: { classList: { remove() {}, add() {} } },
-    aside: [tickets, clock], dimmed: null, dimAt: { reply: "", aside: "" },
+    aside: [tickets], dimmed: null, dimAt: { reply: "", aside: "" },
     view: { want: () => ({ height: want }) } };
   const words = { get first(){ const top = PIPE.el.getBoundingClientRect().top + (LEAD - body.scrollTop) * S; return { top, bottom: top + 23.5 * S }; } };
   PIPE.part = { reply: card ? words : null };
@@ -664,8 +664,8 @@ function placer({ box = false, roomRight = true, roomLeft = true, want = 400, ca
     els: { c1: { reply, replyview: view, pendwrap: { getBoundingClientRect: () => ({ top: card!.pend }) } } },
   } satisfies PipedReplyPlacerPage);
   vm.runInContext(cut("const PIPE_MS = ", "\n") + "\n" + cut("function riseEase(", "\n") + "\n" + fn("pipePlace") + fn("pipeLevel") + fn("pipeDim"), context);
-  // what stands dimmed: the ticket list and the clock, and the card's own response
-  const dims = () => ({ tickets: tickets.style.opacity, clock: clock.style.opacity, reply: reply.style.opacity });
+  // what stands dimmed: the ticket list, and the card's own response
+  const dims = () => ({ tickets: tickets.style.opacity, reply: reply.style.opacity });
   return { context, PIPE, style, dims, drawn, card, view, fit, set: v => Object.assign(context, v) };
 }
 
@@ -674,13 +674,13 @@ test("it stands on the right, on the left when the box is there or the right has
   right.context.pipePlace();
   assert.equal(right.PIPE.side, "right");
   assert.ok(parseFloat(right.style.left) > CARD.left + CARD.width, "right of the card");
-  assert.deepEqual(right.dims(), { tickets: "", clock: "", reply: "0.1000" }, "the ticket list and the clock stay as they are; the card's response is down to a tenth");
+  assert.deepEqual(right.dims(), { tickets: "", reply: "0.1000" }, "the ticket list stays as it is; the card's response is down to a tenth");
 
   const left = placer({ box: true });
   left.context.pipePlace();
   assert.equal(left.PIPE.side, "left", "the card's box stands on the right");
   assert.ok(parseFloat(left.style.left) + parseFloat(left.style.width) < CARD.left, "left of the card, over the ticket list");
-  assert.deepEqual(left.dims(), { tickets: "0.1000", clock: "0.1000", reply: "0.1000" }, "the ticket list and the clock down to a tenth too");
+  assert.deepEqual(left.dims(), { tickets: "0.1000", reply: "0.1000" }, "the ticket list down to a tenth too");
 
   const narrow = placer({ roomRight: false });
   narrow.context.pipePlace();
@@ -694,22 +694,22 @@ test("it stands on the right, on the left when the box is there or the right has
   right.set({ boardMagicShown: () => true });
   right.context.pipePlace();
   assert.equal(right.PIPE.side, "left");
-  assert.deepEqual(right.dims(), { tickets: "0.1000", clock: "0.1000", reply: "0.1000" });
+  assert.deepEqual(right.dims(), { tickets: "0.1000", reply: "0.1000" });
 
   // no room either side: hidden where it is, nothing dimmed
   const none = placer({ roomRight: false, roomLeft: false });
   none.context.pipePlace();
   assert.equal(none.style.visibility, "hidden");
-  assert.deepEqual(none.dims(), { tickets: "", clock: "", reply: "" });
+  assert.deepEqual(none.dims(), { tickets: "", reply: "" });
   left.set({ magicRoom: () => null });
   left.context.pipePlace();
-  assert.deepEqual(left.dims(), { tickets: "", clock: "", reply: "" }, "out and dimming, then its room gone: back as they were");
+  assert.deepEqual(left.dims(), { tickets: "", reply: "" }, "out and dimming, then its room gone: back as they were");
   // sinking back into the card, what it dims comes back as far as it has sunk
   const sinking = placer({ box: true });
   sinking.PIPE.rise.then = () => {};
   sinking.PIPE.rise.t = 0.5;
   sinking.context.pipePlace();
-  assert.deepEqual(sinking.dims(), { tickets: "0.5500", clock: "0.5500", reply: "0.5500" });
+  assert.deepEqual(sinking.dims(), { tickets: "0.5500", reply: "0.5500" });
 });
 
 test("its first line stands level with the card's own first line, and it reaches down to the box's foot at most, either side", () => {
@@ -900,17 +900,17 @@ test("the response comes, rises and sinks by the magic box's own steps and curve
     assert.ok(!/magicRise\(|magicRiseSet\(|"rising"/.test(fn(name)), name + " moves it by a step of its own");
 });
 
-test("the ticket list and the clock, piped left, and the card's own response go down to a tenth on the pipe's own frames, and back as it sinks", () => {
+test("the ticket list, piped left, and the card's own response go down to a tenth on the pipe's own frames, and back as it sinks", () => {
   const clock = { t: 0 }, asked = new Map<number, (t: number) => void>();
   let next = 1;
   const cls = new Set<string>();
   const style = () => ({ opacity: "" });
-  const tickets = { style: style() }, clockbox = { style: style() }, reply = { style: style() }, other = { style: style() };
+  const tickets = { style: style() }, reply = { style: style() }, other = { style: style() };
   const PIPE: PipedReplyDimPipe = { el: { style: { props: {}, setProperty(k, v) { this.props[k] = v; }, visibility: "" },
       classList: { add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
         toggle: (c, yes = !cls.has(c)) => (yes ? cls.add(c) : cls.delete(c), yes) } },
     line: { style: {} }, ground: { style: {} }, rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null },
-    id: "c1", side: "left", aside: [tickets, clockbox], dimmed: null, dimAt: { reply: "", aside: "" } };
+    id: "c1", side: "left", aside: [tickets], dimmed: null, dimAt: { reply: "", aside: "" } };
   const context = vm.createContext({ PIPE, MB: PIPE, els: { c1: { reply }, c2: { reply: other } }, performance: { now: () => clock.t },
     requestAnimationFrame: cb => { asked.set(next, cb); return next++; }, cancelAnimationFrame: id => asked.delete(id) } satisfies PipedReplyFrames);
   vm.runInContext(cut("const RISE_MS = ", "\n") + "\n" + cut("const PIPE_MS = ", "\n") + "\n" + cut("function riseEase(", "\n") + "\n" +
@@ -918,35 +918,35 @@ test("the ticket list and the clock, piped left, and the card's own response go 
   PIPE.ms = vm.runInContext("PIPE_MS", context);
   PIPE.dim = vm.runInContext("pipeDim", context);
   assert.equal(vm.runInContext("PIPE_DIM", context), 0.1);
-  assert.match(HTML, /aside: \["tickets", "clockbox"\]\.map\(id => document\.getElementById\(id\)\)\.filter\(Boolean\), dim: pipeDim,/);
+  assert.match(HTML, /aside: \["tickets"\]\.map\(id => document\.getElementById\(id\)\)\.filter\(Boolean\), dim: pipeDim,/);
   const frame = () => { clock.t += 1000 / 60; const due = [...asked]; asked.clear(); for (const [, cb] of due) cb(clock.t); };
   // --rise is written to four places, as the dims are: the same within that
   const rise = () => Number(PIPE.el.style.props["--rise"]);
   const want: () => any = () => (rise() > 0 ? 1 - 0.9 * rise() : "");
-  const dims = () => [tickets.style.opacity, clockbox.style.opacity, reply.style.opacity];
+  const dims = () => [tickets.style.opacity, reply.style.opacity];
   const inStep = (got: string[], what: string) => got.forEach(v => assert.ok(want() === "" ? v === "" || Number(v) > 0.9998 : Math.abs(Number(v) - want()) < 2e-4,
     what + ": " + got + " against " + want()));
   // coming: flat and nothing dimmed, then each frame of its rise the same share of the way to a tenth
   context.boxCome(PIPE, 0); cls.add("on"); context.boxRise(PIPE);
-  assert.deepEqual(dims(), ["", "", ""], "nothing dimmed while it is flat");
+  assert.deepEqual(dims(), ["", ""], "nothing dimmed while it is flat");
   let frames = 0;
   while (asked.size) {
     frame(); frames++;
     inStep(dims(), `frame ${frames}`);
   }
   assert.ok(Math.abs(frames - PIPE.ms! / (1000 / 60)) <= 1, "over the pipe's own time");
-  assert.deepEqual(dims(), ["0.1000", "0.1000", "0.1000"], "risen: a tenth");
+  assert.deepEqual(dims(), ["0.1000", "0.1000"], "risen: a tenth");
   // going: back the same way, frame for frame, and nothing left dimmed once it is off
   context.boxSink(PIPE, () => { cls.delete("on"); context.magicRiseSet(1, PIPE); });
   const seen: number[] = [];
   while (asked.size) { frame(); if (cls.has("on")) { inStep(dims(), "sinking"); seen.push(Number(reply.style.opacity || 1)); } }
   assert.ok(seen.length > 20 && seen.every((v, i) => !i || v >= seen[i - 1]), "coming back up, never down");
-  assert.deepEqual(dims(), ["", "", ""], "off: all as they were");
-  // piped right, the ticket list and the clock are left alone and only the response dims
+  assert.deepEqual(dims(), ["", ""], "off: all as they were");
+  // piped right, the ticket list is left alone and only the response dims
   PIPE.side = "right";
   context.boxCome(PIPE, 0); cls.add("on"); context.boxRise(PIPE);
   while (asked.size) frame();
-  assert.deepEqual(dims(), ["", "", "0.1000"]);
+  assert.deepEqual(dims(), ["", "0.1000"]);
   // another card's response out: the first card's comes back whole
   PIPE.id = "c2";
   context.pipeDim();
@@ -1217,9 +1217,9 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   // the brace wears the box's line's shadow and sits beneath the card
   assert.match(style, /\n  body\.focus #pipeline\.on > g\{filter:drop-shadow\(0 2px 9px rgba\(60,45,20,\.18\)\) drop-shadow\(0 1px 1\.5px rgba\(60,45,20,\.10\)\)\}/);
   assert.ok(HTML.indexOf('<svg id="pipeline"') < HTML.indexOf("<main>"));
-  // what it dims, the ticket list and the clock piped left and the card's response,
+  // what it dims, the ticket list piped left and the card's response,
   // is dimmed on its own frames (pipeDim), with no fade or easing of the sheet's own over it
-  assert.ok(!/:is\(#tickets, #clockbox\)\{|pipeleft/.test(style), "the ticket list and the clock have a fade of their own");
+  assert.ok(!/:is\(#tickets(?:, [^)]*)?\)\{|pipeleft/.test(style), "the ticket list has no fade of its own");
   assert.match(fn("magicRiseSet"), /if \(box\.dim\) box\.dim\(p\);/);
   // the card settles while it holds the keys, as for the box, at the same weight
   assert.ok(style.includes("\n  body.focus:not(.home, .editmode):where(.pipekeys) main{box-shadow:var(--shade-lighter); opacity:var(--shade-unselected)}"));

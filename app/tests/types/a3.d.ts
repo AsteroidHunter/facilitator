@@ -492,7 +492,7 @@ interface PipedReplyPlacer {
   context: import("node:vm").Context;
   PIPE: PipedReplyPipe;
   style: Record<string, string>;
-  dims(): { tickets: string; clock: string; reply: string };
+  dims(): { tickets: string; reply: string };
   drawn: PipedReplyLineCall[];
   card: { first: number; pend: number } | null;
   view: { scrollTop: number };

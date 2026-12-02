@@ -40,7 +40,7 @@ function machine(balanced: boolean): Fitter {
     const FIT_REGIONS = ["all"], LEFT_MID_REGIONS = ["leftmid"], RIGHT_REGIONS = ["right"];
     let FOCUS = true, respMode = "wide", respHasRight = false, phoneWanted = false;
     let stageScale = 1, stageTx = 0, stageTy = 0, lastFitW = null;
-    let innerWidth = 0, innerHeight = 0, bounds = {};
+    let innerWidth = 0, innerHeight = 0, bounds = {}, fitWindow = { height: 0, bottom: 0 };
     const MacPhoneView = { portrait: () => false };
     const window = {};
     const stage = { style: {} }, card = { style: { maxHeight: "" } };
@@ -51,6 +51,7 @@ function machine(balanced: boolean): Fitter {
     function frameLimits(){ return { left: 0, right: innerWidth, bottom: innerHeight - ${INSET} }; }
     function getPane(){ return 0; }
     function applyRespNav(){} function seatPagePill(){} function magicSync(){}
+    function liftTicketSeat(){} function seatTicketBox(){}   // the ticket list's seat has its own test (date-line-and-list-seat)
   `;
   const tail = `
     return (w, h, all, mainBox, right) => {

@@ -165,10 +165,10 @@ test("a board that still holds the retired newlayout setting draws the normal la
       holder: !!document.querySelector(".composebox"),
       row: !!document.getElementById("setlayoutrow") || !!document.getElementById("setlayout"),
       placed: ["--nl-x", "--nl-y", "--nl-w", "--nl-h"].filter(v => document.getElementById("stage")!.style.getPropertyValue(v)),
-      clockAway: document.getElementById("clockbox")!.classList.contains("region-off"),
+      listAway: document.getElementById("tickets")!.classList.contains("region-off"),
       footOfCard: [...document.querySelector(".box.sel .pendwrap")!.children].map(c => c.className.split(" ")[0]),
     }));
-    assert.deepEqual(seen, { layout: false, holder: false, row: false, placed: [], clockAway: false,
+    assert.deepEqual(seen, { layout: false, holder: false, row: false, placed: [], listAway: false,
       footOfCard: seen.footOfCard }, "developer mode " + developer);
     assert.ok(seen.footOfCard.includes("tray") && seen.footOfCard.includes("bottombar"), "the tray and the row are not in the card's foot");
     // the old value is read and ignored: it is not a setting any more, so the page's store

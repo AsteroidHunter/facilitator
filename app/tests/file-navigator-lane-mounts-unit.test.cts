@@ -155,7 +155,7 @@ test("a lane with no configured reader keeps the plain default layout", () => {
       NONE + " has no reader, so " + id + " must stay hidden by default");
   }
   // and its always-on elements are still on
-  for (const id of ["main", "clockbox", "tickets"]) {
+  for (const id of ["main", "tickets"]) {
     assert.equal(m.regionHidden(NONE, id), false, id + " is a default element and must show");
   }
 });

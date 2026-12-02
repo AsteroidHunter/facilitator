@@ -147,9 +147,9 @@ test("the bar's button is the board's glass circle between the bug and the squid
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn\) svg\{display:block; flex:none\}/);
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
   assert.ok(BOARD.includes('for (const btn of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"]'));
-  // the spacing: the bar's 8px and 3px more before it, as before the speaker, the bug and the squid; the search bar alone starts the run
-  assert.match(SHEET, /body\.focus \.bar :is\(#chimebtn, #feedbackbtn, #phonebtn, #setbtn\)\{margin-left:3px\}/);
-  assert.match(SHEET, /body\.focus \.bar #searchbtn\{margin-left:auto\}/);
+  // the spacing: the bar's 8px and 3px more before it, as before the speaker, the bug and the squid; the date line's room before the search bar holds the run at the edge
+  assert.match(SHEET, /body\.focus \.bar :is\(#searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn\)\{margin-left:3px\}/);
+  assert.match(SHEET, /body\.focus #datebar\{display:flex; flex:1 1 0;/);   // the date line's room takes what the bar has over, so the run stands at the right edge
   assert.doesNotMatch(SHEET, /#phonebtn\{[^}]*margin-left:auto/, "the phone button pushes the run");
   // the flex of the circles would keep the hidden attribute from hiding it
   assert.match(SHEET, /body\.focus #phonebtn\[hidden\]\{display:none\}/);

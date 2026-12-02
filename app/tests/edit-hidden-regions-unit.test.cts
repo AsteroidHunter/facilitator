@@ -202,11 +202,11 @@ function buildRegions(seed?: Record<string, string>) {
   return ctl;
 }
 
-test("the default layout: only the clock, the ticket list and the card show on a fresh lane", () => {
+test("the default layout: only the ticket list and the card show on a fresh lane", () => {
   const r = buildRegions();
   const project = "willow";
-  for (const id of ["main", "clockbox", "tickets"])
-    assert.equal(r.regionHidden(project, id), false, id + " must be one of the three default-visible boxes");
+  for (const id of ["main", "tickets"])
+    assert.equal(r.regionHidden(project, id), false, id + " must be one of the two default-visible boxes");
   for (const id of ["rail", "magic1", "magic2", "magic3", "magic4", "goalbox"])
     assert.equal(r.regionHidden(project, id), true, id + " must be hidden by default");
   // the default-hidden set is exactly these six and no more
@@ -217,49 +217,49 @@ test("the default layout: only the clock, the ticket list and the card show on a
 test("hiding a visible box marks it hidden for this tab only and reapplies the layout", () => {
   const r = buildRegions();
   r.setProject("cedar");
-  assert.equal(r.regionHidden("cedar", "clockbox"), false);
-  r.toggle("clockbox");
-  assert.equal(r.get("hide.cedar.clockbox"), "1", "an explicit hide key is written for this tab");
-  assert.equal(r.regionHidden("cedar", "clockbox"), true, "the box is now hidden on this tab");
-  assert.equal(r.regionHidden("birch", "clockbox"), false, "another tab is untouched");
+  assert.equal(r.regionHidden("cedar", "tickets"), false);
+  r.toggle("tickets");
+  assert.equal(r.get("hide.cedar.tickets"), "1", "an explicit hide key is written for this tab");
+  assert.equal(r.regionHidden("cedar", "tickets"), true, "the box is now hidden on this tab");
+  assert.equal(r.regionHidden("birch", "tickets"), false, "another tab is untouched");
   assert.ok(r.applyCalls() >= 1, "toggling must reapply the layout so the change shows at once");
 });
 
 test("restoring a removed box clears the hide and reveals it on this tab only", () => {
-  const r = buildRegions({ "hide.cedar.clockbox": "1" });
+  const r = buildRegions({ "hide.cedar.tickets": "1" });
   r.setProject("cedar");
-  assert.equal(r.regionHidden("cedar", "clockbox"), true);
-  r.toggle("clockbox");
-  assert.equal(r.get("hide.cedar.clockbox"), null, "the hide key is cleared");
-  assert.equal(r.get("show.cedar.clockbox"), "1", "an explicit show key is written");
-  assert.equal(r.regionHidden("cedar", "clockbox"), false);
+  assert.equal(r.regionHidden("cedar", "tickets"), true);
+  r.toggle("tickets");
+  assert.equal(r.get("hide.cedar.tickets"), null, "the hide key is cleared");
+  assert.equal(r.get("show.cedar.tickets"), "1", "an explicit show key is written");
+  assert.equal(r.regionHidden("cedar", "tickets"), false);
 });
 
 test("toggling visibility never rewrites a saved position or size", () => {
   // a lane with a custom layout already saved for the box being toggled
   const r = buildRegions({
-    "pos.cedar.clockbox": JSON.stringify({ x: 300, y: 200 }),
-    "size.cedar.clockbox": JSON.stringify({ w: 400, h: 320 }),
+    "pos.cedar.tickets": JSON.stringify({ x: 300, y: 200 }),
+    "size.cedar.tickets": JSON.stringify({ w: 400, h: 320 }),
   });
   r.setProject("cedar");
-  r.toggle("clockbox");   // hide
-  r.toggle("clockbox");   // restore
+  r.toggle("tickets");   // hide
+  r.toggle("tickets");   // restore
   for (const [, key] of r.writes())
     assert.ok(!/^(pos|size)\./.test(key),
       "hiding/restoring must not touch a saved position or size key, but wrote " + key);
   // the custom layout survives untouched
-  assert.equal(r.get("pos.cedar.clockbox"), JSON.stringify({ x: 300, y: 200 }));
-  assert.equal(r.get("size.cedar.clockbox"), JSON.stringify({ w: 400, h: 320 }));
+  assert.equal(r.get("pos.cedar.tickets"), JSON.stringify({ x: 300, y: 200 }));
+  assert.equal(r.get("size.cedar.tickets"), JSON.stringify({ w: 400, h: 320 }));
 });
 
 test("per-project visibility survives a reload (keys are read back per tab)", () => {
   // simulate a reload: rebuild from the persisted store
-  const seed = { "hide.cedar.clockbox": "1", "show.cedar.magic2": "1", "show.cedar.magic1": "1" };
+  const seed = { "hide.cedar.tickets": "1", "show.cedar.magic2": "1", "show.cedar.magic1": "1" };
   const r = buildRegions(seed);
-  assert.equal(r.regionHidden("cedar", "clockbox"), true, "cedar's hidden box stays hidden after reload");
+  assert.equal(r.regionHidden("cedar", "tickets"), true, "cedar's hidden box stays hidden after reload");
   assert.equal(r.regionHidden("cedar", "magic2"), false, "cedar's revealed box stays revealed after reload");
   assert.equal(r.regionHidden("cedar", "magic1"), false, "cedar's player stays on screen after reload");
-  assert.equal(r.regionHidden("birch", "clockbox"), false, "birch is unaffected by cedar's choices");
+  assert.equal(r.regionHidden("birch", "tickets"), false, "birch is unaffected by cedar's choices");
   assert.equal(r.regionHidden("birch", "magic2"), true, "birch keeps the default for magic2");
   assert.equal(r.regionHidden("birch", "magic1"), true, "birch keeps the default for magic1");
 });
