@@ -136,6 +136,11 @@ test("a change of anything every card's draw reads draws every card", () => {
   assert.deepEqual(ids(p.run(p.state([cards[0], renamed[1], cards[2], grown[0]])).drawn), ["c1", "c2", "c3", "c4"]);
   delete p.ctx.els.c4;
   assert.deepEqual(ids(p.run(p.state([cards[0], renamed[1], cards[2]])).drawn), every, "a card gone was not seen");
+  // a card that goes as a card with no title yet comes, in the same reading: as many cards as before,
+  // and a link to the one gone now reads its title as typed
+  const untitled = freezeAll([card("c5", { title: undefined })]);
+  p.ctx.els.c5 = cardParts();
+  assert.deepEqual(ids(p.run(p.state([renamed[1], cards[2], untitled[0]])).drawn), ["c2", "c3", "c5"], "a card gone as an untitled one came was not seen");
 });
 
 test("a link follows a rename as it always has: a pass drawn before the page takes the reading up reads the reading before it", () => {

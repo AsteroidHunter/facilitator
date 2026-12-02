@@ -3852,7 +3852,8 @@ let drawnTitles = new Map<string, string | undefined>(), drawnTitlesRev = 0;
 function titlesRevision(){
   const cards: readonly HostBox[] = lastState ? lastState.boxes : [];
   let moved = drawnTitles.size !== cards.length;
-  if (!moved) for (const b of cards) if (drawnTitles.get(b.id) !== b.title){ moved = true; break; }
+  // a card that came as another went, in the same reading, is a new id in the map even with no title
+  if (!moved) for (const b of cards) if (drawnTitles.get(b.id) !== b.title || !drawnTitles.has(b.id)){ moved = true; break; }
   if (moved){
     drawnTitlesRev++;
     drawnTitles = new Map(cards.map(b => [b.id, b.title] as const));
@@ -10113,7 +10114,8 @@ function deskBehind(reading: object){
   const from = deskFrom.get(reading);
   return !!from && deskOlder(from.run, from.rev, deskHeld);
 }
-// one reading, as the board's state at this moment, new objects for the draw. An
+// one reading, as the board's state at this moment: its own fields and list, and the
+// board's frozen cards shared with the reading held (deskHand). An
 // answer that is no reading at all (a busy or failed board's {error}) is handed
 // on as it came, as it always was, and the reading held stays held. same says
 // the caller would rather have DESK_SAME for an answer that moved only the clock.
