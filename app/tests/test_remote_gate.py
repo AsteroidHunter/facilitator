@@ -717,7 +717,7 @@ class Gate(unittest.TestCase):
                              ("GET", "/magic/img"), ("POST", "/magic/body"),
                              ("GET", "/dirs"), ("GET", "/machines"), ("POST", "/mkdir"), ("POST", "/project"),
                              ("POST", "/remote/pair/new"), ("POST", "/remote/forget"), ("GET", "/remote/servers"),
-                             ("POST", "/send"), ("POST", "/typing"), ("POST", "/delete"), ("POST", "/discard"),
+                             ("POST", "/send"), ("POST", "/typing"), ("POST", "/discard"),
                              ("GET", "/history"), ("GET", "/limits"), ("GET", "/search/status"),
                              ("GET", "/"), ("GET", "/m"), ("POST", "/settings"), ("GET", "/log"),
                              ("GET", "/remote/pair"), ("POST", "/remote/setup"),

@@ -793,9 +793,6 @@ Endpoints:
                                30 new folders in a minute the board answers 429.
                                M is the machine, "this" (the only one) when it
                                is left out
-  POST /delete?box=ID       -> legacy empty-meta removal route. A stale caller
-                               that sends a nonempty meta card here closes it to
-                               done instead, so old tabs cannot erase a thread
   POST /discard?box=ID      -> a page's card made by hand and left with no title
                                and nothing in its box typed: removed for good, not
                                to the Bin, the way an empty card's close ends. The
@@ -8471,7 +8468,7 @@ def _green_move(q: Query, b: dict, to: str | None):
     """What a move of a card is answered when the agent asks it of a green
     card, or None when the route makes the move now and saves. to is the
     section the move asks for (deferred, docked or done, from /park, /dock and
-    /done with v=1; close, from /close and /delete), None for a move back to
+    /done with v=1; close, from /close), None for a move back to
     Doing, which always goes. The Bin is no move: it holds a card in no section.
 
     The person's move always goes, green or not: the card is in its new
@@ -21804,22 +21801,6 @@ def _post_close(q: Query, text: str):
         return 200, {"ok": True, "action": action}
 
 
-def _post_delete(q: Query, text: str):
-    bid = q.one("box")
-    with _lock:
-        box = _box(bid)
-        if box is None or box["bucket"] != "meta":
-            return 400, {"error": "only meta boxes can be deleted"}
-        held = _green_move(q, box, "close")
-        if held:
-            return held
-        # Compatibility for already-open pages and other old clients:
-        # the current persisted record decides, never their stale copy.
-        action = _close_box(box)
-        _save()
-        return 200, {"ok": True, "action": action}
-
-
 # what a card holds that only some other hand could have put there: a reminder, a magic
 # box, the agent's context strip, a link from it (and one to it, which the other card
 # holds), its tags, its work-done mark or its worktree. /discard leaves a card holding any of them
@@ -25923,7 +25904,6 @@ ROUTES = [
     Route("/remote/update/new", _endpoint(_post_remote_update_new, "text"), methods=["POST"]),
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),
     Route("/close", _state_endpoint(_post_close, "text"), methods=["POST"]),
-    Route("/delete", _state_endpoint(_post_delete, "text"), methods=["POST"]),
     Route("/discard", _state_endpoint(_post_discard, "text"), methods=["POST"]),
     Route("/bin", _state_endpoint(_get_bin), methods=["GET"]),
     Route("/bin", _state_endpoint(_post_bin, "text"), methods=["POST"]),

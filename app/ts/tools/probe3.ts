@@ -42,7 +42,7 @@ function boardPort() {
 
   // delete it again via its x endpoint
   const delId = created.id?.replace("box-", "");
-  await page.evaluate(id => fetch("/delete?box=" + id, { method: "POST" }), delId);
+  await page.evaluate(id => fetch("/close?box=" + id, { method: "POST" }), delId);
   await new Promise(r => setTimeout(r, 2000));
   const after = await page.evaluate(() => ({
     boxes: document.querySelectorAll(".box").length,
