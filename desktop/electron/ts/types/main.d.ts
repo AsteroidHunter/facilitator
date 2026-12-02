@@ -415,3 +415,56 @@ interface UpdateRestartOptions {
   startQuit: () => void;
   log: Logger;
 }
+
+// the parts of electron's safeStorage the speech keys' store uses (speech-keys.js), the asynchronous ones
+// (the synchronous calls are going away): a test gives it a fake
+interface SpeechCrypto {
+  isAsyncEncryptionAvailable: () => Promise<boolean>;
+  encryptStringAsync: (plain: string) => Promise<Buffer>;
+  decryptStringAsync: (cipher: Buffer) => Promise<{ shouldReEncrypt: boolean; result: string }>;
+}
+// one provider's entry in the store's file: the key's ciphertext (base64) and whether the provider
+// refused the key
+interface SpeechEntry {
+  cipher: string;
+  refused: boolean;
+}
+// what the speech line asks of the keys' store (speech-keys.js): whether it has been unlocked, which providers it
+// holds a key for and whether each was refused, the key of one (in memory, for a token call), keeping one (true
+// when it was written), reading back what the file holds for one, forgetting one, and marking one refused or not
+interface SpeechKeysLike {
+  ready: boolean;
+  held: () => Record<string, "ok" | "refused">;
+  key: (provider: string) => string | null;
+  keep: (provider: string, key: string) => Promise<boolean>;
+  readBack: (provider: string) => Promise<string | null>;
+  forget: (provider: string) => Promise<boolean>;
+  mark: (provider: string, refused: boolean) => Promise<boolean>;
+}
+// what the speech keys' store is given: its file, the safeStorage and the log
+interface SpeechKeysOptions {
+  file: string;
+  crypto: SpeechCrypto;
+  log: Logger;
+}
+// what the speech line is given (speech-line.js): the board's address and whether the guard has shown it to be
+// this folder's own (each read at use), the window cookie's pair for that address (name=value, or "" for
+// none), the keys, the token calls' hosts, the log, and for the tests the fetch and the pause between tries
+interface SpeechLineOptions {
+  origin: () => string | null;
+  proves: (origin: string | null) => boolean;
+  cookie: (origin: string) => Promise<string>;
+  keys: SpeechKeysLike;
+  hosts: SpeechHosts;
+  log: Logger;
+  fetch?: typeof fetch;
+  retryMs?: number;
+}
+// one request the board sends down the line (app/speech_line.py): the id the answer names, what is asked,
+// the provider, and for an add or a move the key (held for the length of the call, never logged)
+interface SpeechRequest {
+  id: string;
+  op: string;
+  provider: string;
+  key?: string;
+}

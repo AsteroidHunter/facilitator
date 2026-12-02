@@ -233,6 +233,10 @@
       "output": "desktop/electron/src/pure/shell-env.js"
     },
     {
+      "source": "desktop/electron/ts/pure/speech-mint.ts",
+      "output": "desktop/electron/src/pure/speech-mint.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/tray-menu.ts",
       "output": "desktop/electron/src/pure/tray-menu.js"
     },
@@ -319,6 +323,14 @@
     {
       "source": "desktop/electron/ts/settings-sign-in.ts",
       "output": "desktop/electron/src/settings-sign-in.js"
+    },
+    {
+      "source": "desktop/electron/ts/speech-keys.ts",
+      "output": "desktop/electron/src/speech-keys.js"
+    },
+    {
+      "source": "desktop/electron/ts/speech-line.ts",
+      "output": "desktop/electron/src/speech-line.js"
     },
     {
       "source": "desktop/electron/ts/setup-sign-in.ts",

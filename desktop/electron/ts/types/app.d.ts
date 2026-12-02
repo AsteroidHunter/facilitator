@@ -367,3 +367,13 @@ interface ReportPayload {
   distinct_id: string;
   properties: Record<string, string | boolean>;
 }
+
+// speech to text: why a provider's call failed (pure/speech-mint.js), as app/speech_to_text.py names the kinds
+type SpeechFailure = "refused" | "no-credit" | "unreachable" | "failed";
+// a token call's outcome: the token, or the kind it failed as
+type SpeechMinted = { kind: "ok"; token: string } | { kind: SpeechFailure };
+// where the token calls go: each provider's host
+interface SpeechHosts {
+  cartesia: string;
+  assemblyai: string;
+}
