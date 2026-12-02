@@ -1070,16 +1070,16 @@ for (const pane of document.querySelectorAll(".tikpane")){
   // card's top bar, Doing's sun, Docked's cloud, Deferred's moon and Done's
   // cross, and the last card's three stars
   const MARK = { sun: "\uE001", dock: "\uE002", moon: "\uE003", cross: "\uE004", stars: "\uE005" };
-  // the words of the 101: Phone App card, as they were given. the picture of
-  // the phone app stands beside them, in the magic box (PHONE_IMAGE below)
+  // the words of the 101: Phone App card, as they were given, with the last line
+  // changed on Dec 2. the picture of the phone app stands beside them, in the
+  // magic box (PHONE_IMAGE below)
   const PHONE_APP =
     "The Facilitator comes with a phone companion app!\n\n" +
     "The phone app is also hotkey-enabled and works as well as the mac version with a small keyboard, " +
     "allowing you to get work done even when you don't have your laptop!\n\n" +
     "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**.\n\n" +
     "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes. " +
-    "Just run the following on the terminal:\n\n" +
-    "```\nfacilitator bridge setup\n```";
+    "Just press the phone button at the right of the top bar.";
   // the cards: the Welcome, the one onboarding card, the four 101 cards and the
   // last card, You are all set up, whose done ends the run
   const CARDS = [
@@ -2158,8 +2158,9 @@ for (const pane of document.querySelectorAll(".tikpane")){
   document.getElementById("obbug").addEventListener("click", () => feedbackSheet.open());
   document.getElementById("obbug").addEventListener("mousedown", e => e.preventDefault());
 
-  // the copy button on a card's code block (the command on 101: Phone App),
-  // wired as the phone page wires it (m.html); a press keeps the focus where it was
+  // the copy button on a card's code block (no card holds one since 101: Phone App
+  // lost its command), wired as the phone page wires it (m.html); a press keeps
+  // the focus where it was
   sections.addEventListener("click", e => {
     const button = e.target.closest?.(".copybtn");
     if (button) CardMarkdown.copyCodeBlock(button);
