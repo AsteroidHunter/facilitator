@@ -1,6 +1,6 @@
 // The Mac board's readings, side by side. Two can be out at once, a ring of the
 // board's live line and the one a change on the page asks for, and they can come
-// back in either order, the timed one copied in slices between frames after the
+// back in either order, the timed one handed on a task later and ready after the
 // other was drawn whole. Drawn last, the older one put an edited title back.
 // The page's own reading code, the block from "the board's reading,
 // lean" to its end in index.html, runs here in a vm with a fetch answered by
@@ -26,23 +26,23 @@ type Asked = { url: string; answer(body: Answer): void };
 const RUN = "run1";
 const CARDS: Card[] = [{ id: "1", title: "Garden fence quote plan" }, { id: "2", title: "Another card" }];
 
-// the reading code over a fetch that waits for answer(); pause() is the copy's
-// pause between slices, held until let() is called
+// the reading code over a fetch that waits for answer(). Each reading is handed on a task
+// after it is made (deskYield: scheduler.yield); while hold(true) is on, that task is held
+// until go() lets it through
 function page(){
   const asked: Asked[] = [];
-  let tick = 0;
   const held: (() => void)[] = [];
+  let holding = false;
   const ctx = vm.createContext({
     MessageChannel,
-    // a clock that moves 10 ms each time it is read, so a copy in slices pauses after every card
-    performance: { now: () => (tick += 10) },
+    scheduler: { yield: () => holding ? new Promise<void>(done => held.push(done)) : Promise.resolve() },
     fetch(url: string){
       return new Promise(done => asked.push({ url, answer: body => done({ status: 200, ok: true, json: async () => body }) }));
     },
   });
   vm.runInContext(BLOCK + "\nglobalThis.probe = { readState, deskBehind, DESK_SAME, get held(){ return deskHeld; } };", ctx);
   const probe = ctx.probe as {
-    readState(same?: boolean, pause?: (() => Promise<unknown>) | null): Promise<Reading>;
+    readState(same?: boolean, keep?: boolean): Promise<Reading>;
     deskBehind(reading: object): boolean;
     DESK_SAME: object;
     held: { rev: number; run: string | null; reading: Reading };
@@ -54,9 +54,10 @@ function page(){
     assert.ok(a, "no reading was asked for");
     return a;
   }
-  const pause = () => new Promise<void>(done => held.push(done));
-  const go = () => { for (const done of held.splice(0)) done(); };
-  return { probe, next, pause, go, waiting: () => held.length };
+  const hold = (on: boolean) => { holding = on; };
+  // the task of the nth reading waiting for it comes
+  const go = (n = 0) => { held.splice(n, 1)[0](); };
+  return { probe, next, hold, go, waiting: () => held.length };
 }
 
 const whole = (rev: number, cards = CARDS, run = RUN): Answer =>
@@ -102,27 +103,29 @@ test("an answer that comes back after a newer one is no news, and the reading he
   }
 });
 
-test("a reading copied in slices is behind once a newer one is held, and the newer is not", async () => {
+test("a reading waiting for its task is behind once a newer one is held, and the newer is not", async () => {
   const p = page();
   await startAt(p, 5);
-  // the timed reading: answered first, then copied in slices
-  const sliced = p.probe.readState(false, p.pause);
+  p.hold(true);
+  // the timed reading: answered first, then made, and waiting for the task it is handed on in
+  const timed = p.probe.readState();
   (await p.next()).answer(lean(5, 6, [OTHER]));
-  for (let i = 0; i < 50 && !p.waiting(); i++) await new Promise(r => setImmediate(r));
-  assert.ok(p.waiting() > 0, "the copy never paused");
-  // the title is saved, and the save's own reading is answered and handed on whole
+  for (let i = 0; i < 50 && p.waiting() < 1; i++) await new Promise(r => setImmediate(r));
+  assert.equal(p.waiting(), 1, "the reading was handed on without waiting for its task");
+  // the title is saved, and the save's own reading is answered, made and handed on first
   const whole7 = p.probe.readState();
   const asked = await p.next();
   assert.match(asked.url, /since=6&delta=run1$/);
   asked.answer(lean(6, 7, [NEW_TITLE]));
+  for (let i = 0; i < 50 && p.waiting() < 2; i++) await new Promise(r => setImmediate(r));
+  assert.equal(p.waiting(), 2);
+  p.go(1);
   const drawn = await whole7;
   assert.equal(p.probe.deskBehind(drawn), false, "the newest reading was taken for an old one");
-  // the slices end after it
-  let ready = false;
-  const ends = sliced.then(r => { ready = true; return r; });
-  while (!ready){ p.go(); await new Promise(r => setImmediate(r)); }
-  const old = await ends;
-  assert.equal(old.boxes[0].title, CARDS[0].title, "the copy was not of the older reading");
+  // the task of the older reading comes after it
+  p.go(0);
+  const old = await timed;
+  assert.equal(old.boxes[0].title, CARDS[0].title, "the reading was not of the older one");
   assert.equal(p.probe.deskBehind(old), true, "a reading older than the one held could be drawn over it");
   assert.equal(p.probe.held.rev, 7);
 });

@@ -3436,7 +3436,7 @@ function scheduleDesktopAdvance(id: string, intent: EnterIntent | null = null){
   }, AUTONEXT_MS);
 }
 // the move a double Enter's second press makes, and control+shift+enter makes
-// at once: to the card that has waited longest, with the caret in its composer
+// at once: to the card that most recently started waiting, with the caret in its composer
 function boardAdvance(id: string | null){
   if (FOCUS && selectedId === id) jumpNextYellow(id, { focus: true });
 }
@@ -3843,6 +3843,24 @@ function drawIdle(){
   return new Promise<number>(done => setTimeout(() => done(DRAW_SLICE_MS), 0));
 }
 
+// the titles every card had at the last pass, and a count that moves when one of them did or a card
+// came or went. A link in a reply and a message in the two panels show the title the card it names
+// has now (cardTitleNow), from the reading the page holds, so this is read off that reading: which
+// in a draw made before the page takes a reading up is the reading before it, as the links have
+// always been
+let drawnTitles = new Map<string, string | undefined>(), drawnTitlesRev = 0;
+function titlesRevision(){
+  const cards: readonly HostBox[] = lastState ? lastState.boxes : [];
+  let moved = drawnTitles.size !== cards.length;
+  // a card that came as another went, in the same reading, is a new id in the map even with no title
+  if (!moved) for (const b of cards) if (drawnTitles.get(b.id) !== b.title || !drawnTitles.has(b.id)){ moved = true; break; }
+  if (moved){
+    drawnTitlesRev++;
+    drawnTitles = new Map(cards.map(b => [b.id, b.title] as const));
+  }
+  return drawnTitlesRev;
+}
+
 // the draw, as a pass that stops after each card and between the parts drawn
 // after them, so apply can run it whole and applySliced a slice at a time
 function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
@@ -3908,10 +3926,22 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     }
   }
 
+  // what a card's draw reads besides the card itself: the card on show and whether it is only browsed,
+  // the card in the history view, focus mode, the open project, the page's writes into cards
+  // (cardWrite), the titles the links show and the lanes' names. A card drawn last time from this very
+  // card, under the same of all of it, is passed over below: the draw would write nothing but its age
+  const wide = [selectedId, browsing, hist ? hist.id : "", FOCUS, activeProject, cardsWritten, titlesRevision(), JSON.stringify(NAME)].join("|");
   for (const b of state.boxes){
     const el = els[b.id];
     if (!el) continue;
     composeShow(b.id, el);   // a message sent from another device gives the empty box its next line
+    // a reading asked for before this page's own last send landed may not redraw its panels (el.sendGuard)
+    const past = (state.fetchedAt || 0) >= (el.sendGuard || 0);
+    if (el.drawnFrom === b && el.drawnWide === wide && el.drawnGuard === past &&
+        el.agentTyping === agentTypingOn(state, b) && !el.titleEl.isContentEditable && !el.omniSweep){
+      if (el.toc) writeAge(el, b);
+      continue;
+    }
     const rawReply = replyFull(b);
     const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
@@ -4037,6 +4067,12 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       if (el.toc.style.display !== tocShow) el.toc.style.display = tocShow;
       writeAge(el, b);
     }
+    // drawn from this card, unless it is a stand-in (the page's own record, written in place), or the
+    // pass left its answer to a page turn that waits, or its title is being edited or swept, which the
+    // pass leaves alone (it is drawn again when that ends)
+    el.drawnFrom = waits || (b as HostBox).standIn || el.titleEl.isContentEditable || el.omniSweep ? null : b;
+    el.drawnWide = wide;
+    el.drawnGuard = past;
     yield;
   }
   if (anchorEl){
@@ -4266,7 +4302,7 @@ function inlineEdit(spanEl: HTMLElement, initial: string, onSave: (v: string) =>
   };
   inp.addEventListener("keydown", e => {
     // control+shift+enter saves as Enter does, then goes on to the board's own
-    // control+shift+enter, the move to the card that has waited longest.
+    // control+shift+enter, the move to the card that most recently started waiting.
     // control+enter alone is the system's
     if (bareControlEnter(e)) return;
     if (controlShiftEnter(e)){ finish(true); return; }
@@ -5337,7 +5373,7 @@ function magicClose(){
   const id = MB.id;
   if (!id) return;
   const b = lastState && lastState.boxes.find(x => x.id === id);
-  if (b && b.magic) b.magic.open = false;
+  if (b && b.magic) cardWrite(lastState, b).magic!.open = false;
   magicSink();
   fetch("/magic/close?box=" + encodeURIComponent(id), { method: "POST" }).then(() => poll(), () => {});
 }
@@ -8841,7 +8877,7 @@ function renderMiniCards(state: BoardReading){
       // the board's own arrow keys must never see this typing; a command of the
       // page's goes on, and so does Escape, which takes the caret out as it does
       // in the large card. control+shift+enter sends, then hands the keys back to
-      // the large card and moves on to the card that has waited longest, or does
+      // the large card and moves on to the card that most recently started waiting, or does
       // just that when nothing is typed. control+enter alone is the system's, and
       // an Enter an input method takes is its own (imeKey)
       ta.addEventListener("keydown", e => {
@@ -8951,6 +8987,7 @@ function renderMiniCards(state: BoardReading){
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
+poolScopeKey = state => { const w = curWs(state); return w ? String(w.id) : ""; };
 // the cards waiting on the reader are listed newest turn first when the board's
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
@@ -8990,7 +9027,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string){
 // (the section, the selected task): a change in it draws every row again.
 // a rise of the rows that moved is made here for a section (strip false); the strip's
 // is made by glideRows, over the sections too. reveal brings a newly selected row into view
-function paintRows(pane: TicketPane, pool: HostBox[], view: string, wide: string,
+function paintRows(pane: TicketPane, pool: readonly HostBox[], view: string, wide: string,
                    shape: Map<string, { last: boolean, short: boolean }> | null, strip: boolean, reveal: boolean){
   const rows = pane.rows || (pane.rows = new Map());
   const faces = pool.map(b => rowFace(b, shape?.get(b.id)));
@@ -9032,7 +9069,7 @@ function paintRows(pane: TicketPane, pool: HostBox[], view: string, wide: string
       // face is written anew. a row taken out and put back mid-glide starts over
       // from where the page last drew it, which trails the screen by as long as the
       // redraw has run, and the ticket dropped back down before it rose again
-      if (old && old.style?.transition && old.classList.contains("qkid") === !!kid &&
+      if (old && rowGlides.get(old)?.playState === "running" && old.classList.contains("qkid") === !!kid &&
           (!kid || old.classList.contains("qlast") === kid.last)){
         const face = kid ? old.firstElementChild as HTMLElement : old;
         face.className = r.className;
@@ -9045,7 +9082,6 @@ function paintRows(pane: TicketPane, pool: HostBox[], view: string, wide: string
       if (old){ pane.replaceChild(node, old); moved = true; }
       rows.set(b.id, { node, row: r, face: faces[i], age: ages[0] || null });
     }
-    if (shifted) for (const row of pane.children) if (row.style.transition && oldPos[row.dataset.id!] != null){ row.style.transition = ""; row.style.translate = ""; }
     // the rows in the order of the list, moving only those out of line
     let at = pane.firstElementChild as HTMLElement | null;
     for (const b of pool){
@@ -9061,21 +9097,12 @@ function paintRows(pane: TicketPane, pool: HostBox[], view: string, wide: string
     }
     if (moved && pane.scrollTop !== keepScroll) pane.scrollTop = keepScroll;   // a rebuild must not throw away where the reader had scrolled
     // surviving rows glide to their new spots, the 220ms rise of the sister
-    // board, instead of teleporting on every re-sort. the glide moves the row's
-    // translate and leaves its transform to the selected row's lift: moving the
-    // transform took the lift away and dropped the row a pixel as it set off
-    if (shifted) for (const row of pane.children){
-      const was = row.dataset && oldPos[row.dataset.id!];
-      if (was == null) continue;
-      const dy = was - row.getBoundingClientRect().top;
-      if (Math.abs(dy) < 2) continue;
-      row.style.transition = "none";
-      row.style.translate = "0 " + dy + "px";
-      void row.offsetHeight;
-      row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
-      row.style.translate = "";
-      row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
-    }
+    // board, instead of teleporting on every re-sort (glideFrom, card-logic.js, as
+    // the phone's list and the pinned strip glide: every new place read after one
+    // layout, each move played by the row's own animation of its translate, which
+    // leaves the transform to the selected row's lift: moving the transform took
+    // the lift away and dropped the row a pixel as it set off)
+    if (shifted) glideFrom(pane.children as HTMLCollectionOf<HTMLElement>, oldPos);
   }
   // the open card's mark moves from the row that wore it to its own
   const target = selectedId ? rows.get(selectedId) : undefined;
@@ -9914,16 +9941,26 @@ function leaveOnboarding(open: () => void){
 // nothing of it is used, and the whole board is asked for at once, so a board
 // built wrong is never drawn.
 //
-// What is held is never handed on. The draw writes into its reading (fetchedAt,
-// binHide, holdFlags, a magic box shut by its cross), so each poll hands on the
-// held reading written out and read back (JSON.stringify, JSON.parse): new
-// objects and new words all the way down, just as the whole reading's
-// .json() always gave. That is done in its own task, and the draw waits for the
-// next (deskYield), the way the whole reading was parsed as it arrived and drawn
-// after: the draw is the long task the reader can feel, and it is no longer for
-// this. Handing on copies kept from earlier polls was measured and made that
-// draw slower, a thousand cards made a second ago reading slower than ones made
-// a moment ago.
+// The cards of the reading held are the board's own, frozen as they are taken in
+// (deskMerge), and the reading each poll hands on shares them: a card the board did
+// not send again is the very same object in the next reading, which is what lets the
+// page tell a card that did not change from one that did (the lists kept for a reading
+// and the draw's pass over a card it has drawn, card-logic.js and applyPass). Nothing
+// writes into one: what the page lays over a card (cardWrite, card-logic.js) goes on a
+// copy put in the card's place in that reading's own list. What the draw does write
+// into its reading (fetchedAt, binHide, holdFlags' list, the lists of its own) is the
+// reading's own: its fields written out and read back (JSON.stringify, JSON.parse), new
+// words all the way down, and a list of its own to put the cards in. The draw waits for
+// the next task (deskYield), the way the whole reading was parsed as it arrived and drawn
+// after.
+//
+// Every card was once written out and read back for every reading: 25 to 60 ms of copying
+// on a board of 2,195 cards and most of the garbage collection after it, and every card was
+// drawn again, since none was the one drawn last time. An earlier measurement found that
+// handing on copies kept from earlier polls made the draw slower: a thousand cards made a
+// second ago read slower than ones made a moment ago. That was a draw that read every card;
+// this one passes over a card it drew from the same object, and a frozen card stays a fast
+// object, as a card parsed from the board is.
 let deskHeld: DeskHeld | null = null;   // { rev, epoch, run, reading, cards, order }, as the board sent it
 // a reading a hidden window kept and has not drawn (readState's keep): the next
 // reading drawn on screen is drawn whatever it brings (deskStill)
@@ -9934,7 +9971,11 @@ function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
     const reading = { ...data } as BoardState & Record<string, unknown>;
     delete reading.epoch;
     const cards = new Map<string, BoardBox>(), order: string[] = [];
-    for (const b of data.boxes){ cards.set(b?.id, b); order.push(b?.id); }
+    for (const b of data.boxes){
+      if (b && typeof b === "object") Object.freeze(b);
+      cards.set(b?.id, b);
+      order.push(b?.id);
+    }
     // a board holding one id twice is drawn as it comes and never built on
     const run = typeof data.epoch === "string" ? data.epoch : null;
     const epoch = cards.size === order.length ? run : null;
@@ -9950,6 +9991,7 @@ function deskMerge(held: DeskHeld | null, data: DeskAnswer): DeskHeld | null{
   for (const id of gone) cards.delete(id);
   let order = held.order.filter(id => !gone.has(id));
   for (const b of list){
+    Object.freeze(b);
     cards.set(b.id, b);
     if (Array.isArray(data.ids) || !Object.prototype.hasOwnProperty.call(after, b.id)) continue;
     const before = after[b.id];
@@ -10010,18 +10052,12 @@ function deskClockOnly(data: { delta?: number; boxes?: unknown[]; gone?: unknown
 // of the whole reading: the reading held has taken the clock in, and the page
 // has nothing new to draw from it
 const DESK_SAME = Object.freeze({ same: true });
-// the reading held written out and read back a card at a time, in slices of
-// at most DESK_SLICE_MS with pause awaited between them: the same new objects,
-// field for field and in the same order, as the whole copy makes at once
-const DESK_SLICE_MS = 3;
-async function deskCopy(reading: DeskHeld["reading"], pause: () => Promise<unknown>){
+// the reading held as it is handed on: every field but the cards written out and read back,
+// in the same order, and a list of its own holding the board's cards themselves, frozen and
+// shared with the reading held and every reading before and after it
+function deskHand(reading: DeskHeld["reading"]){
   const out: Partial<BoardState> = {};
-  for (const k of Object.keys(reading)) deskPut(out, k, k === "boxes" ? [] : JSON.parse(JSON.stringify(reading[k])));
-  let end = performance.now() + DESK_SLICE_MS;
-  for (const b of reading.boxes){
-    if (performance.now() > end){ await pause(); end = performance.now() + DESK_SLICE_MS; }
-    out.boxes!.push(JSON.parse(JSON.stringify(b)));
-  }
+  for (const k of Object.keys(reading)) deskPut(out, k, k === "boxes" ? reading.boxes.slice() : JSON.parse(JSON.stringify(reading[k])));
   return out;
 }
 // a 401 is the board's lock refusing this window: one opened before the lock
@@ -10054,8 +10090,8 @@ async function lockChecked(answer: Response){
 //
 // Two readings can be out at once: a ring of the board's live line asks for
 // one, and so does every change made on this page (a title, a card moved, a
-// message sent). They can come back in either order, and the timed one, copied
-// in slices between frames (deskCopy), can be ready after one asked for later
+// message sent). They can come back in either order, and the timed one, drawn
+// in slices between frames (applySliced), can be ready after one asked for later
 // has been drawn whole. Drawn last, the older one put the old title back, and
 // the next reading, finding the board standing still, left it there. Every
 // save moves the board's revision and the board makes each reading under its
@@ -10078,16 +10114,16 @@ function deskBehind(reading: object){
   const from = deskFrom.get(reading);
   return !!from && deskOlder(from.run, from.rev, deskHeld);
 }
-// one reading, as the board's state at this moment, new objects for the draw. An
+// one reading, as the board's state at this moment: its own fields and list, and the
+// board's frozen cards shared with the reading held (deskHand). An
 // answer that is no reading at all (a busy or failed board's {error}) is handed
 // on as it came, as it always was, and the reading held stays held. same says
-// the caller would rather have DESK_SAME for an answer that moved only the clock,
-// and pause, when given, has the copy made in slices with pause between them. keep,
-// for a window nobody can see, takes any answer into the reading held and hands on
-// DESK_SAME with nothing copied, and marks a draw owed (deskOwed) when the answer
-// brought more than the clock. An answer older than the reading held is DESK_SAME
-// whatever was asked (deskOlder)
-async function readState(same = false, pause: (() => Promise<unknown>) | null = null, keep = false){
+// the caller would rather have DESK_SAME for an answer that moved only the clock.
+// keep, for a window nobody can see, takes any answer into the reading held and
+// hands on DESK_SAME with nothing handed on, and marks a draw owed (deskOwed) when
+// the answer brought more than the clock. An answer older than the reading held is
+// DESK_SAME whatever was asked (deskOlder)
+async function readState(same = false, keep = false){
   const base = deskHeld;
   const ask = base && base.epoch !== null ? "/state?since=" + base.rev + "&delta=" + encodeURIComponent(base.epoch) : "/state?since=";
   const data = await lockChecked(await fetch(ask));
@@ -10111,7 +10147,7 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
   }
   deskHeld = held;
   if (keep){ deskOwed = true; return DESK_SAME; }
-  const out = pause ? await deskCopy(held!.reading, pause) : JSON.parse(JSON.stringify(held!.reading));
+  const out = deskHand(held!.reading);
   deskFrom.set(out, held!);
   await deskYield();
   return out;
@@ -10175,8 +10211,8 @@ function deskStill(){
 // line, at the end of this page). one that finds the board standing still
 // (DESK_SAME) draws only what the clock moves (drawClock) rather than the
 // whole board again, as long as the page holds nothing of its own that waits
-// for the board's word (deskStill); one that brings a change is copied and
-// drawn in slices between the page's frames (deskCopy, applySliced). a timed
+// for the board's word (deskStill); one that brings a change is drawn in
+// slices between the page's frames (applySliced). a timed
 // reading in a window nobody can see (document.hidden) keeps what it brings in
 // the reading held and draws nothing (readState's keep): the watches a still
 // board runs go on, and the page owes a draw (deskOwed) that the next timed
@@ -10192,7 +10228,7 @@ async function poll(timed = false){
   // the first reading is always drawn, hidden or not
   const keep = timed && document.hidden && !!lastState;
   try {
-    state = await readState(keep || (timed && deskStill()), timed && lastState ? drawIdle : null, keep);
+    state = await readState(keep || (timed && deskStill()), keep);
     if (state !== DESK_SAME) state.fetchedAt = asked;
   } catch (e) {
     curtainTrouble();

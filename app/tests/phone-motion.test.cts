@@ -656,7 +656,7 @@ test("the sent line lands on the tap, the panel comes up with it cut, and the po
   }
 });
 
-test("a second press of the send arrow moves on to the card that has waited longest, on the desktop's wait", async () => {
+test("a second press of the send arrow moves on to the card that most recently started waiting, on the desktop's wait", async () => {
   const board = await readFile(path.join(ROOT, "index.html"), "utf8");
   const phone = await readFile(path.join(ROOT, "m.html"), "utf8");
   const wait: (source: string) => string = source => source.match(/const AUTONEXT_MS = (\d+)/)![1];

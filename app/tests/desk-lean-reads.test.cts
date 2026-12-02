@@ -92,15 +92,22 @@ function page(){
   return {
     asked, answers, problems, probe: ctx.probe,
     serve(fn: () => unknown){ next = fn; },
-    // a reading, which must share no object with the reading held or with the
-    // reading handed on before it: the draw writes into what it is handed
+    // a reading: its cards are the board's own, frozen and the very objects of the reading held
+    // (and of the reading handed on before it, where the board did not send them again), and
+    // everything else in it is its own, shared with neither: the draw writes into that
     async read(){
       const out = await ctx.probe.readState();
       if (out && Array.isArray(out.boxes)){
-        const held = objects(ctx.probe.held.reading);
-        const before = handed ? objects(handed) : new Set();
-        for (const o of objects(out)){
-          assert.equal(held.has(o), false, "the page was handed an object of the reading held");
+        const held = ctx.probe.held.reading as DeskLeanReadsReading;
+        assert.notEqual(out.boxes, held.boxes, "the page was handed the list of the reading held");
+        assert.equal(out.boxes.length, held.boxes.length);
+        out.boxes.forEach((c: DeskLeanReadsBox, i: number) => {
+          assert.equal(c, held.boxes[i], "the page was handed a card that is not the reading held's own");
+          assert.ok(Object.isFrozen(c), "the page was handed a card it could write into");
+        });
+        const mine = ownObjects(held), before = handed ? ownObjects(handed) : new Set();
+        for (const o of ownObjects(out)){
+          assert.equal(mine.has(o), false, "the page was handed an object of the reading held");
           assert.equal(before.has(o), false, "the page was handed an object it was handed before");
         }
         handed = out;
@@ -110,13 +117,30 @@ function page(){
   };
 }
 
-// every object and array in a reading
-function objects(v: any, out = new Set()){
-  if (v !== null && typeof v === "object" && !out.has(v)){
-    out.add(v);
-    for (const k of Object.keys(v)) objects(v[k], out);
+// every object and array in a reading but the cards, which are the board's and shared; the list of
+// them is counted, since it is the reading's own
+function ownObjects(reading: object){
+  const out = new Set<object>();
+  const walk = (v: any) => {
+    if (v !== null && typeof v === "object" && !out.has(v)){
+      out.add(v);
+      for (const k of Object.keys(v)) walk(v[k]);
+    }
+  };
+  for (const [k, v] of Object.entries(reading)){
+    if (k === "boxes") out.add(v as object);
+    else walk(v);
   }
   return out;
+}
+// the card, and every object and list in it, frozen: a write into it throws or changes nothing
+function deepFreeze(v: any, seen = new Set()){
+  if (v !== null && typeof v === "object" && !seen.has(v)){
+    seen.add(v);
+    Object.freeze(v);
+    for (const k of Object.keys(v)) deepFreeze(v[k], seen);
+  }
+  return v;
 }
 
 // a reading as text with the board's clock taken out, and the clock beside it
@@ -288,34 +312,44 @@ test("every kind of change, read lean, gives the reading /state gives", async ()
   console.log(`whole /state ${whole} bytes; lean: ${sizes.map(([l, b]) => `${l} ${b}`).join(", ")}`);
 });
 
-test("the page is handed a copy: nothing written into it reaches the reading held", async () => {
+test("the page is handed the board's cards, frozen: a write into one changes nothing, and nothing written reaches the reading held", async () => {
   const p = page();
   const first: DeskLeanReadsReading = await p.read();
   const target = first.boxes.find(b => b.project === "facilitator" && !b.done)!;
   await post(`/magic?box=${target.id}&kind=text`, "A box to write into.");
   const a: DeskLeanReadsReading = await p.read();
   await sameAsWhole(a, "before the writes");
-  // what the draw does to its reading, and worse
+  // what the draw does to a card it is handed, and worse, into the card with every object and list
+  // in it frozen (which the page does not do itself: a write into a list inside a card throws, so
+  // that is how a write the page makes there is found): a field written is not changed, a list
+  // pushed into throws, and the card is as it was
   const card = a.boxes.find(b => b.id === target.id)!;
+  deepFreeze(card);
+  const was = JSON.stringify(card);
   card.magic!.open = false;              // magicClose
   card.title = "written by the page";   // holdFlags
-  card.answered?.push({ text: "x", ts: 0 });
-  card.pendingTexts.push("not sent");
+  if (card.answered) assert.throws(() => card.answered!.push({ text: "x", ts: 0 }), TypeError);
+  assert.throws(() => card.pendingTexts.push("not sent"), TypeError);
+  assert.equal(JSON.stringify(card), was, "a write into a card the board sent changed it");
+  // the reading's own fields and its list of cards are the page's to write into
   a.tabs.order.reverse();
   a.boxes = a.boxes.filter(b => b.id !== target.id);   // binHide
+  a.boxes.push({ ...first.boxes[0], id: "stand-in" });   // a card the board is still making
   a.fetchedAt = 1;
   const b: DeskLeanReadsReading = await p.read();
   assert.equal(p.answers.at(-1)!.lean, true);
-  await sameAsWhole(b, "after the page wrote into its copy");
+  await sameAsWhole(b, "after the page wrote into what is its own");
   assert.notEqual(a, b);
-  assert.notEqual(a.boxes[0], b.boxes[0]);
+  assert.equal(b.boxes.some(c => c.id === "stand-in"), false, "a card the page added to its list reached the next reading");
+  assert.equal(b.boxes.find(c => c.id === target.id)!.title, target.title, "a write into a card reached the reading held");
   // and every card handed on is one of V8's fast objects, as a card JSON.parse
   // makes is: a copy built a key at a time is a dictionary, and the whole draw,
-  // which reads cards everywhere, ran half again as slow on one
+  // which reads cards everywhere, ran half again as slow on one. frozen, they stay fast
   v8.setFlagsFromString("--allow-natives-syntax");
   const fast = new Function("o", "return %HasFastProperties(o)") as (o: unknown) => boolean;
   v8.setFlagsFromString("--no-allow-natives-syntax");
   assert.equal(fast(JSON.parse(JSON.stringify(b.boxes[0]))), true, "the check itself does not see a parsed card as fast");
+  assert.ok(b.boxes.every(c => Object.isFrozen(c)), "a card handed on is not frozen");
   assert.ok(b.boxes.every(fast), "a card handed on is a dictionary object");
   assert.ok(b.boxes.filter(c => c.magic).every(c => fast(c.magic)));
 });
@@ -344,7 +378,7 @@ test("the reading is handed on a task later, by scheduler.yield where the browse
   assert.equal(posted, 0);
 });
 
-test("a timed reading of a board standing still is DESK_SAME, and any change is a whole copy", async () => {
+test("a timed reading of a board standing still is DESK_SAME, and any change is a new list sharing the unchanged cards", async () => {
   const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
   const fetchBoard: DeskLeanReadsFetch = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
   const ctx = vm.createContext({ MessageChannel, fetch: fetchBoard });
@@ -361,27 +395,34 @@ test("a timed reading of a board standing still is DESK_SAME, and any change is 
     still = await probe.readState(true);
     if (still !== probe.DESK_SAME) await sameAsWhole(still, "a timed reading while the board settled");
   }
-  // nothing but the clock moved: no copy, and the reading held took the clock in
+  // nothing but the clock moved: nothing handed on, and the reading held took the clock in
   const nowWas = probe.held.reading.now;
   await new Promise(r => setTimeout(r, 1100));
   assert.equal(await probe.readState(true), probe.DESK_SAME);
   assert.ok(probe.held.reading.now > nowWas, "the reading held did not take the new clock in");
   await sameAsWhole(await probe.readState(), "the copy after a reading that moved only the clock");
-  // a reading not asked to say so is a copy even then
+  // a reading not asked to say so is handed on even then
   const plain = await probe.readState();
   assert.ok(Array.isArray(plain.boxes));
-  // a changed card, and a changed field that is not the clock, are copies
+  // a changed card, and a changed field that is not the clock, are new readings
   await post("/title?box=m60", "Changed before a timed reading");
   const card = await probe.readState(true);
   assert.notEqual(card, probe.DESK_SAME, "a changed card was taken for the clock");
   await sameAsWhole(card, "a timed reading after a changed card");
+  // the new list shares every card that did not change with the reading before it, and the changed card is new
+  assert.notEqual(card.boxes, plain.boxes);
+  assert.equal(card.boxes.length, plain.boxes.length);
+  const moved = card.boxes.filter((c: DeskLeanReadsBox, i: number) => c !== plain.boxes[i]).map((c: DeskLeanReadsBox) => c.id);
+  assert.deepEqual([...moved], ["m60"], "a card that did not change was not the same object in the next reading");
+  assert.equal(card.boxes.find((c: DeskLeanReadsBox) => c.id === "m60").title, "Changed before a timed reading");
+  assert.equal(plain.boxes.find((c: DeskLeanReadsBox) => c.id === "m60").title !== "Changed before a timed reading", true);
   await post("/settings", JSON.stringify({ bgcolor: "#203040" }));
   const field = await probe.readState(true);
   assert.notEqual(field, probe.DESK_SAME, "a changed setting was taken for the clock");
   await sameAsWhole(field, "a timed reading after a changed setting");
 });
 
-test("a kept reading (a window nobody can see) takes any change in, copies nothing and owes a draw; the clock alone owes none", async () => {
+test("a kept reading (a window nobody can see) takes any change in, hands nothing on and owes a draw; the clock alone owes none", async () => {
   const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
   const fetchBoard: DeskLeanReadsFetch = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
   const fresh = () => {
@@ -402,7 +443,7 @@ test("a kept reading (a window nobody can see) takes any change in, copies nothi
   assert.equal(probe.owed, false, "a reading that was not kept owes a draw");
   // a changed card: taken into the reading held, handed on as DESK_SAME, a draw owed
   await post("/title?box=m62", "Changed while nobody could see");
-  assert.equal(await probe.readState(true, null, true), probe.DESK_SAME, "a kept reading was copied and handed on");
+  assert.equal(await probe.readState(true, true), probe.DESK_SAME, "a kept reading was handed on");
   const card = probe.held.reading.boxes.find((b: { id: string, title: string }) => b.id === "m62");
   assert.equal(card.title, "Changed while nobody could see", "the reading held did not take the change in");
   assert.equal(probe.owed, true, "a kept reading that brought a change owes no draw");
@@ -413,7 +454,7 @@ test("a kept reading (a window nobody can see) takes any change in, copies nothi
   await clockOnly.readState();
   const nowWas = clockOnly.held.reading.now;
   await new Promise(r => setTimeout(r, 1100));
-  assert.equal(await clockOnly.readState(true, null, true), clockOnly.DESK_SAME);
+  assert.equal(await clockOnly.readState(true, true), clockOnly.DESK_SAME);
   assert.ok(clockOnly.held.reading.now > nowWas, "the reading held did not take the new clock in");
   assert.equal(clockOnly.owed, false, "a kept reading that moved only the clock owes a draw");
 });
@@ -435,28 +476,37 @@ test("a field the board sends again as the page holds it is no change, and one i
   assert.deepEqual(p.problems, []);
 });
 
-test("a reading copied in slices with a pause between them is the same reading, sharing nothing", async () => {
+test("a reading handed on shares the board's cards with the reading held and with every reading beside it, and nothing else", async () => {
   const block = html.slice(html.indexOf("// ---- the board's reading, lean"), html.indexOf("// ---- the board's reading ends"));
   const fetchBoard: DeskLeanReadsFetch = async url => { const r = await fetch(board.origin + url); const text = await r.text(); return { json: async () => JSON.parse(text) }; };
-  // a clock that moves a ms each time it is read, so the copy runs out of its
-  // slice every few cards and pauses many times
-  let tick = 0, pauses = 0;
-  const ctx = vm.createContext({ MessageChannel, fetch: fetchBoard, performance: { now: () => ++tick } });
+  const ctx = vm.createContext({ MessageChannel, fetch: fetchBoard });
   vm.runInContext(block + "\nglobalThis.probe = { readState, get held(){ return deskHeld; } };", ctx);
   const { probe } = ctx;
-  await probe.readState();
-  await post("/title?box=m70", "Changed before a copy in slices");
-  const pause = async () => { pauses++; await new Promise(r => setTimeout(r, 0)); };
-  const sliced = await probe.readState(false, pause);
-  assert.ok(pauses > 50, `the copy paused ${pauses} times`);
-  await sameAsWhole(sliced, "a reading copied in slices");
-  const held = objects(probe.held.reading);
-  for (const o of objects(sliced)) assert.equal(held.has(o), false, "the slices handed on an object of the reading held");
-  assert.equal(JSON.stringify(Object.keys(sliced)), JSON.stringify(Object.keys(probe.held.reading)), "the fields came in another order");
+  const one: DeskLeanReadsReading = await probe.readState();
+  await post("/title?box=m70", "Changed before a second reading");
+  const two: DeskLeanReadsReading = await probe.readState();
+  await sameAsWhole(two, "a reading that shares its cards");
+  // the cards are the reading held's own, and the one that changed is the only one that is not the earlier reading's
+  const held = probe.held.reading as DeskLeanReadsReading;
+  two.boxes.forEach((c, i) => assert.equal(c, held.boxes[i], "a card is not the reading held's own"));
+  const changed = two.boxes.filter(c => !one.boxes.includes(c)).map(c => c.id);
+  assert.deepEqual([...changed], ["m70"]);
+  // nothing else is shared: not the list, and not a field
+  assert.notEqual(two.boxes, held.boxes);
+  assert.notEqual(two.boxes, one.boxes);
+  const mine = ownObjects(held), before = ownObjects(one);
+  for (const o of ownObjects(two)){
+    assert.equal(mine.has(o), false, "an object of the reading held was handed on");
+    assert.equal(before.has(o), false, "an object of the reading before was handed on");
+  }
+  assert.equal(JSON.stringify(Object.keys(two)), JSON.stringify(Object.keys(held)), "the fields came in another order");
+  // writing into the list handed on, which the draw does (the cards the board is still making are added to it), is the reading's own
+  two.boxes.length = 0;
+  assert.equal(held.boxes.length > 0 && probe.held.reading.boxes.length > 0, true, "the reading held lost its cards with the list handed on");
   v8.setFlagsFromString("--allow-natives-syntax");
-  const fast = new Function("o", "return %HasFastProperties(o)");
+  const fast = new Function("o", "return %HasFastProperties(o)") as (o: unknown) => boolean;
   v8.setFlagsFromString("--no-allow-natives-syntax");
-  assert.ok(sliced.boxes.every(fast), "a card copied in slices is a dictionary object");
+  assert.ok(held.boxes.every(fast), "a card handed on is a dictionary object");
 });
 
 test("a lean answer that does not fit is never used: the whole board is read at once", async () => {

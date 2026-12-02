@@ -118,7 +118,9 @@ test("the jump after a send lands on the same card, whichever way the list is dr
     return calls;
   };
   const oldest = landings("false");
-  assert.deepEqual(oldest.slice(0, 7), ["early", "tie-a", "early", "early", "early", "early", "early"]);
+  // the jump lands on the card that most recently started waiting, whichever way the list runs
+  assert.deepEqual(oldest.slice(0, 7), ["ts-only", "late", "late", "late", "late", "late", "late"]);
+  assert.deepEqual(oldest.slice(7), ["ts-only", "late", "late"], "the page's own pool landed somewhere else");
   assert.deepEqual(landings("true"), oldest);
   assert.deepEqual(landings(undefined), oldest);
 });

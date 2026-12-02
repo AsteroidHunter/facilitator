@@ -70,6 +70,10 @@ const yellow = (id: string, agentTs: number) => card(id, { agentTs });
 // a question card: yellow, asking about card `to` since time `at`
 const asking = (id: string, to: string, at: number, extra?: object) => card(id, { agentTs: at, asks: { to, ts: at }, ...extra });
 const box = (state: Boxes, id: string) => state.boxes.find(b => b.id === id)!;
+// the board's next reading of a card, as the page is handed it: the changed card is a new object in a new
+// list, and a list the page was handed is never changed in place (the order kept for a list, poolOf, is
+// kept for that list)
+const change = (state: Boxes, id: string, fields: object) => { state.boxes = state.boxes.map(b => b.id === id ? { ...b, ...fields } : b); };
 
 // a board with no open question, as the base's order read it (the ids come from the base's own
 // sortedPool, run on this same board before this change)
@@ -199,7 +203,7 @@ test("a question card sent on stays under its working card, the group held at th
   assert.deepEqual(page.doing(), ["w", "qq", "a", "b"]);
   page.sandbox.holdListOrder("qq");
   // the person writes on qq: the board gives it the turn to the agent; the question stays on it
-  Object.assign(box(state, "qq"), { ball: "me", state: "queued", ts: 200 });
+  change(state, "qq", { ball: "me", state: "queued", ts: 200 });
   assert.deepEqual(page.real(), ["a", "b", "w", "qq"], "the board's own order: a, b, then the green w with its grey question under it");
   assert.deepEqual(page.doing(), ["w", "qq", "a", "b"], "the group keeps its place while qq is on screen");
   assert.deepEqual(page.rows(), { qq: true }, "and qq is still drawn under w");
@@ -214,7 +218,7 @@ test("the step left from a held question card lands on its working card, and the
   const state = { boxes: [yellow("a", 10), green("w", 5), asking("qq", "w", 100), yellow("b", 20)] };
   const page = logicWith(state, "qq");
   page.sandbox.holdListOrder("qq");
-  Object.assign(box(state, "qq"), { ball: "me", state: "queued", ts: 200 });
+  change(state, "qq", { ball: "me", state: "queued", ts: 200 });
   assert.equal(page.step(-1), "w");
   assert.deepEqual(page.doing(), ["a", "b", "w", "qq"]);
 });
@@ -223,7 +227,7 @@ test("a question answered on another device while the card is not held stays nes
   const state = { boxes: [yellow("a", 10), green("w", 5), asking("qq", "w", 100)] };
   const page = logicWith(state, "a");
   assert.deepEqual(page.doing(), ["w", "qq", "a"]);
-  Object.assign(box(state, "qq"), { ball: "me", state: "queued", ts: 200 });
+  change(state, "qq", { ball: "me", state: "queued", ts: 200 });
   assert.deepEqual(page.doing(), ["a", "w", "qq"], "no question waits: the group stands where the green w belongs");
   assert.deepEqual(page.rows(), { qq: true });
 });

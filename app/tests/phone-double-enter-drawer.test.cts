@@ -1,6 +1,6 @@
 // Double Enter on the phone page (which the Mac board's narrow view shows) sends
 // the message and then brings out the card list on Doing, the card just
-// answered lifted in it, instead of jumping to the card that has waited longest.
+// answered lifted in it, instead of jumping to the card that most recently started waiting.
 // Control + Shift + Enter keeps its jump, a send the board refuses opens nothing, and
 // the wide Mac board's double Enter still jumps.
 //
@@ -144,7 +144,7 @@ for (const view of ['docked', 'deferred', 'done']) {
   });
 }
 
-test('double Enter never jumps to the card that has waited longest', async () => {
+test('double Enter never jumps to the card that most recently started waiting', async () => {
   const p = phonePage();
   p.type('an answer');
   p.press();
