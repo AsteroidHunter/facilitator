@@ -222,3 +222,16 @@ test("a file that cannot be written leaves the store as it was", async () => {
     assert.ok(!JSON.stringify(s.lines).includes(CARTESIA));
   } finally { f.done(); }
 });
+
+test("a test run and a test build started without its variables use chromium's mock keychain, before anything uses the store, and a release or Uno build does not", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "..", "src", "main.js"), "utf8");
+  const testBranch = source.indexOf('profile.kind === "test" || profile.kind === "scratch"');
+  const mock = source.indexOf('appendSwitch("use-mock-keychain")');
+  const releaseBranch = source.indexOf("steps.settingsFolder", testBranch);
+  assert.ok(testBranch > 0 && mock > testBranch, "the switch is in the test and scratch branch");
+  assert.ok(mock < releaseBranch, "and not in the release or Uno one, which keep the person's own store");
+  assert.ok(mock < source.indexOf('app.setPath("userData"', testBranch), "before the profile's folder is set");
+  assert.equal(source.split('appendSwitch("use-mock-keychain")').length, 2, "once");
+  // the app asks safeStorage nothing before the app is ready
+  assert.ok(source.indexOf("startSpeechKeys();") > source.indexOf("app.whenReady()"), "the store is opened once the app is ready");
+});
