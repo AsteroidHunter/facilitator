@@ -50,10 +50,8 @@ folder's `data/run.config.json`, read the way the server reads it (a whole numbe
 board to a free pair and writes the new port there, so the app follows it.
 
 Before starting the guard the app checks `app/server.py`, `app/facilitator` and
-`data/.venv/bin/python3` in that folder. A folder whose board files are still at its
-top (a `.venv` or `state.json` there and no `data/`) shows "Run facilitator update in
-<folder> first."; any other missing one shows "The board folder <folder> has no
-<name>." The window always loads `http://127.0.0.1:<port>/`, never `localhost`.
+`data/.venv/bin/python3` in that folder; a missing one shows "The board folder <folder>
+has no <name>." The window always loads `http://127.0.0.1:<port>/`, never `localhost`.
 
 ## The board guard (root S3 to S6, S12, S13)
 
