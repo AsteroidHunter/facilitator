@@ -23730,9 +23730,8 @@ def _post_startup_sound(q: Query, text: str):
 # GET /update says the same word (quiet) to the app, which asks Quit's question
 # before Restart now when something runs. Nothing here restarts anything.
 UPDATE_MAIN = "https://raw.githubusercontent.com/AsteroidHunter/facilitator/main"
-# where main keeps index.html: in app/ since the program moved there, and at
-# the top before that, which is where main has it until the move is pushed
-UPDATE_PATHS = ("app/index.html", "index.html")
+# where main keeps index.html
+UPDATE_PATHS = ("app/index.html",)
 UPDATE_SETTING = "updatecheck"
 UPDATE_RECORD = DATA / "update-check.json"
 UPDATE_OUTPUT = DATA / "update-output.txt"
@@ -23967,8 +23966,7 @@ def _update_write(**changes) -> None:
 
 def _update_fetch(base: str, opener=None) -> str:
     """The version label in index.html on main, read until the label and no
-    further: the new layout's place first and, when main has nothing there,
-    the old one. Raises OSError (urllib's own errors among them) when main
+    further. Raises OSError (urllib's own errors among them) when main
     cannot be read, and ValueError when no file there holds a label."""
     for rel in UPDATE_PATHS:
         ask = urllib.request.Request(f"{base}/{rel}", headers={"User-Agent": "Facilitator"})
