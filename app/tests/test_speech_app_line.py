@@ -4,7 +4,7 @@ real HTTP. The stand-in app of test_speech_to_text.py stands in for the app's be
 what that stand-in does, and what Node's fetch sends is what the board takes: the board's own origin check, the window
 cookie through the lock, the Server-Sent Events reading, the answers posted back.
 
-The app's code runs under Node (fixtures/speech_app_driver.cjs) with a fake safeStorage in a folder of its own, so the
+The app's code runs under Node (fixtures/speech_app_driver.cts) with a fake safeStorage in a folder of its own, so the
 Mac's own store of keys is never touched. Node is the one in FACILITATOR_TEST_NODE, or on PATH; the test is skipped with
 neither. Each key is an obviously fake one made for the run.
 
@@ -32,7 +32,7 @@ from scratch_board import until  # noqa: E402
 
 NODE = os.environ.get("FACILITATOR_TEST_NODE") or shutil.which("node")
 ELECTRON = HERE.parent.parent / "desktop" / "electron"
-DRIVER = HERE / "fixtures" / "speech_app_driver.cjs"
+DRIVER = HERE / "fixtures" / "speech_app_driver.cts"
 PLANTED = {"rev": 2, "values": {}, "spotify": {}, "speech": {"provider": "cartesia", "refused": {},
                                                              "keys": {"cartesia": T.KEY, "assemblyai": T.ASSEMBLY_KEY}}}
 
