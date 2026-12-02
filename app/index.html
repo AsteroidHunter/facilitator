@@ -8468,7 +8468,7 @@ function scheduleDesktopAdvance(id, intent = null){
   }, AUTONEXT_MS);
 }
 // the move a double Enter's second press makes, and control+shift+enter makes
-// at once: to the card that has waited longest, with the caret in its composer
+// at once: to the card that most recently started waiting, with the caret in its composer
 function boardAdvance(id){
   if (FOCUS && selectedId === id) jumpNextYellow(id, { focus: true });
 }
@@ -9294,7 +9294,7 @@ function inlineEdit(spanEl, initial, onSave){
   };
   inp.addEventListener("keydown", e => {
     // control+shift+enter saves as Enter does, then goes on to the board's own
-    // control+shift+enter, the move to the card that has waited longest.
+    // control+shift+enter, the move to the card that most recently started waiting.
     // control+enter alone is the system's
     if (bareControlEnter(e)) return;
     if (controlShiftEnter(e)){ finish(true); return; }
@@ -13867,7 +13867,7 @@ function renderMiniCards(state){
       // the board's own arrow keys must never see this typing; a command of the
       // page's goes on, and so does Escape, which takes the caret out as it does
       // in the large card. control+shift+enter sends, then hands the keys back to
-      // the large card and moves on to the card that has waited longest, or does
+      // the large card and moves on to the card that most recently started waiting, or does
       // just that when nothing is typed. control+enter alone is the system's, and
       // an Enter an input method takes is its own (imeKey)
       ta.addEventListener("keydown", e => {

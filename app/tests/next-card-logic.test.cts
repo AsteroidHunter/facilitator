@@ -60,7 +60,7 @@ test("the list is taken in the order the lists draw it, before the card leaves",
   assert.deepEqual([...sandbox.doingOrder(null)], []);
 });
 
-test("the waiting group runs oldest turn first and the other groups keep their order", () => {
+test("the waiting group runs oldest turn first and the other groups keep their order, and the jump reads it from the newest end", () => {
   const state = { boxes: [
     card("late", { agentTs: 9 }),
     card("fresh", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 50 }),
@@ -77,12 +77,53 @@ test("the waiting group runs oldest turn first and the other groups keep their o
   const { sandbox, calls } = logicWith(state, null);
   const order = [...sandbox.poolOf!(state).map(b => b.id)];
   assert.deepEqual(order, ["newer", "fresh", "early", "tie-a", "tie-b", "ts-only", "late", "bare", "q2", "q1", "w2", "w1", "d2", "d1"]);
-  // the jump after a send reads the same measure, so it lands on the top of the group
+  // the jump after a send reads the same stamp from the other end, so it lands on the foot of the group
+  // that has a stamp: the card that most recently started waiting, and not the one that has waited longest
   const list = sandbox.viewPoolFor(state, "todo");
-  assert.equal(sandbox.jumpNextYellow("late", null, list), "early");
-  assert.equal(sandbox.jumpNextYellow("early", null, list), "tie-a");
-  assert.equal(sandbox.jumpNextYellow("tie-a", null, list), "early");
-  assert.deepEqual(calls.map(c => c.select), ["early", "tie-a", "early"]);
+  assert.equal(sandbox.jumpNextYellow("late", null, list), "ts-only");
+  assert.equal(sandbox.jumpNextYellow("ts-only", null, list), "late");
+  assert.equal(sandbox.jumpNextYellow("early", null, list), "late");
+  assert.deepEqual(calls.map(c => c.select), ["ts-only", "late", "late"]);
+});
+
+test("the jump after a send lands on the card that most recently started waiting, not the one that has waited longest", () => {
+  // three cards wait on the reader at different times, listed oldest turn first as the board lists them,
+  // and the reader sends on a fourth that is waiting too
+  const state = { boxes: [
+    card("oldest", { agentTs: 100 }), card("middle", { agentTs: 200 }), card("newest", { agentTs: 300 }),
+    card("source", { agentTs: 150 }),
+    card("green", { state: "working", ball: "me", agentTs: 900, ts: 900 }),
+    card("grey", { state: "queued", ball: "me", agentTs: 800, ts: 800 }),
+  ] };
+  const { sandbox, calls } = logicWith(state, "source");
+  const list = sandbox.viewPoolFor(state, "todo");
+  assert.deepEqual([...sandbox.poolOf!(state).map(b => b.id)].slice(0, 4), ["oldest", "source", "middle", "newest"], "the list is not oldest turn first");
+  assert.equal(sandbox.jumpNextYellow("source", null, list), "newest");
+  // the card on screen is never its own target: the newest waiting card, sent on, leaves the middle one
+  assert.equal(sandbox.jumpNextYellow("newest", null, list), "middle", "the card sent from was picked");
+  // from the page's own list, the same card
+  vm.runInContext("lastState = " + JSON.stringify(state), sandbox);
+  assert.equal(sandbox.jumpNextYellow("source", { focus: true }), "newest");
+  // the card that waits on the agent, or is being worked on, is never the one that most recently started
+  Object.assign(state.boxes[2], { ball: "me", state: "queued" });
+  vm.runInContext("lastState = " + JSON.stringify(state), sandbox);
+  assert.equal(sandbox.jumpNextYellow("source", null), "middle");
+  assert.deepEqual(calls.map(c => c.select), ["newest", "middle", "newest", "middle"]);
+  assert.deepEqual(calls[2], { select: "newest", hop: false });
+});
+
+test("the jump after a send: equal turns keep the list's order, a card with no stamp goes last, and with no other card waiting nothing moves", () => {
+  const state = { boxes: [
+    card("bare", { agentTs: 0, ts: 0 }), card("tie-a", { agentTs: 5 }), card("tie-b", { agentTs: 5 }),
+    card("ts-only", { agentTs: 0, ts: 4 }), card("source", { agentTs: 1 }),
+  ] };
+  const { sandbox, calls } = logicWith(state, "source");
+  const list = ["bare", "tie-a", "tie-b", "ts-only", "source"].map(id => state.boxes.find(b => b.id === id)!);
+  assert.equal(sandbox.jumpNextYellow("source", null, list), "tie-a", "equal stamps did not keep the list's order");
+  assert.equal(sandbox.jumpNextYellow("source", null, [list[0], list[3], list[4]]), "ts-only", "a card with only its own ts was not read by it");
+  assert.equal(sandbox.jumpNextYellow("source", null, [list[0], list[4]]), "bare", "a card that cannot be aged is still a card to land on when it is the only one");
+  assert.equal(sandbox.jumpNextYellow("source", null, [list[4]]), undefined, "a lone card moved");
+  assert.deepEqual(calls.map(c => c.select), ["tie-a", "ts-only", "bare"]);
 });
 
 test("the hop lands from the list taken at the tap, whatever the page has repainted since", () => {

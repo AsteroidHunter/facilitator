@@ -51,7 +51,7 @@ async function clearLane() {
   }
 }
 
-// two cards waiting on the reader (the oldest is where a move lands) and the source the reader types in
+// two cards waiting on the reader (the newer is where a move lands) and the source the reader types in
 async function board(label: string) {
   await clearLane();
   const ids = {} as OptionEnterIds;
@@ -328,7 +328,7 @@ for (const { name, viewport, route } of COMPOSERS) {
         from = page.posts.length;
         await type(page, "control");
         await chord(page, "Enter", "Control", "Shift");
-        await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+        await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
         assert.deepEqual(posted(page, from, "/send").map(s => s.body), ["control"]);
 
         // Control+Enter alone is the system's: nothing sent, nothing moved
@@ -346,7 +346,7 @@ for (const { name, viewport, route } of COMPOSERS) {
         await type(page, "double");
         await page.keyboard.press("Enter");
         await page.keyboard.press("Enter");
-        await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+        await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
         assert.deepEqual(posted(page, from, "/send").map(s => s.body), ["double"]);
         assert.deepEqual(page.problems, []);
       } finally {

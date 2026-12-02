@@ -2,7 +2,7 @@
 // browser: the order left and right walk, the card taking its real place as soon as
 // the reader moves away from it (grey, green or new), every other card sorting as it
 // is meanwhile (a reply lifts its card at once), a card leaving Doing, and the jump
-// to the card that has waited longest reading the real order.
+// to the card that most recently started waiting reading the real order.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -349,7 +349,7 @@ test("a send on a docked card holds nothing and lets a held card go", () => {
   assert.equal(page.held(), true, "the next send in Doing holds its card again");
 });
 
-test("the jump to the card that has waited longest reads the real order, and the card it leaves takes its real place", () => {
+test("the jump to the card that most recently started waiting reads the real order, and the card it leaves takes its real place", () => {
   // R is queued and P waits on the reader when B is sent on; then a reply lands
   // on R stamped as P's. the two tie, and the tie is the board's order, R first
   const state = { boxes: [

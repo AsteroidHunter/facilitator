@@ -1162,7 +1162,7 @@ function phoneOpenDrawer(id: string){
   openDrawer();
 }
 // the move control+shift+enter makes at once, and the send arrow's second press
-// makes: to the card that has waited longest, in the card's own workspace. a
+// makes: to the card that most recently started waiting, in the card's own workspace. a
 // caret in the row goes on into the next card's row, as a step carries it:
 // the box it was in is hidden with its card, and on a phone the keyboard
 // would go down with it

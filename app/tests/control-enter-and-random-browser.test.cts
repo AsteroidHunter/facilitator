@@ -1,7 +1,7 @@
 // Control+Shift+Enter and Control+R on the Mac board and the phone page, driven
 // headless against their own fixture server. Control+Shift+Enter is a double
-// Enter pressed at once: it sends what the box holds, then moves to the card that has
-// waited longest, and with nothing typed, or outside a box, it only moves.
+// Enter pressed at once: it sends what the box holds, then moves to the card that most
+// recently started waiting, and with nothing typed, or outside a box, it only moves.
 // Control+R jumps to a random card in the list whose ticket is neither green
 // nor grey (queued).
 // Every landing is read against what a double Enter does on the same board.
@@ -55,8 +55,9 @@ async function clearLane() {
 }
 
 // three cards the reader can answer or open, two that Control+R must skip. The
-// oldest turn is the one a move has to land on; the source is the newest, where
-// the reader types. Done cards are in the list's last section and never green.
+// newer of the two turns besides the source is the one a move has to land on, and
+// the older one is the one it must pass over; the source is the newest of all,
+// where the reader types. Done cards are in the list's last section and never green.
 async function board(label: string) {
   await clearLane();
   const ids: Record<string, string> = {};
@@ -169,7 +170,7 @@ async function doubleEnterLanding(page: import("puppeteer-core").Page, ids: Reco
   await type(page, words);
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+  await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
   await settle(150);
   return landing(page);
 }
@@ -266,14 +267,14 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
         await selectCard(page, ids.source);
         await type(page, "words for the agent");
         await chord(page, "Enter", "Control", "Shift");
-        await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+        await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
         await settle(250);
         const control = await landing(page);
         assert.equal(sends.length, 1, "control+shift+enter did not send exactly once");
         assert.deepEqual([sends[0].box, sends[0].body], [ids.source, "words for the agent"]);
         assert.equal(control.browsing, false, "control+shift+enter left the card browsed");
-        assert.equal(control.shown, ids.oldest);
-        assert.equal(control.caretIn, ids.oldest, "the caret did not go on into the next card's box");
+        assert.equal(control.shown, ids.newer);
+        assert.equal(control.caretIn, ids.newer, "the caret did not go on into the next card's box");
 
         const double = await doubleEnterLanding(page, ids, "words for the double Enter");
         assert.deepEqual(control, double, "control+shift+enter and double Enter landed differently");
@@ -298,7 +299,7 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
       await selectCard(page, ids.source);
       await page.focus(SEL);
       await chord(page, "Enter", "Control", "Shift");
-      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
       await settle(250);
       assert.deepEqual(await landing(page), double, "an empty box's control+shift+enter landed differently from double Enter");
 
@@ -306,13 +307,13 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
       await page.focus(SEL);
       await page.keyboard.type("   ");
       await chord(page, "Enter", "Control", "Shift");
-      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
       assert.equal(sends.length, 0, "an empty or blank box sent something");
 
       await selectCard(page, ids.source);
       assert.equal(await page.evaluate(() => document.activeElement === document.body), true, "a box still held the caret");
       await chord(page, "Enter", "Control", "Shift");
-      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
       await settle(250);
       const outside = await landing(page);
       assert.equal(outside.browsing, false);
@@ -333,14 +334,14 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
       await page.keyboard.down("Control");
       await page.keyboard.down("Shift");
       await page.keyboard.down("Enter");
-      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
+      await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.newer);
       await page.keyboard.down("Enter");
       await page.keyboard.down("Enter");
       await page.keyboard.up("Enter");
       await page.keyboard.up("Shift");
       await page.keyboard.up("Control");
       await settle(300);
-      assert.equal((await landing(page)).selected, ids.oldest, "a repeat of the held key moved on again");
+      assert.equal((await landing(page)).selected, ids.newer, "a repeat of the held key moved on again");
       assert.deepEqual(problems, []);
     } finally {
       await page.close();
@@ -458,7 +459,7 @@ for (const { name, viewport, caretFromOutside } of PAGES) {
       assert.deepEqual(sends.map(send => send.body).slice(1), ["by enter"]);
 
       const double = await doubleEnterLanding(page, ids, "by double Enter");
-      assert.equal(double.selected, ids.oldest, "double Enter did not move");
+      assert.equal(double.selected, ids.newer, "double Enter did not move");
       assert.equal(sends.length, 3);
       assert.deepEqual(problems, []);
     } finally {
@@ -571,6 +572,7 @@ test("desktop small card: control+shift+enter sends from it, hands the keys back
     await page.keyboard.type("typed in the small card");
     assert.equal(await page.evaluate(() => miniFocused), true);
     await chord(page, "Enter", "Control", "Shift");
+    // the newer waiting card is the one answered here, so the older one is the only card left to move to
     await page.waitForFunction(card => selectedId === card, { timeout: 4000 }, ids.oldest);
     await settle(250);
     assert.equal(sends.length, 1);

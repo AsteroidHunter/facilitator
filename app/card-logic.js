@@ -1338,8 +1338,8 @@ const CARD_SHORTCUT_DEFINITIONS = [
       !e.repeat && !e.isComposing && !e.defaultPrevented &&
       (e.key === "u" || e.key === "U") ? true : null,
   },
-  // control+shift+enter moves to the card that has waited longest, as the
-  // second Enter of a double Enter does. a composer sends what it holds and
+  // control+shift+enter moves to the card that most recently started waiting on
+  // the reader, as the second Enter of a double Enter does. a composer sends what it holds and
   // takes the key itself, so only a press nothing else answered gets here. a
   // held key's repeats are recognized so the page can keep them from the browser
   {
@@ -3632,7 +3632,7 @@ function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 // the lane's cards in the order the lists draw them: the order below, with the
 // card the reader has just sent on kept in its place in Doing while it is on
 // screen (heldCards). real asks for the order below alone, which is what the jump
-// to the card that has waited longest reads
+// to the card that most recently started waiting reads
 function poolOf(state, real = false){
   return sortedPool(state, real ? null : heldCards());
 }
@@ -3648,8 +3648,8 @@ function legacyDoingOrder(a, b, newest){
   if (g(a) !== g(b)) return g(a) - g(b);
   if (g(a) === 0) return (b.ts || 0) - (a.ts || 0);   // newest created on top
   // the waiting group is a queue: oldest turn first, so old turns do not go
-  // stale below newer ones. this is the same measure the post-send jump uses
-  // to pick the longest-waiting card; equal stamps keep the board's order.
+  // stale below newer ones. the post-send jump reads this same stamp from the
+  // newest end (jumpNextYellow); equal stamps keep the board's order.
   // the reader may choose newest turn first instead (waitNewestFirst), which
   // turns only this comparison over: the jump does not read it, and the other
   // sections reach here with newest false, so they keep their fallback order
@@ -11505,8 +11505,8 @@ function editTitle(id, opts){
     // not save the name, nor its Escape throw it away
     if (imeKey(e)){ e.stopPropagation(); return; }
     // control+shift+enter keeps the name as Enter does, then goes on to the
-    // page's own control+shift+enter, the move to the card that has waited
-    // longest. control+enter alone is the system's
+    // page's own control+shift+enter, the move to the card that most recently
+    // started waiting. control+enter alone is the system's
     if (bareControlEnter(e)) return;
     if (controlShiftEnter(e)){ commit(); el.ta.focus(); return; }
     // the name keeps the keys it is typed with; a command of the page's goes on
@@ -11764,18 +11764,21 @@ function jumpNextYellow(fromId, opts, source){
   const p = (source || viewPool(lastState, true)).filter(b =>
     !b.done && !(b.writing || b.bg) && b.ball === "you" && b.id !== fromId);
   if (!p.length) return;
-  // the send should land on the card that has waited
-  // longest, not the newest. agentTs is written in the same breath as the turn
+  // the send should land on the card that most recently started waiting on the
+  // reader, not the one that has waited longest. agentTs is written in the same breath as the turn
   // going back to the reader, so it marks when a card became the reader's to read; ts moves on
   // the reader's own sends and on progress notes too, so it cannot mean that. a card the
   // agent has never answered has only its own ts to age by, and one carrying
   // neither stamp cannot be aged, so it sorts last instead of posing as the
-  // oldest thing here. the filter above already made a fresh array, so nothing
-  // else sees this sort, and equal stamps keep the list's own order. the reader's
-  // choice of newest first (waitNewestFirst) turns the list over by stamp only,
-  // so equal stamps stand as they did and the card this lands on is the same
+  // newest thing here (waitingSince reads it as the oldest, which is how the list
+  // sorts it, and the jump asks for the other end). the filter above already
+  // made a fresh array, so nothing else sees this sort, and equal stamps keep the
+  // list's own order. the reader's choice of newest first (waitNewestFirst) turns
+  // the list over by stamp only, so equal stamps stand as they did and the card
+  // this lands on is the same
   const listOrder = new Map(p.map((b, i) => [b.id, i]));
-  p.sort((a, b) => waitingSince(a) - waitingSince(b) || listOrder.get(a.id) - listOrder.get(b.id));
+  const startedWaiting = (b) => b.agentTs || b.ts || 0;
+  p.sort((a, b) => startedWaiting(b) - startedWaiting(a) || listOrder.get(a.id) - listOrder.get(b.id));
   select(p[0].id, opts);
   return p[0].id;
 }

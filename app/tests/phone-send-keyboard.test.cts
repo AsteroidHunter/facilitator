@@ -178,7 +178,7 @@ test('with the list out, a swipe that starts on the typing row still shuts it', 
 
 function advance({ typing, waiting = true }: { typing: boolean; waiting?: boolean }) {
   const card = (id: string, extra: object) => ({ id, project: 'one', ws: 'work', state: 'yours', ball: 'you', done: false, ...extra });
-  const boxes = [card('sent', { agentTs: 5, ball: 'agent' }), card('newer', { agentTs: 30 }), card('older', { agentTs: 10 }),
+  const boxes = [card('sent', { agentTs: 5, ball: 'agent' }), card('older', { agentTs: 10 }), card('newer', { agentTs: 30 }),
                  card('working', { agentTs: 1, writing: true })];
   if (!waiting) for (const b of boxes) if (b.id !== 'sent') b.ball = 'agent';
   const body = { id: 'body' }, document: { body: object; activeElement: object } = { body, activeElement: body }, els: Record<string, PhoneSendKeyboardCardEls> = {};
@@ -191,7 +191,7 @@ function advance({ typing, waiting = true }: { typing: boolean; waiting?: boolea
   const ctx = vm.createContext({ document, els, lastState: { boxes }, selectedId: 'sent', arrivedCard: null,
     navigationPool: state => state.boxes,
     select(id) { ctx.selectedId = id; } } satisfies PhoneSendKeyboardAdvanceContext);
-  vm.runInContext(block(logic, 'function waitingSince(b)') + block(logic, 'function jumpNextYellow(') +
+  vm.runInContext(block(logic, 'function jumpNextYellow(') +
     block(html, 'function focusBoxAtEnd(') + block(html, 'function phoneAdvance('), ctx);
   ctx.phoneAdvance('sent');
   return { ctx, document, els };
@@ -199,14 +199,14 @@ function advance({ typing, waiting = true }: { typing: boolean; waiting?: boolea
 
 test('a second press that moves to the next waiting card carries the caret into its row, at the end', () => {
   const { ctx, document, els } = advance({ typing: true });
-  assert.equal(ctx.selectedId, 'older', 'the move did not land on the card that has waited longest');
-  assert.equal(document.activeElement, els.older.ta, 'the caret was left behind in the card that was moved away from');
-  assert.deepEqual(els.older.ta.sel, [els.older.ta.value.length, els.older.ta.value.length]);
+  assert.equal(ctx.selectedId, 'newer', 'the move did not land on the card that most recently started waiting');
+  assert.equal(document.activeElement, els.newer.ta, 'the caret was left behind in the card that was moved away from');
+  assert.deepEqual(els.newer.ta.sel, [els.newer.ta.value.length, els.newer.ta.value.length]);
 });
 
 test('a move made with the caret elsewhere leaves the focus where it was', () => {
   const { ctx, document } = advance({ typing: false });
-  assert.equal(ctx.selectedId, 'older');
+  assert.equal(ctx.selectedId, 'newer');
   assert.equal(document.activeElement, document.body, 'a move with nothing being typed raised a keyboard');
 });
 
