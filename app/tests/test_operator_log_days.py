@@ -7,8 +7,9 @@ no network: the operator's note() on a scratch folder, with the clock in the tes
              the cap is not lost; a program that starts after that goes on in the file with room; the next day
              starts at its own first file
   prune      the files of days before the last 30 are removed, by the day in the name (so a day with many files
-             does not shorten how far back the log reaches), once a day by the program; operator.log,
-             operator.log.1, the state, the lock, the key and any other name are never touched
+             does not shorten how far back the log reaches), once a day by the program; operator.log and
+             operator.log.1 from before go the same way, by the day they last changed; the state, the lock,
+             the key and any other name are never touched
   midnight   a run that passes midnight writes each line into the file of its own date
   never      note() raises nothing: a folder that is not there or cannot be written, words that are not text
   start      the program the operator starts in the background puts its output in today's file, and the next
@@ -158,7 +159,7 @@ class TheRoll(Base):
 
 
 class ThePruning(Base):
-    LEGACY = ("operator.log", "operator.log.1", "operator.state", "operator.lock", "operator.key", "quiet.json",
+    LEGACY = ("operator.state", "operator.lock", "operator.key", "quiet.json",
               "update.log", "operator-20260101.txt", "operator-2026010.log", "xoperator-20260101.log",
               "operator-20260101.log.bak", "operator-20260101.x.log")
 
@@ -184,6 +185,18 @@ class ThePruning(Base):
         self.assertIn("operator-20261202.log", self.names())
         for name in self.LEGACY:
             self.assertIn(name, self.names())
+
+    def test_operator_log_and_its_second_file_from_before_go_by_the_day_they_last_changed(self):
+        self.make("operator.log")
+        self.make("operator.log.1")
+        os.utime(str(self.folder / "operator.log.1"), (time.mktime(at(2026, 11, 2, 23, 59)),) * 2)   # the day before the 30
+        os.utime(str(self.folder / "operator.log"), (time.mktime(at(2026, 11, 3, 0, 1)),) * 2)       # the first of the 30
+        self.note_at(at(2026, 12, 2), "today")
+        self.assertNotIn("operator.log.1", self.names())
+        self.assertIn("operator.log", self.names())
+        self.note_at(at(2026, 12, 3), "the next day")
+        self.assertNotIn("operator.log", self.names())
+        self.assertIn("operator-20261203.log", self.names())
 
     def test_a_day_with_many_files_does_not_shorten_how_far_back_the_log_reaches(self):
         for roll in range(1, 6):

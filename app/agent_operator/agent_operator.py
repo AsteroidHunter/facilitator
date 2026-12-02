@@ -191,6 +191,7 @@ SUCCEED_POLL = 3               # seconds between a waiting replacement's looks a
 LOG_MAX = 5 * 1024 * 1024      # bytes in one file of the log (the board's cap, LOG_MAX_BYTES in server.py) before the day's next file is started
 LOG_DAYS = 30                  # days of the log kept: today's and the 29 before it (the board keeps 30 files)
 LOG_FILE = re.compile(r"operator-(\d{8})(?:\.(\d+))?\.log")   # a day's file, and its second and later ones the same day
+LOG_BEFORE = ("operator.log", "operator.log.1")   # the log of an operator from before the files of days, removed by its last change
 QUIET_PUBLISH = 5              # seconds between the operator's words that nothing of its agents runs (quiet.json)
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
 QUIET_FRESH = 20               # seconds a quiet.json word counts as the operator's own current one
@@ -277,19 +278,22 @@ def log_path(rec, now=None):
 def prune_log(folder, now):
     """The files of the log that are older than LOG_DAYS days are removed, by the day in their name.
     By the day and not by how many files there are, so a day with many files never shortens how far
-    back the log reaches. Nothing else in the folder is touched, an operator.log or operator.log.1 from
-    before there was a file a day included. Never raises: pruning must not be what stops a line."""
+    back the log reaches. The operator.log and operator.log.1 of an operator from before there was a
+    file a day go the same way, by the day they last changed. Nothing else in the folder is touched.
+    Never raises: pruning must not be what stops a line."""
     try:
         today = datetime.date(now.tm_year, now.tm_mon, now.tm_mday)
         oldest = today - datetime.timedelta(days=LOG_DAYS - 1)
-        oldest = "%04d%02d%02d" % (oldest.year, oldest.month, oldest.day)
+        cut = "%04d%02d%02d" % (oldest.year, oldest.month, oldest.day)
         for name in os.listdir(str(folder)):
+            path = os.path.join(str(folder), name)
             found = LOG_FILE.fullmatch(name)
-            if found and found.group(1) < oldest:
-                try:
-                    os.unlink(os.path.join(str(folder), name))
-                except OSError:
-                    pass
+            try:
+                if found and found.group(1) < cut or \
+                        name in LOG_BEFORE and datetime.date.fromtimestamp(os.stat(path).st_mtime) < oldest:
+                    os.unlink(path)
+            except (OSError, ValueError, OverflowError):
+                pass
     except Exception:
         pass
 
