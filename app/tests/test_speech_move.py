@@ -157,6 +157,22 @@ class OldFolder(Folder):
         self.assertEqual(answer["answer"], "fail")
         self.assertIn("settings.json", answer["reason"])
 
+    def test_a_file_changed_since_the_move_is_cleaned_but_the_check_it_fails_is_not_made_to_pass(self):
+        # the old folder's settings file was written after the move (with the keys still in it): the check fails
+        changed = self.write(self.old / "data" / "settings.json", settings({"cartesia": KEY}))
+        before = self.check()
+        self.assertEqual(before["answer"], "fail")
+        self.assertIn("settings.json in the old folder", before["reason"])
+        cleaned = app_move.scrub_old_folder(self.clone, [KEY, OTHER])
+        self.assertIn("settings.json", cleaned)
+        self.assertNotIn(KEY, changed.read_text())                     # the key is out all the same
+        record = json.loads((self.clone / "data" / app_move.RECORD).read_text())
+        self.assertEqual(record["files"]["settings.json"], self.record["files"]["settings.json"])     # not blessed
+        for rel in ("backups/x/settings.json", "settings.json.bad-20261001T000000"):        # the unchanged ones are
+            self.assertEqual(record["files"][rel], data_folder.file_hash(self.old / "data" / rel))
+        after = self.check()
+        self.assertEqual((after["answer"], after["reason"]), (before["answer"], before["reason"]))
+
     def test_nothing_is_cleaned_when_no_copy_holds_a_key_or_there_is_no_record_or_no_old_folder(self):
         self.assertEqual(app_move.scrub_old_folder(self.clone, ["some-other-fake-key"]), [])
         self.assertEqual(self.check()["answer"], "ok")

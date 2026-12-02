@@ -509,9 +509,11 @@ def scrub_keys(path, keys):
 
 def scrub_old_folder(clone, keys):
     """The keys taken out of the copies of the settings file in the old folder the record in clone's data/ names,
-    and each cleaned file's new hash written into that record. Returns the relative paths cleaned (empty when
-    there is no record, no old folder any longer, or no key in any copy). A file that cannot be written is left
-    as it was and its hash in the record is not touched."""
+    and each cleaned file's new hash written into that record when the file was still the one the record names.
+    A file that had changed since the move, which the check already fails, is cleaned all the same, but its hash
+    in the record is left as it was, so the cleaning never turns a check that fails into one that passes. Returns
+    the relative paths cleaned (empty when there is no record, no old folder any longer, or no key in any copy).
+    A file that cannot be written is left as it was and its hash in the record is not touched."""
     record_path = Path(clone) / data_folder.DATA_NAME / RECORD
     record = _json(record_path)
     if not isinstance(record, dict) or not isinstance(record.get("old"), str) or not isinstance(record.get("files"), dict):
@@ -519,7 +521,7 @@ def scrub_old_folder(clone, keys):
     base = Path(record["old"]) / data_folder.DATA_NAME
     if not base.is_dir():
         return []
-    cleaned = []
+    cleaned, rehashed = [], False
     for rel in sorted(record["files"]):
         if not settings_copy(rel):
             continue
@@ -527,13 +529,16 @@ def scrub_old_folder(clone, keys):
         if os.path.islink(path) or not os.path.isfile(path):
             continue
         try:
+            unchanged = data_folder.file_hash(path) == record["files"][rel]
             changed = scrub_keys(path, keys)
         except OSError:
             continue
         if changed:
-            record["files"][rel] = data_folder.file_hash(path)
             cleaned.append(rel)
-    if cleaned:
+            if unchanged:
+                record["files"][rel] = data_folder.file_hash(path)
+                rehashed = True
+    if rehashed:
         _write_json(record_path, record)
     return cleaned
 
