@@ -232,6 +232,9 @@ class Board:
 
     @property
     def page(self):
+        """What a page of the board sends: its origin, and the window cookie on a board with its lock on."""
+        if isinstance(self.board, WindowBoard):
+            return self.board.window()
         return {"Origin": self.board.base, "Sec-Fetch-Site": "same-origin"}
 
     def raw(self, method, route, body=b"", headers=None, port=None):
