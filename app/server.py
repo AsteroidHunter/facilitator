@@ -10527,7 +10527,6 @@ def _ui_state() -> dict:
                 # handler reads the board and names the card that turned last
                 "turnTs": b.get("turn_ts", 0),
                 **_sound_reading(b),
-                "engine": b.get("engine", "claude"),
                 "writing": _claim_paints(b),
                 # green only while the flag is up and the lane's agent is
                 # in touch: an agent that stopped cannot keep a card green
