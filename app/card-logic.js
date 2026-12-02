@@ -4068,20 +4068,11 @@ function folderPickerBundle(){
   return folderPickerLoad;
 }
 // the words a refused project is named with, the same on the board and the
-// phone: the server states its refusal and these repeat it in plain words. a
-// duplicate answer with no visible tab of that name means the id collides with
-// a reserved internal lane: older servers refuse those, so the words must not
-// claim the folder is already open
-function projectRefusal(pr, st, name){
-  let msg = { "body must be a folder under home": "that folder is outside your home folder",
-              "empty name": "that folder has no usable name" }[pr?.error]
-          || "could not create that project";
-  if (pr?.error === "duplicate project"){
-    const named = st && allRowsOf(st).some(lane => labelOf(st, lane) === name);
-    msg = named ? "a project named " + name + " is already open"
-                : "that name is reserved right now, the folder can be added after the next server restart";
-  }
-  return msg;
+// phone: the server states its refusal and these repeat it in plain words
+function projectRefusal(pr){
+  return { "body must be a folder under home": "that folder is outside your home folder",
+           "empty name": "that folder has no usable name" }[pr?.error]
+      || "could not create that project";
 }
 
 // which replies the person has laid eyes on: box id -> how many replies the
@@ -15828,8 +15819,8 @@ function projectRoute(folder){
 // a refused folder in plain words: a server answers in plain words already
 // (its link down, its folder outside its home), this Mac's by projectRefusal
 function folderRefusal(pr, state, folder){
-  if (folder.machine && folder.machine !== "this" && pr && pr.error && pr.error !== "duplicate project") return pr.error;
-  return projectRefusal(pr, state, folder.name);
+  if (folder.machine && folder.machine !== "this" && pr && pr.error) return pr.error;
+  return projectRefusal(pr);
 }
 // the folder a project row shows: a server's project as the server's name and
 // its path there, name:/path
