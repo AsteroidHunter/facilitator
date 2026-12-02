@@ -346,10 +346,11 @@ class Readers(Base):
 
     def test_the_two_programs_name_a_days_file_alike(self):
         update = load_update()
+        self.assertEqual(update.LOG_FILE, "update.log", "update.py's own log keeps its name")
         for name in ("operator-20261202.log", "operator-20261202.12.log"):
-            self.assertEqual(update.LOG_FILE.fullmatch(name).groups(), agent_operator.LOG_FILE.fullmatch(name).groups())
+            self.assertEqual(update.OPERATOR_LOG_FILE.fullmatch(name).groups(), agent_operator.LOG_FILE.fullmatch(name).groups())
         for name in ("operator.log", "operator.log.1", "operator-2026120.log", "operator-20261202.x.log", "operator-20261202.log.1"):
-            self.assertIsNone(update.LOG_FILE.fullmatch(name), name)
+            self.assertIsNone(update.OPERATOR_LOG_FILE.fullmatch(name), name)
             self.assertIsNone(agent_operator.LOG_FILE.fullmatch(name), name)
 
 
