@@ -1448,7 +1448,7 @@
    and the same shade held on the one that is chosen */
 .sp-item{display:flex; align-items:center; justify-content:space-between; gap:8px;
   width:100%; padding:9px 12px; border:none; border-radius:var(--sq); background:none;
-  color:var(--ink); font:500 14px/1.3 var(--sans); text-align:left; cursor:pointer}
+  color:var(--ink); font:400 14px/1.3 var(--sans); text-align:left; cursor:pointer}
 .sp-item:hover{background:color-mix(in srgb, #000 var(--press), transparent)}
 .sp-item.on{background:color-mix(in srgb, #000 var(--press), transparent); color:var(--ink)}
 .sp-next{display:none; flex:none; color:var(--sub)}
@@ -1465,18 +1465,19 @@
   font:14px/1.35 var(--sans); color:var(--ink); cursor:pointer}
 .sp-pane .sethelp, .sp-pane .agentstate, .sp-pane .agentnote{margin:0; font:12px/1.5 var(--sans); color:var(--sub)}
 .sp-pane .sethelp:empty, .sp-pane .agentstate:empty{display:none}
-/* an on and off choice is a switch: a pill that is the line grey when off and the
-   ink when on, and a white pill knob that slides across. it is still the row's
-   own checkbox, drawn over, so the click, the label and the space bar all work */
+/* an on and off choice is a switch, the Mac's shape: a 40px pill that is a soft
+   grey when off and the ink when on, and a round white knob that slides across.
+   it is still the row's own checkbox, drawn over, so the click, the label and
+   the space bar all work */
 .sp-pane .setrow input[type="checkbox"]{flex:none; position:relative; box-sizing:border-box;
-  width:46px; height:24px; margin:0; border:none; border-radius:12px;
-  -webkit-appearance:none; appearance:none; background:var(--line); cursor:pointer;
-  box-shadow:inset 0 1px 2px rgba(0,0,0,.14); transition:background-color .18s}
+  width:40px; height:24px; margin:0; border:none; border-radius:12px;
+  -webkit-appearance:none; appearance:none; background:#DAD8D4; cursor:pointer;
+  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.06); transition:background-color .18s}
 .sp-pane .setrow input[type="checkbox"]::before{content:""; position:absolute;
-  top:3px; left:3px; width:27px; height:18px; border-radius:9px; background:var(--card);
-  box-shadow:0 1px 2px rgba(0,0,0,.28); transition:transform .18s var(--gentle)}
+  top:2px; left:2px; width:20px; height:20px; border-radius:50%; background:var(--card);
+  box-shadow:0 1px 2px rgba(0,0,0,.22), 0 0 0 .5px rgba(0,0,0,.05); transition:transform .18s var(--gentle)}
 .sp-pane .setrow input[type="checkbox"]:checked{background:var(--ink)}
-.sp-pane .setrow input[type="checkbox"]:checked::before{transform:translateX(13px)}
+.sp-pane .setrow input[type="checkbox"]:checked::before{transform:translateX(16px)}
 @media (prefers-reduced-motion: reduce){
   .sp-pane .setrow input[type="checkbox"], .sp-pane .setrow input[type="checkbox"]::before{transition:none}
 }
@@ -1508,11 +1509,11 @@
 @media (prefers-reduced-motion: reduce){
   .textsize i{transition:none}
 }
-/* a choice in words is a field: the card's white, the line's edge and the
-   board's own corner and type, with the ink's edge while it is typed in */
+/* a choice in words is a field: the card's white, a warm 14 percent edge and
+   8px corners, with the ink's edge while it is typed in */
 .sp-pane .setrow .setfield{flex:0 1 280px; min-width:0; box-sizing:border-box; margin:0;
   padding:7px 10px; font:14px/1.35 var(--sans); color:var(--ink); background:var(--card);
-  border:var(--edge) solid var(--line); border-radius:var(--sq); outline:none;
+  border:var(--edge) solid rgba(33,29,23,.14); border-radius:8px; outline:none;
   transition:border-color .18s}
 .sp-pane .setrow .setfield:focus{border-color:var(--ink)}
 /* a whole number (handoffField in card-logic.js) is that field cut to its two digits,
@@ -1603,6 +1604,9 @@
 .fbta:focus{border-color:var(--ink)}
 .sp-mac .fbta{border-color:rgba(0,0,0,.12)}
 .sp-mac .fbta:focus{border-color:var(--ink)}
+.sp-panes .fbta{border-radius:8px}
+.sp-mac .sp-panes .fbta{border-color:rgba(33,29,23,.14)}
+.sp-mac .sp-panes .fbta:focus{border-color:var(--ink)}
 .fbbox[data-state="locked"] .fbta{opacity:.5; cursor:default;
   background:color-mix(in srgb, #000 4%, var(--card))}
 .fbsend{position:absolute; right:calc(8 * var(--u, 1px)); bottom:calc(8 * var(--u, 1px));
@@ -1635,14 +1639,14 @@
 @media (prefers-reduced-motion: reduce){
   .fbsend{transition:none}
 }
-/* an action is a button with the words that go with it under it. it is the
-   card's own kind of control, no border and the card's white for a fill, with
-   the board's one press shade mixed into that fill */
+/* an action is a button with the words that go with it under it: a soft button,
+   a faint tint of the ink for a fill and no line, 8px corners, the fill a step
+   deeper under a pointer */
 .sp-pane .setact{display:flex; flex-direction:column; align-items:flex-start; gap:8px;
   padding:14px 0; border-top:var(--edge) solid var(--line)}
-.sp-btn{font:500 14px/1.2 var(--sans); color:var(--ink); background:var(--card);
-  border:none; border-radius:var(--sq); padding:9px 14px; cursor:pointer}
-.sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
+.sp-btn{font:500 14px/1.2 var(--sans); color:var(--ink); background:color-mix(in srgb, var(--ink) 6%, transparent);
+  border:none; border-radius:8px; padding:9px 14px; cursor:pointer}
+.sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, var(--ink) 12%, transparent)}
 /* an agent's row in Agents (agentSignInRows in card-logic.js): its name and where its sign-in stands, with
    Sign in at the right while it is not signed in, and under them the slot the app's sign-in box opens in
    (the row grows downward). the tick of a signed-in line is the page's green. Sign in wears the page's black
@@ -1653,12 +1657,11 @@
 .agentslot{height:0; overflow:hidden}
 .agentslot[hidden]{display:none}
 .agentstate .tick{color:var(--green)}
-.agentsignin{flex:none; border:var(--edge) solid var(--line); outline:none}
-.sp-mac .agentsignin{border-color:rgba(0,0,0,.12)}
+.agentsignin{flex:none; border:var(--edge) solid transparent; outline:none}
 .agentsignin:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
 .agentsignin[hidden]{display:none}
 .sp-btn:disabled{opacity:.6; cursor:default}
-.sp-btn:disabled:hover{background:var(--card)}
+.sp-btn:disabled:hover{background:color-mix(in srgb, var(--ink) 6%, transparent)}
 /* the Speech to text item (Dictation.settings in dictation.js), the same on both
    pages: its words over a line holding the key's field and its button, as the
    feedback box stands under its own. the buttons wear the field's edge, so they
@@ -1677,13 +1680,11 @@
 .sp-pane .setapprovedlist li{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;
   padding:7px 0; border-top:var(--edge) solid var(--line)}
 .sp-pane .setapprovedlist li:last-child{border-bottom:var(--edge) solid var(--line)}
-.sp-mac .setapprovedlist li{border-top:1px solid rgba(0,0,0,.055)}
-.sp-mac .setapprovedlist li:last-child{border-bottom:1px solid rgba(0,0,0,.055)}
+.sp-mac .setapprovedlist li{border-top:1px solid rgba(0,0,0,.07)}
+.sp-mac .setapprovedlist li:last-child{border-bottom:1px solid rgba(0,0,0,.07)}
 .sp-pane .setapprovedlist .apaddr{min-width:0; overflow-wrap:break-word; font:14px/1.35 var(--sans); color:var(--ink)}
-.setapprovedlist .sp-btn{flex:none; margin-left:auto; border:var(--edge) solid var(--line)}
-.sp-mac .setapprovedlist .sp-btn{border-color:rgba(0,0,0,.12)}
-.setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn, .setphonerow .sp-btn{flex:none; border:var(--edge) solid var(--line)}
-.sp-mac .setspeechkey .sp-btn, .sp-mac .setcheckrow .sp-btn, .sp-mac .setloginrow .sp-btn, .sp-mac .setphonerow .sp-btn{border-color:rgba(0,0,0,.12)}
+.setapprovedlist .sp-btn{flex:none; margin-left:auto; border:var(--edge) solid transparent}
+.setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn, .setphonerow .sp-btn{flex:none; border:var(--edge) solid transparent}
 /* General's Open at Login (loginRow), Check for Updates (updateCheckRow) and Phone app (phoneSetupItems) stand only
    where the Facilitator app is; a row's flex would keep the hidden attribute from hiding it, and a row after a hidden first one would
    keep the line a row after another has over it. its switch gives way to a button while macOS waits for the
@@ -1735,26 +1736,29 @@
 @media (prefers-reduced-motion: reduce){
   .sp-veil, .sp-veil.open, .sp-veil .sp-page.sp-mac{transition-duration:0s}
 }
+/* one typeface: every word on the Settings page, its title included, is in the system's face (San
+   Francisco on a Mac and an iPhone) in place of Inter and IBM Plex Sans. only the Settings page:
+   the feedback sheet, the Links page and the pop-ups share .sp-page and keep the board's faces */
+.sp-page.sp-mac:has(> .sp-body > .sp-panes){--sans:-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --inter:var(--sans)}
+.sp-page.sp-mac:has(> .sp-body > .sp-panes) .sp-title{font-weight:600}
 .sp-mac .sp-head{border-bottom-color:rgba(0,0,0,.08)}
 .sp-mac .sp-body{grid-template-columns:210px minmax(0, 1fr)}
 .sp-mac .sp-list{border-right-color:rgba(0,0,0,.08)}
-/* a section: its mark, then its name, and the chosen one on a light grey, half
-   the press shade the page used to hold it in */
-.sp-mac .sp-item{justify-content:flex-start; gap:10px; padding:8px 10px; border-radius:7px}
-.sp-mac .sp-item:hover, .sp-mac .sp-item.on{background:color-mix(in srgb, #000 4.5%, #fff)}
+/* a section: its mark, then its name in the regular weight, and the chosen one
+   in semibold on a soft tint of the ink */
+.sp-mac .sp-item{justify-content:flex-start; gap:10px; padding:8px 10px; border-radius:8px}
+.sp-mac .sp-item:hover{background:color-mix(in srgb, #000 4.5%, #fff)}
+.sp-mac .sp-item.on{background:color-mix(in srgb, var(--ink) 6%, #fff); font-weight:600}
 .sp-mac .sp-ico{flex:none; display:flex; color:var(--sub)}
 .sp-mac .sp-ico svg{display:block}
 .sp-mac .sp-item.on .sp-ico{color:var(--ink)}
 .sp-mac .sp-next{margin-left:auto}
-.sp-mac .sp-panes{padding:28px 32px 40px}
-/* a section's choices lie in one rounded light grey box, a thin line between
-   one choice and the next */
-.sp-mac .sp-box{background:color-mix(in srgb, #000 2.2%, #fff); border-radius:12px; padding:0 18px}
+.sp-mac .sp-panes{padding:10px 32px 40px}
+/* a section's choices lie straight on the white page, a thin line between one
+   choice and the next */
 .sp-mac .sp-box .setrow{border-top:none; padding:14px 0}
-.sp-mac .sp-box .setrow + .setrow, .sp-mac .sp-box .setprofile + .setrow{border-top:1px solid rgba(0,0,0,.055)}
-.sp-mac .setrow .setfield{border-color:rgba(0,0,0,.12)}
-.sp-mac .setrow input[type="checkbox"]{background:#D6D6D6}
-.sp-mac .setrow input[type="checkbox"]:checked{background:var(--ink)}
+.sp-mac .sp-box .setrow + .setrow, .sp-mac .sp-box .setprofile + .setrow{border-top:1px solid rgba(0,0,0,.07)}
 /* the profile's top: a square picture, as tall as the name and the email
    together, which each take half its height beside it */
 .sp-mac .setprofile{--half:52px; display:flex; align-items:stretch; gap:18px; padding:14px 0}
@@ -1762,18 +1766,22 @@
    the mark half the picture's side, in that page's ink, on the answered
    bubble's grey, which fills the square */
 .sp-mac .setpic{--av:calc(2 * var(--half)); flex:none; box-sizing:border-box; width:var(--av); height:var(--av);
-  display:grid; place-items:center; border-radius:10px; overflow:hidden; background:var(--bubble-fill); color:#1e1e1e}
+  display:grid; place-items:center; border-radius:12px; overflow:hidden; background:var(--bubble-fill); color:#1e1e1e}
 .sp-mac .setpic svg{display:block; width:calc(var(--av) * .5); height:calc(var(--av) * .5)}
 .sp-mac .setpic[hidden]{display:none}
 .sp-mac .setpair{flex:1; min-width:0}
 .sp-mac .setpair .setrow{box-sizing:border-box; height:var(--half); padding:0}
 .sp-mac .setprofile .setfield{flex:0 1 240px}
-/* the box stands as far under the title bar as it does in from the sides, 20px */
-.sp-mac[data-narrow] .sp-panes{padding:20px 20px 32px}
-.sp-mac[data-narrow] .sp-item{padding:15px 20px; border-radius:0}
-.sp-mac[data-narrow] .sp-item.on{background:none}
+/* a section's first row stands where the list's first row does, 16px under the title bar (the row's
+   own 14px with 2px above it) */
+.sp-mac[data-narrow] .sp-panes{padding:2px 20px 32px}
+/* the list's lines start at the words, under the mark, and are as faint as the rows' */
+.sp-mac[data-narrow] .sp-item{position:relative; padding:15px 20px; border-radius:0; border-bottom:none}
+.sp-mac[data-narrow] .sp-item::after{content:""; position:absolute; left:47px; right:0; bottom:0; height:1px;
+  background:rgba(0,0,0,.07)}
+.sp-mac[data-narrow] .sp-item.on{background:none; font-weight:400}
 /* an action under a choice (the phone's notification buttons) has the same thin line */
-.sp-mac .sp-box .setact{border-top:1px solid rgba(0,0,0,.055)}
+.sp-mac .sp-box .setact{border-top:1px solid rgba(0,0,0,.07)}
 .sp-mac .sp-box > .setact:first-child{border-top:none}
 /* narrow, which is the phone's drawer (289px at most) and a small window: the
    picture stands above the name and the email, which take the width under it,
@@ -1785,7 +1793,6 @@
 /* a shown value (.setstat, the phone's Profile rows): on a line of its own under
    its label, the width of the box, so an email or a time zone is never broken
    in the middle of a word */
-.sp-mac[data-narrow] .sp-box{padding:0 14px}
 .sp-mac[data-narrow] .setstat{flex-direction:column; align-items:flex-start; justify-content:center; gap:2px}
 .sp-mac[data-narrow] .setstat > .setvalue{flex:none; max-width:100%; text-align:left}
 
