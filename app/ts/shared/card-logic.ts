@@ -12,6 +12,26 @@
 // keep a card by, or null for the whole lane. the desktop narrows to the chosen
 // workspace; the phone shows the lane whole
 let poolScope: ((state: HostState) => ((b: HostBox) => boolean) | null) | null = null;
+// ---- writing into a card ------------------------------------------------------
+// the cards of a reading are the board's own, frozen and shared from one reading to the next, so
+// a card that did not change is the very same object (what the lists kept per reading, and the
+// draw's pass over a card it has drawn, tell it by). the page never writes into one. what the page
+// lays over a card (a held tap, a send held grey, a held pin, a held made-up name, the magic box's
+// cross) is written through cardWrite, which hands back a copy put in the card's place in that
+// reading's list. cardsWritten counts every write, a write in place into a copy the page already
+// made included, and is part of what each kept list and each drawn card is kept against
+let cardsWritten = 0;
+function cardWrite<B extends HostBox>(state: { boxes: B[] } | null | undefined, b: B): B{
+  cardsWritten++;
+  if (!b || !Object.isFrozen(b)) return b;
+  const own = { ...b } as B;
+  if (b.magic && typeof b.magic === "object") own.magic = { ...b.magic };
+  if (state && Array.isArray(state.boxes)){
+    const at = state.boxes.indexOf(b);
+    if (at >= 0) state.boxes[at] = own;
+  }
+  return own;
+}
 // keyPanels: the parts of a page that stand beside the card with work of their
 // own, as a selector. a button focused in one keeps the card's control+s, as
 // their fields do, where a button anywhere else counts as the page. the desktop
@@ -1755,7 +1775,11 @@ function madeUpHold(id: string, name: string){
   madeUpShown.set(id, name);
   if (isStandIn(id)) return;
   const rec = typeof lastState === "undefined" ? null : stateBoxOf(id);
-  if (rec && !rec.title){ rec.title = name; madeUpWritten.add(rec); }
+  if (rec && !rec.title){
+    const own = cardWrite(lastState, rec);
+    own.title = name;
+    madeUpWritten.add(own);
+  }
 }
 function holdNamesPass(state: HostState){
   for (const [id, name] of [...madeUpShown]){
@@ -1764,7 +1788,11 @@ function holdNamesPass(state: HostState){
     const b = state.boxes.find(x => x.id === id);
     if (b && madeUpWritten.has(b)) continue;
     if (!b || b.title) madeUpShown.delete(id);   // the card is gone, or the board has named it
-    else { b.title = name; madeUpWritten.add(b); }
+    else {
+      const own = cardWrite(state, b);
+      own.title = name;
+      madeUpWritten.add(own);
+    }
   }
 }
 // The card on screen stands raised, wearing its drop shadow, for as long as it
@@ -10716,6 +10744,7 @@ function dropFlag(key: string){
   if (!hold) return;
   clearTimeout(hold.timer);
   if (hold.boxRef && hold.truth){
+    cardsWritten++;   // the hold's own copy, written in place
     hold.boxRef.docked = hold.truth.docked;
     hold.boxRef.parked = hold.truth.parked;
     hold.boxRef.done = hold.truth.done;
@@ -10746,15 +10775,15 @@ function holdFlagsPass(state: HostState, asked: number){
     const hold = flagHolds[key];
     if (!hold) continue;   // an end reached inside this same pass
     const spec = flagSpec(hold.kind);
-    const b = state.boxes.find(x => x.id === hold.id);
-    if (!b){ dropFlag(key); continue; }   // the card is gone and so is the tap
+    const seen = state.boxes.find(x => x.id === hold.id);
+    if (!seen){ dropFlag(key); continue; }   // the card is gone and so is the tap
     // a box this page has not already written into is the reading's own word
     // for the card. A pass over cards this page has already held (a redraw, or
     // the phone's unchanged answer, which moves the clock and brings no cards)
     // carries no word about this card at all, and a hold may never be judged
     // by a word its reading did not bring
-    const fresh = hold.boxRef !== b;
-    if (fresh) hold.truth = { docked: b.docked, parked: b.parked, done: b.done, state: b.state };
+    const fresh = hold.boxRef !== seen;
+    if (fresh) hold.truth = { docked: seen.docked, parked: seen.parked, done: seen.done, state: seen.state };
     if (fresh && !flagBusy(hold) && asked >= hold.guard!){
       if (hold.truth![spec.field] === hold.want){ dropFlag(key); continue; }   // the board agrees
       // the board had this tap and something newer has changed the card since:
@@ -10763,6 +10792,7 @@ function holdFlagsPass(state: HostState, asked: number){
       if (hold.settled){ dropFlag(key); continue; }
       if (Date.now() >= hold.until!){ flagExpire(key); continue; }
     }
+    const b = cardWrite(state, seen);
     b[spec.field] = hold.want;
     if (hold.want) for (const other of Object.values(FLAG_KINDS)){
       if (other !== spec) b[other.field] = false;
@@ -10797,7 +10827,7 @@ const sendHolds: Record<string, SendHold> = {};   // card id -> the sends this p
 function holdSendsPass(state: HostState, asked: number){
   for (const id of Object.keys(sendHolds)){
     const hold = sendHolds[id];
-    const b = state.boxes.find(x => x.id === id);
+    let b = state.boxes.find(x => x.id === id);
     if (!b){ delete sendHolds[id]; continue; }   // the card is gone and so is the grey
     // a card this page has not already written into is the reading's own word for it; a redraw
     // of the same cards carries none, and a hold is never judged by a word its reading did not bring
@@ -10809,6 +10839,7 @@ function holdSendsPass(state: HostState, asked: number){
       hold.grey = shown === "yours" || shown === "new" || !!b.settled;
     }
     if (hold.grey){
+      b = cardWrite(state, b);
       b.state = "queued";
       b.ball = "me";
       delete b.settled;   // the reader's words end a settled mark, as the board's send does
@@ -10826,7 +10857,10 @@ function sendHoldPress(id: string | null, op: string | undefined){
   const fresh = !hold.out.size && !hold.guard && !hold.boxRef;
   hold.out.add(op);
   hold.stamp = serverNow() || Date.now() / 1000;   // the board's clock, as the board stamps a send
-  if (hold.grey && hold.boxRef) hold.boxRef.ts = hold.stamp;
+  if (hold.grey && hold.boxRef){
+    cardsWritten++;   // the hold's own copy, written in place
+    hold.boxRef.ts = hold.stamp;
+  }
   if (fresh) sendHoldRepaint();
 }
 // the send is over, one way or the other: confirmed by the board (landed), which starts the wait for a
@@ -10844,6 +10878,7 @@ function sendHoldDone(id: string | null, op: string | undefined, landed: boolean
   delete sendHolds[id!];
   const b = hold.boxRef;
   if (b && hold.grey && hold.truth){
+    cardsWritten++;   // the hold's own copy, written in place
     b.state = hold.truth.state; b.pending = hold.truth.pending; b.ball = hold.truth.ball; b.ts = hold.truth.ts;
     if (hold.truth.settled) b.settled = hold.truth.settled;
   }
@@ -11065,7 +11100,10 @@ async function sendPin(id: string){
 function dropPin(id: string){
   const hold = pinHolds[id];
   if (!hold) return;
-  if (hold.boxRef) hold.boxRef.pinnedTs = hold.truth;
+  if (hold.boxRef){
+    cardsWritten++;   // the hold's own copy, written in place
+    hold.boxRef.pinnedTs = hold.truth;
+  }
   delete pinHolds[id];
 }
 // every reading is laid under the pins this page holds: a card's hold ends when the
@@ -11074,13 +11112,14 @@ function holdPinsPass(state: HostState, asked: number){
   for (const id of Object.keys(pinHolds)){
     const hold = pinHolds[id];
     if (!hold) continue;
-    const b = state.boxes.find(x => x.id === id);
+    let b = state.boxes.find(x => x.id === id);
     if (!b){ delete pinHolds[id]; continue; }
     const fresh = hold.boxRef !== b;
     if (fresh) hold.truth = pinnedAt(b);
     if (fresh && !hold.sending && asked >= hold.guard){
       if ((hold.truth > 0) === hold.want || hold.settled || Date.now() >= hold.until){ delete pinHolds[id]; continue; }
     }
+    b = cardWrite(state, b);
     b.pinnedTs = hold.want ? hold.at : 0;
     hold.boxRef = b;
   }

@@ -629,8 +629,9 @@ test("the cross puts the box away as the agent's close does, and the board keeps
   const html = read("index.html");
   assert.match(html, /MB\.el\.querySelector\("\.mbclose"\)\.addEventListener\("click", \(\) => magicClose\(\)\)/);
   const fn = html.slice(html.indexOf("function magicClose(){"), html.indexOf("function magicPlace(){"));
-  // it sinks away first (the rise backwards), and is then taken off the page
-  assert.match(fn, /if \(b && b\.magic\) b\.magic\.open = false;\s*magicSink\(\);/);
+  // it sinks away first (the rise backwards), and is then taken off the page. the card is the board's,
+  // frozen, so the cross is written into the page's copy of it (cardWrite)
+  assert.match(fn, /if \(b && b\.magic\) cardWrite\(lastState, b\)\.magic\.open = false;\s*magicSink\(\);/);
   assert.match(fn, /fetch\("\/magic\/close\?box=" \+ encodeURIComponent\(id\), \{ method: "POST" \}\)/);
   // by the steps every box beside the card takes (boxSink), the response piped
   // out beside a long reply's too, from beside its card if it was expanded

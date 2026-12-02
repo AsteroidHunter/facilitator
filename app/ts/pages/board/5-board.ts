@@ -5333,7 +5333,7 @@ function magicClose(){
   const id = MB.id;
   if (!id) return;
   const b = lastState && lastState.boxes.find(x => x.id === id);
-  if (b && b.magic) b.magic.open = false;
+  if (b && b.magic) cardWrite(lastState, b).magic!.open = false;
   magicSink();
   fetch("/magic/close?box=" + encodeURIComponent(id), { method: "POST" }).then(() => poll(), () => {});
 }
