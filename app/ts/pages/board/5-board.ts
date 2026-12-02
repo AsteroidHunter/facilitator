@@ -10364,13 +10364,13 @@ function boardResponseCard(){
 // click in the page (magicPageKey). A picture and a website have nothing the
 // board can scroll, so they take the shared edge feedback
 function boardMagicHeld(){
-  return typeof MB === "object" && !!MB.el && MB.el.classList.contains("held");
+  return !!MB.el && MB.el.classList.contains("held");
 }
 // control+option+right and left move the keys between the card on screen and
 // its magic box. the box is the one in view with its card, on, and not hidden
 // for want of room or of its picture
 function boardMagicShown(){
-  return typeof MB === "object" && !!MB.el && MB.id !== null && MB.id === shownId &&
+  return !!MB.el && MB.id !== null && MB.id === shownId &&
     MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden";
 }
 function boardMagicScrollCard(){
@@ -10386,7 +10386,7 @@ function boardMagicScrollCard(){
 // it holds the keys (pipeHold), by a click in it or the keys: its words scroll
 // by the same motion, with the same guards
 function pipeHeld(){
-  return typeof PIPE === "object" && !!PIPE.el && PIPE.el.classList.contains("on") && PIPE.el.classList.contains("held");
+  return !!PIPE.el && PIPE.el.classList.contains("on") && PIPE.el.classList.contains("held");
 }
 function pipeScrollCard(){
   const card = boardResponseCard();
@@ -10401,7 +10401,7 @@ function pipeScrollCard(){
 // for as long as the card is, so a double tap stands on it
 function pipeScrollTyped(){
   const card = boardResponseCard();
-  if (!card || typeof PIPE !== "object" || pipeHeld() || !pipeShown() || card.id !== PIPE.id) return null;
+  if (!card || pipeHeld() || !pipeShown() || card.id !== PIPE.id) return null;
   if (PIPE.typedFor !== card.el){
     PIPE.typedFor = card.el;
     PIPE.typed = Object.create(card.el, { replyview: { value: PIPE.body } });
@@ -11310,7 +11310,7 @@ function applySavedLayout(){
   // tab's layout applied, so refit: this keeps every visible region on screen
   // and reseats the pill. It is a content change, not a height resize, so the
   // freeze rule does not apply here.
-  if (typeof fitStage === "function") fitStage(); else seatPagePill();
+  fitStage();
 }
 // another window's turn of a setting, once this one has fetched it from the
 // board: the order of the cards waiting on the reader is drawn again with the

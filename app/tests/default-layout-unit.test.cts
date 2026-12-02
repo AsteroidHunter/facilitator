@@ -191,7 +191,7 @@ function board(values: Record<string, string>): DefaultLayoutPage {
   }));
   const sandbox: any = {
     document: { body: { dataset: {}, classList: { add() {} } }, querySelectorAll: () => els },
-    settingsStore: store, FILENAV_MOUNTS: {}, fileNavBoxes: () => false, buildHandles() {}, seatPagePill() {},
+    settingsStore: store, FILENAV_MOUNTS: {}, fileNavBoxes: () => false, buildHandles() {}, fitStage() {}, seatPagePill() {},
   };
   vm.createContext(sandbox);
   vm.runInContext("let projectReady = true, editMode = false, dragEnabled = true, activeProject = '';\n" + SOURCE, sandbox);

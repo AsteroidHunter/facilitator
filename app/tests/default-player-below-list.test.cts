@@ -138,7 +138,7 @@ function board(saved: Record<string, string>){
     document: { body: { dataset: {}, classList: { add: () => {} } }, querySelectorAll: () => els },
     settingsStore: { getItem: k => (k in saved ? saved[k] : null),
       setItem: (...a) => writes.push(a), removeItem: (...a) => writes.push(a) },
-    regionHidden: () => false, fileNavBoxes: () => false, buildHandles: () => {}, seatPagePill: () => {},
+    regionHidden: () => false, fileNavBoxes: () => false, buildHandles: () => {}, fitStage: () => {}, seatPagePill: () => {},
   };
   vm.createContext(sandbox);
   vm.runInContext("let projectReady = true, editMode = false, dragEnabled = true, activeProject = '';\n" + SOURCE, sandbox);

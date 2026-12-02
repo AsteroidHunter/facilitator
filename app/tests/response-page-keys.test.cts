@@ -792,6 +792,8 @@ async function page(name: string, extra: (calls: unknown[][]) => ResponsePageKey
   const l = await logic({
     document: w.doc, els: { c1: w.a.el, c2: w.b.el }, selectedId: "c1", activeProject: "p1",
     histStep: (id, dir) => calls.push(["history", id, dir]),
+    // the card's magic box and the piped response, neither on show unless a test says so
+    ...(name === "index.html" ? { MB: { el: null, id: null }, PIPE: { el: null, id: null }, pipeShown: () => false } : {}),
     ...extra(calls),
   });
   vm.runInContext(text.slice(start, end), l.context);
