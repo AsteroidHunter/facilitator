@@ -5857,7 +5857,10 @@ function answeredText(m: PanelMessage | null, put?: { at: number; sign: string }
 // picture's own, so the letters of a square's label are never read as the
 // bubble's words. the row at the head of the bubble's first message is marked,
 // and its box runs on over the space under it: everything under the row starts
-// where that box ends, and the preview is counted from there (fitAnswered)
+// where that box ends, and the preview is counted from there (fitAnswered).
+// a one-line code block that is all the bubble holds is one box, its whole
+// own, marked as its edge: it is no ink, and says only how far down the
+// bubble stands, padding, label and all, so such a block is always shown whole
 function answeredInk(stack: Element){
   // measured from the cut's own top, not the stack's: a space above the first line (an attachment's
   // margin, which runs out through the stack) is inside the cut and takes its share of its height
@@ -5869,7 +5872,7 @@ function answeredInk(stack: Element){
   const sheet = parseFloat(getComputedStyle(cut).width);
   const scale = sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
   const range = document.createRange();
-  const boxes: { top: number; bottom: number; text?: boolean; head?: boolean }[] = [];
+  const boxes: { top: number; bottom: number; text?: boolean; head?: boolean; edge?: boolean }[] = [];
   const wraps = stack.querySelectorAll(".codeblockwrap");
   const soleBlock = wraps.length === 1 && (stack.textContent || "").trim() === (wraps[0].textContent || "").trim();
   const walk: (node: Node) => void = node => {
@@ -5891,9 +5894,10 @@ function answeredInk(stack: Element){
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale + air, head });
         } else if (child.classList!.contains("codeblockwrap") && child.getAttribute!("data-lines") === "1" && soleBlock){
           // a bubble of nothing but one one-line code block stands as tall as the block, its own padding
-          // and all: its text alone would leave the bubble cut at the line, short of the block's lower edge
+          // and all: its text alone would leave the bubble cut at the line, short of the block's lower edge,
+          // and a label over the line, at a small text size, would take it for a long batch
           const r = child.getBoundingClientRect!();
-          if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale, text: true });
+          if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale, edge: true });
         } else if (ANSWERED_SEEN.has(child.tagName!.toUpperCase())){
           const r = child.getBoundingClientRect!();
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale });
@@ -5948,7 +5952,11 @@ function fitAnswered(panel: AnsweredPanel){
   // and the sheet's cut, which knows nothing of the row, is read off its own height and moved down by it
   const head = whole.find(box => box.head);
   const base = head ? head.bottom : 0;
-  const ink = head ? whole.filter(box => !box.head).map(box => ({ ...box, top: box.top - base, bottom: box.bottom - base })) : whole;
+  const laid = head ? whole.filter(box => !box.head).map(box => ({ ...box, top: box.top - base, bottom: box.bottom - base })) : whole;
+  // a lone one-line code block's edge (answeredInk) is no ink: it only stands the bubble down to the block's
+  // lower edge
+  const ink = laid.filter(box => !box.edge);
+  const edge = laid.reduce((low, box) => box.edge ? Math.max(low, box.bottom) : low, 0);
   const sheetCut = () => base ? Math.round(parseFloat(getComputedStyle(clip).maxHeight)) || cut : clip.clientHeight;
   if (base) cut = sheetCut();
   // the second line is blank when no ink stands across the middle of it and
@@ -5983,12 +5991,14 @@ function fitAnswered(panel: AnsweredPanel){
     if (!through) stop = above;
     else if (sliced.length)
       stop = sliced.some(box => box.top > cut - line / 2 + 1) ? above : Math.max(...sliced.map(box => box.bottom));
-  } else if (end && Math.abs(end - cut) > 1) stop = end;
+  }
+  const foot = Math.max(end, edge);
+  if (!more && foot && Math.abs(foot - cut) > 1) stop = foot;
   // under a row of squares the sheet's cut cannot stand where it is, so the stop is always written, in
   // the bubble's own pixels, with the row's foot in --answ-head for the rings of a picture drawn under it
   // (card-tokens.css). a bubble that fits is shown to the foot of its words, and a row of squares with no
   // words under it is shown whole
-  if (base) stop = more ? base + (stop || cut) : end ? base + end : 0;
+  if (base) stop = more ? base + (stop || cut) : foot ? base + foot : 0;
   if (base && !stop) clip.style.setProperty("--answ-stop", "none");
   else if (stop) clip.style.setProperty("--answ-stop", Math.round(stop * 100) / 100 + "px");
   if (base) clip.style.setProperty("--answ-head", Math.round(base * 100) / 100 + "px");

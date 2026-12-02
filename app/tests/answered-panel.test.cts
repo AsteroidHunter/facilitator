@@ -976,6 +976,44 @@ test("a sent bubble of one line is shown whole, with no cut, strip or fade", () 
   assert.equal(panel.classList.contains("open"), false, "one line took a press");
 }));
 
+// a code block laid out: the stand-in keeps only an element's classes, so the block's own
+// data-lines is put on it as the renderer writes it, the block is given its box, and the
+// column and the block read their words from their text nodes, as a browser's textContent does
+function codeLaidOut(panel: AnsweredPanelElement, box: { top: number; bottom: number }) {
+  const stack = panel.querySelector(".answstack")!, wrap = stack.querySelector(".codeblockwrap")!;
+  for (const node of [stack, wrap])
+    Object.defineProperty(node, "textContent", { get: () => textsOf(node).map(text => text.textContent).join(""), configurable: true });
+  wrap.setAttribute("data-lines", "1");
+  wrap.rect = box;
+}
+
+test("a sent bubble of one one-line code block stands as tall as the whole block, at any text size", () => shown(() => {
+  // the line stands 12px inside the block, which pads as much again under it: cut at the line's
+  // foot, the bubble lost the block's lower edge
+  const plain = sentShown(["```\nInvented code line;\n```"], [12]);
+  codeLaidOut(plain.panel, { top: 0, bottom: 45 });
+  plain.context.fitAnswered(plain.panel);
+  assert.equal(plain.panel.classList.contains("more"), false, "one line of code was taken for a long batch");
+  assert.equal(stopOf(plain.panel), "45px", "the bubble does not reach the block's lower edge");
+  assert.equal(plain.context.answeredShade(plain.panel), "0", "a whole block dissolves");
+  // a block with its language over the line, at a small text size: the label stands across the
+  // second line and the code line under the cut, and it was cut to the label with an arrow
+  const label = sentShown(["```js\nInvented code line;\n```"], [12, 40], { line: 17.6 });
+  codeLaidOut(label.panel, { top: 0, bottom: 67 });
+  label.context.fitAnswered(label.panel);
+  assert.equal(label.panel.classList.contains("more"), false, "a labelled line of code was taken for a long batch");
+  assert.equal(stopOf(label.panel), "67px", "the labelled block is not shown whole");
+}));
+
+test("a one-line code block under words keeps the bubble's own fit, in one message or two", () => shown(() => {
+  for (const texts of [["Invented words first.\n\n```\nInvented code line;\n```"], ["Invented words first.", "```\nInvented code line;\n```"]]) {
+    const { context, panel } = sentShown(texts, [0, 33]);
+    codeLaidOut(panel, { top: 21, bottom: 66 });
+    context.fitAnswered(panel);
+    assert.equal(stopOf(panel), "54px", `the block's own box moved the bubble of ${texts.length} message(s)`);
+  }
+}));
+
 test("a sent bubble of two lines is shown whole, with no fade over its second line", () => shown(() => {
   const { context, panel, clip } = sentShown(["Invented line a\nInvented line b"], [0, 21]);
   assert.equal(panel.classList.contains("more"), false, "two lines were taken for a long batch");
