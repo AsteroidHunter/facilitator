@@ -3171,6 +3171,201 @@ class TheLine(Helpers, unittest.TestCase):
         self.assertEqual(self.b.settings()["speech"]["held"], ["cartesia"])
 
 
+class TheMove(unittest.TestCase):
+    """The keys an earlier board's settings file holds, handed to the app when its line first opens and taken out of
+    every file only after the app has stored them: the file, its other copies in the board's folder, and the old
+    folder a move into the app left behind, whose record keeps the 7-day check true. The settings file and its copies
+    are planted before the board starts, as an update finds them."""
+
+    COPY = {"rev": 2, "values": {}, "spotify": {}, "speech": {"provider": "cartesia", "refused": {},
+                                                               "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}}}
+
+    def make(self, env=None, start_app=True, keys=None, plant_old=True):
+        b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE, "FACILITATOR_SPEECH_NO_APP_WAIT": "2",
+                   "FACILITATOR_SPEECH_ANSWER_WAIT": "5", **(env or {})}, app=False)
+        self.b = b
+        self.addCleanup(self.finish, b)
+        data = b.board.data
+        speech = {"provider": "cartesia", "refused": {}, "keys": keys or {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}}
+        file = {**self.COPY, "speech": speech}
+        text = json.dumps(file, indent=1)
+        (data / "settings.json").write_text(text)
+        os.chmod(data / "settings.json", 0o600)
+        (data / "settings.json.bad-20261101T010101").write_text(text)
+        # a copy that is not whole JSON still holds the key as text
+        (data / "settings.json.bad-20261102T020202").write_text(text[:text.index(ASSEMBLY_KEY) + 10])
+        for where in ("backups/before-a", "backups/before-a/checkout"):
+            (data / where).mkdir(parents=True, exist_ok=True)
+            (data / where / "settings.json").write_text(text)
+        (data / "backups" / "before-a" / "note.txt").write_text("nothing secret here")
+        self.old = b.root / "old"
+        if plant_old:
+            self.plant_old(text)
+        if start_app:
+            b.minter.start()
+        b.start()
+        if start_app:
+            assert b.minter.connected.wait(15)
+        return b
+
+    def plant_old(self, text):
+        """The old folder, as a move into the app left it: its data/ with the settings file and a copy, the marker, and
+        the record in the board's data/ that names it with the hash of every file copied."""
+        import app_move
+        b = self.b
+        (self.old / "data").mkdir(parents=True)
+        (self.old / "data" / "settings.json").write_text(text)
+        (self.old / "data" / "settings.json.bad-20261001T000000").write_text(text)
+        (self.old / "data" / "state.json").write_text(json.dumps({"boxes": [], "bin": []}))
+        (self.old / "data" / "backups" / "x").mkdir(parents=True)
+        (self.old / "data" / "backups" / "x" / "settings.json").write_text(text)
+        files, _ = app_move.data_files(self.old)
+        when = time.time() - 86400
+        record = {"version": 1, "old": str(self.old), "board": str(b.board.outer), "moved_at": when,
+                  "moved": "2026-11-30T00:00:00", "files": files}
+        (b.board.data / ".moved-from.json").write_text(json.dumps(record, indent=2) + "\n")
+        (self.old / "data" / app_move.MARKER).write_text(json.dumps(
+            {"version": 1, "board": str(b.board.outer), "moved_at": when, "moved": record["moved"]}))
+
+    def finish(self, b):
+        said = b.stop()
+        log = b.log()
+        b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+
+    def check(self):
+        import app_move
+        return app_move.move_check(self.b.board.outer)["answer"]
+
+    def move_lines(self, step):
+        return [line for line in self.b.lines("speechmove") if line.get("step") == step]
+
+    def test_every_key_leaves_every_file_once_the_app_holds_it_and_the_move_check_still_passes(self):
+        b = self.make()
+        self.assertEqual(self.check(), "ok", app_move_problems(b))
+        self.assertTrue(until(lambda: self.move_lines("scanned"), 30))
+        self.assertEqual(b.minter.keys, {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})        # the app holds them
+        self.assertEqual(b.settings()["speech"], {"provider": "cartesia", "keys": {}, "refused": {},
+                                                  "held": ["cartesia", "assemblyai"]})
+        self.assertEqual(b.holders(), [])                      # no file under the board's folder, and no log line
+        for path in (self.old / "data").rglob("*"):
+            if path.is_file():
+                self.assertNotIn(KEY, path.read_text(), str(path))
+                self.assertNotIn(ASSEMBLY_KEY, path.read_text(), str(path))
+        self.assertEqual(self.check(), "ok", app_move_problems(b))        # the old folder is still the one the record names
+        [line] = self.move_lines("scanned")
+        self.assertEqual((line["moved"], line["holding"]), (["assemblyai", "cartesia"], []))
+        self.assertGreater(line["files"], 20)
+        self.assertEqual(b.lines("speechmove")[-1]["level"], "info")
+        moves = {line["provider"]: line for line in self.move_lines("moved")}
+        # the copies each key was taken out of: in the board's folder the two copies moved aside (one not whole JSON, which
+        # holds only the first key whole) and the two in backups, and in the old folder its file, a copy and a backup's
+        self.assertEqual({name: (line["copies"], line["old"]) for name, line in moves.items()},
+                         {"cartesia": (4, 3), "assemblyai": (3, 3)})
+        self.assertEqual(stat.S_IMODE((b.board.data / "settings.json").stat().st_mode), 0o600)
+        # the app's answers to the moves carry the keys down the line and nowhere else
+        self.assertEqual([seen["op"] for seen in b.minter.seen if seen["op"] == "move"], ["move", "move"])
+        # nothing left to move: a line that opens again moves and scans nothing more
+        b.minter.go_away()
+        b.minter.come_back()
+        self.assertTrue(b.minter.connected.wait(10))
+        time.sleep(1.0)
+        self.assertEqual(len(self.move_lines("scanned")), 1)
+
+    def test_a_key_the_scan_finds_in_a_file_nothing_knows_of_is_named_by_path_and_never_quoted(self):
+        b = self.make(start_app=False)
+        (b.board.data / "somewhere").mkdir()
+        (b.board.data / "somewhere" / "notes.txt").write_text("remember " + KEY + " for later")
+        b.minter.start()
+        self.assertTrue(b.minter.connected.wait(15))
+        self.assertTrue(until(lambda: self.move_lines("scanned"), 30))
+        [line] = self.move_lines("scanned")
+        self.assertEqual(line["holding"], ["data/somewhere/notes.txt"])
+        self.assertEqual(line["level"], "error")
+        self.assertNotIn(KEY, b.log())
+        self.assertEqual(b.settings()["speech"]["keys"], {})        # the file the board keeps is clean all the same
+
+    def test_a_key_stays_in_the_file_when_the_app_cannot_take_it_and_goes_on_a_later_try(self):
+        b = self.make(env={"FACILITATOR_SPEECH_MOVE_RETRY": "1"}, start_app=False)
+        b.minter.fail["move"] = "unreachable"
+        b.minter.start()
+        self.assertTrue(b.minter.connected.wait(15))
+        self.assertTrue(until(lambda: self.move_lines("kept"), 15))
+        self.assertEqual(self.move_lines("kept")[0]["result"], "unreachable")
+        self.assertTrue(until(lambda: self.move_lines("scanned"), 30))          # the next try took it
+        self.assertEqual(b.minter.keys, {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(b.settings()["speech"]["keys"], {})
+        self.assertEqual(b.holders(), [])
+        self.assertEqual(b.minter.seen.count({"op": "move", "provider": "cartesia"}), 2)
+
+    def test_with_no_app_the_keys_stay_in_the_file_and_a_session_fails_as_no_app_until_the_app_opens(self):
+        b = self.make(start_app=False)
+        self.assertEqual(b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})       # the pages still see a key
+        self.assertTrue(b.call("GET", "/speech")[1]["providers"][0]["key"])
+        sid = b.call("POST", "/speech/start?box=m1")[1]["session"]
+        error = None
+        for seq in range(60):
+            status, said = b.call("POST", f"/speech/audio?session={sid}&seq={seq}", b"")
+            error = said.get("error")
+            if error:
+                break
+            time.sleep(0.2)
+        self.assertEqual(error, "no-app")
+        self.assertIn(KEY, (b.board.data / "settings.json").read_text())       # nothing moved without an app
+        b.minter.start()
+        self.assertTrue(b.minter.connected.wait(15))
+        self.assertTrue(until(lambda: self.move_lines("scanned"), 30))
+        self.assertNotIn(KEY, (b.board.data / "settings.json").read_text())
+        # and a session now has a token
+        sid = b.call("POST", "/speech/start?box=m1")[1]["session"]
+        self.assertEqual(b.call("POST", f"/speech/audio?session={sid}&seq=0", tone(0))[0], 200)
+        self.assertTrue(until(lambda: b.fake.sessions and len(b.fake.sessions[-1]["audio"]) >= PIECE, 10))
+        self.assertTrue(b.fake.sessions[-1]["token_ok"])
+        b.call("POST", f"/speech/end?session={sid}&seq=1", b"")
+
+    def test_a_key_in_the_file_wins_over_the_one_the_app_already_holds(self):
+        b = self.make(start_app=False)
+        b.minter.hold("cartesia", "an-older-fake-key-the-app-held")
+        b.minter.start()
+        self.assertTrue(b.minter.connected.wait(15))
+        self.assertTrue(until(lambda: self.move_lines("scanned"), 30))
+        self.assertEqual(b.minter.keys["cartesia"], KEY)
+
+    def test_a_key_the_provider_no_longer_takes_is_moved_all_the_same_and_marked_refused(self):
+        b = self.make(start_app=False)
+        b.fake.key = "another-fake-key-0000"        # Cartesia takes no longer the key the file holds
+        b.minter.start()
+        self.assertTrue(b.minter.connected.wait(15))
+        self.assertTrue(until(lambda: self.move_lines("scanned"), 30))
+        self.assertEqual(b.settings()["speech"]["keys"], {})
+        self.assertEqual(b.minter.held(), {"cartesia": "refused", "assemblyai": "ok"})
+        self.assertTrue(until(lambda: b.call("GET", "/speech")[1]["providers"][0]["refused"], 10))
+        self.assertEqual(b.holders(), [])
+
+    def test_a_board_with_nothing_to_move_scans_nothing_and_leaves_every_file_as_it_was(self):
+        b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+        self.addCleanup(self.finish, b)
+        b.start()
+        self.assertEqual(b.add_key(), (200, {"ok": True}))
+        copy = b.board.data / "settings.json.bad-20261103T030303"
+        copy.write_text(json.dumps({"speech": {"keys": {"cartesia": "an-unrelated-fake-key"}}}))
+        before = copy.read_bytes()
+        b.minter.go_away()
+        b.minter.come_back()
+        self.assertTrue(b.minter.connected.wait(10))
+        time.sleep(1.5)
+        self.assertEqual(b.lines("speechmove"), [])
+        self.assertEqual(copy.read_bytes(), before)
+
+
+def app_move_problems(b):
+    """What the move check says is wrong, for a failed assertion's message."""
+    import app_move
+    return app_move.move_check(b.board.outer)
+
+
 class TheLineWithTheLock(unittest.TestCase):
     """The line on a board with its lock on, as a real board runs: the window cookie opens it, and the agent key, the
     phone's door and a second line do not."""

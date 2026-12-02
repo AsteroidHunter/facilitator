@@ -2683,9 +2683,11 @@ except ImportError:
 try:
     import speech_to_text
     import speech_line
+    import speech_move
 except ImportError:
     speech_to_text = None
     speech_line = None
+    speech_move = None
 # the Opus decoder the phone's compressed dictation audio is turned back into PCM with
 # (opus_audio.py, macOS's own): without the file, or off a Mac, every session takes PCM
 try:
@@ -23292,12 +23294,107 @@ def _speech_line_opened() -> None:
     """A line has just opened: what the app holds is asked of it by its own report (POST
     /speech/held), and a key an earlier board's file still holds is handed to it (_speech_move)."""
     global _speech_line_task
-    if _speech_line_task is None or _speech_line_task.done():
-        _speech_line_task = asyncio.ensure_future(_speech_after_open())
+    if _speech_line_task is not None and not _speech_line_task.done():
+        _speech_line_task.cancel()      # an earlier line's move: this line's own is started in its place
+    _speech_line_task = asyncio.ensure_future(_speech_after_open())
+
+
+SPEECH_MOVE_RETRY = 300.0       # seconds before keys the app could not take yet (it could not reach the provider) are handed over again
+SPEECH_MOVE_ROUNDS = 12         # how many such tries one line makes
+SPEECH_REPORT_WAIT = 5.0        # seconds the move waits for the app's first report of what it holds
+_speech_scanning = False        # whether the proof scan is running now
+
+
+def _speech_move_retry() -> float:
+    """FACILITATOR_SPEECH_MOVE_RETRY, seconds, in place of SPEECH_MOVE_RETRY; only tests set it."""
+    try:
+        seconds = float(os.environ.get("FACILITATOR_SPEECH_MOVE_RETRY", ""))
+    except ValueError:
+        return SPEECH_MOVE_RETRY
+    return seconds if seconds > 0 else SPEECH_MOVE_RETRY
 
 
 async def _speech_after_open() -> None:
-    pass
+    """The line has opened: a key an earlier board's settings file still holds is handed to the app and, once it
+    has stored it, taken out of every file (_speech_move). Never raises."""
+    try:
+        await _speech_move()
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        _error("speechmove", step="failed", error=type(error).__name__)
+
+
+def _speech_scrub(keys: dict) -> tuple[list, list]:
+    """The moved keys ({provider: key}) taken out of every other copy of the settings file under the board's
+    data/, and of the old folder a move into the app left (data/.moved-from.json, whose hash of each cleaned
+    file is updated, so the 7-day check still passes). Returns the relative paths cleaned in the board's folder and
+    in the old folder; never a key."""
+    texts = list(keys.values())
+    mine = speech_move.scrub_board(DATA, texts) if speech_move is not None else []
+    old = []
+    try:
+        import app_move
+        old = app_move.scrub_old_folder(CLONE, texts)
+    except (ImportError, OSError, ValueError):
+        old = []
+    return mine, old
+
+
+async def _speech_move() -> None:
+    """The keys the file holds, handed to the app one at a time on the open line (op move). A key leaves the file
+    only after the app has stored it, read it back and made a token with it (_speech_moved), and then also leaves
+    the other copies of the file and the old folder's. A key the app could not take because the provider could not
+    be reached is tried again after SPEECH_MOVE_RETRY, up to SPEECH_MOVE_ROUNDS times. When everything is out, the
+    one-time proof scan reads every file under the board's folder for the keys that moved and writes the line
+    speechmove: how many files, and the path of any that still holds a key (never the key). The keys are held in
+    this function's memory for that and let go after it."""
+    global _speech_scanning
+    line = _speech_line
+    opened = line.opened
+    try:
+        async with asyncio.timeout(SPEECH_REPORT_WAIT):
+            await line.reported.wait()
+    except TimeoutError:
+        pass
+    moved: dict = {}
+    rounds = 0
+    while line.is_open and line.opened == opened:
+        kept = await run_in_threadpool(_speech_store)
+        pending = dict(kept["keys"]) if kept else {}
+        if not pending:
+            break
+        again = False
+        for name, key in pending.items():
+            if not line.is_open or line.opened != opened:
+                break
+            kind = (await line.request("move", name, key=key))["kind"]
+            if kind == "ok":
+                if await run_in_threadpool(_speech_moved, name, key):
+                    moved[name] = key
+                    mine, old = await run_in_threadpool(_speech_scrub, {name: key})
+                    _info("speechmove", provider=name, step="moved", copies=len(mine), old=len(old))
+                    await run_in_threadpool(_speech_ring)
+                else:
+                    again = True        # the file's key changed under the move: the new one is read again
+            else:
+                _info("speechmove", provider=name, step="kept", result=kind)
+                again = again or kind in ("unreachable", "failed")
+        rounds += 1
+        if not again or rounds > SPEECH_MOVE_ROUNDS:
+            break
+        await asyncio.sleep(_speech_move_retry())
+    if not moved or _speech_scanning or speech_move is None:
+        return
+    _speech_scanning = True
+    try:
+        files, holding = await asyncio.to_thread(speech_move.scan, CLONE, list(moved.values()),
+                                                 lambda: _STOPPING.is_set())
+        (_error if holding else _info)("speechmove", step="scanned", moved=sorted(moved), files=files,
+                                       holding=holding)
+    finally:
+        _speech_scanning = False
+        moved.clear()
 
 
 def _speech_app_refused(q: Query) -> tuple[int, dict] | None:
@@ -23344,6 +23441,7 @@ async def _post_speech_held(q: Query, body: bytes):
     if await run_in_threadpool(_speech_adopt, held):
         _info("speechkey", change="held", held=sorted(held), refused=sorted(n for n, v in held.items() if v == "refused"))
         await run_in_threadpool(_speech_ring)
+    _speech_line.reported.set()
     return 200, {"ok": True}
 
 

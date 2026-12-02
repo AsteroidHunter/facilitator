@@ -60,6 +60,7 @@ class Line:
         self.wait, self.answer_wait = wait, answer_wait
         self._out: asyncio.Queue | None = None      # what is to go down the open line
         self._opened = asyncio.Event()
+        self.reported = asyncio.Event()             # the app has said what it holds, on the line that is open
         self._pending: dict[str, asyncio.Future] = {}
         self.opened = 0                             # how many lines have been opened, in all
 
@@ -74,6 +75,7 @@ class Line:
             return None
         self._out = asyncio.Queue()
         self.opened += 1
+        self.reported.clear()
         self._opened.set()
         return self._out
 
@@ -84,6 +86,7 @@ class Line:
             return
         self._out = None
         self._opened.clear()
+        self.reported.clear()
         pending, self._pending = self._pending, {}
         for future in pending.values():
             if not future.done():
