@@ -224,9 +224,10 @@ test("a GET is not a report", async () => {
   assert.deepEqual((await since()).filter(line => line.kind === "speechhold"), []);
 });
 
-// the page's ask for the microphone as it loads (dictation.js, askAhead) is not a hold: its report is the same
-// request, by ahead, and says in its end and its reason what came of it
-test("the ask at load writes its speechhold line: end allowed or skipped, by ahead, with what the browser said as its reason", async () => {
+// dictation.js no longer asks for the microphone as the page loads, but a page opened before that change still
+// does, until it reloads: its report (by ahead) is not a hold, the same request, and says in its end and its
+// reason what came of it. The board still takes it, so those pages are not refused
+test("a page from before the ask at load was taken away still gets its speechhold line: end allowed or skipped, by ahead, with what the browser said as its reason", async () => {
   await new Promise(resolve => setTimeout(resolve, WINDOW_MS + 200));   // a minute of its own
   await since();
   const ask = (over: Partial<DictationHoldReport>) =>

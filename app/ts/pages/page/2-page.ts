@@ -1787,6 +1787,11 @@ async function lockChecked(answer: Response){
   return answer.json();
 }
 let pollFails = 0;
+// when the first of the readings in a row that were not answered failed (0 once one is answered), and how
+// long the board must have been silent from then before the banner says so: as on the board, which loads
+// card-logic.js (AWAY_MS there), longer than a planned restart takes, about 4.4 s at most
+let pollFailedAt = 0;
+const AWAY_MS = 5000;
 // the fetch and the render each get their own try, as on the board and the
 // phone: the banner is for a server that did not answer, and nothing else
 async function poll(){
@@ -1795,7 +1800,8 @@ async function poll(){
   try {
     state = await lockChecked(await fetch("/state"));
   } catch (e) {
-    if (++pollFails >= 3){   // the server itself, distinct from listener-offline
+    if (!pollFailedAt) pollFailedAt = Date.now();
+    if (++pollFails >= 3 && Date.now() - pollFailedAt >= AWAY_MS){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
       document.getElementById("offline")!.textContent =
         "Your board isn't answering. Until it does, a message you send will not go through; its words stay on the card to send again.";
@@ -1803,6 +1809,7 @@ async function poll(){
     return;
   }
   pollFails = 0;
+  pollFailedAt = 0;
   noteDoing("render");
   try {
     if (!validateActiveProject(state)) return;

@@ -52,7 +52,9 @@ type PageHooks = { boardAway(response: null): void;
 // the id is the element the topmost thing is looked for in
 const OVERLAYS: Overlay[] = [
   { name: "the board restarting (and the page reloading onto new files)", id: "restarting",
-    show: () => { const p = window as unknown as PageHooks; p.boardAway(null); p.boardAway(null); },
+    // the cover needs the board silent for 5 s (AWAY_MS): the first reading not answered is put 5 s back
+    show: () => { const p = window as unknown as PageHooks; const real = Date.now; Date.now = () => real.call(Date) - 5000;
+      p.boardAway(null); Date.now = real; p.boardAway(null); },
     hide: () => document.getElementById("restarting")!.classList.remove("on") },
   { name: "the server-down screen", id: "serverdown",
     show: () => document.body.classList.add("down"),
@@ -278,7 +280,8 @@ test("on the Mac's board the flight is topmost on its own and the board restarti
       ".sentmorph, .sentmorph *, #restarting{pointer-events:auto !important} #restarting{transition:none !important}" });
     await pickDesktopCard(page, id);
     await editorOn(page);
-    for (const overlay of [null, "restart.away(); restart.away()"]) {
+    // the cover needs the board silent for 5 s (AWAY_MS): the first reading not answered is put 5 s back
+    for (const overlay of [null, "(() => { const real = Date.now; Date.now = () => real.call(Date) - 5000; restart.away(); Date.now = real; restart.away(); })()"]) {
       await lay(page, "a message that flies out");
       await page.keyboard.press("Enter");
       await hold(page);

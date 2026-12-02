@@ -17742,8 +17742,9 @@ function appMoveView(host, opts){
 // While the board is away, a white screen over the whole page, or the whole window
 // on the Mac, buttons and all (#restarting, card-tokens.css), so a page that has
 // stopped working is seen to be waiting and not broken. It says only what the page
-// knows. It comes up after AWAY_READS readings in a row have not been answered,
-// never on one alone, and says "Your board isn't answering" with "Trying again"
+// knows. It comes up after AWAY_READS readings in a row have not been answered and
+// AWAY_MS have passed since the first of them (a restart is over before then), never
+// on one alone, and says "Your board isn't answering" with "Trying again"
 // under it (AWAY_WORDS): a board that is restarting, a phone on a poor road and a
 // Mac that is asleep all look the same to the page, and nothing tells a page before
 // a restart. The one thing it can tell is that its own device has no connection
@@ -17802,6 +17803,12 @@ function appMoveView(host, opts){
 // come up, one that is up goes at once, with no wait for its second, and the page
 // does not reload itself, since that screen reloads the page when it is done.
 const AWAY_READS = 2;
+// how long the board must have gone without answering, from the first reading it did not answer, before
+// the cover or the board's red line says it isn't answering. A planned restart takes up to about 4.4 s
+// (the old board's wait on answers it is still sending, 3.2 s at most, then its exit, the new board's
+// start and its first answer), so a board that is back by then is never reported; one that is really down
+// is, a few seconds later
+const AWAY_MS = 5000;
 const COVER_MIN_MS = 1000;
 const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
@@ -17845,7 +17852,9 @@ function restartCover(o){
   // with, and it means nothing to a page that reaches the board on the Mac's own address
   const offline = () => typeof navigator !== "undefined" && navigator.onLine === false &&
     !(typeof location !== "undefined" && LOOPBACK_HOST.test(location.hostname));
-  let awayReads = 0, run = null;
+  // the readings in a row the board did not answer, and when the first of them failed (null once one is answered)
+  let awayReads = 0, awayAt = null, run = null;
+  const longAway = () => awayAt !== null && Date.now() - awayAt >= AWAY_MS;
   let shown = null, at = 0, timer = null, turn = null, faded = null;
   let mark = null, wanted = null, reloading = false, composing = false, listening = false;
   // whether the page is held (coverHold) by this cover, and what takes back the wait for its fade in
@@ -17956,13 +17965,17 @@ function restartCover(o){
     // a reading the board did not answer
     away(){
       awayReads++;
-      if (awayReads < AWAY_READS || reloading) return;
+      if (awayAt === null) awayAt = Date.now();
+      if (awayReads < AWAY_READS || !longAway() || reloading) return;
       if (o.back?.()) hide();
       else show(offline() ? OFFLINE_WORDS : AWAY_WORDS);
     },
+    // whether the board has been silent for AWAY_MS: the pages' red line reads it too
+    longAway,
     // a reading the board answered, and the run of the board it names
     answered(named){
       awayReads = 0;
+      awayAt = null;
       if (typeof named === "string" && named){
         if (run !== null && named !== run && !reloading && !o.back?.()) show(RESTART_WORDS);
         run = named;

@@ -926,9 +926,10 @@ interface DictationSessionOptions {
 // run of keydowns with the time of its last and how many it was) up to a few seconds after the hold
 // ended, keys_lead the ms from that first keydown to the hold's start (the microphone's time, mic, is
 // counted from there), keys_cut the runs left out past the cap. No other key is in it.
-// by "ahead" is the ask at load, not a hold: its end is allowed (the microphone opened, and was closed
-// at once), denied, error or skipped (it was not asked), and its kind is what the browser said
-// (prompt, granted, denied, unknown) or busy
+// by "ahead" is the ask at load that pages loaded before it was taken away still make, not a hold: its
+// end is allowed (the microphone opened, and was closed at once), denied, error or skipped (it was not
+// asked), and its kind is what the browser said (prompt, granted, denied, unknown) or busy. The board
+// still takes it; this page never sends one
 interface DictationHoldReport {
   device: "board" | "app" | "phone";
   end: "early" | "asked" | "denied" | "error" | "opened" | "sent" | "allowed" | "skipped";
@@ -1127,6 +1128,9 @@ interface DictationAudio {
 // once its words have landed and the faint words have gone)
 interface DictationPage {
   platform: DictationPlatform;
+  // what a hold's report names the page as, where its platform does not say: the Mac's narrow view
+  // runs the phone page inside the Mac's own window, and reports "app"
+  device?: DictationHoldReport["device"];
   focusedBox(): DictationTarget | null;
   clipBox?(clip: Element): DictationTarget | null;
   pressBox?(at: Element): DictationTarget | null;

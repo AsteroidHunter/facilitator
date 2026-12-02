@@ -10302,6 +10302,9 @@ function replyHoldBox(at) {
 }
 const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   platform: "phone",
+  // the Mac's narrow view is this page inside the Mac's own window: its holds are the Mac app's in the
+  // board's log, not the iPhone's
+  device: macHost ? "app" : undefined,
   // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
   // with the on-screen keyboard up is that keyboard's, which moves the caret with it
   focusedBox: () => {

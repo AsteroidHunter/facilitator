@@ -36,7 +36,7 @@ const UPDATE_WATCH = between(BOARD, "function updateWatch(state){", "\n}\n") + "
 
 // the cover as restartCover hands it to its page (RestartCoverApi in card-logic.d.ts)
 interface CoverApi {
-  away(): void; answered(run: string | null | undefined): void; codeSeen(mark: string | null | undefined): void;
+  away(): void; longAway(): boolean; answered(run: string | null | undefined): void; codeSeen(mark: string | null | undefined): void;
   listens(on: boolean): void; retry(): void; reloading(): boolean; waiting(): boolean; listening(): boolean;
 }
 function clock(){
@@ -167,10 +167,14 @@ test("the board's readings bring the cover up after two not answered, and a lock
   await b.read({ fail: b.p.refused() });
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), false, "the lock's refusal was counted as the board away");
+  // two in a row are not enough: the board must have been silent for 5 s, longer than a restart takes
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), false, "two readings not answered, in no time, brought the cover up");
+  b.c.advance(5000);
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), true);
   assert.deepEqual(b.lines(), AWAY);
-  // the board's own line about it is unchanged: three in a row
+  // the board's own line about it, three in a row over the same 5 s
   assert.equal(b.state.offline, true);
   b.c.advance(5000);
   await b.read({ run: "E1", code: "A", same: true });
@@ -185,10 +189,97 @@ test("the board's readings bring the cover up after two not answered, and a lock
   assert.equal(b.state.reloads, 0);
 });
 
+// the board's own timed readings while its line is down come every 1.2 s: a restart takes 4.4 s at the most, so a
+// board that is back by then is never said to be away, by the cover or by the red line, and one that is not is,
+// 5 s after the first reading it did not answer
+test("a board back within a restart's longest wait brings no cover and no red line, one silent for 6 s brings both", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  // 4.4 s of readings not answered, at 0, 1.2, 2.4 and 3.6 s and the board's answer at 4.4 s
+  for (let i = 0; i < 4; i++){
+    if (i) b.c.advance(1200);
+    await b.read({ fail: new TypeError("Failed to fetch") });
+    assert.equal(b.on(), false, `the cover came up ${i * 1.2} s into a restart`);
+    assert.equal(b.state.offline, false, `the red line came up ${i * 1.2} s into a restart`);
+  }
+  assert.equal(b.p.restart.longAway(), false);
+  b.c.advance(800);
+  await b.read({ run: "E2", code: "A" });
+  assert.equal(b.p.restart.longAway(), false, "an answer did not clear the time the board went quiet");
+  assert.equal(b.state.offline, false);
+  assert.deepEqual(b.lines(), RESTART, "the restarted board was not named");
+  b.c.advance(1000);
+  await b.read({ run: "E2", code: "A", same: true });
+  assert.equal(b.on(), false);
+  // the count starts again from the answer: a second restart as long as the first brings nothing either
+  for (let i = 0; i < 4; i++){
+    if (i) b.c.advance(1200);
+    await b.read({ fail: new TypeError("Failed to fetch") });
+  }
+  b.c.advance(800);
+  await b.read({ run: "E3", code: "A" });
+  assert.equal(b.state.offline, false, "the red line counted the first restart's silence into the second");
+  // a board that stays away: readings at 0, 1.2, 2.4, 3.6, 4.8 and 6 s
+  b.c.advance(1000);
+  await b.read({ run: "E3", code: "A", same: true });
+  for (let i = 0; i < 6; i++){
+    if (i) b.c.advance(1200);
+    await b.read({ fail: new TypeError("Failed to fetch") });
+    const silent = i * 1.2 >= 5;
+    assert.equal(b.on(), silent, `the cover was ${b.on() ? "up" : "not up"} ${(i * 1.2).toFixed(1)} s into a board that did not answer`);
+    assert.equal(b.state.offline, silent, `the red line was ${b.state.offline ? "up" : "not up"} ${(i * 1.2).toFixed(1)} s in`);
+    assert.equal(b.p.restart.longAway(), silent);
+  }
+  assert.deepEqual(b.lines(), AWAY);
+});
+
+test("the /page view's red line waits for 5 s of silence too, and one answer starts the count again", async () => {
+  const PAGE = fs.readFileSync(path.join(ROOT, "page.html"), "utf8");
+  const POLL_PAGE = between(PAGE, "let pollFails = 0;", "\n}\n") + "\n}\n";
+  const c = clock();
+  const banner = { shown: false, said: "" };
+  const reading: { fails: boolean } = { fails: true };
+  const ctx = vm.createContext({
+    Date: { now: c.now },
+    noteDoing(){},
+    document: { body: { classList: { add: (k: string) => { if (k === "offline") banner.shown = true; } } },
+                getElementById: () => ({ set textContent(v: string){ banner.said = v; } }) },
+    // an answer that is not a refusal, read as a state the page then does not draw (no project is active)
+    fetch: async () => { if (reading.fails) throw new TypeError("Failed to fetch"); return {}; },
+    lockChecked: async (answer: object) => answer,
+    validateActiveProject: () => false,
+  });
+  vm.runInContext(POLL_PAGE + "\nglobalThis.poll = poll; globalThis.fails = () => pollFails;", ctx, { filename: "page.html" });
+  const poll = ctx.poll as () => Promise<void>;
+  // readings every 1.2 s for 4.8 s: three or more in a row not answered, and still no red line
+  for (let i = 0; i < 5; i++){
+    if (i) c.advance(1200);
+    await poll();
+  }
+  assert.equal((ctx.fails as () => number)(), 5);
+  assert.equal(banner.shown, false, "the /page view's red line came up 4.8 s into a restart");
+  // an answer clears the count
+  reading.fails = false;
+  await poll();
+  assert.equal((ctx.fails as () => number)(), 0);
+  reading.fails = true;
+  for (let i = 0; i < 5; i++){
+    if (i) c.advance(1200);
+    await poll();
+  }
+  assert.equal(banner.shown, false, "the silence before the answer was counted into the next one");
+  c.advance(1200);
+  await poll();
+  assert.equal(banner.shown, true, "the red line did not come up after 6 s of silence");
+  assert.match(banner.said, /^Your board isn't answering\./);
+});
+
 test("readings the board did not answer never say it is restarting: the page does not know why", async () => {
   const b = board();
   await b.read({ run: "E1", code: "A" });
   for (let i = 0; i < 6; i++){
+    // the board has been silent for 5 s by the second reading not answered
+    if (i) b.c.advance(5000);
     await b.read({ fail: new TypeError("Failed to fetch") });
     if (i >= 1){
       assert.equal(b.on(), true);
@@ -203,6 +294,7 @@ test("readings the board did not answer never say it is restarting: the page doe
   assert.deepEqual(b.lines(), AWAY, "the words changed as the cover went");
   // the board's own page names a restart only where it knows of one: a reading that names another run
   await b.read({ fail: new TypeError("Failed to fetch") });
+  b.c.advance(5000);
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.deepEqual(b.lines(), AWAY);
   await b.read({ run: "E2", code: "A" });
@@ -214,6 +306,7 @@ test("a Mac with no Wi-Fi keeps the board's words: its page reaches the board on
   await b.read({ run: "E1", code: "A" });
   b.nav.onLine = false;
   await b.read({ fail: new TypeError("Failed to fetch") });
+  b.c.advance(5000);
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), true);
   assert.deepEqual(b.lines(), AWAY, "the board's page said the Mac was offline when it is the board that did not answer");
@@ -347,13 +440,15 @@ test("while the update's progress is up the cover stays back, goes at once, and 
   await b.read({ run: "E1", code: "A" });
   // the progress comes up with a reading, over a cover that was up: the cover goes at once
   await b.read({ fail: new TypeError("Failed to fetch") });
+  b.c.advance(5000);
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), true);
   await b.read({ run: "E1", code: "A", same: true, update: { running: true } });
   assert.equal(b.state.update, "work");
   assert.equal(b.on(), false, "the cover and the update's progress stood together");
-  // the board stops for the update: two readings not answered bring no cover
+  // the board stops for the update: readings not answered bring no cover, however long
   await b.read({ fail: new TypeError("Failed to fetch") });
+  b.c.advance(5000);
   await b.read({ fail: new TypeError("Failed to fetch") });
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), false, "the cover came up over the update's progress");
@@ -365,6 +460,7 @@ test("while the update's progress is up the cover stays back, goes at once, and 
   // how the update ended, still up: the same
   b.state.update = "told";
   await b.read({ fail: new TypeError("Failed to fetch") });
+  b.c.advance(5000);
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), false, "the cover came up over how the update ended");
   // with the pop-up shut, the board's own rules are back
