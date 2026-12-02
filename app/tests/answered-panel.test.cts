@@ -979,11 +979,11 @@ test("a sent bubble of one line is shown whole, with no cut, strip or fade", () 
 // a code block laid out: the stand-in keeps only an element's classes, so the block's own
 // data-lines is put on it as the renderer writes it, the block is given its box, and the
 // column and the block read their words from their text nodes, as a browser's textContent does
-function codeLaidOut(panel: AnsweredPanelElement, box: { top: number; bottom: number }) {
+function codeLaidOut(panel: AnsweredPanelElement, box: { top: number; bottom: number }, lines = 1) {
   const stack = panel.querySelector(".answstack")!, wrap = stack.querySelector(".codeblockwrap")!;
   for (const node of [stack, wrap])
     Object.defineProperty(node, "textContent", { get: () => textsOf(node).map(text => text.textContent).join(""), configurable: true });
-  wrap.setAttribute("data-lines", "1");
+  if (lines === 1) wrap.setAttribute("data-lines", "1");   // the renderer marks a one-line block only
   wrap.rect = box;
 }
 
@@ -1003,6 +1003,30 @@ test("a sent bubble of one one-line code block stands as tall as the whole block
   label.context.fitAnswered(label.panel);
   assert.equal(label.panel.classList.contains("more"), false, "a labelled line of code was taken for a long batch");
   assert.equal(stopOf(label.panel), "67px", "the labelled block is not shown whole");
+}));
+
+test("a sent bubble of one two-line code block stands as tall as the whole block", () => shown(() => {
+  // the lines stand 9.5px inside the block, which pads as much again under them: cut at the second
+  // line's foot, the bubble lost the block's lower edge
+  const { context, panel } = sentShown(["```\nInvented code line a;\nInvented code line b;\n```"], [[9.5, 29.5]], { line: 20 });
+  codeLaidOut(panel, { top: 0, bottom: 60 }, 2);
+  context.fitAnswered(panel);
+  assert.equal(panel.classList.contains("more"), false, "two lines of code were taken for a long batch");
+  assert.equal(stopOf(panel), "60px", "the bubble does not reach the block's lower edge");
+  assert.equal(context.answeredShade(panel), "0", "a whole block dissolves");
+  panel.fire("click", { target: panel });
+  assert.equal(panel.classList.contains("open"), false, "a whole block took a press");
+}));
+
+test("a sent bubble of one code block of three lines or more folds as text of that height does", () => shown(() => {
+  // the lines run past the cut: the block is a long batch, cut with an arrow, not shown to its lower edge
+  const { context, panel } = sentShown(["```\nInvented code line a;\nInvented code line b;\nInvented code line c;\n```"], [[9.5, 29.5, 49.5]], { line: 20 });
+  codeLaidOut(panel, { top: 0, bottom: 80 }, 3);
+  context.fitAnswered(panel);
+  assert.equal(panel.classList.contains("more"), true, "three lines of code were shown whole, past the cut");
+  assert.notEqual(stopOf(panel), "80px", "the folded bubble reaches the block's lower edge");
+  panel.fire("click", { target: panel });
+  assert.equal(panel.classList.contains("open"), true, "a folded block took no press");
 }));
 
 test("a one-line code block under words keeps the bubble's own fit, in one message or two", () => shown(() => {
