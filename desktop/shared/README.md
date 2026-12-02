@@ -299,7 +299,7 @@ site someone opened: a URL appears as its scheme and a fixed word, never its hos
 main-frame commit of `/` (Electron's `did-navigate`, Tauri's `PageLoadEvent::Started`)
 until it returns true or 60 s pass, then sends one `usable` line with `trigger`
 (`launch`, `reload` or `reopen`), `ms` since the app process began (for a `reload`,
-since the reload's commit) and `epoch_ms`.
+since the reload's commit; for a `reopen`, since the window was shown) and `epoch_ms`.
 After a reload the clock starts at the reload's commit; after a reopen (the window
 shown again with no reload) it starts when the window is shown.
 

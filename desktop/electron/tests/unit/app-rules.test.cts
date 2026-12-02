@@ -41,7 +41,7 @@ test("the usable clock's triggers", () => {
   assert.equal(triggerFor({ type: "shown", wasClosed: false }, {}, O), null);
 });
 
-test("the usable line counts a reload from the reload, and a launch from the app's start", async () => {
+test("the usable line counts a reload from the reload, a reopen from the window shown, and a launch from the app's start", async () => {
   // the app has been open for an hour
   Object.defineProperty(performance, "timeOrigin", { value: Date.now() - 3600000, configurable: true });
   try {
@@ -59,6 +59,8 @@ test("the usable line counts a reload from the reload, and a launch from the app
     assert.ok((reload.ms as number) >= 100 && (reload.ms as number) < 60000, `a reload counts from the reload: ${reload.ms}`);
     assert.equal(typeof reload.epoch_ms, "number");
     assert.ok(Math.abs((reload.epoch_ms as number) - Date.now()) < 5000, "epoch_ms is the moment it was usable, as the speed tests read it");
+    const reopen = await usableWhen("reopen");
+    assert.ok((reopen.ms as number) >= 100 && (reopen.ms as number) < 60000, `a reopen counts from the window shown: ${reopen.ms}`);
   } finally {
     delete (performance as { timeOrigin?: number }).timeOrigin;
   }

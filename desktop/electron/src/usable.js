@@ -23,8 +23,9 @@ function createClock({ frame, probe, log, onUsable, onGiveUp }) {
       if (mine !== run) return;
       const now = Date.now();
       if (ok) {
-        // from the app's own start for a launch; a reload counts from its own commit
-        const since = trigger === "reload" ? began : performance.timeOrigin;
+        // from the app's own start for a launch; a reload counts from its own
+        // commit and a reopen from the window shown again
+        const since = trigger === "launch" ? performance.timeOrigin : began;
         log({ kind: "usable", trigger, ms: Math.round(now - since), epoch_ms: now });
         onUsable(trigger);
         return;
