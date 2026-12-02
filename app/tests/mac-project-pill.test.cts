@@ -157,7 +157,7 @@ function fixture(over: MacProjectPillOptions = {}) {
   run(logic);
   context.folderPickerBundle = async () => true;   // the picker and its sheet, as if fetched
   run(between("function setTab(project){", "// clear the selection entirely:"));
-  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
+  run(between("function tabClosed(lane, st){", "// ---- the project pill, its list and the faint suggestions"));
   run(between("function rowsOf(state){", "function nav("));
   run(between("// ---- the project pill, its list and the faint suggestions", "// ---- the press on the bar's glass"));
   run(between("// closing a project works exactly", "// the new project tab:"));

@@ -588,45 +588,9 @@ function deselect(){
 // the tabs the reader has closed: the reader's view of the bar, never anything about the lanes
 // themselves. it rides in the board's own tab record beside the order, so the
 // bar a tab was closed in is the bar the phone draws too, and a closed tab is
-// as cheap to undo as it ever was. TABHIDE is the key the closed set used to
-// live under, read once by the carry-over below and written nowhere
-const TABHIDE = "tabhide.";
+// as cheap to undo as it ever was
 function tabClosed(lane: string, st?: BoardReading){
   return tabShut(st || lastState, lane);
-}
-// ---- the one-time carry-over out of this browser's own storage ---------------
-// the bar's arrangement and the read marks used to live in localStorage, one
-// browser at a time; they live on the board now. the first load after the move
-// hands this browser's arrangement and read marks over, once, so nothing the reader
-// had set up is lost. after that the old keys are never read again
-function seedTabsOnce(st: BoardReading){
-  if (!st || tabRecord(st).order.length) return;   // the board already holds an arrangement
-  let saved = [];
-  try { saved = JSON.parse(localStorage.getItem("taborder") || "[]"); } catch (err) {}
-  if (!Array.isArray(saved)) saved = [];
-  const rows = allRowsOf(st);
-  if (!rows.length) return;
-  const lead = saved.filter(lane => rows.includes(lane));
-  const closed = rows.filter(lane => {
-    try { return !!localStorage.getItem(TABHIDE + lane); } catch (err) { return false; }
-  });
-  writeTabs({ order: [...lead, ...rows.filter(lane => !lead.includes(lane))], closed });
-}
-const SEEN_SEEDED = "seenseeded";
-function seedSeenOnce(st: BoardReading){
-  if (!st) return;
-  try { if (localStorage.getItem(SEEN_SEEDED)) return; } catch (err) { return; }
-  let old: Record<string, number> = {};
-  try { old = JSON.parse(localStorage.getItem("seenReplies") || "{}"); } catch (err) {}
-  if (!old || typeof old !== "object") old = {};
-  const marks: Record<string, number> = {};
-  for (const b of st.boxes){
-    // the old mark was the time of the viewing: a card last opened after its
-    // last answer landed was read, and being read is what carries over
-    if ((old[b.id] || 0) >= (b.agentTs || 0)) marks[b.id] = b.replies || 0;
-  }
-  try { localStorage.setItem(SEEN_SEEDED, "1"); } catch (err) {}
-  setSeenMany(marks);
 }
 // ---- the project pill, its list and the faint suggestions ---------------------
 // the bar names the open project on a glass pill beside the house, and a click
@@ -10333,11 +10297,8 @@ async function poll(timed = false){
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     // the read marks and the bar's arrangement are the board's, so they ride
-    // in on the state: taken in here, ahead of anything that draws from them,
-    // and this browser's old copies handed over once on the first load
+    // in on the state: taken in here, ahead of anything that draws from them
     seenSync(state);
-    seedTabsOnce(state);
-    seedSeenOnce(state);
     // and the settings, which have a revision of their own: another window's
     // arrangement is read when it moves, and used at the next tab switch or
     // reload, as it was when the browser kept them. the waiting order is drawn

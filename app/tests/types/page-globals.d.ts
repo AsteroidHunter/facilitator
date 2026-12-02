@@ -290,8 +290,6 @@ declare var said: any;
 declare var savedSelectionLens: any;
 declare var saveOps: any;
 declare var seatPagePill: any;
-declare var seedSeenOnce: any;
-declare var seedTabsOnce: any;
 declare var seenReplies: any;
 declare var seenTotals: any;
 declare var select: any;

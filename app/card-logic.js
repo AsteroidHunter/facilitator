@@ -3998,7 +3998,7 @@ function projectOrder(state, projects, lead){
 // projects. the record still holds the order rows were once dragged into, which
 // the server asks for with every write, but no list reads it: they stand in
 // projectOrder's order. an empty order is a board that has never had a record
-// written, which the board's one-time carry-over (seedTabsOnce) looks for.
+// written.
 const TAB_HOLD = 3000;   // ms a page's own write outranks a poll already in flight
 let tabsHeld = null;     // {rec, until}: this page's write, until a poll carries it back
 function tabRecord(state){
