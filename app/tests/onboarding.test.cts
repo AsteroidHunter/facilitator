@@ -706,7 +706,7 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   assert.ok(!phone.closing, "101: Phone App ends the run");
   assert.equal(phone.next, NEXT_PHONE);
   assert.equal(NEXT_PHONE, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0→** to continue.");
-  // the copy button of a card's code block is wired as the phone page wires it, and a press keeps the focus where it was
+  // the copy button of a code block in a sent message is wired as the phone page wires it, and a press keeps the focus where it was
   assert.ok(ONBOARDING.includes("if (button) CardMarkdown.copyCodeBlock(button);"));
   assert.ok(ONBOARDING.includes('sections.addEventListener("mousedown", e => { if (e.target.closest?.(".copybtn")) e.preventDefault(); });'));
   assert.equal(MARK.picture, undefined, "the picture is a mark in the card's words");

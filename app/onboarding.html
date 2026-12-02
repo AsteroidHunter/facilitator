@@ -2158,9 +2158,9 @@ for (const pane of document.querySelectorAll(".tikpane")){
   document.getElementById("obbug").addEventListener("click", () => feedbackSheet.open());
   document.getElementById("obbug").addEventListener("mousedown", e => e.preventDefault());
 
-  // the copy button on a card's code block (no card holds one since 101: Phone App
-  // lost its command), wired as the phone page wires it (m.html); a press keeps
-  // the focus where it was
+  // the copy button on a code block in a message the reader sends (no card's own
+  // words hold one since 101: Phone App lost its command), wired as the phone
+  // page wires it (m.html); a press keeps the focus where it was
   sections.addEventListener("click", e => {
     const button = e.target.closest?.(".copybtn");
     if (button) CardMarkdown.copyCodeBlock(button);
