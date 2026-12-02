@@ -850,7 +850,9 @@ test("both pages fit the title where its words or its card change, and the RUNBO
   // the floor and the two lines
   assert.match(logic, /const TITLE_LINES = 2, TITLE_MIN = 20, TITLE_STEP = 0\.05;/);
   const titles = between(runbook, "## Titles", "\n## ");
-  assert.match(titles, /Past two lines the title shrinks/);
+  // the runbook says what the list does today: one line, cut with an ellipsis (no two-line or 60-character fact)
+  assert.match(titles, /The ticket list shows each title on one line and cuts a longer one with an ellipsis/);
+  assert.doesNotMatch(titles, /Past two lines the title shrinks|60 characters/);
 });
 
 // ---- renaming a title that is past two lines, on the phone ---------------------------

@@ -252,6 +252,9 @@ FILED_AFTER = ("What you wrote for card %s was posted on it, and the card is in 
                "wrote needs them, such as a question, a result to look at or a failure, bring the card back to "
                "Doing with POST /doing?box=%s, as the runbook's Replies rules say. If it needs nothing from them, "
                "leave it. Nothing you write in answer to this message is posted.")
+# the line under the first line of a card whose title the board made up (named_by_board), where the agent
+# sees the made-up name and has to replace it. Words only: nothing checks the title the agent sets. Agent-facing
+NAME_IT = "Name it in about four words, from the person's words."
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
 
@@ -1102,7 +1105,8 @@ def card_line(claim):
 
 def prompt_text(claim, now=None):
     """The prompt for a claim the board handed over: the card's id and title,
-    with the line of what the board knows about time on the card under it
+    with NAME_IT under it when the board named the card, and the line of what the
+    board knows about time on the card under that
     (catch_up_line, as of now), then each message with how it was typed, when
     it was sent and who sent it, the last message last, then each message typed
     in the card's widget, then each reminder or follow-up that went off on the
@@ -1114,7 +1118,9 @@ def prompt_text(claim, now=None):
              _reminders(claim.get("reminder_messages") or []),
              _filed(claim.get("box"), claim.get("filed"))]
     facts = catch_up_line(claim, now)
-    return "%s%s\n\n%s" % (card_line(claim), "\n" + facts if facts else "", "\n\n".join(p for p in parts if p))
+    lines = [card_line(claim), NAME_IT if claim.get("named_by_board") is True else "", facts]
+    lines = [line for line in lines if line]
+    return "%s\n\n%s" % ("\n".join(lines), "\n\n".join(p for p in parts if p))
 
 
 HELD_BACK = ("The user sent additional messages after you read and replied, so your last reply was not posted. "

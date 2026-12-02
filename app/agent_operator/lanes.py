@@ -1439,6 +1439,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for, and the worker, with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
 - On an Omni ticket, when the person's message carries on the request before it (their go for its next phase, or their answer to your question about it), make the runbook's POST /request call with as=same first in your turn, so the ticket's clock keeps counting that request.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
+- A card's title is its name, not a summary: about four words, in the person's own words where they have them, with no cause or claim. This counts for a card you make with /create, whose body's first line is its title. The runbook's Titles section has examples.
 - The rules for a reply, and the two calls that post one yourself, are in the sections "Agents the operator starts" and "Replies" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 {naming}
 

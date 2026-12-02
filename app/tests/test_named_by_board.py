@@ -6,7 +6,12 @@ turn it answers (RUNBOOK.md, Agents the operator starts and Titles).
   board     /wait and /fresh say named_by_board while the card's title is one of
             the board's own made-up names, and stop the moment anyone renames it
   line      the first line reads "Card ID, named by the board: TITLE" for such a
-            card, with no parentheses, and "Card ID: TITLE" for every other
+            card, with no parentheses, and "Card ID: TITLE" for every other; the
+            line under it tells the agent to name the card in about four words,
+            from the person's words, and no other card carries that line
+  words     the operator's first message to every agent (INTRO) says what a
+            title is, and the runbook says the same where agents are sent (line
+            19 and Titles); words only, nothing checks the title an agent sets
   reread    every message built on that line (the card again, folded, held, with
             the line of time under it) still opens with the card's id and title,
             the fixture agent that parses the line finds the id, and a card
@@ -33,10 +38,13 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import fake_acp_agent  # noqa: E402
+import lanes  # noqa: E402
 from scratch_board import ScratchBoard, untimed  # noqa: E402
 
 MADE_UP = "Glowworm Court Jester"
 FIRST = "Card m1995, named by the board: " + MADE_UP
+NAME_IT = "Name it in about four words, from the person's words."
+RUNBOOK = (HERE.parent / "RUNBOOK.md").read_text(encoding="utf-8")
 CARD_LINE = re.compile(r"Card (\S+?)(?:, named by the board)?: (.*)")
 WORDS = {"messages": ["hello"], "message_via": [None], "message_by": [None], "message_agent": [None]}
 
@@ -92,7 +100,7 @@ class Board(unittest.TestCase):
         card, name = self.made_up()
         got = self.claimed(card)
         self.assertEqual((got["title"], got["named_by_board"]), (name, True))
-        self.assertTrue(cards.prompt_text(got).startswith("Card %s, named by the board: %s\n" % (card, name)))
+        self.assertTrue(cards.prompt_text(got).startswith("Card %s, named by the board: %s\n%s\n" % (card, name, NAME_IT)))
         self.answer(card)
         # a real title carries no mark, however it came
         real = self.board.new_card(self.lane, "A real title")
@@ -100,6 +108,7 @@ class Board(unittest.TestCase):
         got = self.claimed(real)
         self.assertNotIn("named_by_board", got)
         self.assertTrue(cards.prompt_text(got).startswith("Card %s: A real title\n" % real))
+        self.assertNotIn(NAME_IT, cards.prompt_text(got))
         self.answer(real)
 
     def test_mid_work_words_carry_the_mark_until_the_card_is_renamed(self):
@@ -132,13 +141,14 @@ class Board(unittest.TestCase):
 class Line(unittest.TestCase):
     def test_a_name_the_board_made_up_is_marked_in_words_with_no_parentheses(self):
         text = cards.prompt_text(claim(named_by_board=True))
-        self.assertEqual(text, FIRST + "\n\nMessage from the person:\nhello")
+        self.assertEqual(text, FIRST + "\n" + NAME_IT + "\n\nMessage from the person:\nhello")
         self.assertNotIn("(", text.split("\n")[0])
 
     def test_every_other_card_reads_as_it_always_did(self):
         plain = "Card m1995: " + MADE_UP + "\n\nMessage from the person:\nhello"
         for mark in (None, False, "", 0, "true", 1, [True]):
             self.assertEqual(cards.prompt_text(claim(named_by_board=mark)), plain, mark)
+            self.assertNotIn(NAME_IT, cards.prompt_text(claim(named_by_board=mark)))
         self.assertEqual(cards.prompt_text(claim()), plain)
         self.assertEqual(cards.prompt_text(claim(title="A real title")),
                          "Card m1995: A real title\n\nMessage from the person:\nhello")
@@ -147,8 +157,8 @@ class Line(unittest.TestCase):
 
     def test_the_line_of_time_stays_under_the_marked_line(self):
         text = cards.prompt_text(claim(named_by_board=True, replies_since=1, last_reply_ts=100.0), now=3700.0)
-        first, facts, blank, rest = text.split("\n", 3)
-        self.assertEqual((first, blank), (FIRST, ""))
+        first, rule, facts, blank, rest = text.split("\n", 4)
+        self.assertEqual((first, rule, blank), (FIRST, NAME_IT, ""))
         self.assertTrue(facts.startswith("The last reply on this card was posted 1 hour ago"), facts)
         self.assertTrue(rest.startswith("Message from the person"), rest)
         # and the test's own reading of that line takes the marked one whole
@@ -159,7 +169,7 @@ class Line(unittest.TestCase):
         base = cards.prompt_text(made)
         for text in (cards.again_text(made), cards.crash_text(made, "it stopped"), cards.ended_text(made),
                      cards.folded_text(base, "m1995"), cards.result_held_text(base)):
-            self.assertTrue(text.startswith(FIRST + "\n"), text)
+            self.assertTrue(text.startswith(FIRST + "\n" + NAME_IT + "\n"), text)
             # the id and the title as a reader of the line finds them
             found = CARD_LINE.fullmatch(text.split("\n")[0])
             self.assertEqual((found.group(1), found.group(2)), ("m1995", MADE_UP), text)
@@ -173,6 +183,28 @@ class Line(unittest.TestCase):
         for text in ("Card m7: A job\n\nwords", "Card m7, named by the board: Mossbank Sprite Parade\n\nwords",
                      "Card m7: Windows: a title with a colon\n\nwords"):
             self.assertEqual(fake_acp_agent.card_of(text), "m7", text)
+
+    def test_the_first_message_to_every_agent_says_what_a_title_is(self):
+        # INTRO is the one first message, for every lane and every harness (Claude Code, Codex and later ones
+        # are handed the same text), so the rule is there once, in the operator's own words
+        said = ("A card's title is its name, not a summary: about four words, in the person's own words where "
+                "they have them, with no cause or claim. This counts for a card you make with /create, whose "
+                "body's first line is its title. The runbook's Titles section has examples.")
+        for lane in ("facilitator", "garden", "notes"):
+            text = lanes.intro_text(lane, lane, "claude-opus-5-5-xhigh-irn-01-6", "irn-01")
+            self.assertEqual(text.count(said), 1, lane)
+            self.assertTrue(text.startswith("You are the Facilitator orchestrator"), lane)
+
+    def test_the_runbook_says_about_four_words_where_agents_are_sent_and_in_titles(self):
+        line = next(l for l in RUNBOOK.splitlines() if "named by the board: TITLE" in l)
+        self.assertIn("you then set a title of about four words in the same turn you answer (see Titles)", line)
+        self.assertIn("a line under it telling you to name the card in about four words from the person's words", line)
+        self.assertNotIn("short accurate title", RUNBOOK)
+        titles = RUNBOOK.split("## Titles", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Fit one line, about four words. The ticket list shows each title on one line and cuts a "
+                      "longer one with an ellipsis.", titles)
+        self.assertNotIn("60 characters", titles)
+        self.assertNotIn("Past two lines", titles)
 
     def test_the_operator_version_is_above_the_one_before_the_mark(self):
         self.assertGreater(int(agent_operator.VERSION), 48)
@@ -195,7 +227,7 @@ class Again(unittest.TestCase):
     def test_a_card_the_board_named_is_handed_again_with_the_marked_line(self):
         made, told = cards.cut_off_cards(self.Scripted(MADE_UP, True), "lane", ["m1995"])
         self.assertEqual((made["box"], made["title"], made["named_by_board"], told), ("m1995", MADE_UP, True, []))
-        self.assertTrue(cards.again_text(made).startswith(FIRST + "\n"), cards.again_text(made))
+        self.assertTrue(cards.again_text(made).startswith(FIRST + "\n" + NAME_IT + "\n"), cards.again_text(made))
 
     def test_a_card_named_since_is_handed_again_with_the_plain_line(self):
         made, told = cards.cut_off_cards(self.Scripted("Short real title", False), "lane", ["m1995"])
