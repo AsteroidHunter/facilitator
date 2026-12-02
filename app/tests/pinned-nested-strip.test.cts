@@ -82,6 +82,8 @@ class Node {
     return { left: 0, right: 300, width: 300, top, bottom: top + 64, height: 64 };
   }
   scrollIntoView() {}
+  // a glide (glideFrom) plays on the row's own animation
+  animate(_frames: unknown, _options: unknown) { return { playState: "running" }; }
 }
 const h = (tag: string, className?: string, text?: string) => new Node(tag, className, text);
 const noop = () => {};
@@ -103,7 +105,9 @@ sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt, omniRowFace, questionRows, questionNode, shortAge, ticketTs,
-  pinnedStrip, pinnedPool, unpinnedPool, walkOrder, viewPoolFor, poolOf, rowTops, viewFilterFor } = sandbox;
+  pinnedStrip, pinnedPool, unpinnedPool, walkOrder, viewPoolFor, poolOf, rowTops, viewFilterFor, glideFrom } = sandbox;
+// the animations of the rows that glide (card-logic.js)
+const rowGlides: WeakMap<object, { playState: string }> = vm.runInContext("rowGlides", sandbox);
 
 // ---- the cards -------------------------------------------------------------------------
 type Pool = Partial<BoardBox>[];
@@ -257,18 +261,18 @@ function desktop() {
   const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     "select", "onFold", "unfoldTicket", "questionRows", "questionNode", "agentShown", "settledShown",
-    "document", "pinnedStrip", "rowTops", `${source}; return paintPinStrip;`,
+    "document", "pinnedStrip", "rowTops", "glideFrom", "rowGlides", `${source}; return paintPinStrip;`,
   )(Date, queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", null, null, testReady,
     appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown,
-    doc, pinnedStrip, rowTops);
+    doc, pinnedStrip, rowTops, glideFrom, rowGlides);
   const section = new Node("div");
   const sectionSource = functionSource(HTML.desktop, "paintTicketPane", "\nfunction renderCarousel(");
   const paintSection = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-    "select", "onFold", "unfoldTicket", "questionRows", "questionNode", "agentShown", "settledShown",
+    "select", "onFold", "unfoldTicket", "questionRows", "questionNode", "agentShown", "settledShown", "glideFrom", "rowGlides",
     `${sectionSource}; return paintTicketPane;`,
   )(Date, queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", null, null, testReady,
-    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
+    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown, glideFrom, rowGlides);
   return {
     strip, list, section,
     // one reading: the strip over the sections, then the section without the cards the strip holds, as renderCarousel does
