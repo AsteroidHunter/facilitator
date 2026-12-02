@@ -154,7 +154,7 @@ test("the row stands alone in its own Experimental section, above Bin on the Mac
     const experimental = found[at].html;
     assert.equal([...experimental.matchAll(/<div class="setrow[^"]*"/g)].length, 1, name + ": Experimental holds more than the one row");
     assert.match(experimental, /<span>Approved addresses<\/span>/, name);
-    assert.match(experimental, /<small class="sethelp">Websites the magic box may show even when they are on your tailnet or home network\. Only https addresses\.<\/small>/, name);
+    assert.match(experimental, /<small class="sethelp">Private https sites the box may show, like ones on your tailnet\.<\/small>/, name);
     assert.match(experimental, /placeholder="https:\/\/bob\.ts\.net"/, name);
     assert.match(experimental, /<button type="button" id="setapprovedadd" class="sp-btn">Add<\/button>/, name);
     for (const id of ["setapprovedlist", "setapprovedin", "setapprovedadd", "setapprovednote"]) {

@@ -1,5 +1,5 @@
-// Settings' General section, the first on the Mac board's page: Open at Login, the automatic Check for updates
-// switch and the Updates row (the version and the Check for Updates button). The Open at Login row is loginRow in
+// Settings' General section, the first on the Mac board's page: Open at login, the automatic Check for updates automatically
+// switch and the Updates row (the version and the Check Now button). The Open at login row is loginRow in
 // card-logic.js, run here in a vm with a few fake elements and a fake bridge; the markup is read from index.html
 // and m.html as text; the app's side (the preload's facilitatorApp.login and main.js's two handlers) is read as
 // text too, since the app's code is another project. The Updates row's own behaviour is in
@@ -35,10 +35,10 @@ function fake(): FakeEl {
 
 interface Item { label: string; checked: boolean; action: "toggle" | "settings" | "skip" }
 const ITEMS = {
-  off: { label: "Open at Login", checked: false, action: "toggle" } as Item,
-  on: { label: "Open at Login", checked: true, action: "toggle" } as Item,
+  off: { label: "Open at login", checked: false, action: "toggle" } as Item,
+  on: { label: "Open at login", checked: true, action: "toggle" } as Item,
   waiting: { label: "Allow Facilitator in System Settings", checked: false, action: "settings" } as Item,
-  skip: { label: "Open at Login", checked: false, action: "skip" } as Item,
+  skip: { label: "Open at login", checked: false, action: "skip" } as Item,
 };
 
 // card-logic.js with a document that builds nothing, and the row made as the board's page makes it
@@ -47,7 +47,7 @@ function made(login: { get(): Promise<Item | null>; set(on: boolean): Promise<It
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   const [row, input, allow, note] = [fake(), fake(), fake(), fake()];
   const api: { read(): Promise<void> } = vm.runInContext("loginRow", context)({ row, input, allow, note, login });
-  const words: { help: string; waiting: string } = vm.runInContext("({ help: LOGIN_HELP, waiting: LOGIN_WAITING })", context);
+  const words: { waiting: string } = vm.runInContext("({ waiting: LOGIN_WAITING })", context);
   return { row, input, allow, note, api, words };
 }
 
@@ -70,23 +70,23 @@ test("the row is there only where the app's bridge has the call", () => {
   assert.equal(made(null).row.hidden, true, "a browser has no app to log in");
 });
 
-test("a reading paints the switch from the app's item, with the row's one line under its name", async () => {
+test("a reading paints the switch from the app's item, with no line under its name", async () => {
   const page = made(bridge(ITEMS.on));
   await page.api.read();
   assert.equal(page.input.checked, true);
   assert.equal(page.input.disabled, false);
   assert.equal(page.input.hidden, false);
   assert.equal(page.allow.hidden, true);
-  assert.equal(page.note.textContent, page.words.help);
+  assert.equal(page.note.textContent, "");
   const off = made(bridge(ITEMS.off));
   await off.api.read();
   assert.equal(off.input.checked, false);
-  assert.equal(off.note.textContent, off.words.help);
+  assert.equal(off.note.textContent, "");
 });
 
 test("the row's words are the plain ones", () => {
   const { words } = made(null);
-  assert.equal(words.help, "Starts Facilitator when you log in to your Mac.");
+  assert.equal(made(null).note.textContent, "", "the row has no help line of its own");
   assert.equal(words.waiting, "macOS is waiting for you to allow Facilitator.");
 });
 
@@ -137,7 +137,7 @@ test("a press the app did not answer puts back what was shown", async () => {
     page.input.checked = true;
     await page.input.fire("change");
     assert.equal(page.input.checked, false, "the switch stays on a setting the app did not take");
-    assert.equal(page.note.textContent, page.words.help);
+    assert.equal(page.note.textContent, "");
   }
 });
 
@@ -186,22 +186,22 @@ test("General is the first section of the Mac board's settings, named General", 
   assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  general: '/, "General has no icon for the section list");
 });
 
-test("General holds exactly four rows, in order: Open at Login, Check for updates, Updates, then Phone app", () => {
+test("General holds exactly four rows, in order: Open at login, Check for updates automatically, Version, then Phone app", () => {
   const rows = [...GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)];
   assert.equal(rows.length, 4, "General holds something besides the four rows");
   const at = (needle: string) => { const i = GENERAL.html.indexOf(needle); assert.ok(i >= 0, "missing " + needle); return i; };
   assert.ok(at('id="setloginrow"') < at('id="setlogin"'));
-  assert.ok(at('id="setlogin"') < at('id="setupdates"'), "Check for updates is not after Open at Login");
-  assert.ok(at('id="setupdates"') < at('id="setcheckrow"'), "Updates is not after Check for updates");
+  assert.ok(at('id="setlogin"') < at('id="setupdates"'), "Check for updates automatically is not after Open at login");
+  assert.ok(at('id="setupdates"') < at('id="setcheckrow"'), "Version is not after Check for updates automatically");
   assert.ok(at('id="setversion"') < at('id="setchecknote"') && at('id="setchecknote"') < at('id="setcheck"'));
-  assert.ok(at('id="setcheck"') < at('id="setphonerow"'), "Phone app is not after Updates");
+  assert.ok(at('id="setcheck"') < at('id="setphonerow"'), "Phone app is not after Version");
   assert.ok(at('id="setphonerow"') < at('id="setphone"'));
-  assert.match(GENERAL.html, /<span>Open at Login<\/span>/);
-  assert.match(GENERAL.html, /<span>Check for updates<\/span>/);
-  assert.match(GENERAL.html, /<span>Updates<\/span>/);
+  assert.match(GENERAL.html, /<span>Open at login<\/span>/);
+  assert.match(GENERAL.html, /<span>Check for updates automatically<\/span>/);
+  assert.match(GENERAL.html, /<span>Version<\/span>/);
   assert.match(GENERAL.html, /<span>Phone app<\/span>/);
-  assert.match(GENERAL.html, /<button type="button" id="setphone" class="sp-btn">Set up your phone<\/button>/);
-  assert.match(GENERAL.html, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check for Updates<\/button>/);
+  assert.match(GENERAL.html, /<button type="button" id="setphone" class="sp-btn">Set Up<\/button>/);
+  assert.match(GENERAL.html, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check Now<\/button>/);
   assert.match(GENERAL.html, /<button type="button" id="setloginallow" class="sp-btn" hidden>Allow Facilitator in System Settings<\/button>/);
 });
 
@@ -214,7 +214,7 @@ test("the Mac-only rows are hidden until the page finds the app's bridge; the au
   assert.match(CSS, /\.sp-pane \.setrow\.setcheckrow\[hidden\], \.sp-pane \.setrow\.setloginrow\[hidden\], \.sp-pane \.setrow\.setphonerow\[hidden\]\{display:none\}/);
 });
 
-test("the moved rows are gone from Improvements, which keeps Share Feedback and the usage counts", () => {
+test("the moved rows are gone from Improvements, which keeps Send feedback and the usage counts", () => {
   const improvements = MAC_SECTIONS.find(s => s.id === "improvements")!.html;
   assert.doesNotMatch(improvements, /setupdates|setcheck|setversion|Check for updates|Check for Updates/);
   assert.match(improvements, /id="fbbox"/);
@@ -225,7 +225,7 @@ test("the moved rows are gone from Improvements, which keeps Share Feedback and 
 
 test("the phone's drawer has a General section first, with the two rows that mean something on a phone and no Open at Login", () => {
   const drawer = between(PHONE, '<div id="setsrc">', '<div id="setfoot">');
-  assert.doesNotMatch(drawer, /setlogin|Open at Login/, "Open at Login starts the app on the Mac and means nothing on a phone");
+  assert.doesNotMatch(drawer, /setlogin|Open at login/i, "Open at Login starts the app on the Mac and means nothing on a phone");
   assert.deepEqual(sections(drawer).map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "experimental", "diagnostics"]);
   assert.equal(sections(drawer)[0].label, "General");
   // and the full list of what it holds is phone-general-section.test.cts's
@@ -239,7 +239,7 @@ test("nothing purple in General or its styles", () => {
 });
 
 test("the board's page reads the version label, wires both rows and reads the login setting when Settings opens or the window comes forward", () => {
-  assert.match(BOARD, /document\.getElementById\("setversion"\)\.textContent = "You are on " \+ versionLabel;/);
+  assert.match(BOARD, /document\.getElementById\("setversion"\)\.textContent = versionLabel;/);
   assert.match(BOARD, /const versionLabel = String\(document\.getElementById\("npversion"\)\.textContent \|\| ""\)\.trim\(\);/);
   assert.match(BOARD, /login: window\.facilitatorApp && window\.facilitatorApp\.login \? window\.facilitatorApp\.login : null/);
   assert.match(BOARD, /window\.addEventListener\("facilitator-login-changed", \(\) => \{ appLogin\.read\(\); \}\);/);
