@@ -235,7 +235,7 @@ test("the pencil is gone, the edit code is kept, and the speaker is a glass circ
 
     // edit mode itself still works when something asks for it
     await page.evaluate(() => setEditMode(true));
-    await page.waitForSelector('.rkill[data-region="clockbox"]', { visible: true });
+    await page.waitForSelector('.rkill[data-region="tickets"]', { visible: true });
     assert.equal(await page.evaluate(() => document.body.classList.contains("editmode")), true);
     await page.evaluate(() => setEditMode(false));
     assert.equal(await page.evaluate(() => document.body.classList.contains("editmode")), false);

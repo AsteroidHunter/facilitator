@@ -395,6 +395,7 @@ function phone(kept: any[] = [], macHost = false) {
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {}, drawerNote() {},
     lastRev: null, poll() {}, lastState: null, renderTickets() {},
     sendHoldPress: (box: string, op: string) => calls.push(["hold", box, op]), sendHoldDone() {},
+    composeBack() {},   // the line a send moved at the press, stepped back (compose-lines-unit.test.cts)
     captureSentView: () => () => false, holdListOrder: (id: string) => calls.push(["order", id]), hist: null, histExit() {},
     ensureCard: (id: string) => ctx.els[id] || null, draftSave() {},
     macHost,

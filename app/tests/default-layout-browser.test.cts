@@ -1,6 +1,7 @@
-// A clean browser sees the clock, the ticket list and the card at the places and
-// sizes the board's default layout names, a newly opened project starts the same
-// way, and an older browser keeps the visibility and the layout it already had.
+// A clean browser sees the ticket list and the card at the places and sizes the
+// board's default layout names (the list's top and height are the script's: 73.4
+// percent of the window's height, centred on the card), a newly opened project
+// starts the same way, and an older browser keeps the visibility and the layout it already had.
 // The layout is the board's (settings.json, through board-settings.js): each
 // case starts the board's settings empty and plants what an older browser had
 // saved in that browser's own storage, which the one-time copy then hands to
@@ -19,18 +20,16 @@ const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const SHOTS = process.env.FACILITATOR_LAYOUT_SHOTS || path.join(tmpdir(), "facilitator-default-layout-shots");
-const REGIONS = ["clockbox", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox", "rail", "main"];
-const THREE = ["clockbox", "tickets", "main"];
-// the default places and sizes in stage pixels, the stage being 1440 by 900
+const REGIONS = ["tickets", "magic1", "magic2", "magic3", "magic4", "goalbox", "rail", "main"];
+const TWO = ["tickets", "main"];
+// the default places and sizes in stage pixels, the stage being 1440 by 900. the list's left and
+// width are the stylesheet's; its top and height are seated on the card (seatTicketBox, below)
 const DEFAULT_RECTS = {
-  clockbox:{ x:28.8, y:28.8, w:218.88, h:103.68 },
-  tickets:{ x:40.32, y:172.8, w:362.88, h:512.64 },
+  tickets:{ x:40.32, w:362.88 },
   main:{ x:460.8, y:51.84, w:518.4, h:766.08 },
 };
 // the same arrangement written out as a saved layout, with the other boxes put away
 const SAVED_SAME_AS_DEFAULT = {
-  "pos.facilitator.clockbox":JSON.stringify({ x:28.8, y:28.8 }),
-  "size.facilitator.clockbox":JSON.stringify({ w:218.88, h:103.68 }),
   "pos.facilitator.tickets":JSON.stringify({ x:40.32, y:172.8 }),
   "size.facilitator.tickets":JSON.stringify({ w:362.88, h:512.64 }),
   "pos.facilitator.main":JSON.stringify({ x:460.8, y:51.84 }),
@@ -99,8 +98,10 @@ async function stageRects(page: import("puppeteer-core").Page){
     const stage = document.getElementById("stage")!.getBoundingClientRect();
     const scale = stage.width / 1440;
     const out: Record<string, any> = { scale };
-    for (const id of ["clockbox", "tickets", "main"]){
-      const r = document.querySelector(id === "main" ? "main" : "#" + id)!.getBoundingClientRect();
+    for (const id of ["tickets", "main", "magic2"]){
+      const found = document.querySelector(id === "main" ? "main" : "#" + id);
+      if (!found) continue;
+      const r = found.getBoundingClientRect();
       out[id] = { x:(r.x - stage.x) / scale, y:(r.y - stage.y) / scale, w:r.width / scale, h:r.height / scale };
     }
     return out;
@@ -108,9 +109,19 @@ async function stageRects(page: import("puppeteer-core").Page){
 }
 function assertRects(actual: Record<string, Record<string, number>>, expected: Record<string, Record<string, number>>, label: string){
   for (const id of Object.keys(expected))
-    for (const k of ["x", "y", "w", "h"])
+    for (const k of Object.keys(expected[id]))
       assert.ok(Math.abs(actual[id][k] - expected[id][k]) < 0.1,
         `${label}: ${id}.${k} is ${actual[id][k]}, expected ${expected[id][k]}`);
+}
+// the ticket list as the script seats it (seatTicketBox): 73.4 percent of the window's height, its
+// middle on the card's middle (the window's own pixels, so the stage's scale does not matter)
+async function assertListSeated(page: import("puppeteer-core").Page, label: string){
+  const seat = await page.evaluate(() => {
+    const list = document.getElementById("tickets")!.getBoundingClientRect(), card = document.querySelector("main")!.getBoundingClientRect();
+    return { share:list.height / innerHeight, apart:(list.top + list.bottom) / 2 - (card.top + card.bottom) / 2 };
+  });
+  assert.ok(Math.abs(seat.share - 0.734) < 0.001, `${label}: the list is ${seat.share} of the window's height, expected 0.734`);
+  assert.ok(Math.abs(seat.apart) < 0.05, `${label}: the list's middle is ${seat.apart}px from the card's`);
 }
 async function assertVisible(page: import("puppeteer-core").Page, expected: string[]){
   const actual = await visibleRegions(page);
@@ -169,16 +180,18 @@ after(async () => {
   if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive:true, force:true });
 });
 
-test("fresh and newly opened projects show three regions; a restored region persists", async () => {
+test("fresh and newly opened projects show two regions; a restored region persists", async () => {
   const { context, page } = await openBoard();
   try {
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
     assertRects(await stageRects(page), DEFAULT_RECTS, "fresh board");
+    await assertListSeated(page, "fresh board");
     await page.screenshot({ path:path.join(SHOTS, "fresh-board.png") });
     firstProject = await makeProject("Fresh Project");
     await selectProject(page, firstProject);
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
     assertRects(await stageRects(page), DEFAULT_RECTS, "new project");
+    await assertListSeated(page, "new project");
     await page.screenshot({ path:path.join(SHOTS, "new-project.png") });
     // Edit mode now shows only the boxes that are on screen: a removed box is
     // not resurrected as a faint ghost, and the in-canvas restore cross was
@@ -188,15 +201,15 @@ test("fresh and newly opened projects show three regions; a restored region pers
       settingsStore.setItem("show." + project + ".magic2", "1");
       applySavedLayout();
     }, firstProject);
-    await assertVisible(page, ["clockbox", "tickets", "magic2", "main"]);
+    await assertVisible(page, ["tickets", "magic2", "main"]);
     await settled(page);
     assert.equal((await boardSettings())["show." + firstProject + ".magic2"], "1", "the reveal did not reach the board");
     await page.reload({ waitUntil:"domcontentloaded" });
     await page.waitForFunction(() => document.body.classList.contains("layout-ready") && lastState);
     await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
-    await assertVisible(page, ["clockbox", "tickets", "magic2", "main"]);
+    await assertVisible(page, ["tickets", "magic2", "main"]);
     await selectProject(page, "facilitator");
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
   } finally { await context.close(); }
 });
 
@@ -204,8 +217,9 @@ test("the default layout holds its places and sizes at other window sizes", asyn
   for (const [width, height] of [[1512, 982], [1280, 800], [1920, 1080]]){
     const { context, page } = await openBoard(null, { width, height });
     try {
-      await assertVisible(page, THREE);
+      await assertVisible(page, TWO);
       assertRects(await stageRects(page), DEFAULT_RECTS, width + "x" + height);
+      await assertListSeated(page, width + "x" + height);
       await page.screenshot({ path:path.join(SHOTS, `fresh-${width}x${height}.png`) });
     } finally { await context.close(); }
   }
@@ -216,18 +230,18 @@ test("a saved layout wins over the default and is not rewritten", async () => {
   // places are on star lines (whole steps, here the drawing's own lines) and sizes are whole cells
   const saved = {
     ...rest,
-    "pos.facilitator.clockbox":JSON.stringify({ x:86.4, y:97.92 }),
-    "size.facilitator.clockbox":JSON.stringify({ w:241.92, h:115.2 }),
+    "pos.facilitator.magic2":JSON.stringify({ x:86.4, y:97.92 }),
+    "size.facilitator.magic2":JSON.stringify({ w:241.92, h:115.2 }),
     "pos.facilitator.main":JSON.stringify({ x:570.24, y:63.36 }),
     "hide.facilitator.tickets":"1",
     "show.facilitator.magic2":"1",
   };
   const { context, page } = await openBoard(saved);
   try {
-    await assertVisible(page, ["clockbox", "magic2", "main"]);
+    await assertVisible(page, ["magic2", "main"]);
     const rects = await stageRects(page);
     assertRects(rects, {
-      clockbox:{ x:86.4, y:97.92, w:241.92, h:115.2 },
+      magic2:{ x:86.4, y:97.92, w:241.92, h:115.2 },
       main:{ x:570.24, y:63.36, w:518.4, h:766.08 },
     }, "saved layout");
     const kept = await page.evaluate(keys => keys.map(k => settingsStore.getItem(k)), Object.keys(saved));
@@ -243,8 +257,9 @@ test("a saved layout wins over the default and is not rewritten", async () => {
 test("a saved layout equal to the default looks the same as the default", async () => {
   const { context, page } = await openBoard(SAVED_SAME_AS_DEFAULT);
   try {
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
     assertRects(await stageRects(page), DEFAULT_RECTS, "saved copy of the default");
+    await assertListSeated(page, "saved copy of the default");
   } finally { await context.close(); }
 });
 
@@ -254,19 +269,19 @@ test("existing browser keeps visible regions while its future project gets the n
     "pos.facilitator.goalbox":JSON.stringify({ x:1158, y:742 }),
   });
   try {
-    await assertVisible(page, ["clockbox", "tickets", "magic1", "magic3", "goalbox", "rail", "main"]);
+    await assertVisible(page, ["tickets", "magic1", "magic3", "goalbox", "rail", "main"]);
     await page.screenshot({ path:path.join(SHOTS, "legacy-board.png") });
     await selectProject(page, firstProject);
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
     const laterProject = await makeProject("Later Project");
     await selectProject(page, laterProject);
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
     assertRects(await stageRects(page), DEFAULT_RECTS, "legacy browser, new project");
     await page.screenshot({ path:path.join(SHOTS, "legacy-new-project.png") });
     await page.reload({ waitUntil:"domcontentloaded" });
     await page.waitForFunction(() => document.body.classList.contains("layout-ready") && lastState);
     await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
   } finally { await context.close(); }
 });
 
@@ -277,7 +292,7 @@ test("a browser that already ran the first visibility pass keeps magic box 1 whe
     "size.facilitator.magic1":JSON.stringify({ w:276.48, h:138.24 }),
   });
   try {
-    await assertVisible(page, ["clockbox", "tickets", "magic1", "main"]);
+    await assertVisible(page, ["tickets", "magic1", "main"]);
     const rect: Record<string, number> = await page.evaluate(() => {
       const stage = document.getElementById("stage")!.getBoundingClientRect();
       const r = document.getElementById("magic1")!.getBoundingClientRect();
@@ -287,7 +302,7 @@ test("a browser that already ran the first visibility pass keeps magic box 1 whe
     for (const [k, v] of Object.entries({ x:97.92, y:650.88, w:276.48, h:138.24 }))
       assert.ok(Math.abs(rect[k] - v) < 0.1, `magic1.${k} is ${rect[k]}, expected ${v}`);
     await selectProject(page, firstProject);
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
   } finally { await context.close(); }
 });
 
@@ -296,7 +311,7 @@ test("a browser that hid magic box 1 keeps it hidden after the second visibility
     "layoutsync.1":"1", "layoutvisibility.1":"1", "hide.facilitator.magic1":"1",
   });
   try {
-    await assertVisible(page, THREE);
+    await assertVisible(page, TWO);
     assert.equal(await page.evaluate(() => settingsStore.getItem("show.facilitator.magic1")), null);
     assert.equal((await boardSettings())["show.facilitator.magic1"], undefined);
   } finally { await context.close(); }

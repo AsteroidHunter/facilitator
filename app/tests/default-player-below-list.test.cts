@@ -124,7 +124,7 @@ const SOURCE = [
   "this.apply = project => { activeProject = project; applySavedLayout(); };",
 ].join("\n");
 
-const IDS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"];
+const IDS = ["main", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"];
 
 function board(saved: Record<string, string>){
   const writes: unknown[][] = [], propertyCalls: unknown[][] = [];

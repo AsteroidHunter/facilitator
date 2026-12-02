@@ -1162,7 +1162,7 @@ function phoneOpenDrawer(id: string){
   openDrawer();
 }
 // the move control+shift+enter makes at once, and the send arrow's second press
-// makes: to the card that has waited longest, in the card's own workspace. a
+// makes: to the card that most recently started waiting, in the card's own workspace. a
 // caret in the row goes on into the next card's row, as a step carries it:
 // the box it was in is hidden with its card, and on a phone the keyboard
 // would go down with it
@@ -1546,6 +1546,9 @@ function failOp(op: PhoneOp, why: string, by?: string){
     const pick = op.refused ? stepPick(op) : "";
     if (pick) stepPickClear(op.box, pick);
     const el = els[op.box];
+    // the board's no is final: it will never count the message, so the box's line goes back now. a
+    // message the board has no record of may still be sent again, and waits for the cross
+    if (op.refused) composeBack(op.box, el, op);
     if (el) drawSent(el, op.box);
   }
   saveOps();
@@ -1735,6 +1738,7 @@ function takeBack(op: PhoneSendOp){
   const pick = stepPick(op);
   if (pick) stepPickClear(op.box, pick);
   const el = ensureCard(op.box);
+  composeBack(op.box, el, op);   // taken back: the board never counts it, so the box's line goes back
   if (!el) return;
   if (!pick){
     el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + op.text : op.text;
@@ -1759,6 +1763,7 @@ function takeBackFiles(rec: OutboxSend, back: OutboxBack){
   // the card's sends that waited behind it go now
   if (gone && opsStarted) runOps(laneOf(gone));
   const el = ensureCard(rec.box);
+  if (gone) composeBack(rec.box, el, gone);   // taken back: the board never counts it, so the box's line goes back
   if (!el) return;
   outboxReturn(el, rec.box, back);
   drawSent(el, rec.box);
@@ -1905,7 +1910,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     op.advance = opts.advance !== false;
     const motion = armSentMotion(el);
     el.ta.value = "";
-    composeTurn(id, el);   // a send gives the empty box its next line
+    composeTurn(id, el, op);   // a send gives the empty box its next line
     const rec = outboxStart(el, id, op.id, typed);   // the files go with the words, and keep uploading
     draftClear(id);     // and the kept draft with them
     el.tick();
@@ -1950,7 +1955,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const motion = /\S/.test(press.text) ? armSentMotion(el) : null;
     phoneDictation.wait(to, words => { fillHeldSend(op, held, words, place); });
     el.ta.value = "";
-    composeTurn(id, el);   // a send gives the empty box its next line
+    composeTurn(id, el, op);   // a send gives the empty box its next line
     trayTake(el);       // the files that went leave the tray with the words
     draftClear(id);     // and the kept draft with them
     el.tick();          // the square goes with the words, and the row falls back to one line
@@ -1995,7 +2000,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
   op.advance = opts.advance !== false;
   const motion = armSentMotion(el);
   el.ta.value = "";
-  composeTurn(id, el);   // a send gives the empty box its next line
+  composeTurn(id, el, op);   // a send gives the empty box its next line
   trayTake(el);       // the files that went leave the tray with the words
   draftClear(id);     // and the kept draft with them
   el.tick();          // the square goes with the words, and the row falls back to one line
@@ -2024,6 +2029,7 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
     sendHoldDone(id, op.id, false);
     if (phoneEnterAgain && phoneEnterAgain.op === op) clearPhoneEnterAgain(phoneEnterAgain);
     const own = els[id];
+    composeBack(id, own, op);   // the board never counts it: the box's line goes back
     if (own) drawSent(own, id);
     runOps(laneOf(op));
     return;

@@ -511,7 +511,7 @@ test("the pill takes every rule the speaker and the squid take: glass, size, hov
     "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn):hover{",
     "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn) svg{",
     "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill).pressed{",
-    "body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn){margin-left:3px}",
+    "body.focus .bar :is(#searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn){margin-left:3px}",
   ]) assert.ok(MAC.includes(rule), `${rule} is not in the Mac page`);
   assert.ok(MAC.includes('["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"]'), "the press script skips the pill");
 });

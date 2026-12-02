@@ -777,8 +777,8 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     ta.addEventListener("input", () => el.tick!());
     // Enter sends and Shift + Enter is a new line. Control + Shift + Enter
     // with the box empty only moves (composerEnter in index.html); with words
-    // in it, it sends them and stays, since the card that has waited longest is
-    // this one while it has questions left. Control + Enter alone is the system's
+    // in it, it sends them and stays, since the card that most recently started
+    // waiting is this one while it has questions left. Control + Enter alone is the system's
     ta.addEventListener("keydown", e => {
       const now = controlShiftEnter(e);
       if (e.key !== "Enter" || (e.shiftKey && !now) || e.altKey || e.isComposing || bareControlEnter(e)) return;
@@ -1171,8 +1171,8 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     if (blocked(next)) return;
     show(next);
   }
-  // Control + Shift + Enter: the card that has waited longest for the reader
-  // (jumpNextYellow in card-logic.js): the onboarding card while it has
+  // Control + Shift + Enter: the card that most recently started waiting for the
+  // reader (jumpNextYellow in card-logic.js): the onboarding card while it has
   // questions left, and then the last card
   function advance(){
     if (finished) return;

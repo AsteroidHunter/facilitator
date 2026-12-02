@@ -104,8 +104,8 @@ test("the star lines are every old line and one halfway between each two", () =>
   }
 });
 
-test("the four boxes each have a smallest and largest width and height", () => {
-  assert.deepEqual(Object.keys(RESIZE_LIMITS).sort(), ["clockbox", "magic1", "main", "tickets"]);
+test("the three boxes each have a smallest and largest width and height", () => {
+  assert.deepEqual(Object.keys(RESIZE_LIMITS).sort(), ["magic1", "main", "tickets"]);
   const regions = /const REGION_SEL = "([^"]+)"/.exec(HTML)![1];
   for (const [id, lim] of Object.entries(RESIZE_LIMITS)){
     assert.ok(regions.includes(id === "main" ? "main" : "#" + id), id + " is a board region");
@@ -122,7 +122,6 @@ test("the limits are the sizes they were on the old grid", () => {
     main:     { minW: 30, maxW: 70, minH: 40, maxH: 76 },
     tickets:  { minW: 22, maxW: 46, minH: 16, maxH: 63 },
     magic1:   { minW: 16, maxW: 40, minH: 8,  maxH: 24 },
-    clockbox: { minW: 14, maxW: 34, minH: 7,  maxH: 16 },
   };
   for (const [id, lim] of Object.entries(OLD))
     for (const k of Object.keys(lim))
@@ -136,8 +135,6 @@ test("a drag past the largest size stops at the largest size", () => {
   assert.deepEqual(run(card, "se", 5000, 5000, "main"), { w: 140, h: 152 });
   const spot = box(13, 113, 48, 24);
   assert.deepEqual(run(spot, "se", 5000, 5000, "magic1"), { w: 80, h: 48 });
-  const clock = box(5, 5, 36, 18);
-  assert.deepEqual(run(clock, "se", 5000, 5000, "clockbox"), { w: 68, h: 32 });
 });
 
 test("a drag past the smallest size stops at the smallest size", () => {
@@ -146,8 +143,6 @@ test("a drag past the smallest size stops at the smallest size", () => {
   assert.deepEqual(run(card, "s", 0, -5000, "main"), { w: 92, h: 80 });
   const tik = box(11, 31, 62, 74);
   assert.deepEqual(run(tik, "se", -5000, -5000, "tickets"), { w: 44, h: 32 });
-  const clock = box(5, 5, 36, 18);
-  assert.deepEqual(run(clock, "se", -5000, -5000, "clockbox"), { w: 28, h: 14 });
 });
 
 test("inside the limits a drag still snaps to whole cells as before", () => {
@@ -222,14 +217,7 @@ test("today's default sizes sit inside the limits", () => {
     main: [frac("frame-w") * 1440, frac("frame-h") * 900],
     tickets: [frac("tik-w") * 1440, frac("tik-h") * 900],
     magic1: [frac("m1-w") * 1440, frac("m1-h") * 900],
-    clockbox: [frac("clock-w") * 1440, frac("clock-h") * 900],
   };
-  // the clock's set size has to hold three lines of its own text, the longest a
-  // date like "September 30th" in a monospace face about 0.6 of the font wide
-  const font = /#clockbox\{[^}]*font:500 (\d+)px\/([0-9.]+)/.exec(HTML);
-  assert.ok(font, "clock font found");
-  assert.ok(defaults.clockbox[0] >= 14 * 0.6 * Number(font[1]), "the clock is wide enough for its longest date");
-  assert.ok(defaults.clockbox[1] >= 3 * Number(font[1]) * Number(font[2]) - 1, "the clock is tall enough for its three lines");
   for (const [id, [w, h]] of Object.entries(defaults)){
     const lim = RESIZE_LIMITS[id];
     assert.ok(w >= lim.minW * G && w <= lim.maxW * G, id + " default width " + cells(w) + " cells");

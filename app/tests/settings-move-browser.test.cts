@@ -34,7 +34,7 @@ const execFileAsync = promisify(execFile);
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SHOTS = process.env.FACILITATOR_MOVE_SHOTS || path.join(os.tmpdir(), "facilitator-settings-move-shots");
 const VIEW = { width: 1440, height: 900 };
-const REGIONS = ["main", "clockbox", "tickets", "rail", "magic1", "magic2", "magic3", "magic4", "goalbox"];
+const REGIONS = ["main", "tickets", "rail", "magic1", "magic2", "magic3", "magic4", "goalbox"];
 const SCOPES = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-library-read user-library-modify";
 // what an older browser had kept for this board in its own storage
 const OLD: Record<string, string> = {
@@ -183,11 +183,11 @@ test("a board arranged on one port shows the same at the port it moved to, from 
     assert.equal(copied[key], OLD[key], `the one-time copy did not hand over ${key}`);
 
   // and the rest arranged live, through the page's own controls
-  const clock = await page.$eval("#clockbox", el => { const r = el.getBoundingClientRect(); return { x: r.x + 30, y: r.y + 20 }; });
+  const list = await page.$eval("#tickets", el => { const r = el.getBoundingClientRect(); return { x: r.x + 30, y: r.y + 20 }; });
   await page.keyboard.down("Alt");
-  await page.mouse.move(clock.x, clock.y);
+  await page.mouse.move(list.x, list.y);
   await page.mouse.down();
-  await page.mouse.move(clock.x + 150, clock.y, { steps: 10 });
+  await page.mouse.move(list.x + 150, list.y, { steps: 10 });
   await page.mouse.up();
   await page.keyboard.up("Alt");
   await page.evaluate(() => setEditMode(true));
@@ -207,7 +207,7 @@ test("a board arranged on one port shows the same at the port it moved to, from 
   assert.equal(before.regions.magic2.hidden, false);
   assert.equal(before.paper, "#e9efe4");
   assert.equal(before.format, true);
-  const dragged = JSON.parse((await (await fetch(oldOrigin + "/settings")).json()).values["pos.facilitator.clockbox"]);
+  const dragged = JSON.parse((await (await fetch(oldOrigin + "/settings")).json()).values["pos.facilitator.tickets"]);
   assert.ok(dragged.x > 100, "the drag did not reach the board: " + JSON.stringify(dragged));
   await page.screenshot({ path: path.join(SHOTS, `board-before-move-port-${base}.png`) });
 

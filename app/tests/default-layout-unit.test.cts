@@ -1,6 +1,7 @@
 // Browser-free pin for the layout set in the 2026-10-20 layout mock
-// as the board's starting layout: the clock, the ticket list and the
-// card at these places and sizes (stage points, the stage being 1440 by 900),
+// as the board's starting layout: the ticket list and the card at these
+// places and sizes (stage points, the stage being 1440 by 900; the list's top
+// and height are only where it first stands, the script seats it on the card),
 // every other box put away at its own starting place, and the card's magic box
 // at the size and gap set there. It reads the numbers out of the real
 // stylesheet and magic-box.js, and runs the real layoutSource, regionHidden and
@@ -8,19 +9,19 @@
 // fresh install would draw.
 //
 // What it guards:
-//   - the stylesheet's starting places and sizes are the set ones, for all nine
-//     boxes; the three on screen are whole edit steps with every edge on a star
+//   - the stylesheet's starting places and sizes are the set ones, for all eight
+//     boxes; the two on screen are whole edit steps with every edge on a star
 //     line, and onboarding.html's copy of them matches index.html.
 //   - the card's magic box, beside the starting card in the laptop's 1512 wide
 //     window, is 385.92 by 720 and stands 52.19 right of the card, level with
 //     its middle, and keeps that gap in a wider window.
 //   - a fresh install (nothing saved at all) and a new project (nothing saved for
-//     it, and nothing for the facilitator project either) show the clock, the
+//     it, and nothing for the facilitator project either) show the
 //     list and the card, hide the rest, and write no inline place or size, so the
 //     stylesheet's starting layout is what draws.
 //   - the settings change that gives an existing project this same layout, in the
 //     board's own key names and units, is accepted by the store and is what a new
-//     project then inherits, with the same three boxes shown.
+//     project then inherits, with the same two boxes shown.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -37,7 +38,6 @@ const STAGE_W = 1440, STAGE_H = 900;
 const LAYOUT: Record<string, DefaultLayoutBox> = {
   main: { x: 460.8, y: 51.84, w: 518.4, h: 766.08, hidden: false },
   tickets: { x: 40.32, y: 172.8, w: 362.88, h: 512.64, hidden: false },
-  clockbox: { x: 28.8, y: 28.8, w: 218.88, h: 103.68, hidden: false },
   rail: { x: 489.6, y: 858.24, w: 460.8, h: 23.04, hidden: true },
   magic1: { x: 113.472, y: 696.96, w: 279.936, h: 126.72, hidden: true },
   magic2: { x: 1077.12, y: 28.8, w: 311.04, h: 368.64, hidden: true },
@@ -50,7 +50,7 @@ const MAGIC = { width: 385.92, height: 720, gap: 52.19 };
 const SHOWN = Object.keys(LAYOUT).filter(id => !LAYOUT[id].hidden);
 const HIDDEN = Object.keys(LAYOUT).filter(id => LAYOUT[id].hidden);
 const CHOSEN = Object.fromEntries(SHOWN.map(id => [id, LAYOUT[id]]));
-const IDS = ["main", "clockbox", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"];
+const IDS = ["main", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"];
 const near = (a: number, b: number, label: string, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${label}: ${a} is not ${b}`);
 
 // the line that starts with this, so a GRID inside a function further up is
@@ -97,7 +97,6 @@ function sameRect(got: DefaultLayoutRect, want: DefaultLayoutRect, label: string
 function startOf(id: string) {
   if (id === "main") return rectFromSheet(HTML, "frame");
   if (id === "tickets") return rectFromSheet(HTML, "tik");
-  if (id === "clockbox") return rectFromSheet(HTML, "clock");
   if (id === "magic1") return rectFromSheet(HTML, "m1");
   if (id === "magic2") return rectFromSheet(HTML, "tg");
   if (id === "magic3") return rectFromSheet(HTML, "m2");
@@ -121,11 +120,11 @@ function startOf(id: string) {
   throw new Error("no starting place for " + id);
 }
 
-test("the stylesheet's starting places and sizes are the set layout, all nine boxes", () => {
+test("the stylesheet's starting places and sizes are the set layout, all eight boxes", () => {
   for (const id of IDS) sameRect(startOf(id), LAYOUT[id], id);
 });
 
-test("every starting edge of the three boxes on screen is on a star line and every size is whole steps", () => {
+test("every starting edge of the two boxes on screen is on a star line and every size is whole steps", () => {
   near(STEP, 5.76, "the edit step");
   const whole = (v: number, label: string) => { const n = v / STEP; near(n, Math.round(n), label + " " + v + " in steps"); };
   for (const [id, r] of Object.entries(CHOSEN)) {
@@ -200,7 +199,7 @@ function board(values: Record<string, string>): DefaultLayoutPage {
 }
 function shownIds(off: Record<string, boolean>) { return IDS.filter(id => off[id] === false); }
 
-test("a fresh install shows the clock, the list and the card from the stylesheet, nothing saved", () => {
+test("a fresh install shows the list and the card from the stylesheet, nothing saved", () => {
   const b = board({});
   b.sandbox.apply("facilitator");
   assert.deepEqual(shownIds(b.off).sort(), [...SHOWN].sort(), "shown");

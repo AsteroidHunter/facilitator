@@ -790,7 +790,7 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   assert.match(ONBOARDING, /\.reply \.obstars\{display:block; text-align:center;/);
   assert.equal(FINISH, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0backspace** to mark this card done and open your board.");
   assert.doesNotMatch(fin.say!, /\{meta|arrow/i, "the meta note is on the card");
-  // only the last card ends the run: the done key, the cross and the jump to the card waiting longest all go to it
+  // only the last card ends the run: the done key, the cross and the jump to the card that most recently started waiting all go to it
   assert.deepEqual(out(CARDS.filter(c => c.closing).map(c => c.id)), ["fin"]);
   assert.ok(ONBOARDING.includes('render(el, [spec.say, spec.closing ? FINISH : spec.next || NEXT].join("\\n\\n"));'));
   assert.ok(ONBOARDING.includes('if (spec.closing) el.x.addEventListener("click", finish);'));
@@ -826,7 +826,7 @@ test("the last card shows the board's speaker, bug and squid buttons, the speake
   // where the board's bar puts them: its inset, 40px height with 1px and 6px padding, 8px gap, 32px circles,
   // and 3px more before the bug and the squid
   assert.ok(MAC.includes("body.focus .bar{height:40px; padding:1px 0 6px; gap:8px}"));
-  assert.ok(MAC.includes("body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn){margin-left:3px}"));
+  assert.ok(MAC.includes("body.focus .bar :is(#searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn){margin-left:3px}"));
   assert.match(MAC, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn\)\{\s*flex:none; position:relative; box-sizing:border-box; width:32px; height:32px;/);
   assert.match(rule("#obbar"), /position:fixed; top:var\(--app-inset\); right:var\(--app-inset\); height:40px; padding:1px 0 6px;\s*border-bottom:1px solid transparent; display:flex; align-items:center; gap:8px;/);
   assert.ok(MAC.includes("border-bottom-color:transparent; border-bottom-width:1px;"), "the board's bar lost its clear bottom row");
