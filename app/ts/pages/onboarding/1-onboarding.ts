@@ -49,12 +49,10 @@ function watchBand(el: CardParts){
     el.box.style.setProperty("--boxband", band + "px");
   };
   el.bandWrite = write;
-  if (window.ResizeObserver){
-    const ro = new ResizeObserver(write);
-    ro.observe(el.pendwrap);
-    ro.observe(el.replyview);
-    if (el.replyview.parentElement) ro.observe(el.replyview.parentElement);
-  }
+  const ro = new ResizeObserver(write);
+  ro.observe(el.pendwrap);
+  ro.observe(el.replyview);
+  if (el.replyview.parentElement) ro.observe(el.replyview.parentElement);
   write();
 }
 // riseBand and watchRise: the fade at the head of a scroller, as far as it has scrolled
@@ -167,7 +165,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const read = () => tickBands(pane);
   pane.addEventListener("scroll", read, { passive: true });
   new MutationObserver(read).observe(pane, { childList: true });
-  if (window.ResizeObserver) new ResizeObserver(read).observe(pane);
+  new ResizeObserver(read).observe(pane);
   read();
 }
 
@@ -182,9 +180,6 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const HINT_SPOTS = ["reply", "title", "box", "bar"];
   const asked = new URLSearchParams(location.search).get("hint") || (/hint=(\w+)/.exec(location.hash) || [])[1];
   const HINT = HINT_SPOTS.includes(asked) ? asked : "reply";
-  // the four chips a card in Doing wears, drawn; only the last card's cross
-  // is wired, to the done it makes on the board
-  const SHOW_CHIPS = true;
   // the card from which on the board's ticket list stands beside the card
   const BOARD_FROM = "onboard";
   // the card the ticket list first fades in on, and stays from
@@ -577,7 +572,6 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const box = h("article", "box");
     box.id = "box-" + spec.id;   // the spinner reads its card's id after "box-"
     const topbar = h("div", "topbar");
-    if (!SHOW_CHIPS) topbar.classList.add("obbare");
     const barHint = h("span", "obbarhint");
     // the reply history (in index.html): hidden until the card has an
     // older reply to step back to
@@ -1373,16 +1367,10 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       const wr = w.getBoundingClientRect();
       m = { asc: p.getBoundingClientRect().bottom - wr.top };
       d.remove();
-      let fbA = NaN, fbD = NaN, capH = NaN;
-      try {
-        mctx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-        const tm = mctx.measureText("H");
-        fbA = tm.fontBoundingBoxAscent; fbD = tm.fontBoundingBoxDescent;
-        capH = tm.actualBoundingBoxAscent;
-      } catch (e) {}
-      if (fbA > 0 && fbD >= 0){ m.fbA = fbA; m.fbD = fbD; }
-      else { m.fbA = m.asc; m.fbD = parseFloat(cs.fontSize) * 1.18 - m.asc; }
-      m.capH = capH > 0 ? capH : parseFloat(cs.fontSize) * 0.7;
+      mctx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+      const tm = mctx.measureText("H");
+      m.fbA = tm.fontBoundingBoxAscent; m.fbD = tm.fontBoundingBoxDescent;
+      m.capH = tm.actualBoundingBoxAscent;
       if (!document.fonts || document.fonts.status === "loaded") mcache.set(key, m);
       return m;
     }
