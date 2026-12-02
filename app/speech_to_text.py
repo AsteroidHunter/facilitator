@@ -2,10 +2,12 @@
 sessions its pages open (the speech routes in server.py).
 
 While a page listens it sends the board its microphone's audio in short
-pieces, and the board streams them to the provider with the key it keeps in
-settings.json; the words the provider sends back go to the page in the
-answers to those pieces. The key never leaves the Mac except to the provider,
-and nothing heard is kept: no audio and no words are written anywhere, and a
+pieces, and the board streams them to the provider with a token the
+Facilitator app makes for that one session, good for 60 seconds (the board
+holds no key: the keys are in the app, speech_line.py is the board's end of
+the line the app opens to it); the words the provider sends back go to the
+page in the answers to those pieces. The key never reaches the board, and
+nothing heard is kept: no audio and no words are written anywhere, and a
 log line says only the provider, the card, how long, how many bytes and how a
 session ended. The one thing held at all is in the board's memory alone: the
 words a page has not said it has (a stall's last words, and the words of an end
@@ -32,10 +34,12 @@ A provider is one entry in PROVIDERS, with
                     a provider's list is the only place its models are named:
                     the routes, the Mac page and the phone's drawer all read it
                     (GET /speech), and model_of gives the one a session runs
-  check_key(key)    "ok", or the kind below the provider answered with, asked
-                    with a call that makes no audio and costs nothing
-  open(key, model)  a Stream, its connection already being made, on the model
-                    (a value of models, never anything else)
+  open(source, model)
+                    a Stream, its connection already being made, on the model
+                    (a value of models, never anything else). source(provider
+                    name) is awaited for the session's token, as (token, None)
+                    or (None, kind): the Stream asks it first, then opens the
+                    socket with the token in its address and no key anywhere
 
 A Stream takes audio (send) from the moment it is made, holding what comes
 before its connection is open; it is told when no more is coming (finish, its
@@ -48,25 +52,25 @@ ended.
 The kinds a provider's failure is answered as, which the pages turn into their
 own words: refused (the provider does not take the key), no-credit (the
 account has run out), unreachable (the provider could not be reached, answered
-with a server error or dropped the connection) and failed (anything else).
+with a server error or dropped the connection), no-app (the Facilitator app
+that holds the keys did not answer within speech_line.NO_APP_WAIT) and failed (anything
+else).
 
-Adding a provider is one adapter class here with its models, check_key and
-open, its stand-in in the tests, and one row in PROVIDERS.
+Adding a provider is one adapter class here with its models and open, its
+token call in the app (desktop/electron/ts/pure/speech-mint.ts), its stand-in
+in the tests, and one row in PROVIDERS.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
-import http.client
 import json
 import os
 import re
 import secrets
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 
 import ws_client
 
@@ -83,7 +87,6 @@ HELD_MAX = int(TOTAL_END * AUDIO_RATE * 2)      # bytes a stream holds before th
                                     # can pass it on (a phone that kept its pieces through a bad link, and sends
                                     # them all at once) is never dropped; about 9.9 MB, two sessions at most
 CONNECT_TIMEOUT = 10.0              # seconds to open the provider's connection
-CHECK_TIMEOUT = 10.0                # seconds to check a key
 ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
 FINISH = object()                   # the mark, in a stream's outgoing queue, that no more audio comes
 UNDECODED_END = 50                  # Opus packets in a row that give no sound (1 s of audio) before the session is
@@ -116,12 +119,6 @@ def model_of(provider, saved) -> str | None:
         if value == saved:
             return value
     return default_model(provider)
-
-
-def key_mark(key: str) -> str:
-    """A short fingerprint of a key, to tell whether the key a session used is
-    still the one kept, without holding the key itself."""
-    return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 class Stream:
@@ -207,10 +204,12 @@ class Stream:
 # https://docs.cartesia.ai/build-with-cartesia/stt/older-models.md
 # https://docs.cartesia.ai/use-the-api/stt/compare-endpoints.md
 #
-# The key is checked by minting an access token (POST /access-token, with the
-# stt grant, for CARTESIA_CHECK_SECONDS): it needs a key Cartesia takes, makes
-# no audio, and is none of the things Cartesia charges credits for (model
-# usage: text to speech, speech to text, infill, agents).
+# The board holds no key. The app makes the session's access token (POST
+# /access-token, the stt grant, 60 seconds: desktop/electron/ts/pure/speech-mint.ts),
+# and the socket takes it as access_token in its query, the way Cartesia
+# documents for a short-lived token, with no key header. A token call needs a key
+# Cartesia takes, makes no audio, and is none of the things Cartesia charges credits
+# for (model usage: text to speech, speech to text, infill, agents).
 # https://docs.cartesia.ai/api-reference/auth/access-token.md
 # https://docs.cartesia.ai/pricing.md
 #
@@ -229,7 +228,6 @@ CARTESIA_VERSION = "2026-08-14"
 # whole. Cartesia allows 640 to 11200 and defaults to 5600. A release does
 # not wait out the pause: the close command flushes the phrase being heard.
 CARTESIA_TURN_END_MS = 2000
-CARTESIA_CHECK_SECONDS = 10     # the life of the access token the key check mints
 
 
 def _kind(status: int | None, code: str | None) -> str:
@@ -244,35 +242,23 @@ def _kind(status: int | None, code: str | None) -> str:
     return "failed"
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect is answered as the refusal it came as: urllib would send the
-    key's header on to wherever it pointed."""
-
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-# straight to the provider: no proxy from the environment, no redirect followed
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-
-
-def _check_call(request: urllib.request.Request) -> str:
-    """A provider's key check, made: "ok" when it answered 2xx, and otherwise
-    the kind it failed as, from the status and the error code it sent."""
+async def _token(stream: Stream, source, name: str) -> str | None:
+    """The session's token from source (awaited for the provider's name), or
+    None after failing the stream with the kind the source gave: refused,
+    no-credit, unreachable, no-app or failed. A source that raises, or that
+    gives neither a token nor a kind, is failed. The token is held no longer
+    than the connect step that follows, and written nowhere."""
     try:
-        with _OPENER.open(request, timeout=CHECK_TIMEOUT) as answer:
-            answer.read(4096)       # the token, which is not wanted
-            return "ok"
-    except urllib.error.HTTPError as refused:
-        try:
-            body = refused.read(4096)
-        except (OSError, http.client.HTTPException):
-            body = b""
-        finally:
-            refused.close()
-        return _kind(refused.code, _error_code(body))
-    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
-        return "unreachable"
+        token, kind = await source(name)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        stream._fail("failed", step="token", error=type(error).__name__)
+        return None
+    if isinstance(token, str) and token:
+        return token
+    stream._fail(kind if kind in ("refused", "no-credit", "unreachable", "no-app") else "failed", step="token")
+    return None
 
 
 class Cartesia:
@@ -285,34 +271,29 @@ class Cartesia:
     def base() -> str:
         return (os.environ.get("FACILITATOR_SPEECH_CARTESIA_URL") or CARTESIA_URL).rstrip("/")
 
-    def socket_url(self, model: str | None = None) -> str:
+    def socket_url(self, model: str | None = None, token: str | None = None) -> str:
+        """The socket's address on a model, with the session's token in its
+        query when one is given (never logged: only the connect step has it)."""
         base = self.base()
         scheme, _, rest = base.partition("://")
         return (("wss" if scheme == "https" else "ws") + "://" + rest + "/stt/turns/websocket"
                 + f"?model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
-                + f"&cartesia_version={CARTESIA_VERSION}&turn_end_timeout_ms={CARTESIA_TURN_END_MS}")
+                + f"&cartesia_version={CARTESIA_VERSION}&turn_end_timeout_ms={CARTESIA_TURN_END_MS}"
+                + (f"&access_token={urllib.parse.quote(token, safe='')}" if token else ""))
 
-    async def check_key(self, key: str) -> str:
-        return await asyncio.to_thread(self._check, key)
-
-    def _check(self, key: str) -> str:
-        return _check_call(urllib.request.Request(
-            self.base() + "/access-token", method="POST",
-            data=json.dumps({"grants": {"stt": True}, "expires_in": CARTESIA_CHECK_SECONDS}).encode(),
-            headers={"Authorization": "Bearer " + key, "Cartesia-Version": CARTESIA_VERSION,
-                     "Content-Type": "application/json"}))
-
-    def open(self, key: str, model: str | None = None) -> Stream:
+    def open(self, source, model: str | None = None) -> Stream:
         stream = Stream()
-        stream._task = asyncio.ensure_future(self._run(stream, key, model))
+        stream._task = asyncio.ensure_future(self._run(stream, source, model))
         return stream
 
-    async def _run(self, stream: Stream, key: str, model: str | None = None) -> None:
+    async def _run(self, stream: Stream, source, model: str | None = None) -> None:
         connection = None
         try:
+            token = await _token(stream, source, self.name)
+            if token is None:
+                return
             try:
-                connection = await ws_client.connect(self.socket_url(model), [("X-API-Key", key)],
-                                                     timeout=CONNECT_TIMEOUT)
+                connection = await ws_client.connect(self.socket_url(model, token), (), timeout=CONNECT_TIMEOUT)
             except ws_client.Refused as refused:
                 stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status,
                              code=_error_code(refused.body))
@@ -323,7 +304,7 @@ class Cartesia:
             except ws_client.Unavailable:
                 stream._fail("failed", reason="wsproto")
                 return
-            del key
+            del token
             sending = asyncio.ensure_future(self._send(stream, connection))
             try:
                 await self._read(stream, connection)
@@ -433,10 +414,12 @@ class Cartesia:
 # five minutes of audio are buffered ahead of it, which the pages' pieces never
 # reach, so this adapter does not pace what it sends.
 #
-# The key is checked by minting a temporary streaming token (POST /v1/token on
-# the token host, with the key in Authorization as a session's own is): it needs
-# a key AssemblyAI takes, opens no session and so sends no audio, and
-# streaming is billed by how long a session's socket is open.
+# The board holds no key. The app makes the session's temporary streaming token
+# (POST /v1/token on the token host, the key in Authorization, 60 seconds:
+# desktop/electron/ts/pure/speech-mint.ts), and the socket takes it as token in
+# its query, with no key header. A token call needs a key AssemblyAI takes,
+# opens no session and so sends no audio, and streaming is billed by how long a
+# session's socket is open.
 # https://assemblyai.com/docs/temporary-tokens.md
 # https://www.assemblyai.com/pricing
 #
@@ -451,11 +434,9 @@ class Cartesia:
 # could not read or an inactivity timeout), 3007 and 3008 (a session past three
 # hours) are failed. A handshake it refuses with an HTTP status is answered as
 # Cartesia's is, and a connection that simply stops is unreachable.
-ASSEMBLYAI_STREAM_URL = "https://streaming.assemblyai.com"   # FACILITATOR_SPEECH_ASSEMBLYAI_URL replaces both; only tests set it
-ASSEMBLYAI_TOKEN_URL = "https://token.assemblyai.com"
+ASSEMBLYAI_STREAM_URL = "https://streaming.assemblyai.com"   # FACILITATOR_SPEECH_ASSEMBLYAI_URL replaces it; only tests set it
 ASSEMBLYAI_CHUNK = AUDIO_RATE * 2 // 10         # bytes in 100 ms of audio
 ASSEMBLYAI_CHUNK_LEAST = AUDIO_RATE * 2 // 20   # bytes in 50 ms: the shortest last piece sent
-ASSEMBLYAI_CHECK_SECONDS = 10                   # the life of the temporary token the key check mints
 ASSEMBLYAI_FORCE = '{"type": "ForceEndpoint"}'
 ASSEMBLYAI_TERMINATE = '{"type": "Terminate"}'
 
@@ -485,37 +466,32 @@ class AssemblyAI:
               ("assemblyai-stt-3-7-realtime", "AssemblyAI-STT-3.7-Realtime"))
 
     @staticmethod
-    def _hosts() -> tuple[str, str]:
-        """The addresses of the streaming socket and of the token call."""
-        one = os.environ.get("FACILITATOR_SPEECH_ASSEMBLYAI_URL")
-        return ((one.rstrip("/"),) * 2) if one else (ASSEMBLYAI_STREAM_URL, ASSEMBLYAI_TOKEN_URL)
+    def _host() -> str:
+        """The address of the streaming socket."""
+        return (os.environ.get("FACILITATOR_SPEECH_ASSEMBLYAI_URL") or ASSEMBLYAI_STREAM_URL).rstrip("/")
 
-    def socket_url(self, model: str | None = None) -> str:
-        scheme, _, rest = self._hosts()[0].partition("://")
+    def socket_url(self, model: str | None = None, token: str | None = None) -> str:
+        """The socket's address on a model, with the session's token in its
+        query when one is given (never logged: only the connect step has it)."""
+        scheme, _, rest = self._host().partition("://")
         return (("wss" if scheme == "https" else "ws") + "://" + rest + "/v3/ws"
-                + f"?speech_model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}")
+                + f"?speech_model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
+                + (f"&token={urllib.parse.quote(token, safe='')}" if token else ""))
 
-    async def check_key(self, key: str) -> str:
-        return await asyncio.to_thread(self._check, key)
-
-    def _check(self, key: str) -> str:
-        return _check_call(urllib.request.Request(
-            self._hosts()[1] + "/v1/token", method="POST",
-            data=json.dumps({"product": "streaming", "expires_in_seconds": ASSEMBLYAI_CHECK_SECONDS}).encode(),
-            headers={"Authorization": key, "Content-Type": "application/json"}))
-
-    def open(self, key: str, model: str | None = None) -> Stream:
+    def open(self, source, model: str | None = None) -> Stream:
         stream = Stream()
-        stream._task = asyncio.ensure_future(self._run(stream, key, model))
+        stream._task = asyncio.ensure_future(self._run(stream, source, model))
         return stream
 
-    async def _run(self, stream: Stream, key: str, model: str | None = None) -> None:
+    async def _run(self, stream: Stream, source, model: str | None = None) -> None:
         connection = None
         told = {"terminate": False}     # whether Terminate has been sent
         try:
+            token = await _token(stream, source, self.name)
+            if token is None:
+                return
             try:
-                connection = await ws_client.connect(self.socket_url(model), [("Authorization", key)],
-                                                     timeout=CONNECT_TIMEOUT)
+                connection = await ws_client.connect(self.socket_url(model, token), (), timeout=CONNECT_TIMEOUT)
             except ws_client.Refused as refused:
                 stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status)
                 return
@@ -525,7 +501,7 @@ class AssemblyAI:
             except ws_client.Unavailable:
                 stream._fail("failed", reason="wsproto")
                 return
-            del key
+            del token
             sending = asyncio.ensure_future(self._send(stream, connection, told))
             try:
                 await self._read(stream, connection)
@@ -682,9 +658,9 @@ REAP_EVERY = 1.0         # seconds between the reaper's looks
 
 
 class Session:
-    def __init__(self, sid: str, provider, box: str, stream: Stream, mark: str, now: float, hold: bool = False,
+    def __init__(self, sid: str, provider, box: str, stream: Stream, now: float, hold: bool = False,
                  decoder=None) -> None:
-        self.id, self.provider, self.box, self.stream, self.mark = sid, provider, box, stream, mark
+        self.id, self.provider, self.box, self.stream = sid, provider, box, stream
         self.hold = hold                 # the page keeps every piece until it is answered (see above)
         self.decoder = decoder           # turns Opus pieces into PCM, for a session that takes Opus
         self.audio = "opus" if decoder is not None else "pcm"      # the format of the pieces the page sends
@@ -746,8 +722,10 @@ def _words(events: list[dict]) -> str:
 
 class Sessions:
     """The open sessions, on the board's loop. note(level, kind, box,
-    **fields) writes a log line ("info" or "error"); refused(provider name,
-    key mark) is told when a provider refuses a kept key mid-session."""
+    **fields) writes a log line ("info" or "error"); refused(provider name)
+    is told when the app's token call for a session says the provider no longer
+    takes the key it holds (a refusal at the socket is not that: the token was
+    made a moment before)."""
 
     def __init__(self, note, refused, *, most: int = MOST_SESSIONS, held_ahead: int = HELD_AHEAD,
                  idle: float = IDLE_END, total: float = TOTAL_END, end_wait: float = END_WAIT,
@@ -765,9 +743,12 @@ class Sessions:
         self._reaper: asyncio.Task | None = None
         self._closing: set = set()
 
-    def start(self, provider, key: str, box: str, hold: bool = False,
+    def start(self, provider, source, box: str, hold: bool = False,
               audio: str = "pcm", model: str | None = None) -> tuple[str | None, str | None]:
         """(the new session's id, None), or (None, busy) with MOST_SESSIONS open.
+        source: awaited by the session's own connect step for its token, as
+        (token, None) or (None, kind) (see the adapters), so each session, and
+        each connection it ever opens, asks for a token of its own.
         model: the provider's model the session runs on (model_of), and the
         provider's default when none is given.
         hold: the page keeps every piece until it is answered (see above).
@@ -785,12 +766,12 @@ class Sessions:
         sid = secrets.token_hex(16)
         model = model_of(provider, model)
         try:
-            stream = provider.open(key, model)
+            stream = provider.open(source, model)
         except BaseException:
             if decoder is not None:
                 decoder.close()
             raise
-        session = Session(sid, provider.name, box, stream, key_mark(key), self.clock(), hold, decoder)
+        session = Session(sid, provider.name, box, stream, self.clock(), hold, decoder)
         stream.on_fail = lambda kind, fields, s=session: self._failed(s, kind, fields)
         self.open[sid] = session
         self.note("info", "speechstart", box, provider=provider.name,
@@ -1093,8 +1074,8 @@ class Sessions:
         # result, not kind: a field named kind would stand in for the line's own
         self.note("error" if kind == "failed" else "info", "speechfail", session.box,
                   provider=session.provider, result=kind, **fields)
-        if kind == "refused":
-            self.refused(session.provider, session.mark)
+        if kind == "refused" and fields.get("step") == "token":
+            self.refused(session.provider)
 
     def _drop(self, session: Session, why: str) -> None:
         if self.open.get(session.id) is session:

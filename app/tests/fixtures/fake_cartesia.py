@@ -1,18 +1,23 @@
 """A stand-in for Cartesia on 127.0.0.1, for the speech to text tests. The
 board is pointed at it with FACILITATOR_SPEECH_CARTESIA_URL; the real Cartesia
 is never asked anything and no real key is ever used. It serves the two things
-the board asks of Cartesia (speech_to_text.Cartesia):
+the app (fake_minter.py here, the Facilitator app in life) and the board ask of
+Cartesia (speech_to_text.Cartesia):
 
-  POST /access-token      the key check. 200 with a token for the key it was
-                          made with (Authorization: Bearer), and otherwise 401
-                          with Cartesia's JSON error. check_answer, when set,
-                          is (status, error_code) answered to every check.
-  /stt/turns/websocket    the turn endpoint, written with wsproto. It checks
-                          X-API-Key and the query (model, which must be one of
-                          MODELS, Cartesia's own list, encoding, sample rate,
-                          version and turn end), refuses a wrong key at
-                          the handshake with a 401 as Cartesia's HTTP errors
-                          do, then answers the audio it is sent from a script.
+  POST /access-token      the token call. 200 with a token it remembers, made
+                          for the life the body asks (expires_in), when the key
+                          (Authorization: Bearer) is the one it takes, and
+                          otherwise 401 with Cartesia's JSON error. check_answer,
+                          when set, is (status, error_code) answered to every call.
+  /stt/turns/websocket    the turn endpoint, written with wsproto. It takes
+                          the socket only with a token it made and has not
+                          expired, as access_token in the query, and refuses a
+                          key header of any kind (400); a token it does not know
+                          is refused at the handshake with a 401 as Cartesia's
+                          HTTP errors are. It checks the rest of the query
+                          (model, which must be one of MODELS, Cartesia's own
+                          list, encoding, sample rate, version and turn end),
+                          then answers the audio it is sent from a script.
 
 What it does on the socket, each set by a test before it connects:
 
@@ -27,9 +32,10 @@ What it does on the socket, each set by a test before it connects:
   down(), up()  stop listening (the board's connection is refused) and listen
                 again on the same port
 
-What it saw is in checks (one dict per key check) and sessions (one dict per
-socket: key_ok, query, audio as received, closed_by_client, close_command,
-texts).
+What it saw is in checks (one dict per token call: key_ok, version, asked) and
+sessions (one dict per socket: token_ok, key_header, query without the token,
+audio as received, closed_by_client, close_command, texts); minted is every token
+it made, {token: {made, life}}, and expire_tokens() ends them all at once.
 
     fake = FakeCartesia("test-key-...")
     fake.start()            # fake.url is http://127.0.0.1:<port>
@@ -41,8 +47,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import socket
 import threading
+import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
@@ -59,6 +67,7 @@ VERSION = "2026-08-14"
 MODELS = ("ink-2", "ink-preview")
 QUERY = {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
          "cartesia_version": [VERSION], "turn_end_timeout_ms": ["2000"]}
+TOKEN_QUERY = "access_token"
 UNAUTHORIZED = {"error_code": None, "title": "Unauthorized", "message": "Invalid API key.",
                 "request_id": "00000000-0000-0000-0000-000000000000"}
 
@@ -72,6 +81,7 @@ class FakeCartesia:
         self.server: asyncio.AbstractServer | None = None
         self.checks: list[dict] = []
         self.sessions: list[dict] = []
+        self.minted: dict[str, dict] = {}
         self.reset()
 
     def reset(self) -> None:
@@ -84,11 +94,21 @@ class FakeCartesia:
         self.error_after: tuple[int, dict] | None = None
         self.checks.clear()
         self.sessions.clear()
+        self.minted.clear()
         self.elsewhere: list[str] = []
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+    def expire_tokens(self) -> None:
+        """Every token made so far is past its life."""
+        for made in self.minted.values():
+            made["life"] = -1
+
+    def _alive(self, token: str | None) -> bool:
+        made = self.minted.get(token or "")
+        return made is not None and time.monotonic() - made["made"] <= made["life"]
 
     # -- running -------------------------------------------------------------
 
@@ -171,7 +191,10 @@ class FakeCartesia:
             status, code = self.check_answer
             answer = {**UNAUTHORIZED, "error_code": code, "title": "Error", "message": "Refused."}
         elif right:
-            status, answer = 200, {"token": "fake-access-token"}
+            token = "fake-cartesia-token-" + secrets.token_hex(12)
+            life = asked.get("expires_in") if isinstance(asked, dict) else None
+            self.minted[token] = {"made": time.monotonic(), "life": life if isinstance(life, (int, float)) else 60}
+            status, answer = 200, {"token": token}
         else:
             status, answer = 401, UNAUTHORIZED
         payload = json.dumps(answer).encode()
@@ -185,15 +208,18 @@ class FakeCartesia:
         ws.receive_data(head)
         request = next(e for e in ws.events() if isinstance(e, Request))
         headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in request.extra_headers}
-        record = {"key_ok": headers.get("x-api-key") == self.key, "query": parse_qs(urlsplit(target).query),
-                  "audio": bytearray(), "closed_by_client": False, "close_command": False, "texts": [],
-                  "ended": False}
+        query = parse_qs(urlsplit(target).query)
+        token = query.pop(TOKEN_QUERY, [None])[0]
+        record = {"token_ok": self._alive(token), "key_header": "x-api-key" in headers or "authorization" in headers,
+                  "query": query, "audio": bytearray(), "closed_by_client": False, "close_command": False,
+                  "texts": [], "ended": False}
         self.sessions.append(record)
         if self.accept_delay:
             await asyncio.sleep(self.accept_delay)
         asked = record["query"].get("model", [""])[0]
-        if not record["key_ok"] or asked not in MODELS or record["query"] != {**QUERY, "model": [asked]}:
-            status = 401 if not record["key_ok"] else 400
+        if (not record["token_ok"] or record["key_header"] or asked not in MODELS
+                or record["query"] != {**QUERY, "model": [asked]}):
+            status = 401 if not record["token_ok"] else 400
             payload = json.dumps(UNAUTHORIZED if status == 401 else
                                  {**UNAUTHORIZED, "title": "Bad request", "message": "Bad query."}).encode()
             writer.write(ws.send(RejectConnection(status_code=status, has_body=True, headers=[

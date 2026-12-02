@@ -19,6 +19,7 @@ nobody else. The test starts it with FACILITATOR_TEST_LOCK=1 in the environment.
 import hashlib
 import json
 import os
+import random
 import re
 import secrets
 import shutil
@@ -50,12 +51,28 @@ def untimed(prompt):
     return SENT_AGO.sub(r"\1:", TIMED_LINE.sub(r"\1", prompt))
 
 
+def _port_range():
+    """FACILITATOR_SCRATCH_PORTS, "first-last", the ports a run that shares the machine with others'
+    may use for its copies, as (first, last), or None for any free port."""
+    first, _, last = os.environ.get("FACILITATOR_SCRATCH_PORTS", "").partition("-")
+    return (int(first), int(last)) if first.isdigit() and last.isdigit() and int(first) < int(last) else None
+
+
 def free_pair():
-    """A port whose next port is free too (the board's phone port)."""
+    """A port whose next port is free too (the board's phone port), from
+    FACILITATOR_SCRATCH_PORTS when that names a range."""
+    allowed = _port_range()
     while True:
         with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
+            if allowed:
+                port = random.randint(allowed[0], allowed[1] - 1)
+                try:
+                    s.bind(("127.0.0.1", port))
+                except OSError:
+                    continue
+            else:
+                s.bind(("127.0.0.1", 0))
+                port = s.getsockname()[1]
         if port >= 65534 or port in REAL_PORTS or port + 1 in REAL_PORTS:
             continue
         with socket.socket() as s:

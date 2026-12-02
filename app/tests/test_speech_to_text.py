@@ -1,17 +1,35 @@
-"""Speech to text, the board's side: the key, the routes, the sessions and the
-Cartesia and AssemblyAI adapters, against a scratch copy of the board
-(scratch_board.py, a free pair of ports and a /tmp data folder, never 8877)
-pointed at a stand-in Cartesia and a stand-in AssemblyAI on 127.0.0.1
-(fixtures/fake_cartesia.py, fixtures/fake_assemblyai.py). Nothing reaches the
-real services, and each key is an obviously fake one made for the run.
+"""Speech to text, the board's side: the keys' way in, the routes, the sessions
+and the Cartesia and AssemblyAI adapters, against a scratch copy of the board
+(scratch_board.py, a free pair of ports and a data folder in the run's TMPDIR,
+never 8877) pointed at a stand-in Cartesia and a stand-in AssemblyAI on
+127.0.0.1 (fixtures/fake_cartesia.py, fixtures/fake_assemblyai.py) and joined
+by a stand-in for the Facilitator app (fixtures/fake_minter.py), which holds
+the keys and opens the line to the board as the app does. The board holds no
+key: it gets a token for each session down the line. Nothing reaches the real
+services, and each key is an obviously fake one made for the run.
 
-  key        a key is checked with the provider (an access token for the stt
-             grant, Cartesia-Version 2026-08-14) and kept in settings.json,
-             readable only by this account; a refused key and a check that cannot reach the
-             provider keep nothing; removal takes the section out whole
-  secret     the key is in no answer of any test, no reading (/state, /m/state,
-             /settings, /board-settings.js, GET /speech), no log line, not on
-             the server's command line and not in what it wrote to stderr
+  key        a key goes down the line to the app, which checks it with the
+             provider (an access token for the stt grant, 10 seconds,
+             Cartesia-Version 2026-08-14) and holds it only when the provider
+             takes it; the board's settings.json then says only that the
+             provider is held (readable only by this account, no key in it); a
+             refused key and a check that cannot reach the provider hold
+             nothing; removal takes the section out whole; with no app the
+             answer is no-app and nothing is kept
+  token      one token for each session and two for two at once, each made when
+             the session's socket is about to open; the stand-in providers take
+             a socket only with a token they made, in the query, and never
+             with a key header; each token call's failure is answered as its
+             kind; no-app after the wait, and a session saved by a line that
+             opens within it; a provider that no longer takes the key is marked
+             refused at the token call
+  line       the agent key, the phone's door and a second line are refused; the
+             app's answers and its report of what it holds are read only from
+             its kind of caller
+  secret     no key and no token is in any answer of any test, no reading
+             (/state, /m/state, /settings, /board-settings.js, GET /speech), no
+             log line, not on the server's command line, in settings.json or in
+             what it wrote to stderr
   who        an agent's request is refused on every route, the agent door lets
              none of them through, the phone's door without a sign-in is
              refused, and so is a page on this Mac that does not name its own
@@ -38,9 +56,10 @@ real services, and each key is an obviously fake one made for the run.
              cap counted in audio taken, a stream that holds a whole dictation, and
              the end's log line saying hold, gap_ms and skipped; a page without it is
              handled as it always was
-  failures   the provider dropping mid-session, refusing the key, and out of
+  failures   the provider dropping mid-session, refusing the token, and out of
              credit, each answered as its kind, and refused marked only for a
-             refusal, with the flag kept so the next hold says why
+             token the provider refused, with the flag kept so the next hold
+             says why
   file       a settings.json with a malformed speech section reads as no key and
              keeps everything else; an old one without it reads as no key
   missing    a board without wsproto starts as before, with speech to text off
@@ -55,8 +74,8 @@ real services, and each key is an obviously fake one made for the run.
              the session with the error kind audio; the end's log line says audio,
              wire and bytes, and a PCM session's line says nothing new
   provider   AssemblyAI beside Cartesia: its key checked with a temporary
-             token and kept beside Cartesia's, the provider in use chosen by
-             name, Cartesia the default; its socket opened with the key,
+             token and held beside Cartesia's, the provider in use chosen by
+             name, Cartesia the default; its socket opened with the token,
              Universal-3.6 Pro and 16 kHz audio in pieces of 50 to 100 ms; a
              turn in progress an update and a formatted final a final; a
              release sending ForceEndpoint and then Terminate, with the last
@@ -85,6 +104,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import importlib.util
@@ -106,13 +126,15 @@ import opus_packets  # noqa: E402
 import speech_to_text  # noqa: E402
 from fake_assemblyai import FakeAssemblyAI  # noqa: E402
 from fake_cartesia import FakeCartesia  # noqa: E402
-from scratch_board import NO_PROXY, ScratchBoard, until  # noqa: E402
+from fake_minter import FakeMinter  # noqa: E402
+from scratch_board import NO_PROXY, ScratchBoard, WindowBoard, until  # noqa: E402
 
 KEY = "fake-cartesia-key-for-tests-" + secrets.token_hex(8)
 ASSEMBLY_KEY = "fake-assemblyai-key-for-tests-" + secrets.token_hex(8)
 PIECE = 3200            # bytes: 100 ms of 16 kHz 16-bit mono
 ROUTES = (("GET", "/speech"), ("POST", "/speech/key"), ("POST", "/speech/provider"), ("POST", "/speech/model"),
-          ("POST", "/speech/start"), ("POST", "/speech/audio"), ("POST", "/speech/end"))
+          ("POST", "/speech/start"), ("POST", "/speech/audio"), ("POST", "/speech/end"),
+          ("GET", "/speech/line"), ("POST", "/speech/answer"), ("POST", "/speech/held"))
 # each provider's live models as its own documentation names them (value, the name a page shows), the first the
 # one used until a person picks another. Written out here and not read from the board, so a change to a list
 # is a change to this test too (the stand-ins in fixtures/ keep the same lists, to refuse any other value)
@@ -122,11 +144,11 @@ ASSEMBLY_MODELS = [("universal-3-6-pro", "Universal-3.6 Pro Realtime"),
                    ("assemblyai-stt-3-7-realtime", "AssemblyAI-STT-3.7-Realtime")]
 
 
-def speech_answer(provider, keys=(), picks=None):
+def speech_answer(provider, keys=(), picks=None, refused=()):
     """What GET /speech answers (status, body): the provider in use, and for each provider whether a key is
-    kept, that it was not refused, its models and the one picked (the first with no pick)."""
+    held, whether it was refused, its models and the one picked (the first with no pick)."""
     picks = picks or {}
-    rows = [{"value": value, "title": title, "key": value in keys, "refused": False,
+    rows = [{"value": value, "title": title, "key": value in keys, "refused": value in refused,
              "model": picks.get(value, models[0][0]),
              "models": [{"value": v, "name": n} for v, n in models]}
             for value, title, models in (("cartesia", "Cartesia", CARTESIA_MODELS),
@@ -145,31 +167,51 @@ def assembly_query(model):
     return {"speech_model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"]}
 
 
+async def TOKEN_SOURCE(name):
+    """A token source for the no-network stand-in providers, which never open a socket."""
+    return "a-token-nothing-takes", None
+
+
 def tone(n, size=PIECE):
     """A piece of audio told apart from the others by its bytes."""
     return bytes([n % 256, 0]) * (size // 2)
 
 
 class Board:
-    """The scratch board and the stand-in for one test class. Every answer
-    any test gets is checked for the key before the test sees it."""
+    """The scratch board, the stand-in providers and the stand-in app for one test class. Every answer any test
+    gets is checked for a key and for a token before the test sees it, and so is every file under the board's
+    folder once the keys have moved (see the move tests)."""
 
-    def __init__(self, env=None):
+    def __init__(self, env=None, app=True, lock=False):
         self.fake = FakeCartesia(KEY)
         self.fake.start()
         self.assembly = FakeAssemblyAI(ASSEMBLY_KEY)
         self.assembly.start()
-        self.root = Path(tempfile.mkdtemp(prefix="speech-test-", dir="/tmp")).resolve()
-        self.board = ScratchBoard(self.root)
+        self.root = Path(tempfile.mkdtemp(prefix="speech-test-")).resolve()
+        self.board = (WindowBoard if lock else ScratchBoard)(self.root)
         self.env = {"FACILITATOR_SPEECH_CARTESIA_URL": self.fake.url,
                     "FACILITATOR_SPEECH_ASSEMBLYAI_URL": self.assembly.url, **(env or {})}
+        self.minter = FakeMinter(self.board.base, self.fake.url, self.assembly.url,
+                                 headers=self.app_headers() if lock else {"Origin": self.board.base})
+        self.app = app
+
+    def app_headers(self):
+        """What the app's line carries on a board with its lock on: the window cookie and the board's own origin."""
+        return {"Cookie": "facilitator_window_%d=%s" % (self.board.port, self.board.value), "Origin": self.board.base}
 
     def start(self):
         with mock.patch.dict(os.environ, self.env):
             self.board.start()
+        if self.app:
+            self.open_the_line()
+
+    def open_the_line(self):
+        self.minter.start()
+        assert self.minter.connected.wait(15), "the stand-in app's line never opened"
 
     def stop(self):
         """Stops the board, and answers what it wrote to stderr."""
+        self.minter.stop()
         proc, self.board.proc = self.board.proc, None
         said = b""
         if proc is not None:
@@ -206,6 +248,9 @@ class Board:
                 status, said = refused.code, refused.read()
         assert KEY.encode() not in said, f"{route} answered the key"
         assert ASSEMBLY_KEY.encode() not in said, f"{route} answered the AssemblyAI key"
+        for fake in (self.fake, self.assembly):
+            for token in list(fake.minted):
+                assert token.encode() not in said, f"{route} answered a token"
         return status, said
 
     def call(self, method, route, body=b"", headers=None, port=None):
@@ -249,6 +294,21 @@ class Board:
 
     def lines(self, kind):
         return [json.loads(line) for line in self.log().splitlines() if f'"kind": "{kind}"' in line]
+
+    def holders(self):
+        """Every file under the board's folder that holds a key or a token (relative paths), which the tests
+        say is none."""
+        needles = [KEY.encode(), ASSEMBLY_KEY.encode()]
+        for fake in (self.fake, self.assembly):
+            needles += [token.encode() for token in fake.minted]
+        found = []
+        for base in (self.board.outer, self.board.logs):
+            for path in sorted(base.rglob("*")):
+                if path.is_file() and not path.is_symlink():
+                    data = path.read_bytes()
+                    if any(needle in data for needle in needles):
+                        found.append(str(path.relative_to(self.root)))
+        return found
 
 
 class Helpers:
@@ -308,25 +368,33 @@ class OnTheBoard(Helpers, unittest.TestCase):
     def setUp(self):
         self.b.fake.reset()
         self.b.fake.key = KEY
+        self.b.minter.fail.clear()
+        self.b.minter.silent.clear()
+        self.b.minter.delay = 0.0
+        self.b.minter.come_back()
+        self.assertTrue(self.b.minter.connected.wait(15))
         self.assertEqual(self.b.remove_key(), (200, {"ok": True}))
 
     # -- the key ---------------------------------------------------------------
 
-    def test_a_key_is_checked_with_the_provider_and_kept_owner_only(self):
+    def test_a_key_goes_down_the_line_to_the_app_which_checks_it_and_holds_it_and_the_file_holds_none(self):
         self.assertEqual(self.b.add_key(), (200, {"ok": True}))
         [check] = self.b.fake.checks
         self.assertEqual(check, {"key_ok": True, "version": "2026-08-14",
                                  "asked": {"grants": {"stt": True}, "expires_in": 10}})
         path = self.b.board.data / "settings.json"
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(self.b.settings()["speech"], {"provider": "cartesia", "keys": {"cartesia": KEY},
-                                                       "refused": {}})
+        self.assertEqual(self.b.settings()["speech"], {"provider": "cartesia", "keys": {}, "refused": {},
+                                                       "held": ["cartesia"]})
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
+        self.assertEqual(self.b.minter.seen[-1], {"op": "add", "provider": "cartesia"})
         self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia",)))
         self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
         self.assertEqual(self.b.call("GET", "/m/state")[1]["speech"], {"provider": "cartesia"})
         self.assertEqual(self.b.lines("speechkey")[-1]["change"], "added")
+        self.assertEqual(self.b.holders(), [])
 
-    def test_a_refused_key_and_a_check_that_cannot_reach_the_provider_keep_nothing(self):
+    def test_a_refused_key_and_a_check_that_cannot_reach_the_provider_hold_nothing(self):
         self.assertEqual(self.b.add_key("wrong-fake-key-0000"), (422, {"kind": "refused"}))
         self.b.fake.check_answer = (503, None)
         self.assertEqual(self.b.add_key(), (502, {"kind": "unreachable"}))
@@ -338,20 +406,24 @@ class OnTheBoard(Helpers, unittest.TestCase):
             self.assertEqual(self.b.add_key(), (502, {"kind": "unreachable"}))
         finally:
             self.b.fake.up()
+        self.assertEqual(self.b.minter.keys, {})
         self.assertNotIn("speech", self.b.settings())
         self.assertNotIn("speech", self.b.call("GET", "/state")[1])
         self.assertNotIn("speech", self.b.call("GET", "/m/state")[1])
         self.assertEqual([line["result"] for line in self.b.lines("speechkey")[-4:]],
                          ["refused", "unreachable", "failed", "unreachable"])
 
-    def test_a_key_whose_account_has_no_credit_is_kept_and_says_so(self):
+    def test_a_key_whose_account_has_no_credit_is_held_and_says_so(self):
         self.b.fake.check_answer = (402, "quota_exceeded")
         self.assertEqual(self.b.add_key(), (200, {"ok": True, "kind": "no-credit"}))
         self.assertIn("speech", self.b.settings())
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
 
-    def test_removal_takes_the_section_out_whole(self):
+    def test_removal_has_the_app_delete_the_key_and_takes_the_section_out_whole(self):
         self.b.add_key()
         self.assertEqual(self.b.remove_key(), (200, {"ok": True}))
+        self.assertEqual(self.b.minter.seen[-1], {"op": "remove", "provider": "cartesia"})
+        self.assertEqual(self.b.minter.keys, {})
         self.assertNotIn("speech", self.b.settings())
         self.assertFalse(self.b.call("GET", "/speech")[1]["providers"][0]["key"])
         self.assertNotIn("speech", self.b.call("GET", "/state")[1])
@@ -382,7 +454,7 @@ class OnTheBoard(Helpers, unittest.TestCase):
 
     # -- the key stays secret --------------------------------------------------
 
-    def test_the_key_is_in_no_reading_no_log_line_and_not_on_the_command_line(self):
+    def test_no_key_and_no_token_is_in_any_reading_log_line_file_or_the_command_line(self):
         self.b.add_key()
         sid = self.start()
         self.b.fake.script = [(PIECE, {"type": "turn.update", "transcript": "so the quokka"})]
@@ -395,8 +467,13 @@ class OnTheBoard(Helpers, unittest.TestCase):
                 status, said = self.b.raw("GET", route)
                 self.assertEqual(status, 200)
                 self.assertNotIn(KEY.encode(), said)
-        self.assertIn(KEY, (self.b.board.data / "settings.json").read_text())     # where it is kept, and only there
+        self.assertNotIn(KEY, (self.b.board.data / "settings.json").read_text())      # the app holds it, and only the app
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
         self.assertNotIn(KEY, self.b.log())
+        self.assertTrue(self.b.fake.minted)
+        for token in self.b.fake.minted:
+            self.assertNotIn(token, self.b.log())
+        self.assertEqual(self.b.holders(), [])
         command = subprocess.run(["ps", "-o", "command=", "-p", str(self.b.board.proc.pid)],
                                  capture_output=True, text=True).stdout
         self.assertIn("server.py", command)
@@ -409,7 +486,8 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.b.add_key()
         piece = "?session=" + "0" * 32 + "&seq=0"
         asks = {"/speech": "", "/speech/key": "", "/speech/provider": "", "/speech/model": "",
-                "/speech/start": "?box=m1", "/speech/audio": piece, "/speech/end": piece}
+                "/speech/start": "?box=m1", "/speech/audio": piece, "/speech/end": piece,
+                "/speech/line": "", "/speech/answer": "", "/speech/held": ""}
         for method, route in ROUTES:
             with self.subTest(route=route):
                 body = json.dumps({"provider": "cartesia", "key": None}) if route == "/speech/key" else b""
@@ -417,6 +495,7 @@ class OnTheBoard(Helpers, unittest.TestCase):
                 self.assertEqual(status, 403, said)
         self.assertIn("speech", self.b.settings())      # the removal an agent asked for did nothing
         self.assertEqual(self.b.fake.sessions, [])
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
 
     def test_the_phones_door_without_a_sign_in_is_refused(self):
         self.b.add_key()
@@ -487,7 +566,8 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual([(e["kind"], e["text"]) for e in said["events"]],
                          [("update", "and"), ("final", "And the last marmot.")])
         record = self.b.fake.sessions[-1]
-        self.assertTrue(record["key_ok"])
+        self.assertTrue(record["token_ok"])
+        self.assertFalse(record["key_header"])
         self.assertEqual(record["query"], {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
                                            "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"]})
         self.assertEqual(bytes(record["audio"]), tone(0) + tone(1) + tone(2) + tone(9))
@@ -687,31 +767,51 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.assertFalse(self.b.call("GET", "/speech")[1]["providers"][0]["refused"])
         self.assertEqual(self.b.lines("speechfail")[-1]["result"], "unreachable")
 
-    def test_a_key_refused_mid_session_is_marked_refused_and_keeps_the_flag(self):
+    def test_a_key_the_provider_no_longer_takes_is_refused_at_the_token_call_and_marked_so_and_keeps_the_flag(self):
         self.b.add_key()
-        self.b.fake.error_after = (PIECE, {"status_code": 401, "error_code": None, "title": "Unauthorized",
-                                           "message": "Invalid API key."})
+        self.b.fake.key = "another-fake-key-0000"       # the provider no longer takes the key the app holds
         sid = self.start()
-        self.piece(sid, 0, tone(0))
-        _, error, _ = self.listen(sid, 1, lambda events, error: error)
+        _, error, _ = self.listen(sid, 0, lambda events, error: error)
         self.assertEqual(error, "refused")
         self.assertTrue(until(lambda: self.b.call("GET", "/speech")[1]["providers"][0]["refused"], 5))
         self.assertRegex(self.b.settings()["speech"]["refused"]["cartesia"], r"^\d{8}T\d{6}$")
         self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
-        self.assertEqual(self.b.lines("speechkey")[-1]["change"], "refused")
+        self.assertIn("refused", [line["change"] for line in self.b.lines("speechkey")])
+        line = self.b.lines("speechfail")[-1]
+        self.assertEqual((line["result"], line["step"]), ("refused", "token"))
+        self.assertEqual(self.b.fake.sessions, [])          # no socket was opened: the token was never made
+        self.assertEqual(self.b.minter.held(), {"cartesia": "refused"})
         # a key added again is no longer marked
-        self.b.fake.error_after = None
+        self.b.fake.key = KEY
         self.assertEqual(self.b.add_key(), (200, {"ok": True}))
         self.assertEqual(self.b.settings()["speech"]["refused"], {})
+        self.assertEqual(self.b.minter.held(), {"cartesia": "ok"})
 
-    def test_a_key_refused_at_the_handshake_is_refused(self):
+    def test_a_token_the_provider_does_not_know_is_refused_at_the_handshake(self):
         self.b.add_key()
-        self.b.fake.key = "another-fake-key-0000"
-        sid = self.start()
-        _, error, _ = self.listen(sid, 0, lambda events, error: error)
+        self.b.minter.bad_token = True
+        try:
+            sid = self.start()
+            _, error, _ = self.listen(sid, 0, lambda events, error: error)
+        finally:
+            self.b.minter.bad_token = False
         self.assertEqual(error, "refused")
         self.assertEqual(self.b.lines("speechfail")[-1]["status"], 401)
-        self.assertTrue(until(lambda: self.b.settings()["speech"]["refused"], 5))
+        self.assertFalse(self.b.fake.sessions[-1]["token_ok"])
+        time.sleep(0.3)
+        self.assertEqual(self.b.settings()["speech"]["refused"], {})        # the key was not what failed
+
+    def test_a_token_the_socket_refuses_is_refused_and_does_not_mark_the_key(self):
+        self.b.add_key()
+        self.b.fake.error_after = (PIECE, {"status_code": 401, "error_code": None, "title": "Unauthorized",
+                                           "message": "Invalid token."})
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        _, error, _ = self.listen(sid, 1, lambda events, error: error)
+        self.assertEqual(error, "refused")
+        time.sleep(0.3)
+        self.assertEqual(self.b.settings()["speech"]["refused"], {})
+        self.assertFalse(self.b.call("GET", "/speech")[1]["providers"][0]["refused"])
 
     def test_no_credit_mid_session_is_no_credit_and_not_a_refusal(self):
         self.b.add_key()
@@ -751,6 +851,10 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.b.fake.key = KEY
         self.b.assembly.reset()
         self.b.assembly.key = ASSEMBLY_KEY
+        self.b.minter.fail.clear()
+        self.b.minter.silent.clear()
+        self.b.minter.come_back()
+        self.assertTrue(self.b.minter.connected.wait(15))
         for provider in ("cartesia", "assemblyai"):
             self.assertEqual(self.b.remove_key(provider), (200, {"ok": True}))
 
@@ -766,7 +870,7 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
 
     # -- the key and the choice of provider -------------------------------------
 
-    def test_a_key_is_checked_with_a_temporary_token_and_kept_beside_cartesias(self):
+    def test_a_key_is_checked_with_a_temporary_token_and_held_beside_cartesias(self):
         self.assertEqual(self.b.add_key(), (200, {"ok": True}))
         self.assertEqual(self.add(), (200, {"ok": True}))
         [check] = self.b.assembly.checks
@@ -774,18 +878,20 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual(self.b.fake.checks[-1]["key_ok"], True)
         path = self.b.board.data / "settings.json"
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(self.b.settings()["speech"], {"provider": "assemblyai", "refused": {},
-                                                       "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}})
+        self.assertEqual(self.b.settings()["speech"], {"provider": "assemblyai", "refused": {}, "keys": {},
+                                                       "held": ["cartesia", "assemblyai"]})
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.holders(), [])
         self.assertEqual(self.b.call("GET", "/speech"), speech_answer("assemblyai", keys=("cartesia", "assemblyai")))
         self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "assemblyai"})
         self.assertEqual(self.b.call("GET", "/m/state")[1]["speech"], {"provider": "assemblyai"})
         line = self.b.lines("speechkey")[-1]
         self.assertEqual((line["provider"], line["change"]), ("assemblyai", "added"))
 
-    def test_cartesia_is_the_provider_when_none_is_kept_and_the_key_alone_is_still_the_first_of_a_kind(self):
+    def test_cartesia_is_the_provider_when_none_is_held_and_the_key_alone_is_still_the_first_of_a_kind(self):
         self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia"))
         self.assertNotIn("speech", self.b.call("GET", "/state")[1])
-        # a Cartesia key alone, as an older board kept it, is the provider in use and starts a Cartesia session
+        # a Cartesia key alone is the provider in use and starts a Cartesia session
         self.b.add_key()
         self.assertEqual(self.b.settings()["speech"]["provider"], "cartesia")
         sid = self.start()
@@ -797,18 +903,22 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
     def test_entering_an_assemblyai_key_never_removes_the_cartesia_key_and_removal_leaves_the_other(self):
         self.b.add_key()
         self.add()
-        self.assertEqual(self.b.settings()["speech"]["keys"], {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.settings()["speech"]["held"], ["cartesia", "assemblyai"])
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
         # a new AssemblyAI key replaces only AssemblyAI's
         self.assertEqual(self.add("some-other-key"), (422, {"kind": "refused"}))
-        self.assertEqual(self.b.settings()["speech"]["keys"], {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.settings()["speech"]["held"], ["cartesia", "assemblyai"])
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
         self.assertEqual(self.b.remove_key("assemblyai"), (200, {"ok": True}))
-        self.assertEqual(self.b.settings()["speech"], {"provider": "cartesia", "keys": {"cartesia": KEY},
-                                                       "refused": {}})
+        self.assertEqual(self.b.settings()["speech"], {"provider": "cartesia", "keys": {}, "refused": {},
+                                                       "held": ["cartesia"]})
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
         self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
-        self.assertEqual(self.b.remove_key("assemblyai"), (200, {"ok": True}))      # nothing kept: still fine
+        self.assertEqual(self.b.remove_key("assemblyai"), (200, {"ok": True}))      # nothing held: still fine
         self.add()
         self.assertEqual(self.b.remove_key("cartesia"), (200, {"ok": True}))
-        self.assertEqual(self.b.settings()["speech"]["keys"], {"assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.settings()["speech"]["held"], ["assemblyai"])
+        self.assertEqual(self.b.minter.keys, {"assemblyai": ASSEMBLY_KEY})
         self.assertEqual(self.b.settings()["speech"]["provider"], "assemblyai")
         self.assertEqual(self.b.remove_key("assemblyai"), (200, {"ok": True}))
         self.assertNotIn("speech", self.b.settings())
@@ -835,13 +945,13 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.piece(sid, 0, tone(0))
         self.assertTrue(self.heard(PIECE))
         self.end(sid, 1)
-        self.assertEqual(self.b.settings()["speech"]["keys"]["cartesia"], KEY)
+        self.assertEqual(self.b.minter.keys["cartesia"], KEY)
         # choosing the one in use again changes nothing and logs nothing more
         before = len(self.b.lines("speechkey"))
         self.assertEqual(self.b.use("assemblyai"), (200, {"ok": True}))
         self.assertEqual(len(self.b.lines("speechkey")), before)
 
-    def test_a_provider_with_no_key_kept_cannot_be_chosen_and_bad_bodies_are_refused(self):
+    def test_a_provider_with_no_key_held_cannot_be_chosen_and_bad_bodies_are_refused(self):
         self.b.add_key()
         self.assertEqual(self.b.use("assemblyai"), (409, {"kind": "no-key"}))
         self.assertEqual(self.b.settings()["speech"]["provider"], "cartesia")
@@ -855,7 +965,7 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual(self.b.call("POST", "/speech/provider", b"x" * 4097), (413, {"error": "body too large"}))
         self.assertNotIn("speech", self.b.settings())
 
-    def test_a_refused_key_and_a_check_that_cannot_reach_the_provider_keep_nothing(self):
+    def test_a_refused_key_and_a_check_that_cannot_reach_the_provider_hold_nothing(self):
         self.assertEqual(self.add("wrong-fake-key-0000"), (422, {"kind": "refused"}))
         self.b.assembly.check_answer = 503
         self.assertEqual(self.add(), (502, {"kind": "unreachable"}))
@@ -878,7 +988,7 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
 
     # -- sessions --------------------------------------------------------------
 
-    def test_a_session_opens_with_the_key_and_model_and_turns_become_updates_and_finals(self):
+    def test_a_session_opens_with_the_token_and_model_and_turns_become_updates_and_finals(self):
         self.add()
         final = self.turn("So the quokka sings.", end=True, formatted=True)
         self.b.assembly.script = [
@@ -916,10 +1026,11 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertNotIn("error", said)
         self.assertEqual([(e["kind"], e["text"]) for e in said["events"]], [("final", "And the last marmot.")])
         record = self.b.assembly.sessions[-1]
-        self.assertTrue(record["key_ok"])
+        self.assertTrue(record["token_ok"])
+        self.assertFalse(record["key_header"])
         self.assertEqual(record["query"], {"speech_model": ["universal-3-6-pro"], "encoding": ["pcm_s16le"],
                                            "sample_rate": ["16000"]})
-        self.assertIn("authorization", record["headers"])
+        self.assertNotIn("authorization", record["headers"])
         self.assertNotIn("x-api-key", record["headers"])
         self.assertEqual(bytes(record["audio"]), tone(0) + tone(1) + tone(2) + tone(9))
         # released: ForceEndpoint first, then Terminate, and nothing else said
@@ -1056,16 +1167,16 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
                 self.assertEqual((line["provider"], line["result"], line["close"]), ("assemblyai", kind, code))
                 self.assertNotIn("error", line)
                 self.assertNotIn(text, self.b.log())        # only the code is logged, never its words
-        # a key refused mid-session is marked, and no other kind marks it
-        self.assertEqual(self.add(), (200, {"ok": True}))
-        self.assertEqual(self.b.settings()["speech"]["refused"], {})
-        for code, text, kind in cases:
-            if kind != "refused":
-                self.assertEqual(self.fail_with(code, text), kind)
+        # a refusal at the socket is only that: the token was made a moment before, so the key is not marked
         time.sleep(0.3)
         self.assertEqual(self.b.settings()["speech"]["refused"], {})
         self.assertFalse(self.b.call("GET", "/speech")[1]["providers"][1]["refused"])
-        self.assertEqual(self.fail_with(1008, "Unauthorized Connection: Invalid API key"), "refused")
+        # the provider refusing the key at the token call is what marks it, and no other kind does
+        self.b.assembly.check_answer = 401
+        sid = self.start()
+        _, error, _ = self.listen(sid, 0, lambda events, error: error)
+        self.assertEqual(error, "refused")
+        self.b.assembly.check_answer = None
         self.assertTrue(until(lambda: self.b.call("GET", "/speech")[1]["providers"][1]["refused"], 5))
         self.assertRegex(self.b.settings()["speech"]["refused"]["assemblyai"], r"^\d{8}T\d{6}$")
         self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "assemblyai"})
@@ -1074,14 +1185,16 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual(self.add(), (200, {"ok": True}))
         self.assertEqual(self.b.settings()["speech"]["refused"], {})
 
-    def test_a_wrong_key_at_the_socket_and_a_handshake_refused_are_answered_as_their_kinds(self):
+    def test_a_token_the_socket_does_not_take_and_a_handshake_refused_are_answered_as_their_kinds(self):
         self.add()
-        self.b.assembly.key = "another-fake-key-0000"       # kept key no longer the one it takes
-        sid = self.start()
-        _, error, _ = self.listen(sid, 0, lambda events, error: error)
+        self.b.minter.bad_token = True       # a token AssemblyAI never made
+        try:
+            sid = self.start()
+            _, error, _ = self.listen(sid, 0, lambda events, error: error)
+        finally:
+            self.b.minter.bad_token = False
         self.assertEqual(error, "refused")
         self.assertEqual(self.b.lines("speechfail")[-1]["close"], 1008)
-        self.b.assembly.key = ASSEMBLY_KEY
         for status, kind in ((401, "refused"), (403, "refused"), (402, "no-credit"), (503, "unreachable"),
                              (410, "failed")):
             with self.subTest(status=status):
@@ -1333,7 +1446,8 @@ class CompressedAudio(Helpers, unittest.TestCase):
         self.assertTrue(until(lambda: (self.b.lines("speechend") or [{}])[-1].get("why") == "audio", 10))
         line = self.b.lines("speechend")[-1]
         self.assertEqual((line["audio"], line["undecoded"], line["bytes"]), ("opus", 50, 0))
-        self.assertEqual(self.b.fake.sessions[-1]["audio"], b"")
+        # the provider heard nothing: the session may have ended before its token was made, and then there is no socket
+        self.assertTrue(all(not session["audio"] for session in self.b.fake.sessions))
 
     def test_packets_that_gave_no_sound_in_a_row_are_counted_from_the_last_one_that_did(self):
         sid = self.phone_start()["session"]
@@ -1360,7 +1474,7 @@ class OpusSessions(unittest.TestCase):
             sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, clock=lambda: now[0],
                                                **options)
             provider = StandIn(last, delay)
-            sid, _ = sessions.start(provider, KEY, "m1", hold=True, audio=audio)
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1", hold=True, audio=audio)
 
             async def advance(seconds):
                 now[0] += seconds
@@ -1470,7 +1584,7 @@ class WithoutWsproto(unittest.TestCase):
     """A board whose .venv has not been synced since wsproto was added."""
 
     def test_the_board_starts_as_before_with_speech_to_text_off_and_one_warning_line(self):
-        blocker = Path(tempfile.mkdtemp(prefix="speech-test-no-wsproto-", dir="/tmp"))
+        blocker = Path(tempfile.mkdtemp(prefix="speech-test-no-wsproto-"))
         (blocker / "wsproto").mkdir()
         (blocker / "wsproto" / "__init__.py").write_text('raise ImportError("wsproto is not installed here")\n')
         b = Board(env={"PYTHONPATH": str(blocker)})
@@ -1508,8 +1622,8 @@ class Notes:
     def note(self, level, kind, box="", **fields):
         self.lines.append((level, kind, box, fields))
 
-    def refused(self, name, mark):
-        self.refusals.append((name, mark))
+    def refused(self, name):
+        self.refusals.append(name)
 
 
 class StandInStream(speech_to_text.Stream):
@@ -1545,7 +1659,7 @@ class StandIn:
     def __init__(self, last=(), delay=0.0):
         self.last, self.delay, self.streams = list(last), delay, []
 
-    def open(self, key, model=None):
+    def open(self, source, model=None):
         self.streams.append(StandInStream(self.last, self.delay))
         return self.streams[-1]
 
@@ -1561,9 +1675,9 @@ class Listed(StandIn):
         super().__init__()
         self.opened = []
 
-    def open(self, key, model=None):
+    def open(self, source, model=None):
         self.opened.append(model)
-        return super().open(key, model)
+        return super().open(source, model)
 
 
 class Stalls(unittest.TestCase):
@@ -1583,7 +1697,7 @@ class Stalls(unittest.TestCase):
             sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, end_wait=end_wait,
                                                keep=keep, idle=5.0, clock=lambda: now[0])
             provider = StandIn(last, delay)
-            sid, _ = sessions.start(provider, KEY, "m1")
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1")
             provider.streams[0]._event("update", "let's ship the globe")
             status, said = await sessions.audio(sid, 0, tone(0))
             self.assertEqual((status, [(e["kind"], e["text"]) for e in said["events"]]),
@@ -1725,7 +1839,7 @@ class Freezes(unittest.TestCase):
             sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, clock=lambda: now[0],
                                                **options)
             provider = StandIn(last, delay)
-            sid, _ = sessions.start(provider, KEY, "m1")
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1")
 
             async def advance(seconds):
                 now[0] += seconds
@@ -1937,7 +2051,7 @@ class Holds(unittest.TestCase):
             sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, clock=lambda: now[0],
                                                **options)
             provider = StandIn(last, delay)
-            sid, _ = sessions.start(provider, KEY, "m1", hold=hold)
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1", hold=hold)
 
             async def advance(seconds):
                 now[0] += seconds
@@ -2139,6 +2253,12 @@ class SessionCaps(unittest.TestCase):
         patched = mock.patch.dict(os.environ, {"FACILITATOR_SPEECH_CARTESIA_URL": self.fake.url})
         patched.start()
         self.addCleanup(patched.stop)
+        self.minter = FakeMinter("http://127.0.0.1:9", self.fake.url, self.fake.url)
+
+    async def source(self, name):
+        """What the app does for a session: a token from the provider, made with the key it holds."""
+        kind, token = await asyncio.to_thread(self.minter._mint, name, KEY, 60)
+        return (token, None) if kind == "ok" else (None, kind)
 
     def test_a_session_open_past_its_total_is_ended_and_so_is_every_one_at_the_stop(self):
         notes = Notes()
@@ -2146,15 +2266,15 @@ class SessionCaps(unittest.TestCase):
         async def go():
             sessions = speech_to_text.Sessions(notes.note, notes.refused, total=1.0, idle=100, reap_every=0.1)
             cartesia = speech_to_text.PROVIDERS["cartesia"]
-            capped, _ = sessions.start(cartesia, KEY, "m1")
+            capped, _ = sessions.start(cartesia, self.source, "m1")
             for seq in range(3):
                 self.assertEqual((await sessions.audio(capped, seq, tone(seq)))[0], 200)
                 await asyncio.sleep(0.2)
             await asyncio.sleep(1.2)
             gone = await sessions.audio(capped, 3, tone(3))
-            one, _ = sessions.start(cartesia, KEY, "m2")
-            two, _ = sessions.start(cartesia, KEY, "m3")
-            self.assertEqual(sessions.start(cartesia, KEY, "m4"), (None, "busy"))
+            one, _ = sessions.start(cartesia, self.source, "m2")
+            two, _ = sessions.start(cartesia, self.source, "m3")
+            self.assertEqual(sessions.start(cartesia, self.source, "m4"), (None, "busy"))
             await sessions.audio(one, 0, tone(0))
             await sessions.audio(two, 0, tone(0))
             await asyncio.sleep(0.3)
@@ -2169,6 +2289,8 @@ class SessionCaps(unittest.TestCase):
         self.assertEqual(len(self.fake.sessions), 3)
         self.assertEqual(notes.refusals, [])
         self.assertNotIn(KEY, repr(notes.lines))
+        self.assertEqual([m["life"] for m in self.fake.minted.values()], [60, 60, 60])     # one token for each session
+        self.assertTrue(all(s["token_ok"] and not s["key_header"] for s in self.fake.sessions))
 
     def test_the_kinds_follow_cartesias_status_and_error_codes(self):
         kind = speech_to_text._kind
@@ -2178,11 +2300,37 @@ class SessionCaps(unittest.TestCase):
                          ["refused", "refused", "no-credit", "no-credit", "unreachable", "unreachable",
                           "unreachable", "failed", "failed"])
 
-    def test_the_key_check_follows_no_redirect(self):
+    def test_the_providers_have_no_key_check_and_the_board_has_no_key_mark(self):
+        for provider in speech_to_text.PROVIDERS.values():
+            self.assertFalse(hasattr(provider, "check_key"))
+        self.assertFalse(hasattr(speech_to_text, "key_mark"))
+
+    def test_a_token_source_that_fails_is_answered_as_its_kind_and_a_source_that_raises_as_failed(self):
+        notes = Notes()
         cartesia = speech_to_text.PROVIDERS["cartesia"]
-        self.fake.check_answer = (307, None)        # pointing at /elsewhere on the stand-in
-        self.assertEqual(asyncio.run(cartesia.check_key(KEY)), "failed")
-        self.assertEqual(self.fake.elsewhere, [])
+
+        async def refuses(name):
+            return None, "refused"
+
+        async def breaks(name):
+            raise RuntimeError("no")
+
+        async def nothing(name):
+            return None, None
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.05)
+            kinds = []
+            for source in (refuses, breaks, nothing):
+                sid, _ = sessions.start(cartesia, source, "m1")
+                await sessions.audio(sid, 0, tone(0))
+                await asyncio.sleep(0.1)
+                kinds.append((await sessions.audio(sid, 1, tone(1)))[1].get("error"))
+                await sessions.close_all()
+            return kinds
+        self.assertEqual(asyncio.run(asyncio.wait_for(go(), 20)), ["refused", "failed", "failed"])
+        self.assertEqual(notes.refusals, ["cartesia"])      # a token the provider refused marks the key, no other
+        self.assertEqual(self.fake.sessions, [])
 
 
 class AssemblyAIAdapter(unittest.TestCase):
@@ -2200,16 +2348,19 @@ class AssemblyAIAdapter(unittest.TestCase):
             ["refused", "refused", "refused", "no-credit", "no-credit", "failed", "unreachable", "unreachable",
              "failed", "failed", "failed", "failed", "failed", "failed"])
 
-    def test_the_addresses_are_assemblyais_own_and_the_key_is_in_none_of_them(self):
+    def test_the_addresses_are_assemblyais_own_and_carry_a_token_only_when_given_one(self):
         provider = speech_to_text.PROVIDERS["assemblyai"]
         with mock.patch.dict(os.environ):
             os.environ.pop("FACILITATOR_SPEECH_ASSEMBLYAI_URL", None)
-            self.assertEqual(provider._hosts(), ("https://streaming.assemblyai.com", "https://token.assemblyai.com"))
+            self.assertEqual(provider._host(), "https://streaming.assemblyai.com")
             self.assertEqual(provider.socket_url(),
                              "wss://streaming.assemblyai.com/v3/ws?speech_model=universal-3-6-pro"
                              "&encoding=pcm_s16le&sample_rate=16000")
+            self.assertEqual(provider.socket_url(token="a token/+="),
+                             "wss://streaming.assemblyai.com/v3/ws?speech_model=universal-3-6-pro"
+                             "&encoding=pcm_s16le&sample_rate=16000&token=a%20token%2F%2B%3D")
             os.environ["FACILITATOR_SPEECH_ASSEMBLYAI_URL"] = "http://127.0.0.1:9/"
-            self.assertEqual(provider._hosts(), ("http://127.0.0.1:9", "http://127.0.0.1:9"))
+            self.assertEqual(provider._host(), "http://127.0.0.1:9")
             self.assertEqual(provider.socket_url(), "ws://127.0.0.1:9/v3/ws?speech_model=universal-3-6-pro"
                                                     "&encoding=pcm_s16le&sample_rate=16000")
         self.assertNotIn("format_turns", provider.socket_url())
@@ -2231,7 +2382,7 @@ def _load_server(logs):
 class SettingsFile(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.logs = Path(tempfile.mkdtemp(prefix="speech-test-logs-", dir="/tmp"))
+        cls.logs = Path(tempfile.mkdtemp(prefix="speech-test-logs-"))
         cls.S = _load_server(cls.logs)
 
     @classmethod
@@ -2239,7 +2390,7 @@ class SettingsFile(unittest.TestCase):
         shutil.rmtree(cls.logs, True)
 
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(prefix="speech-test-settings-", dir="/tmp"))
+        self.dir = Path(tempfile.mkdtemp(prefix="speech-test-settings-"))
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.path = self.dir / "settings.json"
         patched = mock.patch.object(self.S, "SETTINGS_PATH", self.path)
@@ -2275,15 +2426,21 @@ class SettingsFile(unittest.TestCase):
                 self.assertEqual((store["rev"], store["values"], store["spotify"]),
                                  (4, {"bgcolor": "#202020"}, {"access": "a", "refresh": "r"}))
                 self.assertTrue(self.path.exists(), "a malformed section moved the whole file aside")
-        self.assertEqual(self.read(good)["speech"], good)
-        self.assertEqual(self.read({k: v for k, v in good.items() if k != "refused"})["speech"], good)
+        self.assertEqual(self.read(good)["speech"], {**good, "held": []})
+        self.assertEqual(self.read({k: v for k, v in good.items() if k != "refused"})["speech"], {**good, "held": []})
+        # a held that is not a list of provider names reads as none held and costs the section nothing
+        for held in ("cartesia", 5, {"cartesia": 1}, [5], ["nobody"], [None]):
+            with self.subTest(held=held):
+                self.assertEqual(self.read({**good, "held": held})["speech"], {**good, "held": []})
+        self.assertEqual(self.read({**good, "held": ["cartesia", "cartesia", "nobody", 5]})["speech"],
+                         {**good, "held": ["cartesia"]})
 
     def test_the_answers_pages_get_never_hold_the_section(self):
         store = self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
         self.assertEqual(self.S._settings_answer(store), {"rev": 4, "values": {"bgcolor": "#202020"}})
 
-    def test_each_providers_key_is_kept_apart_and_a_provider_is_chosen_only_with_its_key_kept(self):
-        both = {"provider": "assemblyai", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}, "refused": {}}
+    def test_each_providers_key_is_held_apart_and_a_provider_is_chosen_only_with_its_key_held(self):
+        both = {"provider": "assemblyai", "keys": {}, "refused": {}, "held": ["cartesia", "assemblyai"]}
         self.assertEqual(self.read(both)["speech"], both)
         self.assertEqual(self.S._speech_reading(), {"provider": "assemblyai"})
         self.assertTrue(self.S._speech_use("cartesia"))
@@ -2293,51 +2450,87 @@ class SettingsFile(unittest.TestCase):
         self.assertFalse(self.S._speech_use("nobody"))
         self.assertTrue(self.S._speech_forget("cartesia"))          # the one in use goes: the one left is in use
         self.assertEqual(json.loads(self.path.read_text())["speech"],
-                         {"provider": "assemblyai", "keys": {"assemblyai": ASSEMBLY_KEY}, "refused": {}})
-        self.assertFalse(self.S._speech_use("cartesia"))            # no key kept for it
+                         {"provider": "assemblyai", "keys": {}, "refused": {}, "held": ["assemblyai"]})
+        self.assertFalse(self.S._speech_use("cartesia"))            # no key held for it
         self.assertEqual(json.loads(self.path.read_text())["speech"]["provider"], "assemblyai")
-        self.S._speech_keep("cartesia", KEY)                        # a key kept for one leaves the other
+        self.S._speech_hold("cartesia")                             # a key held for one leaves the other
         self.assertEqual(json.loads(self.path.read_text())["speech"],
-                         {"provider": "cartesia", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}, "refused": {}})
+                         {"provider": "cartesia", "keys": {}, "refused": {}, "held": ["assemblyai", "cartesia"]})
         self.assertTrue(self.S._speech_forget("assemblyai"))
-        self.assertEqual(json.loads(self.path.read_text())["speech"]["keys"], {"cartesia": KEY})
+        self.assertEqual(json.loads(self.path.read_text())["speech"]["held"], ["cartesia"])
 
-    def test_a_file_with_only_a_cartesia_key_reads_as_it_always_did_beside_the_new_provider(self):
+    def test_a_file_with_only_a_cartesia_key_still_reads_as_it_always_did_beside_the_new_provider(self):
         old = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
-        self.assertEqual(self.read(old)["speech"], old)
+        self.assertEqual(self.read(old)["speech"], {**old, "held": []})
         self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
         self.assertEqual(self.S._speech_store()["keys"], {"cartesia": KEY})
+        self.assertEqual(self.S._speech_store()["held"], [])
         # a provider named in the section that this board does not know reads as no key at all
         self.assertNotIn("speech", self.read({**old, "provider": "assemblyai2"}))
 
-    def test_keep_and_forget_write_the_file_owner_only_and_forget_takes_the_section_out(self):
+    def test_hold_and_forget_write_the_file_owner_only_with_no_key_in_it_and_forget_takes_the_section_out(self):
         self.read(None, with_section=False)
-        self.S._speech_keep("cartesia", KEY)
+        self.S._speech_hold("cartesia")
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         kept = json.loads(self.path.read_text())
-        self.assertEqual(kept["speech"], {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
+        self.assertEqual(kept["speech"], {"provider": "cartesia", "keys": {}, "refused": {}, "held": ["cartesia"]})
         self.assertEqual((kept["values"], kept["spotify"]), ({"bgcolor": "#202020"}, {"access": "a", "refresh": "r"}))
-        self.S._speech_mark_refused("cartesia", speech_to_text.key_mark("some-other-fake-key"))
-        self.assertEqual(json.loads(self.path.read_text())["speech"]["refused"], {})     # not the key kept
-        self.S._speech_mark_refused("cartesia", speech_to_text.key_mark(KEY))
-        self.assertIn("cartesia", json.loads(self.path.read_text())["speech"]["refused"])
+        self.S._speech_mark_refused("assemblyai")                   # no key held for it: nothing marked
+        self.assertEqual(json.loads(self.path.read_text())["speech"]["refused"], {})
+        self.S._speech_mark_refused("cartesia")
+        self.assertRegex(json.loads(self.path.read_text())["speech"]["refused"]["cartesia"], r"^\d{8}T\d{6}$")
+        self.S._speech_hold("cartesia")                             # a key held again is no longer marked
+        self.assertEqual(json.loads(self.path.read_text())["speech"]["refused"], {})
         self.assertTrue(self.S._speech_forget("cartesia"))
         self.assertNotIn("speech", json.loads(self.path.read_text()))
         self.assertFalse(self.S._speech_forget("cartesia"))
 
+    def test_what_the_app_reports_is_what_is_held_and_a_refused_one_is_marked_and_a_file_key_is_left_alone(self):
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
+        self.assertTrue(self.S._speech_adopt({"assemblyai": "ok"}))         # the app holds one the file has no key for
+        self.assertEqual(json.loads(self.path.read_text())["speech"],
+                         {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}, "held": ["assemblyai"]})
+        self.assertFalse(self.S._speech_adopt({"assemblyai": "ok"}))        # the same report changes nothing
+        self.assertTrue(self.S._speech_adopt({"assemblyai": "refused"}))
+        stamp = json.loads(self.path.read_text())["speech"]["refused"]["assemblyai"]
+        self.assertRegex(stamp, r"^\d{8}T\d{6}$")
+        self.assertFalse(self.S._speech_adopt({"assemblyai": "refused"}))   # the time is kept while it stays refused
+        self.assertEqual(json.loads(self.path.read_text())["speech"]["refused"]["assemblyai"], stamp)
+        self.assertTrue(self.S._speech_adopt({"assemblyai": "ok", "cartesia": "ok"}))
+        self.assertEqual(json.loads(self.path.read_text())["speech"]["refused"], {})
+        self.assertTrue(self.S._speech_adopt({}))                           # the app lost its keys: none is held
+        self.assertEqual(json.loads(self.path.read_text())["speech"],
+                         {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
+        self.assertFalse(self.S._speech_adopt({}))
+
+    def test_a_key_the_app_stored_leaves_the_file_only_while_the_file_still_holds_that_key(self):
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}, "refused": {}})
+        self.assertFalse(self.S._speech_moved("cartesia", "another-fake-key-0000"))     # the key changed since
+        self.assertEqual(self.S._speech_store()["keys"], {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertTrue(self.S._speech_moved("cartesia", KEY))
+        self.assertEqual(json.loads(self.path.read_text())["speech"],
+                         {"provider": "cartesia", "keys": {"assemblyai": ASSEMBLY_KEY}, "refused": {},
+                          "held": ["cartesia"]})
+        self.assertFalse(self.S._speech_moved("cartesia", KEY))                         # no longer there
+        self.assertTrue(self.S._speech_moved("assemblyai", ASSEMBLY_KEY))
+        self.assertEqual(json.loads(self.path.read_text())["speech"],
+                         {"provider": "cartesia", "keys": {}, "refused": {}, "held": ["cartesia", "assemblyai"]})
+        self.assertNotIn(KEY, self.path.read_text())
+        self.assertNotIn(ASSEMBLY_KEY, self.path.read_text())
+
     # -- the model pick ----------------------------------------------------------
 
     def test_a_pick_is_kept_beside_the_keys_owner_only_and_a_file_with_no_pick_has_no_models_field(self):
-        old = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
+        old = {"provider": "cartesia", "keys": {}, "refused": {}, "held": ["cartesia"]}
         self.assertEqual(self.read(old)["speech"], old)
         self.assertEqual(self.S._speech_store()["models"], {})
-        self.S._speech_keep("assemblyai", ASSEMBLY_KEY)         # nothing picked: nothing added to the file
+        self.S._speech_hold("assemblyai")                       # nothing picked: nothing added to the file
         self.assertNotIn("models", json.loads(self.path.read_text())["speech"])
         self.assertTrue(self.S._speech_pick_model("cartesia", "ink-preview"))
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         kept = json.loads(self.path.read_text())
         self.assertEqual(kept["speech"], {"provider": "assemblyai", "refused": {}, "models": {"cartesia": "ink-preview"},
-                                          "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}})
+                                          "keys": {}, "held": ["cartesia", "assemblyai"]})
         self.assertEqual((kept["values"], kept["spotify"]), ({"bgcolor": "#202020"}, {"access": "a", "refresh": "r"}))
         self.assertFalse(self.S._speech_pick_model("cartesia", "ink-preview"))      # already the pick
         self.assertTrue(self.S._speech_pick_model("assemblyai", "assemblyai-stt-3-7-realtime"))
@@ -2358,9 +2551,9 @@ class SettingsFile(unittest.TestCase):
         with self.S._settings_lock:
             self.assertEqual(self.S._settings_file()["speech"]["models"],
                              {"assemblyai": "assemblyai-stt-3-7-realtime-agent"})
-        self.S._speech_keep("cartesia", KEY)
+        self.S._speech_hold("cartesia")
         self.assertEqual(json.loads(self.path.read_text())["speech"],
-                         {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {},
+                         {"provider": "cartesia", "keys": {}, "refused": {}, "held": ["cartesia"],
                           "models": {"assemblyai": "assemblyai-stt-3-7-realtime-agent"}})
         self.assertTrue(self.S._speech_forget("cartesia"))          # the last key goes, the pick stays
         self.assertEqual(json.loads(self.path.read_text())["speech"],
@@ -2369,7 +2562,7 @@ class SettingsFile(unittest.TestCase):
         self.assertFalse(self.S._speech_use("cartesia"))
 
     def test_a_malformed_models_entry_costs_the_section_and_its_keys_nothing(self):
-        good = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
+        good = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}, "held": []}
         for models in ("text", [], 5, None, {}, {"nobody": "ink-2"}, {"cartesia": 5}, {"cartesia": None},
                        {"cartesia": "has space"}, {"cartesia": ""}, {"cartesia": "x" * 65}, {"cartesia": "ink/2"}):
             with self.subTest(models=models):
@@ -2385,12 +2578,13 @@ class SettingsFile(unittest.TestCase):
 
     def test_a_section_of_picks_alone_is_kept_with_no_provider_and_nothing_else_is_kept_without_a_key(self):
         only = {"provider": "", "keys": {}, "refused": {}, "models": {"cartesia": "ink-preview"}}
-        self.assertEqual(self.read(only)["speech"], only)
+        self.assertEqual(self.read(only)["speech"], {**only, "held": []})
         self.assertIsNone(self.S._speech_reading())
         for speech in ({"provider": "", "keys": {}, "refused": {}},
                        {"provider": "", "keys": {}, "refused": {}, "models": {"cartesia": 5}},
                        {"provider": "", "keys": {}, "refused": {}, "models": "ink-2"},
                        {"provider": "", "keys": {"cartesia": KEY}, "refused": {}, "models": {"cartesia": "ink-2"}},
+                       {"provider": "", "keys": {}, "refused": {}, "held": ["cartesia"], "models": {"cartesia": "ink-2"}},
                        {"provider": "nobody", "keys": {}, "refused": {}, "models": {"cartesia": "ink-2"}}):
             with self.subTest(speech=speech):
                 self.assertNotIn("speech", self.read(speech))
@@ -2469,10 +2663,10 @@ class ModelLists(unittest.TestCase):
 
         async def go():
             sessions = speech_to_text.Sessions(notes.note, notes.refused, most=4, idle=100, reap_every=0.1)
-            ids = [sessions.start(provider, KEY, "m1", model="quick")[0],
-                   sessions.start(provider, KEY, "m2")[0],                      # none named: the first listed
-                   sessions.start(provider, KEY, "m3", model="retired")[0],     # not listed: the first listed
-                   sessions.start(plain, KEY, "m1")[0]]                         # lists none: opened as before
+            ids = [sessions.start(provider, TOKEN_SOURCE, "m1", model="quick")[0],
+                   sessions.start(provider, TOKEN_SOURCE, "m2")[0],                      # none named: the first listed
+                   sessions.start(provider, TOKEN_SOURCE, "m3", model="retired")[0],     # not listed: the first listed
+                   sessions.start(plain, TOKEN_SOURCE, "m1")[0]]                         # lists none: opened as before
             await sessions.close_all()
             return ids
         ids = asyncio.run(asyncio.wait_for(go(), 20))
@@ -2608,7 +2802,8 @@ class ModelPick(Models, unittest.TestCase):
             with self.subTest(model=value):
                 self.assertEqual(self.pick("cartesia", value), (200, {"ok": True}))
                 record = self.listen_once(self.b.fake)
-                self.assertTrue(record["key_ok"])
+                self.assertTrue(record["token_ok"])
+                self.assertFalse(record["key_header"])
                 self.assertEqual(record["query"], cartesia_query(value))
                 self.assertEqual(self.b.lines("speechstart")[-1]["model"], value)
         self.assertEqual(self.b.assembly.sessions, [])
@@ -2619,7 +2814,8 @@ class ModelPick(Models, unittest.TestCase):
             with self.subTest(model=value):
                 self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
                 record = self.listen_once(self.b.assembly)
-                self.assertTrue(record["key_ok"])
+                self.assertTrue(record["token_ok"])
+                self.assertFalse(record["key_header"])
                 self.assertEqual(record["query"], assembly_query(value))
                 self.assertEqual(self.b.lines("speechstart")[-1]["model"], value)
         self.assertEqual(self.b.fake.sessions, [])
@@ -2638,7 +2834,8 @@ class ModelPick(Models, unittest.TestCase):
         self.pick("cartesia", "ink-2")
         self.assertEqual(self.listen_once(self.b.assembly)["query"], assembly_query("assemblyai-stt-3-7-realtime"))
         self.assertEqual(len(self.b.fake.sessions), 1)
-        self.assertEqual(self.b.settings()["speech"]["keys"], {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.settings()["speech"]["held"], ["cartesia", "assemblyai"])
+        self.assertEqual(self.b.settings()["speech"]["keys"], {})
 
     def test_a_session_already_open_goes_on_with_the_model_it_began_with(self):
         self.b.add_key()
@@ -2677,12 +2874,16 @@ class OlderFiles(Models, unittest.TestCase):
     """A board started on a settings.json that is already written: one an older release wrote (a key and
     no model), and one naming a model its provider no longer lists. The file is written before the board starts."""
 
-    def board(self, speech):
-        b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+    def board(self, speech, held=None):
+        """held: what the stand-in app holds, {provider: key}, from before the board's file was written."""
+        b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE}, app=False)
         self.path = b.board.data / "settings.json"
         self.path.write_text(json.dumps({"rev": 3, "values": {}, "spotify": {}, "speech": speech}, indent=1))
         self.path.chmod(0o600)
+        for provider, key in (held or {}).items():
+            b.minter.hold(provider, key)
         b.start()
+        b.open_the_line()
         self.b = b
         self.addCleanup(self.finish, b)
         return b
@@ -2696,23 +2897,23 @@ class OlderFiles(Models, unittest.TestCase):
             assert key not in log, "the board wrote a key to its log"
 
     def test_an_older_install_with_a_cartesia_key_and_no_model_saved_listens_on_the_first_model(self):
-        b = self.board({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
-        before = self.path.read_bytes()
+        b = self.board({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}, {"cartesia": KEY})
         self.assertEqual(b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia",)))
         self.assertEqual(b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
         self.assertEqual(self.listen_once(b.fake)["query"], cartesia_query("ink-2"))
-        self.assertEqual(self.path.read_bytes(), before)      # the file is as it was: nothing added for a model
+        self.assertNotIn("models", b.settings()["speech"])      # nothing added to the file for a model
 
     def test_an_older_install_with_an_assemblyai_key_and_no_model_saved_listens_on_the_first_model(self):
-        b = self.board({"provider": "assemblyai", "keys": {"assemblyai": ASSEMBLY_KEY}, "refused": {}})
-        before = self.path.read_bytes()
+        b = self.board({"provider": "assemblyai", "keys": {"assemblyai": ASSEMBLY_KEY}, "refused": {}},
+                       {"assemblyai": ASSEMBLY_KEY})
         self.assertEqual(b.call("GET", "/speech"), speech_answer("assemblyai", keys=("assemblyai",)))
         self.assertEqual(self.listen_once(b.assembly)["query"], assembly_query("universal-3-6-pro"))
-        self.assertEqual(self.path.read_bytes(), before)
+        self.assertNotIn("models", b.settings()["speech"])
 
     def test_a_saved_model_its_provider_no_longer_lists_reads_as_the_first_and_connects_with_it(self):
         b = self.board({"provider": "cartesia", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}, "refused": {},
-                        "models": {"cartesia": "ink-retired", "assemblyai": "universal-retired"}})
+                        "models": {"cartesia": "ink-retired", "assemblyai": "universal-retired"}},
+                       {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
         self.assertEqual(b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia", "assemblyai")))
         self.assertEqual(self.listen_once(b.fake)["query"], cartesia_query("ink-2"))
         self.assertEqual(b.use("assemblyai"), (200, {"ok": True}))
@@ -2723,6 +2924,313 @@ class OlderFiles(Models, unittest.TestCase):
         self.assertEqual(b.settings()["speech"]["models"],
                          {"cartesia": "ink-retired", "assemblyai": "assemblyai-stt-3-7-realtime"})
         self.assertEqual(b.call("GET", "/speech")[1]["providers"][0]["model"], "ink-2")
+
+
+class TheLine(Helpers, unittest.TestCase):
+    """The line to the app: a token for each session, the waits, adding and removing keys through it, and what the
+    board writes of what the app holds. The stand-in app (fixtures/fake_minter.py) is on the other end."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE, "FACILITATOR_SPEECH_NO_APP_WAIT": "2",
+                       "FACILITATOR_SPEECH_ANSWER_WAIT": "2"})
+        cls.b.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        said = cls.b.stop()
+        log = cls.b.log()
+        holders = cls.b.holders()
+        cls.b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+        assert holders == [], holders
+
+    def setUp(self):
+        self.b.fake.reset()
+        self.b.fake.key = KEY
+        self.b.assembly.reset()
+        self.b.assembly.key = ASSEMBLY_KEY
+        self.b.minter.fail.clear()
+        self.b.minter.silent.clear()
+        self.b.minter.bad_token = False
+        self.b.minter.seen.clear()
+        self.b.minter.come_back()
+        self.assertTrue(self.b.minter.connected.wait(15))
+        for provider in ("cartesia", "assemblyai"):
+            self.assertEqual(self.b.remove_key(provider), (200, {"ok": True}))
+        self.b.minter.seen.clear()
+
+    def away(self):
+        """The stand-in app goes away, and the board has seen its line close."""
+        self.b.minter.go_away()
+        self.assertTrue(until(lambda: self.b.call("POST", "/speech/key", json.dumps(
+            {"provider": "cartesia", "key": "x"}))[0] == 409, 10))
+
+    def test_each_session_gets_a_token_of_its_own_made_for_60_seconds_and_two_at_once_get_two(self):
+        self.b.add_key()
+        self.assertEqual([m["life"] for m in self.b.fake.minted.values()], [10])        # the key's own check
+        first, second = self.start("m1"), self.start("m2")
+        self.piece(first, 0, tone(0))
+        self.piece(second, 0, tone(1))
+        self.assertTrue(until(lambda: len(self.b.fake.sessions) == 2 and all(
+            len(s["audio"]) == PIECE for s in self.b.fake.sessions), 10))
+        self.assertEqual(sorted(m["life"] for m in self.b.fake.minted.values()), [10, 60, 60])
+        self.assertEqual([seen for seen in self.b.minter.seen if seen["op"] == "token"],
+                         [{"op": "token", "provider": "cartesia"}] * 2)
+        self.assertTrue(all(s["token_ok"] and not s["key_header"] for s in self.b.fake.sessions))
+        self.end(first, 1)
+        self.end(second, 1)
+        third = self.start("m3")        # and a session after them has one more
+        self.piece(third, 0, tone(2))
+        self.assertTrue(until(lambda: len(self.b.fake.sessions) == 3 and len(self.b.fake.sessions[-1]["audio"]), 10))
+        self.assertEqual(sorted(m["life"] for m in self.b.fake.minted.values()), [10, 60, 60, 60])
+        self.end(third, 1)
+
+    def test_a_session_for_assemblyai_gets_its_token_the_same_way(self):
+        self.b.add_key(ASSEMBLY_KEY, "assemblyai")
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        self.assertTrue(self.heard(PIECE, self.b.assembly))
+        self.assertEqual(sorted(m["life"] for m in self.b.assembly.minted.values()), [10, 60])
+        self.assertEqual(self.b.minter.seen[-1], {"op": "token", "provider": "assemblyai"})
+        self.end(sid, 1)
+
+    def test_each_token_request_failure_is_answered_as_its_kind(self):
+        self.b.add_key()
+        cases = [((401, None), "refused"), ((403, None), "refused"), ((402, None), "no-credit"),
+                 ((400, "quota_exceeded"), "no-credit"), ((500, None), "unreachable"), ((503, None), "unreachable"),
+                 ((400, None), "failed"), ((404, None), "failed")]
+        for answer, kind in cases:
+            with self.subTest(answer=answer):
+                self.b.fake.check_answer = answer
+                sid = self.start()
+                _, error, _ = self.listen(sid, 0, lambda events, error: error)
+                self.assertEqual(error, kind)
+                line = self.b.lines("speechfail")[-1]
+                self.assertEqual((line["result"], line["step"]), (kind, "token"))
+        self.b.fake.check_answer = None
+        self.b.fake.down()
+        try:
+            sid = self.start()
+            _, error, _ = self.listen(sid, 0, lambda events, error: error)
+        finally:
+            self.b.fake.up()
+        self.assertEqual(error, "unreachable")
+        self.assertEqual(self.b.fake.sessions, [])          # no socket was opened for any of them
+        # and a failure the app itself answers with
+        for kind in ("no-credit", "unreachable", "failed"):
+            with self.subTest(app=kind):
+                self.b.minter.fail["token"] = kind
+                sid = self.start()
+                self.assertEqual(self.listen(sid, 0, lambda events, error: error)[1], kind)
+
+    def test_a_token_refused_marks_the_key_and_no_other_failure_does(self):
+        self.b.add_key()
+        self.b.fake.check_answer = (503, None)
+        sid = self.start()
+        self.listen(sid, 0, lambda events, error: error)
+        time.sleep(0.3)
+        self.assertEqual(self.b.settings()["speech"]["refused"], {})
+        self.b.fake.check_answer = (403, None)
+        sid = self.start()
+        self.listen(sid, 0, lambda events, error: error)
+        self.assertTrue(until(lambda: self.b.settings()["speech"]["refused"], 5))
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia",),
+                                                                      refused=("cartesia",)))
+        self.assertEqual(self.b.minter.held(), {"cartesia": "refused"})
+
+    def test_a_session_started_with_no_app_waits_the_wait_and_fails_as_no_app(self):
+        self.b.add_key()
+        self.away()
+        began = time.monotonic()
+        sid = self.start()
+        _, error, _ = self.listen(sid, 0, lambda events, error: error, seconds=15)
+        self.assertEqual(error, "no-app")
+        self.assertGreaterEqual(time.monotonic() - began, 1.8)
+        self.assertLess(time.monotonic() - began, 8)
+        line = self.b.lines("speechfail")[-1]
+        self.assertEqual((line["result"], line["step"]), ("no-app", "token"))
+        self.assertEqual(self.b.fake.sessions, [])
+        self.assertEqual(self.b.settings()["speech"]["refused"], {})        # no app is nobody's refusal
+
+    def test_a_session_started_while_the_app_restarts_is_saved_by_a_line_that_opens_within_the_wait(self):
+        self.b.add_key()
+        self.away()
+        sid = self.start()
+        timer = threading.Timer(0.7, self.b.minter.come_back)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        self.assertTrue(self.heard(PIECE))
+        self.assertTrue(self.b.fake.sessions[-1]["token_ok"])
+        events, error, _ = self.listen(sid, 1, lambda got, error: False, seconds=0.5)
+        self.assertIsNone(error)
+        self.end(sid, 5)
+
+    def test_an_app_that_does_not_answer_in_time_is_no_app(self):
+        self.b.add_key()
+        self.b.minter.silent["token"] = True
+        sid = self.start()
+        _, error, _ = self.listen(sid, 0, lambda events, error: error, seconds=15)
+        self.assertEqual(error, "no-app")
+        self.assertEqual(self.b.fake.sessions, [])
+
+    def test_a_line_that_closes_under_a_token_request_has_it_asked_again_on_the_next_line(self):
+        self.b.add_key()
+        self.b.minter.silent["token"] = True
+        sid = self.start()
+        self.assertTrue(until(lambda: any(seen["op"] == "token" for seen in self.b.minter.seen), 10))
+        self.b.minter.silent["token"] = False
+        self.b.minter.go_away()
+        time.sleep(0.3)
+        self.b.minter.come_back()
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        self.assertTrue(self.heard(PIECE))
+        self.assertEqual([seen["op"] for seen in self.b.minter.seen].count("token"), 2)
+        self.end(sid, 1)
+
+    def test_adding_a_key_with_no_app_says_so_and_keeps_nothing(self):
+        self.away()
+        self.assertEqual(self.b.add_key(), (409, {"kind": "no-app"}))
+        self.assertNotIn("speech", self.b.settings())
+        self.assertEqual(self.b.minter.keys, {})
+        self.assertEqual(self.b.lines("speechkey")[-1]["result"], "no-app")
+        self.assertEqual(self.b.holders(), [])
+        self.b.minter.come_back()
+        self.assertTrue(self.b.minter.connected.wait(10))
+        self.assertEqual(self.b.add_key(), (200, {"ok": True}))     # the app back, the same key goes in
+
+    def test_removing_a_key_the_app_holds_with_no_app_changes_nothing_and_works_when_it_is_back(self):
+        self.b.add_key()
+        self.away()
+        self.assertEqual(self.b.remove_key(), (409, {"kind": "no-app"}))
+        self.assertEqual(self.b.settings()["speech"]["held"], ["cartesia"])
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
+        self.b.minter.come_back()
+        self.assertTrue(self.b.minter.connected.wait(10))
+        self.assertEqual(self.b.remove_key(), (200, {"ok": True}))
+        self.assertEqual(self.b.minter.keys, {})
+        self.assertNotIn("speech", self.b.settings())
+
+    def test_a_removal_the_app_fails_keeps_the_key_held(self):
+        self.b.add_key()
+        self.b.minter.fail["remove"] = "failed"
+        self.assertEqual(self.b.remove_key(), (502, {"kind": "failed"}))
+        self.assertEqual(self.b.settings()["speech"]["held"], ["cartesia"])
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
+
+    def test_what_the_app_holds_is_told_to_the_board_when_its_line_opens_and_the_board_saves_it_with_no_key(self):
+        self.b.minter.hold("assemblyai", ASSEMBLY_KEY)      # kept in an earlier run of the app
+        self.b.minter.go_away()
+        self.b.minter.come_back()
+        self.assertTrue(until(lambda: self.b.call("GET", "/speech")[1]["providers"][1]["key"], 10))
+        self.assertEqual(self.b.settings()["speech"], {"provider": "assemblyai", "keys": {}, "refused": {},
+                                                       "held": ["assemblyai"]})
+        self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "assemblyai"})
+        # a key the app lost (it could not be unlocked) is no longer held, and Settings asks for it again
+        self.b.minter.forget("assemblyai")
+        self.b.minter.go_away()
+        self.b.minter.come_back()
+        self.assertTrue(until(lambda: not self.b.call("GET", "/speech")[1]["providers"][1]["key"], 10))
+        self.assertNotIn("speech", self.b.settings())
+        self.assertNotIn("speech", self.b.call("GET", "/state")[1])
+        # one it holds refused is told so
+        self.b.minter.hold("cartesia", KEY, refused=True)
+        self.b.minter.go_away()
+        self.b.minter.come_back()
+        self.assertTrue(until(lambda: self.b.call("GET", "/speech")[1]["providers"][0]["refused"], 10))
+        self.assertEqual(self.b.holders(), [])
+
+    def test_the_apps_answers_and_reports_of_the_wrong_shape_are_refused(self):
+        for body in (b"", b"not json", b"[]", b"5"):
+            with self.subTest(body=body):
+                self.assertEqual(self.b.call("POST", "/speech/answer", body)[0], 400)
+        for rec in ({"id": "0" * 16, "token": "a-token"}, {"id": "0" * 16, "kind": "ok"}, {"id": "0" * 16, "kind": "nope"},
+                    {"id": "x", "kind": "ok"}, {"id": "0" * 16}, {"id": "0" * 16, "token": 5},
+                    {"id": "0" * 16, "token": "has a space"}, {"id": "0" * 16, "kind": "ok", "token": "t"}):
+            with self.subTest(rec=rec):
+                self.assertEqual(self.b.call("POST", "/speech/answer", json.dumps(rec)),
+                                 (404, {"error": "no request waits for that"}))
+        for body in (b"", b"[]", json.dumps({"keys": []}).encode(), json.dumps({"keys": {"cartesia": "maybe"}}).encode(),
+                     json.dumps({"keys": {"Cartesia": "ok"}}).encode(), json.dumps({"keys": {}, "more": 1}).encode(),
+                     json.dumps({"keys": {"a%d" % n: "ok" for n in range(17)}}).encode()):
+            with self.subTest(body=body):
+                self.assertEqual(self.b.call("POST", "/speech/held", body)[0], 400)
+        self.assertNotIn("speech", self.b.settings())
+        # a report with no line open is not taken
+        self.away()
+        self.assertEqual(self.b.call("POST", "/speech/held", json.dumps({"keys": {"cartesia": "ok"}})),
+                         (409, {"error": "no line is open"}))
+        self.assertNotIn("speech", self.b.settings())
+
+    def test_a_report_names_only_the_providers_the_board_has(self):
+        self.assertEqual(self.b.call("POST", "/speech/held", json.dumps({"keys": {"nobody": "ok", "cartesia": "ok"}})),
+                         (200, {"ok": True}))
+        self.assertEqual(self.b.settings()["speech"]["held"], ["cartesia"])
+
+
+class TheLineWithTheLock(unittest.TestCase):
+    """The line on a board with its lock on, as a real board runs: the window cookie opens it, and the agent key, the
+    phone's door and a second line do not."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Board({"FACILITATOR_TEST_LOCK": "1"}, lock=True)
+        cls.b.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.b.stop()
+        cls.b.remove()
+
+    def test_the_window_cookie_opens_the_line_and_the_app_adds_a_key_through_it(self):
+        self.assertEqual(self.b.minter.refusal, None)
+        self.assertTrue(self.b.minter.connected.is_set())
+        self.assertEqual(self.b.call("POST", "/speech/key", json.dumps({"provider": "cartesia", "key": KEY}),
+                                     headers=self.b.app_headers()), (200, {"ok": True}))
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY})
+        self.assertEqual(self.b.call("POST", "/speech/key", json.dumps({"provider": "cartesia", "key": None}),
+                                     headers=self.b.app_headers()), (200, {"ok": True}))
+
+    def test_a_second_line_while_one_is_open_is_refused(self):
+        status, said = self.b.call("GET", "/speech/line", headers=self.b.app_headers())
+        self.assertEqual((status, said), (409, {"kind": "busy"}))
+        self.assertTrue(self.b.minter.connected.is_set())       # the first goes on
+
+    def test_the_agent_key_does_not_open_the_line_or_answer_or_report(self):
+        agent = {**self.b.board.agent(), "Origin": self.b.board.base}
+        self.assertTrue(agent["Authorization"])
+        for method, route in (("GET", "/speech/line"), ("POST", "/speech/answer"), ("POST", "/speech/held")):
+            with self.subTest(route=route):
+                status, said = self.b.call(method, route, json.dumps({"keys": {"cartesia": "ok"}}), headers=agent)
+                self.assertEqual(status, 403, said)
+        # the cookie and the key together are the agent's, as everywhere
+        both = {**self.b.app_headers(), **self.b.board.agent()}
+        self.assertEqual(self.b.call("GET", "/speech/line", headers=both)[0], 403)
+        self.assertEqual(self.b.call("POST", "/speech/held", json.dumps({"keys": {}}), headers=both)[0], 403)
+        self.assertNotIn("speech", self.b.settings())
+
+    def test_a_request_with_neither_cookie_nor_key_is_turned_away_by_the_lock(self):
+        for method, route in (("GET", "/speech/line"), ("POST", "/speech/answer"), ("POST", "/speech/held")):
+            with self.subTest(route=route):
+                self.assertEqual(self.b.call(method, route, b"", headers={"Origin": self.b.board.base})[0], 401)
+
+    def test_the_phones_door_does_not_open_the_line_even_signed_in(self):
+        cookie = self.b.sign_in_the_phone()
+        for method, route in (("GET", "/speech/line"), ("POST", "/speech/answer"), ("POST", "/speech/held")):
+            with self.subTest(route=route):
+                self.assertEqual(self.b.phone(method, route, b"{}", cookie="")[0], 401)
+                status, said = self.b.phone(method, route, b"{}", cookie=cookie)
+                self.assertEqual((status, said), (403, {"error": "origin refused"}))
+        self.assertTrue(self.b.minter.connected.is_set())
+
+    def test_a_page_that_names_another_origin_does_not_open_the_line(self):
+        other = {**{k: v for k, v in self.b.app_headers().items() if k != "Origin"}, "Origin": "http://127.0.0.1:9"}
+        self.assertEqual(self.b.call("GET", "/speech/line", headers=other)[0], 403)
+        nameless = {k: v for k, v in self.b.app_headers().items() if k != "Origin"}
+        self.assertEqual(self.b.call("GET", "/speech/line", headers=nameless)[0], 403)
 
 
 if __name__ == "__main__":

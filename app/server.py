@@ -1499,8 +1499,9 @@ Endpoints:
                                refused, model, models: [{value, name}]}]}: the
                                speech to text providers Settings lists
                                (speech_to_text.PROVIDERS), the one in use, and
-                               for each whether a key is kept, whether the
-                               provider refused it during a session, its live
+                               for each whether the app holds a key (or an
+                               earlier board's file still does), whether the
+                               provider refused it at a token call, its live
                                models (the list is the provider's own, in
                                speech_to_text.py) and the one picked: the model
                                saved when the provider still lists it, else its
@@ -1510,21 +1511,25 @@ Endpoints:
                                agent's call is a 403 and the agent door lets
                                none through
   POST /speech/key          -> body = {"provider": "<name>", "key": "<key>"}:
-                               the key checked with the provider by a call
-                               that makes no audio and costs nothing, and kept
-                               in settings.json (readable only by this account, under speech)
-                               when the provider takes it: {ok}, or {ok, kind:
-                               no-credit} for a key whose account has run
-                               out. A 422 {kind: refused} or a 502 {kind:
-                               unreachable or failed} keeps nothing. "key":
-                               null removes the provider's key and ends its
-                               sessions. Body capped at 4096 bytes; the key is
-                               never answered back or logged. A key added for a
+                               the key handed to the Facilitator app down its
+                               line (below), which checks it with the provider
+                               by a call that makes no audio and costs nothing
+                               and holds it when the provider takes it: {ok},
+                               or {ok, kind: no-credit} for a key whose account
+                               has run out. A 422 {kind: refused} or a 502
+                               {kind: unreachable or failed} holds nothing, and
+                               a 409 {kind: no-app} says the app's line is not
+                               open (the board never keeps the key). "key":
+                               null has the app delete the provider's key and
+                               ends its sessions (409 {kind: no-app} while the
+                               app holds one and its line is not open). Body
+                               capped at 4096 bytes; the key is never answered
+                               back, logged or written down. A key added for a
                                provider makes it the one in use, and each
                                provider's key is kept apart from the others'
   POST /speech/provider     -> body = {"provider": "<name>"}: the provider in
-                               use, one with a key kept: {ok}. 409 {kind:
-                               no-key} when none is kept for it, and 400 for
+                               use, one with a key held: {ok}. 409 {kind:
+                               no-key} when none is held for it, and 400 for
                                any other body or a provider that is not one.
                                The reading's speech field names it at once
   POST /speech/model        -> body = {"provider": "<name>", "model": "<value>"}:
@@ -1540,9 +1545,11 @@ Endpoints:
                                first, so a retired pick never stops listening
   POST /speech/start?box=B&hold=1&audio=opus -> {session, resend: true, hold: 120, audio: "opus"}:
                                listening starts for card B, on the provider in
-                               use and its model, its connection to
-                               the provider made in the background (a failure
-                               comes back on the next answer). resend says this
+                               use and its model, its token asked of the app and
+                               its connection to the provider made in the
+                               background (a failure comes back on the next
+                               answer: no-app when the app's line does not open
+                               within 15 seconds). resend says this
                                board holds late pieces, waits for the pieces
                                before an end and answers an end sent again, so a
                                piece may be sent again until it is answered; a
@@ -1563,8 +1570,27 @@ Endpoints:
                                macOS's own decoder), and the pieces are then
                                Opus packets (below); without the answer, and
                                from an older board or page, they are PCM. 409
-                               {kind: no-key} with no key kept, 429 {kind: busy}
+                               {kind: no-key} with no key held, 429 {kind: busy}
                                with two sessions open
+  GET  /speech/line         -> the Facilitator app's line, Server-Sent Events:
+                               one data: line of JSON for each request the board
+                               has for the app, {id, op, provider} and the key
+                               too for an add or a move, op being token, add,
+                               move or remove (speech_line.py), and a comment
+                               every 10 seconds. Only the app opens it: the
+                               request names the board's own origin with the
+                               window cookie, and a request that carries the
+                               agent key, comes through the phone's door or finds
+                               a line already open is refused (403, 403, 409)
+  POST /speech/answer       -> body = {"id", "token"} or {"id", "kind"}: the
+                               app's answer to one request of the line, kind
+                               being ok, no-credit, refused, unreachable or
+                               failed. {ok}; 404 for an id nothing waits for.
+                               Asked as the line is
+  POST /speech/held         -> body = {"keys": {"<provider>": "ok" | "refused"}}:
+                               the providers the app holds a key for, written in
+                               settings.json (never a key); 409 while no line is
+                               open. Asked as the line is
   POST /speech/audio?session=S&seq=N&got=G -> body = the next piece of audio,
                                16 kHz 16-bit mono PCM, at most 64 KiB, numbered
                                from 0 (for a session that answered audio:
@@ -2656,8 +2682,10 @@ except ImportError:
 # text, below)
 try:
     import speech_to_text
+    import speech_line
 except ImportError:
     speech_to_text = None
+    speech_line = None
 # the Opus decoder the phone's compressed dictation audio is turned back into PCM with
 # (opus_audio.py, macOS's own): without the file, or off a Mac, every session takes PCM
 try:
@@ -22597,20 +22625,28 @@ def _post_spotify_session(q: Query, text: str):
 # ---- speech to text --------------------------------------------------------------
 # A reply box listens while a page holds the space bar or the paperclip: the
 # page sends the board its microphone's audio in short pieces, the board
-# streams them to the provider with the key it keeps, and the words come back
-# in the answers (speech_to_text.py, which also says what is kept: no audio
-# and no words). The key is kept in settings.json beside the Spotify sign-in,
-# under "speech": {provider, keys: {provider: key}, refused: {provider: when
-# the provider refused that key mid-session}, models: {provider: the model
-# picked}}, readable only by this account. models, there only once a model is
-# picked, holds no secret and is kept even with no key (a pick made before the
-# key is added stays). The keys leave this Mac
-# only for the provider it is for: no answer, log line, error or reading
-# carries it, and nothing is started with it on a command line. The pages
-# learn that speech to text is on from the speech field of /state and
-# /m/state, there only while a key is kept and wsproto is installed
-# (ws_client.py); without it the space bar and the paperclip do what they
-# always did, and a board started without wsproto writes one warning line.
+# streams them to the provider with a token for that one session, and the words
+# come back in the answers (speech_to_text.py, which also says what is kept: no
+# audio and no words). The board holds no key. The keys are in the Facilitator
+# app, which makes each session's 60-second token and hands it to the board down
+# a private line it opens (speech_line.py; GET /speech/line, and the app's
+# answers POST /speech/answer and /speech/held). settings.json, beside the
+# Spotify sign-in, keeps under "speech" only what the pages need while the app is
+# not there: {provider (in use), keys: {} (always empty once the app holds them:
+# an older board that reads the file after a downgrade keeps the models and
+# shows no key), held: [the providers the app holds a key for], refused:
+# {provider: when its token call said the provider no longer takes that key},
+# models: {provider: the model picked}}, readable only by this account. models,
+# there only once a model is picked, holds no secret and is kept even with no
+# key (a pick made before the key is added stays). A file an earlier board wrote
+# still holds the keys themselves in keys: the board hands each one to the app
+# when its line first opens, and takes it out of every file only after the app
+# stored it (_speech_move). No answer, log line, error or reading carries a key or
+# a token, and nothing is started with one on a command line. The pages learn that
+# speech to text is on from the speech field of /state and /m/state, there only
+# while a key is held and wsproto is installed (ws_client.py); without it the space
+# bar and the paperclip do what they always did, and a board started without
+# wsproto writes one warning line.
 #
 # The routes are the pages' alone: an agent's request is refused, the agent
 # door lets none of them through, a page on this Mac names its own origin to
@@ -22640,12 +22676,15 @@ def _speech_models(raw, names) -> dict:
 
 def _speech_kept(raw) -> dict | None:
     """The speech section of settings.json as it may be kept, or None: a
-    provider named in PROVIDERS, keys mapping provider names to keys, and
-    refused mapping provider names to when each refused its key, and, once a
-    model has been picked, models mapping provider names to the model picked
-    (_speech_models). A section with no key at all is kept only for its models,
-    and its provider is then "". A section of any other shape reads as none,
-    and the rest of the file as it is."""
+    provider named in PROVIDERS, keys mapping provider names to keys (only a
+    file an earlier board wrote has any: see _speech_move), held listing the
+    providers the app holds a key for, refused mapping provider names to when
+    each was refused, and, once a model has been picked, models mapping
+    provider names to the model picked (_speech_models). A section with no key
+    at all is kept only for its models, and its provider is then "". A held
+    that is not a list of provider names reads as none held and costs the
+    section nothing. A section of any other shape reads as none, and the rest
+    of the file as it is."""
     names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
     if not isinstance(raw, dict):
         return None
@@ -22653,7 +22692,9 @@ def _speech_kept(raw) -> dict | None:
     if not isinstance(keys, dict) or not isinstance(refused, dict):
         return None
     models = _speech_models(raw.get("models"), names)
-    if raw.get("provider") not in names and not (raw.get("provider") == "" and not keys and models):
+    held = [name for name in dict.fromkeys(raw.get("held") if isinstance(raw.get("held"), list) else [])
+            if isinstance(name, str) and name in names]
+    if raw.get("provider") not in names and not (raw.get("provider") == "" and not keys and not held and models):
         return None
     if any(name not in names or not isinstance(key, str) or not SPEECH_KEY.fullmatch(key)
            for name, key in keys.items()):
@@ -22661,7 +22702,7 @@ def _speech_kept(raw) -> dict | None:
     if any(name not in names or not isinstance(when, str) or len(when) > SPEECH_STAMP_MAX
            for name, when in refused.items()):
         return None
-    return {"provider": raw["provider"], "keys": dict(keys), "refused": dict(refused),
+    return {"provider": raw["provider"], "keys": dict(keys), "refused": dict(refused), "held": held,
             **({"models": models} if models else {})}
 
 
@@ -22669,56 +22710,82 @@ def _speech_store() -> dict | None:
     """A copy of the kept speech section, or None."""
     with _settings_lock:
         kept = _settings_file().get("speech")
-        return ({**kept, "keys": dict(kept["keys"]), "refused": dict(kept["refused"]),
+        return ({**kept, "keys": dict(kept["keys"]), "refused": dict(kept["refused"]), "held": list(kept.get("held", [])),
                  "models": dict(kept.get("models", {}))} if kept else None)
+
+
+def _speech_has(kept: dict, name: str) -> bool:
+    """Whether a key is held for the provider: by the app, or still in the file."""
+    return name in kept.get("held", ()) or name in kept["keys"]
 
 
 def _speech_reading() -> dict | None:
     """What /state and /m/state say of speech to text: {provider} while a key
-    for the provider in use is kept and wsproto is installed, None otherwise.
-    A key the provider refused mid-session still counts, so the next hold
-    says why (GET /speech has it as refused)."""
+    for the provider in use is held and wsproto is installed, None otherwise.
+    A key the provider refused still counts, so the next hold says why (GET
+    /speech has it as refused)."""
     if speech_to_text is None or not speech_to_text.ws_client.available():
         return None
     with _settings_lock:
         kept = _settings_file().get("speech")
-        return {"provider": kept["provider"]} if kept and kept["provider"] in kept["keys"] else None
+        return {"provider": kept["provider"]} if kept and _speech_has(kept, kept["provider"]) else None
 
 
 def _speech_change(change) -> bool:
     """change(section) on a copy of the kept section ({provider: "", keys: {},
-    refused: {}, models: {}} when none is kept), saved when it returns the
-    section and left alone when it returns None. A section left with no key and
-    no model goes from the file whole, and one with no model has no models
-    field, so the file is as an old board wrote it. Whether it saved."""
+    refused: {}, held: [], models: {}} when none is kept), saved when it returns
+    the section and left alone when it returns None. A section left with no key,
+    none held and no model goes from the file whole, and one with no model has no
+    models field and one with none held no held field, so the file is as an older
+    board wrote it. Whether it saved."""
     with _settings_lock:
         store = _settings_file()
-        kept = store.get("speech") or {"provider": "", "keys": {}, "refused": {}}
+        kept = store.get("speech") or {"provider": "", "keys": {}, "refused": {}, "held": []}
         section = change({"provider": kept["provider"], "keys": dict(kept["keys"]),
-                          "refused": dict(kept["refused"]), "models": dict(kept.get("models", {}))})
+                          "refused": dict(kept["refused"]), "held": list(kept.get("held", [])),
+                          "models": dict(kept.get("models", {}))})
         if section is None:
             return False
         new = {k: v for k, v in store.items() if k != "speech"}
-        if section["keys"] or section["models"]:
-            new["speech"] = {k: v for k, v in section.items() if k != "models" or v}
+        if section["keys"] or section["held"] or section["models"]:
+            new["speech"] = {k: v for k, v in section.items() if k not in ("models", "held") or v}
         _save_settings(new)
         return True
 
 
-def _speech_keep(name: str, key: str) -> None:
-    def keep(section):
-        section["keys"][name] = key
+def _speech_hold(name: str) -> None:
+    """The app now holds a key for the provider (one just added, which stands in
+    place of a key an earlier board's file still held): it is the one in use, and
+    it is not refused."""
+    def hold(section):
+        section["keys"].pop(name, None)
+        if name not in section["held"]:
+            section["held"].append(name)
         section["refused"].pop(name, None)
         section["provider"] = name
         return section
-    _speech_change(keep)
+    _speech_change(hold)
+
+
+def _speech_moved(name: str, key: str) -> bool:
+    """The app stored, read back and made a token with the key the file still
+    held for the provider: it leaves the file, and the provider is held. A file
+    whose key has changed since is left as it is. Whether the key left the file."""
+    def moved(section):
+        if section["keys"].get(name) != key:
+            return None
+        del section["keys"][name]
+        if name not in section["held"]:
+            section["held"].append(name)
+        return section
+    return _speech_change(moved)
 
 
 def _speech_use(name: str) -> bool:
-    """The provider in use set to name, a provider a key is kept for. Whether
+    """The provider in use set to name, a provider a key is held for. Whether
     the file changed."""
     def use(section):
-        if name not in section["keys"] or section["provider"] == name:
+        if not _speech_has(section, name) or section["provider"] == name:
             return None
         section["provider"] = name
         return section
@@ -22738,22 +22805,22 @@ def _speech_pick_model(name: str, model: str) -> bool:
 
 def _speech_forget(name: str) -> bool:
     def forget(section):
-        if name not in section["keys"] and name not in section["refused"]:
+        if not _speech_has(section, name) and name not in section["refused"]:
             return None
         section["keys"].pop(name, None)
         section["refused"].pop(name, None)
+        section["held"] = [held for held in section["held"] if held != name]
         if section["provider"] == name:
-            section["provider"] = next(iter(section["keys"]), "")
+            section["provider"] = next(iter(section["held"] + list(section["keys"])), "")
         return section
     return _speech_change(forget)
 
 
-def _speech_mark_refused(name: str, mark: str) -> None:
-    """A kept key its provider refused mid-session, marked so Settings can say
-    so; only while that same key is still the one kept."""
+def _speech_mark_refused(name: str) -> None:
+    """A key the app holds, which the provider no longer takes, marked so Settings
+    can say so; only while a key is held for it."""
     def refused(section):
-        key = section["keys"].get(name)
-        if key is None or speech_to_text.key_mark(key) != mark:
+        if not _speech_has(section, name):
             return None
         section["refused"][name] = time.strftime("%Y%m%dT%H%M%S")
         return section
@@ -22764,12 +22831,35 @@ def _speech_mark_refused(name: str, mark: str) -> None:
         pass        # written down by _save_settings; the next refusal marks it again
 
 
+def _speech_adopt(report: dict) -> bool:
+    """What the app says it holds ({provider name: "ok" or "refused"}, from
+    speech_line.held_report) written in the section: the providers held are
+    exactly the ones it names (a key it no longer has, such as one it could not
+    unlock, is no longer held), each refused one marked refused (the time kept
+    when it already was) and each other one not. The file's own keys are left to
+    the move. Whether the file changed."""
+    names = speech_to_text.PROVIDERS
+
+    def adopt(section):
+        held = [name for name in report if name in names]
+        refused = {name: section["refused"].get(name) or time.strftime("%Y%m%dT%H%M%S")
+                   for name in held if report[name] == "refused"}
+        same = (sorted(held) == sorted(section["held"]) and refused == section["refused"])
+        use = section["provider"] if _speech_has({"held": held, "keys": section["keys"]}, section["provider"]) \
+            else next(iter(held + list(section["keys"])), "")
+        if same and use == section["provider"]:
+            return None
+        section["held"], section["refused"], section["provider"] = held, refused, use
+        return section
+    return _speech_change(adopt)
+
+
 def _speech_note(level: str, kind: str, box: str = "", /, **fields) -> None:
     (_error if level == "error" else _info)(kind, box, **fields)
 
 
-def _speech_refused_later(name: str, mark: str) -> None:
-    asyncio.get_running_loop().run_in_executor(None, _speech_mark_refused, name, mark)
+def _speech_refused_later(name: str) -> None:
+    asyncio.get_running_loop().run_in_executor(None, _speech_mark_refused, name)
 
 
 def _speech_ring() -> None:
@@ -22791,6 +22881,31 @@ def _speech_idle_end() -> dict:
 
 _speech = (speech_to_text.Sessions(_speech_note, _speech_refused_later, **_speech_idle_end())
            if speech_to_text is not None else None)
+
+
+def _speech_line_waits() -> dict:
+    """FACILITATOR_SPEECH_NO_APP_WAIT and FACILITATOR_SPEECH_ANSWER_WAIT, seconds, in place of
+    the 15 a session waits for the app's line and the 25 a request waits for its answer; only
+    tests set them, so none sleeps that long."""
+    waits = {}
+    for name, field in (("FACILITATOR_SPEECH_NO_APP_WAIT", "wait"), ("FACILITATOR_SPEECH_ANSWER_WAIT", "answer_wait")):
+        try:
+            seconds = float(os.environ.get(name, ""))
+        except ValueError:
+            continue
+        if seconds > 0:
+            waits[field] = seconds
+    return waits
+
+
+_speech_line = speech_line.Line(**_speech_line_waits()) if speech_line is not None else None
+
+
+async def _speech_token(name: str) -> tuple[str | None, str | None]:
+    """A session's token for the provider, from the app down the line:
+    (token, None) or (None, kind). It is handed to the session's connect step
+    and kept nowhere."""
+    return await _speech_line.token(name)
 
 
 def _speech_route(work, cap: int = 0, write: bool = True):
@@ -22841,13 +22956,14 @@ def _speech_piece(q: Query) -> tuple[str, int, int | None] | None:
 
 
 async def _get_speech(q: Query, _):
-    """The providers Settings lists, and whether each has a key kept and
+    """The providers Settings lists, and whether each has a key held and
     whether it refused it, with each one's models (its own list) and the one
     picked. Never a key."""
-    kept = await run_in_threadpool(_speech_store) or {"provider": "", "keys": {}, "refused": {}, "models": {}}
+    kept = await run_in_threadpool(_speech_store) or {"provider": "", "keys": {}, "refused": {}, "held": [],
+                                                      "models": {}}
     names = speech_to_text.PROVIDERS
     return 200, {"provider": kept["provider"] or next(iter(names)),
-                 "providers": [{"value": name, "title": provider.title, "key": name in kept["keys"],
+                 "providers": [{"value": name, "title": provider.title, "key": _speech_has(kept, name),
                                 "refused": name in kept["refused"],
                                 "model": speech_to_text.model_of(provider, kept["models"].get(name)),
                                 "models": [{"value": value, "name": label} for value, label in provider.models]}
@@ -22855,11 +22971,13 @@ async def _get_speech(q: Query, _):
 
 
 async def _post_speech_key(q: Query, body: bytes):
-    """{"provider", "key"}: the key checked with the provider and kept when
-    it takes it, or with "key": null, the provider's key removed. Answers
-    {ok}, or 422 {kind: refused} and 502 {kind: unreachable or failed} with
-    nothing kept. A key the provider takes but whose account has no credit
-    left is kept, and the answer says {ok, kind: no-credit}."""
+    """{"provider", "key"}: the key handed to the app down the line, which checks
+    it with the provider and holds it when the provider takes it, or with "key":
+    null, the provider's key removed. Answers {ok}, or 422 {kind: refused} and
+    502 {kind: unreachable or failed} with nothing held, and 409 {kind: no-app}
+    when the app's line is not open (the board never keeps the key to ask again).
+    A key the provider takes but whose account has no credit left is held, and
+    the answer says {ok, kind: no-credit}. The key is written nowhere here."""
     try:
         rec = json.loads(body) if body else None
     except ValueError:
@@ -22871,6 +22989,15 @@ async def _post_speech_key(q: Query, body: bytes):
     if provider is None:
         return 400, {"error": "unknown provider"}
     if key is None:
+        # the app deletes the key from its store before the board forgets it; with no line open,
+        # a provider the app holds a key for cannot be removed (409 no-app), and one it does
+        # not (a key only an earlier board's file still holds) is forgotten here
+        kept = await run_in_threadpool(_speech_store)
+        held = bool(kept and name in kept["held"])
+        kind = (await _speech_line.request("remove", name))["kind"] if held or _speech_line.is_open else "no-app"
+        if kind != "ok" and (held or kind != "no-app"):
+            _info("speechkey", provider=name, change="not-removed", result=kind)
+            return (409 if kind == "no-app" else 502), {"kind": kind}
         removed = await run_in_threadpool(_speech_forget, name)
         await _speech.close_provider(name, "key-removed")
         if removed:
@@ -22879,19 +23006,20 @@ async def _post_speech_key(q: Query, body: bytes):
         return 200, {"ok": True}
     if not isinstance(key, str) or not SPEECH_KEY.fullmatch(key):
         return 400, {"error": "bad key"}
-    kind = await provider.check_key(key)
+    kind = (await _speech_line.request("add", name, key=key))["kind"]
+    del key, rec
     if kind not in ("ok", "no-credit"):
         _info("speechkey", provider=name, change="not-added", result=kind)
-        return (422 if kind == "refused" else 502), {"kind": kind}
-    await run_in_threadpool(_speech_keep, name, key)
+        return (409 if kind == "no-app" else 422 if kind == "refused" else 502), {"kind": kind}
+    await run_in_threadpool(_speech_hold, name)
     _info("speechkey", provider=name, change="added", result=None if kind == "ok" else kind)
     await run_in_threadpool(_speech_ring)
     return 200, {"ok": True, **({"kind": kind} if kind != "ok" else {})}
 
 
 async def _post_speech_provider(q: Query, body: bytes):
-    """{"provider"}: the provider in use, one a key is kept for. Answers {ok},
-    409 {kind: no-key} with no key kept for it. Sessions already open go on
+    """{"provider"}: the provider in use, one a key is held for. Answers {ok},
+    409 {kind: no-key} with no key held for it. Sessions already open go on
     with the provider they began with."""
     try:
         rec = json.loads(body) if body else None
@@ -22903,7 +23031,7 @@ async def _post_speech_provider(q: Query, body: bytes):
     if not isinstance(name, str) or name not in speech_to_text.PROVIDERS:
         return 400, {"error": "unknown provider"}
     kept = await run_in_threadpool(_speech_store)
-    if not kept or name not in kept["keys"]:
+    if not kept or not _speech_has(kept, name):
         return 409, {"kind": "no-key"}
     if await run_in_threadpool(_speech_use, name):
         _info("speechkey", provider=name, change="selected")
@@ -22939,14 +23067,15 @@ async def _post_speech_start(q: Query, _):
     {session, resend: true}, and hold: 120 (the seconds it waits for audio) when
     the page asked with hold=1, which says it keeps every piece until it is
     answered, and audio: "opus" when the phone asked with audio=opus and this
-    board can decode it (its pieces are then Opus packets); its connection is
-    made in the background, and a failure comes back on the next piece's answer.
-    409 {kind: no-key} with none kept, 429 {kind: busy} with MOST_SESSIONS
-    open."""
+    board can decode it (its pieces are then Opus packets); its token is asked
+    of the app and its connection made in the background (a failure, no-app when
+    the app's line does not open within 15 seconds, comes back on the next
+    piece's answer). 409 {kind: no-key} with none held, 429 {kind: busy} with
+    MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
-    if not kept or kept["provider"] not in kept["keys"]:
+    if not kept or not _speech_has(kept, kept["provider"]):
         return 409, {"kind": "no-key"}
     box = q.one("box")
     hold = q.one("hold") == "1"
@@ -22955,7 +23084,7 @@ async def _post_speech_start(q: Query, _):
     # can decode it; every other page, and an older board, is on PCM
     opus = q.one("audio") == "opus" and q.gated and opus_audio is not None and opus_audio.available()
     provider = speech_to_text.PROVIDERS[kept["provider"]]
-    sid, kind = _speech.start(provider, kept["keys"][kept["provider"]],
+    sid, kind = _speech.start(provider, _speech_token,
                               box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm",
                               model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])))
     if sid is None:
@@ -23091,6 +23220,131 @@ async def _post_speech_end(q: Query, body: bytes):
     if refused:
         return 400, refused
     return await _speech.end(sid, seq, body, got, skip=q.one("skip") == "1")
+
+
+# The app's line (speech_line.py). Only the Facilitator app opens it, and only a page of this
+# Mac may: the request carries no agent key, did not come through the phone's door, and names
+# the board's own origin (with the window cookie, which the lock asks of it). A second line
+# while one is open is refused, and so is anything else that is not the app's own shape.
+SPEECH_LINE_BEAT = 10.0         # seconds between the line's repeats of a comment, so a line that went quiet shows
+SPEECH_LINE_TICK = 1.0          # seconds between the line's looks at whether the board is stopping
+SPEECH_ANSWER_MAX = 8192        # bytes in the app's answer: a token is a few hundred
+_speech_line_task: asyncio.Task | None = None
+
+
+class SpeechLineRoute:
+    """GET /speech/line: Server-Sent Events, one `data:` line of JSON for each request the board
+    has for the app, and a comment now and then."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        q = _query(scope)
+        route = q.path
+        refusal = None
+        if q.agent:
+            refusal = (403, {"error": "speech to text is for the board's pages, not agents"})
+        elif _speech_line is None:
+            refusal = (404, {"error": "not found"})
+        elif q.gated or not (q.local and q.same_origin):
+            refusal = (403, {"error": "origin refused"})
+        out = None if refusal else _speech_line.attach()
+        if refusal is None and out is None:
+            refusal = (409, {"kind": "busy"})
+        if refusal is not None:
+            await _answer(*refusal, route=route)(scope, receive, send)
+            return
+        gone = asyncio.Event()
+        watcher = asyncio.ensure_future(_watch_disconnect(receive, gone))
+        _info("speechline", change="opened")
+        try:
+            await send({"type": "http.response.start", "status": 200, "headers": [
+                (b"content-type", b"text/event-stream"), (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff")]})
+            await send({"type": "http.response.body", "body": b"retry: 2000\n: open\n\n", "more_body": True})
+            _speech_line_opened()
+            quiet = 0.0
+            while not gone.is_set() and not _STOPPING.is_set():
+                getter, leaving = asyncio.ensure_future(out.get()), asyncio.ensure_future(gone.wait())
+                try:
+                    await asyncio.wait({getter, leaving}, timeout=SPEECH_LINE_TICK,
+                                       return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    leaving.cancel()
+                    if not getter.done():
+                        getter.cancel()
+                if getter.done() and not getter.cancelled():
+                    body = b"data: " + json.dumps(getter.result()).encode() + b"\n\n"
+                    quiet = 0.0
+                else:
+                    quiet += SPEECH_LINE_TICK
+                    if quiet < SPEECH_LINE_BEAT:
+                        continue
+                    body, quiet = b": beat\n\n", 0.0
+                await send({"type": "http.response.body", "body": body, "more_body": True})
+            if not gone.is_set():
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
+        finally:
+            watcher.cancel()
+            _speech_line.detach(out)
+            _info("speechline", change="closed")
+
+
+def _speech_line_opened() -> None:
+    """A line has just opened: what the app holds is asked of it by its own report (POST
+    /speech/held), and a key an earlier board's file still holds is handed to it (_speech_move)."""
+    global _speech_line_task
+    if _speech_line_task is None or _speech_line_task.done():
+        _speech_line_task = asyncio.ensure_future(_speech_after_open())
+
+
+async def _speech_after_open() -> None:
+    pass
+
+
+def _speech_app_refused(q: Query) -> tuple[int, dict] | None:
+    """The refusal for a request on the app's routes from anything but the app's own kind of
+    caller (a page of this Mac that names its own origin), or None."""
+    if q.agent:
+        return 403, {"error": "speech to text is for the board's pages, not agents"}
+    if q.gated or not (q.local and q.same_origin):
+        return 403, {"error": "origin refused"}
+    return None
+
+
+async def _post_speech_answer(q: Query, body: bytes):
+    """The app's answer to one request, {id, token} or {id, kind} (speech_line.py). 400 for
+    anything else, 404 for a request nothing waits for any more."""
+    refused = _speech_app_refused(q)
+    if refused:
+        return refused
+    try:
+        rec = json.loads(body) if body else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict):
+        return 400, {"error": "bad request"}
+    shaped = _speech_line.answer(rec)
+    del rec
+    return (200, {"ok": True}) if shaped else (404, {"error": "no request waits for that"})
+
+
+async def _post_speech_held(q: Query, body: bytes):
+    """The providers the app holds a key for, {"keys": {provider: "ok" or "refused"}}, which the
+    board writes in settings.json (no key in it), while the app's line is open."""
+    refused = _speech_app_refused(q)
+    if refused:
+        return refused
+    if not _speech_line.is_open:
+        return 409, {"error": "no line is open"}
+    try:
+        held = speech_line.held_report(json.loads(body) if body else None)
+    except ValueError:
+        held = None
+    if held is None:
+        return 400, {"error": "bad request"}
+    if await run_in_threadpool(_speech_adopt, held):
+        _info("speechkey", change="held", held=sorted(held), refused=sorted(n for n, v in held.items() if v == "refused"))
+        await run_in_threadpool(_speech_ring)
+    return 200, {"ok": True}
 
 
 # ---- the daily usage counts -------------------------------------------------------
@@ -25565,7 +25819,7 @@ _last_overload: dict = {}
 # read routes, the ones that share READ_SLOTS: every GET except the small
 # answers that a command loop or a waking phone depends on, and the two that
 # stay open, which hold seats of their own (_wait_slots, WAITS_PER_PROJECT, STREAM_SLOTS)
-UNCOUNTED_GETS = frozenset({"/unread", "/op", "/fresh", "/wait", "/events", "/push/key", "/worktrees",
+UNCOUNTED_GETS = frozenset({"/unread", "/op", "/fresh", "/wait", "/events", "/speech/line", "/push/key", "/worktrees",
                             "/dirs", "/machines", "/trust", "/upload",
                             "/remote/servers"})
 
@@ -25990,6 +26244,9 @@ ROUTES = [
     Route("/speech/audio", _speech_route(_post_speech_audio, SPEECH_PIECE_MAX), methods=["POST"]),
     Route("/speech/end", _speech_route(_post_speech_end, SPEECH_PIECE_MAX), methods=["POST"]),
     Route("/speech/hold", _endpoint(_post_speech_hold), methods=["POST"]),
+    Route("/speech/line", SpeechLineRoute(), methods=["GET"]),
+    Route("/speech/answer", _speech_route(_post_speech_answer, SPEECH_ANSWER_MAX), methods=["POST"]),
+    Route("/speech/held", _speech_route(_post_speech_held, SPEECH_ANSWER_MAX), methods=["POST"]),
     # the update: what it has reached, the yes that starts it, Remind me later
     Route("/update", _endpoint(_get_update), methods=["GET"]),
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
