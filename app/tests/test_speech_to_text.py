@@ -3311,6 +3311,44 @@ class TheMove(unittest.TestCase):
         self.assertEqual(b.holders(), [])
         self.assertEqual(b.minter.seen.count({"op": "move", "provider": "cartesia"}), 2)
 
+    def old_holders(self, *keys):
+        """The files of the old folder that still hold one of keys (relative paths)."""
+        return sorted(str(p.relative_to(self.old)) for p in (self.old / "data").rglob("*")
+                      if p.is_file() and any(key in p.read_text() for key in keys))
+
+    def test_a_key_still_in_the_file_that_settings_removes_leaves_every_copy_too(self):
+        # the Cartesia key's move could not go through (the provider was out of reach), and before the next try the
+        # key is removed in Settings: it leaves the file, its copies and the old folder all the same
+        b = self.make(env={"FACILITATOR_SPEECH_MOVE_RETRY": "600"}, start_app=False)
+        b.minter.fail["move"] = "unreachable"
+        b.minter.start()
+        self.assertTrue(b.minter.connected.wait(15))
+        self.assertTrue(until(lambda: self.move_lines("kept") and self.move_lines("moved"), 15))
+        self.assertIn(KEY, (b.board.data / "settings.json").read_text())
+        self.assertEqual(self.old_holders(ASSEMBLY_KEY), [])          # the moved one is out of the old folder
+        self.assertNotEqual(self.old_holders(KEY), [])
+        self.assertEqual(b.remove_key("cartesia"), (200, {"ok": True}))
+        self.assertEqual(b.holders(), [])
+        self.assertEqual(self.old_holders(KEY), [])
+        [line] = self.move_lines("cleaned")
+        self.assertEqual((line["provider"], line["copies"], line["old"]), ("cartesia", 4, 3))
+        self.assertEqual(self.check(), "ok", app_move_problems(b))
+
+    def test_a_key_still_in_the_file_that_settings_replaces_leaves_every_copy_too(self):
+        b = self.make(env={"FACILITATOR_SPEECH_MOVE_RETRY": "600"}, start_app=False)
+        b.minter.fail["move"] = "unreachable"
+        b.minter.start()
+        self.assertTrue(b.minter.connected.wait(15))
+        self.assertTrue(until(lambda: self.move_lines("kept") and self.move_lines("moved"), 15))
+        new = "fake-cartesia-key-made-new-" + secrets.token_hex(8)
+        b.fake.key = new
+        self.assertEqual(b.add_key(new), (200, {"ok": True}))
+        self.assertEqual(b.minter.keys["cartesia"], new)
+        self.assertEqual(b.holders(), [])
+        self.assertEqual(self.old_holders(KEY, new), [])
+        self.assertNotIn(new, (b.board.data / "settings.json").read_text())
+        self.assertEqual(self.check(), "ok", app_move_problems(b))
+
     def test_with_no_app_the_keys_stay_in_the_file_and_a_session_fails_as_no_app_until_the_app_opens(self):
         b = self.make(start_app=False)
         self.assertEqual(b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})       # the pages still see a key

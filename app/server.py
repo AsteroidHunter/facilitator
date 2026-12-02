@@ -23001,6 +23001,7 @@ async def _post_speech_key(q: Query, body: bytes):
             _info("speechkey", provider=name, change="not-removed", result=kind)
             return (409 if kind == "no-app" else 502), {"kind": kind}
         removed = await run_in_threadpool(_speech_forget, name)
+        await _speech_scrub_left(name, kept["keys"].get(name) if kept else None)
         await _speech.close_provider(name, "key-removed")
         if removed:
             _info("speechkey", provider=name, change="removed")
@@ -23008,12 +23009,15 @@ async def _post_speech_key(q: Query, body: bytes):
         return 200, {"ok": True}
     if not isinstance(key, str) or not SPEECH_KEY.fullmatch(key):
         return 400, {"error": "bad key"}
+    kept = await run_in_threadpool(_speech_store)
     kind = (await _speech_line.request("add", name, key=key))["kind"]
     del key, rec
     if kind not in ("ok", "no-credit"):
         _info("speechkey", provider=name, change="not-added", result=kind)
         return (409 if kind == "no-app" else 422 if kind == "refused" else 502), {"kind": kind}
     await run_in_threadpool(_speech_hold, name)
+    await _speech_scrub_left(name, kept["keys"].get(name) if kept else None)
+    del kept
     _info("speechkey", provider=name, change="added", result=None if kind == "ok" else kind)
     await run_in_threadpool(_speech_ring)
     return 200, {"ok": True, **({"kind": kind} if kind != "ok" else {})}
@@ -23339,6 +23343,16 @@ def _speech_scrub(keys: dict) -> tuple[list, list]:
     except (ImportError, OSError, ValueError):
         old = []
     return mine, old
+
+
+async def _speech_scrub_left(name: str, left: str | None) -> None:
+    """A key an earlier board's file still held for the provider (its move not done yet), which has just left the
+    file through Settings, removed or replaced by one the app now holds: taken out of the file's other copies and
+    the old folder's too, as a moved key is (_speech_scrub), so no copy keeps it. Nothing when the file held none."""
+    if not left or speech_move is None:
+        return
+    mine, old = await run_in_threadpool(_speech_scrub, {name: left})
+    _info("speechmove", provider=name, step="cleaned", copies=len(mine), old=len(old))
 
 
 async def _speech_move() -> None:
