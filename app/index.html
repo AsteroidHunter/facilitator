@@ -13977,6 +13977,7 @@ function renderMiniCards(state){
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
+poolScopeKey = state => { const w = curWs(state); return w ? String(w.id) : ""; };
 // the cards waiting on the reader are listed newest turn first when the board's
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";

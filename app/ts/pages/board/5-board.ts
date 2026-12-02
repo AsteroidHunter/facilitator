@@ -8945,6 +8945,7 @@ function renderMiniCards(state: BoardReading){
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
+poolScopeKey = state => { const w = curWs(state); return w ? String(w.id) : ""; };
 // the cards waiting on the reader are listed newest turn first when the board's
 // waitnewest setting is "1", and oldest first otherwise (the settings page)
 waitNewestFirst = () => settingsStore.getItem("waitnewest") === "1";
@@ -8984,7 +8985,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string){
 // (the section, the selected task): a change in it draws every row again.
 // a rise of the rows that moved is made here for a section (strip false); the strip's
 // is made by glideRows, over the sections too. reveal brings a newly selected row into view
-function paintRows(pane: TicketPane, pool: HostBox[], view: string, wide: string,
+function paintRows(pane: TicketPane, pool: readonly HostBox[], view: string, wide: string,
                    shape: Map<string, { last: boolean, short: boolean }> | null, strip: boolean, reveal: boolean){
   const rows = pane.rows || (pane.rows = new Map());
   const faces = pool.map(b => rowFace(b, shape?.get(b.id)));

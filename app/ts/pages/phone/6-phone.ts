@@ -3197,7 +3197,7 @@ function paneGlide(pane: Element, was: Record<string, number>){
 // list's clock; glide is where the rows stood before, when the cards in the strip are not the
 // ones it held and the list is out and still, for glideRows to move the rows that stay on the
 // page to where they now stand. a section whose every card is pinned says nothing of being empty
-function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
+function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () => void){
   const strip = document.getElementById("tikpins"), list = document.getElementById("tiklist");
   const none = { held: new Set<string>(), spin: false, glide: null as Record<string, number> | null };
   if (!strip || !list) return none;

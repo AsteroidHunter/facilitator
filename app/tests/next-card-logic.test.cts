@@ -85,35 +85,37 @@ test("the waiting group runs oldest turn first and the other groups keep their o
   assert.deepEqual(calls.map(c => c.select), ["early", "tie-a", "early"]);
 });
 
+// the page repainted from the board's next reading: the changed card is a new object in a new list, and
+// a list the page was handed is never changed in place (the order kept for a list, poolOf, is kept for that list)
+const repaint = (state: { boxes: Record<string, unknown>[] }, id: string, fields: object) => {
+  state.boxes = state.boxes.map(b => b.id === id ? { ...b, ...fields } : b);
+};
+
 test("the hop lands from the list taken at the tap, whatever the page has repainted since", () => {
   const state = { boxes: ["a", "b", "c", "d"].map(id => card(id, { agentTs: 10 + "abcd".indexOf(id) })) };
   const { sandbox, calls } = logicWith(state, "b");
   const order = sandbox.doingOrder(state);
   assert.deepEqual(order, ["a", "b", "c", "d"]);
   // the card has already been painted out of Doing by the time the hop runs
-  state.boxes.find(b => b.id === "b")!.parked = true;
-  state.boxes.find(b => b.id === "b")!.state = "parked";
+  repaint(state, "b", { parked: true, state: "parked" });
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "c", hop: true }]);
   // the card below left Doing while the close was on its way: the next one down takes it
   calls.length = 0;
   sandbox.selectedId = "b";
-  state.boxes.find(b => b.id === "c")!.done = true;
-  state.boxes.find(b => b.id === "c")!.state = "done";
+  repaint(state, "c", { done: true, state: "done" });
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "d", hop: true }]);
   // nothing below is left: the card above
   calls.length = 0;
   sandbox.selectedId = "b";
-  state.boxes.find(b => b.id === "d")!.parked = true;
-  state.boxes.find(b => b.id === "d")!.state = "parked";
+  repaint(state, "d", { parked: true, state: "parked" });
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "a", hop: true }]);
   // Doing is empty: the next section opens, skipping the moved card
   calls.length = 0;
   sandbox.selectedId = "b";
-  state.boxes.find(b => b.id === "a")!.done = true;
-  state.boxes.find(b => b.id === "a")!.state = "done";
+  repaint(state, "a", { done: true, state: "done" });
   sandbox.selectNextCard("b", order);
   assert.deepEqual(calls, [{ select: "d", hop: true }]);
   assert.equal(sandbox.curView(), "deferred");

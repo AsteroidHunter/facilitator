@@ -12,6 +12,9 @@
 // keep a card by, or null for the whole lane. the desktop narrows to the chosen
 // workspace; the phone shows the lane whole
 let poolScope = null;
+// poolScopeKey: the page's name for that scope, so the order kept for a list is read for its own
+// scope only. the desktop names the chosen workspace; the phone shows the lane whole and sets none
+let poolScopeKey = null;
 // ---- writing into a card ------------------------------------------------------
 // the cards of a reading are the board's own, frozen and shared from one reading to the next, so
 // a card that did not change is the very same object (what the lists kept per reading, and the
@@ -1689,7 +1692,11 @@ function standLanded(stand, real){
   if (shown !== undefined) madeUpShown.set(real, shown);
   // a card sent on before it was made keeps its place in the list (holdListOrder) under the board's id
   const held = typeof heldOrder === "undefined" ? null : heldOrder?.cards.get(stand);
-  if (held){ heldOrder.cards.delete(stand); heldOrder.cards.set(real, { ...held, id: real }); }
+  if (held){
+    const cards = new Map(heldOrder.cards);
+    cards.delete(stand);
+    heldOrder = { ...heldOrder, cards: cards.set(real, { ...held, id: real }) };
+  }
   // the requests that waited for the card go now, in the order they were asked
   for (const wait of [...standWaits]) if (wait.stand === stand) wait.go(real);
   return later.later || [];
@@ -1824,9 +1831,16 @@ function isStandingBox(id){ return id === "0" || id === "t0"; }
 
 // a green ticket: work is under way on the card. a done card the agent still
 // holds keeps its green, as its row keeps pulsing
+// a frozen card never changes, so its answer is kept with it; a copy the page writes into is read afresh
+const greenKept = new WeakMap();
 function ticketGreen(b){
-  return queueState(b) === "working" ||
+  const frozen = Object.isFrozen(b);
+  const was = frozen ? greenKept.get(b) : undefined;
+  if (was !== undefined) return was;
+  const on = queueState(b) === "working" ||
     (queueState(b) === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
+  if (frozen) greenKept.set(b, on);
+  return on;
 }
 
 // a grey ticket: a message is waiting for the agent to pick it up
@@ -3603,7 +3617,16 @@ function viewFilterFor(b, view){
 // are drawn from, so a card's chips can never name a section its tab disagrees
 // with. done outranks parked there, so a card the board holds both ways is done
 function cardSection(b){ return TICKET_VIEWS.find(view => viewFilterFor(b, view)); }
-function viewPoolFor(state, view, real = false){ return poolOf(state, real).filter(b => viewFilterFor(b, view)); }
+// a section's cards, made once for the pool it filters (the pool is kept, so the section is as long as it is)
+const viewKept = new WeakMap();
+function viewPoolFor(state, view, real = false){
+  const pool = poolOf(state, real);
+  let kept = viewKept.get(pool);
+  if (!kept) viewKept.set(pool, kept = new Map());
+  let section = kept.get(view);
+  if (!section) kept.set(view, section = Object.freeze(pool.filter(b => viewFilterFor(b, view))));
+  return section;
+}
 function viewPool(state, real = false){ return viewPoolFor(state, curView(), real); }
 
 // A reply returns a docked card to Doing. Keep the open card and its list
@@ -3661,8 +3684,27 @@ function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 // card the reader has just sent on kept in its place in Doing while it is on
 // screen (heldCards). real asks for the order below alone, which is what the jump
 // to the card that has waited longest reads
+//
+// the order is worked out once for each list of cards (a reading's own list, which no one changes in
+// place) and kept with it in poolKept, so a section, the chips, the strip, the arrow keys and the
+// nearby cards that all ask for it in one reading share one sort. what the sort reads besides the
+// cards is the key: the open project, the page's scope, the held order (heldId: a held order is never
+// changed in place), the waiting order setting, and cardsWritten (a write into a card)
+const poolKept = new WeakMap();
+const POOLS_KEPT = 6;
 function poolOf(state, real = false){
-  return sortedPool(state, real ? null : heldCards());
+  const held = real ? null : heldCards();
+  if (!state || !Array.isArray(state.boxes)) return sortedPool(state, held);
+  const key = [activeProject, poolScopeKey ? poolScopeKey(state) : "", heldId(held), waitNewestFirst() ? 1 : 0, cardsWritten].join("\n");
+  let kept = poolKept.get(state.boxes);
+  if (!kept) poolKept.set(state.boxes, kept = new Map());
+  let pool = kept.get(key);
+  if (!pool){
+    pool = Object.freeze(sortedPool(state, held));
+    if (kept.size >= POOLS_KEPT) kept.delete(kept.keys().next().value);
+    kept.set(key, pool);
+  }
+  return pool;
 }
 // the order of the cards of Doing, one comparator for the whole board: the sort of
 // Doing below and the order of the question cards under a card (sortedPool) read it
@@ -3843,6 +3885,16 @@ function questionNode(row, kid, node = null) {
 // it was taken in, a send on a card outside Doing lets it go (that card comes into
 // Doing in its real place), and so does a change of the waiting order setting
 let heldOrder = null;
+// a held order is never changed in place: a change makes a new one, so an order kept for the cards it
+// names (poolOf, pinnedStrip) is kept against that very object, whose number heldId gives
+const heldIds = new WeakMap();
+let heldSerial = 0;
+function heldId(held){
+  if (!held) return 0;
+  let id = heldIds.get(held);
+  if (!id) heldIds.set(held, id = ++heldSerial);
+  return id;
+}
 // heldOrderRedraw: how a page draws its list again once it has caught up
 let heldOrderRedraw = null;
 
@@ -3861,7 +3913,7 @@ function holdListOrder(id){
   if (!viewFilterFor(b, "todo")){ releaseHeldOrder(); return; }
   if (!heldOrder || heldOrder.project !== activeProject)
     heldOrder = { project: activeProject, newest: !!waitNewestFirst(), cards: new Map() };
-  if (!heldOrder.cards.has(id)) heldOrder.cards.set(id, { ...b });
+  if (!heldOrder.cards.has(id)) heldOrder = { ...heldOrder, cards: new Map(heldOrder.cards).set(id, { ...b }) };
 }
 // the card takes its real place, drawn at once
 function releaseHeldOrder(){
@@ -5407,8 +5459,19 @@ function answeredBatch(meta){
 }
 
 // one card out of the state the page is holding
+// by an index of the list (id to card), made once for the list and made again if its length or
+// cardsWritten moves, so a link to a card does not search every card of the board
+const stateIndex = new WeakMap();
 function stateBoxOf(id){
-  return (lastState && lastState.boxes && lastState.boxes.find(b => b.id === id)) || null;
+  const boxes = lastState && lastState.boxes;
+  if (!boxes) return null;
+  let index = stateIndex.get(boxes);
+  if (!index || index.length !== boxes.length || index.written !== cardsWritten){
+    const cards = new Map();
+    for (const b of boxes) if (b && !cards.has(b.id)) cards.set(b.id, b);   // the first card of an id, as a search finds it
+    stateIndex.set(boxes, index = { length: boxes.length, written: cardsWritten, cards });
+  }
+  return index.cards.get(id) || null;
 }
 // the reply a card is showing right now, as the panel reads it. the board
 // names the card's last COMPLETED reply and what it was given; replyKind says
@@ -11015,8 +11078,22 @@ function pinnedKids(pool){
 // cards stands under its card, as the rows of Doing have it (questionRows): whether it is the
 // last under the card and whether it shows as a short row. pool: the cards the page has already
 // put in order, or the open project's own
+//
+// the strip is made once for a pool that is kept (poolOf hands back frozen lists), and made again when
+// what it reads besides the pool's cards moves: the held order, the project, the waiting order setting
+// and cardsWritten. a list some caller made itself is made afresh each time
+const stripKept = new WeakMap();
 function pinnedStrip(state, pool){
   const all = pool || poolOf(state);
+  if (!Object.isFrozen(all)) return pinnedStripOf(state, all);
+  const key = [heldId(heldCards()), activeProject, waitNewestFirst() ? 1 : 0, cardsWritten].join("\n");
+  const was = stripKept.get(all);
+  if (was && was.key === key) return was.strip;
+  const strip = pinnedStripOf(state, all);
+  stripKept.set(all, { key, strip });
+  return strip;
+}
+function pinnedStripOf(state, all){
   const under = pinnedKids(all);
   const kids = new Map();
   for (const b of all){
@@ -11030,7 +11107,7 @@ function pinnedStrip(state, pool){
     cards.push(b, ...group);
     if (group.length) for (const [id, row] of questionRows([b, ...group])) shape.set(id, row);
   }
-  return { cards, shape };
+  return { cards: Object.freeze(cards), shape };
 }
 // a section's cards without the ones the strip holds: the pinned cards and the question cards
 // that hang under one in Doing
