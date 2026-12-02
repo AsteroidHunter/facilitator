@@ -215,7 +215,7 @@ test("two board windows and a /page view share one line, and a change is drawn o
   const at = await hidden.until(id => !!els[id], "the card on the board once shown", 3000, made.id);
   assert.ok(at - shownAt < 3000, `the board drew the card ${at - shownAt} ms after it was shown`);
   assert.equal(await hidden.eval(() => deskOwed), false, "the draw on show left a draw owed");
-  await fetch(board.origin + "/delete?box=" + encodeURIComponent(made.id), { method: "POST" });
+  await fetch(board.origin + "/close?box=" + encodeURIComponent(made.id), { method: "POST" });
   // the three go: each says bye, and the worker closes the line
   await browser.closeMine();
 });

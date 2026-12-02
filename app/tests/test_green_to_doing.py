@@ -15,7 +15,7 @@ its new section until the work ends.
   bin      a card that comes back from the Bin under a live flag
   stays     a card that is not green stays where it is, a reply with no flag
             included; a card whose green ends stays in Doing
-  refused   the agent's own /park, /dock and /done with v=1, /close and /delete
+  refused   the agent's own /park, /dock and /done with v=1, /close
             under a live flag are answered 409 with nothing changed; a card
             whose flag is off or expired, a move back to Doing and the Bin all
             go ahead
@@ -386,7 +386,7 @@ class Stays(Base):
 
 # every move out of Doing: its route, its query and the section it takes a card to
 OUT = (("/park", "v=1", "parked"), ("/dock", "v=1", "docked"), ("/done", "v=1", "done"),
-       ("/close", "", "done"), ("/delete", "", "done"))
+       ("/close", "", "done"))
 CALLERS = {"mac": (PAGE_WRITE, None), "phone": (PAGE_WRITE, ("127.0.0.1", S.BRIDGE_PORT)),
            "agent": (CURL, None)}
 
@@ -395,7 +395,7 @@ class Moves(Base):
     def setUp(self):
         super().setUp()
         S._PARK_ORDER.clear()
-        # a reply on each card, so /close and /delete mark it done and never remove it
+        # a reply on each card, so /close marks it done and never removes it
         for bid in self.CARDS:
             self.agent("POST", "/reply", f"box={bid}", b"Here is what I found.")
 
@@ -641,18 +641,17 @@ class Empty(Base):
         # the seed's cards are empty, as a card /create made is until its first reply
         cards = iter(self.CARDS)
         for who in ("mac", "phone"):
-            for route in ("/close", "/delete"):
-                with self.subTest(who=who, route=route):
-                    bid = next(cards)
-                    self.assertFalse(S._box_has_content(S._box(bid)))
-                    self.agent("POST", "/working", f"box={bid}&v=1")
-                    headers, server = CALLERS[who]
-                    status, said = asyncio.run(ask(self.app, "POST", route, f"box={bid}", b"", headers, server=server))
-                    self.assertEqual((status, said.get("action")), (200, "done"), said)
-                    self.assertGreenIn(bid, "done")
-                    posted = self.agent("POST", "/reply", f"box={bid}", b"Here is the finding.")
-                    self.assertEqual(posted.get("filed"), "done", posted)
-                    self.assertEqual((self.section(bid), S._box(bid)["replies"]), ("done", 1))
+            with self.subTest(who=who):
+                bid = next(cards)
+                self.assertFalse(S._box_has_content(S._box(bid)))
+                self.agent("POST", "/working", f"box={bid}&v=1")
+                headers, server = CALLERS[who]
+                status, said = asyncio.run(ask(self.app, "POST", "/close", f"box={bid}", b"", headers, server=server))
+                self.assertEqual((status, said.get("action")), (200, "done"), said)
+                self.assertGreenIn(bid, "done")
+                posted = self.agent("POST", "/reply", f"box={bid}", b"Here is the finding.")
+                self.assertEqual(posted.get("filed"), "done", posted)
+                self.assertEqual((self.section(bid), S._box(bid)["replies"]), ("done", 1))
 
     def test_an_empty_card_that_is_not_green_is_still_removed(self):
         bid = self.CARDS[-1]
@@ -671,8 +670,7 @@ class Pending(Moves):
         # each route: what the agent is told is pending, what is kept on the
         # card, and the transcript row the move writes once it is made
         made = {"/park": ("deferred", "deferred", "park"), "/dock": ("docked", "docked", "dock"),
-                "/done": ("done", "done", "done"), "/close": ("done", "close", "done"),
-                "/delete": ("done", "close", "done")}
+                "/done": ("done", "done", "done"), "/close": ("done", "close", "done")}
         for (route, query, section), bid in zip(OUT, self.CARDS):
             pending, kept, row = made[route]
             with self.subTest(route=route):
