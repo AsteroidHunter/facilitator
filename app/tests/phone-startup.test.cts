@@ -530,6 +530,11 @@ test("the launch image's numbers and the stillness rule, on their own", async ()
         scale: (...a: unknown[]) => calls.push(["scale", ...a]),
       };
       paintSplash(stub, { width: 60, height: 90 }, g);
+      // a context that refuses everything but the plainest family must still
+      // come back with the size that was asked for
+      const fussy = { _f: "10px sans-serif",
+        set font(v){ this._f = /system-ui|SF Pro|apple-system/.test(v) ? this._f : v; },
+        get font(){ return this._f; } };
       return {
         canvas: [g.canvasW, g.canvasH],
         logo: [g.logoW, g.logoH, g.logoX, g.logoY],
@@ -540,6 +545,7 @@ test("the launch image's numbers and the stillness rule, on their own", async ()
         media: g.media,
         wideMedia: wide.media,
         calls,
+        ladder: applySplashFont(fussy, 13.6667),
         text: SPLASH_HANDLE, ink: SPLASH_HANDLE_COLOR, bg: SPLASH_BG,
         quiet: (() => {
           const w = createQuietWatch(3);
@@ -600,6 +606,8 @@ test("the launch image's numbers and the stillness rule, on their own", async ()
     assert.equal(text[4], "@theonetrueakash");
     assert.ok(out.calls.some(c => c[0] === "save") && out.calls.some(c => c[0] === "restore"),
       "the credit line's transform was not put back");
+    // a refused font stack steps down rather than silently painting the default
+    assert.match(out.ladder, /^13\.6667px sans-serif$/);
     // three unchanged frames in a row, and any change starts the count over
     assert.deepEqual(out.quiet, [false, false, false, true, false, false, false, false, true]);
     // and no run of unchanged frames counts while a picture is still coming: the

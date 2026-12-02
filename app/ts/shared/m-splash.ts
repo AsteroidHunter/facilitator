@@ -27,9 +27,17 @@ const SPLASH_HANDLE_FRACTION = 0.035;        // font size / shorter edge
 const SPLASH_HANDLE_BOTTOM_FRACTION = 0.12;  // bottom edge -> the text's middle
 // a quiet credit, not a label: apple's systemGray2
 const SPLASH_HANDLE_COLOR = "#aeaeb2";
-// The credit line's face. Every name is a system face, so there is nothing to
-// load and the canvas can draw the moment it is asked to.
-const SPLASH_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif';
+// Tried in order against a real 2D context, best first. A context runs the font
+// shorthand through the CSS parser and drops the WHOLE declaration if any part
+// of it fails to parse, leaving the context on its previous font, so a stack a
+// browser dislikes does not degrade: it silently paints the line in the canvas
+// default at the wrong size. Every name is a system face, so there is nothing
+// to load and the canvas can draw the moment it is asked to.
+const SPLASH_FONT_LADDER = [
+  '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif',
+  "system-ui",
+  "sans-serif",
+];
 
 // pure: screen + dpr + logo aspect -> the exact device-pixel canvas, the centred
 // logo rect, the credit line's size and anchor, and the device-matching media
@@ -68,6 +76,20 @@ function splashHandleBox(g: SplashLayout, screenH?: number){
   return { top: g.handleCenterY * sy - fontPx / 2, height: fontPx, fontPx };
 }
 
+// put the credit line's font on a 2D context and hand back what the context
+// actually holds afterwards. each rung is assigned and then read back, and the
+// size coming back is the proof the shorthand parsed at all. the size is read as
+// a NUMBER rather than looked for as a piece of the string, because the size
+// asked for is a repeating fraction on most screens and comes back rounded
+function applySplashFont(ctx: CanvasRenderingContext2D, px: number){
+  for (const family of SPLASH_FONT_LADDER){
+    ctx.font = px + "px " + family;
+    const back = /(\d+(?:\.\d+)?)px/.exec(ctx.font);
+    if (back && Math.abs(Number(back[1]) - px) < 0.05) break;
+  }
+  return ctx.font;
+}
+
 // THE CREDIT LINE IS ASKED FOR IN SCREEN PIXELS, NOT THE CANVAS'S.
 // Everything else on this canvas is a rectangle, and a rectangle drawn at three
 // times the size and shown at a third of it is the same picture. Type is not:
@@ -79,7 +101,7 @@ function splashHandleBox(g: SplashLayout, screenH?: number){
 function drawSplashHandle(ctx: CanvasRenderingContext2D, text: string, fontPx: number, sx: number, sy: number, deviceX: number, deviceY: number){
   ctx.save();
   ctx.scale(1 / sx, 1 / sy);
-  ctx.font = fontPx + "px " + SPLASH_FONT;
+  applySplashFont(ctx, fontPx);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = SPLASH_HANDLE_COLOR;
