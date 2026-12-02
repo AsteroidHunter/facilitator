@@ -826,7 +826,7 @@ test("a key in a card's name puts copies on the body and takes them off, so no p
   }
 });
 
-test("both pages fit the title where its words or its card change, and the RUNBOOK asks for two lines", () => {
+test("both pages fit the title where its words or its card change, and the RUNBOOK says the list shows one line", () => {
   // the Mac: the snap fits the title before it measures the head; a reading that
   // renames the card fits it; every card is watched as it is made
   const snap = between(mac, "function snapCard(){", "\n}\n");

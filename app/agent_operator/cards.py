@@ -209,8 +209,8 @@ LIVE_TIMEOUT = 10           # seconds the board's answer to a lane's list of car
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken",
              "dictation": "dictated with speech to text",
              "mini-dictation": "typed in the small card, dictated with speech to text"}
-# the line under a card's first line that says what the board knows about time on the card
-# (prompt_text, catch_up_line): when the person last wrote before the messages handed over, the
+# the line under a card's first line (under NAME_IT when the board named the card) that says what the board knows
+# about time on the card (prompt_text, catch_up_line): when the person last wrote before the messages handed over, the
 # replies posted after that, when they last opened the card with replies new to them, and how many
 # are unread still. Facts
 # only: the runbook's Replies section says why they matter, and the agent judges what to do
@@ -989,11 +989,12 @@ def _messages(texts, vias, bys, agents, stamps=(), now=None):
 
 
 def catch_up_line(claim, now):
-    """The line under a card's first line with what the board knows about time
-    on the card (SAID_LINE and the rest): when the person last wrote before
-    these messages and the replies since, else when the last reply was, when
-    they last opened the card with unread replies, and how many are unread
-    still. '' when the board gave none of it."""
+    """The line under a card's first line (under NAME_IT when the board named
+    the card) with what the board knows about time on the card (SAID_LINE and
+    the rest): when the person last wrote before these messages and the
+    replies since, else when the last reply was, when they last opened the
+    card with unread replies, and how many are unread still. '' when the
+    board gave none of it."""
     parts = []
     said, last = _stamp(claim.get("said_ts")), _stamp(claim.get("last_reply_ts"))
     since = claim.get("replies_since")

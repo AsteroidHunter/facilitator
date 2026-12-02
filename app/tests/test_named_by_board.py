@@ -200,6 +200,9 @@ class Line(unittest.TestCase):
         self.assertIn("you then set a title of about four words in the same turn you answer (see Titles)", line)
         self.assertIn("a line under it telling you to name the card in about four words from the person's words", line)
         self.assertNotIn("short accurate title", RUNBOOK)
+        # a card handed over after a held result names that line among the first lines the note goes under
+        self.assertIn("under the card's first lines (its title line, then the line telling you to name the card when "
+                      "the board named it, and the facts line)", RUNBOOK)
         titles = RUNBOOK.split("## Titles", 1)[1].split("\n## ", 1)[0]
         self.assertIn("Fit one line, about four words. The ticket list shows each title on one line and cuts a "
                       "longer one with an ellipsis.", titles)
