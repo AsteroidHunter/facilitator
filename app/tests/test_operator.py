@@ -398,7 +398,7 @@ class Running(unittest.TestCase):
         self.open_door()
         self.assertEqual(self.operator("start").returncode, 0)
         self.assertTrue(until(lambda: DoorHandler.versions), "no poll arrived")
-        self.assertEqual(set(DoorHandler.versions), {"80"})
+        self.assertEqual(set(DoorHandler.versions), {"83"})
 
     def test_without_a_record_it_says_so(self):
         (self.top / "operator" / "remote.json").unlink()
