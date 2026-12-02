@@ -11,8 +11,7 @@ the agent started is the scripted one (fixtures/fake_acp_agent.py).
           asked first, how many it is to bring, from the registry's answer to a
           request for the first byte of each tarball (the total in its
           Content-Range, as the npm registry tells it, which sends no
-          Content-Length to a HEAD request) or else to a HEAD request, and nothing
-          when one cannot be told
+          Content-Length to a HEAD request), and nothing when one cannot be told
   why     a download that stopped says which kind of trouble it was: no answer,
           the server's error, a checksum that does not match, a full disk
   run     each copy missing is set out in order before the thread starts, one
@@ -112,7 +111,6 @@ class Registry:
 
     def __init__(self):
         self.served = {}        # path -> bytes
-        self.heads = {}         # path -> what a HEAD says instead: None for no Content-Length, an int for a status
         self.ranges = True      # whether a request for a byte range is answered as one, or with the whole file
         self.pause = 0
         self.asked = []
@@ -123,9 +121,8 @@ class Registry:
                 first = self.command == "GET" and owner.ranges and self.headers.get("Range") == "bytes=0-0"
                 owner.asked.append(("RANGE" if first else self.command, self.path))
                 data = owner.served.get(self.path)
-                said = owner.heads.get(self.path, "size") if self.command == "HEAD" else "size"
-                if data is None or isinstance(said, int):
-                    self.send_response(said if isinstance(said, int) else 404)
+                if data is None:
+                    self.send_response(404)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
@@ -137,8 +134,7 @@ class Registry:
                     self.wfile.write(data[:1])
                     return
                 self.send_response(200)
-                if said == "size":
-                    self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 if not body:
                     return
@@ -221,23 +217,20 @@ class Bytes(WithRegistry):
         self.assertIn(len(self.a), told)       # the first tarball's last piece, then the second's on top of it
         self.assertTrue((self.target / "node_modules/b/index.js").is_file())
 
-    def test_the_size_comes_from_a_range_when_a_head_says_none_as_the_npm_registry_does(self):
-        # the npm registry answers a HEAD with no Content-Length, which left every size unknown
-        # and the bar of the cover with nothing to fill by
-        for name in ("a", "b"):
-            self.registry.heads["/%s.tgz" % name] = None
+    def test_the_size_comes_from_a_range_as_the_npm_registry_gives_it(self):
+        # the npm registry answers a HEAD with no Content-Length, so only the range tells a size
         self.assertEqual(fetch.pin_size(self.source, THIS), len(self.a) + len(self.b))
         self.assertEqual([a for a in self.registry.asked if a[0] == "GET"], [], "a tarball was downloaded to be measured")
         self.assertEqual(fetch._size(self.registry.base + "a.tgz", 5), len(self.a))
         self.assertEqual(fetch._size(self.registry.base + "missing.tgz", 5), None)
 
-    def test_a_server_that_gives_no_range_is_asked_with_a_head_instead(self):
+    def test_a_server_that_gives_no_range_gives_no_size_and_is_not_asked_with_a_head(self):
         self.registry.ranges = False
-        self.assertEqual(fetch.pin_size(self.source, THIS), len(self.a) + len(self.b))
-        self.assertEqual(sorted(a for a in self.registry.asked if a[0] == "HEAD"), [("HEAD", "/a.tgz"), ("HEAD", "/b.tgz")])
+        self.assertIsNone(fetch.pin_size(self.source, THIS))
+        self.assertEqual([a for a in self.registry.asked if a[0] == "HEAD"], [])
         for name in ("a", "b"):
             self.assertIn(("GET", "/%s.tgz" % name), self.registry.asked)     # its answer was a whole file, never read
-        self.assertEqual(fetch._size(self.registry.base + "a.tgz", 5), len(self.a))
+        self.assertIsNone(fetch._size(self.registry.base + "a.tgz", 5))
 
     def test_a_range_answer_that_names_no_size_is_none(self):
         class Odd(BaseHTTPRequestHandler):
@@ -264,14 +257,13 @@ class Bytes(WithRegistry):
 
     def test_no_size_is_guessed(self):
         self.registry.ranges = False
-        self.registry.heads["/b.tgz"] = None        # no Content-Length
         self.assertIsNone(fetch.pin_size(self.source, THIS))
-        self.registry.heads["/b.tgz"] = 404
+        self.registry.served.pop("/b.tgz")           # one tarball the registry does not have
+        self.registry.ranges = True
         self.assertIsNone(fetch.pin_size(self.source, THIS))
-        self.registry.ranges = True                 # the range is answered now, and says it
-        self.assertEqual(fetch.pin_size(self.source, THIS), len(self.a) + len(self.b))
+        self.registry.served["/b.tgz"] = self.b
+        self.assertEqual(fetch.pin_size(self.source, THIS), len(self.a) + len(self.b))   # the range is answered now, and says it
         self.registry.ranges = False
-        self.registry.heads.clear()
         self.registry.asked.clear()
         (self.source / "package-lock.json").write_text('{"lockfileVersion": 3}')     # one install_pin refuses
         self.assertIsNone(fetch.pin_size(self.source, THIS))
