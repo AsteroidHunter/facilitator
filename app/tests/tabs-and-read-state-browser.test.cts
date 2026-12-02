@@ -2,8 +2,7 @@
 // fixture server, on the desktop board and on the phone page: the bar draws
 // the order the board holds, a drag and a close are written back to it, an
 // outside change lands on the next poll, the phone's list stands in the
-// projects' one order, opening a card marks it read for every device, and the
-// one-time carry-over out of one browser's own storage happens once only.
+// projects' one order, and opening a card marks it read for every device.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -60,20 +59,18 @@ async function until(check: () => Promise<unknown>, ms = 4000) {
   throw new Error("the page never got there; last answer " + JSON.stringify(last));
 }
 
-// a desktop board, optionally with keys already in this browser's storage, the
-// way the reader's own browser carries them from before the records moved to the board.
-// each one gets its own browsing context, so what one test leaves in storage
-// is never what the next test starts from
-async function openBoard(storage?: Record<string, string>) {
-  return openPage("/", DESK, storage);
+// a desktop board. each one gets its own browsing context, so what one test
+// leaves in storage is never what the next test starts from
+async function openBoard() {
+  return openPage("/", DESK);
 }
 
 // the same page at phone size, with a touch screen
 async function openPhone() {
-  return openPage("/m", PHONE, null);
+  return openPage("/m", PHONE);
 }
 
-async function openPage(route: string, viewport: import("puppeteer-core").Viewport, storage: Record<string, string> | null | undefined) {
+async function openPage(route: string, viewport: import("puppeteer-core").Viewport) {
   const context = await browser.createBrowserContext();
   const page: BrowserFixturePage = await context.newPage();
   const problems: string[] = [];
@@ -83,13 +80,6 @@ async function openPage(route: string, viewport: import("puppeteer-core").Viewpo
     problems.push(message.text());
   });
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
-  if (storage) {
-    await page.evaluateOnNewDocument(items => {
-      try {
-        for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value);
-      } catch (err) {}
-    }, storage);
-  }
   await page.setViewport(viewport);
   await page.goto(origin + route, { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null, { timeout: 8000 });
@@ -292,40 +282,6 @@ test("opening a card marks its replies read on the board", async () => {
     // and a read mark made elsewhere reaches this page too
     await post("/seen", JSON.stringify({ "1.1": 1 }));
     await until(async () => page.evaluate(() => seenReplies["1.1"] === 1));
-    assert.deepEqual(problems, []);
-  } finally {
-    await context.close();
-  }
-});
-
-test("the browser's own arrangement and read marks carry over once, then never again", async () => {
-  // a board with no arrangement of its own, as it stands the first time a
-  // browser that has one opens it
-  await post("/tabs", JSON.stringify({ order: [], closed: [] }));
-  await post("/seen", JSON.stringify({ "0": 0, "1.1": 0 }));
-  const answered = (await state()).boxes.find(box => box.id === "1.1")!.agentTs;
-  const { page, problems, context } = await openBoard({
-    taborder: JSON.stringify(["pastureland", "facilitator"]),
-    "tabhide.pastureland": "1",
-    // the old mark was the time of the viewing: this card was opened after its
-    // answer landed, the other one never was
-    seenReplies: JSON.stringify({ "1.1": answered + 60 }),
-  });
-  try {
-    await until(async () => (await tabs()).order.length > 0);
-    assert.deepEqual(await tabs(), { order: ["pastureland", "facilitator"], closed: ["pastureland"] });
-    await until(async () => (await seenOf("1.1")) === 1);
-    assert.equal(await seenOf("0"), 0, "a card never opened here was carried over as read");
-
-    // the board is the only source now: a record written elsewhere is not
-    // overwritten by the same browser's storage on the next load
-    await setTabs(["facilitator", "pastureland"], []);
-    await post("/seen", JSON.stringify({ "1.1": 0 }));
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null, { timeout: 8000 });
-    await settle(1500);
-    assert.deepEqual(await tabs(), { order: ["facilitator", "pastureland"], closed: [] });
-    assert.equal(await seenOf("1.1"), 0);
     assert.deepEqual(problems, []);
   } finally {
     await context.close();

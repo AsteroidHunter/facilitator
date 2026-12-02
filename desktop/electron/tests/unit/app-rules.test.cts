@@ -190,13 +190,6 @@ test("the board's files: app/ and data/, with S2's sentence naming the first mis
   // the top-level facilitator alone is not the board's command
   assert.equal(checkFiles("/b", has(["data", "facilitator", "data/.venv/bin/python3", "app/server.py"]))!.missing,
                "app/facilitator");
-  // a checkout that has not moved its files into data/ yet is told how to
-  for (const top of [".venv", "state.json"])
-    assert.deepEqual(checkFiles("/b", has([top, "server.py", "facilitator", "app/server.py"])),
-                     { missing: "data", text: "Run facilitator update in /b first." }, top);
-  // with data/ there, an old .venv beside it is only what the update has not removed yet
-  assert.equal(checkFiles("/b", has([".venv", "data", "app/server.py", "app/facilitator", "data/.venv/bin/python3"])),
-               null);
 });
 
 test("the command parser refuses unknown verbs and relative paths", () => {

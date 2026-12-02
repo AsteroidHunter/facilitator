@@ -39,13 +39,11 @@ interface BoardFolderOptions {
 }
 
 // the Node the app puts in the board folder (node-copy.js): the board folder, the app's resources (where
-// Resources/node holds the licence and pin.json, and Helpers/node is beside it), the log, and, for the tests,
-// the per-user temporary folder to look in for the retired agent host's socket folder
+// Resources/node holds the licence and pin.json, and Helpers/node is beside it) and the log
 interface NodeCopyOptions {
   folder: string;
   resources: string;
   log: Logger;
-  temp?: string;
 }
 
 // Resources/node/pin.json as the build writes it (scripts/node.mjs, bundlePin): the Node release, the chip and the
@@ -56,10 +54,10 @@ interface NodeCopyPin {
   tarball_sha256: string;
 }
 
-// what putting the Node in place came to: ready (whether a copy was made now, and whether the retired host's socket
-// folder was removed), or the step that failed with the sentence the status view shows
+// what putting the Node in place came to: ready (whether a copy was made now), or the step that failed with the
+// sentence the status view shows
 type NodeCopyResult =
-  | { ok: true; placed: boolean; version: string; hostFolderRemoved: boolean }
+  | { ok: true; placed: boolean; version: string }
   | { ok: false; step: "damaged" | "node"; text: string; code?: string };
 
 // what laying out a release build's board folder came to (board-folder.js): either

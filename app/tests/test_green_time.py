@@ -6,8 +6,8 @@ own application with the lane's clock in the test's hands.
   dated     a card the agent's flag turns green, and one its lane's claim turns
             green, is dated with the moment, in the board's reading and the
             phone's; a card that is not green reads 0
-  kept      the date stands while the card stays green: a reply under the flag,
-            a ping and a move the person makes to another section change nothing
+  kept      the date stands while the card stays green: a reply under the flag
+            and a move the person makes to another section change nothing
   again     a card that drops out of green and turns green again carries on from
             its total (green_sum), and one whose lane went quiet loses its date
   journal   a phone that names the reading it holds (held=) is sent the card
@@ -221,9 +221,8 @@ class GreenTime(unittest.TestCase):
     def test_the_date_stands_while_the_card_stays_green(self):
         self.raise_flag()
         self.backdate(47 * 60)
-        # a note and a reply under the flag, a ping and the lane's other calls
+        # a note and a reply under the flag and the lane's other calls
         self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Halfway there")[0], 200)
-        self.assertEqual(self.agent("POST", "/ping", "box=m1")[0], 200)
         self.assertEqual(self.agent("POST", "/working", "box=m1&v=1")[0], 200)
         self.assertEqual(self.agent("POST", "/create", "project=facilitator", b"Another finding")[0], 200)
         self.assertEqual(self.desk()["state"], "working")

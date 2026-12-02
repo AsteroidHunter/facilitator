@@ -22,7 +22,7 @@ const box = (id: string, project: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0,
   ball: "you", parked: false, ts: 0, context: "", project: project,
   pending: 0, pendingTexts: [], pendingStamps: [], ws: "w1", task: null,
-  worktree: "", agentTs: 0, engine: "claude", writing: false, bg: false,
+  worktree: "", agentTs: 0, writing: false, bg: false,
   state: "new", queuePos: 0,
 });
 

@@ -4,8 +4,7 @@
 //   a fresh copy is made as a server's downloaded Node is laid out (bin/node, LICENSE, installed-node.sha256, which the
 //   operator finds a copy by), a complete copy is left untouched, an incomplete one is replaced by a rename, a clone
 //   that the disk cannot make falls back to a plain copy, a copy whose bytes differ and one that does not say its
-//   version are refused, the stamp is written last, the retired agent host's socket folder is removed only when it is
-//   this account's, private and holds nothing else, and each failure says so in the words the status view shows
+//   version are refused, the stamp is written last, and each failure says so in the words the status view shows
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const crypto: typeof import("node:crypto") = require("node:crypto");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -13,7 +12,7 @@ const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
 const { test, mock }: typeof import("node:test") = require("node:test");
-const { placeNode, parseNodePin, nodeFolderOf, complete, removeHostFolder, hostFolderOf, STAMP }: import("../../ts/node-copy").Api =
+const { placeNode, parseNodePin, nodeFolderOf, complete, STAMP }: import("../../ts/node-copy").Api =
   require("../../src/node-copy");
 const { WORDS }: import("../../ts/board-folder").Api = require("../../src/board-folder");
 
@@ -48,8 +47,8 @@ test("a fresh copy is laid out as a server's downloaded Node is: bin/node, LICEN
   const s = scratch();
   try {
     const app = standInApp(s.root);
-    const got = await placeNode({ folder: s.folder, resources: app.resources, log: s.log, temp: path.join(s.root, "temp") });
-    assert.deepEqual(got, { ok: true, placed: true, version: "22.23.4", hostFolderRemoved: false });
+    const got = await placeNode({ folder: s.folder, resources: app.resources, log: s.log });
+    assert.deepEqual(got, { ok: true, placed: true, version: "22.23.4" });
     const copy = nodeFolderOf(s.folder, "22.23.4");
     assert.equal(copy, path.join(s.folder, "data", "operator", "node", "v22.23.4"));
     assert.deepEqual(fs.readdirSync(copy).sort(), [STAMP, "LICENSE", "bin"].sort());
@@ -81,7 +80,7 @@ test("a complete copy is never rewritten, and costs no copy at all", async () =>
     const spy = mock.method(fs, "copyFileSync");
     try {
       const got = await placeNode({ folder: s.folder, resources: app.resources, log: s.log });
-      assert.deepEqual(got, { ok: true, placed: false, version: "22.23.4", hostFolderRemoved: false });
+      assert.deepEqual(got, { ok: true, placed: false, version: "22.23.4" });
       assert.equal(spy.mock.callCount(), 0, "a complete copy was copied again");
     } finally {
       spy.mock.restore();
@@ -238,68 +237,6 @@ test("the stamp is written last: nothing is written into the folder after it, an
     assert.ok(events.slice(0, stampAt).some(e => e === `copy ${staged}/bin/node`) && events.slice(0, stampAt).some(e => e === `copy ${staged}/LICENSE`));
     assert.deepEqual(events.slice(stampAt + 1), ["rename data/operator/node/.v22.23.4-new -> data/operator/node/v22.23.4"],
                      "only the move into place comes after the stamp");
-  } finally {
-    s.done();
-  }
-});
-
-test("the retired agent host's socket folder goes only when it is this account's, private, a real folder, and holds nothing but its socket", () => {
-  const s = scratch();
-  try {
-    const operator = path.join(s.folder, "data", "operator");
-    fs.mkdirSync(operator, { recursive: true });
-    const temp = path.join(s.root, "temp");
-    fs.mkdirSync(temp);
-    const dir = hostFolderOf(operator, temp);
-    assert.equal(dir, path.join(temp, "facilitator-" + sha256(fs.realpathSync(operator)).slice(0, 12)));
-    assert.equal(removeHostFolder(operator, temp), false, "nothing there");
-    const make = (mode: number, extra?: string) => {
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.mkdirSync(dir, { mode });
-      fs.chmodSync(dir, mode);
-      fs.writeFileSync(path.join(dir, "agent-host.sock"), "");
-      if (extra) fs.writeFileSync(path.join(dir, extra), "");
-    };
-    make(0o755);
-    assert.equal(removeHostFolder(operator, temp), false, "a folder others can read");
-    assert.ok(fs.existsSync(dir));
-    make(0o700, "something-else");
-    assert.equal(removeHostFolder(operator, temp), false, "a folder holding more than the socket");
-    assert.ok(fs.existsSync(path.join(dir, "something-else")));
-    fs.rmSync(dir, { recursive: true });
-    const elsewhere = path.join(s.root, "elsewhere");
-    fs.mkdirSync(elsewhere, { mode: 0o700 });
-    fs.writeFileSync(path.join(elsewhere, "agent-host.sock"), "");
-    fs.symlinkSync(elsewhere, dir);
-    assert.equal(removeHostFolder(operator, temp), false, "a link is never followed");
-    assert.ok(fs.existsSync(path.join(elsewhere, "agent-host.sock")));
-    fs.unlinkSync(dir);
-    make(0o700);
-    assert.equal(removeHostFolder(operator, temp), true);
-    assert.equal(fs.existsSync(dir), false);
-    assert.equal(removeHostFolder(operator, temp), false, "once");
-  } finally {
-    s.done();
-  }
-});
-
-test("placing Node removes the retired host's socket folder and says so once", async () => {
-  const s = scratch();
-  try {
-    const app = standInApp(s.root);
-    const temp = path.join(s.root, "temp");
-    fs.mkdirSync(temp);
-    await placeNode({ folder: s.folder, resources: app.resources, log: s.log, temp });
-    const dir = hostFolderOf(path.join(s.folder, "data", "operator"), temp);
-    fs.mkdirSync(dir, { mode: 0o700 });
-    fs.chmodSync(dir, 0o700);
-    fs.writeFileSync(path.join(dir, "agent-host.sock"), "");
-    const got = await placeNode({ folder: s.folder, resources: app.resources, log: s.log, temp });
-    assert.deepEqual(got, { ok: true, placed: false, version: "22.23.4", hostFolderRemoved: true });
-    assert.equal(fs.existsSync(dir), false);
-    assert.deepEqual(s.lines.map(l => [l.event, l.host_folder_removed]), [["ready", false], ["ready", true]]);
-    await placeNode({ folder: s.folder, resources: app.resources, log: s.log, temp });
-    assert.equal(s.lines.length, 2, "nothing more to say");
   } finally {
     s.done();
   }

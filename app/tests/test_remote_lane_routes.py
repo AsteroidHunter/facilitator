@@ -49,7 +49,7 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
            project's cards only: a card of another project, a rule on another
            lane's card, and the second wall behind the gate are each refused and
            leave the board as it was
-  refused  /history, /delete and /discard stay refused through the door, a
+  refused  /history and /discard stay refused through the door, a
            demo card kept
   mac      the Mac's own calls to the same routes answer as they did, every
            lane's cards included
@@ -1330,7 +1330,6 @@ class StillRefused(Lane):
     def test_the_pages_history_and_the_card_removals_stay_refused(self):
         self.said("m105")
         self.refused("GET", "/history", "box=m105")
-        self.refused("POST", "/delete", "box=m105")
         self.refused("POST", "/discard", "box=m105")
         self.refused("GET", "/state", "")
         self.assertIsNotNone(self.card("m105"))
