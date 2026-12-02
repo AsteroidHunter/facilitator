@@ -103,7 +103,9 @@ PASS_HASH = re.compile(r"[0-9a-f]{64}")   # the SHA-256 of the window cookie the
 # what the board's facilitator module must offer (root S3)
 NEEDED = ("HERE", "CLONE", "DATA", "CONFIG", "LOG_DIR", "server_python", "listener_pids",
           "process_identity", "server_identity", "board_state", "port_binds", "STOP_WAIT",
-          "START_WAIT", "POLL_EVERY")
+          "START_WAIT", "POLL_EVERY", "new_window_pass", "process_started", "REFUSED", "board_elsewhere",
+          "write_config_port", "pick_pair", "repoint_bridge", "server_process", "stop_server",
+          "start_operator", "stop_operator", "bridge_set_up", "follow_bridge")
 
 # the error page's words for each refusal; server-exited carries the server's own
 TEXTS = {
@@ -364,10 +366,9 @@ class Guard:
         data/window-keys.json, with the cookie whose hash the app named let go,
         given to the app in a pass event with the port whose cookie name it goes
         under. On this pipe alone: the value is never logged, and no route answers
-        with it. No value when the command is not loaded, is too old to make one,
-        or could not write the file. One is made only when the app asks: at its
+        with it. No value when the command is not loaded or could not write the file. One is made only when the app asks: at its
         first load, after a move and after the board refused it."""
-        make = getattr(self.cli, "new_window_pass", None) if self.cli is not None else None
+        make = self.cli.new_window_pass if self.cli is not None else None
         value = None
         if make is not None:
             try:
@@ -408,10 +409,8 @@ class Guard:
         if isinstance(kept, dict):
             record.update({k: kept[k] for k in RECORD_KEPT if isinstance(kept.get(k), str) and kept[k]})
         if running:
-            started = getattr(self.cli, "process_started", None)
-
             def when(pid):
-                got = started(pid) if started else None
+                got = self.cli.process_started(pid)
                 return list(got) if got else None
             app, me = os.getppid(), os.getpid()
             record.update({"app_pid": app, "app_started": when(app), "guard_pid": me, "guard_started": when(me),
@@ -500,22 +499,18 @@ class Guard:
     def key_turned_away(self):
         """Whether the port answered /state with a 401 to this folder's agent key (the
         CLI's REFUSED): a board that is up, so waiting longer will not bring it
-        up. False for a command too old to tell, and for any trouble reading."""
-        refused = getattr(self.cli, "REFUSED", None)
+        up. False for any trouble reading."""
         try:
-            return refused is not None and self.cli.state(self.port) is refused
+            return self.cli.state(self.port) is self.cli.REFUSED
         except Exception:
             return False
 
     def board_elsewhere(self):
         """The port this board answers on when it is not this guard's (the CLI's own
         board_elsewhere: the pair data/server.lock names, answering as this folder),
-        or None, also for a module too old to ask."""
-        ask = getattr(self.cli, "board_elsewhere", None)
-        if ask is None:
-            return None
+        or None."""
         try:
-            return ask(self.port)
+            return self.cli.board_elsewhere(self.port)
         except Exception:
             return None
 
@@ -650,13 +645,9 @@ class Guard:
     # ---- moving to a free pair (--may-move), as facilitator run does --------
     def write_port(self, port):
         """The board's port into its run.config.json through the CLI's own
-        write_config_port, which exits when it cannot; False then, and for a
-        command too old to have it."""
-        write = getattr(self.cli, "write_config_port", None)
-        if write is None:
-            return False
+        write_config_port, which exits when it cannot; False then."""
         try:
-            write(port)
+            self.cli.write_config_port(port)
         except (Exception, SystemExit):
             self.log("moved", level="error", outcome="config-unwritten")
             return False
@@ -667,12 +658,11 @@ class Guard:
         --may-move: the next free pair from port + 2 (the CLI's pick_pair), written
         into the config, and the board started there. False when this guard does
         not move it, and the refusal stands."""
-        pick = getattr(self.cli, "pick_pair", None)
         if (not self.may_move or reason not in MOVE_REASONS or self.look_why not in ("launch", "retry")
-                or self.moves >= MOVE_TRIES or pick is None or getattr(self.cli, "repoint_bridge", None) is None):
+                or self.moves >= MOVE_TRIES):
             return False
         try:
-            new = pick(self.port + 2)
+            new = self.cli.pick_pair(self.port + 2)
         except Exception:
             new = None
         if new is None or not self.write_port(new):
@@ -702,8 +692,7 @@ class Guard:
         this folder's server is adopted, which Quit then stops; one that cannot be
         read back is only attached, and never signalled."""
         cli = self.cli
-        adopt = (self.own_board and detail["verified"] and detail.get("owner") is not None
-                 and hasattr(cli, "server_process") and hasattr(cli, "stop_server"))
+        adopt = self.own_board and detail["verified"] and detail.get("owner") is not None
         mode = "adopted" if adopt else "attached"
         self.adopted = detail["owner"] if adopt else None
         self.state = "attached"
@@ -730,7 +719,7 @@ class Guard:
         self.watching = watch
         self.next_attach_poll = now + ATTACH_POLL
         if text is None:
-            text = TEXTS.get(reason, TEXTS["start-timeout"]).format(port=self.port, bridge=self.port + 1, wait=START_WAIT,
+            text = TEXTS[reason].format(port=self.port, bridge=self.port + 1, wait=START_WAIT,
                                         limit=AUTO_START_LIMIT + 1, window=AUTO_START_WINDOW / 60,
                                         detail="", status="unknown")
         again_in = None
@@ -763,10 +752,9 @@ class Guard:
         thread of its own, since starting it can take seconds and quitting must not
         wait for it. One that runs already is left as it is and told where the board
         is. Never anything on the app's pipe."""
-        cli = self.cli
-        if not self.own_board or not hasattr(cli, "start_operator"):
+        if not self.own_board:
             return
-        threading.Thread(target=self.start_operator, args=(cli, self.port), daemon=True).start()
+        threading.Thread(target=self.start_operator, args=(self.cli, self.port), daemon=True).start()
 
     def start_operator(self, cli, port):
         if self.quitting or not self.operator_busy.acquire(blocking=False):
@@ -791,7 +779,7 @@ class Guard:
         """Quit: the operator stopped, which ends its agents (do_quit runs this
         beside the board's stop)."""
         cli = self.cli
-        if not self.own_board or not hasattr(cli, "stop_operator"):
+        if not self.own_board or cli is None:
             return
         self.quitting = True
         # a start still under way finishes first, so it cannot outlive this stop
@@ -818,11 +806,8 @@ class Guard:
         if not self.bridge_due:
             return
         self.bridge_due = False
-        cli = self.cli
-        if not (hasattr(cli, "bridge_set_up") and hasattr(cli, "follow_bridge")):
-            return
         moved_from, self.moved_from = self.moved_from, None
-        threading.Thread(target=self.follow_bridge, args=(cli, self.port, moved_from), daemon=True).start()
+        threading.Thread(target=self.follow_bridge, args=(self.cli, self.port, moved_from), daemon=True).start()
 
     def follow_bridge(self, cli, port, moved_from=None):
         """One bridge line with an outcome word; never the tailnet's name, which the
