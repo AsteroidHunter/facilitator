@@ -12,6 +12,7 @@ const { parseCommand }: import("../../ts/pure/commands").Api = require("../../sr
 const { allowed, installPermissions }: import("../../ts/permissions").Api = require("../../src/permissions");
 const { boardNavigation }: import("../../ts/pure/routing").Api = require("../../src/pure/routing");
 const { createLog }: import("../../ts/log").Api = require("../../src/log");
+const { createClock }: import("../../ts/usable").Api = require("../../src/usable");
 
 const O = "http://127.0.0.1:38167";
 
@@ -38,6 +39,29 @@ test("the usable clock's triggers", () => {
   assert.equal(triggerFor({ type: "commit", url: "http://127.0.0.1:1/" }, { boardCommitted: false }, O), null);
   assert.equal(triggerFor({ type: "shown", wasClosed: true }, {}, O), "reopen");
   assert.equal(triggerFor({ type: "shown", wasClosed: false }, {}, O), null);
+});
+
+test("the usable line counts a reload from the reload, and a launch from the app's start", async () => {
+  // the app has been open for an hour
+  Object.defineProperty(performance, "timeOrigin", { value: Date.now() - 3600000, configurable: true });
+  try {
+    const usableWhen = async (trigger: UsableTrigger) => {
+      const lines: LogLine[] = [];
+      let polls = 0;
+      const frame = { executeJavaScript: async () => ++polls > 2 } as unknown as Electron.WebFrameMain;
+      await new Promise<void>(done => createClock({ frame: () => frame, probe: () => "true", log: line => lines.push(line),
+        onUsable: () => done(), onGiveUp: () => done() }).start(trigger));
+      return lines.find(l => l.kind === "usable")!;
+    };
+    const launch = await usableWhen("launch");
+    assert.ok((launch.ms as number) >= 3600000, `a launch counts from the app's start: ${launch.ms}`);
+    const reload = await usableWhen("reload");
+    assert.ok((reload.ms as number) >= 100 && (reload.ms as number) < 60000, `a reload counts from the reload: ${reload.ms}`);
+    assert.equal(typeof reload.epoch_ms, "number");
+    assert.ok(Math.abs((reload.epoch_ms as number) - Date.now()) < 5000, "epoch_ms is the moment it was usable, as the speed tests read it");
+  } finally {
+    delete (performance as { timeOrigin?: number }).timeOrigin;
+  }
 });
 
 test("the profile choice's cases: a test profile, a refusal, and a throwaway profile for a test build with no variables", () => {
