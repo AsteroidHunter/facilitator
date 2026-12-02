@@ -43,7 +43,9 @@
  * again (WAKE_MS). Its audio is turned
  * into 16 kHz 16-bit mono here (resampler, toPcm16) and posted to the board
  * about every PIECE_MS (/speech/audio); the board streams it on to the
- * provider with the key it keeps, which never reaches a page. Each answer
+ * provider with a token the Facilitator app makes for that one listening
+ * (the keys are kept in the app; neither a key nor a token reaches a page).
+ * Each answer
  * carries the words heard since the post before it. The board names a problem
  * by its kind, and this file turns each kind into one line for the person
  * (LINES).
@@ -226,6 +228,9 @@
     "no-key-assemblyai": "Add an AssemblyAI key in Settings first.",
     "failed-assemblyai": "AssemblyAI couldn't transcribe that. Hold again.",
     busy: "Already listening on another screen.",
+    // the Facilitator app, which holds the keys and makes each listening's token, did not answer the board
+    // (the app is not open): the same words on the Mac and on the phone
+    "no-app": "Open Facilitator on your Mac to use speech to text.",
     dropped: "Stopped listening: the connection dropped.",
     cap: "Listening stops after 5 minutes.",
   };
@@ -239,6 +244,10 @@
     refused: "Cartesia did not accept this key.",
     unreachable: "Could not reach Cartesia to check the key. Try again.",
     refusedLater: "Cartesia no longer accepts this key. Add a new one.",
+    // a key is added or removed through the Facilitator app, which holds it: with the app not open the board
+    // cannot do either, and the item says so
+    noApp: "Open Facilitator on your Mac to add a key.",
+    noAppRemove: "Open Facilitator on your Mac to remove the key.",
     // the sentence of the item's help that names where the voice goes, which
     // is swapped for the one of the provider in use
     sentTo: "Your voice goes through your Mac to Cartesia.",
@@ -2587,10 +2596,12 @@
   }
 
   // ---- Settings, Editor: the Speech to text item -------------------------------
-  // The key is typed into the field and checked by the board with the provider
-  // before it is kept (POST /speech/key); the field is emptied whatever the
-  // answer, and the key is never shown back: the item says only whether one is
-  // kept (GET /speech), with a way to take it away. A key the provider took
+  // The key is typed into the field and handed by the board to the Facilitator
+  // app, which checks it with the provider and keeps it (POST /speech/key); the
+  // field is emptied whatever the answer, and the key is never shown back: the
+  // item says only whether one is kept (GET /speech), with a way to take it away.
+  // With the app not open the board can neither add nor remove a key, and the
+  // item says to open it (noApp, noAppRemove). A key the provider took
   // on an account with no credit left is kept, and said so as it is added. A
   // key the provider refused after it was kept is said so, and a new one can
   // be added over it. The field is a password field on both pages, so the key
@@ -2708,7 +2719,8 @@
           readSaying(answer.data && answer.data.kind === "no-credit" ? word("noCredit") : "");
           return;
         }
-        parts.note.textContent = answer && answer.data && answer.data.kind === "refused" ? word("refused") : word("unreachable");
+        const said = answer && answer.data ? answer.data.kind : "";
+        parts.note.textContent = said === "no-app" ? word("noApp") : said === "refused" ? word("refused") : word("unreachable");
       });
     };
     parts.add.addEventListener("click", add);
@@ -2722,7 +2734,8 @@
       keep(null).then(({ answer }) => {
         parts.remove.disabled = false;
         if (answer && answer.ok && options && options.changed) options.changed();
-        read();
+        // a key the app holds cannot be removed while the app is not open: said, and still shown as kept
+        readSaying(answer && !answer.ok && answer.data && answer.data.kind === "no-app" ? word("noAppRemove") : "");
       });
     });
     show(false, false, "");

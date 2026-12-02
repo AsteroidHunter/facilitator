@@ -32,6 +32,7 @@ const DRAFTS = {
   noKey: "Add a Cartesia key in Settings first.",
   failed: "Cartesia couldn't transcribe that. Hold again.",
   busy: "Already listening on another screen.",
+  noApp: "Open Facilitator on your Mac to use speech to text.",
   dropped: "Stopped listening: the connection dropped.",
   cap: "Listening stops after 5 minutes.",
 };
@@ -51,6 +52,8 @@ const SETTINGS_DRAFTS = {
   refused: "Cartesia did not accept this key.",
   unreachable: "Could not reach Cartesia to check the key. Try again.",
   refusedLater: "Cartesia no longer accepts this key. Add a new one.",
+  noApp: "Open Facilitator on your Mac to add a key.",
+  noAppRemove: "Open Facilitator on your Mac to remove the key.",
   sentTo: "Your voice goes through your Mac to Cartesia.",
 };
 // and the same lines for AssemblyAI, which take the place of Cartesia's while it is the provider
@@ -3405,6 +3408,7 @@ test("each kind gives its drafted line, on each page", () => {
   assert.deepEqual(both("no-key"), [DRAFTS.noKey, DRAFTS.noKey]);
   assert.deepEqual(both("failed"), [DRAFTS.failed, DRAFTS.failed]);
   assert.deepEqual(both("busy"), [DRAFTS.busy, DRAFTS.busy]);
+  assert.deepEqual(both("no-app"), [DRAFTS.noApp, DRAFTS.noApp], "the same words on the Mac and on the phone");
   assert.deepEqual(both("ended"), [DRAFTS.dropped, DRAFTS.dropped]);
   assert.deepEqual(both("a-kind-from-later"), [DRAFTS.dropped, DRAFTS.dropped]);
   assert.deepEqual(both("cap"), [DRAFTS.cap, DRAFTS.cap]);
@@ -3423,7 +3427,7 @@ test("with AssemblyAI the provider, the kinds that name it have its own lines an
   for (const [kind, want] of own) {
     for (const platform of ["mac", "phone"] as const) assert.equal(D.line(kind, platform, "assemblyai"), want, kind + " on " + platform);
   }
-  for (const kind of ["blocked", "offline", "busy", "ended", "cap", "a-kind-from-later"]) {
+  for (const kind of ["blocked", "offline", "busy", "no-app", "ended", "cap", "a-kind-from-later"]) {
     assert.deepEqual([D.line(kind, "mac", "assemblyai"), D.line(kind, "phone", "assemblyai")],
       [D.line(kind, "mac"), D.line(kind, "phone")], kind + " does not name the provider");
   }
@@ -4515,6 +4519,42 @@ function settingsParts() {
   };
   return { input: control(), add: control(), remove: control(), note: control() };
 }
+
+test("the Settings item says to open the app when a key cannot be added or removed with no app, and keeps what it showed", async () => {
+  let kept = false, refused = false, verdict: any = null;
+  const parts = settingsParts();
+  const item = D.settings(parts as any, {
+    fetch: async (url: string, init?: any) => {
+      if (url === "/speech") return { ok: true, json: async () => ({ provider: "cartesia",
+        providers: [{ value: "cartesia", title: "Cartesia", key: kept, refused }] }) } as any;
+      const body = JSON.parse(init.body);
+      if (verdict.status === 200 && body.key !== null) kept = true;
+      return { ok: verdict.status === 200, status: verdict.status, json: async () => verdict.data } as any;
+    },
+  });
+  await item.read();
+  verdict = { status: 409, data: { kind: "no-app" } };
+  parts.input.value = "a-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Open Facilitator on your Mac to add a key.");
+  assert.equal(parts.input.value, "", "the key is never left on the page");
+  assert.equal(parts.input.hidden, false, "the field stays, to try again once the app is open");
+  assert.equal(parts.remove.hidden, true);
+  // the app is back: the same key goes in, and a removal with the app away says so and still shows the key as kept
+  verdict = { status: 200, data: { ok: true } };
+  parts.input.value = "a-key";
+  parts.add.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Key added");
+  verdict = { status: 409, data: { kind: "no-app" } };
+  parts.remove.fire("click");
+  await settle();
+  assert.equal(parts.note.textContent, "Open Facilitator on your Mac to remove the key.");
+  assert.equal(parts.remove.hidden, false);
+  assert.equal(parts.input.hidden, true);
+  assert.equal(parts.remove.disabled, false);
+});
 
 test("the Settings item checks a key with the board, never shows it back, and says what the board said", async () => {
   let kept = false, refused = false, verdict: any = null;
