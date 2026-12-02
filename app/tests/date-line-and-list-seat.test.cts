@@ -9,10 +9,14 @@
 //   - the line wears Search's own look by sharing its rule (font, colour, faintness), so a change to how
 //     Search looks is the date's too, and it stands the same distance from the search bar as the buttons
 //     stand from each other, from the bar's own gap and margin and no number of its own
-//   - the line is cut off whole, not part of it, when the room for it is short
+//   - the line is cut off whole, not part of it, when the room for it is short, and it is the board's
+//     alone, as the clock on the stage was: the home page, a blank page and a new tab choosing its folder
+//     show none of it, and it goes on the stage's own fade
 //   - tickClock writes the time and then the short day and date, ordinals and 12 o'clock included
 //   - seatTicketBox puts the list at its share of the window's height with its middle on the card's, keeps
-//     it inside the window, leaves a list arranged by hand alone, and is lifted off for the fit's measure
+//     it inside the window and a star row above the Spotify box when that stands under it, leaves a list
+//     arranged by hand alone, and is lifted off for the fit's measure
+//   - a seated list taken in hand by a drag or a resize is saved with both its place and its size
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -79,8 +83,9 @@ test("the line wears Search's own look through one shared rule, and no copy of i
       assert.equal(own[k], undefined, selector + " copies " + k);
   }
   const named = [...sheet.matchAll(/([^{}]+)\{/g)].map(m => m[1].trim()).filter(s => /#dateline|#datebar|#dl-/.test(s));
-  assert.deepEqual(named, ["body.focus :is(#searchbtn, #dateline)", "body.focus :is(#searchwords, #dateline)", "#datebar", "body.focus #datebar",
-    "body.focus #datebar::before", "body.focus #dateline", "body.focus #dl-day"]);
+  assert.deepEqual(named, ["body.focus #dateline", "body.focus :is(#searchbtn, #dateline)", "body.focus :is(#searchwords, #dateline)", "#datebar",
+    "body.focus #datebar", "body.focus #datebar::before", "body.focus #dateline", "body.focus #dl-day",
+    "body.focus:is(.home, .pageblank, .choosing) #dateline"]);
 });
 
 test("it stands the buttons' own distance from the search bar: the bar's 8px and the 3px before each button", () => {
@@ -114,6 +119,19 @@ test("a window with no room for the whole line shows none of it: it wraps under 
   assert.equal(room["user-select"], "none");
 });
 
+test("the line is the board's: the home page, a blank page and a new tab choosing its folder show none of it", () => {
+  // the clock it replaces stood on the stage, which these hide (body.focus.home #stage, body.focus.pageblank #stage,
+  // body.choosing :is(main, ...)), so the line goes with them, on the stage's own fade
+  const away = rule("body.focus:is(.home, .pageblank, .choosing) #dateline");
+  assert.equal(away["visibility"], "hidden");
+  assert.equal(away["opacity"], "0");
+  assert.equal(away["display"], undefined, "its room stays, so the search bar and the buttons keep their places");
+  assert.match(sheet, /\n  body\.focus #stage\{transition:opacity \.18s ease, visibility \.18s ease\}/);
+  assert.match(sheet, /\n  body\.focus #dateline\{[^}]*transition:opacity \.18s ease, visibility \.18s ease\}/);
+  // and with less motion asked for, neither fades
+  assert.match(sheet, /@media \(prefers-reduced-motion: reduce\)\{[^}]*\}[^}]*\}\n    body\.focus #stage\{transition:none\}\n    body\.focus #dateline\{transition:none\}\n  \}/);
+});
+
 test("tickClock writes the time, then the short day and date", () => {
   const texts: Record<string, string> = {};
   const el = (id: string) => ({ get textContent() { return texts[id] ?? ""; }, set textContent(v: string) { texts[id] = v; } });
@@ -135,24 +153,28 @@ test("tickClock writes the time, then the short day and date", () => {
 // the stage is drawn at S, its top at origin on the screen; a stage length l is l * S on the screen. the card's
 // middle is a screen number. the box's rectangle is read off the style it is given, as the browser lays it
 function page({ S = 1, origin = 41, cardTop = 93, cardBottom = 859, height = 949, bottom = 926, top = "", boxHeight = "",
-  off = false, cardHeight = null as number | null } = {}) {
+  off = false, cardHeight = null as number | null, player = null as { top: number; left: number; right: number; off?: boolean } | null } = {}) {
   const box = {
     style: { top, height: boxHeight },
     classList: { contains: (c: string) => off && c === "region-off" },
     getBoundingClientRect() {
       const t = origin + (parseFloat(this.style.top) || 0) * S, h = (parseFloat(this.style.height) || 0) * S;
-      return { top: t, bottom: t + h, y: t, height: h };
+      return { top: t, bottom: t + h, y: t, height: h, left: 76, right: 439 };
     },
   };
   const card = { getBoundingClientRect: () => ({ top: cardTop, bottom: cardTop + (cardHeight ?? cardBottom - cardTop), height: cardHeight ?? cardBottom - cardTop }) };
   const stage = { getBoundingClientRect: () => ({ y: origin }) };
+  // the Spotify box, in screen pixels, 126.72 stage pixels tall; the list's own left and right are 76 and 439
+  const magic1 = player && { classList: { contains: (c: string) => !!player.off && c === "region-off" },
+    getBoundingClientRect: () => ({ top: player.top, bottom: player.top + 126.72 * S, left: player.left, right: player.right, height: 126.72 * S }) };
   const sandbox: any = {
-    document: { getElementById: (id: string) => id === "tickets" ? box : id === "stage" ? stage : null, querySelector: (s: string) => s === "main" ? card : null },
+    document: { getElementById: (id: string) => id === "tickets" ? box : id === "stage" ? stage : id === "magic1" ? magic1 : null,
+      querySelector: (s: string) => s === "main" ? card : null },
     getComputedStyle: () => ({ display: "block" }), FOCUS: true, stageScale: S,
   };
   vm.createContext(sandbox);
   vm.runInContext([line("let ticketSeat = "), line("let fitWindow = "), line("const TICKET_BOX_SHARE = "), line("const TICKET_BOX_WAS = "),
-    line("const MIN_TICKET_BOX = "), "const STAGE_BAR = 41, FRAME_CLEAR = 16;", fnSource("function liftTicketSeat()"), fnSource("function seatTicketBox()"),
+    line("const MIN_TICKET_BOX = "), line("const PLAYER_CLEAR = "), "const STAGE_BAR = 41, FRAME_CLEAR = 16;", fnSource("function liftTicketSeat()"), fnSource("function seatTicketBox()"),
     `fitWindow = { height: ${height}, bottom: ${bottom} };`,
     "this.seat = seatTicketBox; this.lift = liftTicketSeat; this.seatNow = () => ticketSeat;"].join("\n"), sandbox);
   const apart = () => { const r = box.getBoundingClientRect(), c = card.getBoundingClientRect(); return (r.top + r.bottom) / 2 - (c.top + c.bottom) / 2; };
@@ -190,6 +212,30 @@ test("a list that cannot stand centred at that height keeps inside the window in
   const tiny = page({ cardTop: 60, cardBottom: 100, height: 200, bottom: 177 });
   tiny.sandbox.seat();
   assert.ok(parseFloat(tiny.box.style.height) >= 120);
+});
+
+test("the Spotify box under the list stops its foot a star row above it, both ends shortened so the middles still meet", () => {
+  // a 1512 by 949 window: the card 92.83 to 858.91, the box at its starting place, 737.95 down
+  const p = page({ cardTop: 92.83, cardBottom: 858.91, player: { top: 737.95, left: 149.47, right: 429.39 } });
+  p.sandbox.seat();
+  const r = p.box.getBoundingClientRect();
+  assert.ok(Math.abs(r.bottom - (737.95 - 11.52)) < 0.05, `the list's foot is ${r.bottom}, a star row above the box at 737.95`);
+  assert.ok(Math.abs(p.apart()) < 0.01, "and its middle is still the card's");
+  // at a smaller scale the star row is the stage's, so it is smaller on the screen too
+  const small = page({ S: 0.8, cardTop: 73.28, cardBottom: 687.72, height: 720, bottom: 697, player: { top: 600, left: 120, right: 345 } });
+  small.sandbox.seat();
+  assert.ok(Math.abs(small.box.getBoundingClientRect().bottom - (600 - 11.52 * 0.8)) < 0.05);
+  // put away, beside the list, or above the card's middle: the list is seated as with no box at all
+  for (const player of [{ top: 737.95, left: 149.47, right: 429.39, off: true }, { top: 737.95, left: 460, right: 700 }, { top: 300, left: 149.47, right: 429.39 }]) {
+    const q = page({ cardTop: 92.83, cardBottom: 858.91, player });
+    q.sandbox.seat();
+    assert.ok(Math.abs(parseFloat(q.box.style.height) - 0.734 * 949) < 1 / 64 + 1e-9, JSON.stringify(player));
+  }
+});
+
+test("a seated list taken in hand is saved whole: a drag saves its size with its place, a resize its place with its size", () => {
+  assert.match(HTML, /if \(ticketSeat && regionId\(dragging\.el\) === "tickets"\)\n    settingsStore\.setItem\("size\." \+ activeProject \+ "\.tickets",\n      JSON\.stringify\(\{ w: parseFloat\(dragging\.el\.style\.width\) \|\| parseFloat\(getComputedStyle\(dragging\.el\)\.width\),\n        h: parseFloat\(dragging\.el\.style\.height\) \}\)\);/);
+  assert.match(HTML, /if \(s\.x != null \|\| s\.y != null \|\| \(ticketSeat && regionId\(s\.el\) === "tickets"\)\)\{/);
 });
 
 test("the stylesheet's own top and height, or none, are an unarranged list; any other saved top or height is kept", () => {

@@ -10764,6 +10764,7 @@ let fitWindow = { height: 0, bottom: 0 };
 const TICKET_BOX_SHARE = 0.734;                    // the list's height, as a share of the window's
 const TICKET_BOX_WAS = { top: 172.8, height: 512.64 };   // the stylesheet's own top and height, stage pixels
 const MIN_TICKET_BOX = 120;   // a window so short that nothing fits still leaves the list a list
+const PLAYER_CLEAR = 1440 * 0.008;   // a star row: the room the starting layout leaves between the list's foot and the Spotify box
 let respMode = "wide";
 let phoneWanted = false;
 let lastFitW: number | null = null;   // innerWidth at the last fit; a height-only resize keeps it
@@ -10952,7 +10953,11 @@ function fitStage(){
 // hundredth of a pixel. seen again on every fit and every change of the card's
 // size (the card is shortened above the page pill in a short window). the height
 // it is a share of is the window's as the last fit saw it, so a drag of the
-// window's height alone, which the fit leaves frozen, moves nothing here either
+// window's height alone, which the fit leaves frozen, moves nothing here either.
+// the Spotify box (magic box 1), on screen under the card's middle and across the
+// list, is a foot too: the list stops a star row above it (PLAYER_CLEAR), as the
+// starting layout has them, and is shortened at both ends to stay on the card's
+// middle, so a list taller than the one that layout was drawn for never covers it
 function liftTicketSeat(){
   const box = document.getElementById("tickets");
   if (!box || !ticketSeat) return;
@@ -10975,7 +10980,14 @@ function seatTicketBox(){
   const S = stageScale;
   if (cr.height < 1 || !stage || !(S > 0) || !(fitWindow.height > 0)) return;
   const middle = (cr.top + cr.bottom) / 2;
-  const room = 2 * Math.min(middle - (STAGE_BAR + FRAME_CLEAR), fitWindow.bottom - middle);
+  let foot = fitWindow.bottom;
+  const player = document.getElementById("magic1");
+  if (player && !player.classList.contains("region-off") && getComputedStyle(player).display !== "none"){
+    const pr = player.getBoundingClientRect(), lr = box.getBoundingClientRect();
+    if (pr.height >= 1 && pr.top > middle && pr.left < lr.right && pr.right > lr.left)
+      foot = Math.min(foot, pr.top - PLAYER_CLEAR * S);
+  }
+  const room = 2 * Math.min(middle - (STAGE_BAR + FRAME_CLEAR), foot - middle);
   const tall = Math.max(Math.min(TICKET_BOX_SHARE * fitWindow.height, room), MIN_TICKET_BOX);
   const origin = stage.getBoundingClientRect().y;
   const q = (v: number) => Math.round(v * 64) / 64;
@@ -11377,6 +11389,13 @@ addEventListener("pointerup", () => {
   if (!dragging) return;
   settingsStore.setItem("pos." + activeProject + "." + regionId(dragging.el),
     JSON.stringify({ x: dragging.x, y: dragging.y }));
+  // the ticket list as the seat stood it (seatTicketBox) is arranged by hand from
+  // here on, so it keeps the height it was let go at: saved with its place, it
+  // comes back after a reload as it was dropped, not at the stylesheet's height
+  if (ticketSeat && regionId(dragging.el) === "tickets")
+    settingsStore.setItem("size." + activeProject + ".tickets",
+      JSON.stringify({ w: parseFloat(dragging.el.style.width) || parseFloat(getComputedStyle(dragging.el).width),
+        h: parseFloat(dragging.el.style.height) }));
   document.body.classList.remove("dragging");
   dragging = null;
 });
@@ -12080,8 +12099,10 @@ addEventListener("pointerup", () => {
   squelchClick = true;
   settingsStore.setItem("size." + activeProject + "." + regionId(s.el),
     JSON.stringify({ w: s.outw, h: s.outh }));
-  if (s.x != null || s.y != null){
-    // a moved origin must be saved too or the resize half-reverts on reload
+  if (s.x != null || s.y != null || (ticketSeat && regionId(s.el) === "tickets")){
+    // a moved origin must be saved too or the resize half-reverts on reload, and
+    // so must the place of a ticket list the seat stood (seatTicketBox), which is
+    // not the place a reload would give it
     settingsStore.setItem("pos." + activeProject + "." + regionId(s.el),
       JSON.stringify({ x: s.x != null ? s.x : onStar(s.left), y: s.y != null ? s.y : onStar(s.top) }));
   }
