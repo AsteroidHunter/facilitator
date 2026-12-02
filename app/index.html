@@ -14941,16 +14941,27 @@ function leaveOnboarding(open){
 // nothing of it is used, and the whole board is asked for at once, so a board
 // built wrong is never drawn.
 //
-// What is held is never handed on. The draw writes into its reading (fetchedAt,
-// binHide, holdFlags, a magic box shut by its cross), so each poll hands on the
-// held reading written out and read back (JSON.stringify, JSON.parse): new
-// objects and new words all the way down, just as the whole reading's
-// .json() always gave. That is done in its own task, and the draw waits for the
-// next (deskYield), the way the whole reading was parsed as it arrived and drawn
-// after: the draw is the long task the reader can feel, and it is no longer for
-// this. Handing on copies kept from earlier polls was measured and made that
-// draw slower, a thousand cards made a second ago reading slower than ones made
-// a moment ago.
+// The cards of the reading held are the board's own, frozen as they are taken in
+// (deskMerge), and the reading each poll hands on shares them: a card the board did
+// not send again is the very same object in the next reading, which is what lets the
+// page tell a card that did not change from one that did (the lists kept for a reading
+// and the draw's pass over a card it has drawn, card-logic.js and applyPass). Nothing
+// writes into one: what the page lays over a card (cardWrite, card-logic.js) goes on a
+// copy put in the card's place in that reading's own list. What the draw does write
+// into its reading (fetchedAt, binHide, holdFlags' list, the lists of its own) is the
+// reading's own: its fields written out and read back (JSON.stringify, JSON.parse), new
+// words all the way down, and a list of its own to put the cards in. The draw waits for
+// the next task (deskYield), the way the whole reading was parsed as it arrived and drawn
+// after.
+//
+// Every card was once written out and read back for every reading, 25 to 60 ms of
+// copying on a board of 2,195 cards and most of the garbage collection after it, and every
+// card of the new reading was then drawn again, since no card was the one drawn last time.
+// An earlier measurement found that handing on copies kept from earlier polls made the draw
+// slower. That was of copies the draw read in full, a thousand cards made a second ago
+// reading slower than ones made a moment ago; the draw now reads none of the cards it has drawn
+// from the same object, and a frozen card stays a fast object (the cards parsed from the
+// board are, and Object.freeze keeps them so).
 let deskHeld = null;   // { rev, epoch, run, reading, cards, order }, as the board sent it
 // a reading a hidden window kept and has not drawn (readState's keep): the next
 // reading drawn on screen is drawn whatever it brings (deskStill)
@@ -14961,7 +14972,11 @@ function deskMerge(held, data){
     const reading = { ...data };
     delete reading.epoch;
     const cards = new Map(), order = [];
-    for (const b of data.boxes){ cards.set(b?.id, b); order.push(b?.id); }
+    for (const b of data.boxes){
+      if (b && typeof b === "object") Object.freeze(b);
+      cards.set(b?.id, b);
+      order.push(b?.id);
+    }
     // a board holding one id twice is drawn as it comes and never built on
     const run = typeof data.epoch === "string" ? data.epoch : null;
     const epoch = cards.size === order.length ? run : null;
@@ -14977,6 +14992,7 @@ function deskMerge(held, data){
   for (const id of gone) cards.delete(id);
   let order = held.order.filter(id => !gone.has(id));
   for (const b of list){
+    Object.freeze(b);
     cards.set(b.id, b);
     if (Array.isArray(data.ids) || !Object.prototype.hasOwnProperty.call(after, b.id)) continue;
     const before = after[b.id];
@@ -15037,18 +15053,12 @@ function deskClockOnly(data, base){
 // of the whole reading: the reading held has taken the clock in, and the page
 // has nothing new to draw from it
 const DESK_SAME = Object.freeze({ same: true });
-// the reading held written out and read back a card at a time, in slices of
-// at most DESK_SLICE_MS with pause awaited between them: the same new objects,
-// field for field and in the same order, as the whole copy makes at once
-const DESK_SLICE_MS = 3;
-async function deskCopy(reading, pause){
+// the reading held as it is handed on: every field but the cards written out and read back,
+// in the same order, and a list of its own holding the board's cards themselves, frozen and
+// shared with the reading held and every reading before and after it
+function deskHand(reading){
   const out = {};
-  for (const k of Object.keys(reading)) deskPut(out, k, k === "boxes" ? [] : JSON.parse(JSON.stringify(reading[k])));
-  let end = performance.now() + DESK_SLICE_MS;
-  for (const b of reading.boxes){
-    if (performance.now() > end){ await pause(); end = performance.now() + DESK_SLICE_MS; }
-    out.boxes.push(JSON.parse(JSON.stringify(b)));
-  }
+  for (const k of Object.keys(reading)) deskPut(out, k, k === "boxes" ? reading.boxes.slice() : JSON.parse(JSON.stringify(reading[k])));
   return out;
 }
 // a 401 is the board's lock refusing this window: one opened before the lock
@@ -15081,8 +15091,8 @@ async function lockChecked(answer){
 //
 // Two readings can be out at once: a ring of the board's live line asks for
 // one, and so does every change made on this page (a title, a card moved, a
-// message sent). They can come back in either order, and the timed one, copied
-// in slices between frames (deskCopy), can be ready after one asked for later
+// message sent). They can come back in either order, and the timed one, drawn
+// in slices between frames (applySliced), can be ready after one asked for later
 // has been drawn whole. Drawn last, the older one put the old title back, and
 // the next reading, finding the board standing still, left it there. Every
 // save moves the board's revision and the board makes each reading under its
@@ -15108,13 +15118,12 @@ function deskBehind(reading){
 // one reading, as the board's state at this moment, new objects for the draw. An
 // answer that is no reading at all (a busy or failed board's {error}) is handed
 // on as it came, as it always was, and the reading held stays held. same says
-// the caller would rather have DESK_SAME for an answer that moved only the clock,
-// and pause, when given, has the copy made in slices with pause between them. keep,
-// for a window nobody can see, takes any answer into the reading held and hands on
-// DESK_SAME with nothing copied, and marks a draw owed (deskOwed) when the answer
-// brought more than the clock. An answer older than the reading held is DESK_SAME
-// whatever was asked (deskOlder)
-async function readState(same = false, pause = null, keep = false){
+// the caller would rather have DESK_SAME for an answer that moved only the clock.
+// keep, for a window nobody can see, takes any answer into the reading held and
+// hands on DESK_SAME with nothing handed on, and marks a draw owed (deskOwed) when
+// the answer brought more than the clock. An answer older than the reading held is
+// DESK_SAME whatever was asked (deskOlder)
+async function readState(same = false, keep = false){
   const base = deskHeld;
   const ask = base && base.epoch !== null ? "/state?since=" + base.rev + "&delta=" + encodeURIComponent(base.epoch) : "/state?since=";
   const data = await lockChecked(await fetch(ask));
@@ -15138,7 +15147,7 @@ async function readState(same = false, pause = null, keep = false){
   }
   deskHeld = held;
   if (keep){ deskOwed = true; return DESK_SAME; }
-  const out = pause ? await deskCopy(held.reading, pause) : JSON.parse(JSON.stringify(held.reading));
+  const out = deskHand(held.reading);
   deskFrom.set(out, held);
   await deskYield();
   return out;
@@ -15202,8 +15211,8 @@ function deskStill(){
 // line, at the end of this page). one that finds the board standing still
 // (DESK_SAME) draws only what the clock moves (drawClock) rather than the
 // whole board again, as long as the page holds nothing of its own that waits
-// for the board's word (deskStill); one that brings a change is copied and
-// drawn in slices between the page's frames (deskCopy, applySliced). a timed
+// for the board's word (deskStill); one that brings a change is drawn in
+// slices between the page's frames (applySliced). a timed
 // reading in a window nobody can see (document.hidden) keeps what it brings in
 // the reading held and draws nothing (readState's keep): the watches a still
 // board runs go on, and the page owes a draw (deskOwed) that the next timed
@@ -15219,7 +15228,7 @@ async function poll(timed = false){
   // the first reading is always drawn, hidden or not
   const keep = timed && document.hidden && !!lastState;
   try {
-    state = await readState(keep || (timed && deskStill()), timed && lastState ? drawIdle : null, keep);
+    state = await readState(keep || (timed && deskStill()), keep);
     if (state !== DESK_SAME) state.fetchedAt = asked;
   } catch (e) {
     curtainTrouble();
