@@ -892,10 +892,9 @@ def this_board(st):
 
 
 def other_board(st):
-    """Whether an answer is a board that names a folder other than this one.
-    A board that names none is not counted as another's: that is a server
-    older than the field, and the board this run would have started."""
-    return isinstance(st, dict) and isinstance(st.get("pwd"), str) and not this_board(st)
+    """Whether an answer is a board that names a folder other than this one,
+    or names none: every server since Aug 6 names its checkout."""
+    return isinstance(st, dict) and not this_board(st)
 
 
 def lock_port():

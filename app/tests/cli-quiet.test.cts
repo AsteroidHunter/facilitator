@@ -81,6 +81,7 @@ async function run(args: string[], { config = { port: PORT, lanes: LANES }, boar
   const { code, stdout, stderr } = await execFileAsync("python3", ["-c", [
     loadCli(),
     `STATE = json.loads(${JSON.stringify(JSON.stringify(states[board]))})`,
+    "STATE['pwd'] = str(cli.CLONE)",
     "CALLS = []",
     "def fake_run(argv, **kw):",
     "    CALLS.append(list(argv))",

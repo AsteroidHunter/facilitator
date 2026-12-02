@@ -224,10 +224,11 @@
 .lm-title{flex:none; font:600 calc(14 * var(--u, 1px))/18px var(--sans); color:var(--ink)}
 .lm-row{display:contents}
 .lm-name{color:var(--ink); white-space:nowrap}
+/* the track's white and its soft line are set with the fill's colour (LIMIT_TRACK, LIMIT_LINE, LIMIT_FILL in home-widgets.js) */
 .lm-bar{display:block; box-sizing:border-box; height:calc(8 * var(--u, 1px)); border-radius:calc(4 * var(--u, 1px)); overflow:hidden;
-  border:var(--edge) solid var(--line)}
+  border:var(--edge) solid transparent}
 .lm-fill{display:block; height:100%; transition:width .7s var(--gentle)}
-.lm-pct{min-width:4ch; color:var(--ink); font-weight:600; text-align:right; font-variant-numeric:tabular-nums}
+.lm-pct{min-width:4ch; color:var(--ink); font-weight:500; text-align:right; font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion: reduce){ .lm-fill{transition:none} }
 
 /* ---- the picture's overlay ---------------------------------------------------

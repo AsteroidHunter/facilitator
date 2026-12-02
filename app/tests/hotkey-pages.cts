@@ -289,6 +289,8 @@ function macPage({ page = "board" }: { page?: string } = {}): HotkeyPagesMac {
   const ctx: HotkeyPagesMacContext = base(doc, calls, {
     FOCUS: true, homeOpen: false, pageWarn: null, pageMenu: null, setOpen: false, draft: null, DRAFT: "__new__",
     projectReady: true, LOCKED: null, p3Zoom: null, browsing: false,
+    // the card's magic box and the piped response, neither on show here
+    MB: { el: null, id: null }, PIPE: { el: null, id: null }, pipeShown: () => false,
     activeProject: page === "new project" ? "__new__" : "one", selectedId: "c1",
     lastState: { boxes, pages },
     els: { c1: a.el, c2: b.el }, miniFocused: false, miniId: "m1",

@@ -4,10 +4,12 @@
 // (scripts/release.mjs, signPython) from the signed files with a stand-in codesign.
 // nothing here downloads, builds or signs
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const childProcess: typeof import("node:child_process") = require("node:child_process");
 const crypto: typeof import("node:crypto") = require("node:crypto");
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
+const { syncBuiltinESMExports }: typeof import("node:module") = require("node:module");
 const { pathToFileURL }: typeof import("node:url") = require("node:url");
 const { test }: typeof import("node:test") = require("node:test");
 
@@ -95,6 +97,53 @@ test("--arch names arm64 or x64, arm64 when absent, and nothing else", async () 
   assert.equal(parseArch(["--checkout", "/x", "--arch", "arm64"]), "arm64");
   assert.throws(() => parseArch(["--arch", "i386"]), /arm64 or x64/);
   assert.throws(() => parseArch(["--arch"]), /arm64 or x64/);
+});
+
+type SysctlAnswer = { status: number | null; stdout?: string; stderr?: string } | undefined;
+
+// hostChip() with a stand-in sysctl: each name answers as given, and one left out is a
+// sysctl that did not start (status null, as spawnSync reports it)
+async function chipWith(answers: Record<string, SysctlAnswer>): Promise<string> {
+  const { hostChip } = await import(PYTHON);
+  const real = childProcess.spawnSync;
+  (childProcess as { spawnSync: unknown }).spawnSync = (cmd: string, args: string[], ...rest: unknown[]) => {
+    if (cmd !== "/usr/sbin/sysctl") return (real as (...all: unknown[]) => unknown)(cmd, args, ...rest);
+    assert.equal(args[0], "-in");
+    return answers[args[1]] || { status: null, stdout: "", stderr: "" };
+  };
+  syncBuiltinESMExports();
+  try {
+    return hostChip();
+  } finally {
+    (childProcess as { spawnSync: unknown }).spawnSync = real;
+    syncBuiltinESMExports();
+  }
+}
+
+const SAYS = (stdout: string) => ({ status: 0, stdout, stderr: "" });
+const NO_TRANSLATION = { "sysctl.proc_translated": SAYS("0\n") };
+
+test("the chip is arm64 when sysctl says 1, even under Rosetta, and x64 when it says 0 or has no such name", async () => {
+  assert.equal(await chipWith({ "hw.optional.arm64": SAYS("1\n"), ...NO_TRANSLATION }), "arm64");
+  assert.equal(await chipWith({ "hw.optional.arm64": SAYS("0\n"), "sysctl.proc_translated": SAYS("1\n") }), "arm64");
+  assert.equal(await chipWith({ "hw.optional.arm64": SAYS("0\n"), ...NO_TRANSLATION }), "x64");
+  // an Intel Mac: sysctl -i prints nothing for the names it lacks
+  assert.equal(await chipWith({ "hw.optional.arm64": SAYS(""), "sysctl.proc_translated": SAYS("") }), "x64");
+  assert.equal(await chipWith({ "hw.optional.arm64": SAYS(""), ...NO_TRANSLATION }), "x64");
+});
+
+test("a chip that cannot be read stops the build instead of reading as Intel", async () => {
+  const stops = /this Mac's chip could not be read \(sysctl [a-z0-9._]+ gave no clear answer\); try again/;
+  // sysctl did not start
+  await assert.rejects(chipWith({}), stops);
+  await assert.rejects(chipWith({ "hw.optional.arm64": { status: null }, ...NO_TRANSLATION }), stops);
+  // sysctl started and failed, or said something that is not 0 or 1
+  await assert.rejects(chipWith({ "hw.optional.arm64": { status: 1, stdout: "", stderr: "denied" }, ...NO_TRANSLATION }), stops);
+  await assert.rejects(chipWith({ "hw.optional.arm64": SAYS("2\n"), ...NO_TRANSLATION }), stops);
+  await assert.rejects(chipWith({ "hw.optional.arm64": SAYS("yes\n"), ...NO_TRANSLATION }), stops);
+  // a 0 is not trusted while the Rosetta answer is unreadable: Apple silicon under Rosetta could be behind it
+  await assert.rejects(chipWith({ "hw.optional.arm64": SAYS("0\n") }), stops);
+  await assert.rejects(chipWith({ "hw.optional.arm64": SAYS("0\n"), "sysctl.proc_translated": SAYS("7\n") }), stops);
 });
 
 const RELEASE = pathToFileURL(path.join(SCRIPTS, "release.mjs")).href;

@@ -585,7 +585,7 @@ bubble keys, the response piped out beside a long reply and the board's own fold
 picker), `today` (what the board learned
 since the first build: the chart's picture under the board's own names, its pop-up
 and the pop-up's Share handed to the share menu, the magic box's frames, the port
-from the board's config, unmoved and half-moved boards, the first full screen, the
+from the board's config, half-moved boards, the first full screen, the
 onboarding in the window's own frame with its two chords kept from anything else,
 the chime, the settings kept at Quit, and a card's unsent words after
 Quit, a reload and a force quit, whose board the next launch adopts), `phone`, `electron-only`,

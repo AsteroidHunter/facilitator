@@ -50,7 +50,7 @@ function fixture() {
   const run: (source: string) => unknown = source => vm.runInContext(source, context);
   run(logic);
   run(between("function setTab(project){", "// clear the selection entirely:"));
-  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
+  run(between("function tabClosed(lane, st){", "// ---- the project pill, its list and the faint suggestions"));
   run(between("function select(id, opts){", "// the arrow keys and a tab switch:"));
   run(between("function browse(id){", "// the browsed card on screen becomes"));
   run(between("function rowsOf(state){", "function nav("));

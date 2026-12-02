@@ -2,9 +2,9 @@
 
   versions  v0.2.513 is compared number by number with main's label, and an
             offer is made only when main's is higher and both can be read
-  look      main's index.html is read in its new place, then its old one, only
-            as far as the version label; a look that fails waits an hour,
-            twice as long after each failure in a row, never longer than a day
+  look      main's index.html is read only as far as the version label; a look
+            that fails waits an hour, twice as long after each failure in a
+            row, never longer than a day
   checkout  only a checkout that `facilitator update` would bring up to main is
             looked for: on a branch that follows main, with no uncommitted
             changes and no commits of its own on top; a Facilitator Uno board
@@ -183,18 +183,13 @@ class Versions(Case):
 
 
 class Look(Case):
-    def test_main_is_read_in_the_old_place_when_the_new_one_has_nothing_and_only_to_the_label(self):
+    def test_main_is_read_only_to_the_label(self):
         page = Page([b"<html>" + b"x" * 100 + b'<span id="npver', b'sion">v0.2.516</span>', b"never read"])
-        main = Main({"app/index.html": 404, "index.html": page})
+        main = Main({"app/index.html": page})
         self.assertEqual(S._update_fetch(BASE, opener=main), "v0.2.516", "a label cut in two was not found")
-        self.assertEqual(main.asked, [f"{BASE}/app/index.html", f"{BASE}/index.html"])
+        self.assertEqual(main.asked, [f"{BASE}/app/index.html"])
         self.assertEqual(page.read_count, 2, "it read on past the label")
         self.assertEqual(page.pieces, [b"never read"])
-
-    def test_the_new_place_is_read_first_and_the_old_one_not_at_all(self):
-        main = Main({"app/index.html": Page([b'<span id="npversion">v0.2.520</span>']), "index.html": 500})
-        self.assertEqual(S._update_fetch(BASE, opener=main), "v0.2.520")
-        self.assertEqual(main.asked, [f"{BASE}/app/index.html"])
 
     def test_a_refusal_other_than_not_found_and_a_main_with_no_label_are_failures(self):
         with self.assertRaises(OSError):
