@@ -48,7 +48,7 @@ import board as wire  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
 import operator_link  # noqa: E402
-from scratch_board import REAL_PORTS, until  # noqa: E402
+from scratch_board import REAL_PORTS, operator_log, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 
@@ -200,7 +200,7 @@ class SquatterIgnored(unittest.TestCase):
             sent = json.dumps(request["headers"]) + request["path"] + request["body"].decode("latin-1")
             self.assertNotIn(self.secret, sent)
             self.assertNotIn(self.agent_key, sent)
-        log = (self.folder / "operator.log").read_text()
+        log = operator_log(self.folder)
         self.assertIn("an answer on the board's port could not be checked as your board's, "
                       "so nothing in it was done; trying again", log)
         self.assertNotIn("connected to the board", log)

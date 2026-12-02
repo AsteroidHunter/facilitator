@@ -171,15 +171,12 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
                            picture: null });   // drawn by the first page that needs it, never sent
   assert.equal(fs.statSync(path.join(board.data, "profile.json")).mode & 0o777, 0o600);
 
-  // an edit in Settings while the yes holds goes once, alone; the yes taken back sends nothing more.
-  // a page from before that still sends an agent is taken, and the agent is dropped
-  const edited = await board.call("POST", "/profile", JSON.stringify({ work: "Teaching", agent: "Codex", timeZone: "America/Phoenix" }));
+  // an edit in Settings while the yes holds goes once, alone; the yes taken back sends nothing more
+  const edited = await board.call("POST", "/profile", JSON.stringify({ work: "Teaching", timeZone: "America/Phoenix" }));
   assert.equal(edited.status, 200, edited.text);
-  assert.equal("agent" in json(edited), false, "the answer still holds an agent");
   await until(() => installOf(board).identify_done, "the edit's identify");
   assert.equal(posthog.bodies.length, 2);
   assert.deepEqual(posthog.bodies[1].body.properties, { $geoip_disable: true, $set: { work: "Teaching" } });
-  assert.equal("agent" in JSON.parse(fs.readFileSync(path.join(board.data, "profile.json"), "utf8")), false);
   await board.call("POST", "/profile", JSON.stringify({ emailYes: false }));
   await board.call("POST", "/profile", JSON.stringify({ work: "Writing" }));
   assert.equal(posthog.bodies.length, 2);

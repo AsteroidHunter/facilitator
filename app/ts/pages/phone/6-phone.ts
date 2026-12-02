@@ -2783,13 +2783,6 @@ let homeLoad: Promise<boolean> | null = null;
 function homeBundle(){
   if (window.TokenWidgets) return Promise.resolve(true);
   if (homeLoad) return homeLoad;
-  if (!document.getElementById("homesheet")){
-    const sheet = document.createElement("link");
-    sheet.id = "homesheet";
-    sheet.rel = "stylesheet";
-    sheet.href = "/home-widgets.css";
-    document.head.append(sheet);
-  }
   homeLoad = new Promise<boolean>(res => {
     const s = document.createElement("script");
     s.src = "/home-widgets.js";

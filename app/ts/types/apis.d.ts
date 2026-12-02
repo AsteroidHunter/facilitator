@@ -2205,6 +2205,7 @@ interface TokenWidgetsApi {
   limits(root: HTMLElement, opts?: LimitsOptions): LimitsBox;
   LIMIT_FILL: string;
   LIMIT_TRACK: string;
+  LIMIT_LINE: string;
   LIMITS_KEY: string;
   TOKENS_KEY: string;
 }

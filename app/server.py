@@ -626,12 +626,6 @@ Endpoints:
                                name other than the lane's agent's. The Omni
                                ticket's clock reads the current request's work
                                time (see hidden tickets)
-  POST /ping?box=ID         -> kept for agents from before the lane rule: it
-                               changes nothing on the card and, like any
-                               request an agent makes on its lane's cards,
-                               keeps the lane in touch (on a lane whose
-                               operator sends /live-work that no longer
-                               matters to a card's green)
   POST /testing?box=ID&v=1|0 -> raise or lower the ready-to-test marker: a
                                durable per-card flag the agent sets once a
                                delivered change is actually available for the
@@ -799,9 +793,6 @@ Endpoints:
                                30 new folders in a minute the board answers 429.
                                M is the machine, "this" (the only one) when it
                                is left out
-  POST /delete?box=ID       -> legacy empty-meta removal route. A stale caller
-                               that sends a nonempty meta card here closes it to
-                               done instead, so old tabs cannot erase a thread
   POST /discard?box=ID      -> a page's card made by hand and left with no title
                                and nothing in its box typed: removed for good, not
                                to the Bin, the way an empty card's close ends. The
@@ -1721,9 +1712,7 @@ Endpoints:
                                most 200 characters and never empty, work 2000;
                                null or blank clears work), email an address or
                                null, emailYes true or false, timeZone an IANA
-                               name the page read off the Mac. An agent, which
-                               the profile once held, is accepted and dropped,
-                               so a page from before still saves. A yes needs
+                               name the page read off the Mac. A yes needs
                                an email, and clearing the email takes the yes
                                with it. Every field is checked before anything
                                is kept, and a refusal is a 400 naming the field
@@ -4325,7 +4314,7 @@ _lane_start = time.monotonic()
 # it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
 LANE_ROUTES = {
     "/ack": "project", "/fresh": "project", "/unread": "project", "/create": "project",
-    "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
+    "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/title": "box",
     "/testing": "box", "/settle": "box", "/unsettle": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
     "/context": "box", "/link": "from", "/nest": "box", "/unnest": "box",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
@@ -8497,7 +8486,7 @@ def _green_move(q: Query, b: dict, to: str | None):
     """What a move of a card is answered when the agent asks it of a green
     card, or None when the route makes the move now and saves. to is the
     section the move asks for (deferred, docked or done, from /park, /dock and
-    /done with v=1; close, from /close and /delete), None for a move back to
+    /done with v=1; close, from /close), None for a move back to
     Doing, which always goes. The Bin is no move: it holds a card in no section.
 
     The person's move always goes, green or not: the card is in its new
@@ -10558,7 +10547,6 @@ def _ui_state() -> dict:
                 # handler reads the board and names the card that turned last
                 "turnTs": b.get("turn_ts", 0),
                 **_sound_reading(b),
-                "engine": b.get("engine", "claude"),
                 "writing": _claim_paints(b),
                 # green only while the flag is up and the lane's agent is
                 # in touch: an agent that stopped cannot keep a card green
@@ -12364,8 +12352,7 @@ def _get_laneimg(q: Query, _):
 # the two sheets the phone page links in its head: the shared card sheet its
 # first frame is drawn with, and Home's panel sheet. /m is served with each
 # sheet's own text in place of its link, so the startup curtain is painted from
-# the page's bytes alone instead of after a second request. Home's sheet keeps
-# its id, which homeBundle looks for before it adds the link itself. the files
+# the page's bytes alone instead of after a second request. the files
 # stay the one copy: the desktop page still asks for them by name, and a sheet
 # that cannot be read leaves its link, which asks for it the way the page
 # always did. each entry is the link, the file, and the tag it goes out in
@@ -19576,18 +19563,6 @@ def _post_worker_card_take(q: Query, text: str):
         return 200, {"ok": True, "box": bid}
 
 
-def _post_ping(q: Query, text: str):
-    # the old per-card heartbeat, kept so an agent from before the
-    # lane rule keeps working: the request is its lane's agent in
-    # touch like any other (LANE_ROUTES), and the card is left as it is
-    bid = q.one("box")
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": "bad box"}
-        return 200, {"ok": True, "bg": bool(box.get("flag"))}
-
-
 def _post_testing(q: Query, text: str):
     # The ready-to-test marker: an explicit per-card flag the agent raises once a
     # delivered change is actually available for the reader to try, and lowers by
@@ -21842,22 +21817,6 @@ def _post_close(q: Query, text: str):
         return 200, {"ok": True, "action": action}
 
 
-def _post_delete(q: Query, text: str):
-    bid = q.one("box")
-    with _lock:
-        box = _box(bid)
-        if box is None or box["bucket"] != "meta":
-            return 400, {"error": "only meta boxes can be deleted"}
-        held = _green_move(q, box, "close")
-        if held:
-            return held
-        # Compatibility for already-open pages and other old clients:
-        # the current persisted record decides, never their stale copy.
-        action = _close_box(box)
-        _save()
-        return 200, {"ok": True, "action": action}
-
-
 # what a card holds that only some other hand could have put there: a reminder, a magic
 # box, the agent's context strip, a link from it (and one to it, which the other card
 # holds), its tags, its work-done mark or its worktree. /discard leaves a card holding any of them
@@ -23497,9 +23456,8 @@ def _post_profile(q: Query, text: str):
         changes = json.loads(text) if text else None
     except ValueError:
         changes = None
-    # agent is no longer part of the profile; a write that still has it is taken and the value dropped
     if not isinstance(changes, dict) or not changes or \
-            not set(changes) <= {"name", "email", "emailYes", "work", "agent", "timeZone"}:
+            not set(changes) <= {"name", "email", "emailYes", "work", "timeZone"}:
         return 400, {"error": "bad profile"}
     new = {}
     for key, cap in PROFILE_TEXT_MAX.items():
@@ -23790,9 +23748,8 @@ def _post_startup_sound(q: Query, text: str):
 # GET /update says the same word (quiet) to the app, which asks Quit's question
 # before Restart now when something runs. Nothing here restarts anything.
 UPDATE_MAIN = "https://raw.githubusercontent.com/AsteroidHunter/facilitator/main"
-# where main keeps index.html: in app/ since the program moved there, and at
-# the top before that, which is where main has it until the move is pushed
-UPDATE_PATHS = ("app/index.html", "index.html")
+# where main keeps index.html
+UPDATE_PATHS = ("app/index.html",)
 UPDATE_SETTING = "updatecheck"
 UPDATE_RECORD = DATA / "update-check.json"
 UPDATE_OUTPUT = DATA / "update-output.txt"
@@ -24027,8 +23984,7 @@ def _update_write(**changes) -> None:
 
 def _update_fetch(base: str, opener=None) -> str:
     """The version label in index.html on main, read until the label and no
-    further: the new layout's place first and, when main has nothing there,
-    the old one. Raises OSError (urllib's own errors among them) when main
+    further. Raises OSError (urllib's own errors among them) when main
     cannot be read, and ValueError when no file there holds a label."""
     for rel in UPDATE_PATHS:
         ask = urllib.request.Request(f"{base}/{rel}", headers={"User-Agent": "Facilitator"})
@@ -25934,7 +25890,6 @@ ROUTES = [
     Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
     Route("/headless", _state_endpoint(_with_op(_post_headless, "headless"), "text"), methods=["POST"]),
     Route("/request", _state_endpoint(_with_op(_post_request, "request"), "text"), methods=["POST"]),
-    Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),
     Route("/settle", _state_endpoint(_with_op(_post_settle, "settle"), "text"), methods=["POST"]),
     Route("/unsettle", _state_endpoint(_with_op(_post_unsettle, "unsettle"), "text"), methods=["POST"]),
@@ -25962,7 +25917,6 @@ ROUTES = [
     Route("/remote/update/new", _endpoint(_post_remote_update_new, "text"), methods=["POST"]),
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),
     Route("/close", _state_endpoint(_post_close, "text"), methods=["POST"]),
-    Route("/delete", _state_endpoint(_post_delete, "text"), methods=["POST"]),
     Route("/discard", _state_endpoint(_post_discard, "text"), methods=["POST"]),
     Route("/bin", _state_endpoint(_get_bin), methods=["GET"]),
     Route("/bin", _state_endpoint(_post_bin, "text"), methods=["POST"]),

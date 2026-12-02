@@ -200,7 +200,7 @@ test("a cross-origin write is refused with the Lax cookie present, and changes n
     {},
   ];
   for (const extra of foreign) {
-    for (const route of ["/create", "/send?box=x", "/delete?box=x", "/close?box=x", "/auth/logout"]) {
+    for (const route of ["/create", "/send?box=x", "/close?box=x", "/auth/logout"]) {
       const answer = await request(fixture.bridge, route, "POST", "fixture", { ...fixture.cookie, ...extra });
       assert.equal(answer.status, 403, `${route} ${JSON.stringify(extra)}`);
       assert.match(answer.text, /origin refused/);

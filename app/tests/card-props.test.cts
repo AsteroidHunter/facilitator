@@ -379,7 +379,7 @@ test("a card in the Bin keeps its properties out of sight and back on a restore;
 test("a card deleted for good at once takes its properties along", async () => {
   const gone = await make("Empty props card to delete");
   await post(`/props?box=${gone}&branch=v0/gone&status=dropped&agent=claude`);
-  assert.equal((await post(`/delete?box=${gone}`)).action, "deleted");
+  assert.equal((await post(`/close?box=${gone}`)).action, "deleted");
   assert.ok(!(await saved()).boxes.some(x => x.id === gone));
   const r = await call("GET", `/props?box=${gone}`);
   assert.equal(r.status, 400);

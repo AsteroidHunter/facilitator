@@ -35,13 +35,17 @@ in `app/` (`app/server.py`, the real command `app/facilitator`) and everything t
 board writes in `data/` beside it (`state.json`, `run.config.json`, uploads, logs,
 the lock, and the board's `.venv`). The top-level `facilitator` only hands over to
 `app/facilitator`, replacing its own process, so nothing here ever loads it. The app
-runs the board in place. It learns the folder from, first match wins:
+learns the folder from, first match wins:
 
-1. `FACILITATOR_APP_CHECKOUT` (an absolute folder), which every development and
-   agent run sets;
-2. `Contents/Resources/facilitator-app.json` in the bundle, `{"checkout": <real path
-   or null>}`, plus an `env` object only if the owner gave values for
-   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`; test builds carry `{"checkout": null}`;
+1. a release or Uno build, whose `Contents/Resources/facilitator-app.json` holds
+   `{"layout": "app"}` or `{"layout": "uno"}` and no checkout: the app's own board
+   folder in the person's Library (`Application Support/Facilitator/board`, or
+   Facilitator Uno's `board`). Only a test run, which also names a profile of its own
+   (`FACILITATOR_APP_PROFILE`), may name another folder with `FACILITATOR_APP_BOARD`;
+   `FACILITATOR_APP_CHECKOUT` means nothing to these builds;
+2. `FACILITATOR_APP_CHECKOUT` (an absolute folder), which every development and
+   agent run sets; test builds carry `{"checkout": null}`, so their runs name theirs
+   this way;
 3. nothing: the app shows "No board folder is set for this app." and starts nothing.
 
 The port: `FACILITATOR_APP_PORT` when it is set (agent runs), else the `port` of the
@@ -50,10 +54,8 @@ folder's `data/run.config.json`, read the way the server reads it (a whole numbe
 board to a free pair and writes the new port there, so the app follows it.
 
 Before starting the guard the app checks `app/server.py`, `app/facilitator` and
-`data/.venv/bin/python3` in that folder. A folder whose board files are still at its
-top (a `.venv` or `state.json` there and no `data/`) shows "Run facilitator update in
-<folder> first."; any other missing one shows "The board folder <folder> has no
-<name>." The window always loads `http://127.0.0.1:<port>/`, never `localhost`.
+`data/.venv/bin/python3` in that folder; a missing one shows "The board folder <folder>
+has no <name>." The window always loads `http://127.0.0.1:<port>/`, never `localhost`.
 
 ## The board guard (root S3 to S6, S12, S13)
 
@@ -69,11 +71,12 @@ It sets `sys.dont_write_bytecode`, then loads the board's own command,
 `app/facilitator`, as a module (as `app/tests/cli-launch.test.cts` does) and uses its
 `HERE`, `CLONE`, `DATA`, `CONFIG`, `LOG_DIR`, `server_python`, `listener_pids`,
 `process_identity`, `server_identity`, `board_state`, `port_binds`, `STOP_WAIT`,
-`START_WAIT` and `POLL_EVERY`, so the app and `facilitator restart` always agree
-about which process is the board. A command missing one of them, or whose `CLONE` is
-not the folder (and `HERE` not its `app/`), is refused as `incompatible-board`. When
-the command also has `board_elsewhere`, `bridge_set_up` and `follow_bridge`, the
-guard uses them as described below. Standard output carries the events and nothing
+`START_WAIT`, `POLL_EVERY`, `new_window_pass`, `process_started`, `REFUSED`,
+`board_elsewhere`, `write_config_port`, `pick_pair`, `repoint_bridge`,
+`server_process`, `stop_server`, `start_operator`, `stop_operator`, `bridge_set_up`
+and `follow_bridge`, so the app and `facilitator restart` always agree about which
+process is the board. A command missing one of them, or whose `CLONE` is
+not the folder (and `HERE` not its `app/`), is refused as `incompatible-board`. Standard output carries the events and nothing
 else: the module's own prints go to `/dev/null`. The guard looks things up on the
 PATH it gives the server (below), so the board's command finds the same `tailscale`,
 and sets `TAILSCALE_BE_CLI=1` for itself and the server: Tailscale's Mac app is also
@@ -142,8 +145,8 @@ the app (below).
   one `pass` event, on this pipe alone, never in the log, and no route answers with
   it. The board reads the file again when a window cookie it does not hold arrives,
   at most once a second, so the cookie opens a board that started before it was
-  made. A `pass` event with no `value` when the command is not loaded, is too old to
-  have `new_window_pass`, or could not write the file. The guard makes a pass only
+  made. A `pass` event with no `value` when the command is not loaded or could not
+  write the file. The guard makes a pass only
   when asked.
 
 **Refusal reasons**: `incompatible-board`, `port-unreadable`, `port-foreign`,

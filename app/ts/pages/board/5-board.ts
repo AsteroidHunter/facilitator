@@ -588,45 +588,9 @@ function deselect(){
 // the tabs the reader has closed: the reader's view of the bar, never anything about the lanes
 // themselves. it rides in the board's own tab record beside the order, so the
 // bar a tab was closed in is the bar the phone draws too, and a closed tab is
-// as cheap to undo as it ever was. TABHIDE is the key the closed set used to
-// live under, read once by the carry-over below and written nowhere
-const TABHIDE = "tabhide.";
+// as cheap to undo as it ever was
 function tabClosed(lane: string, st?: BoardReading){
   return tabShut(st || lastState, lane);
-}
-// ---- the one-time carry-over out of this browser's own storage ---------------
-// the bar's arrangement and the read marks used to live in localStorage, one
-// browser at a time; they live on the board now. the first load after the move
-// hands this browser's arrangement and read marks over, once, so nothing the reader
-// had set up is lost. after that the old keys are never read again
-function seedTabsOnce(st: BoardReading){
-  if (!st || tabRecord(st).order.length) return;   // the board already holds an arrangement
-  let saved = [];
-  try { saved = JSON.parse(localStorage.getItem("taborder") || "[]"); } catch (err) {}
-  if (!Array.isArray(saved)) saved = [];
-  const rows = allRowsOf(st);
-  if (!rows.length) return;
-  const lead = saved.filter(lane => rows.includes(lane));
-  const closed = rows.filter(lane => {
-    try { return !!localStorage.getItem(TABHIDE + lane); } catch (err) { return false; }
-  });
-  writeTabs({ order: [...lead, ...rows.filter(lane => !lead.includes(lane))], closed });
-}
-const SEEN_SEEDED = "seenseeded";
-function seedSeenOnce(st: BoardReading){
-  if (!st) return;
-  try { if (localStorage.getItem(SEEN_SEEDED)) return; } catch (err) { return; }
-  let old: Record<string, number> = {};
-  try { old = JSON.parse(localStorage.getItem("seenReplies") || "{}"); } catch (err) {}
-  if (!old || typeof old !== "object") old = {};
-  const marks: Record<string, number> = {};
-  for (const b of st.boxes){
-    // the old mark was the time of the viewing: a card last opened after its
-    // last answer landed was read, and being read is what carries over
-    if ((old[b.id] || 0) >= (b.agentTs || 0)) marks[b.id] = b.replies || 0;
-  }
-  try { localStorage.setItem(SEEN_SEEDED, "1"); } catch (err) {}
-  setSeenMany(marks);
 }
 // ---- the project pill, its list and the faint suggestions ---------------------
 // the bar names the open project on a glass pill beside the house, and a click
@@ -1388,7 +1352,7 @@ function homeFitSoon(){
   homeFitFrame = requestAnimationFrame(() => { homeFitFrame = 0; homeFit(); });
 }
 window.addEventListener("resize", homeFitSoon);
-if (typeof ResizeObserver === "function"){
+{
   const watch = new ResizeObserver(homeFitSoon);
   watch.observe(homePair);
   watch.observe(homeListPart);
@@ -4867,10 +4831,7 @@ const P3_ICON = {
 };
 let p3For: string | null = null;    // the tab the panel is currently drawn for
 let p3Ext: string | null = null;    // the extension that answered last time, tried first next time
-let p3Src: string | null = null;    // and which of the two places it came from, for the same reason
 let p3Size = -1;     // bytes of what is on screen, which is how a redrawn plot is spotted
-let p3Look = 0;      // polls counted, so the lane folder gets looked at now and then
-                     // even while the pre-restart path is the one holding the panel up
 
 function panelBuild(){
   const host = document.getElementById<HomeSeat>("magic3");
@@ -4887,7 +4848,7 @@ function panelBuild(){
 }
 function panelClear(host: HomeSeat){
   if (!host || !host._p3) return;   // already taken apart by a tab switch
-  p3Ext = null; p3Src = null; p3Size = -1;
+  p3Ext = null; p3Size = -1;
   host._p3.img.hidden = true;
   host._p3.img.removeAttribute("src");
   host._p3.stub.hidden = false;
@@ -4898,30 +4859,21 @@ function panelClear(host: HomeSeat){
 // left looking exactly as it did before the panel existed
 function panelOff(host: HomeSeat){
   if (!host || host.dataset.p3 !== "1") return;
-  p3For = null; p3Ext = null; p3Src = null; p3Size = -1;
+  p3For = null; p3Ext = null; p3Size = -1;
   host._p3 = null;
   delete host.dataset.p3;
   host.classList.remove("filled");
   host.textContent = "magic box 3";
 }
 // every place this tab's picture could be, in the order they get tried: the
-// lane's own internal folder first, all six extensions, and only after all of
-// those come up empty the old uploads path
-function panelSources(lane: string, sweep: boolean){
-  const list = P3_EXT.map(ext => ({ src: "lane", ext,
+// lane's own internal folder, all six extensions
+function panelSources(lane: string){
+  const list = P3_EXT.map(ext => ({ ext,
     url: "/laneimg/" + encodeURIComponent(lane) + "/panel." + ext }));
-  // PRE-RESTART PATH: the running server has no /laneimg route yet, so until it
-  // is restarted this is the only place it can read a panel picture from. these
-  // three lines can be deleted once the new route is live
-  for (const ext of P3_EXT)
-    list.push({ src: "uploads", ext,
-      url: "/uploads/panel-" + encodeURIComponent(lane) + "." + ext });
   // the one file that answered last time jumps to the front, so a panel that is
-  // already filled costs one request per poll rather than a dozen. on a sweep
-  // poll it stays in place instead, which is how a picture that turns up in the
-  // lane folder takes the panel back off the old path
-  const i = list.findIndex(c => c.src === p3Src && c.ext === p3Ext);
-  if (i > 0 && !sweep) list.unshift(list.splice(i, 1)[0]);
+  // already filled costs one request per poll rather than six
+  const i = list.findIndex(c => c.ext === p3Ext);
+  if (i > 0) list.unshift(list.splice(i, 1)[0]);
   return list;
 }
 async function panelPoll(){
@@ -4932,12 +4884,7 @@ async function panelPoll(){
   const host = panelBuild();
   if (!host || !host._p3) return;
   if (p3For !== activeProject){ p3For = activeProject; panelClear(host); }
-  // while the old path is the one answering, look through the lane folder in
-  // full every fifth poll (20s), so the lane folder still wins in the end
-  // without every poll paying for the whole list
-  p3Look++;
-  const sweep = p3Src === "uploads" && p3Look % 5 === 0;
-  for (const cand of panelSources(activeProject, sweep)){
+  for (const cand of panelSources(activeProject)){
     const r = await fetch(cand.url, { cache: "no-store" }).catch<null>(() => null);
     // a switch away while the fetch was in the air took the panel apart behind
     // this poll: it is answering for the tab we just left, so it says nothing
@@ -4946,12 +4893,11 @@ async function panelPoll(){
     const blob = await r.blob().catch<null>(() => null);
     if (!host._p3) return;
     if (!blob || !blob.size) continue;
-    const moved = cand.src !== p3Src;   // same size in the other place is still a different picture
-    p3Ext = cand.ext; p3Src = cand.src;
-    // swapped only when the bytes differ or the picture came from somewhere
-    // else, so a panel that has not changed is never rebuilt and never blinks
+    p3Ext = cand.ext;
+    // swapped only when the bytes differ, so a panel that has not changed is
+    // never rebuilt and never blinks
     // from its own address, which the server sandboxes; a blob: copy is this origin's
-    if (blob.size !== p3Size || moved){
+    if (blob.size !== p3Size){
       p3Size = blob.size;
       host._p3.img.src = cand.url + "?v=" + Date.now();
     }
@@ -9577,7 +9523,7 @@ chimeShowSpeaker();
 
 function chimeEnsure(){
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
+    const AC = window.AudioContext;
     if (!chimeCtx && AC) chimeCtx = new AC();
     if (chimeCtx && chimeCtx.state !== "running") Promise.resolve(chimeCtx.resume()).catch(() => {});
   } catch (err) {}
@@ -9829,7 +9775,7 @@ function introDrop(){
 // browser holds back is closed, never resumed
 function introAudio(){
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
+    const AC = window.AudioContext;
     return AC ? new AC() : null;
   } catch (e) { return null; }
 }
@@ -10333,11 +10279,8 @@ async function poll(timed = false){
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     // the read marks and the bar's arrangement are the board's, so they ride
-    // in on the state: taken in here, ahead of anything that draws from them,
-    // and this browser's old copies handed over once on the first load
+    // in on the state: taken in here, ahead of anything that draws from them
     seenSync(state);
-    seedTabsOnce(state);
-    seedSeenOnce(state);
     // and the settings, which have a revision of their own: another window's
     // arrangement is read when it moves, and used at the next tab switch or
     // reload, as it was when the browser kept them. the waiting order is drawn
@@ -10421,13 +10364,13 @@ function boardResponseCard(){
 // click in the page (magicPageKey). A picture and a website have nothing the
 // board can scroll, so they take the shared edge feedback
 function boardMagicHeld(){
-  return typeof MB === "object" && !!MB.el && MB.el.classList.contains("held");
+  return !!MB.el && MB.el.classList.contains("held");
 }
 // control+option+right and left move the keys between the card on screen and
 // its magic box. the box is the one in view with its card, on, and not hidden
 // for want of room or of its picture
 function boardMagicShown(){
-  return typeof MB === "object" && !!MB.el && MB.id !== null && MB.id === shownId &&
+  return !!MB.el && MB.id !== null && MB.id === shownId &&
     MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden";
 }
 function boardMagicScrollCard(){
@@ -10443,7 +10386,7 @@ function boardMagicScrollCard(){
 // it holds the keys (pipeHold), by a click in it or the keys: its words scroll
 // by the same motion, with the same guards
 function pipeHeld(){
-  return typeof PIPE === "object" && !!PIPE.el && PIPE.el.classList.contains("on") && PIPE.el.classList.contains("held");
+  return !!PIPE.el && PIPE.el.classList.contains("on") && PIPE.el.classList.contains("held");
 }
 function pipeScrollCard(){
   const card = boardResponseCard();
@@ -10458,7 +10401,7 @@ function pipeScrollCard(){
 // for as long as the card is, so a double tap stands on it
 function pipeScrollTyped(){
   const card = boardResponseCard();
-  if (!card || typeof PIPE !== "object" || pipeHeld() || !pipeShown() || card.id !== PIPE.id) return null;
+  if (!card || pipeHeld() || !pipeShown() || card.id !== PIPE.id) return null;
   if (PIPE.typedFor !== card.el){
     PIPE.typedFor = card.el;
     PIPE.typed = Object.create(card.el, { replyview: { value: PIPE.body } });
@@ -11131,7 +11074,6 @@ try {
   const fsq = matchMedia("(display-mode: fullscreen)");
   const onFs = () => fsSettleArm();
   if (fsq.addEventListener) fsq.addEventListener("change", onFs);
-  else if (fsq.addListener) fsq.addListener(onFs);
 } catch (e) {}
 
 // the copy button on fenced blocks: one click puts the block's text on the
@@ -11367,7 +11309,7 @@ function applySavedLayout(){
   // tab's layout applied, so refit: this keeps every visible region on screen
   // and reseats the pill. It is a content change, not a height resize, so the
   // freeze rule does not apply here.
-  if (typeof fitStage === "function") fitStage(); else seatPagePill();
+  fitStage();
 }
 // another window's turn of a setting, once this one has fetched it from the
 // board: the order of the cards waiting on the reader is drawn again with the

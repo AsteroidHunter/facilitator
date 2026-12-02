@@ -55,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent_operator"
 import agent_operator  # noqa: E402
 import board as wire  # noqa: E402  the operator's own side of the poll
 import cards  # noqa: E402
-from scratch_board import NO_PROXY, ScratchBoard, free_pair, until  # noqa: E402
+from scratch_board import NO_PROXY, ScratchBoard, free_pair, operator_log, operator_log_files, until  # noqa: E402
 
 
 def load_cli(board_root):
@@ -235,7 +235,7 @@ class MacOperator(unittest.TestCase):
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
         # test 3's own poll, which said version 49, can still count as connected: wait for the real operator's poll
-        self.assertTrue(until(lambda: self.this_mac()["operator"]["version"] == "83", 20),
+        self.assertTrue(until(lambda: self.this_mac()["operator"]["version"] == "84", 20),
                         self.this_mac()["operator"]["version"])
 
         # a second start finds the one that runs
@@ -249,10 +249,12 @@ class MacOperator(unittest.TestCase):
 
         # the folder and its files are for this account alone, and no key is in the log
         self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o700)
-        for name in ("mac.json", "operator.lock", "operator.state", "operator.log", "operator.key"):
+        self.assertTrue(operator_log_files(self.folder), "the operator wrote no file of its log")
+        for name in ("mac.json", "operator.lock", "operator.state", "operator.key",
+                     *(p.name for p in operator_log_files(self.folder))):
             self.assertEqual(stat.S_IMODE((self.folder / name).stat().st_mode), 0o600, name)
         for secret in (self.key(), self.secret()):
-            self.assertNotIn(secret, (self.folder / "operator.log").read_text())
+            self.assertNotIn(secret, operator_log(self.folder))
             self.assertNotIn(secret, (self.folder / "operator.state").read_text())
 
         # the board stopped and started again: the same operator, connected again
@@ -359,11 +361,11 @@ class MacOperator(unittest.TestCase):
         pid = until(lambda: (lambda p: p if p and p != old.pid and _alive(p) else 0)(self.operator_pid()), 10)
         self.assertTrue(pid, "no new operator took over")
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 30), "the new operator did not connect")
-        self.assertEqual(self.state().get("version"), "83")
+        self.assertEqual(self.state().get("version"), "84")
         self.assertEqual(stat.S_IMODE((self.folder / "operator.key").stat().st_mode), 0o600)
         self.assertTrue(wire.KEY_SHAPE.fullmatch(self.secret()))
         self.assertIn("an operator of an earlier version was running; it is replaced",
-                      (self.folder / "operator.log").read_text())
+                      operator_log(self.folder))
         # one of this version is left running
         self.assertTrue(self.cli.start_operator(self.board.port))
         self.assertEqual(self.operator_pid(), pid)

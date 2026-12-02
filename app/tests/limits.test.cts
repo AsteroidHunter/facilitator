@@ -590,13 +590,6 @@ test("with no copy of Codex, the newest limits in its session logs answer, never
   numbers(kept, "kept");
   assert.deepEqual(Object.keys(kept).sort(), ["at", "primary", "secondary"]);
   assert.deepEqual(Object.keys(kept.primary).sort(), ["resets_at", "used_percent", "window_minutes"]);
-  // a cache from before the limits were kept has read the file whole and will
-  // not read it again, so the file's end is searched once
-  await b.stop();
-  execFileSync(PYTHON, [HELPER, "old", b.cacheFile, "3", path.join(path.dirname(b.cacheFile), "tokens-cache.json"), "--no-limits"]);
-  fs.unlinkSync(b.cacheFile);
-  await b.start();
-  assert.deepEqual(await rows(b), answer);
 });
 
 test("a codex that cannot answer leaves the session logs to do it, and the route still answers", async () => {

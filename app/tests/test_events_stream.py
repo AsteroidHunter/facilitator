@@ -90,7 +90,7 @@ DESK_CARD = {
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
-              "engine", "writing", "state", "greenTs", "greenStop", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
+              "writing", "state", "greenTs", "greenStop", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
 }
 PHONE_READING = {
