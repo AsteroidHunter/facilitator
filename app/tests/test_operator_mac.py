@@ -235,7 +235,7 @@ class MacOperator(unittest.TestCase):
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
         # test 3's own poll, which said version 49, can still count as connected: wait for the real operator's poll
-        self.assertTrue(until(lambda: self.this_mac()["operator"]["version"] == "84", 20),
+        self.assertTrue(until(lambda: self.this_mac()["operator"]["version"] == "85", 20),
                         self.this_mac()["operator"]["version"])
 
         # a second start finds the one that runs
@@ -310,7 +310,7 @@ class MacOperator(unittest.TestCase):
 
     def test_5_b_a_call_that_read_a_stale_key_asks_again_once_with_the_new_one(self):
         board = self.a_board()
-        self.assertEqual(board.call("GET", "/state")[0], 200)       # the key proved, and kept as proved
+        self.assertEqual(board.call("GET", "/state")[0], 200)
         old = self.key()
         self.board.stop()
         self.board.start()
@@ -326,10 +326,10 @@ class MacOperator(unittest.TestCase):
             status, answer = board.call("GET", "/state")
         self.assertEqual(status, 200)
         self.assertIn("boxes", answer)
-        # the old key turned away, the new one proved, then sent
-        self.assertEqual(sent, [("GET", "/state")] * 3)
+        # the question of the proof, whose answer is for the key the file holds now, then the call with it
+        self.assertEqual(sent, [("GET", "/state")] * 2)
 
-    def test_5_c_a_key_turned_away_that_has_not_changed_is_not_asked_again(self):
+    def test_5_c_a_key_the_board_no_longer_holds_is_never_sent_and_the_question_is_not_asked_again(self):
         board = self.a_board()
         self.assertEqual(board.call("GET", "/state")[0], 200)
         old = self.key()
@@ -337,11 +337,10 @@ class MacOperator(unittest.TestCase):
         self.board.start()
         sent, counting = self.counted()
         with unittest.mock.patch.object(board, "_key", lambda: old), counting:
-            try:
-                status, _ = board.call("GET", "/state")
-            except cards.Unsealed as turned_away:
-                status = turned_away.status
-        self.assertEqual(status, 401)
+            with self.assertRaises(cards.BoardError) as raised:
+                board.call("GET", "/state")
+        # the board proves the key it holds now, which is not the one the file gave: nothing is sent
+        self.assertEqual(str(raised.exception), cards.NOT_PROVED)
         self.assertEqual(sent, [("GET", "/state")])
 
     def test_6_an_operator_of_an_earlier_version_is_replaced_by_the_next_start(self):
@@ -361,7 +360,7 @@ class MacOperator(unittest.TestCase):
         pid = until(lambda: (lambda p: p if p and p != old.pid and _alive(p) else 0)(self.operator_pid()), 10)
         self.assertTrue(pid, "no new operator took over")
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 30), "the new operator did not connect")
-        self.assertEqual(self.state().get("version"), "84")
+        self.assertEqual(self.state().get("version"), "85")
         self.assertEqual(stat.S_IMODE((self.folder / "operator.key").stat().st_mode), 0o600)
         self.assertTrue(wire.KEY_SHAPE.fullmatch(self.secret()))
         self.assertIn("an operator of an earlier version was running; it is replaced",
