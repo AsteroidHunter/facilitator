@@ -26,6 +26,14 @@ services, and each key is an obviously fake one made for the run.
   line       the agent key, the phone's door and a second line are refused; the
              app's answers and its report of what it holds are read only from
              its kind of caller
+  move       the keys an earlier board's settings file holds are handed to the
+             app when its line first opens and taken out of the file, its other
+             copies in the board's folder and the old folder a move into the app
+             left only after the app stored them, the old folder's record keeping
+             its 7-day check true; a key the app could not take is tried again;
+             the one-time scan names any file that still holds a key by its path
+             (test_speech_move.py has the file-level cases, and
+             test_speech_app_line.py runs the app's own built code against a board)
   secret     no key and no token is in any answer of any test, no reading
              (/state, /m/state, /settings, /board-settings.js, GET /speech), no
              log line, not on the server's command line, in settings.json or in
