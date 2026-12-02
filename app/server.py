@@ -3149,6 +3149,7 @@ CLIENT_KEYS_KEPT = 512        # keys the cap remembers before the stale ones are
 # what a report may carry at all; anything else a page sends is dropped here
 CLIENT_FIELDS = ("message", "file", "line", "col", "count", "late", "doing", "route")
 INCIDENT_PER_MINUTE = 4      # one key, regardless of reason, card or operation
+INCIDENTS_KEPT = 256         # incident lines the board remembers writing, so the same one sent again is not written again
 INCIDENT_EVENTS = frozenset(("create", "select", "focus", "send", "operation", "request",
                             "render", "stage", "observer", "drawer", "viewport", "lifecycle", "problem", "freeze", "mark"))
 INCIDENT_EVENTS_V3 = INCIDENT_EVENTS | frozenset(("input", "scroll", "frame", "timer", "phase", "poll"))
@@ -3688,6 +3689,7 @@ if not CLIENT_LOGGER.handlers:
 
 _client_lock = threading.Lock()
 _client_seen: dict = {}   # key -> [when its minute started, written, dropped]
+_client_incidents: dict = {}   # digest of an incident line written -> None, oldest first
 
 
 def _client_event(kind: str, box: str = "", /, **fields) -> None:
@@ -3777,11 +3779,21 @@ def _client_who(batch: dict):
     return who
 
 
+def _incident_digest(page: str, who: dict, report: dict) -> str:
+    """What an incident line would hold, as one digest. The phone keeps a report
+    it could only beacon as the app was put away, since a beacon is answered by
+    nobody, and beacons it again at every later hide; the same report is the
+    same digest each time."""
+    held = json.dumps([page, who, _client_fields(report)], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(held.encode()).hexdigest()
+
+
 def _client_batch(page: str, reports: list, who: dict) -> tuple:
     """One batch to the client file, under the per key per minute cap: how many
     were written and how many were dropped. What the cap drops is counted and
     said, so a file missing lines says how many are missing rather than quietly
-    being short."""
+    being short. An incident the file already holds is not written again, and
+    counts as written, so a page that sent it again takes it as saved."""
     now = time.time()
     written = 0
     lost = {}
@@ -3792,6 +3804,10 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 del _client_seen[stale]
         for report in reports:
             if LOG_LEVEL == "error" and report["kind"] not in CLIENT_ERROR_KINDS:
+                continue
+            digest = _incident_digest(page, who, report) if report["kind"] == "incident" else None
+            if digest in _client_incidents:
+                written += 1
                 continue
             key = _client_key(page, report)
             window = _client_seen.get(key)
@@ -3815,6 +3831,10 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 _client_event(report["kind"], str(report.get("box") or "")[:64], page=page, **who, **fields)
             window[1] += 1
             written += 1
+            if digest is not None:
+                _client_incidents[digest] = None
+                if len(_client_incidents) > INCIDENTS_KEPT:
+                    del _client_incidents[next(iter(_client_incidents))]
             if _is_page_death(report):
                 deaths.append(report)
     for count, sample in lost.values():
