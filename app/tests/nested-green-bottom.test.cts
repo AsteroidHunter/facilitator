@@ -60,8 +60,12 @@ const nestedGrey = (id: string, to: string, at: number, ts: number) => asking(id
 const nestedSettled = (id: string, to: string, at: number, ts: number) => asking(id, to, at, { state: "queued", ball: "me", ts, settled: true });
 const nestedNew = (id: string, to: string, at: number, ts: number) => asking(id, to, at, { state: "new", ball: "me", replies: 0, agentTs: 0, ts });
 const box = (state: Boxes, id: string) => state.boxes.find(b => b.id === id)!;
+// the board's next reading of a card, as the page is handed it: the changed card is a new object in a new
+// list, and a list the page was handed is never changed in place (the order kept for a list, poolOf, is
+// kept for that list)
+const change = (state: Boxes, id: string, fields: object) => { state.boxes = state.boxes.map(b => b.id === id ? { ...b, ...fields } : b); };
 const turn = (state: Boxes, id: string, how: "green" | "grey") =>
-  Object.assign(box(state, id), how === "green" ? { state: "working", ball: "me" } : { state: "queued", ball: "me" });
+  change(state, id, how === "green" ? { state: "working", ball: "me" } : { state: "queued", ball: "me" });
 
 // a parent with nested cards of every colour, the green ones given out of order on purpose
 const mixed = () => ({ boxes: [
@@ -109,7 +113,7 @@ test("a yellow nested card that starts work goes below the grey ones and comes b
   assert.deepEqual(page.doing(), ["P", "y", "a", "w"]);
   turn(state, "y", "green");
   assert.deepEqual(page.doing(), ["P", "a", "y", "w"], "green now: below a, and above w, the green cards newest first");
-  Object.assign(box(state, "y"), { state: "yours", ball: "you" });
+  change(state, "y", { state: "yours", ball: "you" });
   assert.deepEqual(page.doing(), ["P", "y", "a", "w"]);
 });
 
@@ -154,7 +158,7 @@ test("a card sent on and held where it stood goes below the others as soon as it
   const page = logicWith(state, "qq");
   assert.deepEqual(page.doing(), ["P", "qq", "r", "k", "a"]);
   page.sandbox.holdListOrder("qq");
-  Object.assign(box(state, "qq"), { ball: "me", state: "queued", ts: 200 });
+  change(state, "qq", { ball: "me", state: "queued", ts: 200 });
   assert.deepEqual(page.doing(), ["P", "qq", "r", "k", "a"], "grey and held: still where it stood");
   turn(state, "qq", "green");
   assert.deepEqual(page.doing(), ["P", "r", "k", "qq", "a"], "green now: below every card that is not green, and its group still held at the top");
@@ -169,7 +173,7 @@ test("a held card that was green when it was sent stays down while it turns grey
   const page = logicWith(state, "qq");
   assert.deepEqual(page.doing(), ["P", "r", "k", "qq"]);
   page.sandbox.holdListOrder("qq");
-  Object.assign(box(state, "qq"), { state: "queued", ball: "me", ts: 200 });
+  change(state, "qq", { state: "queued", ball: "me", ts: 200 });
   assert.deepEqual(page.doing(), ["P", "r", "k", "qq"], "it stays where it stood, below k");
   assert.deepEqual(page.real(), ["P", "r", "qq", "k"], "the board's own order has the newer grey card first");
 });

@@ -83,9 +83,18 @@ const lane = () => ({ boxes: [
   card("a", { agentTs: 10 }), card("b", { agentTs: 20 }), card("c", { agentTs: 30 }),
   card("w", { state: "working", ball: "me", ts: 5 }),
 ] });
+// the board's next reading of the cards, as the page is handed it: a card that changed is a new object
+// in a new list, and a list the page was handed is never changed in place (the order kept for a list,
+// poolOf, is kept for that list)
+function change(state: { boxes: Record<string, unknown>[] }, id: string, fields: object) {
+  state.boxes = state.boxes.map(b => b.id === id ? { ...b, ...fields } : b);
+}
+function add(state: { boxes: Record<string, unknown>[] }, ...cards: Record<string, unknown>[]) {
+  state.boxes = [...state.boxes, ...cards];
+}
 // what a send does to its card once the board has it: the turn goes to the agent
 function sent(state: { boxes: Record<string, unknown>[] }, id: string) {
-  Object.assign(state.boxes.find(b => b.id === id)!, { ball: "me", state: "queued", ts: 99 });
+  change(state, id, { ball: "me", state: "queued", ts: 99 });
 }
 
 const yours = (agentTs: number) => ({ ball: "you", state: "yours", agentTs });
@@ -156,9 +165,9 @@ test("a reply on a card at the bottom lifts it at once while B is held", () => {
   page.sandbox.holdListOrder("b");
   sent(state, "b");
   assert.deepEqual(page.shown(), ["a", "b", "c", "v", "w"]);
-  Object.assign(box(state, "w"), yours(40));
+  change(state, "w", yours(40));
   assert.deepEqual(page.shown(), ["a", "b", "c", "w", "v"], "W rises to the cards waiting on the reader at once");
-  Object.assign(box(state, "v"), yours(15));
+  change(state, "v", yours(15));
   assert.deepEqual(page.shown(), ["a", "v", "b", "c", "w"], "V rises to its place by when it was answered, B keeps its own");
   assert.equal(page.held(), true);
   assert.equal(page.step(1), "c");
@@ -172,10 +181,10 @@ test("B changes colour where it stands while it is on screen: queued, green, ans
   sent(state, "b");
   assert.equal(page.sandbox.queueState(box(state, "b")), "queued");
   assert.deepEqual(page.shown(), ["a", "b", "c", "v", "w"]);
-  Object.assign(box(state, "b"), working);
+  change(state, "b", working);
   assert.deepEqual(page.real(), ["a", "c", "b", "v", "w"]);
   assert.deepEqual(page.shown(), ["a", "b", "c", "v", "w"], "green, B stays");
-  Object.assign(box(state, "b"), yours(50));
+  change(state, "b", yours(50));
   assert.deepEqual(page.real(), ["a", "c", "b", "v", "w"]);
   assert.deepEqual(page.shown(), ["a", "b", "c", "v", "w"], "answered, B stays");
 });
@@ -197,7 +206,7 @@ test("a second send on B keeps the place it was first held at", () => {
   page.sandbox.holdListOrder("b");
   sent(state, "b");
   page.sandbox.holdListOrder("b");
-  Object.assign(box(state, "b"), { ts: 120 });
+  change(state, "b", { ts: 120 });
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);
 });
 
@@ -217,7 +226,7 @@ test("a green card left takes its real place at once", () => {
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder("b");
   sent(state, "b");
-  Object.assign(box(state, "b"), working);
+  change(state, "b", working);
   page.wait(500);
   assert.equal(page.step(-1), "a");
   assert.deepEqual(page.shown(), ["a", "c", "b", "v", "w"], "B is the newest green card, first of them");
@@ -228,15 +237,15 @@ test("a new card made and sent on stays on top while on screen, and takes its re
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder("b");
   sent(state, "b");
-  state.boxes.push(card("n", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
+  add(state, card("n", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
   assert.deepEqual(page.shown(), ["n", "a", "b", "c", "w"], "the new card is on top at once, B keeps its place");
   page.sandbox.select("n");
   assert.equal(page.held(), false, "B is left");
   assert.deepEqual(page.shown(), ["n", "a", "c", "b", "w"]);
   page.sandbox.holdListOrder("n");
-  Object.assign(box(state, "n"), { ball: "me", state: "queued", replies: 1, pending: 1, ts: 120 });
+  change(state, "n", { ball: "me", state: "queued", replies: 1, pending: 1, ts: 120 });
   assert.deepEqual(page.shown(), ["n", "a", "c", "b", "w"], "its first send does not move it");
-  Object.assign(box(state, "n"), { state: "working", pending: 0 });
+  change(state, "n", { state: "working", pending: 0 });
   assert.deepEqual(page.shown(), ["n", "a", "c", "b", "w"], "nor the claim");
   assert.deepEqual(page.real(), ["a", "c", "b", "n", "w"]);
   assert.equal(page.step(1), "a");
@@ -247,20 +256,20 @@ test("a new card sent on before the list ever drew it is held at the top too", (
   // the phone's list is not drawn while its drawer is shut: the send is the first the hold hears of the card
   const state = lane();
   const page = logicWith(state, "n");
-  state.boxes.push(card("n", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
+  add(state, card("n", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
   page.sandbox.holdListOrder("n");
-  Object.assign(box(state, "n"), { ball: "me", state: "queued", replies: 1, pending: 1, ts: 120 });
+  change(state, "n", { ball: "me", state: "queued", replies: 1, pending: 1, ts: 120 });
   assert.deepEqual(page.shown(), ["n", "a", "b", "c", "w"]);
 });
 
 test("new cards made while B is held go on top at once, newest first", () => {
   const state = lane();
-  state.boxes.push(card("n0", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 50 }));
+  add(state, card("n0", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 50 }));
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder("b");
   sent(state, "b");
-  state.boxes.push(card("n1", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
-  state.boxes.push(card("n2", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 101 }));
+  add(state, card("n1", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 100 }));
+  add(state, card("n2", { state: "new", ball: "me", replies: 0, agentTs: 0, ts: 101 }));
   assert.deepEqual(page.shown(), ["n2", "n1", "n0", "a", "b", "c", "w"]);
   assert.deepEqual(page.real(), ["n2", "n1", "n0", "a", "c", "b", "w"]);
 });
@@ -270,7 +279,7 @@ test("a card closed or deleted meanwhile drops out at once, and B stays held", (
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
-  Object.assign(box(state, "c"), { done: true, state: "done" });
+  change(state, "c", { done: true, state: "done" });
   assert.deepEqual(page.shown(), ["a", "b", "w"]);
   state.boxes = state.boxes.filter(b => b.id !== "a");
   assert.deepEqual(page.shown(), ["b", "w"]);
@@ -280,12 +289,12 @@ test("a card closed or deleted meanwhile drops out at once, and B stays held", (
 
 test("a card that comes into Doing while B is held takes its real place", () => {
   const state = lane();
-  state.boxes.push(card("d", { docked: true, state: "queued", ball: "me", ts: 50 }));
+  add(state, card("d", { docked: true, state: "queued", ball: "me", ts: 50 }));
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder("b");
   sent(state, "b");
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);
-  Object.assign(box(state, "d"), { docked: false });
+  change(state, "d", { docked: false });
   assert.deepEqual(page.shown(), ["a", "b", "c", "d", "w"]);
   assert.equal(page.held(), true);
 });
@@ -312,7 +321,7 @@ test("after a card is left, a send on the next holds that one where it stands", 
   sent(state, "b");
   assert.equal(page.step(1), "c");
   page.sandbox.holdListOrder("c");
-  Object.assign(box(state, "c"), { ball: "me", state: "queued", ts: 100 });
+  change(state, "c", { ball: "me", state: "queued", ts: 100 });
   assert.deepEqual(page.real(), ["a", "d", "c", "b", "w"]);
   assert.deepEqual(page.shown(), ["a", "c", "d", "b", "w"], "C stays where it was sent on");
   assert.equal(page.step(1), "d", "the step off C lands on the card beside it");
@@ -335,7 +344,7 @@ test("a click in the list lets B go, after the click has picked its card", () =>
 
 test("a send on a docked card holds nothing and lets a held card go", () => {
   const state = lane();
-  state.boxes.push(card("d", { docked: true, state: "queued", ball: "me", ts: 50 }));
+  add(state, card("d", { docked: true, state: "queued", ball: "me", ts: 50 }));
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder("b");
   sent(state, "b");
@@ -343,7 +352,7 @@ test("a send on a docked card holds nothing and lets a held card go", () => {
   page.sandbox.holdListOrder("d");
   assert.equal(page.held(), false);
   assert.equal(page.redraws.length, 1);
-  Object.assign(box(state, "d"), { docked: false });
+  change(state, "d", { docked: false });
   assert.deepEqual(page.shown(), ["a", "c", "b", "d", "w"], "the card it brings into Doing takes its real place");
   page.sandbox.holdListOrder("d");
   assert.equal(page.held(), true, "the next send in Doing holds its card again");
@@ -359,7 +368,7 @@ test("the jump to the card that most recently started waiting reads the real ord
   assert.deepEqual(page.shown(), ["p", "b", "r"]);
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
-  Object.assign(box(state, "r"), { ball: "you", state: "yours", agentTs: 5 });
+  change(state, "r", { ball: "you", state: "yours", agentTs: 5 });
   assert.deepEqual(page.shown(), ["r", "p", "b"], "the reply lifts R at once, B keeps its place after P");
   assert.deepEqual(page.real(), ["r", "p", "b"]);
   assert.equal(page.sandbox.jumpNextYellow("b", null), "r");
@@ -372,12 +381,12 @@ test("the jump to the card that most recently started waiting reads the real ord
 
 test("the hold belongs to its project, and a change of the waiting order lets it go", () => {
   const state = lane();
-  state.boxes.push(card("x", { project: "other", agentTs: 3 }), card("y", { project: "other", agentTs: 4 }));
+  add(state, card("x", { project: "other", agentTs: 3 }), card("y", { project: "other", agentTs: 4 }));
   const page = logicWith(state, "b");
   page.sandbox.holdListOrder(page.sandbox.selectedId);
   sent(state, "b");
   page.sandbox.activeProject = "other";
-  Object.assign(box(state, "x"), { ball: "me", state: "queued", ts: 99 });
+  change(state, "x", { ball: "me", state: "queued", ts: 99 });
   assert.deepEqual(page.shown(), ["y", "x"], "another project keeps its real order");
   page.sandbox.activeProject = "lane";
   assert.deepEqual(page.shown(), ["a", "b", "c", "w"]);

@@ -258,10 +258,11 @@ function load(){
 }
 type Page = ReturnType<typeof load>;
 
-// the cover is brought up (two readings not answered) while a fade in runs, which the test finishes or cuts
+// the cover is brought up (two readings not answered, the board silent for 5 s between them) while a fade in runs,
+// which the test finishes or cuts
 function coverUp(p: Page, f: HoldFade = fade()){
   p.cover.animations = f.list;
-  p.restart.away(); p.restart.away();
+  p.restart.away(); p.world.advance(5000); p.restart.away();
   return f;
 }
 // what a person does to the page, each sent to the box with the caret
@@ -441,7 +442,7 @@ test("a fade cut short never holds, and the latest wait is the one that counts",
   assert.equal(p.cover.classes.has("on"), false);
   const second = fade(), third = fade();
   p.cover.animations = second.list;
-  p.restart.away(); p.restart.away();
+  p.restart.away(); p.world.advance(5000); p.restart.away();
   p.cover.animations = third.list;
   p.restart.away();
   third.finish();
@@ -459,6 +460,7 @@ test("with no transition running the hold begins at once: less motion asked for,
   p.cover.animations = [];
   p.restart.away();
   assert.equal(p.hold.held(), false, "one reading not answered brought the cover up");
+  p.world.advance(5000);
   p.restart.away();
   assert.equal(p.cover.classes.has("on"), true);
   assert.equal(p.hold.held(), true, "the hold waited for a fade that never ran");
@@ -469,7 +471,7 @@ test("with no transition running the hold begins at once: less motion asked for,
 test("a page that cannot say what its cover runs waits for the opacity's own transitionend on the cover", async () => {
   const p = load();
   p.cover.getAnimations = undefined as unknown as HoldEl["getAnimations"];
-  p.restart.away(); p.restart.away();
+  p.restart.away(); p.world.advance(5000); p.restart.away();
   assert.equal(p.hold.held(), false);
   p.world.send(p.cover, "transitionend", { bubbles: false });
   const wrong = new FakeEvent("transitionend", { bubbles: false });
@@ -504,7 +506,7 @@ test("hide() lets go before the fade out: .held comes off in the same turn .on d
   // a cover up again during that fade out waits for the new fade in
   const g = fade();
   p.cover.animations = g.list;
-  p.restart.away(); p.restart.away();
+  p.restart.away(); p.world.advance(5000); p.restart.away();
   assert.equal(p.cover.classes.has("on"), true);
   assert.equal(p.hold.held(), false, "a cover that was coming up again held at once");
   g.finish();

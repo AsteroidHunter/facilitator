@@ -32,6 +32,7 @@ class FakeElement {
   declare reveals?: number;
   declare _text: string;
   declare classList: TicketRowClassList;
+  declare animations: { playState: string }[];
   constructor(tag: string, className = "", text = "") {
     this.tagName = String(tag).toUpperCase();
     this.className = className || "";
@@ -40,6 +41,7 @@ class FakeElement {
     this.children = [];
     this.parentElement = null;
     this.scrollTop = 0;
+    this.animations = [];
     this._text = String(text ?? "");
     const names = () => this.className.split(/\s+/).filter(Boolean);
     this.classList = {
@@ -85,6 +87,8 @@ class FakeElement {
     return this.children.find(c => c.classList.contains("trow") && c.classList.contains("on")) || null;
   }
   scrollIntoView() { if (this.parentElement) this.parentElement.reveals = (this.parentElement.reveals || 0) + 1; }
+  // a glide (glideFrom) plays on the row's own animation: kept here until the test lets it land
+  animate(_frames: unknown, _options: unknown) { const run = { playState: "running" }; this.animations.push(run); return run; }
 }
 const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
 const noop = () => {};
@@ -105,7 +109,9 @@ const sandbox: TicketLogicSandbox = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
-const { cardState, queueState, testReady, appendOmniRowArt, shortAge, ticketTs } = sandbox;
+const { cardState, queueState, testReady, appendOmniRowArt, shortAge, ticketTs, glideFrom } = sandbox;
+// the animations of the rows that glide (card-logic.js): a row with one running is gliding
+const rowGlides: WeakMap<object, { playState: string }> = vm.runInContext("rowGlides", sandbox);
 
 // the painters write a row's time through clockText (card-logic.js), handed in by name like the rest. these
 // rows hold ages and frames, which it writes as plain text; the clock is held in green-time-pages.test.cts
@@ -125,9 +131,9 @@ function painter({ seen = {}, selected = "none", task = null }: { seen?: Record<
   return new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-    "agentShown", "settledShown", `${functionSource(HTML, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+    "agentShown", "settledShown", "glideFrom", "rowGlides", `${functionSource(HTML, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
   )(ClockDate, queueState, cardState, h, seen, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "done", selected, task, testReady,
-    appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
+    appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown, glideFrom, rowGlides);
 }
 
 // a section that counts its rebuilds: each rebuild writes a new data-sig
@@ -315,9 +321,9 @@ test("a rebuild keeps the section's scroll and glides the rows that moved", () =
   assert.equal(s.pane.scrollTop, 300, "the reader's place in the section is kept");
   assert.equal(s.pane.reveals, 0, "an ordinary rebuild reveals nothing");
   assert.ok(s.pane.children.every(r => rows.includes(r)), "the rows are the same nodes, moved");
-  const glides = s.pane.children.filter(r => /^translate 220ms/.test(r.style.transition || "")).map(r => r.dataset.id);
+  const glides = s.pane.children.filter(r => r.animations.length).map(r => r.dataset.id);
   assert.deepEqual(glides, ["m6", "m1", "m2", "m3", "m4", "m5"], "the rows that changed place glide; the rest stay put");
-  assert.ok(s.pane.children.every(r => !r.style.transform), "the glide leaves the transform to the selected row's lift");
+  assert.ok(s.pane.children.every(r => !r.style.transform && !r.style.translate), "the glide leaves the transform to the selected row's lift");
 });
 
 test("a newly selected row is revealed in the section on show, once, and the mark set at the click does not reveal it again", () => {
@@ -350,20 +356,20 @@ test("a reading that lands mid-glide keeps the gliding rows and their glide", ()
   s.paint(painter({ selected: "m2" }), todo().filter(b => b.id !== "m2"), "todo");
   const still = s.pane.children[0], gliding = s.pane.children.slice(1);
   assert.deepEqual(gliding.map(r => r.dataset.id), ["m3", "m4", "m5", "m6"]);
-  assert.ok(gliding.every(r => /^translate 220ms/.test(r.style.transition)), "the rows under it glide up");
-  assert.equal(still.style.transition, undefined, "the row above it stays put");
+  assert.ok(gliding.every(r => r.animations.length === 1), "the rows under it glide up");
+  assert.equal(still.animations.length, 0, "the row above it stays put");
   // the reading: the next card is open now and two titles have changed, one in a gliding row
   const reading = todo().filter(b => b.id !== "m2");
   reading[2].title = "Renamed while gliding";
   reading[0].title = "Renamed at rest";
   assert.equal(s.paint(painter({ selected: "m3" }), reading, "todo"), true, "the reading is drawn");
   assert.ok(s.pane.children.slice(1).every((r, i) => r === gliding[i]), "the gliding rows are the very same nodes");
-  assert.ok(gliding.every(r => /^translate 220ms/.test(r.style.transition)), "their glide is left running");
+  assert.ok(gliding.every(r => r.animations.length === 1 && r.animations[0].playState === "running"), "their glide is left running, not started over");
   assert.ok(gliding[0].classList.contains("on"), "the open card's row is marked");
   assert.equal(gliding[1].children[0].children.find(c => c.className === "ttl")!.textContent, "Renamed while gliding");
   assert.notEqual(s.pane.children[0], still, "a row at rest that changed is drawn anew, as before");
   // once the glide has landed, a reading draws again only the rows that changed
-  for (const r of s.pane.children) r.style.transition = "";
+  for (const r of s.pane.children) for (const run of r.animations) run.playState = "finished";
   const after = [...s.pane.children];
   reading[3].title = "Renamed after the glide";
   assert.equal(s.paint(painter({ selected: "m4" }), reading, "todo"), true);

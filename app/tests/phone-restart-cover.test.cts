@@ -2,7 +2,8 @@
 // under it (THE BOARD RESTARTING: restartCover in card-logic.js, and m.html's use
 // of it). The white screen over the whole page says "Your board isn't answering"
 // with "Trying again" under it after two readings in a row the board did not
-// answer, never after one, and never a reason, since the page does not know one;
+// answer, the board having been silent for 5 s since the first (longer than a
+// restart takes), never after one, and never a reason, since the page does not know one;
 // it says "Your board is restarting" with "Back in a moment" only when an answered
 // reading names another run of the board, which is a restart the page has heard of.
 // It goes when a reading is answered, once it has stood a second. A new mark
@@ -54,7 +55,7 @@ const PHONE_BLOCK = () => BRAND_BLOCK() + "\n" + between(HTML, "// A NEW VERSION
 
 // the cover as restartCover hands it to its page (RestartCoverApi in card-logic.d.ts)
 interface CoverApi {
-  away(): void; answered(run: string | null | undefined): void; codeSeen(mark: string | null | undefined): void;
+  away(): void; longAway(): boolean; answered(run: string | null | undefined): void; codeSeen(mark: string | null | undefined): void;
   listens(on: boolean): void; retry(): void; reloading(): boolean; waiting(): boolean; listening(): boolean;
 }
 type Listener = (e: FakeEvent) => void;
@@ -211,12 +212,12 @@ function pageParts(kept?: Map<string, string>, macHost: unknown = null){
   const page = fakes(kept);
   const ctx = vm.createContext(sandbox(page, macHost));
   vm.runInContext(coverBlock() + "\n" + PHONE_BLOCK() + "\n" +
-    "globalThis.probe = { boardAway, restart, versionSeen, brandStart, BRAND_KEY, AWAY_READS, COVER_MIN_MS, COVER_FADE_MS,\n" +
+    "globalThis.probe = { boardAway, restart, versionSeen, brandStart, BRAND_KEY, AWAY_READS, AWAY_MS, COVER_MIN_MS, COVER_FADE_MS,\n" +
     "  RELOAD_SAY_MS, AWAY_WORDS, RESTART_WORDS, UPDATED_WORDS, COVER_ICONS, PAGE_RELOAD_MARK };", ctx, { filename: "m.html" });
   const p = ctx.probe as {
     boardAway(response: { status: number } | null): void; restart: CoverApi; versionSeen(version: string): void;
     brandStart(): void; BRAND_KEY: string;
-    AWAY_READS: number; COVER_MIN_MS: number; COVER_FADE_MS: number; RELOAD_SAY_MS: number;
+    AWAY_READS: number; AWAY_MS: number; COVER_MIN_MS: number; COVER_FADE_MS: number; RELOAD_SAY_MS: number;
     AWAY_WORDS: string[]; RESTART_WORDS: string[]; UPDATED_WORDS: string[]; COVER_ICONS: Record<string, string>; PAGE_RELOAD_MARK: string;
   };
   return { page, p, answered: (run: string | null) => p.restart.answered(run), codeSeen: (mark: string) => p.restart.codeSeen(mark) };
@@ -228,6 +229,7 @@ test("the lines are the chosen ones, and the measures are as stated", () => {
   assert.deepEqual([...p.RESTART_WORDS], RESTART);
   assert.deepEqual([...p.UPDATED_WORDS], UPDATED);
   assert.equal(p.AWAY_READS, 2);
+  assert.equal(p.AWAY_MS, 5000);
   assert.equal(p.COVER_MIN_MS, 1000);
   assert.equal(p.COVER_FADE_MS, 300);
   assert.equal(p.RELOAD_SAY_MS, 1000);
@@ -237,7 +239,7 @@ test("the lines are the chosen ones, and the measures are as stated", () => {
 test("the cover's words are in the board's mono, the update's too, and none of them ends in dots", () => {
   const { page, p, answered, codeSeen } = pageParts();
   answered("E1");
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   assert.deepEqual(page.lines(), AWAY);
   assert.equal(page.cover().classList.contains("mono"), true, "the board's words are not in the mono");
   page.navigator.onLine = false;
@@ -268,14 +270,21 @@ test("the two drawings are the mock's: Lucide's rotate-cw and the face with star
     '<path d="M15.70 6.70 16.43 8.59 18.46 8.70 16.89 9.99 17.40 11.95 15.70 10.85 14.00 11.95 14.51 9.99 12.94 8.70 14.97 8.59Z" fill="currentColor" stroke-width="1" /></svg>');
 });
 
-test("one reading not answered never brings the cover up, a second in a row does", () => {
+test("one reading not answered never brings the cover up, a second in a row does once the board has been silent for 5 s", () => {
   const { page, p, answered } = pageParts();
   answered("E1");
   p.boardAway(null);
   assert.equal(page.on(), false, "one stray failure brought the cover up");
+  page.clock.advance(5000);
   answered("E1");
   p.boardAway(null);
   assert.equal(page.on(), false, "an answer between two failures did not start the count again");
+  p.boardAway(null);
+  assert.equal(page.on(), false, "two readings not answered, with no silence behind them, brought the cover up");
+  page.clock.advance(4999);
+  p.boardAway(null);
+  assert.equal(page.on(), false, "the cover came up before the board had been silent for 5 s");
+  page.clock.advance(1);
   p.boardAway(null);
   assert.equal(page.on(), true);
   assert.deepEqual(page.lines(), AWAY);
@@ -288,14 +297,65 @@ test("one reading not answered never brings the cover up, a second in a row does
   second.p.boardAway({ status: 401 });
   second.p.boardAway(null);
   assert.equal(second.page.on(), false, "a 401 was counted as the board away");
+  second.page.clock.advance(5000);
   second.p.boardAway({ status: 502 });
   assert.equal(second.page.on(), true, "a proxy's 502 is the board away");
+});
+
+// a planned restart takes up to about 4.4 s from the signal to the new board's first answer: a board that is back by
+// then is never said to be away, and the page's red line (longAway) says the same, on the board's page and /page too
+test("readings not answered for 4.4 s and then an answer bring no cover, 6 s of them do", () => {
+  const { page, p, answered } = pageParts();
+  answered("E1");
+  // as the phone's back-off spaces them, 2.4 s apart, and the answer at 4.4 s
+  p.boardAway(null);
+  page.clock.advance(2400);
+  p.boardAway(null);
+  page.clock.advance(2000);
+  assert.equal(page.on(), false, "the cover came up before the board had been silent for 5 s");
+  assert.equal(p.restart.longAway(), false);
+  answered("E2");
+  assert.equal(p.restart.longAway(), false, "an answer did not clear the time the board went quiet");
+  assert.equal(page.on(), true, "the restart the page heard of was not named");
+  assert.deepEqual(page.lines(), RESTART);
+  page.clock.advance(1000);
+  assert.equal(page.on(), false);
+  // the count starts again from the answer: readings 1.2 s apart, 4.8 s in all, are no cover either
+  for (let i = 0; i < 5; i++){
+    if (i) page.clock.advance(1200);
+    p.boardAway(null);
+  }
+  assert.equal(page.on(), false);
+  assert.equal(p.restart.longAway(), false);
+  answered("E2");
+  // 6 s with no answer: the cover comes up at the first reading not answered once 5 s have gone, and not before
+  p.boardAway(null);
+  page.clock.advance(2400);
+  p.boardAway(null);
+  page.clock.advance(2399);
+  p.boardAway(null);
+  assert.equal(page.on(), false, "the cover came up 4.799 s into a board that did not answer");
+  assert.equal(p.restart.longAway(), false);
+  page.clock.advance(1201);
+  assert.equal(p.restart.longAway(), true, "the board silent for 6 s was not long away");
+  assert.equal(page.on(), false, "the cover came up with no reading to bring it");
+  p.boardAway(null);
+  assert.equal(page.on(), true, "the cover did not come up after 6 s of readings not answered");
+  assert.deepEqual(page.lines(), AWAY);
+  // an answer clears it, and a refusal is an answer
+  answered("E2");
+  assert.equal(p.restart.longAway(), false);
+  p.boardAway(null);
+  page.clock.advance(6000);
+  assert.equal(p.restart.longAway(), true);
+  p.boardAway({ status: 401 });
+  assert.equal(p.restart.longAway(), false, "a refusal did not count as the board answering");
 });
 
 test("the cover goes when a reading is answered, once it has stood a second", () => {
   const { page, p, answered } = pageParts();
   answered("E1");
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   assert.equal(page.on(), true);
   page.clock.advance(300);
   answered("E1");
@@ -305,7 +365,7 @@ test("the cover goes when a reading is answered, once it has stood a second", ()
   page.clock.advance(1);
   assert.equal(page.on(), false, "the cover stayed after the board answered");
   // up for longer than the second, it goes with the answer
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   page.clock.advance(20000);
   p.boardAway(null);
   assert.equal(page.on(), true);
@@ -334,6 +394,7 @@ test("readings not answered say only that the board isn't answering, whatever el
   const { page, p, answered } = pageParts();
   answered("E1");
   p.boardAway(null);
+  page.clock.advance(5000);
   p.boardAway(null);
   assert.deepEqual(page.lines(), AWAY);
   for (let i = 0; i < 10; i++){
@@ -347,12 +408,12 @@ test("readings not answered say only that the board isn't answering, whatever el
   assert.equal(page.on(), false);
   assert.deepEqual(page.lines(), AWAY);
   // a board that answers as a new run is a restart the page has heard of, and says so
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   assert.deepEqual(page.lines(), AWAY);
   answered("E2");
   assert.deepEqual(page.lines(), RESTART);
   // and goes back to the plain words when it stops answering again
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   assert.deepEqual(page.lines(), AWAY);
   assert.equal(page.on(), true);
 });
@@ -372,6 +433,7 @@ test("a device with no connection says so, and the board's words come back with 
   answered("E1");
   p.boardAway(null);
   page.navigator.onLine = false;
+  page.clock.advance(5000);
   p.boardAway(null);
   assert.equal(page.on(), true);
   assert.deepEqual(page.lines(), OFFLINE);
@@ -388,7 +450,7 @@ test("a device with no connection says so, and the board's words come back with 
   // a cover that comes up while the connection is out says it from the start
   const second = pageParts();
   second.page.navigator.onLine = false;
-  second.p.boardAway(null); second.p.boardAway(null);
+  second.p.boardAway(null); second.page.clock.advance(5000); second.p.boardAway(null);
   assert.deepEqual(second.page.lines(), OFFLINE);
   // the phone page in the Mac's narrow view is on the Mac's own address, which reaches the board with no
   // network: the Mac having no Wi-Fi says nothing of the board, so the board's words stand
@@ -396,7 +458,7 @@ test("a device with no connection says so, and the board's words come back with 
     const narrow = pageParts(undefined, { listen(){} });
     narrow.page.place.hostname = hostname;
     narrow.page.navigator.onLine = false;
-    narrow.p.boardAway(null); narrow.p.boardAway(null);
+    narrow.p.boardAway(null); narrow.page.clock.advance(5000); narrow.p.boardAway(null);
     assert.deepEqual(narrow.page.lines(), AWAY, `${hostname} said the device was offline`);
     narrow.page.fireWindow("offline");
     assert.deepEqual(narrow.page.lines(), AWAY, `${hostname} said the device was offline when it went`);
@@ -407,7 +469,7 @@ test("the words changing with the connection never hold a cover up, and the othe
   const { page, p, answered } = pageParts();
   answered("E1");
   page.navigator.onLine = false;
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   page.clock.advance(300);
   // the board answers as the connection returns: the cover has its second to stand, and goes on it
   answered("E1");
@@ -427,7 +489,7 @@ test("the words changing with the connection never hold a cover up, and the othe
   // no connection, no word of one: the cover for a page with no navigator at all is the board's
   const bare = pageParts();
   delete (bare.page.navigator as { onLine?: boolean }).onLine;
-  bare.p.boardAway(null); bare.p.boardAway(null);
+  bare.p.boardAway(null); bare.page.clock.advance(5000); bare.p.boardAway(null);
   assert.deepEqual(bare.page.lines(), AWAY);
 });
 
@@ -501,7 +563,7 @@ test("the cover stands just under the startup curtain on the phone and on the Ma
 test("the two lines carry the drawing beside the first and the spinner beside the second, turning until the cover has faded", () => {
   const { page, p, answered, codeSeen } = pageParts();
   answered("E1");
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   assert.deepEqual(page.lines(), AWAY);
   assert.equal(page.icon()!.innerHTML, p.COVER_ICONS.restart);
   assert.equal(page.spinLine(), 1);
@@ -535,7 +597,7 @@ test("in the Mac's narrow view the cover is the phone's, over the whole window",
   const { page, p, answered } = pageParts(undefined, { listen(){} });
   assert.equal(page.cover().parent, page.body, "the narrow view's cover was put in the card");
   answered("E1");
-  p.boardAway(null); p.boardAway(null);
+  p.boardAway(null); page.clock.advance(5000); p.boardAway(null);
   assert.deepEqual(page.lines(), AWAY);
   assert.equal(page.spinLine(), 1);
   // the rules it had in the card are gone
@@ -754,6 +816,9 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   await read(null);
   assert.equal(on(), false, "one reading not answered brought the cover up");
   await read(null);
+  assert.equal(on(), false, "two readings not answered, with the board silent for no time, brought the cover up");
+  page.clock.advance(5000);
+  await read(null);
   assert.equal(on(), true);
   assert.deepEqual(page.lines(), AWAY);
   page.clock.advance(5000);
@@ -924,7 +989,7 @@ test("a listening running when the cover holds ends as a release ends it, its la
     // a finger held on the box listens with no caret in it; with the caret in it (the Mac's held space) the words go in
     // with the browser's own typing, whose trusted input events the hold must not take for the person's
     if (caretInBox) page.document.activeElement = ta as unknown as typeof page.document.activeElement;
-    p.restart.away(); p.restart.away();
+    p.restart.away(); page.clock.advance(5000); p.restart.away();
     assert.equal(page.on(), true);
     // while the cover fades in the listening goes on and nothing is held
     assert.equal(hold().held(), false, "the hold began with the cover's first frame");

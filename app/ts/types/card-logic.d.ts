@@ -785,6 +785,10 @@ interface ResponseScrollRun extends ResponseScrollPress {
 // ticketGreen)
 type StateCard = Omit<HostBox, "state"> & { state?: CardShownState | null };
 
+// the pinned strip as the pages draw it (pinnedStrip): its cards in order, and how each question card
+// in it stands under its card. the cards are a kept list, which no one changes
+type PinnedStrip<B extends HostBox> = { cards: readonly B[], shape: Map<string, { last: boolean, short: boolean }> };
+
 // a file a card's kept draft holds (draftFile): the board's address for its upload, and
 // what its square on the tray shows
 interface DraftFile {
@@ -1816,6 +1820,7 @@ interface CoverHoldApi {
 // box listening or done, a reload that waited tried again, and where the reload stands
 interface RestartCoverApi {
   away(): void;
+  longAway(): boolean;
   answered(run: string | null | undefined): void;
   codeSeen(mark: string | null | undefined): void;
   listens(on: boolean): void;

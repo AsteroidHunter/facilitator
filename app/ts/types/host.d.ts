@@ -161,6 +161,12 @@ interface CardParts {
   agentHolds?: boolean;
   signAnswered?: boolean;
   signRun?: SignRun | null;
+  // the Mac board's pass over the cards (applyPass): the card this one was last drawn from, what its
+  // draw read besides that card, and whether that reading was past the card's send guard. a card
+  // drawn from the same card under the same of the rest is passed over
+  drawnFrom?: HostBox | null;
+  drawnWide?: string;
+  drawnGuard?: boolean;
 }
 
 // one face's measures as the canvas reports them (waitAir, the Mac board): its ascent and

@@ -4479,7 +4479,8 @@ function landFresh(op, result){
   if (result.card && lastState && !lastState.boxes.some(b => b.id === result.card.id)){
     let at = -1;
     lastState.boxes.forEach((b, i) => { if (b.bucket === "meta" && b.project === result.card.project) at = i; });
-    lastState.boxes.splice(at + 1, 0, result.card);
+    // a new list, never the old one changed in place: what is kept for a list is kept against it
+    lastState.boxes = [...lastState.boxes.slice(0, at + 1), result.card, ...lastState.boxes.slice(at + 1)];
   }
   if (op.fresh){ pendingFocus = result.id; closeDrawer(); }
   else if (!globalThis.macPhoneInactive) { selectedId = result.id; localStorage.setItem("selbox", result.id); }

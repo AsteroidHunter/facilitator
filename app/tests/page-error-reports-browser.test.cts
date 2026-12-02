@@ -498,7 +498,8 @@ for (const [name, route, viewport, readRoute, saidWhenGone] of [
         assert.deepEqual(shown, { shown: false, said: "" }, "the phone painted a banner for a board that stopped answering");
         assert.equal(await page.evaluate(() => document.body.classList.contains("down")), false);
       } else {
-        const gone = await untilBanner(page, true);
+        // the banner waits until the board has been silent for 5 s (AWAY_MS, restartCover) as well as for three readings
+        const gone = await untilBanner(page, true, 15000);
         assert.equal(gone.said, saidWhenGone, "the banner does not say what it always said");
       }
 
