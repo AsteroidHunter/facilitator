@@ -3840,6 +3840,23 @@ function drawIdle(){
   return new Promise<number>(done => setTimeout(() => done(DRAW_SLICE_MS), 0));
 }
 
+// the titles every card had at the last pass, and a count that moves when one of them did or a card
+// came or went. A link in a reply and a message in the two panels show the title the card it names
+// has now (cardTitleNow), from the reading the page holds, so this is read off that reading: which
+// in a draw made before the page takes a reading up is the reading before it, as the links have
+// always been
+let drawnTitles = new Map<string, string | undefined>(), drawnTitlesRev = 0;
+function titlesRevision(){
+  const cards: readonly HostBox[] = lastState ? lastState.boxes : [];
+  let moved = drawnTitles.size !== cards.length;
+  if (!moved) for (const b of cards) if (drawnTitles.get(b.id) !== b.title){ moved = true; break; }
+  if (moved){
+    drawnTitlesRev++;
+    drawnTitles = new Map(cards.map(b => [b.id, b.title] as const));
+  }
+  return drawnTitlesRev;
+}
+
 // the draw, as a pass that stops after each card and between the parts drawn
 // after them, so apply can run it whole and applySliced a slice at a time
 function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
@@ -3905,10 +3922,22 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
     }
   }
 
+  // what a card's draw reads besides the card itself: the card on show and whether it is only browsed,
+  // the card in the history view, focus mode, the open project, the page's writes into cards
+  // (cardWrite), the titles the links show and the lanes' names. A card drawn last time from this very
+  // card, under the same of all of it, is passed over below: the draw would write nothing but its age
+  const wide = [selectedId, browsing, hist ? hist.id : "", FOCUS, activeProject, cardsWritten, titlesRevision(), JSON.stringify(NAME)].join("|");
   for (const b of state.boxes){
     const el = els[b.id];
     if (!el) continue;
     composeShow(b.id, el);   // a message sent from another device gives the empty box its next line
+    // a reading asked for before this page's own last send landed may not redraw its panels (el.sendGuard)
+    const past = (state.fetchedAt || 0) >= (el.sendGuard || 0);
+    if (el.drawnFrom === b && el.drawnWide === wide && el.drawnGuard === past &&
+        el.agentTyping === agentTypingOn(state, b) && !el.titleEl.isContentEditable && !el.omniSweep){
+      if (el.toc) writeAge(el, b);
+      continue;
+    }
     const rawReply = replyFull(b);
     const answerNew = el.reply.dataset.raw !== rawReply;
     // the sign under the reader's last message while the card's agent is writing
@@ -4034,6 +4063,12 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       if (el.toc.style.display !== tocShow) el.toc.style.display = tocShow;
       writeAge(el, b);
     }
+    // drawn from this card, unless it is a stand-in (the page's own record, written in place), or the
+    // pass left its answer to a page turn that waits, or its title is being edited or swept, which the
+    // pass leaves alone (it is drawn again when that ends)
+    el.drawnFrom = waits || (b as HostBox).standIn || el.titleEl.isContentEditable || el.omniSweep ? null : b;
+    el.drawnWide = wide;
+    el.drawnGuard = past;
     yield;
   }
   if (anchorEl){
