@@ -5858,9 +5858,12 @@ function answeredText(m, put){
 // bubble's words. the row at the head of the bubble's first message is marked,
 // and its box runs on over the space under it: everything under the row starts
 // where that box ends, and the preview is counted from there (fitAnswered).
-// a one-line code block that is all the bubble holds is one box, its whole
-// own, marked as its edge: it is no ink, and says only how far down the
-// bubble stands, padding, label and all, so such a block is always shown whole
+// a code block that is all the bubble holds is one box, its whole
+// own, marked as its edge: it says only how far down the bubble stands,
+// padding, label and all, so such a block whose words fit the cut is always shown
+// whole. a one-line block's words are no ink at all (a label over the line would
+// take it for a long batch); a longer block's words are ink as any text's are, so
+// a block that runs past the cut folds like any text of that height
 function answeredInk(stack){
   // measured from the cut's own top, not the stack's: a space above the first line (an attachment's
   // margin, which runs out through the stack) is inside the cut and takes its share of its height
@@ -5892,12 +5895,15 @@ function answeredInk(stack){
           const head = !!stack.firstElementChild && stack.firstElementChild.firstElementChild === child;
           const air = head ? parseFloat(getComputedStyle(child).marginBottom) || 0 : 0;
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale + air, head });
-        } else if (child.classList.contains("codeblockwrap") && child.getAttribute("data-lines") === "1" && soleBlock){
-          // a bubble of nothing but one one-line code block stands as tall as the block, its own padding
-          // and all: its text alone would leave the bubble cut at the line, short of the block's lower edge,
-          // and a label over the line, at a small text size, would take it for a long batch
+        } else if (child.classList.contains("codeblockwrap") && soleBlock){
+          // a bubble of nothing but one code block stands as tall as the block, its own padding and all, when
+          // its words fit the cut: the words alone would leave the bubble cut at the last line, short of the
+          // block's lower edge, and a label over a one-line block, at a small text size, would take it for a
+          // long batch. a block of more lines gives its words as ink too, so one whose words run past the cut
+          // is a long batch and folds like any text of that height
           const r = child.getBoundingClientRect();
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale, edge: true });
+          if (child.getAttribute("data-lines") !== "1") walk(child);
         } else if (ANSWERED_SEEN.has(child.tagName.toUpperCase())){
           const r = child.getBoundingClientRect();
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale });
@@ -5953,7 +5959,7 @@ function fitAnswered(panel){
   const head = whole.find(box => box.head);
   const base = head ? head.bottom : 0;
   const laid = head ? whole.filter(box => !box.head).map(box => ({ ...box, top: box.top - base, bottom: box.bottom - base })) : whole;
-  // a lone one-line code block's edge (answeredInk) is no ink: it only stands the bubble down to the block's
+  // a lone code block's edge (answeredInk) is no ink: it only stands the bubble down to the block's
   // lower edge
   const ink = laid.filter(box => !box.edge);
   const edge = laid.reduce((low, box) => box.edge ? Math.max(low, box.bottom) : low, 0);
