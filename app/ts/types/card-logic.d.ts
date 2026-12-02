@@ -1816,6 +1816,7 @@ interface CoverHoldApi {
 // box listening or done, a reload that waited tried again, and where the reload stands
 interface RestartCoverApi {
   away(): void;
+  longAway(): boolean;
   answered(run: string | null | undefined): void;
   codeSeen(mark: string | null | undefined): void;
   listens(on: boolean): void;

@@ -10200,7 +10200,8 @@ async function poll(timed = false){
     // refused is the board answering (lockRefused)
     if (e instanceof Error && e.message === LOCK_REFUSED) restart.answered(null);
     else restart.away();
-    if (++pollFails >= 3){   // the server itself, distinct from listener-offline
+    // the server itself, distinct from listener-offline, and silent for longer than a restart takes
+    if (++pollFails >= 3 && restart.longAway()){
       document.body.classList.add("offline");
       document.getElementById("offline")!.textContent =
         "Your board isn't answering. Until it does, a message you send will not go through; its words stay on the card to send again.";

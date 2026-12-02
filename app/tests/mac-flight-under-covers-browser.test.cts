@@ -54,7 +54,8 @@ after(async () => { await fixture.stop(); });
 interface Overlay { name: string; ids: string[]; lowers: boolean; show: string; hide: string }
 const OVERLAYS: Overlay[] = [
   { name: "the board restarting (and the page reloading onto new files)", ids: ["restarting"], lowers: false,
-    show: "restart.away(); restart.away()", hide: "restart.answered(null)" },
+    // the cover needs the board silent for 5 s (AWAY_MS): the first reading not answered is put 5 s back
+    show: "(() => { const real = Date.now; Date.now = () => real.call(Date) - 5000; restart.away(); Date.now = real; restart.away(); })()", hide: "restart.answered(null)" },
   { name: "the project list's shade", ids: ["projshade", "projmenu"], lowers: true,
     show: "openProjMenu()", hide: "closeProjMenu()" },
   { name: "the search's shade", ids: ["searchshade", "searchpanel"], lowers: true,
