@@ -380,7 +380,9 @@ test("the operator's agent, and the worker it started, outlive a crash of the ap
       await h.closeApp(app, info);
       out.leftAtEnd = await endLeft(info, kept);
       const dir = h.copyEvidence(info, "lifecycle-agents");
-      for (const file of [...Object.values(files || {}), path.join(operatorFolder(info), "operator.log"),
+      const operatorLogs = fs.existsSync(operatorFolder(info))
+        ? fs.readdirSync(operatorFolder(info)).filter((name) => /^operator-\d{8}(\.\d+)?\.log$/.test(name)) : [];
+      for (const file of [...Object.values(files || {}), ...operatorLogs.map((name) => path.join(operatorFolder(info), name)),
                           path.join(operatorFolder(info), "agents.json")])
         if (fs.existsSync(file as string)) fs.copyFileSync(file as string, path.join(dir, "agent-" + path.basename(file as string)));
       removeFixture(info);

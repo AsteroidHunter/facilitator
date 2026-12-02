@@ -101,7 +101,7 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, operator_log, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))        # the clock at a start, in the tests that fix it
@@ -811,7 +811,7 @@ class Lanes(unittest.TestCase):
         self.assertIsNone(entry["node_folder"])         # and it runs on no copy of Node the app made
         self.assertTrue(isinstance(entry["pid"], int) and entry["pid"] > 1)    # its program's process, by which a
         self.assertTrue(isinstance(entry["pid_start"], int))                    # later operator would find it
-        log = (self.folder / "operator.log").read_text()
+        log = operator_log(self.folder)
         self.assertNotIn(self.board.key(), log)
         self.assertNotIn(self.board.base, log)
 

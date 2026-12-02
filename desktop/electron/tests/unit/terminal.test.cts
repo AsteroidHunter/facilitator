@@ -399,7 +399,9 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   // and the optional in-process search's package list (requirements-search-transformers.txt),
   // versions and fingerprints for a hand-run install, which serves nothing;
   // and the two agent connectors' lockfiles (agents/claude and agents/codex package-lock.json),
-  // the versions and checksums the operator downloads each agent's copy from, which serve nothing
+  // the versions and checksums the operator downloads each agent's copy from, which serve nothing;
+  // and the operator's downloader (agent_operator/fetch.py), which fetches those copies and asks
+  // their sizes, and the token counts' reader of the agents' logs (tokens.py), neither a route
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
@@ -409,7 +411,7 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     assert.equal(changed.status, 0);
     const manifest: { outputs: { output: string }[]; pages: { page: string }[] } = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
     const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
-    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name === "app/release-feed.json" || name === "app/bridge_gate.py" || name === "app/agent_operator/agent_operator.py" || name === "app/agent_operator/lanes.py" || name === "app/agent_operator/cards.py" || name === "app/usage_counts.py" || name === "app/card-tokens.css" || name === "app/folder-picker.css" || name === "app/graph.css" || name === "app/home-widgets.css" || name === "app/operator_link.py" || name.startsWith("app/tests/") || name === "app/requirements-search-transformers.txt" || name === "app/agent_operator/agents/claude/package-lock.json" || name === "app/agent_operator/agents/codex/package-lock.json" ||
+    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name === "app/release-feed.json" || name === "app/bridge_gate.py" || name === "app/agent_operator/agent_operator.py" || name === "app/agent_operator/lanes.py" || name === "app/agent_operator/cards.py" || name === "app/usage_counts.py" || name === "app/card-tokens.css" || name === "app/folder-picker.css" || name === "app/graph.css" || name === "app/home-widgets.css" || name === "app/operator_link.py" || name.startsWith("app/tests/") || name === "app/requirements-search-transformers.txt" || name === "app/agent_operator/agents/claude/package-lock.json" || name === "app/agent_operator/agents/codex/package-lock.json" || name === "app/agent_operator/fetch.py" || name === "app/tokens.py" ||
       name.startsWith("app/ts/") || name.startsWith("app/fonts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");

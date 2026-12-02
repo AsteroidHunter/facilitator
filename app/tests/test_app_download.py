@@ -21,6 +21,9 @@
             a link in place of the app refused, and the image always detached
   place     /Applications or, when it cannot be written, ~/Applications; an app
             already there is never replaced; a failure leaves nothing staged
+  chip      this Mac's chip read inside the process (no program started): 1 is arm64,
+            0 or no such name is x64, any other answer stops the move with why
+            other and nothing is downloaded; the real reading matches sysctl
   offered   the move is on offer only when the release for the board's version has
             an image for this chip (or the app is already installed); no release,
             no image, an answer that cannot be used or GitHub not reachable is no
@@ -769,6 +772,101 @@ class Offered(Case):
         self.on("arm64")
         (self.apps / "Facilitator.app").mkdir()
         self.assertIsNotNone(dl.why_not_offered(self.clone))
+
+
+# ---- this Mac's chip is read in this process, and an unclear reading stops the move ---
+
+class ThisMacsChip(Case):
+    """chip() asks _sysctl_int for hw.optional.arm64: 1 is Apple silicon (also under Rosetta), 0 or no
+    such name (ENOENT: an Intel Mac) is Intel, and anything else raises, so nothing is guessed."""
+
+    def reading(self, **how):
+        with mock.patch.object(dl, "_sysctl_int", **how) as asked:
+            try:
+                return dl.chip()
+            finally:
+                asked.assert_called_once_with("hw.optional.arm64")
+
+    def test_a_value_of_one_is_apple_silicon(self):
+        self.assertEqual(self.reading(return_value=1), "arm64")
+
+    def test_a_value_of_zero_is_intel(self):
+        self.assertEqual(self.reading(return_value=0), "x64")
+
+    def test_no_such_name_is_intel(self):
+        self.assertEqual(self.reading(side_effect=OSError(errno.ENOENT, "No such file or directory")), "x64")
+
+    def test_any_other_errno_stops_the_move_with_why_other(self):
+        for number in (errno.EAGAIN, errno.EMFILE, errno.ENOMEM, errno.EPERM, errno.EINVAL, errno.ENOSYS, errno.EINTR):
+            with self.subTest(errno=errno.errorcode[number]):
+                with self.assertRaises(dl.AppMoveError) as caught:
+                    self.reading(side_effect=OSError(number, os.strerror(number)))
+                self.assertEqual(caught.exception.why, "other")
+                self.assertIn("chip could not be read", str(caught.exception))
+
+    def test_a_value_that_is_neither_zero_nor_one_is_not_guessed(self):
+        for value in (2, -1, 256):
+            with self.subTest(value=value):
+                with self.assertRaises(dl.AppMoveError) as caught:
+                    self.reading(return_value=value)
+                self.assertEqual(caught.exception.why, "other")
+
+    def test_no_program_is_started_to_read_it(self):
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("a program was started")), \
+                mock.patch.object(subprocess, "Popen", side_effect=AssertionError("a program was started")):
+            self.assertIn(dl.chip(), ("arm64", "x64"))
+
+    def test_the_real_reading_on_this_mac_matches_sysctl(self):
+        said = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True)
+        wanted = "arm64" if said.returncode == 0 and said.stdout.strip() == "1" else "x64"
+        self.assertEqual(dl.chip(), wanted)
+        if wanted == "arm64":
+            self.assertEqual(dl._sysctl_int("hw.optional.arm64"), 1)
+        with self.assertRaises(OSError) as caught:
+            dl._sysctl_int("hw.optional.no_such_name_here")
+        self.assertEqual(caught.exception.errno, errno.ENOENT)
+
+
+class ChipStopsTheMove(Case):
+    """A reading that fails ends the job failed with why other, before it asks the release site for
+    anything, and the move is not on offer (never raised)."""
+
+    def setUp(self):
+        super().setUp()
+        self.clone = self.dir / "Clone"
+        (self.clone / "app").mkdir(parents=True)
+        (self.clone / "data").mkdir()
+        (self.clone / "app" / "index.html").write_text('<span id="npversion">v0.5.0</span>')
+        self.site = StandIn()
+        self.addCleanup(self.site.close)
+        self.site.release("0.5.0", {"Facilitator-0.5.0.dmg": b"x", "Facilitator-0.5.0-intel.dmg": b"y"})
+        self.apps = self.dir / "Applications"
+        self.apps.mkdir()
+        env = {"FACILITATOR_APP_SOURCE": self.site.source, "FACILITATOR_APP_TEST_REQUIREMENT": "anchor apple",
+               "FACILITATOR_APP_FOLDER": str(self.apps), "FACILITATOR_APP_PROFILE": str(self.dir / "Profile")}
+        guard = mock.patch.dict(os.environ, env)
+        guard.start()
+        self.addCleanup(guard.stop)
+
+    def test_a_job_whose_reading_fails_ends_failed_with_other_and_asks_for_no_file(self):
+        seen = []
+        with mock.patch.object(dl, "_sysctl_int", side_effect=OSError(errno.EAGAIN, os.strerror(errno.EAGAIN))), \
+                mock.patch.object(dl, "open_app", return_value=True) as opened:
+            done = dl.run_job(self.clone, observe=seen.append)
+        self.assertEqual((done["state"], done["why"]), ("failed", "other"))
+        self.assertIn("chip could not be read", done["detail"])
+        self.assertEqual(self.site.asked, [], "no release, no file: nothing is downloaded on a guess")
+        self.assertEqual([(s["state"], s["stage"]) for s in seen], [("failed", None)])
+        self.assertEqual(os.listdir(self.apps), [])
+        self.assertFalse(opened.called)
+        self.assertEqual(json.loads((self.clone / "data" / "app-move.json").read_text())["why"], "other")
+        self.assertIn("other", dl.AUTOMATIC, "the board tries again by itself")
+
+    def test_a_reading_that_fails_is_no_offer_and_raises_nothing(self):
+        with mock.patch.object(dl, "_sysctl_int", side_effect=OSError(errno.EMFILE, os.strerror(errno.EMFILE))):
+            said = dl.why_not_offered(self.clone)
+        self.assertIn("chip could not be read", said)
+        self.assertEqual(self.site.asked, [])
 
 
 if __name__ == "__main__":

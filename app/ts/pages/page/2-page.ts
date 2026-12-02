@@ -373,19 +373,10 @@ document.getElementById("npstart")!.addEventListener("click", async () => {
     // a server answers its refusal in plain words already
     if (server && !px?.ok && pr?.error){ projNote(pr.error); return; }
     if (!px?.ok || !pr?.id){
-      // the server states its refusal; the note repeats it in plain words.
-      // a duplicate answer with no visible tab of that name means the id
-      // collides with a reserved internal lane: older servers refuse those,
-      // so the note must not claim the folder is already open
-      let msg = { "body must be a folder under home": "that folder is outside your home folder",
-                  "empty name": "that folder has no usable name" }[pr?.error as string]
-              || "could not create that project";
-      if (pr?.error === "duplicate project"){
-        const named = lastState && rowsOf(lastState).some(lane => labelOf(lastState!, lane) === name);
-        msg = named ? "a project named " + name + " is already open"
-                    : "that name is reserved right now, the folder can be added after the next server restart";
-      }
-      projNote(msg);
+      // the server states its refusal; the note repeats it in plain words
+      projNote({ "body must be a folder under home": "that folder is outside your home folder",
+                 "empty name": "that folder has no usable name" }[pr?.error as string]
+             || "could not create that project");
       return;
     }
     endDraft();
@@ -1146,9 +1137,6 @@ function tickClock(){
     document.getElementById("dn-time")!.textContent = time;
     document.getElementById("dn-date")!.textContent = date;
   }
-  // the document view's bar clock; the element is hidden in the board view
-  const dc = document.getElementById("docclock");
-  if (dc) dc.textContent = hr + ":" + String(n.getMinutes()).padStart(2, "0") + " " + ap;
 }
 
 // ---- workspaces and the trio (rail / goal box / task box) -----------------

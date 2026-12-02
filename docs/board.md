@@ -67,7 +67,7 @@ The right half shows "Token consumption per day": the tokens Claude Code and Cod
 
 The download button beside the switch saves the chart on show as a high resolution PNG (3:1 for the heatmap, 2:1 for the line) of the whole range with the Facilitator name on it, and on the line also marks the day this board first started, once that day is a week old. `installed_on` in `run.config.json`, a day written like `"2026-08-12"` and not after today, moves that mark to the day it names and changes nothing else; a page reload takes the change. The file is named for the day and your first name, `facilitator_20261020_Robin.png`, with `_2`, `_3` for the day's next ones. A box then shows the picture: its switch picks the heatmap or the line, the dice swaps in another look of the same chart, the round download button saves the one on show as a new file, and Share sends it on. The Mac downloads the files; a phone saves and sends them through its share sheet.
 
-Under it, "Usage Limits" shows how much of each plan limit is used, with when it was last updated: Claude 5-hour, Claude weekly, Fable weekly, Codex 5-hour and Codex weekly, each only when there is a number. Codex's come from Codex itself. Claude's come from the project agents Facilitator starts, which report them after each reply. Claude Code sends limits only on Pro and Max plans.
+Under it, "Usage limits" shows how much of each plan limit is used, with when it was last updated: Claude 5-hour, Claude weekly, Fable weekly, Codex 5-hour and Codex weekly, each only when there is a number. Codex's come from Codex itself. Claude's come from the project agents Facilitator starts, which report them after each reply. Claude Code sends limits only on Pro and Max plans.
 
 ## The folder picker
 

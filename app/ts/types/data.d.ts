@@ -139,7 +139,6 @@ interface BoardBox {
   // rang (_sound_reading): a page plays a sound when rang.at rises (alertRings)
   sound?: { level: AlertLevel; marked: boolean };
   rang?: { level: AlertLevel; at: number };
-  engine: string;
   writing: boolean;
   bg: boolean;
   state: CardShownState;

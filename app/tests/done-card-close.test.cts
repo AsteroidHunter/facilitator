@@ -106,22 +106,22 @@ test("close deletes only a truly empty meta card and marks every other card done
   assert.deepEqual((await transcriptFor("static-empty")).map(event => event.kind), ["done"]);
 });
 
-test("legacy delete converts every form of nonempty meta card to done", async () => {
+test("close converts every form of nonempty meta card to done", async () => {
   let result = await api("/park?box=reply-only&v=1", { method: "POST" });
   assert.equal(result.status, 200);
-  result = await api("/delete?box=reply-only", { method: "POST" });
+  result = await api("/close?box=reply-only", { method: "POST" });
   assert.deepEqual(result, { status: 200, body: { ok: true, action: "done" } });
 
   const repliesOnly = await create("Reply count only");
   result = await api(`/reply?box=${repliesOnly}`, { method: "POST", body: "   " });
   assert.equal(result.status, 200);
-  result = await api(`/delete?box=${repliesOnly}`, { method: "POST" });
+  result = await api(`/close?box=${repliesOnly}`, { method: "POST" });
   assert.deepEqual(result, { status: 200, body: { ok: true, action: "done" } });
 
   const pendingOnly = await create("Pending only");
   result = await api(`/send?box=${pendingOnly}`, { method: "POST", body: "Do not lose this" });
   assert.equal(result.status, 200);
-  result = await api(`/delete?box=${pendingOnly}`, { method: "POST" });
+  result = await api(`/close?box=${pendingOnly}`, { method: "POST" });
   assert.deepEqual(result, { status: 200, body: { ok: true, action: "done" } });
 
   const state = await board();
@@ -131,7 +131,7 @@ test("legacy delete converts every form of nonempty meta card to done", async ()
     state.boxes.find(box => box.id === pendingOnly)!,
   ];
   assert.ok(protectedCards.every(box => box?.done && !box.parked),
-    "a nonempty legacy delete did not retain the card as done");
+    "a nonempty close did not retain the card as done");
   assert.equal(protectedCards[0].reply, "A saved reply with no reply counter");
   assert.equal(protectedCards[1].replies, 1);
   assert.equal(protectedCards[1].reply, "");
@@ -142,12 +142,6 @@ test("legacy delete converts every form of nonempty meta card to done", async ()
     assert.ok(kinds.includes("done"), `${id} did not log done`);
     assert.equal(kinds.includes("delete"), false, `${id} logged a destructive delete`);
   }
-
-  const empty = await create("Legacy empty delete");
-  result = await api(`/delete?box=${empty}`, { method: "POST" });
-  assert.deepEqual(result, { status: 200, body: { ok: true, action: "deleted" } });
-  assert.equal((await board()).boxes.some(box => box.id === empty), false);
-  assert.deepEqual((await transcriptFor(empty)).map(event => event.kind), ["create", "delete"]);
 });
 
 test("close classifies a reply that arrived after card creation from current server state", async () => {

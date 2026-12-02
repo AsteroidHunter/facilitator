@@ -143,10 +143,12 @@ It lives in ~/.facilitator/operator, with remote.json beside it. Its files are
 in ~/.facilitator, for this account alone: the key it shares with the board
 (operator.key, which pairing writes; the server's own key, server.key, is the
 pairing's, which this never reads), the lock that keeps it to
-one (operator.lock), what it last heard (operator.state) and a short log
-(operator.log), which never holds a key or an address. Runs on
+one (operator.lock), what it last heard (operator.state) and a log with a
+file for each day (operator-YYYYMMDD.log, kept 30 days), which never holds a
+key or an address. Runs on
 python3 3.7 and newer, standard library only."""
 
+import datetime
 import fcntl
 import json
 import os
@@ -177,7 +179,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "83"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "84"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on, and asks it to move a
                                 # worker from operator_link.WORKER_MOVE_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
@@ -186,7 +188,10 @@ ASKS_MAX = 8                   # questions one poll may bring
 WORKER_OP = "worker-card"      # the board's question to move a running worker to another card (operator_link.WORKER_OP)
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
-LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
+LOG_MAX = 5 * 1024 * 1024      # bytes in one file of the log (the board's cap, LOG_MAX_BYTES in server.py) before the day's next file is started
+LOG_DAYS = 30                  # days of the log kept: today's and the 29 before it (the board keeps 30 files)
+LOG_FILE = re.compile(r"operator-(\d{8})(?:\.(\d+))?\.log")   # a day's file, and its second and later ones the same day
+LOG_BEFORE = ("operator.log", "operator.log.1")   # the log of an operator from before the files of days, removed by its last change
 QUIET_PUBLISH = 5              # seconds between the operator's words that nothing of its agents runs (quiet.json)
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
 QUIET_FRESH = 20               # seconds a quiet.json word counts as the operator's own current one
@@ -230,20 +235,84 @@ def private_write(path, text):
 def files(rec):
     home = Path(rec["home"])
     return {"key": Path(rec["key"]) if rec.get("mac") else home / "server.key", "lock": home / "operator.lock", "state": home / "operator.state",
-            "log": home / "operator.log", "secret": home / KEY_FILE, "successor": home / "operator.successor.lock",
+            "secret": home / KEY_FILE, "successor": home / "operator.successor.lock",
             "quiet": home / "quiet.json"}
 
 
-def note(rec, words):
-    """One line in operator.log, with the time. A log past LOG_MAX starts again."""
-    path = files(rec)["log"]
+LOG_ROLLS = {}   # folder -> (day, roll): the file of the day this program last wrote to. Only a hint: another process may have gone on
+LOG_PRUNED = {}  # folder -> the day this program last removed the files that were too old
+
+
+def log_name(day, roll=0):
+    """operator-<day>.log, and operator-<day>.<roll>.log for the second and later ones the same day,
+    as the board names its own (DatedRotatingHandler in server.py)."""
+    return "operator-%s%s.log" % (day, ".%d" % roll if roll else "")
+
+
+def log_file(folder, day, size=0):
+    """The file a line of size bytes goes to in this day's log: the day's newest, and the next one
+    when the line would take it past LOG_MAX (size 0: when it holds LOG_MAX already). A file that is
+    empty takes any line."""
+    folder = Path(folder)
+    seen, roll = LOG_ROLLS.get(str(folder), (day, 0))
+    if seen != day:
+        roll = 0
+    while True:
+        path = folder / log_name(day, roll)
+        try:
+            have = path.stat().st_size
+        except OSError:
+            have = 0
+        if have == 0 or have + max(size, 1) <= LOG_MAX:
+            break
+        roll += 1
+    LOG_ROLLS[str(folder)] = (day, roll)
+    return path
+
+
+def log_path(rec, now=None):
+    """Where the operator's next line goes now, and where a program it starts puts its output."""
+    return log_file(rec["home"], time.strftime("%Y%m%d", now or time.localtime()))
+
+
+def prune_log(folder, now):
+    """The files of the log that are older than LOG_DAYS days are removed, by the day in their name.
+    By the day and not by how many files there are, so a day with many files never shortens how far
+    back the log reaches. The operator.log and operator.log.1 of an operator from before there was a
+    file a day go the same way, by the day they last changed. Nothing else in the folder is touched.
+    Never raises: pruning must not be what stops a line."""
     try:
-        if path.exists() and path.stat().st_size > LOG_MAX:
-            os.replace(str(path), str(path) + ".1")
-        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + words + "\n")
-    except OSError:
+        today = datetime.date(now.tm_year, now.tm_mon, now.tm_mday)
+        oldest = today - datetime.timedelta(days=LOG_DAYS - 1)
+        cut = "%04d%02d%02d" % (oldest.year, oldest.month, oldest.day)
+        for name in os.listdir(str(folder)):
+            path = os.path.join(str(folder), name)
+            found = LOG_FILE.fullmatch(name)
+            try:
+                if found and found.group(1) < cut or \
+                        name in LOG_BEFORE and datetime.date.fromtimestamp(os.stat(path).st_mtime) < oldest:
+                    os.unlink(path)
+            except (OSError, ValueError, OverflowError):
+                pass
+    except Exception:
+        pass
+
+
+def note(rec, words):
+    """One line in today's file of the operator's log, with the time. A day's file past LOG_MAX
+    goes on in the next one that day. Never raises."""
+    try:
+        now = time.localtime()   # one reading, so the day of the file and the date in the line agree
+        day = time.strftime("%Y%m%d", now)
+        line = (time.strftime("%Y-%m-%d %H:%M:%S ", now) + words + "\n").encode("utf-8", "replace")
+        folder = Path(rec["home"])
+        fd = os.open(str(log_file(folder, day, len(line))), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "ab") as f:
+            f.write(line)
+        if LOG_PRUNED.get(str(folder)) != day:   # once a day, whichever of the two programs wrote first
+            LOG_PRUNED[str(folder)] = day
+            prune_log(folder, now)
+    except Exception:
         pass
 
 
@@ -862,7 +931,7 @@ def end(rec, pid, which="lock", force=False):
 def in_background(rec, word):
     """This program with a word, in the background in a session of its own, so it
     outlives the login that started it. Its output goes to the log."""
-    fd = os.open(str(files(rec)["log"]), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(str(log_path(rec)), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     try:
         folder = ["--folder", rec["home"]] if rec.get("mac") else []
         subprocess.Popen([sys.executable, "-B", str(Path(__file__).resolve()), *folder, word], cwd=rec["home"],
@@ -918,7 +987,7 @@ def start(rec, quiet=False):
             return 0
         time.sleep(0.1)
     if not quiet:
-        print("Could not start. The reason may be in " + str(files(rec)["log"]))
+        print("Could not start. The reason may be in " + str(log_path(rec)))
     return 1
 
 

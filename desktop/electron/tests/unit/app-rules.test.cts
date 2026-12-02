@@ -12,6 +12,7 @@ const { parseCommand }: import("../../ts/pure/commands").Api = require("../../sr
 const { allowed, installPermissions }: import("../../ts/permissions").Api = require("../../src/permissions");
 const { boardNavigation }: import("../../ts/pure/routing").Api = require("../../src/pure/routing");
 const { createLog }: import("../../ts/log").Api = require("../../src/log");
+const { createClock }: import("../../ts/usable").Api = require("../../src/usable");
 
 const O = "http://127.0.0.1:38167";
 
@@ -38,6 +39,31 @@ test("the usable clock's triggers", () => {
   assert.equal(triggerFor({ type: "commit", url: "http://127.0.0.1:1/" }, { boardCommitted: false }, O), null);
   assert.equal(triggerFor({ type: "shown", wasClosed: true }, {}, O), "reopen");
   assert.equal(triggerFor({ type: "shown", wasClosed: false }, {}, O), null);
+});
+
+test("the usable line counts a reload from the reload, a reopen from the window shown, and a launch from the app's start", async () => {
+  // the app has been open for an hour
+  Object.defineProperty(performance, "timeOrigin", { value: Date.now() - 3600000, configurable: true });
+  try {
+    const usableWhen = async (trigger: UsableTrigger) => {
+      const lines: LogLine[] = [];
+      let polls = 0;
+      const frame = { executeJavaScript: async () => ++polls > 2 } as unknown as Electron.WebFrameMain;
+      await new Promise<void>(done => createClock({ frame: () => frame, probe: () => "true", log: line => lines.push(line),
+        onUsable: () => done(), onGiveUp: () => done() }).start(trigger));
+      return lines.find(l => l.kind === "usable")!;
+    };
+    const launch = await usableWhen("launch");
+    assert.ok((launch.ms as number) >= 3600000, `a launch counts from the app's start: ${launch.ms}`);
+    const reload = await usableWhen("reload");
+    assert.ok((reload.ms as number) >= 100 && (reload.ms as number) < 60000, `a reload counts from the reload: ${reload.ms}`);
+    assert.equal(typeof reload.epoch_ms, "number");
+    assert.ok(Math.abs((reload.epoch_ms as number) - Date.now()) < 5000, "epoch_ms is the moment it was usable, as the speed tests read it");
+    const reopen = await usableWhen("reopen");
+    assert.ok((reopen.ms as number) >= 100 && (reopen.ms as number) < 60000, `a reopen counts from the window shown: ${reopen.ms}`);
+  } finally {
+    delete (performance as { timeOrigin?: number }).timeOrigin;
+  }
 });
 
 test("the profile choice's cases: a test profile, a refusal, and a throwaway profile for a test build with no variables", () => {
@@ -190,13 +216,6 @@ test("the board's files: app/ and data/, with S2's sentence naming the first mis
   // the top-level facilitator alone is not the board's command
   assert.equal(checkFiles("/b", has(["data", "facilitator", "data/.venv/bin/python3", "app/server.py"]))!.missing,
                "app/facilitator");
-  // a checkout that has not moved its files into data/ yet is told how to
-  for (const top of [".venv", "state.json"])
-    assert.deepEqual(checkFiles("/b", has([top, "server.py", "facilitator", "app/server.py"])),
-                     { missing: "data", text: "Run facilitator update in /b first." }, top);
-  // with data/ there, an old .venv beside it is only what the update has not removed yet
-  assert.equal(checkFiles("/b", has([".venv", "data", "app/server.py", "app/facilitator", "data/.venv/bin/python3"])),
-               null);
 });
 
 test("the command parser refuses unknown verbs and relative paths", () => {

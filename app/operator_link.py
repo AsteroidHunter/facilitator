@@ -288,7 +288,7 @@ AGENT_ROUTES = {
     ("GET", "/wait"): "project", ("POST", "/ack"): "project", ("GET", "/fresh"): "project",
     ("GET", "/unread"): "project", ("POST", "/create"): "project",
     ("POST", "/reply"): "box", ("POST", "/steps"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
-    ("POST", "/ping"): "box", ("POST", "/title"): "box", ("POST", "/testing"): "box",
+    ("POST", "/title"): "box", ("POST", "/testing"): "box",
     ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("GET", "/magic/addresses"): "own", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",

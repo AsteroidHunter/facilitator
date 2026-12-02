@@ -93,7 +93,7 @@ import agents  # noqa: E402
 import cards  # noqa: E402
 import explain  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, operator_log, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
@@ -623,11 +623,10 @@ class Permissions(unittest.TestCase):
         self.press(card, "allow")
         self.reply_is(card, "Picked allow. ECHO: run something private")
         self.assertIsNone(self.entry(lane)["asking"])
-        log = (self.folder / "operator.log")
         notes = "\n".join(mine.notes)
         for words in ("secret-pkg", "private", "build folder", self.board.key(), self.board.base):
             self.assertNotIn(words, notes)
-        self.assertFalse(log.exists() and "secret-pkg" in log.read_text())
+        self.assertNotIn("secret-pkg", operator_log(self.folder))
 
     # -- a restart
     def test_a_request_lost_to_a_restart_hands_the_answer_over_with_a_line(self):

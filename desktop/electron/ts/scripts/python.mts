@@ -55,11 +55,21 @@ function run(cmd: string, args: string[], env?: NodeJS.ProcessEnv) {
   return { status: got.status, out: (got.stdout || "") + (got.stderr || "") };
 }
 
+// one yes/no from sysctl: 1, or 0 when it says 0 or has no such name (-i makes a missing
+// name print nothing and exit 0, as hw.optional.arm64 does on an Intel Mac). a sysctl that
+// does not start, exits with an error or prints anything else stops the build: the chip
+// is never guessed
+function sysctlFlag(name: string): 0 | 1 {
+  const got = run("/usr/sbin/sysctl", ["-in", name]);
+  const said = got.out.trim();
+  if (got.status === 0 && (said === "" || said === "0")) return 0;
+  if (got.status === 0 && said === "1") return 1;
+  throw new Error(`this Mac's chip could not be read (sysctl ${name} gave no clear answer); try again`);
+}
+
 // the chip of this Mac, even when node itself runs translated by Rosetta
 export function hostChip(): Chip {
-  const arm = run("/usr/sbin/sysctl", ["-in", "hw.optional.arm64"]).out.trim() === "1";
-  const translated = run("/usr/sbin/sysctl", ["-in", "sysctl.proc_translated"]).out.trim() === "1";
-  return arm || translated ? "arm64" : "x64";
+  return sysctlFlag("hw.optional.arm64") === 1 || sysctlFlag("sysctl.proc_translated") === 1 ? "arm64" : "x64";
 }
 
 // whether a program for the other chip can run here: only Intel code on Apple silicon,

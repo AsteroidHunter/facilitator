@@ -39,9 +39,8 @@ bytes of tarballs it has downloaded so far, as they arrive. pin_size says, befor
 anything is downloaded, how many bytes install_pin is to download: each tarball's
 size as the registry answers a request for its first byte (the total in its
 Content-Range, which is how the npm registry tells it, as it sends no
-Content-Length to a HEAD request) or, when it does not, a HEAD request for it (its
-Content-Length), and none at all when one cannot be told, so a size is never
-guessed. A FetchError's why says
+Content-Length to a HEAD request), and none at all when one cannot be told, so a
+size is never guessed. A FetchError's why says
 which kind of trouble stopped it, for the words a page shows: "network", "server",
 "checksum", "disk", or None.
 
@@ -317,23 +316,20 @@ def _size(url, seconds):
     """A tarball's bytes, or None. The registry is asked for the first byte alone,
     and says the whole size in the Content-Range of its answer (206: "bytes 0-0/N");
     the npm registry sends no Content-Length to a HEAD request, so only this tells
-    it. When that gives no size, a HEAD request for the tarball is asked, and its
-    Content-Length is the size. None when neither says one. No more than the one
-    byte is read."""
+    it. None when it says no size. No more than the one byte is read."""
     got = _ask(url, seconds, {"Range": "bytes=0-0"})
     if got is not None and got[0] == 206:
         said = re.fullmatch(r"bytes 0-0/(\d+)", (got[1].get("Content-Range") or "").strip())
         return _within(said.group(1)) if said else None
-    got = _ask(url, seconds, {}, "HEAD")
-    return _within(got[1].get("Content-Length")) if got is not None and got[0] == 200 else None
+    return None
 
 
-def _ask(url, seconds, headers, method=None):
+def _ask(url, seconds, headers):
     """(status, headers) of the registry's answer to one request, whose body is not read, or None."""
     opener = urllib.request.build_opener(_NoRedirect)
     headers = dict(headers, **{"User-Agent": "facilitator-fetch"})
     try:
-        with opener.open(urllib.request.Request(url, method=method, headers=headers), timeout=seconds) as answer:
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=seconds) as answer:
             return answer.status, answer.headers
     except urllib.error.HTTPError as problem:
         problem.close()

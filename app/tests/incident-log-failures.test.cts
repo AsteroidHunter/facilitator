@@ -44,6 +44,44 @@ print("Confirmed failure/success and existing dated size/count rotation passed")
   } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
 });
 
+test("an incident the file already holds is not written again, and answers as written", async () => {
+  const dir = require("./fixture-auth.cts").appFolder("facilitator-incident-twice-");
+  try {
+    await copyFile(path.join(__dirname, "..", "server.py"), path.join(dir, "server.py"));
+    require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
+    const { stdout } = await run(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
+import json
+import server as s
+r = {"kind":"incident", "v":1, "reason":"manual", "marked":1800000000000,
+     "box":"m12", "lost":0, "suppressed":0, "events":[
+       {"event":"mark", "reason":"manual", "at":0, "visible":True, "online":True, "resume":0}]}
+post = lambda report, window="0123456789abcdef": s._post_clientlog(s.Query(), json.dumps(
+    {"page":"phone", "client":"phone", "window":window, "reports":[report]}).encode())
+lines = lambda: [json.loads(line) for f in s.LOG_DIR.glob("client-*.jsonl") for line in f.read_text().splitlines()]
+saved = (200, {"ok":True, "written":1, "dropped":0})
+# the phone beacons a held report at every hide, and a page that sends it again is told it was written
+assert post(r) == saved and post(r) == saved and post(r) == saved
+assert len(lines()) == 1
+assert s._client_seen["incident|phone"][1] == 1, "a repeat spent the minute's writes"
+# another mark, another page load, and any other content are other reports
+assert post({**r, "marked": r["marked"] + 1}) == saved
+assert post(r, "fedcba9876543210") == saved
+assert len(lines()) == 3
+assert post({**r, "lost": 1}) == saved
+assert post({**r, "lost": 2}) == (200, {"ok":True, "written":0, "dropped":1}), "the minute's cap still holds"
+# a bounded memory: past it, the oldest report is written again
+s.INCIDENT_PER_MINUTE = 10000
+for n in range(s.INCIDENTS_KEPT):
+    assert post({**r, "marked": r["marked"] + 100 + n}) == saved
+assert len(s._client_incidents) == s.INCIDENTS_KEPT
+before = len(lines())
+assert post(r) == saved and len(lines()) == before + 1
+print("a repeated incident is written once and answered as written passed")
+`], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
+    assert.match(stdout, /passed/);
+  } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
+});
+
 test("a v5 no-scroll history is written whole, and its schema-4 fallback shape is still written as v4", async () => {
   const dir = require("./fixture-auth.cts").appFolder("facilitator-incident-v5-");
   try {
