@@ -22384,8 +22384,10 @@ _settings: dict | None = None   # the file as last written, read the first time 
 
 
 def _settings_file() -> dict:
-    """The settings as kept: {rev, values, spotify}, and speech while a
-    speech to text section is kept (_speech_kept). Callers hold
+    """The settings as kept: {rev, values, spotify}, and speech while the file
+    has a speech to text section, held exactly as the file has it, whatever it
+    holds: every save writes it back as it was, and what the board reads of it
+    is worked out entry by entry when asked (_speech_kept). Callers hold
     _settings_lock. A file that cannot be read as settings is moved aside
     under a dated name rather than written over, and the board starts with
     none beside it."""
@@ -22398,11 +22400,11 @@ def _settings_file() -> dict:
         spotify = raw.get("spotify", {})
         if not isinstance(values, dict) or not isinstance(spotify, dict):
             raise ValueError("not a settings file")
-        speech = _speech_kept(raw.get("speech"))
+        speech = raw.get("speech")
         _settings = {"rev": int(raw.get("rev", 0)),
                      "values": {k: v for k, v in values.items() if isinstance(k, str) and isinstance(v, str)},
                      "spotify": {k: v for k, v in spotify.items() if k in SPOTIFY_FIELDS and isinstance(v, str)},
-                     **({"speech": speech} if speech else {})}
+                     **({"speech": speech} if speech is not None else {})}
     except FileNotFoundError:
         _settings = {"rev": 0, "values": {}, "spotify": {}}
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -22413,6 +22415,11 @@ def _settings_file() -> dict:
         except OSError as moved:
             _error("settingsbad", error=type(e).__name__, reason=moved.strerror or type(moved).__name__)
         _settings = {"rev": 0, "values": {}, "spotify": {}}
+    else:
+        # the speech entries this board cannot read stay in the file and cost
+        # the readable ones nothing; one line says there are some (never a key)
+        if faults := _speech_faults(_settings.get("speech")):
+            _warning("speechunread", **faults)
     return _settings
 
 
@@ -22604,7 +22611,12 @@ def _post_spotify_session(q: Query, text: str):
 # the provider refused that key mid-session}, models: {provider: the model
 # picked}}, readable only by this account. models, there only once a model is
 # picked, holds no secret and is kept even with no key (a pick made before the
-# key is added stays). The keys leave this Mac
+# key is added stays). Each entry is read on its own (_speech_kept) and a
+# change writes back only the entries it touched (_speech_change): an entry
+# this board cannot read, a key for a provider a later or an earlier release
+# lists, say, stays in the file as it is and costs the other keys nothing,
+# and one warning line at start (speechunread) names the providers and the
+# kind of fault. The keys leave this Mac
 # only for the provider it is for: no answer, log line, error or reading
 # carries it, and nothing is started with it on a command line. The pages
 # learn that speech to text is on from the speech field of /state and
@@ -22639,38 +22651,76 @@ def _speech_models(raw, names) -> dict:
 
 
 def _speech_kept(raw) -> dict | None:
-    """The speech section of settings.json as it may be kept, or None: a
-    provider named in PROVIDERS, keys mapping provider names to keys, and
-    refused mapping provider names to when each refused its key, and, once a
-    model has been picked, models mapping provider names to the model picked
-    (_speech_models). A section with no key at all is kept only for its models,
-    and its provider is then "". A section of any other shape reads as none,
-    and the rest of the file as it is."""
+    """What the board reads of the speech section as the file has it, entry by
+    entry, or None when it reads no key and no model: {provider, keys, refused,
+    models}. A key counts when its provider is one in PROVIDERS and its value
+    passes SPEECH_KEY; a refused mark when its provider is listed and its value
+    is a short text; a model by _speech_models. The provider in use is the one
+    the section names when PROVIDERS lists it (a value that is not text reads
+    as not listed), otherwise the first provider with a key that reads, as
+    Remove picks one. An entry that does not read is left out and costs the
+    ones beside it nothing; it stays in the file (_speech_change)."""
     names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
     if not isinstance(raw, dict):
         return None
-    keys, refused = raw.get("keys"), raw.get("refused", {})
-    if not isinstance(keys, dict) or not isinstance(refused, dict):
-        return None
+    keys, refused = raw.get("keys"), raw.get("refused")
+    keys = {name: key for name, key in (keys if isinstance(keys, dict) else {}).items()
+            if name in names and isinstance(key, str) and SPEECH_KEY.fullmatch(key)}
+    refused = {name: when for name, when in (refused if isinstance(refused, dict) else {}).items()
+               if name in names and isinstance(when, str) and len(when) <= SPEECH_STAMP_MAX}
     models = _speech_models(raw.get("models"), names)
-    if raw.get("provider") not in names and not (raw.get("provider") == "" and not keys and models):
+    if not keys and not models:
         return None
-    if any(name not in names or not isinstance(key, str) or not SPEECH_KEY.fullmatch(key)
-           for name, key in keys.items()):
-        return None
-    if any(name not in names or not isinstance(when, str) or len(when) > SPEECH_STAMP_MAX
-           for name, when in refused.items()):
-        return None
-    return {"provider": raw["provider"], "keys": dict(keys), "refused": dict(refused),
-            **({"models": models} if models else {})}
+    provider = raw.get("provider")
+    if not (isinstance(provider, str) and provider in names):
+        provider = next(iter(keys), "")
+    return {"provider": provider, "keys": keys, "refused": refused, "models": models}
+
+
+# the names the warning line may show: a provider's name is a short lowercase
+# word, so a name in the file that is anything else is shown as "other"
+SPEECH_NAME_SHOWN = re.compile(r"[a-z][a-z0-9-]{0,19}")
+
+
+def _speech_faults(raw) -> dict:
+    """What of the speech section the board cannot read, as the fields of the
+    one warning line written at start: the kind of fault, and the names of the
+    providers it concerns (a name that is not a short lowercase word shows as
+    "other"), never a key, a mark's value or a model. {} when all of it reads."""
+    names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
+    faults: dict = {}
+    if speech_to_text is None:
+        faults["module"] = "speech_to_text.py is missing"
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        return {**faults, "section": "not an object"}
+    if not isinstance(raw.get("keys", {}), dict):
+        faults["section"] = "keys is not an object"
+
+    def shown(found) -> list:
+        return sorted({name if SPEECH_NAME_SHOWN.fullmatch(name) else "other" for name in found})
+
+    entries = {field: raw[field] for field in ("keys", "refused", "models") if isinstance(raw.get(field), dict)}
+    unlisted = [name for entry in entries.values() for name in entry if name not in names]
+    bad_keys = [name for name, key in entries.get("keys", {}).items()
+                if name in names and not (isinstance(key, str) and SPEECH_KEY.fullmatch(key))]
+    bad_marks = [name for name, when in entries.get("refused", {}).items()
+                 if name in names and not (isinstance(when, str) and len(when) <= SPEECH_STAMP_MAX)]
+    provider = raw.get("provider")
+    if provider not in (None, "") and not (isinstance(provider, str) and provider in names):
+        faults["in_use"] = "not a listed provider"
+    for field, found in (("unlisted", unlisted), ("unreadable_keys", bad_keys), ("unreadable_marks", bad_marks)):
+        if found:
+            faults[field] = shown(found)
+    return faults
 
 
 def _speech_store() -> dict | None:
-    """A copy of the kept speech section, or None."""
+    """What the board reads of the kept speech section (_speech_kept): a copy,
+    or None."""
     with _settings_lock:
-        kept = _settings_file().get("speech")
-        return ({**kept, "keys": dict(kept["keys"]), "refused": dict(kept["refused"]),
-                 "models": dict(kept.get("models", {}))} if kept else None)
+        return _speech_kept(_settings_file().get("speech"))
 
 
 def _speech_reading() -> dict | None:
@@ -22681,26 +22731,71 @@ def _speech_reading() -> dict | None:
     if speech_to_text is None or not speech_to_text.ws_client.available():
         return None
     with _settings_lock:
-        kept = _settings_file().get("speech")
+        kept = _speech_kept(_settings_file().get("speech"))
         return {"provider": kept["provider"]} if kept and kept["provider"] in kept["keys"] else None
 
 
-def _speech_change(change) -> bool:
-    """change(section) on a copy of the kept section ({provider: "", keys: {},
-    refused: {}, models: {}} when none is kept), saved when it returns the
-    section and left alone when it returns None. A section left with no key and
-    no model goes from the file whole, and one with no model has no models
-    field, so the file is as an old board wrote it. Whether it saved."""
+SPEECH_ENTRIES = ("keys", "refused", "models")      # the lists of entries, each a provider's name to its value
+
+
+def _speech_written(record: dict, read: dict, section: dict) -> dict | None:
+    """The section as the file has it (record) with only what a change did to
+    the reading of it (read, then section): an entry set or removed, and the
+    provider in use only when the change picked another than the reading's. A
+    key set or removed takes its refused mark with it. Every other entry,
+    readable or not, and every field this board does not know, stays as it
+    was. None when nothing is left to keep: no entry and no other field."""
+    out = {"provider": "", "keys": {}, "refused": {}, **record}
+    keyed = {name for name in read["keys"].keys() | section["keys"].keys()
+             if read["keys"].get(name) != section["keys"].get(name)}
+    for field in SPEECH_ENTRIES:
+        was, now = read[field], section[field]
+        touched = {name for name in was.keys() | now.keys() if was.get(name) != now.get(name)}
+        if field == "refused":
+            touched |= keyed
+        if not touched:
+            continue
+        entries = dict(out[field]) if isinstance(out.get(field), dict) else {}
+        for name in touched:
+            if name in now:
+                entries[name] = now[name]
+            else:
+                entries.pop(name, None)
+        out[field] = entries
+    if section["provider"] != read["provider"]:
+        out["provider"] = section["provider"]
+    if out.get("models") == {}:
+        del out["models"]       # no model picked: no models field, as an older board wrote it
+    if not any(out.get(field) for field in SPEECH_ENTRIES) and not set(out) - {"provider", *SPEECH_ENTRIES}:
+        return None
+    return out
+
+
+def _speech_change(change, replaces: bool = False) -> bool:
+    """change(section) on a copy of what the board reads of the kept section
+    ({provider: "", keys: {}, refused: {}, models: {}} when it reads none),
+    saved when it returns the section and left alone when it returns None.
+    Only what the change did is written into the section as the file has it
+    (_speech_written), so the entries this board cannot read go back as they
+    were. A section left with no entry goes from the file whole. A section
+    that cannot hold entries (not an object, or keys not an object) is left
+    as it is, unless replaces says the change is a key save, which writes a
+    section of its own. Whether it saved."""
     with _settings_lock:
         store = _settings_file()
-        kept = store.get("speech") or {"provider": "", "keys": {}, "refused": {}}
-        section = change({"provider": kept["provider"], "keys": dict(kept["keys"]),
-                          "refused": dict(kept["refused"]), "models": dict(kept.get("models", {}))})
+        record = store.get("speech")
+        if record is not None and not (isinstance(record, dict) and isinstance(record.get("keys", {}), dict)):
+            if not replaces:
+                return False
+            record = {}
+        read = _speech_kept(record) or {"provider": "", "keys": {}, "refused": {}, "models": {}}
+        section = change({"provider": read["provider"], **{field: dict(read[field]) for field in SPEECH_ENTRIES}})
         if section is None:
             return False
+        out = _speech_written(record or {}, read, section)
         new = {k: v for k, v in store.items() if k != "speech"}
-        if section["keys"] or section["models"]:
-            new["speech"] = {k: v for k, v in section.items() if k != "models" or v}
+        if out is not None:
+            new["speech"] = out
         _save_settings(new)
         return True
 
@@ -22711,7 +22806,7 @@ def _speech_keep(name: str, key: str) -> None:
         section["refused"].pop(name, None)
         section["provider"] = name
         return section
-    _speech_change(keep)
+    _speech_change(keep, replaces=True)
 
 
 def _speech_use(name: str) -> bool:
