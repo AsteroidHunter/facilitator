@@ -1146,9 +1146,6 @@ function tickClock(){
     document.getElementById("dn-time")!.textContent = time;
     document.getElementById("dn-date")!.textContent = date;
   }
-  // the document view's bar clock; the element is hidden in the board view
-  const dc = document.getElementById("docclock");
-  if (dc) dc.textContent = hr + ":" + String(n.getMinutes()).padStart(2, "0") + " " + ap;
 }
 
 // ---- workspaces and the trio (rail / goal box / task box) -----------------

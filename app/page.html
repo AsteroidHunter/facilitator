@@ -1077,13 +1077,12 @@
      with the bar's 41px taken off the top. */
   #docroot{display:none}
   body.docview #stage{display:none !important}
-  /* the bar keeps only its tabs in this view: the name label, the bar clock,
-     the sandbox word, the listener tag and the await
-     count all stay out. the big day block below is the only clock here */
+  /* the bar keeps only its tabs in this view: the name label, the listener
+     tag and the await count all stay out. the big day block below is the
+     only clock here */
   body.docview .live, body.docview .prog,
   body.docview #editbtn, body.docview #bgpick,
   body.docview .name{display:none !important}
-  #docclock, #docmock{display:none}
 
   /* the document view's own paper: one warm near-white behind the typed page.
      the board's paper and its star field are untouched, since every rule here
@@ -1311,8 +1310,6 @@
   <span id="tabbar"></span>
   <span id="projnote"></span>
   <span class="name" id="boardname">facilitator</span>
-  <span class="clock" id="docclock"></span>
-  <span id="docmock">sandbox</span>
   <span class="live"><span class="dot" id="dot"></span><span id="livetext">idle</span></span>
   <span class="prog" id="prog"></span>
   <button id="editbtn" aria-label="edit layout" data-tip="Edit Layout">✎</button>
@@ -2632,9 +2629,6 @@ function tickClock(){
     document.getElementById("dn-time").textContent = time;
     document.getElementById("dn-date").textContent = date;
   }
-  // the document view's bar clock; the element is hidden in the board view
-  const dc = document.getElementById("docclock");
-  if (dc) dc.textContent = hr + ":" + String(n.getMinutes()).padStart(2, "0") + " " + ap;
 }
 
 // ---- workspaces and the trio (rail / goal box / task box) -----------------
