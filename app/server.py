@@ -1712,9 +1712,7 @@ Endpoints:
                                most 200 characters and never empty, work 2000;
                                null or blank clears work), email an address or
                                null, emailYes true or false, timeZone an IANA
-                               name the page read off the Mac. An agent, which
-                               the profile once held, is accepted and dropped,
-                               so a page from before still saves. A yes needs
+                               name the page read off the Mac. A yes needs
                                an email, and clearing the email takes the yes
                                with it. Every field is checked before anything
                                is kept, and a refusal is a 400 naming the field
@@ -23440,9 +23438,8 @@ def _post_profile(q: Query, text: str):
         changes = json.loads(text) if text else None
     except ValueError:
         changes = None
-    # agent is no longer part of the profile; a write that still has it is taken and the value dropped
     if not isinstance(changes, dict) or not changes or \
-            not set(changes) <= {"name", "email", "emailYes", "work", "agent", "timeZone"}:
+            not set(changes) <= {"name", "email", "emailYes", "work", "timeZone"}:
         return 400, {"error": "bad profile"}
     new = {}
     for key, cap in PROFILE_TEXT_MAX.items():
