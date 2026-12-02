@@ -184,7 +184,7 @@ test("the card fills the phone from a thin top margin down to the row of buttons
         width: innerWidth, height: innerHeight,
         sink: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sink")),
         visible: [...document.querySelectorAll("article.box")].filter(b => getComputedStyle(b).display !== "none").length,
-        nothingElse: !document.querySelector("#magic1, #magic2, #magic3, #qchat, #clockbox, #tabbar"),
+        nothingElse: !document.querySelector("#magic1, #magic2, #magic3, #qchat, #datebar, #tabbar"),
       };
     });
     assert.equal(shape.projects.length, 2, "one row per project lane in the list");

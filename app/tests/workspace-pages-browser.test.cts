@@ -276,7 +276,7 @@ test("the plus makes a blank page in the same project and opens it at once", asy
     // truly blank: nothing of the board is drawn or reachable, and the card is
     // still there underneath, untouched
     const gone = await page.evaluate(() => {
-      const names = ["stage", "tickets", "magic1", "magic2", "magic3", "clockbox", "rail"];
+      const names = ["stage", "tickets", "magic1", "magic2", "magic3", "rail"];
       const shown = names.filter(id => {
         const el = document.getElementById(id);
         return el && getComputedStyle(el).visibility !== "hidden";

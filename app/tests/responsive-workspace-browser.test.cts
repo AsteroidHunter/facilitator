@@ -14,7 +14,7 @@ function scaleOf(matrix: string) { return Number(matrix.replace(/^matrix\(/, "")
 
 async function regionRects(page: import("puppeteer-core").Page) {
   return page.evaluate(() => {
-    const ids = ["clockbox", "tickets", "magic1", "main"];
+    const ids = ["tickets", "magic1", "main"];
     const out: Record<string, ResponsiveWorkspaceRect> = {};
     for (const id of ids) {
       const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
@@ -97,18 +97,18 @@ test("a growing height alone does not enlarge or move the board", async () => {
 });
 
 test("a region a user dragged low is still fully visible after fitting", async () => {
-  // main is normally the tallest region; drop the clock far down instead so the
+  // main is normally the tallest region; drop the ticket list far down instead so the
   // saved custom layout, not the default, drives the content foot.
   const { context, page } = await fx.openBoard(
-    { "pos.facilitator.clockbox": JSON.stringify({ x: 40, y: 860 }) },
+    { "pos.facilitator.tickets": JSON.stringify({ x: 40, y: 860 }) },
     { width: 1440, height: 820 });
   try {
     const rects = await page.evaluate(() => {
-      const c = document.getElementById("clockbox")!.getBoundingClientRect();
-      return { clockBottom: c.bottom };
+      const c = document.getElementById("tickets")!.getBoundingClientRect();
+      return { listBottom: c.bottom };
     });
-    assert.ok(rects.clockBottom <= 820 + 0.5,
-      `a low custom region must be fit into view, clock bottom was ${rects.clockBottom}`);
+    assert.ok(rects.listBottom <= 820 + 0.5,
+      `a low custom region must be fit into view, list bottom was ${rects.listBottom}`);
   } finally { await context.close(); }
 });
 
@@ -175,7 +175,7 @@ async function twoPaneSnap(page: import("puppeteer-core").Page) {
       navShown: nav && getComputedStyle(nav).display !== "none",
       navText: nav ? nav.textContent : null,
       paneStored: localStorage.getItem("pane.facilitator"),
-      main: rectOf("main"), magic2: rectOf("magic2"), clock: rectOf("clockbox"),
+      main: rectOf("main"), magic2: rectOf("magic2"), list: rectOf("tickets"),
     };
   });
 }
@@ -186,7 +186,7 @@ test("two-pane shows left+middle with an arrow; the right column waits off-scree
     const s = await twoPaneSnap(page);
     assert.equal(s.mode, "twopane");
     assert.equal(s.navShown, true, "the pan arrow should be offered when right content exists");
-    assert.ok(s.main.fullyOn && s.clock.fullyOn, "left+middle should be fully visible in the first pane");
+    assert.ok(s.main.fullyOn && s.list.fullyOn, "left+middle should be fully visible in the first pane");
     assert.equal(s.magic2.onScreen, false, "the right column should be off-screen in the first pane");
   } finally { await context.close(); }
 });

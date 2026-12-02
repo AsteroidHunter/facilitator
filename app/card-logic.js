@@ -2488,11 +2488,31 @@ function composeShow(id, el){
   if (el.field && el.field.refreshPlaceholder) el.field.refreshPlaceholder();
   else el.ta.placeholder = line;
 }
-// a send on the card: its box takes the next line now, before the board has counted the message
-function composeTurn(id, el){
+// the sends of this page that moved a line at the press and have not been stepped back (an
+// item of the sent panel on the Mac board, an operation on the phone): a send is stepped back
+// once however many ways it can end, and one made before a reload, which moved nothing on
+// this page, never is
+const composeTurned = new WeakSet();
+// a send on the card: its box takes the next line now, before the board has counted the
+// message. send is the page's own record of the message, when it has one by now
+function composeTurn(id, el, send){
   const key = String(id == null ? "" : id);
   composeOwn[key] = composeCount(key) + 1;
+  if (send) composeTurned.add(send);
   composeShow(id, el);
+}
+// the send's record, for a page that has it only after the press moved the line
+function composeMark(send){ composeTurned.add(send); }
+// a send that moved its card's line at the press will not reach the board's count: it was
+// taken back, the board refused it, or its words came to nothing. the page's count goes down
+// by that one, never below the board's own, so the line is the one the board's count gives
+// again, and other sends of the card still out keep their places. el is the card's box on
+// this page, when it has one
+function composeBack(id, el, send){
+  if (!composeTurned.delete(send)) return;
+  const key = String(id == null ? "" : id), left = composeCount(key) - 1;
+  if (left > (composeBoard[key] || 0)) composeOwn[key] = left; else delete composeOwn[key];
+  if (el) composeShow(key, el);
 }
 // ---- the words a card's row was left holding ------------------------------------
 // what is typed in a card's row and not sent is kept in this browser's
@@ -4108,15 +4128,14 @@ function pickInRow(state, project){
 // the smallest and largest a box may be dragged to, in whole grid cells (one
 // cell is a step, 5.76 stage pixels, half the star pitch; the stage is 250 by
 // 156 cells). the conversation card starts at 90 by 133, the ticket list at 63
-// by 89, the spotify box at about 49 by 22 and the clock at 38 by 18 (the
-// layout mock's, m1330). a box not named here keeps the plain four-cell floor
-// and no ceiling. these are starting numbers, meant to be tuned, and the same
-// sizes they were in the old 11.52 cells, so every one is the old number doubled
+// by 89 and the spotify box at about 49 by 22 (the layout mock's). a box
+// not named here keeps the plain four-cell floor and no ceiling. these are
+// starting numbers, meant to be tuned, and the same sizes they were in the old
+// 11.52 cells, so every one is the old number doubled
 const RESIZE_LIMITS = {
   main:     { minW: 60, maxW: 140, minH: 80, maxH: 152 },   // the conversation card
   tickets:  { minW: 44, maxW: 92,  minH: 32, maxH: 126 },   // no taller than the card starts
   magic1:   { minW: 32, maxW: 80,  minH: 16, maxH: 48 },    // the spotify box
-  clockbox: { minW: 28, maxW: 68,  minH: 14, maxH: 32 },
 };
 // one step of an edge-handle drag, as pure arithmetic: s is the box when the
 // grab began (left, top, w, h and the snapped far edges right and bottom, all
@@ -7910,6 +7929,7 @@ function sentAway(el, item){
   syncSent(el, el.sentItems);
   draftSave(draftCardOf(el));
   sendHoldDone(sentBox(item), item.op, false);
+  composeBack(sentBox(item), el, item);   // the board never counts it: the box's line goes back
 }
 function sentSettled(el){
   el.sendsOut = Math.max(0, (el.sendsOut || 0) - 1);
@@ -7972,6 +7992,9 @@ function sentFailed(el, item, refused){
   sentSettled(el);
   syncSent(el, el.sentItems);
   sendHoldDone(sentBox(item), item.op, false);   // not sent: the card is back as the board has it
+  // the board's no is final: it will never count the message, so the box's line goes back now.
+  // any other failure leaves it open whether the board has it, and waits for the cross
+  if (refused) composeBack(sentBox(item), el, item);
   // a button of the Stopped box the board turned down is not answered: its buttons are live again
   if (refused && item.pick) stepPickClear(item.pick.card, item.pick.step);
 }
@@ -8020,6 +8043,7 @@ function sentBack(el, item){
     el.ta.value = draft.trim() ? draft.trimEnd() + "\n\n" + item.text : item.text;
     el.tick();
   }
+  composeBack(sentBox(item), el, item);   // taken back: the board never counts it, so the box's line goes back
   draftSave(draftCardOf(el));
   syncSent(el, el.sentItems);
 }

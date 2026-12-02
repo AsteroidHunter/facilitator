@@ -132,7 +132,7 @@ function board() {
     el("textarea", { class: "ta" }));
   const cards: Record<string, Element> = { a1: card("a1"), a2: card("a2"), b1: card("b1", true), b2: card("b2"), c1: card("c1") };
   const stage = el("div", { id: "stage" },
-    el("div", { id: "leftcol" }, el("div", { id: "clockbox" }, "12:00")),
+    el("div", { id: "leftcol" }, el("section", { id: "wsl" }, el("div", { id: "wslist" }))),
     el("div", { id: "tickets" }, el("div", { id: "tiklist" }, el("div", { class: "trow" }, "row"))),
     el("section", { id: "magicbox" }, el("div", { class: "mbbody" }, el("iframe", { class: "mbframe" }))),
     el("main", {},
@@ -163,7 +163,7 @@ test("the copy leaves the hidden cards out and keeps the card on show with its s
     assert.equal(counts.scrollReads.get(n) || 0, 0, "read the scroll of a hidden card");
   }
   // every other part of the stage is there, in its place
-  assert.deepEqual(ids(copy), ["stage", "leftcol", "clockbox", "tickets", "tiklist", "magicbox",
+  assert.deepEqual(ids(copy), ["stage", "leftcol", "wsl", "wslist", "tickets", "tiklist", "magicbox",
     "rail", "sections", "box-b1", "rv-b1", "carousel"]);
   const buckets = copy.querySelectorAll("*").filter(e => e.className === "bucket");
   assert.equal(buckets.length, 2);
