@@ -113,7 +113,7 @@ test("a row is a name, a bar and a percent, and the box has nothing else in it",
   assert.equal(panel.className, "tk-panel lm-box", "the token panel's own box");
   assert.deepEqual(panel.children.map(r => r.className), ["lm-title", ...Array(4).fill("lm-row"), "lm-updated"],
                    "the title, four rows and the faint line under them");
-  assert.equal(panel.children[0].textContent, "Usage Limits");
+  assert.equal(panel.children[0].textContent, "Usage limits");
   const lines = panel.children.slice(1, 5);
   assert.deepEqual(lines.map(r => r.children.map(c => c.className)), Array(4).fill(["lm-name", "lm-bar", "lm-pct"]));
   assert.deepEqual(lines.map(r => r.children[0].textContent),
@@ -126,7 +126,7 @@ test("a row is a name, a bar and a percent, and the box has nothing else in it",
   // the title and nothing else above the rows: no subtitle, legend, reset time,
   // status sentence or icon; an answer that does not say when it was taken
   // leaves the faint line empty
-  assert.equal(root.textContent, "Usage LimitsClaude 5-hour23%Claude weekly41%Codex 5-hour7%Codex weekly88%");
+  assert.equal(root.textContent, "Usage limitsClaude 5-hour23%Claude weekly41%Codex 5-hour7%Codex weekly88%");
   assert.equal(panel.children[5].textContent, "");
   assert.ok(!walk(root).some(n => ["SVG", "IMG", "H1", "H2", "H3", "BUTTON"].includes(n.tagName)));
   assert.ok(!walk(root).some(n => /tk-(head|name|what|foot|legend|note|sum)/.test(n.className)));
@@ -138,10 +138,10 @@ test("a tool with no number has no rows, and with neither the box is hidden and 
   let answer: Partial<LimitsAnswer> = { codex: { five_hour: win(7), weekly: win(88) } };
   const box = W.limits(root, { load: async () => answer });
   await box.refresh();
-  assert.equal(root.textContent, "Usage LimitsCodex 5-hour7%Codex weekly88%");
+  assert.equal(root.textContent, "Usage limitsCodex 5-hour7%Codex weekly88%");
   answer = { claude: { weekly: win(41) } };
   await box.refresh();
-  assert.equal(root.textContent, "Usage LimitsClaude weekly41%");
+  assert.equal(root.textContent, "Usage limitsClaude weekly41%");
   answer = {};
   await box.refresh();
   assert.equal(root.hidden, true);
@@ -199,7 +199,7 @@ test("the numbers last received are kept in the browser, and a fresh install sho
   let asked = 0;
   W.limits(later, { store, now: () => T0 + 90_000, load: () => { asked++; return new Promise(() => {}); } });
   assert.equal(later.hidden, false, "drawn as soon as the box is made");
-  assert.equal(later.textContent, "Usage LimitsClaude 5-hour23%Claude weekly41%Codex 5-hour7%Codex weekly88%Last updated 1 min ago");
+  assert.equal(later.textContent, "Usage limitsClaude 5-hour23%Claude weekly41%Codex 5-hour7%Codex weekly88%Last updated 1 min ago");
   assert.equal(asked, 0, "drawing from what was kept asks for nothing");
   // a store that cannot be read or written leaves the box as it would be without one
   for (const broken of [{ getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); } },
@@ -218,7 +218,7 @@ test("a window that ended while the numbers were kept is drawn as 0", () => {
   store.setItem(W.LIMITS_KEY, JSON.stringify({ at: T0, answer: { codex: { five_hour: { used: 55, resets: T0 / 1000 + 60 }, weekly: win(61) } } }));
   const root = makeRoot();
   W.limits(root, { store, now: () => T0 + 120_000, load: () => new Promise(() => {}) });
-  assert.equal(root.textContent, "Usage LimitsCodex 5-hour0%Codex weekly61%Last updated 2 min ago");
+  assert.equal(root.textContent, "Usage limitsCodex 5-hour0%Codex weekly61%Last updated 2 min ago");
 });
 
 test("the faint line counts from the server's fetch, on the server's clock, and ticks while the box is open", async () => {
@@ -322,21 +322,22 @@ test("the box asks for /limits and nothing else, and only the limits box does", 
 });
 
 // ---- the rules the pages carry ---------------------------------------------------------------
-test("the bars wear the token chart's colours: the line's colour for the fill, the heatmap's second tint for the track", async () => {
+test("the bars: the daily line's colour for the fill, a white track with a soft line", async () => {
   const W = widgets();
   assert.equal(W.LIMIT_FILL, W.LINE, "the daily line's colour");
-  assert.equal(W.LIMIT_TRACK, W.PALETTE[2], "the heatmap's second tint");
   assert.equal(W.LIMIT_FILL, "#E0592B");
-  assert.equal(W.LIMIT_TRACK, "#FCD8C2");
+  assert.equal(W.LIMIT_TRACK, "#FFFFFF", "white, so an empty bar looks empty");
+  assert.equal(W.LIMIT_LINE, "#E2DDD5", "a soft line round it");
   const root = makeRoot();
   await W.limits(root, { store: null, load: async () => BOTH }).refresh();
   const bars = walk(root).filter(n => n.className === "lm-bar");
   assert.equal(bars.length, 4);
   for (const bar of bars) {
     assert.equal(bar.style.background, W.LIMIT_TRACK);
+    assert.equal(bar.style.borderColor, W.LIMIT_LINE);
     assert.equal(bar.children[0].style.background, W.LIMIT_FILL);
   }
-  // the sheet writes no colour of its own into the box: the bars' two colours come from the chart's
+  // the sheet writes no colour of its own into the box: the bars' colours come from the constants above
   const rules = rulesOf(SHEET).filter(r => r.selectors.some(s => s.startsWith(".lm-")));
   assert.ok(rules.length >= 6);
   for (const r of rules) for (const [k, v] of Object.entries(r.decls))
@@ -344,10 +345,11 @@ test("the bars wear the token chart's colours: the line's colour for the fill, t
   const bar = declsFor(rules, ".lm-bar"), fill = declsFor(rules, ".lm-fill");
   assert.equal(fill.background, undefined);
   assert.equal(bar.background, undefined);
-  assert.equal(bar.border, "var(--edge) solid var(--line)", "the board's own edge round the track");
+  assert.equal(bar.border, "var(--edge) solid transparent", "the board's own edge round the track, its colour set with the track's");
   assert.equal(rules.find(r => r.selectors.includes(".lm-fill"))!.decls.transition, "width .7s var(--gentle)",
                "a bar moves to its new width smoothly");
   assert.equal(declsFor(rules, ".lm-pct")["min-width"], "4ch", "the track does not move when the digits change");
+  assert.equal(declsFor(rules, ".lm-pct")["font-weight"], "500", "the percent in medium weight");
   assert.match(SHEET, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.lm-fill\{transition:none\}/);
   // the pages' own rules for the box carry no colour either, and no violet or accent anywhere near it
   const mine = rulesOf(styleBlocks(BOARD)).filter(r => r.selectors.some(s => /homelimits|homepair|homeside/.test(s)))
@@ -378,7 +380,7 @@ test("the title is set like the token panel's heading and takes the grid's whole
   assert.match(title.font, /^600 14px\/18px var\(--sans\)$/);
   assert.equal(title.color, name.color);
   assert.equal(title["grid-column"], "1 / -1");
-  assert.match(WIDGETS, /el\("span", "lm-title", "Usage Limits"\)/);
+  assert.match(WIDGETS, /el\("span", "lm-title", "Usage limits"\)/);
   assert.doesNotMatch(PHONE, /\.lm-title/, "the phone takes the shared rule as it is");
 });
 
@@ -557,7 +559,7 @@ test("on the board the gap between the two boxes is twice the board's medium gap
   }
 });
 
-test("the title reads Usage Limits in the token heading's face, on the board and on the phone, and the rows stay in their columns", async () => {
+test("the title reads Usage limits in the token heading's face, on the board and on the phone, and the rows stay in their columns", async () => {
   const read = () => {
     const token = document.querySelector("#home .tk-name")!, title = document.querySelector("#homelimits .lm-title")!;
     const face: (n: Element) => string = n => { const s = getComputedStyle(n); return [s.fontFamily, s.fontSize, s.fontWeight, s.lineHeight, s.color].join("|"); };
@@ -574,7 +576,7 @@ test("the title reads Usage Limits in the token heading's face, on the board and
       await openHome(page, BOTH);
       const r = await page.evaluate(read);
       const where = `${view.width}x${view.height}`;
-      assert.equal(r.text, "Usage Limits", where);
+      assert.equal(r.text, "Usage limits", where);
       assert.equal(r.titleFace, r.tokenFace, `${where}: the token heading's face, size, weight and colour`);
       assert.ok(Number(r.weight) >= 600, `${where}: bold`);
       assert.ok(Math.abs(r.inkOffset) <= 1, `${where}: stands where the token heading stands, ${r.inkOffset}`);
@@ -600,7 +602,7 @@ test("the title reads Usage Limits in the token heading's face, on the board and
     await page.waitForSelector("svg.tk-heat", { timeout: 15000 });
     await new Promise(r => setTimeout(r, 400));
     const r = await page.evaluate(read);
-    assert.equal(r.text, "Usage Limits", "phone");
+    assert.equal(r.text, "Usage limits", "phone");
     assert.equal(r.titleFace, r.tokenFace, "phone: the token heading's face, size, weight and colour");
     assert.ok(Number(r.weight) >= 600, "phone: bold");
     assert.ok(r.above, "phone: above the first row");
@@ -637,23 +639,20 @@ test("the two parts take no clicks of their own, and they are there only on home
   } finally { await context.close(); }
 });
 
-test("on the board the bars are the chart's colours in the browser's own paint", async () => {
+test("on the board the bars are a white track with a soft line and the chart's fill, in the browser's own paint", async () => {
   const { context, page } = await fx.openBoard(null, MAC[0]);
   try {
     await openHome(page, BOTH);
     const painted = await page.evaluate(() => {
       const bar = document.querySelector("#homelimits .lm-bar")!, fill = bar.querySelector(".lm-fill")!;
-      const probe = document.createElement("i");
-      probe.style.color = "var(--line)";
-      document.body.appendChild(probe);
-      const line = getComputedStyle(probe).color;
-      probe.remove();
+      const pct = document.querySelector("#homelimits .lm-pct")!;
       return { track: getComputedStyle(bar).backgroundColor, fill: getComputedStyle(fill).backgroundColor,
-               edge: getComputedStyle(bar).borderTopColor, line };
+               edge: getComputedStyle(bar).borderTopColor, pct: getComputedStyle(pct).fontWeight };
     });
     assert.equal(painted.fill, "rgb(224, 89, 43)", "the daily line's colour");
-    assert.equal(painted.track, "rgb(252, 216, 194)", "the heatmap's lightest tint");
-    assert.equal(painted.edge, painted.line, "the board's line colour round the track");
+    assert.equal(painted.track, "rgb(255, 255, 255)", "a white track");
+    assert.equal(painted.edge, "rgb(226, 221, 213)", "a soft line round it");
+    assert.equal(painted.pct, "500", "the percent in medium weight");
   } finally { await context.close(); }
 });
 
@@ -687,9 +686,10 @@ test("on the phone the box stands directly under the token panel, as wide as it,
       assert.equal(m.line, null, `${name}: the phone has no centre line`);
       const painted = await page.evaluate(() => {
         const bar = document.querySelector("#homelimits .lm-bar")!;
-        return { track: getComputedStyle(bar).backgroundColor, fill: getComputedStyle(bar.querySelector(".lm-fill")!).backgroundColor };
+        return { track: getComputedStyle(bar).backgroundColor, edge: getComputedStyle(bar).borderTopColor,
+                 fill: getComputedStyle(bar.querySelector(".lm-fill")!).backgroundColor };
       });
-      assert.deepEqual(painted, { track: "rgb(252, 216, 194)", fill: "rgb(224, 89, 43)" }, `${name}: the chart's colours on the phone too`);
+      assert.deepEqual(painted, { track: "rgb(255, 255, 255)", edge: "rgb(226, 221, 213)", fill: "rgb(224, 89, 43)" }, `${name}: the same bars on the phone too`);
     } finally { await context.close(); }
   }
 });
