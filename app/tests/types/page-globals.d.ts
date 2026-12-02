@@ -91,7 +91,6 @@ declare var activeProject: any;
 declare var appendOmniRowArt: any;
 declare var apply: any;
 declare var applySavedLayout: any;
-declare var applySplashFont: any;
 declare var arrowAgainFor: any;
 declare var attach: any;
 declare var autoNext: any;

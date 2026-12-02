@@ -335,7 +335,7 @@ test("the board page loads the same painter, keeps no copy of its own and still 
   assert.ok(include > 0, "the board page does not load the painter");
   const main = page.lastIndexOf('<script>', page.indexOf('// the turn off mark asks before it signs out'));
   assert.ok(main > include, "the painter is loaded after the page's own script");
-  for (const name of ["splashLayout", "splashHandleBox", "applySplashFont", "drawSplashHandle",
+  for (const name of ["splashLayout", "splashHandleBox", "drawSplashHandle",
                       "paintSplash", "isAppleHomeScreenTarget", "installStartupImage"]) {
     assert.equal(new RegExp(`function ${name}\\(`).test(page), false, `the board page keeps its own ${name}`);
   }
