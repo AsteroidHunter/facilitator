@@ -2488,11 +2488,31 @@ function composeShow(id: string, el: Partial<CardParts>){
   if (el.field && el.field.refreshPlaceholder) el.field.refreshPlaceholder();
   else el.ta.placeholder = line;
 }
-// a send on the card: its box takes the next line now, before the board has counted the message
-function composeTurn(id: string, el: Partial<CardParts>){
+// the sends of this page that moved a line at the press and have not been stepped back (an
+// item of the sent panel on the Mac board, an operation on the phone): a send is stepped back
+// once however many ways it can end, and one made before a reload, which moved nothing on
+// this page, never is
+const composeTurned = new WeakSet<object>();
+// a send on the card: its box takes the next line now, before the board has counted the
+// message. send is the page's own record of the message, when it has one by now
+function composeTurn(id: string, el: Partial<CardParts>, send?: object){
   const key = String(id == null ? "" : id);
   composeOwn[key] = composeCount(key) + 1;
+  if (send) composeTurned.add(send);
   composeShow(id, el);
+}
+// the send's record, for a page that has it only after the press moved the line
+function composeMark(send: object){ composeTurned.add(send); }
+// a send that moved its card's line at the press will not reach the board's count: it was
+// taken back, the board refused it, or its words came to nothing. the page's count goes down
+// by that one, never below the board's own, so the line is the one the board's count gives
+// again, and other sends of the card still out keep their places. el is the card's box on
+// this page, when it has one
+function composeBack(id: string | null | undefined, el: Partial<CardParts> | null | undefined, send: object){
+  if (!composeTurned.delete(send)) return;
+  const key = String(id == null ? "" : id), left = composeCount(key) - 1;
+  if (left > (composeBoard[key] || 0)) composeOwn[key] = left; else delete composeOwn[key];
+  if (el) composeShow(key, el);
 }
 // ---- the words a card's row was left holding ------------------------------------
 // what is typed in a card's row and not sent is kept in this browser's
@@ -7909,6 +7929,7 @@ function sentAway(el: Partial<CardParts>, item: SentItem){
   syncSent(el, el.sentItems);
   draftSave(draftCardOf(el));
   sendHoldDone(sentBox(item), item.op, false);
+  composeBack(sentBox(item), el, item);   // the board never counts it: the box's line goes back
 }
 function sentSettled(el: Partial<CardParts>){
   el.sendsOut = Math.max(0, (el.sendsOut || 0) - 1);
@@ -7971,6 +7992,9 @@ function sentFailed(el: Partial<CardParts>, item: SentItem, refused: boolean){
   sentSettled(el);
   syncSent(el, el.sentItems);
   sendHoldDone(sentBox(item), item.op, false);   // not sent: the card is back as the board has it
+  // the board's no is final: it will never count the message, so the box's line goes back now.
+  // any other failure leaves it open whether the board has it, and waits for the cross
+  if (refused) composeBack(sentBox(item), el, item);
   // a button of the Stopped box the board turned down is not answered: its buttons are live again
   if (refused && item.pick) stepPickClear(item.pick.card, item.pick.step);
 }
@@ -8019,6 +8043,7 @@ function sentBack(el: Partial<CardParts>, item: SentItem){
     el.ta!.value = draft.trim() ? draft.trimEnd() + "\n\n" + item.text : item.text;
     el.tick!();
   }
+  composeBack(sentBox(item), el, item);   // taken back: the board never counts it, so the box's line goes back
   draftSave(draftCardOf(el));
   syncSent(el, el.sentItems!);
 }

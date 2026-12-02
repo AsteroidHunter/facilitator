@@ -3559,6 +3559,7 @@ async function doSend(id: string, opts: DeskSendOpts){
     queueFatCaret();
     const item = sentLaunch(el, typed, deskRoute(id, dictated, false) + (dictated ? sentFromQuery(from) : ""), dictated,
       { op: rec.op, pend: rec, durable: true, held: true, viaFrom: from });
+    composeMark(item);   // taken back or refused, it steps the line back
     rec.press = { place, followView, advance: opts.advance !== false };
     motion?.play();
     outboxAttached(rec);
@@ -3595,6 +3596,7 @@ async function doSend(id: string, opts: DeskSendOpts){
     queueFatCaret();
     item = sentLaunch(el, press.text, "/send?box=" + encodeURIComponent(id) + (press.dictated ? "&via=dictation" + sentFromQuery(press.from) : ""),
       press.dictated, { viaFrom: press.from });
+    composeMark(item);   // no words, taken back or refused, it steps the line back
     item.held = true;   // not tried until its last words are in
     motion?.play();
     if (came !== null) finish(came);
@@ -3643,6 +3645,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   // in place, and is a send of its own again only when the bubble is gone
   const stood = late && late.item && sentFill(el, late.item, text, dictated, route, from);
   const sentItem = stood && late!.item ? late!.item : sentLaunch(el, text, route, dictated, { viaFrom: from });
+  if (!late) composeMark(sentItem);   // taken back or refused, it steps the line back
   motion?.play();
   sentItem.landed = () => {
     if (sentItem.durable) outboxDone(sentItem.op!);   // the board has it: nothing of it is kept
@@ -8748,6 +8751,7 @@ function renderMiniCards(state: BoardReading){
           queueFatCaret();
           const item = sentLaunch(stands, press.text, "/send?box=" + encodeURIComponent(b.id) +
             "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
+          composeMark(item);   // taken back or refused, it steps the line back
           item.held = true;   // not tried until the send ahead of it has gone
           motion?.play();
           return new Promise<boolean | null>(resolve => outboxWhenClear(b.id, () => { resolve(fire({ held, words: "", place, item })); }));
@@ -8774,6 +8778,7 @@ function renderMiniCards(state: BoardReading){
             if (stands){
               item = sentLaunch(stands, press.text, "/send?box=" + encodeURIComponent(b.id) +
                 "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
+              composeMark(item);   // no words, taken back or refused, it steps the line back
               item.held = true;   // not tried until its last words are in
               motion?.play();
               if (came !== null) finish(came);
@@ -8819,7 +8824,7 @@ function renderMiniCards(state: BoardReading){
         const sentItem = stood && late!.item ? late!.item : sentLaunch(own, text, route, dictated, { viaFrom: from });
         if (!late){
           ta.value = ""; own.tick();
-          composeTurn(b.id, own);   // and so does a send from the small card
+          composeTurn(b.id, own, sentItem);   // and so does a send from the small card
         }
         motion?.play();
         try {
