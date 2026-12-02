@@ -4907,6 +4907,37 @@ async function finishingPage(box: any, platform: string) {
   assert.equal(compose.dictated(box), false, "nothing dictated is in the box");
   return { page, compose, end };
 }
+test("a Space held into the reply box while a listening ends types nothing, and a quick tap types its one space", async () => {
+  for (const platform of ["phone", "mac"]) {
+    await plainBox(async box => {
+      const { page, compose } = await finishingPage(box, platform);
+      const was = compose.calls.filter((c: any) => c[0] === "untype").length;   // the first hold took its own back
+      const untyped = () => compose.calls.filter((c: any) => c[0] === "untype").length - was;
+      // held: the press types its space (the browser's doing), its repeats are kept, and past HOLD_MS the space is taken back
+      const down = key(" ");
+      page.keydown(down);
+      assert.equal(down.prevented, false, platform + ": the press itself types as any press does");
+      box.type(" ");
+      page.clock.advance(100);
+      for (let i = 0; i < 9; i++) {
+        const again = key(" ", { repeat: true });
+        page.keydown(again);
+        assert.equal(again.prevented, true, platform + ": a held Space's repeat types nothing");
+        page.clock.advance(100);
+      }
+      assert.equal(untyped(), 1, platform + ": past HOLD_MS the press's own space is taken back, once");
+      page.keyup(key(" "));
+      await settle();
+      // a tap: let go before HOLD_MS, its one space stays
+      page.keydown(key(" "));
+      box.type(" ");
+      page.clock.advance(D.HOLD_MS / 2);
+      page.keyup(key(" "));
+      page.clock.advance(D.HOLD_MS);
+      assert.equal(untyped(), 1, platform + ": a quick tap keeps its one space");
+    });
+  }
+});
 test("a send pressed while the last words are on their way, with nothing dictated in the box, is dictated from the press", async () => {
   await plainBox(async box => {
     box.type("typed first ");

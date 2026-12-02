@@ -5870,6 +5870,8 @@ function answeredInk(stack: Element){
   const scale = sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
   const range = document.createRange();
   const boxes: { top: number; bottom: number; text?: boolean; head?: boolean }[] = [];
+  const wraps = stack.querySelectorAll(".codeblockwrap");
+  const soleBlock = wraps.length === 1 && (stack.textContent || "").trim() === (wraps[0].textContent || "").trim();
   const walk: (node: Node) => void = node => {
     for (const child of node.childNodes as NodeListOf<ChildNode & MaybeElement>){
       if (child.nodeType === 3){
@@ -5887,6 +5889,11 @@ function answeredInk(stack: Element){
           const head = !!stack.firstElementChild && stack.firstElementChild.firstElementChild === child;
           const air = head ? parseFloat(getComputedStyle(child as Element).marginBottom) || 0 : 0;
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale + air, head });
+        } else if (child.classList!.contains("codeblockwrap") && child.getAttribute!("data-lines") === "1" && soleBlock){
+          // a bubble of nothing but one one-line code block stands as tall as the block, its own padding
+          // and all: its text alone would leave the bubble cut at the line, short of the block's lower edge
+          const r = child.getBoundingClientRect!();
+          if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale, text: true });
         } else if (ANSWERED_SEEN.has(child.tagName!.toUpperCase())){
           const r = child.getBoundingClientRect!();
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale });

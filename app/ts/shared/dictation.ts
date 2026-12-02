@@ -2346,7 +2346,7 @@
     // Mac's question about the microphone takes the focus as it comes up), or when
     // the question's answer did on the phone (mic, above): its repeats come back until it
     // is let go, and type nothing; a new press clears it
-    let stopper = false;
+    let stopper = false, lateTimer = 0;
     const keydown = (event: KeyboardEvent) => {
       // the Space key's trail: only Space, before anything below can return
       if (isSpace(event)) keys.down(event.repeat === true, space.state() === "idle" && plainSpace(event) && !event.repeat);
@@ -2357,6 +2357,22 @@
       if (space.state() === "idle" && talk.state() !== "idle") {
         // a hold of the paperclip or the reply box is on: another key typed stops it
         if (!MODIFIERS.has(event.key)) stopAll("key");
+        // a plain Space pressed into a reply box while a listening is still on or ending cannot start
+        // a hold, and its repeats would type a space each: they type nothing until it is let go, and
+        // the press's own first space is taken back once it is held past HOLD_MS, as a hold does. a
+        // quick tap keeps its one space
+        if (plainSpace(event) && !event.repeat) {
+          const to = page.focusedBox();
+          const field = to ? to.ta as HTMLTextAreaElement : null;
+          if (to && field && field.selectionStart === field.selectionEnd) {
+            stopper = true;
+            if (lateTimer) clock.cancel(lateTimer);
+            lateTimer = clock.wait(HOLD_MS, () => {
+              lateTimer = 0;
+              if (stopper) compose().unType(to.ta, " ");
+            });
+          }
+        }
         return;
       }
       // a held space's repeat is a fresh press, where the audio can be started
@@ -2365,7 +2381,7 @@
       space.keydown(event);
     };
     const keyup = (event: KeyboardEvent) => {
-      if (isSpace(event)) { keys.up(); stopper = false; }
+      if (isSpace(event)) { keys.up(); stopper = false; if (lateTimer) clock.cancel(lateTimer); lateTimer = 0; }
       space.keyup(event);
     };
     const clipOf = (event: Event) => {
