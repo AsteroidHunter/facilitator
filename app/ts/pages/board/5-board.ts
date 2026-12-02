@@ -1352,7 +1352,7 @@ function homeFitSoon(){
   homeFitFrame = requestAnimationFrame(() => { homeFitFrame = 0; homeFit(); });
 }
 window.addEventListener("resize", homeFitSoon);
-if (typeof ResizeObserver === "function"){
+{
   const watch = new ResizeObserver(homeFitSoon);
   watch.observe(homePair);
   watch.observe(homeListPart);
@@ -9523,7 +9523,7 @@ chimeShowSpeaker();
 
 function chimeEnsure(){
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
+    const AC = window.AudioContext;
     if (!chimeCtx && AC) chimeCtx = new AC();
     if (chimeCtx && chimeCtx.state !== "running") Promise.resolve(chimeCtx.resume()).catch(() => {});
   } catch (err) {}
@@ -9775,7 +9775,7 @@ function introDrop(){
 // browser holds back is closed, never resumed
 function introAudio(){
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
+    const AC = window.AudioContext;
     return AC ? new AC() : null;
   } catch (e) { return null; }
 }
@@ -11074,7 +11074,6 @@ try {
   const fsq = matchMedia("(display-mode: fullscreen)");
   const onFs = () => fsSettleArm();
   if (fsq.addEventListener) fsq.addEventListener("change", onFs);
-  else if (fsq.addListener) fsq.addListener(onFs);
 } catch (e) {}
 
 // the copy button on fenced blocks: one click puts the block's text on the
