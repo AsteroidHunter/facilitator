@@ -9879,10 +9879,7 @@ const P3_ICON = {
 };
 let p3For = null;    // the tab the panel is currently drawn for
 let p3Ext = null;    // the extension that answered last time, tried first next time
-let p3Src = null;    // and which of the two places it came from, for the same reason
 let p3Size = -1;     // bytes of what is on screen, which is how a redrawn plot is spotted
-let p3Look = 0;      // polls counted, so the lane folder gets looked at now and then
-                     // even while the pre-restart path is the one holding the panel up
 
 function panelBuild(){
   const host = document.getElementById("magic3");
@@ -9899,7 +9896,7 @@ function panelBuild(){
 }
 function panelClear(host){
   if (!host || !host._p3) return;   // already taken apart by a tab switch
-  p3Ext = null; p3Src = null; p3Size = -1;
+  p3Ext = null; p3Size = -1;
   host._p3.img.hidden = true;
   host._p3.img.removeAttribute("src");
   host._p3.stub.hidden = false;
@@ -9910,30 +9907,21 @@ function panelClear(host){
 // left looking exactly as it did before the panel existed
 function panelOff(host){
   if (!host || host.dataset.p3 !== "1") return;
-  p3For = null; p3Ext = null; p3Src = null; p3Size = -1;
+  p3For = null; p3Ext = null; p3Size = -1;
   host._p3 = null;
   delete host.dataset.p3;
   host.classList.remove("filled");
   host.textContent = "magic box 3";
 }
 // every place this tab's picture could be, in the order they get tried: the
-// lane's own internal folder first, all six extensions, and only after all of
-// those come up empty the old uploads path
-function panelSources(lane, sweep){
-  const list = P3_EXT.map(ext => ({ src: "lane", ext,
+// lane's own internal folder, all six extensions
+function panelSources(lane){
+  const list = P3_EXT.map(ext => ({ ext,
     url: "/laneimg/" + encodeURIComponent(lane) + "/panel." + ext }));
-  // PRE-RESTART PATH: the running server has no /laneimg route yet, so until it
-  // is restarted this is the only place it can read a panel picture from. these
-  // three lines can be deleted once the new route is live
-  for (const ext of P3_EXT)
-    list.push({ src: "uploads", ext,
-      url: "/uploads/panel-" + encodeURIComponent(lane) + "." + ext });
   // the one file that answered last time jumps to the front, so a panel that is
-  // already filled costs one request per poll rather than a dozen. on a sweep
-  // poll it stays in place instead, which is how a picture that turns up in the
-  // lane folder takes the panel back off the old path
-  const i = list.findIndex(c => c.src === p3Src && c.ext === p3Ext);
-  if (i > 0 && !sweep) list.unshift(list.splice(i, 1)[0]);
+  // already filled costs one request per poll rather than six
+  const i = list.findIndex(c => c.ext === p3Ext);
+  if (i > 0) list.unshift(list.splice(i, 1)[0]);
   return list;
 }
 async function panelPoll(){
@@ -9944,12 +9932,7 @@ async function panelPoll(){
   const host = panelBuild();
   if (!host || !host._p3) return;
   if (p3For !== activeProject){ p3For = activeProject; panelClear(host); }
-  // while the old path is the one answering, look through the lane folder in
-  // full every fifth poll (20s), so the lane folder still wins in the end
-  // without every poll paying for the whole list
-  p3Look++;
-  const sweep = p3Src === "uploads" && p3Look % 5 === 0;
-  for (const cand of panelSources(activeProject, sweep)){
+  for (const cand of panelSources(activeProject)){
     const r = await fetch(cand.url, { cache: "no-store" }).catch(() => null);
     // a switch away while the fetch was in the air took the panel apart behind
     // this poll: it is answering for the tab we just left, so it says nothing
@@ -9958,12 +9941,11 @@ async function panelPoll(){
     const blob = await r.blob().catch(() => null);
     if (!host._p3) return;
     if (!blob || !blob.size) continue;
-    const moved = cand.src !== p3Src;   // same size in the other place is still a different picture
-    p3Ext = cand.ext; p3Src = cand.src;
-    // swapped only when the bytes differ or the picture came from somewhere
-    // else, so a panel that has not changed is never rebuilt and never blinks
+    p3Ext = cand.ext;
+    // swapped only when the bytes differ, so a panel that has not changed is
+    // never rebuilt and never blinks
     // from its own address, which the server sandboxes; a blob: copy is this origin's
-    if (blob.size !== p3Size || moved){
+    if (blob.size !== p3Size){
       p3Size = blob.size;
       host._p3.img.src = cand.url + "?v=" + Date.now();
     }
