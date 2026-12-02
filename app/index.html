@@ -14979,14 +14979,13 @@ function leaveOnboarding(open){
 // the next task (deskYield), the way the whole reading was parsed as it arrived and drawn
 // after.
 //
-// Every card was once written out and read back for every reading, 25 to 60 ms of
-// copying on a board of 2,195 cards and most of the garbage collection after it, and every
-// card of the new reading was then drawn again, since no card was the one drawn last time.
-// An earlier measurement found that handing on copies kept from earlier polls made the draw
-// slower. That was of copies the draw read in full, a thousand cards made a second ago
-// reading slower than ones made a moment ago; the draw now reads none of the cards it has drawn
-// from the same object, and a frozen card stays a fast object (the cards parsed from the
-// board are, and Object.freeze keeps them so).
+// Every card was once written out and read back for every reading: 25 to 60 ms of copying
+// on a board of 2,195 cards and most of the garbage collection after it, and every card was
+// drawn again, since none was the one drawn last time. An earlier measurement found that
+// handing on copies kept from earlier polls made the draw slower: a thousand cards made a
+// second ago read slower than ones made a moment ago. That was a draw that read every card;
+// this one passes over a card it drew from the same object, and a frozen card stays a fast
+// object, as a card parsed from the board is.
 let deskHeld = null;   // { rev, epoch, run, reading, cards, order }, as the board sent it
 // a reading a hidden window kept and has not drawn (readState's keep): the next
 // reading drawn on screen is drawn whatever it brings (deskStill)

@@ -1830,8 +1830,8 @@ function tapAgain(last, at, x, y){
 function isStandingBox(id){ return id === "0" || id === "t0"; }
 
 // a green ticket: work is under way on the card. a done card the agent still
-// holds keeps its green, as its row keeps pulsing
-// a frozen card never changes, so its answer is kept with it; a copy the page writes into is read afresh
+// holds keeps its green, as its row keeps pulsing. a frozen card never changes, so
+// its answer is kept with it; a copy the page writes into is read afresh
 const greenKept = new WeakMap();
 function ticketGreen(b){
   const frozen = Object.isFrozen(b);

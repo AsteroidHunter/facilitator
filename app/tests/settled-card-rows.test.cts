@@ -94,6 +94,8 @@ class Node {
     return null;
   }
   scrollIntoView() {}
+  // a glide (glideFrom) plays on the row's own animation
+  animate(_frames: unknown, _options: unknown) { return { playState: "running" }; }
 }
 const h = (tag: string, className?: string, text?: string) => new Node(tag, className, text);
 const noop = () => {};
@@ -109,7 +111,9 @@ const sandbox: TicketLogicSandbox = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
-const { cardState, queueState, testReady, appendOmniRowArt, omniRowFace, questionRows, questionNode, shortAge, ticketTs } = sandbox;
+const { cardState, queueState, testReady, appendOmniRowArt, omniRowFace, questionRows, questionNode, shortAge, ticketTs, glideFrom } = sandbox;
+// the animations of the rows that glide (card-logic.js)
+const rowGlides: WeakMap<object, { playState: string }> = vm.runInContext("rowGlides", sandbox);
 
 const SPIN = ["|", "/", "-", "\\"];
 const CLOCK_TEXT = (el: { textContent: unknown }, text: string) => { el.textContent = text; };
@@ -125,9 +129,9 @@ function desktop(read: Record<string, number>) {
   const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-    "agentShown", "settledShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+    "agentShown", "settledShown", "glideFrom", "rowGlides", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
   )(Date, queueState, cardState, h, read, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady,
-    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
+    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown, glideFrom, rowGlides);
   const pane = new Node("div");
   return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view) };
 }

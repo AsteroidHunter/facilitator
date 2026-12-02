@@ -150,7 +150,7 @@ function paneRendererFrom(html: string, clock: { now: number }) {
     "Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask",
     "testReady", "appendOmniRowArt", "questionRows", "questionNode",
-    "agentShown", "settledShown", `${source}; return paintTicketPane;`,
+    "agentShown", "settledShown", "glideFrom", "rowGlides", `${source}; return paintTicketPane;`,
   )(
     DateStub, () => "queued", () => "queued", h, {}, shortAge, (b: Partial<BoardBox>) => b.agentTs || 0,
     () => "|", CLOCK_TEXT, () => "todo", "m1", null,
@@ -158,6 +158,8 @@ function paneRendererFrom(html: string, clock: { now: number }) {
     // no question card among them: the row stands as it is
     () => new Map(), (row: unknown) => row, (shown: string | undefined, real: string | undefined) => shown ?? real ?? "",
     () => false,   // and no settled card
+    () => {},      // the rows that moved glide (glideFrom), which this does not draw
+    new WeakMap(),
   );
   return { paintTicketPane, pane };
 }
