@@ -626,12 +626,6 @@ Endpoints:
                                name other than the lane's agent's. The Omni
                                ticket's clock reads the current request's work
                                time (see hidden tickets)
-  POST /ping?box=ID         -> kept for agents from before the lane rule: it
-                               changes nothing on the card and, like any
-                               request an agent makes on its lane's cards,
-                               keeps the lane in touch (on a lane whose
-                               operator sends /live-work that no longer
-                               matters to a card's green)
   POST /testing?box=ID&v=1|0 -> raise or lower the ready-to-test marker: a
                                durable per-card flag the agent sets once a
                                delivered change is actually available for the
@@ -4305,7 +4299,7 @@ _lane_start = time.monotonic()
 # it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
 LANE_ROUTES = {
     "/ack": "project", "/fresh": "project", "/unread": "project", "/create": "project",
-    "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
+    "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/title": "box",
     "/testing": "box", "/settle": "box", "/unsettle": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
     "/context": "box", "/link": "from", "/nest": "box", "/unnest": "box",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
@@ -19556,18 +19550,6 @@ def _post_worker_card_take(q: Query, text: str):
         return 200, {"ok": True, "box": bid}
 
 
-def _post_ping(q: Query, text: str):
-    # the old per-card heartbeat, kept so an agent from before the
-    # lane rule keeps working: the request is its lane's agent in
-    # touch like any other (LANE_ROUTES), and the card is left as it is
-    bid = q.one("box")
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": "bad box"}
-        return 200, {"ok": True, "bg": bool(box.get("flag"))}
-
-
 def _post_testing(q: Query, text: str):
     # The ready-to-test marker: an explicit per-card flag the agent raises once a
     # delivered change is actually available for the reader to try, and lowers by
@@ -25914,7 +25896,6 @@ ROUTES = [
     Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
     Route("/headless", _state_endpoint(_with_op(_post_headless, "headless"), "text"), methods=["POST"]),
     Route("/request", _state_endpoint(_with_op(_post_request, "request"), "text"), methods=["POST"]),
-    Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),
     Route("/settle", _state_endpoint(_with_op(_post_settle, "settle"), "text"), methods=["POST"]),
     Route("/unsettle", _state_endpoint(_with_op(_post_unsettle, "unsettle"), "text"), methods=["POST"]),
