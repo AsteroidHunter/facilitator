@@ -43,9 +43,10 @@ real services, and each key is an obviously fake one made for the run.
              refusal, with the flag kept so the next hold says why
   file       each entry of a settings.json speech section is read on its own: the
              keys that read work beside one that does not (a service this board
-             does not list, a stray space), the section is held as the file has it
-             and every save writes it back as it was except the entry the change
-             set or removed, a key save for one service leaves every other entry,
+             does not list, a stray space), the service in use whose own key does
+             not read keeps speech on so a hold is told no-key, the section is held
+             as the file has it and every save writes it back as it was except
+             the entry the change set or removed, a key save for one service leaves every other entry,
              a section that cannot hold entries is carried whole until a key save
              replaces it, and one warning line at start names the services and
              never a key; an old file without a section reads as no key
@@ -2274,8 +2275,13 @@ class SettingsKeptWhole(unittest.TestCase):
         stale = {"provider": "cartesia", "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY,
                                                  "deepgram": THIRD_KEY}, "refused": {}}
         self.begin(stale)
+        self.assertEqual(self.b.call("GET", "/speech")[1]["provider"], "cartesia")
         self.assertEqual(self.b.call("GET", "/speech")[1]["providers"][0]["key"], False)
         self.assertEqual(self.b.call("GET", "/speech")[1]["providers"][1]["key"], True)
+        # the service in use with the unread key: speech stays on, and a hold is told to add the key (no-key)
+        self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
+        self.assertEqual(self.b.call("GET", "/m/state")[1]["speech"], {"provider": "cartesia"})
+        self.assertEqual(self.b.call("POST", "/speech/start?box=m1"), (409, {"kind": "no-key"}))
         self.assertEqual(self.b.add_key(), (200, {"ok": True}))
         self.assertEqual(self.b.settings()["speech"],
                          {"provider": "cartesia", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY,
@@ -2336,11 +2342,13 @@ class SettingsFile(unittest.TestCase):
         good = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
         whole = {**good, "models": {}}
         nothing = None
+        # the service in use stays in use with its key unread, so a hold says to add the key rather than nothing
+        unread = {**whole, "keys": {}}
         for speech, reads in (("text", nothing), ([], nothing), (5, nothing), ({}, nothing),
                               ({**good, "keys": []}, nothing),
-                              ({**good, "keys": {"cartesia": 5}}, nothing),
-                              ({**good, "keys": {"cartesia": "has a space"}}, nothing),
-                              ({**good, "keys": {"cartesia": ""}}, nothing),
+                              ({**good, "keys": {"cartesia": 5}}, unread),
+                              ({**good, "keys": {"cartesia": "has a space"}}, unread),
+                              ({**good, "keys": {"cartesia": ""}}, unread),
                               ({**good, "keys": {"nobody": KEY}}, nothing),
                               # one entry that does not read costs the others nothing
                               ({**good, "provider": "nobody"}, whole),
@@ -2601,11 +2609,12 @@ class SettingsFile(unittest.TestCase):
         self.read({"provider": "assemblyai", "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY}, "refused": {}})
         self.assertEqual(self.S._speech_store()["keys"], {"assemblyai": ASSEMBLY_KEY})
         self.assertEqual(self.S._speech_reading(), {"provider": "assemblyai"})
-        # and the service in use is one whose key does not read: it stays the one in use, so speech is off until a
-        # person picks the other (a key that reads), which the file then holds
+        # and the service in use is one whose key does not read: it stays the one in use and speech stays on, so a
+        # hold says to add its key in Settings (the start answers no-key), until a person adds it or picks the other
+        # (a key that reads), which the file then holds
         self.read({"provider": "cartesia", "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY}, "refused": {}})
         self.assertEqual(self.S._speech_store()["provider"], "cartesia")
-        self.assertIsNone(self.S._speech_reading())
+        self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
         self.assertFalse(self.S._speech_use("cartesia"))                    # no key that reads for it
         self.assertTrue(self.S._speech_use("assemblyai"))
         self.assertEqual(self.S._speech_reading(), {"provider": "assemblyai"})

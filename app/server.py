@@ -22631,28 +22631,31 @@ def _speech_models(raw, names) -> dict:
 
 def _speech_kept(raw) -> dict | None:
     """What the board reads of the speech section as the file has it, entry by
-    entry, or None when it reads no key and no model: {provider, keys, refused,
-    models}. A key counts when its provider is one in PROVIDERS and its value
-    passes SPEECH_KEY; a refused mark when its provider is listed and its value
-    is a short text; a model by _speech_models. The provider in use is the one
-    the section names when PROVIDERS lists it (a value that is not text reads
-    as not listed), otherwise the first provider with a key that reads, as
-    Remove picks one. An entry that does not read is left out and costs the
-    ones beside it nothing; it stays in the file (_speech_change)."""
+    entry, or None when it reads no key and no model and the provider in use
+    has no key in the file: {provider, keys, refused, models}. A key counts
+    when its provider is one in PROVIDERS and its value passes SPEECH_KEY; a
+    refused mark when its provider is listed and its value is a short text; a
+    model by _speech_models. The provider in use is the one the section names
+    when PROVIDERS lists it (a value that is not text reads as not listed),
+    otherwise the first provider with a key that reads, as Remove picks one;
+    one whose own key does not read stays in use (_speech_reading). An entry
+    that does not read is left out and costs the ones beside it nothing; it
+    stays in the file (_speech_change)."""
     names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
     if not isinstance(raw, dict):
         return None
-    keys, refused = raw.get("keys"), raw.get("refused")
-    keys = {name: key for name, key in (keys if isinstance(keys, dict) else {}).items()
+    held, refused = raw.get("keys"), raw.get("refused")
+    held = held if isinstance(held, dict) else {}
+    keys = {name: key for name, key in held.items()
             if name in names and isinstance(key, str) and SPEECH_KEY.fullmatch(key)}
     refused = {name: when for name, when in (refused if isinstance(refused, dict) else {}).items()
                if name in names and isinstance(when, str) and len(when) <= SPEECH_STAMP_MAX}
     models = _speech_models(raw.get("models"), names)
-    if not keys and not models:
-        return None
     provider = raw.get("provider")
     if not (isinstance(provider, str) and provider in names):
         provider = next(iter(keys), "")
+    if not keys and not models and not (provider and provider in held):
+        return None
     return {"provider": provider, "keys": keys, "refused": refused, "models": models}
 
 
@@ -22706,12 +22709,19 @@ def _speech_reading() -> dict | None:
     """What /state and /m/state say of speech to text: {provider} while a key
     for the provider in use is kept and wsproto is installed, None otherwise.
     A key the provider refused mid-session still counts, so the next hold
-    says why (GET /speech has it as refused)."""
+    says why (GET /speech has it as refused), and so does one the file holds
+    for the provider in use that this board cannot read (a stray space, a
+    check a later release made stricter): the next hold says to add the key in
+    Settings (no-key), where GET /speech shows that provider with none, rather
+    than speech going off with nothing said."""
     if speech_to_text is None or not speech_to_text.ws_client.available():
         return None
     with _settings_lock:
-        kept = _speech_kept(_settings_file().get("speech"))
-        return {"provider": kept["provider"]} if kept and kept["provider"] in kept["keys"] else None
+        raw = _settings_file().get("speech")
+        kept = _speech_kept(raw)
+        held = raw.get("keys") if kept else None
+        return ({"provider": kept["provider"]}
+                if isinstance(held, dict) and kept["provider"] and kept["provider"] in held else None)
 
 
 SPEECH_ENTRIES = ("keys", "refused", "models")      # the lists of entries, each a provider's name to its value
