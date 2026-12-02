@@ -1654,7 +1654,7 @@
 .sp-pane .setrow.agentrow{display:block}
 .sp-pane .setrow.agentrow[hidden]{display:none}
 .agenttop{display:flex; align-items:center; justify-content:space-between; gap:20px}
-.agentslot{height:0; overflow:hidden}
+.agentslot{height:0}
 .agentslot[hidden]{display:none}
 .agentstate .tick{color:var(--green)}
 .agentsignin{flex:none; border:var(--edge) solid transparent; outline:none}
