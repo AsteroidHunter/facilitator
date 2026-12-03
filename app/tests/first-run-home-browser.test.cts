@@ -6,8 +6,8 @@
 // home page, white, with the folder picker. Adding a folder there makes the one
 // project tab. A board that already has projects (the old example content, which
 // an existing install still holds) opens on its board with its tabs and keeps
-// the cream paper, since its config has no background_default. Leaving home by
-// the plus on an empty board is not undone by the next poll.
+// the same white paper, the one colour of every board. Leaving home by the plus
+// on an empty board is not undone by the next poll.
 //
 // This launches its own headless Chrome. The fixture boards run on free ports and
 // never on 8877 or 8878; no window is opened.
@@ -26,7 +26,6 @@ const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const WHITE = "rgb(255, 255, 255)";
-const CREAM = "rgb(245, 244, 241)";
 const COPIED = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
                 "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js",
                 "card-tokens.css"];
@@ -163,7 +162,6 @@ test("the example files name no lane and no card", async () => {
   const seed = JSON.parse(await readFile(path.join(ROOT, "seed.example.json"), "utf8"));
   assert.deepEqual(config.lanes, []);
   assert.deepEqual(config.navigator_lanes, []);
-  assert.equal(config.background_default, "#ffffff");
   assert.equal(config.app_fullscreen, true);
   assert.deepEqual(seed.items, []);
 });
@@ -250,14 +248,14 @@ test("the plus on an empty board starts a new project and home does not come bac
   }
 });
 
-test("a board that already has projects opens on its board, with its tabs and its own paper", async () => {
+test("a board that already has projects opens on its board, with its tabs and the same white paper", async () => {
   const { page, context } = await openBoard(boards.existing);
   try {
     const got = await facts(page);
     assert.equal(got.home, false, "an existing board opened on the home page");
     assert.equal(got.tabs.length, 2, "tabs: " + got.tabs.join(", "));
     assert.match(got.tabs[0], /facilitator/i);
-    assert.equal(got.background, CREAM, "a config without background_default changed colour");
+    assert.equal(got.background, WHITE, "an existing board's paper is not the one colour of every board");
     assert.equal(got.homeKey, null);
     assert.deepEqual(page.errors, []);
   } finally {

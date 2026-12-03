@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { app } = require("electron");
-const { chooseProfile, layoutOf } = require("./pure/profile");
+const { chooseProfile, layoutOf, debugSwitchesRemoved } = require("./pure/profile");
 const { startSteps, releaseBlocked, unoFolder, appDataFor, STEP_ASIDE, NOT_SET_UP } = require("./pure/uno");
 
 // a test run never puts electron's error box up for an uncaught error: it says it
@@ -27,6 +27,9 @@ function readOr(file) {
 
 const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
 const layout = layoutOf(bakedText);
+// the downloaded build takes a debugging port or pipe off its command line before ready: electron
+// honours them in every build, and a page on that port is readable and changeable, the terminal's too
+for (const name of debugSwitchesRemoved(layout)) app.commandLine.removeSwitch(name);
 const steps = startSteps(layout);
 const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged, layout });
 

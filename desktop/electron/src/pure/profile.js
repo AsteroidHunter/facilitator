@@ -27,4 +27,12 @@ function layoutOf(text) {
   }
 }
 
-module.exports = { chooseProfile, layoutOf };
+// the Chromium switches a start removes before the app is ready, so a downloaded copy
+// started from Terminal with a debugging port opens none: the downloaded build (layout
+// "app") only. the test build (null) keeps them, because every driver test starts it with
+// --remote-debugging-port=0, and Uno ("uno") keeps them too
+function debugSwitchesRemoved(layout) {
+  return layout === "app" ? ["remote-debugging-port", "remote-debugging-pipe"] : [];
+}
+
+module.exports = { chooseProfile, layoutOf, debugSwitchesRemoved };
