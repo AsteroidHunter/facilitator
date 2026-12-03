@@ -31,6 +31,7 @@ Codex entry, with the scripted agent as its program.
             is posted on that card; when the person wrote on the card before that answer
             could be posted, it is not posted, the card's next hand-over says
             so, and the reply to the person's words is the only new one
+  nothing   Codex answering the message about work that ended with "Nothing to post" alone posts nothing
   env       no API key, CODEX_PATH, CODEX_CONFIG, MODEL_PROVIDER,
             DEFAULT_AUTH_REQUEST or APP_SERVER_LOGS reaches the agent;
             INITIAL_AGENT_MODE and NO_BROWSER do, and CODEX_HOME only when set
@@ -456,6 +457,20 @@ class Codex(unittest.TestCase):
         answer = "ECHO: " + told.splitlines()[-1]
         self.assertTrue(until(lambda: self.rows(card) == ["The tests run in the background.", answer], 20),
                         self.rows(card))
+        self.assertTrue(self.free(lane))
+
+    def test_codex_answering_the_message_about_work_that_ended_with_nothing_to_post_posts_nothing(self):
+        lane, mine = self.running("background-quiet", FAKE_CODEX_REPLY="Nothing to post")
+        card = self.say(lane, "Tests", "run the tests in the background")
+        self.reply_is(card, "The tests run in the background.")
+        told = cards.late_text(card, [("npm test", "completed")])
+        self.assertIn("answer with exactly Nothing to post and nothing else", told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        time.sleep(2)
+        # what Codex wrote in answer is the phrase alone: nothing is posted, and it is told once
+        self.assertEqual(self.rows(card), ["The tests run in the background."])
+        self.assertEqual(self.prompts_seen().count(told), 1)
         self.assertTrue(self.free(lane))
 
     def test_a_subagent_that_ends_later_wakes_codex_with_the_card_that_started_it(self):

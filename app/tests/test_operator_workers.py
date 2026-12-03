@@ -90,6 +90,14 @@ folder.
             a card's turn took in is posted with no later worker's report; a
             report about a worker stopped for a handoff is posted on no card
 
+  once      a worker a SendMessage call carried on after it ended has two ends: the report handed back for it
+            answers both, so what the agent writes is posted once and neither end is told to the agent
+            again, and two ends nobody answered are told in one message that names the worker once; a
+            later run of it that ends after the post is told as usual
+  nothing   "Nothing to post" as the whole of what the agent writes when a worker ended, in a hand-back turn, in the
+            operator's message about the end (Claude Code and Codex alike) or on a card turn, posts nothing and
+            lets the card go; a repeating reminder answered so counts as handled, with its next time as set
+
     python3 -B -m unittest tests/test_operator_workers.py -v
 """
 
@@ -501,6 +509,95 @@ class Workers(unittest.TestCase):
         self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
         self.rows_are(card, ["ECHO: please start a background worker called alpha",
                              "ECHO: " + told.splitlines()[-1]])
+
+    # -- nothing
+    def quiet(self, name):
+        """A running agent on its own lane that answers every turn with "Nothing to post". (Lanes, lane)."""
+        folder = self.allowed / name
+        folder.mkdir(exist_ok=True)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        mine = self.generation(None, FAKE_ACP_REPLY="Nothing to post")
+        with mock.patch.object(lanes, "now", lambda: FIXED):
+            mine.start(made["id"], "fake", "", "haiku", str(folder), name)
+        return mine, made["id"]
+
+    def test_a_card_turn_that_answers_nothing_to_post_posts_nothing_and_lets_the_card_go(self):
+        mine, lane = self.quiet("nothing-card")
+        card = self.say(lane, "First", "words of the first card")
+        self.assertTrue(until(lambda: any("nothing was posted for an agent's turn (the agent wrote no message to post)"
+                                          in n for n in mine.notes), 30), mine.notes[-5:])
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.assertEqual(self.rows(card), [])
+        self.assertEqual(len([p for p in self.prompts_seen() if "words of the first card" in p]), 1)
+
+    def test_a_message_about_a_worker_that_ended_answered_with_nothing_to_post_posts_nothing_and_is_told_once(self):
+        mine, lane = self.quiet("nothing-ended")
+        card = self.say(lane, "Alpha job", "please start a background worker called alpha")
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(card, "alpha")], 30), self.workers_kept(lane))
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.end("alpha", text="Alpha's result.", no_run=True)
+        told = cards.late_text(card, [("alpha", "completed")])
+        self.assertIn("answer with exactly Nothing to post and nothing else", told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-3:])
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [] and self.settled(lane), 20),
+                        self.workers_recorded(lane))
+        time.sleep(3)
+        self.assertEqual(self.rows(card), [])
+        self.assertEqual(self.prompts_seen().count(told), 1)
+        self.assertEqual([p for p in self.prompts_seen() if p.startswith("Work you started")], [told])
+
+    def test_a_reminder_answered_with_nothing_to_post_counts_as_handled_and_its_next_time_stays_as_set(self):
+        mine, lane = self.quiet("nothing-reminder")
+        card = self.board.new_card(lane, "Phone logs")
+        first = time.time() + 6
+        said = json.dumps({"text": "Check the logs", "every": "5 minutes",
+                           "at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(first))})
+        status, made = self.board.call("POST", "/schedule?box=%s&agent=fake" % card, said)
+        self.assertEqual(status, 200, made)
+        mine_only = lambda: [p for p in self.prompts_seen() if "Check the logs" in p]
+        self.assertTrue(until(lambda: mine_only(), 60), self.prompts_seen()[-3:])
+        # the agent answered "Nothing to post": the operator let the card go, and nothing was posted for it
+        self.assertTrue(until(lambda: any("nothing was posted for an agent's turn" in n for n in mine.notes), 30),
+                        mine.notes[-5:])
+        self.assertTrue(until(lambda: self.settled(lane), 20))
+        self.assertEqual(self.rows(card), [])
+        status, listed = self.board.call("GET", "/schedules?box=" + card)
+        self.assertEqual(status, 200, listed)
+        row = listed["schedules"][0]
+        # handled: its post does not wait, no time was skipped, and the next time is one gap after the first
+        self.assertEqual((row["id"], row.get("waiting"), row.get("skipped", 0)), (made["id"], None, 0), row)
+        gap = calendar.timegm(time.strptime(row["next"][:19], "%Y-%m-%dT%H:%M:%S")) - \
+            calendar.timegm(time.strptime(made["next"][:19], "%Y-%m-%dT%H:%M:%S"))
+        self.assertEqual(gap, 300, (row["next"], made["next"]))
+        self.assertEqual(self.board.call("GET", "/unread?project=" + lane)[1], {"queued": 0, "claimed": 0})
+        status, history = self.board.call("GET", "/schedules/history?box=%s&id=%s" % (card, made["id"]))
+        self.assertEqual(status, 200, history)
+        self.assertEqual([e["event"] for e in history["events"]], ["fired", "set"], history["events"])
+        self.assertEqual(len(mine_only()), 1, "the reminder was handed over once")
+
+    def wait_end(self, name, **said):
+        """The worker name ends as said, once the stand-in has read the file."""
+        self.end(name, **said)
+        self.assertTrue(until(lambda: not (self.ends / (name + ".end")).exists(), 10))
+
+    def test_a_worker_a_message_carried_on_after_it_ended_is_never_told_of_twice(self):
+        mine, lane, _ = self.started("twice")
+        card = self.worker(lane, "alpha")
+        first = "ECHO: please start a background worker called alpha"
+        with mock.patch.object(lanes, "WORKER_SETTLE", 6):
+            # it ends, a SendMessage call carries it on, and the carried-on run ends too; no end has a cycle
+            self.wait_end("alpha", cycle=False)
+            self.wait_end("alpha", run="r1b", cycle=False)
+            self.assertTrue(until(lambda: len([r for r in mine._running[lane]._results if r.key]) == 2, 10),
+                            [(r.run, r.state) for r in mine._running[lane]._results])
+            # Claude Code hands the report back once, naming the worker's task and no run
+            self.wait_end("alpha", run="r1b", handback=True, text="Alpha's report.")
+            self.rows_are(card, [first, "Alpha's report."])
+            time.sleep(9)       # well past the time the agent would be told of an end nobody answered
+        self.assertEqual([p for p in self.prompts_seen() if p.startswith("Work you started")], [])
+        self.assertEqual(self.rows(card), [first, "Alpha's report."])
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10), self.workers_recorded(lane))
 
     # -- hand-back
     def test_a_hand_back_turn_posts_on_its_workers_card_and_ties_the_worker_it_starts_there(self):
@@ -2153,6 +2250,71 @@ class Cycles(unittest.TestCase):
         self.mine._worker_started("thread-2", again)
         self.assertEqual(self.mine._card_for("thread-2", "child-thread-worker", other, wait=False), "m5")
         self.assertEqual(self.mine.live_cards(), {"m5"})
+
+    def test_a_hand_back_answers_both_ends_of_a_worker_a_message_carried_on_after_it_ended(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        # SendMessage carried the finished worker on, and its second run ends with no start of its own
+        self.end("toolu_A", "a1", "r2")
+        self.assertEqual([(r.run, r.state) for r in self.mine._results], [("r1", "pending"), ("r2", "pending")])
+        # Claude Code hands the report back once: its result names the worker's task, and its last run
+        self.words("h1", "The worker's write-up.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The worker's write-up.")])
+        self.assertEqual(self.mine._results, [], "an end of the worker is left to be told to the agent")
+        # a later run, carried on for new work, that ends after the post is told as usual
+        _, ident = self.prompt("m9")
+        self.carry_on("toolu_S", "a1", "r3")
+        self.answered(ident)
+        self.end("toolu_S", "a1", "r3")
+        self.assertEqual([(r.card, r.run, r.state) for r in self.mine._results], [("m5", "r3", "pending")])
+
+    def test_a_hand_back_is_no_answer_to_the_ends_of_another_worker(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.card_turn("m6", "toolu_B", "b1", "r2")
+        self.end("toolu_A", "a1", "r1")
+        self.end("toolu_B", "b1", "r2")
+        self.words("h1", "The first worker's write-up.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The first worker's write-up.")])
+        self.assertEqual([(r.card, r.state) for r in self.mine._results], [("m6", "pending")])
+
+    def test_a_hand_back_that_says_only_nothing_to_post_posts_nothing_and_lets_the_end_go(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r2")
+        self.words("h1", "Nothing to post")
+        self.handback("a1")
+        self.assertTrue(until(lambda: not self.mine._results, 5), [(r.run, r.state) for r in self.mine._results])
+        time.sleep(0.3)
+        self.assertEqual(self.posted, [])
+        self.assertIn("an agent wrote nothing when a worker ended, so nothing was posted (lane demo)", self.owner.notes)
+        # the same words with another word in them are words
+        self.card_turn("m6", "toolu_B", "b1", "r4")
+        self.end("toolu_B", "b1", "r4")
+        self.words("h2", "Nothing to post, the run was clean.")
+        self.handback("b1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m6", "Nothing to post, the run was clean.")])
+
+    def test_two_ends_of_one_worker_nobody_answered_are_told_in_one_message_naming_it_once(self):
+        told = []
+        self.mine._settle_ends = lanes.Orchestrator._settle_ends.__get__(self.mine)
+        self.mine._tell_late = lambda card, works, ref=None, restarted=None: told.append((card, works)) or True
+        patch = mock.patch.object(lanes, "WORKER_SETTLE", 0.2)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r2")
+        first, second = self.mine._results
+        second.at = acp.clock() + 3600      # the second end came much later: not due by itself
+        self.assertTrue(until(lambda: told, 8), self.owner.notes)
+        self.assertTrue(until(lambda: second.state == "woken", 3), (first.state, second.state))
+        self.assertEqual(told, [("m5", [("Worker a1", "completed")])])
+        self.assertEqual((first.state, second.state), ("woken", "woken"))
 
 
 class BundledParagraph(unittest.TestCase):
