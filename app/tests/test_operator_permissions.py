@@ -213,11 +213,19 @@ class Permissions(unittest.TestCase):
         return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
 
     def prompts_seen(self):
-        """Each prompt the agent was sent, without what it is, which rides on top of the first card."""
+        """Each prompt the agent was sent, without what it is and the project's lessons file, which ride on top of the
+        first card."""
         if not self.prompts.exists():
             return []
-        return [untimed(json.loads(line)["prompt"].partition("Answer it by these rules.\n\n")[2]
-                        or json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
+        seen = []
+        for line in self.prompts.read_text().splitlines():
+            prompt = json.loads(line)["prompt"]
+            rest = prompt.partition("Answer it by these rules.\n\n")[2]
+            if rest.startswith(("This project has no lessons file yet.", "These are this project's standing lessons")):
+                card = rest.partition("\n\nCard ")[2]
+                rest = "Card " + card if card else ""
+            seen.append(untimed(rest or prompt))
+        return seen
 
     def logged(self):
         if not self.log.exists():
