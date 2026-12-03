@@ -606,7 +606,7 @@ Endpoints:
                                (operator_link.SEALED_ROUTES); the agent door
                                lets it through by project=
   POST /headless?project=LANE&kind=KIND&op=OP -> the lane's operator makes a
-                               hidden turn ticket (see hidden tickets) for a
+                               headless turn ticket (see headless tickets) for a
                                turn of its agent's that has no card, the moment
                                a subagent starts in it, so no subagent runs tied
                                to nothing. KIND is one lowercase word for the
@@ -637,7 +637,7 @@ Endpoints:
                                other than new or same, 403 for a page and for a
                                name other than the lane's agent's. The Omni
                                ticket's clock reads the current request's work
-                               time (see hidden tickets)
+                               time (see headless tickets)
   POST /testing?box=ID&v=1|0 -> raise or lower the ready-to-test marker: a
                                durable per-card flag the agent sets once a
                                delivered change is actually available for the
@@ -842,7 +842,7 @@ Endpoints:
   POST /bin/delete?box=ID   -> delete a card in the Bin for good at once, the way
                                its 30 days end: its links to and from other
                                cards, the rules waiting on it, its reminders, its
-                               hidden tickets and its magic box go with it; its
+                               headless tickets and its magic box go with it; its
                                rows stay in the transcript. The Mac board's own
                                page alone: an agent is refused (403), and no
                                server's door or phone reaches it. A card not in
@@ -1928,8 +1928,8 @@ Endpoints:
                                transcript (read by the page view's reply
                                history and the dormant chat in magic box 3); a
                                user message an agent sent for the reader
-                               carries by and agent. With a hidden ticket's id
-                               in box (see hidden tickets) it reads the ticket:
+                               carries by and agent. With a headless ticket's id
+                               in box (see headless tickets) it reads the ticket:
                                its own rows (kind ticket, ticket.event,
                                ticket.time, ticket.merge, each with the fields
                                it has) and, for a request ticket, the host's
@@ -5635,7 +5635,7 @@ def _migrate() -> None:
                      and isinstance(e["card"].get("id"), str)]
     binned = {id(e["card"]) for e in _state["bin"]}
     _state["boxes"].extend(e["card"] for e in _state["bin"])
-    # hidden tickets (2026-11-29, see the section of that name): a board from
+    # headless tickets (2026-11-29, see the section of that name): a board from
     # before them has none and counts from h1, and an entry that is not a ticket
     # is dropped. Unlike the Bin's cards, a ticket rides through none of the
     # upgrades below: every field one has is made by the version that made it
@@ -6522,7 +6522,7 @@ def _restore_binned(entry: dict) -> dict:
 def _bin_purge(entry: dict, kind: str = "expire") -> None:
     """Delete one card in the Bin for good: its entry, its quick note link, its
     links to and from other cards, the rules waiting on it, its reminders, the
-    hidden tickets it hosts and, once the save lands, its magic box's files.
+    headless tickets it hosts and, once the save lands, its magic box's files.
     Its rows stay in the transcript. kind is the row it leaves: expire when its
     BIN_KEEP_DAYS ran out, delete when the person's can in Settings did it.
     Caller holds _lock and saves."""
@@ -6553,7 +6553,7 @@ def _bin_expire(now: float | None = None) -> list:
 
 def _bin_clock() -> None:
     """The Bin's daily check, for a board that stays up for days; it keeps the
-    hidden tickets' list short on the same clock (_tickets_expire)."""
+    headless tickets' list short on the same clock (_tickets_expire)."""
     while not _STOPPING.wait(BIN_CHECK_EVERY):
         with _lock:
             if bool(_bin_expire()) | _tickets_expire():
@@ -6565,9 +6565,9 @@ def _section_name(card: dict) -> str:
     return _section_of(card) or "doing"
 
 
-# ---- hidden tickets -----------------------------------------------------------
+# ---- headless tickets -----------------------------------------------------------
 # A subagent never runs tied to nothing, and an Omni ticket holds many separate
-# requests: the board keeps a hidden ticket for each, beside the cards and never
+# requests: the board keeps a headless ticket for each, beside the cards and never
 # among them. _state["headless"] is the list, each ticket a card-shaped record
 # with an id of its own (h plus _state["next_hid"], so card numbers never jump and
 # the operator tells a ticket by its id alone). Every reading, list, search,
@@ -6615,7 +6615,7 @@ REQUEST_WORKERS_KEPT = 50
 
 
 def _tickets() -> list:
-    """The hidden tickets, the list itself; a missing or malformed one reads
+    """The headless tickets, the list itself; a missing or malformed one reads
     empty. Callers hold _lock."""
     tickets = _state.get("headless")
     if not isinstance(tickets, list):
@@ -6654,7 +6654,7 @@ def _new_ticket(kind: str, project: str, by: str, agent: str = "", **fields) -> 
 
 
 def _stretch_close(rec: dict, end: float) -> float | None:
-    """End the green stretch of a card or a hidden ticket at end: its length
+    """End the green stretch of a card or a headless ticket at end: its length
     joins green_sum and its stamp goes. The stamp it had, or None when there
     was no stretch. Callers hold _lock and save."""
     since = rec.pop("green_ts", None)
@@ -7882,7 +7882,7 @@ def _get_titles(q: Query, _):
 # pinned it (pinnedTs, 0 when not), read from the join (_nest_parent) and from
 # pinned_ts and kept nowhere else; GET /links/all gives each of its cards the same.
 # An Omni ticket's /props also names its current request (request: the id of the
-# hidden ticket GET /thread reads, or null; see hidden tickets), read from the
+# headless ticket GET /thread reads, or null; see headless tickets), read from the
 # card's own box["request"].
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
@@ -8229,7 +8229,7 @@ def _expire_lists() -> bool:
         if b.get("flag") and b.get("project", "facilitator") in lapsed:
             b["flag"] = False
             moved = True
-    # a hidden turn ticket's flag comes down with a card's
+    # a headless turn ticket's flag comes down with a card's
     for t in _tickets():
         if t.get("flag") and _ticket_lane(t) in lapsed:
             t["flag"] = False
@@ -8333,7 +8333,7 @@ def _green_paused(b: dict) -> bool:
 
 
 def _ticket_held(t: dict, cards: dict) -> bool:
-    """_green_held for a hidden ticket: a request ticket while its host is held,
+    """_green_held for a headless ticket: a request ticket while its host is held,
     a turn ticket while its lane's list names it as waiting. Callers hold _lock."""
     if t.get("kind") == "request":
         host = cards.get(t.get("host"))
@@ -8412,7 +8412,7 @@ def _green_track(now: float | None = None) -> bool:
     worked out from many facts at once (a flag, a claim, a state, the lane
     staying in touch), so it is read here, in the one place every change is
     saved (_save) and again by the sweep, which covers a change nothing saved.
-    True when a card or a hidden ticket was stamped, closed or moved. Callers
+    True when a card or a headless ticket was stamped, closed or moved. Callers
     hold _lock."""
     now = time.time() if now is None else now
     moved = _green_slept(now)
@@ -8444,7 +8444,7 @@ def _green_track(now: float | None = None) -> bool:
                 moved = True
             if b.pop("green_paused", None) is not None:
                 moved = True
-    # the hidden tickets the same way (_ticket_green): a stretch that begins is
+    # the headless tickets the same way (_ticket_green): a stretch that begins is
     # dated, one that ends is added to the ticket's time (_ticket_close), and the
     # ticket.time rows ride in the save this runs in. A turn ticket's last
     # stretch closing is when it ended
@@ -8465,7 +8465,7 @@ def _green_track(now: float | None = None) -> bool:
 
 
 def _ticket_green(t: dict, cards: dict | None = None) -> bool:
-    """Whether a hidden ticket is green now. A request ticket is while its host
+    """Whether a headless ticket is green now. A request ticket is while its host
     is on the board, still has an Omni title, names this ticket as its current
     request and is shown green (_green_shown), so a card in the Bin, one
     renamed away from Omni, and a request that is no longer the current one
@@ -11340,7 +11340,7 @@ def _get_fresh(q: Query, _):
                                 **({"ack": receipt} if receipt else {})})
 
 
-# the kinds of a hidden ticket's own rows (hidden tickets), which /thread reads on a
+# the kinds of a headless ticket's own rows (headless tickets), which /thread reads on a
 # ticket and no reader of a card's thread counts
 TICKET_ROWS = ("ticket", "ticket.event", "ticket.time", "ticket.merge")
 TICKET_ROW_FIELDS = ("ticket", "host", "start", "by", "agent", "what", "state", "worker", "how",
@@ -11348,7 +11348,7 @@ TICKET_ROW_FIELDS = ("ticket", "host", "start", "by", "agent", "what", "state", 
 
 
 def _ticket_scope(tid: str) -> dict:
-    """What GET /thread reads for a hidden ticket's id (hidden tickets): the ids
+    """What GET /thread reads for a headless ticket's id (headless tickets): the ids
     whose own rows it shows (the ticket and every request joined into it; a
     ticket gone from the list shows its own alone), and, for a request ticket
     still in the list, its host and its span of the host's messages, from its
@@ -11380,7 +11380,7 @@ def _ticket_scope(tid: str) -> dict:
 
 def _get_thread(q: Query, _):
     """A card's last n user, agent and note messages, oldest first (GET /thread,
-    the endpoint text at the top). Asked with a hidden ticket's id, it reads the
+    the endpoint text at the top). Asked with a headless ticket's id, it reads the
     ticket instead (_ticket_scope): the ticket's own rows (opened, a worker's or a
     turn's start and end, a green stretch, joined) and, for a request ticket,
     the host's messages inside its span, all in the order they were written, and
@@ -14588,7 +14588,7 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         # on an Omni ticket the message may start a new request (the board's own
-        # rule, hidden tickets), worked out while the card is as it was before it.
+        # rule, headless tickets), worked out while the card is as it was before it.
         # a button that answers a step waiting for the person's OK is no new words
         # after the answer: the turn that asked is still open, so the press stays
         # in the request it belongs to
@@ -17114,9 +17114,9 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
 # one card in one save make one event. The events other sources make (git, the
 # operator's report, the settled and done events derived from them) join the
 # same queue through _event_make, from a stretch of the board's lock that saves.
-# An operator event that names a hidden ticket is no card's: it is written on
+# An operator event that names a headless ticket is no card's: it is written on
 # the ticket as a ticket.event row and makes no event, so no rule ever sees a
-# ticket (see hidden tickets, _operator_events).
+# ticket (see headless tickets, _operator_events).
 #
 # Matching. _save, before it writes, matches the queued events with the rules
 # on every card, the Bin's too (_rules_match): each rule that fits gets a
@@ -18643,7 +18643,7 @@ def _post_reply(q: Query, text: str):
         # deferred and is handed over when that work ends.
         now = time.time()
         box["agent_ts"] = now  # when the agent last replied
-        # an Omni ticket's current request has its answer now (hidden tickets), which
+        # an Omni ticket's current request has its answer now (headless tickets), which
         # the agent's /request call reads. A request for the person's OK, the steps
         # alone with one waiting, answers nothing: the turn that asked goes on once
         # the person presses, and its call comes after it
@@ -19120,7 +19120,7 @@ def _operator_events(lane: str, events: list, picture: dict) -> bool:
     lane's run was taken already. A worker stopped or cut off keeps its card
     from settling until the agent takes a turn on it again. Events of a card
     that is not on the board, or is another lane's, are let go. An event that
-    names a hidden turn ticket of the lane is written on the ticket (a
+    names a headless turn ticket of the lane is written on the ticket (a
     ticket.event row) and makes no board event, since no rule ever sees a ticket;
     one on an Omni ticket that has a current request is also written on a
     request ticket of it (_request_event). Caller holds _lock and saves; True
@@ -19257,7 +19257,7 @@ def _post_live_work(q: Query, text: str):
     other card of the lane gets its flag lowered, and the sweep that follows
     ends the green of each, handing over the turn a reply deferred under it.
     Ids that are not on the board, are of another lane or are in the Bin are
-    left alone, except the lane's hidden turn tickets (hidden tickets): they
+    left alone, except the lane's headless turn tickets (headless tickets): they
     have their flag raised the same way, and their green is no card's, so no
     card changes for them. A ticket entering or leaving the turns writes a
     ticket.event row. The answer names the last reply of each card it took
@@ -19359,7 +19359,7 @@ def _post_live_work(q: Query, text: str):
                 b["flag"] = False
                 _log("workdone", b["id"], "")
                 moved = True
-        # the lane's hidden turn tickets follow the list as the cards do, and the
+        # the lane's headless turn tickets follow the list as the cards do, and the
         # turns the list names that came or went are written on them
         turn_tickets = {t["id"]: t for t in _tickets() if t.get("kind") != "request" and _ticket_lane(t) == project}
         for t in turn_tickets.values():
@@ -19388,7 +19388,7 @@ def _post_live_work(q: Query, text: str):
 
 
 def _post_headless(q: Query, text: str):
-    """The lane's operator makes a hidden turn ticket (POST /headless, the
+    """The lane's operator makes a headless turn ticket (POST /headless, the
     endpoint text at the top): for a turn of the agent's that has no card, the
     moment a subagent starts in it, so the subagent never runs tied to nothing.
     Refused as /live-work is: no agent key (403), no operator mark while the
@@ -19403,7 +19403,7 @@ def _post_headless(q: Query, text: str):
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     if not q.operator and _board_lock:
-        return 403, {"error": "only Facilitator's operator makes a hidden ticket"}
+        return 403, {"error": "only Facilitator's operator makes a headless ticket"}
     project = q.one("project")
     if not project:
         return 400, {"error": "name your project with project=YOURLANE"}
@@ -20387,7 +20387,7 @@ def _get_props(q: Query, _):
         return 200, {"id": bid, "title": card.get("title", ""),
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
-                     # an Omni ticket's current request, the id GET /thread reads (hidden tickets)
+                     # an Omni ticket's current request, the id GET /thread reads (headless tickets)
                      "request": (_current_request(card) or {}).get("id"),
                      **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
                      **_sound_row(card), **_settled_row(card), **_nest_fields(card, _nest_kin(q))}
@@ -21495,7 +21495,7 @@ def _remote_box_lane(bid: str) -> str | None:
 
 
 def _remote_ticket_lane(bid: str) -> str | None:
-    """The lane of a hidden ticket still in the list, None for any other id: what
+    """The lane of a headless ticket still in the list, None for any other id: what
     the door asks to read a ticket's thread (GET /thread), since a ticket fails
     _remote_box_lane."""
     with _lock:
@@ -27118,7 +27118,7 @@ def main() -> None:
                 if _waiting(b) and b["id"] not in _state["inbox"]:
                     _state["inbox"].append(b["id"])
             _bin_expire()   # cards past their 30 days in the Bin go for good
-            _tickets_expire()   # and the hidden tickets that ended a week ago
+            _tickets_expire()   # and the headless tickets that ended a week ago
             _save()
         # a folder renamed while the board was down is followed before anything
         # answers, the operator's first poll included
