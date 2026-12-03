@@ -1850,6 +1850,85 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
         self.assertEqual(self.posts(), {**posts, later: 1})
 
+    def watch_pauses(self, lane):
+        """Record, for the lane, each list the operator tells the board (its cards and its paused set) and the record's
+        paused field at each call of _pause_over, then run the real ones. The two lists."""
+        sent, over = [], []
+        real, original = lanes.cards.send_live_work, lanes.Orchestrator._pause_over
+
+        def spy(board, which, run, seq, ids, timeout=10, **more):
+            if which == lane:
+                sent.append((sorted(ids), sorted(more.get("paused") or [])))
+            return real(board, which, run, seq, ids, timeout, **more)
+
+        def pause_over(one):
+            over.append((one.owner.record.get(lane) or {}).get("paused"))
+            return original(one)
+
+        for patch in (mock.patch.object(lanes.cards, "send_live_work", spy),
+                      mock.patch.object(lanes.Orchestrator, "_pause_over", pause_over)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return sent, over
+
+    def test_the_cards_of_the_notes_stay_paused_from_the_kept_doc_until_the_wake_turn_ends_and_then_go_to_the_person(self):
+        mine, lane, folder, handoffs = self.writes("paused-wake")
+        sent, over = self.watch_pauses(lane)
+        card, note = self.keep_doc(mine, lane, handoffs)
+        mine.live_changed(lane)         # the worker's stop wakes the sender, as its end does
+        self.assertTrue(until(lambda: (sent or [([], [])])[-1][1] == [card], 20), sent)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 30), mine.notes)
+        self.assertTrue(until(lambda: over, 20), mine.notes)
+        # the wake turn's end wrote the field from the notes and cleared it: no message tied a worker to the card
+        self.assertEqual(over, [[card]])
+        self.assertTrue(until(lambda: self.entry(lane).get("paused") is None and sent and sent[-1][1] == [], 20),
+                        (self.entry(lane), sent))
+        # the card was never on the list, and never missing from both while the doc was kept and the lane ended
+        self.assertEqual({tuple(cards_) for cards_, _ in sent if card in cards_}, set())
+        first = next(n for n, one in enumerate(sent) if card in one[1])
+        gaps = [one for one in sent[first:-1] if card not in one[1]]
+        self.assertEqual(gaps, [], "a list between the stop and the wake's end left the card out of paused")
+        self.assertTrue(any("no longer paused" in n for n in mine.notes), mine.notes)
+
+    def test_a_lane_that_waits_for_the_new_conversation_keeps_telling_the_cards_paused_and_the_next_card_ends_it(self):
+        mine, lane, folder, handoffs = self.writes("paused-held")
+        sent, over = self.watch_pauses(lane)
+        card, note = self.keep_doc(mine, lane, handoffs, held=True)     # a failed start holds the wake off
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
+        self.assertEqual(self.entry(lane)["handoff"]["stage"], "fresh due")
+        mine.live_changed(lane)
+        self.assertTrue(until(lambda: sent and sent[-1] == ([], [card]), 20), sent)
+        # nothing runs, and the rounds tell it again
+        mine.live_resend()
+        before = len(sent)
+        self.assertTrue(until(lambda: len(sent) > before, 20), sent)
+        self.assertEqual(sent[-1], ([], [card]))
+        self.assertEqual(over, [])
+        # the lane's next card starts the new conversation, whose first message carries the notes: its end clears it
+        self.use(20000)
+        nxt = self.next_card(mine, lane, folder, "words after the wait")
+        self.assertEqual(self.reply_of(nxt), "ECHO: words after the wait")
+        self.assertTrue(until(lambda: over, 20), mine.notes)
+        self.assertEqual(over, [[card]])
+        self.assertTrue(until(lambda: self.entry(lane).get("paused") is None and sent[-1][1] == [], 20),
+                        (self.entry(lane), sent[-3:]))
+
+    def test_a_new_conversation_that_failed_to_start_leaves_the_cards_paused_for_the_old_one_picked_up_again(self):
+        mine, lane, folder, handoffs = self.writes("paused-fails")
+        sent, over = self.watch_pauses(lane)
+        mine.table["fake"]["env"]["FAKE_ACP_NEW_SESSION"] = "fail"
+        card, note = self.keep_doc(mine, lane, handoffs)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: self.picked_up() == [("resume", "fake-session-1")], 30), mine.notes)
+        self.assertTrue(until(lambda: mine.running() == [lane], 15), mine.notes)
+        self.assertEqual(self.entry(lane)["handoff"]["stage"], "fresh due")
+        mine.live_changed(lane)
+        self.assertTrue(until(lambda: sent and sent[-1] == ([], [card]), 20), sent)
+        self.assertEqual(over, [])
+        self.assertIsNone(self.entry(lane).get("paused"))
+
     def test_a_card_that_comes_while_the_woken_conversation_starts_goes_to_that_one_conversation(self):
         mine, lane, folder, handoffs = self.writes("wake-race")
         real, seen = mine._bring_up, {}

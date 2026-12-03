@@ -2185,7 +2185,7 @@ def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
 
 
 def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None, events=None, waiting=None,
-                   green=None):
+                   green=None, paused=None):
     """Tell the board, whole, which cards of the lane have work running
     (POST /live-work): the board makes exactly those cards' flags up and every
     other card of the lane's down, so which cards are green is the operator's
@@ -2195,7 +2195,10 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None,
     same moment (events and rules in the board's server.py): the cards a turn
     of the agent is open on, and what started or ended since the last list the
     board took, each with its n. waiting is the listed cards that are green only
-    for workers a network drop killed: the board holds their time. green, from a paired server's operator alone,
+    for workers a network drop killed: the board holds their time. paused is the cards that are not on the list
+    because their workers were stopped for a handoff, whose notes the new conversation is to carry on: the board
+    keeps them green and holds their time too, and its pages draw them paused (an older board ignores the field).
+    green, from a paired server's operator alone,
     is its own count of the seconds its agent worked on cards, {card: seconds}: the board takes it as the cards'
     totals (its door only; on this Mac's own port it is ignored). (said, known): said is the board's answer
     when it took the list, {"ok": true, "cards": [the ids it took]}, or
@@ -2213,6 +2216,8 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None,
         sent["events"] = list(events)       # turns and workers that started or ended, each once by its n
     if waiting:
         sent["waiting"] = sorted(waiting)   # the listed cards green only for workers a network drop killed
+    if paused:
+        sent["paused"] = sorted(paused)     # the cards whose work is paused for a handoff, none of them on the list
     if green:
         sent["green"] = {card: round(seconds, 1) for card, seconds in green.items()}    # a server's own count
     body = json.dumps(sent).encode("utf-8")
