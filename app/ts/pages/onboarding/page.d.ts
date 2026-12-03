@@ -38,11 +38,9 @@ interface Question {
   choices?: string[];
 }
 
-// the magic box beside the phone app's card (BOX): the box, the line to its card (an svg
-// in the markup, #mbline), its bar, its body and the photo in it
+// the magic box beside the phone app's card (BOX): the box, its bar, its body and the photo in it
 interface OnboardingBox {
   el: HTMLElement;
-  line: Element;
   bar?: HTMLElement;
   body?: HTMLElement;
   photo?: HTMLImageElement;

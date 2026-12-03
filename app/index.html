@@ -1763,7 +1763,7 @@
      there. --rise runs from 0, flat with the page with nothing on it, to
      1, where both shadows above are reached and what it holds is at its full
      strength. the shadow's offset, reach and strength and what it holds all
-     follow it together, and its line too (#mbline). risen, the
+     follow it together. risen, the
      class comes off and the rules above hold it, with the same numbers
      (--sheet-quiet and --sheet, card-tokens.css) */
   #magicbox.rising{--rise:0; transition:none;
@@ -1773,26 +1773,6 @@
     box-shadow:0 calc(1px * var(--rise)) calc(2px * var(--rise)) rgba(60,45,20,calc(.06 * var(--rise))),
       0 calc(14px * var(--rise)) calc(40px * var(--rise)) rgba(60,45,20,calc(.13 * var(--rise)))}
   #magicbox.rising > *{opacity:var(--rise)}
-  /* the one line that ties the box to its card, as the person chose it
-     (magicLine): the card's own edge colour, solid, 4/3 px, straight
-     across the gap at the middle of the box's height, from the card's right
-     edge to the box's left edge, and no further, so none of it is ever under
-     a faded card or box. it lies beneath the card and the box (#mbline,
-     before the card, under the box's z-index), and wears the card's own
-     shadow, its two layers at the strength a filter gives them (a filter's
-     blur is the spread of the blur a box-shadow asks for, so half of it); the
-     card lowered, it has none, as the box has none. it is drawn by magicLine,
-     in the stage's pixels, from the svg's corner at the stage's. the shadow
-     is on the group inside the svg, not on the svg: the svg is a layer of its
-     own, and a filter on a layer is blurred again on every frame the screen
-     draws, each frame of a scroll among them; on the group it is painted once
-     with the line (m1216) */
-  #mbline{display:none}
-  body.focus #mbline.on{display:block; position:fixed; left:0; top:0; width:1px; height:1px;
-    overflow:visible; pointer-events:none; z-index:0}
-  body.focus #mbline.on > g{filter:drop-shadow(0 2px 9px rgba(60,45,20,.18)) drop-shadow(0 1px 1.5px rgba(60,45,20,.10))}
-  body.lowered #mbline.on > g{filter:none}
-  body.focus:is(.home, .editmode) #mbline.on{display:none}
   /* no line under its bar, as the card's has none (.topbar, above): the bar is
      the card's white and what the box holds runs on from it */
   #magicbox .mbbar{background:var(--card)}
@@ -4955,7 +4935,6 @@
 </section>
 <!-- the line from the card to its magic box, one solid line beneath the
      card and the box: before the card on the page, so it is drawn over it -->
-<svg id="mbline" aria-hidden="true"></svg>
 <!-- the card's response piped out beside it while a long reply is typed: a
      second magic box, with no edge (pipeSync); its bar is never shown, and is
      there for the box's view, which measures one. under it the patch of the
@@ -10011,7 +9990,7 @@ function magicHeightsSave(){
   for (const [key, seen] of MB.heights) kept[key] = [Math.round(seen.w * 10) / 10, seen.h];
   try { localStorage.setItem(MAGIC_HEIGHTS, JSON.stringify(kept)); } catch (_) {}
 }
-const MB = { el: document.getElementById("magicbox"), line: document.getElementById("mbline"), id: null, rev: 0, asked: 0,
+const MB = { el: document.getElementById("magicbox"), id: null, rev: 0, asked: 0,
   rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null }, known: null,
   bodies: new Map(), pictures: new Map(), heights: magicHeightsStored(), measuring: null };
 if (MB.el){
@@ -10123,8 +10102,6 @@ function magicOff(keep){
   magicRiseStop();
   magicRiseSet(1);
   if (!keep) magicMoveStop();
-  magicLineStop();
-  MB.line.classList.remove("on");
   MB.keep = 0;
   if (MB.id === null) return;
   MB.id = null; MB.rev = 0; MB.asked++;
@@ -10389,7 +10366,7 @@ function magicRiseSet(t, box = MB){
   box.rise.t = t;
   const p = riseEase(t);
   box.el.style.setProperty("--rise", p.toFixed(4));
-  box.line.style.opacity = p.toFixed(4);
+  if (box.line) box.line.style.opacity = p.toFixed(4);
   // and the patch of the board under it, and what it dims as it comes, for a
   // box that has them (PIPE)
   if (box.ground) box.ground.style.opacity = p.toFixed(4);
@@ -10462,10 +10439,7 @@ function boxSink(box, off){
 function magicPlace(){
   if (!MB.el || !MB.el.classList.contains("on")) return;
   if (MB.move) return;
-  // expanded, it draws no line: one it had is fading out (magicLineFade),
-  // which takes it off
-  if (MB.view.big){ if (!MB.lineFade) MB.line.classList.remove("on"); magicPlaceBig(); return; }
-  MB.line.classList.remove("on");
+  if (MB.view.big){ magicPlaceBig(); return; }
   const room = magicRoom();
   if (!room){ MB.el.style.visibility = "hidden"; return; }
   const { S, rect, fit, most } = room;
@@ -10478,8 +10452,7 @@ function magicPlace(){
   Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
     height: at.height + "px", visibility: MB.view.waiting() ? "hidden" : "" });
   if (MB.el.style.visibility === "hidden") return;
-  // shown: its line to the card, and the rise if it is new on the card
-  magicLine(rect, at);
+  // shown: and the rise if it is new on the card
   boxRise(MB);
 }
 // the box expanded by its green button, over the dimmed board: nine tenths of
@@ -10528,22 +10501,19 @@ function magicPlaceBig(){
 // as it always is, a picture from its words shown alone (view.solo) giving
 // way to the words as it lands beside the card. its line to the card fades
 // on the same time and curve, from how strongly it was drawn as it set
-// off (lines, magicLineStop): out as it expands and in as it comes back
-// (magicLineFade). with reduced motion it does not travel: it fades in where
-// it now stands, quickly (BIG_FADE_MS), and the line fades with it
+// off. with reduced motion it does not travel: it fades in where it now
+// stands, quickly (BIG_FADE_MS)
 const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
-function magicMove(from, lines, to){
+function magicMove(from, to){
   const s = MB.el.style;
   if (s.visibility === "hidden") return;
   if (cardPictureStill(window)){
     MB.el.animate([{ opacity: 0, offset: 0 }], { duration: BIG_FADE_MS, easing: "ease" });
-    magicLineFade(lines, { duration: BIG_FADE_MS, easing: "ease" });
     return;
   }
   if (!from) return;
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
-  magicLineFade(lines, time);
   const parts = magicParts();
   let move;
   if (boxGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
@@ -10612,31 +10582,6 @@ function magicFrameHold(on){
     Object.assign(b.style, { flex: "none", width: cs.width, height: cs.height });
   } else if (b.style.flex) Object.assign(b.style, { flex: "", width: "", height: "" });
 }
-// the line to the card on the box's way (magicMove), from strength from, on
-// its time: expanding, the line it had stays where it was drawn and fades
-// out, and is taken off as it reaches nothing, so none is left the frame it
-// is expanded; coming back, the line just drawn at its place beside the card
-// fades in, to whatever the rise gives it, so it is whole the frame it
-// lands
-function magicLineFade(from, time){
-  const line = MB.line;
-  if (MB.view.big){
-    if (!from) return;
-    line.classList.add("on");
-    const fade = MB.lineFade = line.animate([{ opacity: from }, { opacity: 0 }], { ...time, fill: "forwards" });
-    fade.onfinish = () => { if (MB.lineFade === fade){ magicLineStop(); line.classList.remove("on"); } };
-  } else if (line.classList.contains("on")){
-    const fade = MB.lineFade = line.animate([{ opacity: from }, {}], time);
-    fade.onfinish = () => { if (MB.lineFade === fade) MB.lineFade = null; };
-  }
-}
-// how strongly the line is drawn now, 0 when it is not, however far its
-// fade has got, which stops there
-function magicLineStop(){
-  const now = MB.line.classList.contains("on") ? +getComputedStyle(MB.line).opacity : 0;
-  if (MB.lineFade){ MB.lineFade.cancel(); MB.lineFade = null; }
-  return now;
-}
 // the green button: the box expanded, nine tenths of the window, as the
 // person works in it. it grows out of its place beside the card (magicMove)
 // as the shade fades in, risen and in its held look, and the stage stands
@@ -10647,7 +10592,7 @@ function magicBig(from){
   if (!MB.el || !MB.el.classList.contains("on") || MB.view.big) return;
   MB.bigFrom = from && from !== document.body ? from : null;
   MB.bigHeld = MB.el.classList.contains("held");
-  const was = magicMoveStop(), lines = magicLineStop();
+  const was = magicMoveStop();
   magicRiseStop(); magicRiseSet(1);
   MB.el.classList.remove("rising");
   clearTimeout(MB.bigDown);
@@ -10655,7 +10600,7 @@ function magicBig(from){
   document.body.classList.add("mbbig", "mbup");
   queueFatCaret();   // the caret of a field under it goes out (the fat caret)
   magicPlace();
-  magicMove(was, lines);
+  magicMove(was);
 }
 // and back beside its card, shrinking into its place as the shade fades
 // (magicMove), by the button again, Escape, a click on the shade, or the box
@@ -10664,7 +10609,7 @@ function magicBig(from){
 // strength it rests at, held or not, from the first frame
 function magicSmall(){
   if (!MB.el || !MB.view.big) return;
-  const was = magicMoveStop(), lines = magicLineStop();
+  const was = magicMoveStop();
   const s = MB.el.style, big = { left: s.left, top: s.top, width: s.width, height: s.height };
   MB.view.expand(false);
   document.body.classList.remove("mbbig");
@@ -10682,7 +10627,7 @@ function magicSmall(){
     to = boxLanded(MB.el, parts);
     Object.assign(s, big);
   }
-  magicMove(was, lines, to);
+  magicMove(was, to);
   if (!MB.move) MB.view.solo(null);
 }
 // the keys back to where they were as the box was expanded. a box that held
@@ -10728,32 +10673,9 @@ function magicRoom(){
   const fit = { scale: S, tx: stageTx, right: lim.right + FRAME_CLEAR, clear: FRAME_CLEAR };
   return { S, sr, rect, fit, most: MagicBox.place(rect, fit) };
 }
-// the line from the card to its box, the one every box draws, as the person
-// chose it in m1497 (views.html, view 5: one middle line). one level solid
-// line across the gap at exactly the middle of the box's height, from the
-// card's right edge to the box's left edge and no further, so nothing of it is
-// under either, which shows through whichever is faded. it is 4/3 wide (two
-// thirds of the 2 the connector mock drew, thinned in m1275), with flat ends,
-// in the card's edge colour. the box always stands within the card's height
-// (MagicBox.place: its top is the largest box's, which is shorter than the
-// card and centred on it), so its middle is always beside the card. a gap
-// narrower than 8 px gives null, and no line is drawn
-const LINE = { gap: 8, width: 4 / 3 };
-function magicMiddle(card, box){
-  const cr = card.left + card.width;
-  if (box.left - cr < LINE.gap) return null;
-  return { y: box.top + box.height / 2, from: cr, to: box.left };
-}
-function magicLine(card, box){
-  const mid = magicMiddle(card, box);
-  if (!mid) return;
-  // the card's own edge colour, read off the card, so the line is always it
-  const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
-  // in a group, which wears the shadow (#mbline.on > g)
-  MB.line.innerHTML = '<g><path d="M' + mid.from.toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + mid.to.toFixed(2) + ' ' +
-    mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
-  MB.line.classList.add("on");
-}
+// the stroke of the line that pipes a response out of the box (PIPE_STROKE
+// reads it): 4/3 wide, two thirds of the 2 the connector mock drew
+const LINE = { width: 4 / 3 };
 if (MB.el){
   // the card moves under the box when it is dragged or sized, and gets shorter
   // when the page switcher needs its foot: the box follows each of those
