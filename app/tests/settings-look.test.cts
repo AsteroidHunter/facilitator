@@ -75,14 +75,9 @@ test("calm controls: a 40px switch with a round knob, soft buttons with no line,
   assert.match(rule(".sp-pane .setrow .setfield:focus"), /border-color:var\(--ink\)/);
   assert.match(rule(".sp-panes .fbta"), /border-radius:8px/);
   assert.match(rule(".sp-mac .sp-panes .fbta:focus"), /border-color:var\(--ink\)/);
-  // the colour well on the Mac's Appearance: a soft button holding a ringed round swatch and a down mark
-  const well = /#bgpick\{[^}]*\}/.exec(MAC)![0];
-  assert.match(well, /width:49px; height:30px/);
-  assert.match(well, /border-radius:8px/);
-  assert.match(well, /color-mix\(in srgb, var\(--ink\) 6%, transparent\)/);
-  assert.match(MAC, /#bgpick::-webkit-color-swatch\{[^}]*border-radius:50%/);
-  // the phone has no colour well: its page does not carry the rule
-  assert.doesNotMatch(PHONE, /#bgpick\{/);
+  // the background colour is no setting on either page: no colour well, no rule for one
+  assert.doesNotMatch(MAC, /#bgpick/);
+  assert.doesNotMatch(PHONE, /#bgpick/);
 });
 
 test("a quiet section list: regular weight, the chosen one semibold on a soft tint, lines from the words when narrow", () => {

@@ -10697,8 +10697,8 @@ document.getElementById("nright")!.addEventListener("click", () => nav(1, 0));
 document.getElementById("nup")!.addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown")!.addEventListener("click", () => nav(0, 1));
 
-// the board's paper is one colour for everyone: the board's background_default when its
-// run.config.json names one, the page's own paper otherwise. nothing chooses it any more
+// the board's paper is one colour for every board, BACKGROUND_DEFAULT in server.py, which
+// /board-settings.js writes in front of the store. nothing on a board chooses it any more
 if (globalThis.BOARD_BGCOLOR_DEFAULT) document.body.style.setProperty("--paper", globalThis.BOARD_BGCOLOR_DEFAULT);
 // resizable outline: drag the grip, clamped, remembered
 {

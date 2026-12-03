@@ -1313,12 +1313,13 @@ Endpoints:
                                text values the browsers kept them under. They
                                live in settings.json beside state.json, so
                                every address the board is opened at shows the
-                               same board. When run.config.json names a
-                               background_default, a #rrggbb colour, it is
-                               written after them as
+                               same board. It is written after them with
                                globalThis.BOARD_BGCOLOR_DEFAULT, the one
-                               colour the pages use for their paper (nothing
-                               chooses it, and a saved bgcolor is not read). While the
+                               colour (BACKGROUND_DEFAULT) the two desktop
+                               pages use for their paper: nothing on a board
+                               chooses it, and neither a bgcolor kept in
+                               settings.json nor run.config.json is read for
+                               it. While the
                                profile is not complete (GET /profile) it ends
                                with globalThis.BOARD_ONBOARDING=true, which the
                                board reads to put the onboarding up, after
@@ -2803,23 +2804,6 @@ def _compose_format_default() -> bool:
     return isinstance(cfg, dict) and cfg.get("compose_format_default") is True
 
 
-def _background_default() -> str:
-    """The colour a board's pages use for their paper, read from run.config.json
-    (machine-local, gitignored) under `background_default`. Only a string of the
-    form #rrggbb counts, kept in lower case; a missing key, a missing file or
-    anything else is empty, which leaves the pages' own paper colour as it is.
-    Nothing chooses the colour on the board any more, and a bgcolor kept in
-    settings.json by an earlier version is not read."""
-    try:
-        cfg = json.loads((DATA / "run.config.json").read_text())
-    except Exception:
-        return ""
-    value = cfg.get("background_default") if isinstance(cfg, dict) else None
-    if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
-        return value.lower()
-    return ""
-
-
 class DatedRotatingHandler(logging.handlers.RotatingFileHandler):
     """A file per day per kind, capped by size and pruned by count.
 
@@ -2943,7 +2927,13 @@ LOG_LEVEL = _configured_level()
 IMAGE_PANEL_LANE = _image_panel_lane()
 SPOTIFY_CLIENT_ID = _spotify_client_id()
 COMPOSE_FORMAT_DEFAULT = _compose_format_default()
-BACKGROUND_DEFAULT = _background_default()
+# The colour of the board's paper, the same for every board: the two desktop pages
+# (index.html and page.html) paint it over their own paper (--paper in
+# card-tokens.css and page.html) once /board-settings.js has written it in front
+# of the store. It is set here and nowhere else: a different colour is this one
+# line. Nothing on a board chooses it, a bgcolor an earlier version kept in
+# settings.json is not read, and run.config.json has no say.
+BACKGROUND_DEFAULT = "#ffffff"
 LOGGER = logging.getLogger("facilitator")
 LOGGER.setLevel(LOG_LEVELS[LOG_LEVEL])
 LOGGER.propagate = False
@@ -22452,8 +22442,7 @@ def _get_board_settings_js(q: Query, _):
         return 404, {"error": "not found"}
     with _settings_lock:
         lead = "globalThis.BOARD_SETTINGS=" + json.dumps(_settings_answer(_settings_file())) + ";"
-    if BACKGROUND_DEFAULT:
-        lead += "globalThis.BOARD_BGCOLOR_DEFAULT=" + json.dumps(BACKGROUND_DEFAULT) + ";"
+    lead += "globalThis.BOARD_BGCOLOR_DEFAULT=" + json.dumps(BACKGROUND_DEFAULT) + ";"
     # whether the board still has to put the onboarding up, and nothing of the
     # profile itself: a board somebody has been through it on gets no word here.
     # its first run's startup sound is still to come while no note says it came

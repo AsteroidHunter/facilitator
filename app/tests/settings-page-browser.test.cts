@@ -242,7 +242,7 @@ after(async () => {
 
 // ---- the bar ------------------------------------------------------------------------
 
-test("the bar has no colour picker and the bell stands in a glass circle like the gear's", async () => {
+test("no colour picker anywhere on the board, and the bell stands in a glass circle like the gear's", async () => {
   const { page, problems } = await open("/", WIDE);
   try {
     const bar = await page.evaluate(() => {
@@ -253,13 +253,11 @@ test("the bar has no colour picker and the bell stands in a glass circle like th
                  color: style.color, mark: Math.round(svg.width) + "x" + Math.round(svg.height),
                  inBar: !!el.closest(".bar") };
       };
-      const pick = document.getElementById("bgpick")!;
       return { bell: dress(document.getElementById("chimebtn")!), gear: dress(document.getElementById("setbtn")!),
-               pickInBar: !!document.querySelector(".bar #bgpick"), pickInPage: !!pick.closest(".sp-page"),
+               picker: !!document.getElementById("bgpick") || !!document.querySelector('input[type="color"]'),
                pencil: !!document.getElementById("editbtn") };
     });
-    assert.equal(bar.pickInBar, false, "the colour picker is still on the bar");
-    assert.equal(bar.pickInPage, true, "the colour picker is not in the settings page");
+    assert.equal(bar.picker, false, "a colour picker is still on the board");
     assert.equal(bar.pencil, false, "the pencil is still on the bar");
     assert.equal(bar.bell.inBar, true, "the bell left the bar");
     assert.notEqual(bar.bell.background, "rgba(0, 0, 0, 0)", "the bell's circle has no glass face");
@@ -459,7 +457,7 @@ test("wide: sections stand on the left and the chosen one's settings on the righ
     // the first section is showing and the second is not
     assert.equal(await shown(page, "#settings-appearance"), true);
     assert.equal(await shown(page, "#settings-editor"), false);
-    assert.equal(await shown(page, "#bgpick"), true, "the colour picker is not in the first section");
+    assert.equal(await shown(page, "#setwait"), true, "the newest-first switch is not in the first section");
     await page.click('.sp-item[data-section="editor"]');
     await settle();
     assert.equal(await shown(page, "#settings-editor"), true, "the editor section did not show");
@@ -477,16 +475,7 @@ test("wide: each setting still writes what it always wrote", async () => {
   const { page, problems } = await open("/", WIDE);
   try {
     await openMac(page);
-    // the colour behind the board: the custom property and the stored colour,
-    // which the board keeps with its settings
-    await page.$eval("#bgpick", el => { el.value = "#e8f0e0"; el.dispatchEvent(new Event("input", { bubbles: true })); });
-    const picked = await page.evaluate(() => ({
-      stored: settingsStore.getItem("bgcolor"),
-      paper: document.body.style.getPropertyValue("--paper"),
-    }));
-    assert.equal(picked.stored, "#e8f0e0", "the colour was not stored as bgcolor");
-    assert.equal(picked.paper, "#e8f0e0", "the colour did not reach the board");
-    // and typed formatting: off until it is turned on, stored as it always was
+    // typed formatting: off until it is turned on, stored as it always was
     await page.click('.sp-item[data-section="editor"]');
     await settle();
     assert.equal(await page.$eval("#setformat", el => el.checked), false, "formatting does not start off");
@@ -496,16 +485,6 @@ test("wide: each setting still writes what it always wrote", async () => {
     await page.click("#setformat");
     assert.equal(await stored(page, "composeformat"), "0");
     assert.equal(await page.evaluate(() => ComposeFormat.enabled()), false);
-    // the colour is still what the board kept after a reload
-    await page.waitForFunction(() => !boardSettings.busy);
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null, { timeout: 15000 });
-    const kept = await page.evaluate(() => ({
-      paper: document.body.style.getPropertyValue("--paper"),
-      value: document.getElementById("bgpick")!.value,
-    }));
-    assert.equal(kept.paper, "#e8f0e0", "the colour was not restored on load");
-    assert.equal(kept.value, "#e8f0e0", "the picker does not show the stored colour");
     assert.deepEqual(problems, []);
   } finally {
     await closePage(page);
@@ -841,7 +820,7 @@ test("narrow Mac: only the list, a section on tap, a way back, and a way out", a
     await settle(200);
     assert.equal(await shown(page, ".sp-list"), false, "the list stayed under an opened section");
     assert.equal(await shown(page, "#settings-appearance"), true);
-    assert.equal(await shown(page, "#bgpick"), true, "the colour picker is not in the opened section");
+    assert.equal(await shown(page, "#setwait"), true, "the newest-first switch is not in the opened section");
     assert.equal(await shown(page, ".sp-back"), true, "an opened section has no way back");
     assert.equal(await page.$eval(".sp-back", el => el.getAttribute("aria-label")), "Back to settings");
     assert.equal(await title(page), "Appearance", "the heading does not name the section");
@@ -856,8 +835,6 @@ test("narrow Mac: only the list, a section on tap, a way back, and a way out", a
     assert.ok(bar.backLeft >= bar.greenRight, "the back mark's box lies over the window buttons: " + JSON.stringify(bar));
     assert.equal(bar.overlap, false, "a window button sits under the back mark");
     assert.ok(bar.titleLeft >= bar.backRight, "the title lies over the back mark: " + JSON.stringify(bar));
-    await page.$eval("#bgpick", el => { el.value = "#dde6f2"; el.dispatchEvent(new Event("input", { bubbles: true })); });
-    assert.equal(await stored(page, "bgcolor"), "#dde6f2");
 
     await page.click(".sp-back");
     await settle(200);
