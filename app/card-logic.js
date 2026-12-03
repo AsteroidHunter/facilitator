@@ -5865,11 +5865,15 @@ function sentStop(panel){
   if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
   const seat = panel.closest(".pendwrap");
   if (!panel.roomWatch && typeof ResizeObserver === "function"){
-    // the room, never the lane itself, so writing the stop wakes nothing of its own
+    // the room: the seat, and the lane itself, since the room it is given moves with what stands
+    // beside it (the agent's sign leaving) while the seat is held at its cap and does not change
+    // size. writing the stop settles in one more read (the same room gives the same stop)
     panel.roomWatch = new ResizeObserver(() => sentStop(panel));
     panel.roomWatch.observe(seat);
+    panel.roomWatch.observe(clip);
   }
   const had = clip.style.getPropertyValue("--sent-stop");
+  const keep = clip.scrollTop;   // the reader's place, held through the read below
   clip.style.removeProperty("--sent-stop");   // the room the seat gives it
   const room = clip.clientHeight;
   let stop = 0;
@@ -5886,6 +5890,7 @@ function sentStop(panel){
   const write = stop ? Math.round(stop * 100) / 100 + "px" : "";
   if (write) clip.style.setProperty("--sent-stop", write);
   else if (had) clip.style.removeProperty("--sent-stop");
+  if (clip.scrollTop !== keep) clip.scrollTop = keep;
   sentBands(panel);
 }
 // the fades of an opened sent bubble's lane, the board's own pair
