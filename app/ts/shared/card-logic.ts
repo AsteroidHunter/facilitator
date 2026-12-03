@@ -5609,7 +5609,7 @@ function answeredPanel(room: (() => void) | null){
     panel.answWatch.observe(panel.querySelector(".answstack")!);
   }
   // an opened sent bubble's cut is the lane that scrolls, and wears the board's fades
-  panel.querySelector(".answclip")!.addEventListener("scroll", () => sentBands(panel), { passive: true });
+  panel.querySelector(".answclip")?.addEventListener("scroll", () => sentBands(panel), { passive: true });
   return panel;
 }
 
@@ -5748,17 +5748,21 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   }
   // an opening sent bubble that is still cut (more is past the room) holds its dissolve through
   // the run, and the mask's foot fade takes over at the landing
+  // the two ends are read on screen and written as the cut's own height, in the sheet's pixels: the Mac
+  // board draws its stage smaller in a short window (1280 by 800 included), and ends written in the
+  // screen's pixels left the run short, so the bubble jumped the rest at its landing
+  const k = sheetScale(clip);
   const shadeTo = panel.classList.contains("more") && !open ||
-    open && sentLane(panel) && clip.scrollHeight > to + 1 ? "1" : "0";
+    open && sentLane(panel) && clip.scrollHeight > to / k + 1 ? "1" : "0";
   // the words the lane had scrolled up, held where the reader saw them
   const words = lane === clip ? panel.querySelector(".answstack") : lane ? panel : null;
-  clip.style.height = from + "px";
+  clip.style.height = from / k + "px";
   clip.style.setProperty("--answ-shade", shadeFrom);
   if (words && off) words.style.transform = "translate3d(0, " + (-off) + "px, 0)";
   void clip.offsetWidth;   // the start values land untimed
   panel.answSpan = { from, to, band: null };
   panel.classList.add("motion");
-  clip.style.height = to + "px";
+  clip.style.height = to / k + "px";
   clip.style.setProperty("--answ-shade", shadeTo);
   if (words && off) words.style.transform = "";   // and down to the batch's head on the run
   // the room this run needs in place of what the measuring held, with the
@@ -5849,7 +5853,7 @@ function answeredLane(panel: AnsweredPanel){
 // inside the seat and its cut is the lane (card-tokens.css, .pendwrap). the small card's seat is
 // the lane there, and has none of this
 function sentLane(panel: AnsweredPanel){
-  return panel.classList.contains("sent") && !!panel.closest(".pendwrap");
+  return panel.classList.contains("sent") && !!panel.closest && !!panel.closest(".pendwrap");
 }
 
 // where an opened waiting message in a large card's foot ends. the seat may stand as tall as the
@@ -6000,6 +6004,14 @@ function answeredText(m: PanelMessage | null, put?: { at: number; sign: string }
   return m && m.pend ? pendText(m.pend, words) : words;
 }
 
+// how many of the screen's pixels one of the sheet's own is drawn as: the Mac board scales its whole
+// stage to the window, so a size read on screen is that scale of the one the sheet lays out. 1 where
+// the two agree within half a pixel across the element's width
+function sheetScale(el: Element, frame: DOMRect = el.getBoundingClientRect()){
+  const sheet = parseFloat(getComputedStyle(el).width);
+  return sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
+}
+
 // where the batch has ink: one box per line of text that has something on it,
 // and one per picture, player or rule, each measured down from the top of the
 // column of messages and stood on the whole line it sits in rather than on its
@@ -6022,10 +6034,8 @@ function answeredInk(stack: Element){
   const cut = stack.closest(".answclip") || stack;
   const frame = cut.getBoundingClientRect();
   const top = frame.top;
-  // and in the sheet's own pixels, the ones its cut and its lines are counted in: the Mac board scales
-  // its whole stage to the window, and the screen's pixels are that scale of the sheet's
-  const sheet = parseFloat(getComputedStyle(cut).width);
-  const scale = sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
+  // and in the sheet's own pixels, the ones its cut and its lines are counted in
+  const scale = sheetScale(cut, frame);
   const range = document.createRange();
   const boxes: { top: number; bottom: number; text?: boolean; head?: boolean; edge?: boolean }[] = [];
   const wraps = stack.querySelectorAll(".codeblockwrap");

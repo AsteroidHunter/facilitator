@@ -17,8 +17,9 @@
 //             scroll and margin and the title's box are the same to the pixel
 //   runs      every frame of the open run and of the fold run: the clip's height moves
 //             one way, no mask is drawn on any frame of a run, the dissolve at the cut
-//             never lets go and comes back, and the height the run lands on is the
-//             height at rest a moment later
+//             never lets go and comes back, neither end jumps (in a 1280 by 800 window
+//             too, where the stage is drawn smaller), and the height the run lands on
+//             is the height at rest a moment later
 //   moves     folded by its arrow it is the two-line preview with its fade again; a
 //             message sent while it stands open folds it and flies in; a reply landing
 //             while it stands open takes it into the panel over the new answer
@@ -235,19 +236,23 @@ function stopFrames(page: any): Promise<{ motion: boolean; h: number; mask: bool
 before(async () => { await fixture.start(); });
 after(async () => { await fixture.stop(); });
 
-const SURFACES = [
+type Surface = { name: string; phone: boolean; size: number; window?: { width: number; height: number } };
+const SURFACES: readonly Surface[] = [
   { name: "the Mac board at text size 4", phone: false, size: 4 },
   { name: "the Mac board at text size 5", phone: false, size: 5 },
   { name: "the phone", phone: true, size: 4 },
-] as const;
+];
+// a window short of the board's own size, where the Mac board draws its stage smaller (1280 by 800 draws it at
+// 0.9): a run whose ends were written in the screen's pixels stopped a tenth short and jumped the rest on landing
+const SHORT_WINDOW: Surface = { name: "the Mac board in a 1280 by 800 window", phone: false, size: 5, window: { width: 1280, height: 800 } };
 
-async function surface(s: (typeof SURFACES)[number], id: string) {
+async function surface(s: Surface, id: string) {
   if (s.phone) {
     const tab = await open(`/m?box=${id}`, PHONE, { fakeViewport: true, quiet: true });
     await pickPhoneCard(tab.page, id);
     return tab;
   }
-  const tab = await open("/", DESKTOP, { quiet: true });
+  const tab = await open("/", s.window || DESKTOP, { quiet: true });
   await pickDesktopCard(tab.page, id);
   await textSize(tab.page, s.size);
   return tab;
@@ -336,7 +341,7 @@ test("a 45-line message opened stands under the title, ends on a whole line, scr
 
 test("every frame of the open run and the fold run moves the height one way, draws no mask and lands where it rests", async () => {
   const { vlong } = await cards();
-  for (const s of SURFACES) {
+  for (const s of [...SURFACES, SHORT_WINDOW]) {
     const tab = await surface(s, vlong);
     try {
       await waitSeat(tab.page, vlong);
@@ -356,9 +361,19 @@ test("every frame of the open run and the fold run moves the height one way, dra
           if (frames[i].h < frames[i - 1].h - .05) down++;
         }
         assert.ok(way === "open" ? down === 0 && up > 0 : up === 0 && down > 0, `${s.name}: the ${way} run went both ways (${up} up, ${down} down)`);
+        // no jump at either end: the run starts where the bubble stood and its last frame is where it comes to rest
+        // (a run written in the screen's pixels on a stage drawn smaller jumped 26px at 1280 by 800)
+        const first = frames.findIndex(f => f.motion), last = frames.map(f => f.motion).lastIndexOf(true);
+        const start = first > 0 ? frames[first].h - frames[first - 1].h : 0;
+        const end = last + 1 < frames.length ? frames[last + 1].h - frames[last].h : 0;
+        assert.ok(Math.abs(start) <= 2 && Math.abs(end) <= 2, `${s.name}: the ${way} run jumped ${start.toFixed(1)}px as it set off and ${end.toFixed(1)}px as it landed`);
         const landed = frames[frames.length - 1].h;
-        const rest = (await probe(tab.page, vlong)).client;
-        assert.ok(Math.abs(landed - rest) < .6, `${s.name}: the ${way} run landed at ${landed} and rests at ${rest}`);
+        const at = await probe(tab.page, vlong);
+        const rest = at.client;
+        // the frames are the screen's pixels and the clip's height the page's own: a stage drawn smaller is that
+        // scale of it (the scale is read off whole pixels, so one within a fiftieth of 1 is 1)
+        const k = Math.abs(at.scale - 1) < .02 ? 1 : at.scale;
+        assert.ok(Math.abs(landed / k - rest) < 1, `${s.name}: the ${way} run landed at ${landed} and rests at ${rest}`);
         if (way === "open") assert.ok(rest > 220);
       }
     } finally { await tab.page.close(); }
