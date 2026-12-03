@@ -77,17 +77,6 @@
   .bar .name{font:600 15px var(--serif); letter-spacing:.01em}
   .bar .name em{font-style:italic; font-weight:400; color:var(--sub)}
   @keyframes pulse{50%{opacity:.35}}
-  /* the colour well in Settings, Appearance: a soft button holding a ringed round swatch of the colour and a
-     down mark, like the pickers on the page and the Mac's own colour well. the swatch is the input's own,
-     16px, and the mark a picture on the button, in the sub ink */
-  #bgpick{box-sizing:border-box; flex:none; width:49px; height:30px; padding:7px 26px 7px 7px; border:none;
-    border-radius:8px; -webkit-appearance:none; appearance:none; cursor:pointer;
-    background:color-mix(in srgb, var(--ink) 6%, transparent)
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2375695A' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")
-      no-repeat right 8px center / 12px 12px}
-  #bgpick:hover{background-color:color-mix(in srgb, var(--ink) 12%, transparent)}
-  #bgpick::-webkit-color-swatch-wrapper{padding:0}
-  #bgpick::-webkit-color-swatch{border:none; border-radius:50%; box-shadow:inset 0 0 0 1px rgba(33,29,23,.24)}
   /* the speaker is a mark like the house at the other end of the bar: 15px, the
      same reach across its box and the same line, the sub ink, the full ink
      under a pointer, in a glass circle of its own (the bar's glass, below). a
@@ -101,8 +90,7 @@
   #chimebtn[aria-pressed="false"] :is(.chime-slash, .chime-gap){display:inline}
   /* ---- settings ----------------------------------------------------------
      the board's own choices, opened off the bar by one mark onto a page that
-     covers the whole window (the settings page in card-tokens.css). the swatch
-     is the background colour's control, which sits on that page */
+     covers the whole window (the settings page in card-tokens.css) */
   /* the settings mark is the logo itself, the squid png the phone's launch image
      uses, cut to the squid's own bounds (588 by 572 of its 640 by 640, from
      26 across and 34 down) so no empty margin shows; the percentages are of the
@@ -4776,10 +4764,6 @@
     </div>
   </div>
   <div data-section="appearance" data-label="Appearance">
-    <div class="setrow">
-      <label class="setlabel" for="bgpick"><span>Background colour</span></label>
-      <input type="color" id="bgpick" value="#F5F4F1">
-    </div>
     <div class="setrow setsize">
       <div class="setlabel" id="settextsizelabel"><span>Text size</span></div>
       <div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"></div>
@@ -4990,7 +4974,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.243</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.244</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -14517,7 +14501,7 @@ function ord(n){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].inc
 // window behind or hidden every project does. Chrome plays sound only after a
 // click or key press, and a chime that cannot play is dropped, never held for
 // later. The speaker on the bar mutes it. The choice is one of the board's
-// settings, kept in settings.json like the background colour.
+// settings, kept in settings.json like the outline's width.
 //
 // A sound the person asked for on a card (alertRings, card-logic.js) rings in place
 // of the chime for its reading: whatever window is in front and whichever project
@@ -15752,15 +15736,9 @@ document.getElementById("nright").addEventListener("click", () => nav(1, 0));
 document.getElementById("nup").addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
 
-{
-  const pick = document.getElementById("bgpick");
-  const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
-  if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
-  pick.addEventListener("input", () => {
-    document.body.style.setProperty("--paper", pick.value);
-    settingsStore.setItem("bgcolor", pick.value);
-  });
-}
+// the board's paper is one colour for every board, BACKGROUND_DEFAULT in server.py, which
+// /board-settings.js writes in front of the store. nothing on a board chooses it any more
+if (globalThis.BOARD_BGCOLOR_DEFAULT) document.body.style.setProperty("--paper", globalThis.BOARD_BGCOLOR_DEFAULT);
 // resizable outline: drag the grip, clamped, remembered
 {
   const clamp = w => Math.max(170, Math.min(420, w));
