@@ -300,3 +300,44 @@ test("short rows: an answered question (grey or green) is short, one waiting on 
     .map(([id, row]: [string, { short: boolean }]) => [id, row.short]));
   assert.deepEqual(rows, { wait: false, sent: true, busy: true });
 });
+
+// the copy kept for a held card feeds the order alone: whether a card hangs under another is read
+// from the card as the board has it now
+test("a held question card taken out from under its card stands on its own at once, and goes back under at once when put under it again", () => {
+  const state = { boxes: [yellow("a", 10), green("w", 5), asking("qq", "w", 100), yellow("b", 20)] };
+  const page = logicWith(state, "qq");
+  page.sandbox.holdListOrder("qq");
+  change(state, "qq", { ball: "me", state: "queued", ts: 200 });
+  assert.deepEqual(page.rows(), { qq: true });
+  assert.deepEqual(page.doing(), ["w", "qq", "a", "b"]);
+  change(state, "qq", { asks: undefined });
+  assert.deepEqual(page.rows(), {}, "taken out: no row hangs under a card");
+  assert.deepEqual(page.doing(), ["a", "b", "qq", "w"]);
+  assert.equal(page.held(), true, "the card is still held");
+  change(state, "qq", { asks: { to: "w", ts: 100 } });
+  assert.deepEqual(page.rows(), { qq: true }, "put under again: back under at once");
+  assert.deepEqual(page.doing(), ["w", "qq", "a", "b"]);
+});
+
+test("a held card put under a card joins it at once", () => {
+  const state = { boxes: [yellow("a", 10), green("w", 5), yellow("qq", 100), yellow("b", 20)] };
+  const page = logicWith(state, "qq");
+  page.sandbox.holdListOrder("qq");
+  change(state, "qq", { ball: "me", state: "queued", ts: 200 });
+  assert.deepEqual(page.rows(), {});
+  change(state, "qq", { asks: { to: "w", ts: 300 } });
+  assert.deepEqual(page.rows(), { qq: true });
+  assert.deepEqual(page.doing(), ["w", "qq", "a", "b"]);
+});
+
+test("a held question card taken out leaves a pinned card's strip at once", () => {
+  const state = { boxes: [yellow("a", 10), green("w", 5), asking("qq", "w", 100)] };
+  change(state, "w", { pinnedTs: 50 });
+  const page = logicWith(state, "qq");
+  page.sandbox.holdListOrder("qq");
+  change(state, "qq", { ball: "me", state: "queued", ts: 200 });
+  const ids = () => [...page.sandbox.pinnedStrip(state).cards.map((b: { id: string }) => b.id)];
+  assert.deepEqual(ids(), ["w", "qq"]);
+  change(state, "qq", { asks: undefined });
+  assert.deepEqual(ids(), ["w"]);
+});

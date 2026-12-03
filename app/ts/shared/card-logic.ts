@@ -3842,12 +3842,13 @@ function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
   // its card belongs in Doing, and goes up under the new cards while a question in it
   // waits on the reader (yellow). inside the group the questions run in the board's own order
   // (legacyDoingOrder), so the ones waiting on the reader come first. a card held where it was sent
-  // on (heldCards) is read by its copy, so it keeps its place until the reader moves away,
-  // but for a question card that turns green, which goes down in its group at once (below)
+  // on (heldCards) is read by its copy for its place in the order, so it keeps that place until
+  // the reader moves away; whether it hangs under a card is read live (questionKids), and a
+  // question card that turns green goes down in its group at once (below)
   const found = sorted.findIndex(b => part(b) !== 0);
   const end = found < 0 ? sorted.length : found;
   const doing = sorted.slice(0, end);
-  const kids = questionKids(doing, held);
+  const kids = questionKids(doing);
   if (!kids.size) return sorted;
   const under = new Map<string, HostBox[]>();
   for (const b of doing){
@@ -3895,18 +3896,18 @@ function askedFor(b: HostBox | null | undefined){
 // the question cards among some cards of Doing, each with the card it hangs under:
 // a card whose question names another of them, one that asks nothing about a
 // card among them itself (one level only: a question card about a question card is
-// an ordinary card). a card held where it was sent on (heldCards) is read off its
-// copy, so a card keeps its place in the group until the reader moves away. the question
+// an ordinary card). every card is read as the board has it now, a card held where it was sent
+// on (heldCards) included: the copy kept for a held card feeds the order alone, so a card taken
+// out from under its card stands on its own at once and goes back under at once. the question
 // stays after the reader answers it. Map of the question card's id to the id of the card it hangs under
-function questionKids(doing: readonly HostBox[], held: Map<string, HostBox> | null){
-  const as = (b: HostBox) => held?.get(b.id) || b;
+function questionKids(doing: readonly HostBox[]){
   const byId = new Map(doing.map(b => [b.id, b] as const));
   const kids = new Map<string, string>();
   for (const b of doing){
-    const asks = askedFor(as(b));
+    const asks = askedFor(b);
     const parent = asks && asks.to !== b.id ? byId.get(asks.to) : undefined;
     if (!parent) continue;
-    const above = askedFor(as(parent));
+    const above = askedFor(parent);
     if (above && above.to !== parent.id && byId.has(above.to)) continue;
     kids.set(b.id, parent.id);
   }
@@ -3916,7 +3917,7 @@ function questionKids(doing: readonly HostBox[], held: Map<string, HostBox> | nu
 // card's id to whether it is the last question under that card and whether it shows
 // as a short row (answered, and not yet taken up by the agent)
 function questionRows(pool: readonly HostBox[]){
-  const kids = questionKids(pool, heldCards());
+  const kids = questionKids(pool);
   const rows = new Map<string, { last: boolean, short: boolean }>();
   pool.forEach((b, i) => {
     const parent = kids.get(b.id);
@@ -11222,7 +11223,7 @@ function pinnedKids(pool: readonly HostBox[]){
   if (!pool.some(pinnedCard)) return under;
   const doing = pool.filter(b => viewFilterFor(b, "todo"));
   const byId = new Map(doing.map(b => [b.id, b] as const));
-  for (const [kid, parent] of questionKids(doing, heldCards()))
+  for (const [kid, parent] of questionKids(doing))
     if (pinnedCard(byId.get(parent)!) && !pinnedCard(byId.get(kid)!)) under.set(kid, parent);
   return under;
 }
