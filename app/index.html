@@ -17290,9 +17290,12 @@ function drawSearch(){
 drawSearch();
 function openSearch(){
   if (searchOpen || !FOCUS) return;
-  // whatever else had the keys lets them go: the pill's list, a page's menu and the small card
+  // whatever else had the keys lets them go: the pill's list, a page's menu, a
+  // ticket's pin menu and the small card. a press on the search bar shuts the
+  // pin menu by itself (its own press outside); Command + F presses nothing
   closeProjMenu();
   if (pageMenu) shutPageMenu();
+  if (pinMenuId != null) shutPinMenu();
   miniHold(false);
   searchBack = searchPress && Date.now() - searchPress.at < 1000 ? searchPress.el : document.activeElement;
   searchPress = null;

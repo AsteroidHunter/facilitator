@@ -357,9 +357,10 @@ function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
     addEventListener(type, fn) { (win[type] ||= []).push(fn); },
     fetch: (url, opts) => b.ask(url, opts && opts.signal).then(({ status, body }) => ({ status, json: async () => body })),
     FOCUS: true, LOCKED: over.LOCKED || null, lastState: state, activeProject: over.activeProject || "facilitator",
-    homeOpen: !!over.homeOpen, draft: null, pageMenu: null, pageWarn: null, setOpen: false, lastSel: {}, els: {},
+    homeOpen: !!over.homeOpen, draft: null, pageMenu: null, pinMenuId: null, pageWarn: null, setOpen: false, lastSel: {}, els: {},
     validActiveProjectIds: new Set(["facilitator", "garden", "house"]),
     closeProjMenu: () => calls.push("closeProjMenu"), shutPageMenu: () => calls.push("shutPageMenu"),
+    shutPinMenu: () => { calls.push("shutPinMenu"); context.pinMenuId = null; },
     miniHold: inside => calls.push("miniHold " + inside),
     tabClosed: lane => (over.closed || []).includes(lane),
     setTab: lane => { calls.push("setTab " + lane); context.activeProject = lane; context.homeOpen = false; },
@@ -721,6 +722,16 @@ test("Command + F with the search open keeps it open, brings the keys back to th
   assert.deepEqual(p.key("f", { ...CMD_F, repeat: true }), { prevented: true, stopped: true });
   assert.equal(p.isOpen(), true);
   assert.equal(p.calls.filter(c => c === "closeProjMenu").length, 1, "it opened once");
+});
+
+test("Command + F shuts a ticket's pin menu, the pill's list and a page's menu, as a press on the search bar does", () => {
+  const p = page();
+  p.context.pinMenuId = "f1";        // a right click on a ticket put its Pin menu up
+  p.context.pageMenu = { pid: "p1", dot: null };
+  assert.deepEqual(p.key("f", CMD_F), { prevented: true, stopped: true });
+  assert.equal(p.isOpen(), true);
+  assert.deepEqual(p.calls, ["closeProjMenu", "shutPageMenu", "shutPinMenu", "miniHold false"]);
+  assert.equal(p.context.pinMenuId, null, "the pin menu is down, not left standing beside the search");
 });
 
 test("Command + F is read as the board reads its Command keys: the physical key on a layout of another script", () => {
