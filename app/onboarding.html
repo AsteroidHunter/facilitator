@@ -136,8 +136,10 @@
      the whole card (the last block of the script below). hidden, it is out of the way of clicks, keys and tabbing.
      its one line is dressed as the board's own covers are (the restart cover and the server-down screen,
      #restarting in card-tokens.css): the board's mono, 400, 17px on a 1.4 line, in the ink, with the line
-     drawing a 1em square on the same line, right before the words, a .4em gap, and its foot .225em under the
-     words' baseline, which is where the cover seats its drawing (its top .225em under the line's top) */
+     drawing a 1em square on the same line, right before the words. the drawing sits .55em from the words (about
+     12.5px of clear space between its ink and the "P", .74 of the text size) and is seated so the middle of its
+     ink is the middle of the capitals: its foot .15em under the baseline, then raised half a pixel, because the
+     drawing's box snaps to whole pixels and would otherwise stand a half pixel low or high */
   #obsmall{position:fixed; inset:0; z-index:100000; display:flex; flex-direction:column; align-items:center;
     justify-content:center; padding:24px; text-align:center;
     background:color-mix(in srgb, var(--paper) 92%, transparent);
@@ -146,7 +148,7 @@
     opacity:0; visibility:hidden; pointer-events:none; transition:opacity .15s ease, visibility 0s .15s}
   #obsmall.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .15s ease, visibility 0s}
   #obsmall p{margin:0}
-  #obsmall svg{display:inline-block; width:1em; height:1em; margin-right:.4em; vertical-align:-.225em}
+  #obsmall svg{display:inline-block; width:1em; height:1em; margin-right:.55em; vertical-align:-.15em; transform:translateY(-.5px)}
 
   /* the board's corners, motion and scroll rules */
   @media (prefers-reduced-motion: reduce){ *{animation:none !important; transition:none !important} }
