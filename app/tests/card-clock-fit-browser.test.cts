@@ -95,6 +95,8 @@ body[data-inkmode] [data-ink], body[data-inkmode] [data-ink] *, body[data-inkmod
 body[data-inkmode] [data-ink] *::before, body[data-inkmode] [data-ink] *::after{visibility:visible !important}
 body[data-inkmode] [data-ink].cardspin{opacity:1 !important}
 body[data-inkmode] [data-nocolon] .colon{visibility:hidden !important}
+body[data-inkmode] [data-nomark]::after{visibility:hidden !important}
+body[data-inkmode] [data-nodigits], body[data-inkmode] [data-nodigits] .colon{-webkit-text-fill-color:transparent !important}
 `;
 
 const MARKS = { dock: ".dockbtn", moon: ".arcbtn", cross: ".xbtn", sun: ".sunbtn" } as const;
@@ -260,6 +262,72 @@ const placesOf = (page: ComposeCdpPage) => page.evaluate(() => {
   const at = (sel: string) => { const q = bar.querySelector(sel)!.getBoundingClientRect(); return { left: q.left - b.left, right: q.right - b.left }; };
   return { cross: at(".xbtn"), moon: at(".arcbtn"), dock: at(".dockbtn"), sun: at(".sunbtn"), clock: at(".cardspin") };
 });
+
+// ---- a paused card -------------------------------------------------------------------------------------------
+// the operator lists a card whose workers a handoff stopped as paused: the board keeps it green with its clock held
+// (/live-work, "paused"), and the card's clock ends in a pause mark, after the minutes
+let liveSeq = 0;
+const LIVE_RUN = "c0ffee00c0ffee00c0ffee00c0ffee00";
+const live = (body: object) => api("/live-work?project=facilitator", JSON.stringify({ run: LIVE_RUN, seq: ++liveSeq, ...body }));
+
+async function pausedCard(title: string) {
+  const id = await answeredCard(title);
+  assert.equal((await live({ cards: [id] })).status, 200);
+  assert.equal((await live({ cards: [], paused: [id] })).status, 200);
+  return id;
+}
+
+// the clock the page shows is written by the test, and the page's own timer is let go, so every last digit can be read
+async function paintClock(page: ComposeCdpPage, text: string) {
+  await page.waitForFunction(() => {
+    const spin = document.querySelector("article.box.sel .cardspin");
+    return !!spin && spin.classList.contains("on") && spin.classList.contains("timed") && spin.classList.contains("paused");
+  }, { timeout: 15000 });
+  await page.evaluate(want => {
+    const w = window as unknown as Record<string, unknown>;
+    w.spinStamp = () => {};
+    const spin = document.querySelector("article.box.sel .cardspin")!;
+    (w.clockText as (el: Element, text: string) => void)(spin, want);
+    (spin as HTMLElement).dataset.f = want;
+    spin.querySelectorAll(".colon.off").forEach(c => c.classList.remove("off"));
+    document.getAnimations().forEach(a => { a.finish(); });
+  }, text);
+  await settle(450 + slideMs);
+}
+
+interface PausedRead { digits: ClockInk; mark: ClockInk; clock: ClockInk; marks: Partial<Record<Mark, ClockInk>>; bar: { left: number; right: number } }
+async function readPaused(page: ComposeCdpPage): Promise<PausedRead> {
+  const geo = await page.evaluate(() => {
+    const bar = document.querySelector("article.box.sel .topbar")!.getBoundingClientRect();
+    return { x: bar.left, y: bar.top, w: bar.width, h: bar.height };
+  });
+  const clip = { x: Math.floor(geo.x), y: Math.floor(geo.y), width: Math.ceil(geo.w), height: Math.floor(geo.h - 3) };
+  const one = async (selector: string, flags: string[]) => {
+    await page.evaluate((sel, set) => {
+      document.querySelectorAll("[data-ink]").forEach(el => { for (const a of ["data-ink", "data-nocolon", "data-nomark", "data-nodigits"]) el.removeAttribute(a); });
+      const el = document.querySelector("article.box.sel " + sel)!;
+      el.setAttribute("data-ink", "1");
+      for (const f of set) el.setAttribute(f, "1");
+    }, selector, flags);
+    const png = decodePng(Buffer.from(await page.screenshot({ clip, encoding: "binary" })));
+    return inkOf(png, png.w / clip.width, clip.x, clip.y);
+  };
+  await page.evaluate(() => { document.body.dataset.inkmode = "1"; });
+  const digits = await one(".cardspin", ["data-nomark", "data-nocolon"]);
+  const mark = await one(".cardspin", ["data-nodigits"]);
+  const clock = await one(".cardspin", []);
+  const marks: Partial<Record<Mark, ClockInk>> = {};
+  for (const [name, selector] of Object.entries(MARKS) as [Mark, string][]) {
+    const ink = await one(selector, []);
+    if (ink && ink.right - ink.left < 40) marks[name] = ink;
+  }
+  await page.evaluate(() => {
+    delete document.body.dataset.inkmode;
+    document.querySelectorAll("[data-ink]").forEach(el => { for (const a of ["data-ink", "data-nocolon", "data-nomark", "data-nodigits"]) el.removeAttribute(a); });
+  });
+  assert.ok(digits && mark && clock, "the paused clock's digits, its mark and the two together are drawn");
+  return { digits: digits!, mark: mark!, clock: clock!, marks, bar: { left: geo.x, right: geo.x + geo.w } };
+}
 
 const round = (n: number) => Math.round(n * 100) / 100;
 const gap = (a: ClockInk, b: ClockInk) => round(b.left - a.right);
@@ -488,4 +556,70 @@ for (const surface of SURFACES) {
       assert.ok(Math.abs(ten.clock.left - nine.clock.left) <= 0.05, `${say}: the clock's left edge moved`);
     } finally { await closeTab(page); }
   });
+
+  // the mark after the minutes of a paused clock is as tall as the digits, level with the buttons beside it, and one pause gap
+  // from the last digit, whatever the digit and the length of the clock; the marks on its right stay one gap away
+  test(`${surface.name}: a paused clock ends in the pause mark, as tall as the digits and level with the buttons, one gap after the minutes`, async t => {
+    if (!ready) return t.skip("no browser on the debugging port");
+    const id = await pausedCard(`Paused clock fit on the ${surface.name}`);
+    const page = await cardOpenAs(id);
+    try {
+      const em = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector("article.box.sel .cardspin")!).fontSize));
+      for (const text of ["0:47", "2:42", "12:30", "0:10", "0:11", "0:03", "0:05", "0:06", "0:08", "0:09"]) {
+        await paintClock(page, text);
+        const { digits, mark, clock, marks, bar } = await readPaused(page);
+        const say = `${surface.name} ${text}`;
+        const levels = [marks.dock, marks.moon, marks.cross].filter(Boolean).map(ink => midY(ink!));
+        t.diagnostic(JSON.stringify({ say, digitH: round(digits.bottom - digits.top), markH: round(mark.bottom - mark.top), markW: round(mark.right - mark.left),
+          gap: gap(digits, mark), em: round(em), digitMid: round(midY(digits)), markMid: round(midY(mark)), buttons: round(mean(levels)) }));
+        // as tall as the digits are drawn (the mark's box stands on the screen's own pixels, a half pixel at a time)
+        assert.ok(Math.abs((mark.bottom - mark.top) - (digits.bottom - digits.top)) <= 0.5,
+          `${say}: the mark is ${round(mark.bottom - mark.top)} tall and the digits ${round(digits.bottom - digits.top)}`);
+        // two bars, taller than wide, as the mock draws them (a 10 by 12 box)
+        assert.ok(Math.abs((mark.right - mark.left) / (mark.bottom - mark.top) - 10 / 12) <= 0.12, `${say}: the mark is ${round(mark.right - mark.left)} wide`);
+        // on the buttons' middle, within half a pixel, with the digits
+        assert.ok(Math.abs(midY(mark) - mean(levels)) <= 0.5, `${say}: the mark's middle stands ${round(midY(mark) - mean(levels))} from the buttons'`);
+        assert.ok(Math.abs(midY(digits) - mean(levels)) <= 0.5, `${say}: the digits' middle stands ${round(midY(digits) - mean(levels))} from the buttons'`);
+        assert.ok(Math.abs(midY(mark) - midY(digits)) <= 0.5, `${say}: the mark and the digits are not level`);
+        // one pause gap, .32 of the size, between the last digit's ink and the mark's, more by the half a pixel the page is drawn on, and
+        // by the room a 1 leaves in a column of figures as wide as the others (a tabular 1 stands alone in its seat)
+        const between = gap(digits, mark), wanted = em * 0.32;
+        const room = text.endsWith("1") ? 2.5 : 1;
+        assert.ok(between >= wanted - 0.9 && between <= wanted + room, `${say}: the mark stands ${between} from the digits and one gap is ${round(wanted)}`);
+        assert.ok(mark.left > digits.right && clock.right >= mark.right - 0.05 && clock.right <= mark.right + 0.5, `${say}: the clock ends at its mark`);
+        assert.ok(clock.right < bar.right, `${say}: the clock runs out of the bar's right end`);
+      }
+      await live({ cards: [] });
+    } finally { await closeTab(page); }
+  });
+
+  for (const section of ["docked", "deferred", "done"] as const) {
+    test(`${surface.name}: in ${section} the paused clock's mark stands one gap from the next mark, as the marks stand from each other`, async t => {
+      if (!ready) return t.skip("no browser on the debugging port");
+      const id = await pausedCard(`Paused clock in ${section} on the ${surface.name}`);
+      const page = await cardOpenAs(id);
+      try {
+        await paintClock(page, "2:42");
+        const doing = await readPaused(page);
+        assert.ok(doing.marks.dock && doing.marks.moon && doing.marks.cross, `${surface.name}: the marks are drawn in doing`);
+        const own = mean([gap(doing.marks.cross!, doing.marks.moon!), gap(doing.marks.moon!, doing.marks.dock!)]);
+        await inSection(page, section);
+        const seat = { docked: "dock", deferred: "moon", done: "cross" }[section] as Mark;
+        for (const text of ["0:47", "2:42", "12:30"]) {
+          await paintClock(page, text);
+          const read = await readPaused(page);
+          const say = `${surface.name} ${section} ${text}`;
+          // the clock stands in its chip's seat, and the first mark after it is the next in the row (the last mark, or the arrows at the end)
+          const after = (Object.entries(read.marks) as [Mark, ClockInk][]).filter(([name, ink]) => name !== seat && ink.left > read.mark.right).sort((a, b) => a[1].left - b[1].left);
+          t.diagnostic(JSON.stringify({ say, own: round(own), next: after.map(([name, ink]) => [name, gap(read.mark, ink)]) }));
+          assert.ok(after.length >= 1, `${say}: a mark stands after the clock`);
+          assert.ok(Math.abs(gap(read.mark, after[0][1]) - own) <= 0.9, `${say}: the next mark is ${gap(read.mark, after[0][1])} from the pause mark and the marks' own gap is ${round(own)}`);
+          const levels = [read.marks.dock, read.marks.moon, read.marks.cross].filter(Boolean).map(ink => midY(ink!));
+          assert.ok(Math.abs(midY(read.mark) - mean(levels)) <= 0.5, `${say}: the pause mark is level with the buttons`);
+          assert.ok(read.clock.left > read.bar.left && read.clock.right < read.bar.right, `${say}: the clock leaves the bar`);
+        }
+        await live({ cards: [] });
+      } finally { await closeTab(page); }
+    });
+  }
 }

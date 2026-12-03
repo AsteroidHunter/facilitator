@@ -186,3 +186,16 @@ test("a clock tick stamps the working tickets and asks no other card of the boar
   assert.equal(asked, 0, "a clock tick walked the board's cards");
   assert.deepEqual([...seen], ["0:00", "0:01", "0:02"], "the working ticket's clock moved on by itself, from 0:00");
 });
+
+// the phone toggles the paused look in place, by the row's marks (ROW_MARKS, one bit each, in this order): a
+// card a handoff pauses stays a working ticket, so the new bit goes at the end and every earlier bit keeps its place
+test("the paused mark is the last of the row's marks, so every other mark keeps its bit, and it is only a working ticket's", () => {
+  const marks = /const ROW_MARKS = \[([^\]]*)\]/.exec(HTML);
+  assert.ok(marks, "the phone's row marks were not found");
+  assert.deepEqual(marks![1].split(",").map(n => n.trim().replace(/"/g, "")),
+    ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc", "paused"]);
+  assert.match(HTML, /const ROW_PAUSED = 1 << 9;/, "the bit is the tenth");
+  assert.match(HTML, /\(busy && \(b\.greenPaused \|\| 0\) > 0 \? ROW_PAUSED : 0\)/, "set for a working card the board says is paused");
+  // setRowMarks writes each mark as a class of the row, so a toggled bit is a class toggled on the same node
+  assert.match(HTML, /for \(let i = 0; i < ROW_MARKS\.length; i\+\+\) row\.classList\.toggle\(ROW_MARKS\[i\], \(marks & \(1 << i\)\) !== 0\);/);
+});

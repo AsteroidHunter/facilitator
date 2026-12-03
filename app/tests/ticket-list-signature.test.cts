@@ -375,3 +375,32 @@ test("a reading that lands mid-glide keeps the gliding rows and their glide", ()
   assert.equal(s.paint(painter({ selected: "m4" }), reading, "todo"), true);
   assert.ok(s.pane.children.every((r, i) => (r === after[i]) === (i !== 3)), "only the changed row at rest is drawn anew");
 });
+
+// a card a handoff pauses stays green: the board holds its clock still and says since when it is paused
+// (greenPaused). the row is a working row that rests in a look of its own (card-tokens.css), so the paused
+// bit is in the row's face: pausing and waking draw that one row again and leave the others where they stand
+test("a card the board pauses, or wakes, draws its row again as a working row that rests, and only that row", () => {
+  const green = (n: number, extra: Partial<BoardBox> = {}): Partial<BoardBox> => ({ ...done(n, 3 * HOUR), done: false, state: "working", bg: true, greenTs: NOW() - 10 * MIN, ...extra });
+  const pool = (extra: Partial<BoardBox> = {}) => [done(1, 3 * HOUR), green(2, extra), done(3, 9 * HOUR)];
+  const s = section(), paint = painter();
+  s.paint(paint, pool(), "todo");
+  const rows = [...s.pane.children];
+  assert.ok(rows[1].classList.contains("working") && !rows[1].classList.contains("paused"));
+  const held = { greenStop: NOW() - 5, greenPaused: NOW() - 5 };
+  assert.equal(s.paint(paint, pool(held), "todo"), true, "the paused bit changes the face");
+  const paused = [...s.pane.children];
+  assert.ok(paused[0] === rows[0] && paused[2] === rows[2], "the other rows stay where they stand");
+  assert.notEqual(paused[1], rows[1], "its row is drawn again");
+  assert.ok(paused[1].classList.contains("working") && paused[1].classList.contains("paused"), "working stays, so every working rule stays");
+  assert.ok(!paused[1].classList.contains("sweep"), "no light crosses a paused row");
+  assert.equal(s.paint(paint, pool(held), "todo"), false, "a reading that says the same keeps the row");
+  assert.equal(s.paint(paint, pool({ greenStop: NOW() - 5, greenPaused: NOW() - 1 }), "todo"), false, "a later stamp is the same pause");
+  assert.equal(s.paint(paint, pool(), "todo"), true, "the work carries on: the row is drawn again");
+  assert.ok(s.pane.children[1].classList.contains("working") && !s.pane.children[1].classList.contains("paused"));
+  // a greenPaused of 0 is the board's "not paused"
+  assert.equal(s.paint(paint, pool({ greenPaused: 0 }), "todo"), false);
+  // a card that does not work is never a paused row, whatever the reading carries
+  const idle = pool(); idle[0].greenPaused = NOW();
+  s.paint(paint, idle, "todo");
+  assert.ok(!s.pane.children[0].classList.contains("paused") && !s.pane.children[0].classList.contains("working"));
+});
