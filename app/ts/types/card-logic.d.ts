@@ -34,13 +34,15 @@ interface PictureTap {
   timer?: number | null;
 }
 // a card's picture standing at full size over the board (openCardPicture): the
-// card's picture and its large copy, the layer and veil they stand in, where it
-// rests and where it is now, where the focus goes back to, and its animations
+// card's picture and its large copy, the layer and veil they stand in, the two
+// boxes that cut the copy (cardPictureCut), where it rests and where it is now,
+// where the focus goes back to, and its animations
 interface CardPictureView {
   img: HTMLImageElement;
   big: HTMLImageElement;
   layer: HTMLElement;
   veil: Element;
+  cut: HTMLElement[];
   to: PictureRect;
   at: PictureRect;
   back: Element | null;
@@ -54,6 +56,8 @@ interface CardPictureView {
   grow?: Animation | null;
   opening?: Animation;
   dim?: Animation;
+  // the cut's two boxes sliding with it, let go of with it (cardPictureSettle)
+  slides?: Animation[] | null;
 }
 // the parts of a magic box that are moved on their own as it glides (boxGlide, the
 // view's parts): its bar and the bar's two buttons, the picture it shows alone, and

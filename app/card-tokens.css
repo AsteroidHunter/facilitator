@@ -2354,6 +2354,11 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    (m.html) so the room is its whole screen inside the safe areas */
 #picfull .picfull-room{position:absolute; inset:var(--picfull-inset, var(--sp-inset) 0);
   width:var(--picfull-w, calc(100% - 2 * var(--sp-inset))); margin:0 auto}
+/* the two boxes that cut the copy on its way out of the card and back
+   (cardPictureCut): each the layer's size and cutting off what it holds past its
+   edges, so standing where they are placed they cut nothing; slid, the outer
+   one's top left corner and the inner one's bottom right are the cut's */
+#picfull .picfull-cut{position:absolute; inset:0; overflow:hidden}
 #picfull .picfull-img{position:absolute; display:block; max-width:none; max-height:none; margin:0;
   transform-origin:0 0; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none}
 

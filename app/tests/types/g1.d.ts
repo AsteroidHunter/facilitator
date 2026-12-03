@@ -291,11 +291,10 @@ interface AnsweredPanelGlide {
 
 // page-event-model.cts's node, named so the model's nodes can extend it
 type CardPictureModelNode = InstanceType<import("../page-event-model.cts").Api["Node"]>;
-// a keyframe the page's picture code hands animate(): the copy's transform and clip,
-// and the veil's strength
+// a keyframe the page's picture code hands animate(): the transform of the copy or of
+// a box of its cut, and the copy's or the veil's strength
 interface CardPictureKeyframe {
   transform?: string;
-  clipPath?: string;
   opacity?: number | string;
 }
 // the timing the page's picture code hands animate(): its length, its curve and its fill
