@@ -1620,6 +1620,14 @@
     padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-air) calc(var(--list-side) + var(--tik-inset-l));
     margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-air) - 1px);
   }
+  /* a strip whose rows all stand inside it clips only past the open row's shade (.fits, written by
+     fitPinStrip). a scrolling strip clips at its own edge, 12px under its last row, or less where its cap
+     cuts into that air with every row still showing (four pins on a small phone left 2), and the open
+     row's shade (--lift) reaches 24px, so it ended there in a straight line with bare paper under it.
+     this one does not scroll, and its clip opens 24px down only, the shade's whole reach, so a row
+     gliding up from the list is still cut there and not drawn across the list. the box is the same
+     either way, so nothing moves; once its rows pass the cap it scrolls and clips as before */
+  #tikpins.on.fits{overflow:visible; clip-path:inset(0 0 -24px 0)}
   #tikpins > :last-child > .trow.on, #tikpins > .trow.on:last-child{margin-bottom:-1px}
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
@@ -4935,7 +4943,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.264</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.267</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -14210,10 +14218,38 @@ function paintPinStrip(state){
   const moved = strip.dataset.ids !== ids;
   const was = moved ? rowTops() : null;
   strip.dataset.ids = ids;
+  const drawn = strip.dataset.sig;
   paintRows(strip, pool, "pins", "pins|" + selectedTask, shape, true, false);
   strip.classList.toggle("on", pool.length > 0);
   list.classList.toggle("pins", pool.length > 0);
+  if (strip.dataset.sig !== drawn) watchPinStrip(strip);
   return was;
+}
+// the strip is .fits while its rows all stand inside it, and then clips only past the open row's
+// shade (index.html): scrolling, it clips at its edge, 12px under its last row or less where its cap
+// cuts into that air, so the open last row's shade, 24px deep, ended there in a straight line. the
+// box is the same either way. it is read when the strip or a row in it changes size, each row
+// watched from when it is drawn, so it is read after layout and lays nothing out. a row gliding in
+// (glideRows, card-logic.js) slides up from where it stood in the list, under the strip's edge, so
+// while one glides the strip clips at its edge as before and is read again when the glide ends
+let pinFit = null;
+function fitPinStrip(){
+  const strip = document.getElementById("tikpins"), last = strip?.lastElementChild;
+  if (!strip) return;
+  let gliding = false;
+  for (const row of Array.from(strip.querySelectorAll(".trow"))){
+    const glide = rowGlides.get(row);
+    if (glide?.playState === "running"){ gliding = true; glide.finished.then(fitPinStrip, fitPinStrip); }
+  }
+  const fits = !gliding && !!last && last.offsetParent === strip && last.offsetTop + last.offsetHeight <= strip.clientHeight;
+  if (strip.classList.contains("fits") !== fits) strip.classList.toggle("fits", fits);
+}
+function watchPinStrip(strip){
+  if (typeof ResizeObserver !== "function") return;
+  pinFit = pinFit || new ResizeObserver(fitPinStrip);
+  pinFit.disconnect();
+  pinFit.observe(strip);
+  for (const row of Array.from(strip.children)) pinFit.observe(row);
 }
 // ---- the garbage can ----------------------------------------------------------
 // a small can fades in just left of the ticket the pointer is over, or over the
