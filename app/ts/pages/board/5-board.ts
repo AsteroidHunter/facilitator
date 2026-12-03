@@ -12630,11 +12630,11 @@ addEventListener("keydown", e => {
   // range cannot lend editableAdvance its first character. Lay out that one
   // generated grapheme with the pseudo-element's own computed font and use the
   // same rendered advance a real first character would provide.
-  function generatedFirstAdvance(el: Element, scaleX: number, placeholder?: boolean){
+  function generatedFirstAdvance(el: CaretField, scaleX: number, placeholder?: boolean){
     // an input's or textarea's placeholder is the field's own ::placeholder, a
     // generated title's is its ::before content; either lends its first grapheme
     const pcs = getComputedStyle(el, placeholder ? "::placeholder" : "::before");
-    const grapheme = firstGrapheme(placeholder ? ((el as HTMLInputElement).placeholder || "") : generatedText(pcs.content));
+    const grapheme = firstGrapheme(placeholder ? (el.placeholder || "") : generatedText(pcs.content));
     if (!grapheme) return null;
     const probe = document.createElement("span");
     for (const p of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch",
