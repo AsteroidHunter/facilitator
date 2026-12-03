@@ -139,9 +139,10 @@
      drawing a 1em square on the same line, right before the words. the drawing sits .55em from the words (about
      12.5px of clear space between its ink and the "P", .74 of the text size) and is seated so the middle of its
      ink is the middle of the capitals: its foot .15em under the baseline, then raised half a pixel, because the
-     drawing's box snaps to whole pixels and would otherwise stand a half pixel low or high */
+     drawing's box snaps to whole pixels and would otherwise stand a half pixel low or high. the sides keep 16px
+     so the line, now 1.5px wider, is still one line in a window 440px wide */
   #obsmall{position:fixed; inset:0; z-index:100000; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; padding:24px; text-align:center;
+    justify-content:center; padding:24px 16px; text-align:center;
     background:color-mix(in srgb, var(--paper) 92%, transparent);
     -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
     color:var(--ink); font:400 17px/1.4 var(--mono);

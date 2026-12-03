@@ -1127,6 +1127,7 @@ test("a window too small for a whole card gets one overlay with a diagonal arrow
   assert.match(css, /opacity:0; visibility:hidden; pointer-events:none; transition:opacity \.15s ease, visibility 0s \.15s/);
   assert.match(css, /#obsmall\.on\{opacity:1; visibility:visible; pointer-events:auto; transition:opacity \.15s ease, visibility 0s\}/);
   assert.match(css, /position:fixed; inset:0; z-index:100000/);
+  assert.match(css, /padding:24px 16px;/, "16px at the sides: the line with its clearer arrow is still one line in a window 440px wide");
   assert.doesNotMatch(css, /#432BFF/i);
   assert.match(ONBOARDING, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/, "reduced motion drops the fade");
   assert.doesNotMatch(css, /tabindex|<button|<a /);
