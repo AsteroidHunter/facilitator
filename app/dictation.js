@@ -220,7 +220,7 @@
   // the kinds that name the provider; the lines without one are Cartesia's.
   // The page's own kinds beside the board's: offline (the board could not be
   // reached: from the phone, the Mac; on the Mac, the board itself), dropped (a
-  // listening the board ended with no kind of its own), blocked and cap.
+  // listening the board ended with no kind of its own), blocked, cap and silence.
   const LINES = {
     "blocked-phone": "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
     "blocked-mac": "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
