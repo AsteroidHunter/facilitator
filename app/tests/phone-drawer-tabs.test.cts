@@ -187,8 +187,8 @@ test("the phone card list lists tickets with no embedded well around them", asyn
   assert.match(declsFor(rules, "#tikhead").padding, /^calc\(6 \* var\(--u\)\) 0 0$/);
   // the rows themselves keep their own edge, fill and shade
   const row = declsFor(rules, ".trow");
-  assert.equal(row.border, "var(--edge) solid var(--line)");
-  assert.equal(row["border-radius"], "calc(5 * var(--u))");
+  assert.equal(row.border, "var(--edge) solid transparent");
+  assert.equal(row["border-radius"], "calc(8 * var(--u))");
   assert.equal(row.background, "#fff");
 });
 

@@ -617,7 +617,7 @@
      card with no box has only the first, always */
   body.focus{--shade-raised:var(--sheet); --shade-lighter:var(--sheet-quiet); --shade-unselected:.6}
   /* it settles while the composer in magic box 2 holds the keys */
-  body.focus.minifocus main{box-shadow:0 2px 18px rgba(60,45,20,.06)}
+  body.focus.minifocus main{box-shadow:var(--shade-lighter)}
   /* and the faint one, faded, while its magic box is held (magicHold), but not
      where the box is not drawn (home, edit mode) or is hidden for want of room.
      body.mbheld says the box is .on.held and body.mbon that it stands beside the
@@ -1847,18 +1847,18 @@
      every side. it is always whole, held or not. it draws no edge on its
      sides: its face is the board's own paper (the card's white there stood out
      from the board as an edge of its own), and its shadow falls only past its
-     top and its foot, the box's two shadows with each layer pulled in on every
+     top and its foot, the box's two shadows (the sheet's, card-tokens.css) with each layer pulled in on every
      side by half again its blur (a negative spread), so not even the blur's
      faint tail reaches past a side, and moved up past the top and down past the
      foot to reach there as far as the box's do. it rises and sinks on the box's
      steps as a whole, its face, shadow and words all on --rise */
   #pipebox, #pipebox.rising{border-color:transparent}
   #pipebox{opacity:1; background:var(--paper);
-    box-shadow:0 -18px 14px -21px rgba(60,45,20,.10), 0 24px 14px -21px rgba(60,45,20,.10),
-      0 -2px 2px -3px rgba(60,45,20,.06), 0 4px 2px -3px rgba(60,45,20,.06)}
+    box-shadow:0 -28px 24px -36px rgba(60,45,20,.07), 0 44px 24px -36px rgba(60,45,20,.07),
+      0 -2px 2px -3px rgba(60,45,20,.04), 0 4px 2px -3px rgba(60,45,20,.04)}
   #pipebox.held{
-    box-shadow:0 -25px 18px -27px rgba(60,45,20,.18), 0 29px 18px -27px rgba(60,45,20,.18),
-      0 -3.5px 3px -4.5px rgba(60,45,20,.10), 0 5.5px 3px -4.5px rgba(60,45,20,.10)}
+    box-shadow:0 -46px 40px -60px rgba(60,45,20,.13), 0 74px 40px -60px rgba(60,45,20,.13),
+      0 -2px 2px -3px rgba(60,45,20,.06), 0 4px 2px -3px rgba(60,45,20,.06)}
   #pipebox.rising{--rise:0; transition:none; opacity:var(--rise)}
   #pipebox .mbbar{display:none}
   /* the patch of the board it stands on (pipePlace): the board's own paper in
@@ -3471,9 +3471,6 @@
      two are one rule, so a change to Search's look is the date's as well */
   body.focus :is(#searchbtn, #dateline){font:400 14px/17px var(--sans)}
   body.focus :is(#searchwords, #dateline){color:var(--sub); opacity:.6}
-  /* San Francisco's figures are not all one width, so the time's are set even: the
-     line keeps its width and the day beside it its place as the seconds tick */
-  body.focus #dateline{font-variant-numeric:tabular-nums}
   /* the date, one line in the top row: the time, then the short day and date
      ("3:47:47 PM  Tue, Dec 1st"), ending just before the search bar. #datebar
      is the room between the project names and the search bar, which it takes
@@ -3489,8 +3486,10 @@
   body.focus #datebar{display:flex; flex:1 1 0; min-width:0; height:32px; flex-wrap:wrap; align-content:flex-start;
     justify-content:flex-end; overflow:hidden; pointer-events:none; -webkit-user-select:none; user-select:none}
   body.focus #datebar::before{content:""; flex:none; width:0; height:32px}
+  /* San Francisco's figures are not all one width, so the time's are set even (tabular-nums): the
+     line keeps its width and the day beside it its place as the seconds tick */
   body.focus #dateline{flex:none; display:flex; align-items:center; height:32px; white-space:nowrap;
-    transition:opacity .18s ease, visibility .18s ease}
+    font-variant-numeric:tabular-nums; transition:opacity .18s ease, visibility .18s ease}
   body.focus #dl-day{margin-left:.9em}
   /* the line belongs to the board, as the clock it replaces did, which stood on
      the stage: the home page, a blank page and a new tab choosing its folder

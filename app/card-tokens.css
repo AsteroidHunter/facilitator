@@ -435,7 +435,9 @@
    to shade. the row keeps its fill but paints it only under its own glyphs
    (background-clip:text), where ::before already covers it, so ::before can
    inherit whatever fill the row's state gives it. overflow is visible because
-   ::before and the flap sit over the row's edge, outside its padding box.
+   ::before and the flap sit over the row's edge, outside its padding box. the row
+   is its own stacking context (isolation), as its lift's filter makes it once
+   it is open, so the face under its words never falls behind the list.
    --fold is the flap's side: 16px on the desktop row, where it clears the age
    in the row's top right. the phone's shorter row sets its own beside its rows.
    the flap's two free edges are the ticket edge folded over, so they are
@@ -457,6 +459,7 @@
 .trow.testc{
   -webkit-background-clip:text; background-clip:text;
   border-color:transparent; box-shadow:none; overflow:visible;
+  isolation:isolate;
 }
 .trow.testc.on{box-shadow:none;
   filter:drop-shadow(0 1px 2px rgba(60,45,20,.07)) drop-shadow(0 6px 18px rgba(60,45,20,.14))}

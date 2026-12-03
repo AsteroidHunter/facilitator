@@ -331,12 +331,12 @@ test("the big card is flat only once lowered; the ticket on screen is lifted eit
   // the sheet takes either off it while the card is only browsed
   const on = rule("  .trow.on");
   assert.match(on, /transform:translateY\(-1px\)/);
-  assert.match(on, /box-shadow:0 2px 18px rgba\(60,45,20,\.18\), 0 1px 3px rgba\(60,45,20,\.10\)/);
+  assert.match(on, /box-shadow:var\(--lift\);/);
   assert.doesNotMatch(on, /outline/, "the ticket on screen is drawn with a ring");
   assert.doesNotMatch(css, /browsing[^{\n]*\.trow/, "a rule still takes the lift off a browsed ticket");
   // a folded ticket draws the same raised shadow as a filter, selected or not
   const tokens = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
-  assert.match(tokens, /\.trow\.testc\.on\{box-shadow:none;\n  filter:drop-shadow\(0 1px 3px rgba\(60,45,20,\.10\)\) drop-shadow\(0 2px 18px rgba\(60,45,20,\.18\)\)\}/);
+  assert.match(tokens, /\.trow\.testc\.on\{box-shadow:none;\n  filter:drop-shadow\(0 1px 2px rgba\(60,45,20,\.07\)\) drop-shadow\(0 6px 18px rgba\(60,45,20,\.14\)\)\}/);
   // the title weight is the unread mark and the lift leaves it alone
   assert.match(css, /\.trow\.seen \.ttl\{[^}]*color:#847A6B/);
   assert.doesNotMatch(rule("  .trow.on"), /font-weight|\.ttl/);
@@ -344,10 +344,10 @@ test("the big card is flat only once lowered; the ticket on screen is lifted eit
   // board only once a double click has lowered it, its edge line kept
   // the raised shadow is the board's --shade-raised, the one its magic box wears too
   assert.match(rule("body.focus main"), /box-shadow:var\(--shade-raised\);/);
-  assert.match(css, /body\.focus\{--shade-raised:0 2px 18px rgba\(60,45,20,\.18\), 0 1px 3px rgba\(60,45,20,\.10\);/);
+  assert.match(css, /body\.focus\{--shade-raised:var\(--sheet\);/);
   assert.match(rule("body.focus.lowered main"), /box-shadow:none/);
   assert.doesNotMatch(css, /\.browsing[^{\n]*\{[^}\n]*box-shadow/, "a rule still takes the shadow off a browsed card");
-  assert.match(css, /body\.focus\.minifocus main\{box-shadow:0 2px 18px rgba\(60,45,20,\.06\)\}/);
+  assert.match(css, /body\.focus\.minifocus main\{box-shadow:var\(--shade-lighter\)\}/);
 });
 
 test("Enter selects the browsed card where it stands, reads it and puts the caret in its composer", async () => {

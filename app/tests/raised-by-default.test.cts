@@ -311,7 +311,9 @@ test("the shared logic: the double tap window and the one lowered state live in 
 });
 
 test("the sheets: the card is raised unless lowered, on both pages, in the app's own shadow and no new colour", () => {
-  const raised = /box-shadow:0 2px 18px rgba\(60,45,20,\.18\), 0 1px 3px rgba\(60,45,20,\.10\)/;
+  // the sheet's one soft lifted shadow (--sheet, card-tokens.css), the same on both pages
+  const raised = /box-shadow:var\(--sheet\)/;
+  assert.match(read("card-tokens.css"), /--sheet:0 1px 2px rgba\(60,45,20,\.06\), 0 14px 40px rgba\(60,45,20,\.13\);/);
   // the phone's pane carries the raised shadow in its base rule and the lowered rule is the only one that takes it away
   assert.match(rule(PHONE, "  main"), raised);
   assert.equal(rule(PHONE, "  body.lowered main"), "  body.lowered main{box-shadow:none}");

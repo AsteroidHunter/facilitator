@@ -58,8 +58,8 @@ test("no list draws an agent's name on a ticket", () => {
   assert.doesNotMatch(MAC, /function paintTicketPane\([^)]*laneSig/, "and a change of the lane's agent redraws no ticket");
 });
 
-test("a settled ticket is #FFFEF5, with the board's edge, and no longer short", () => {
-  assert.match(TOKENS, /\.trow\.queuedc\.settled\{background:#FFFEF5; border-color:var\(--line\)\}/);
+test("a settled ticket is #FFFEF5, with no edge, and no longer short", () => {
+  assert.match(TOKENS, /\.trow\.queuedc\.settled\{background:#FFFEF5\}/);
   assert.doesNotMatch(MAC, /if \(settled\) short = true/);
   assert.doesNotMatch(PHONE, /\|\| settledShown\(b\)\) ?[;,]/, "the phone does not take a settled card as short");
 });

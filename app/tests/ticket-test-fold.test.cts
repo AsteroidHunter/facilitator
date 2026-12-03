@@ -355,7 +355,7 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     // what the row itself may say: it hands its edge and shade to the face
     // and the filter and keeps its fill, so it never sets a fill, an opacity
     // or a colour of its own
-    const rowMay = ["--fold", "-webkit-background-clip", "background-clip", "border-color", "box-shadow", "overflow", "filter"];
+    const rowMay = ["--fold", "-webkit-background-clip", "background-clip", "border-color", "box-shadow", "overflow", "filter", "isolation"];
     const rules = rulesOf(css);
     for (const r of rules) {
       if (!r.sel.includes("testc")) continue;
@@ -392,16 +392,28 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     // only because the cut is on ::before and the filter on the row
     const row = style(css, ".trow.testc"), on = style(css, ".trow.testc.on");
     const key: (layers: (string | number)[][]) => string[] = layers => layers.map(l => l.join(" ")).sort();
-    assert.deepEqual(key(shades(row.filter)), key(shades(style(css, ".trow")["box-shadow"])),
-      "the ready-to-test row's shade is not the ticket's own");
+    // a ticket stands with no shade of its own (20261202), so the resting row has no filter,
+    // and the open one's lift (--lift) is the ticket's own, as a drop-shadow of the cut
+    // (the typed page, page.html, is the agent's own page and keeps its tickets' edge and two shades)
+    if (where === "the typed page") {
+      assert.deepEqual(key(shades(row.filter)), key(shades(style(css, ".trow")["box-shadow"])),
+        "the ready-to-test row's shade is not the ticket's own");
+      assert.deepEqual(key(shades(on.filter)), key(shades(style(css, ".trow.on")["box-shadow"])),
+        "the selected ready-to-test row's lift is not the selected ticket's own");
+    } else {
+      assert.equal(row.filter, undefined, "the resting ready-to-test row draws a shade");
+      assert.equal(style(css, ".trow")["box-shadow"], undefined, "a resting ticket draws a shade");
+      assert.equal(style(css, ".trow.on")["box-shadow"], "var(--lift)");
+      assert.deepEqual(key(shades(on.filter)), key(shades(style(TOKENS, ":root")["--lift"])),
+        "the selected ready-to-test row's lift is not the selected ticket's own");
+    }
     assert.equal(on["box-shadow"], "none");
-    assert.deepEqual(key(shades(on.filter)), key(shades(style(css, ".trow.on")["box-shadow"])),
-      "the selected ready-to-test row's lift is not the selected ticket's own");
     // the face paints under the row's words, which needs the row to be its
-    // own stacking context: its filter makes it one
+    // own stacking context: isolation makes it one at rest, its filter when open
     const face = style(css, ".trow.testc::before");
     assert.equal(face["z-index"], "-1");
-    assert.notEqual(row.filter, "none");
+    if (where !== "the typed page") assert.equal(row.isolation, "isolate");
+    assert.notEqual(row.filter === undefined ? on.filter : row.filter, "none");
     assert.notEqual(on.filter, "none");
     if (surface.tokens) {
       const sweep = style(css, ".trow.testc > .omni-sweep");
@@ -442,7 +454,7 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     assert.equal(face["background-color"], "inherit", "the face does not take the row's own fill");
     assert.equal(face.border, ticket.border, "the face's edge is not the ticket's");
     assert.equal(face["border-radius"], "inherit");
-    assert.equal(units(ticket["border-radius"]), 5);
+    assert.equal(units(ticket["border-radius"]), where === "the typed page" ? 5 : 8);
 
     // the cut, on the face: only the corner beyond the crease goes; the other
     // corners are the rectangle's own, so the ticket's rounding keeps them
@@ -509,11 +521,13 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     const flap = style(css, ".trow.testc::after");
     // the two free edges are borders asked for exactly what a ticket edge is
     // asked for, so the browser snaps both to the same device pixel
-    const ticketEdge = style(css, ".trow").border;
-    assert.equal(ticketEdge, "var(--edge) solid var(--line)", "the ticket edge no longer reads --edge");
+    // (the ticket itself draws no edge now, its border clear at the same width; only the fold's free edges show)
+    const ticketEdge = "var(--edge) solid var(--line)";
+    assert.equal(style(css, ".trow").border, where === "the typed page" ? ticketEdge : "var(--edge) solid transparent",
+      "the ticket edge no longer reads --edge");
     assert.equal(flap["border-left"], ticketEdge, "the flap's left edge is not the ticket edge");
     assert.equal(flap["border-bottom"], ticketEdge, "the flap's bottom edge is not the ticket edge");
-    assert.equal(style(css, ".trow.testc::before").border, ticketEdge, "the face's edge is not the ticket edge");
+    assert.equal(style(css, ".trow.testc::before").border, style(css, ".trow").border, "the face's edge is not the ticket's");
     // no other side drawn, and no width of the fold's own anywhere in its rules
     for (const r of rulesOf(css)) if (r.sel.includes("testc"))
       for (const [p, v] of declsOf(r.body)) {
@@ -569,9 +583,10 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     // the base row keeps its own edge, corner and shade, and the selected row
     // its lift, with no ready-to-test exception left beside either
     const base = style(css, ".trow");
-    assert.equal(units(base["border-radius"]), 5);
-    assert.equal(base.border, "var(--edge) solid var(--line)");
-    assert.equal(base["box-shadow"], "0 1px 4px rgba(60,45,20,.05)");
+    const typed = where === "the typed page";
+    assert.equal(units(base["border-radius"]), typed ? 5 : 8);
+    assert.equal(base.border, typed ? "var(--edge) solid var(--line)" : "var(--edge) solid transparent");
+    assert.equal(base["box-shadow"], typed ? "0 1px 4px rgba(60,45,20,.05)" : undefined);
     // the shared sheet's rows clip nothing, so the pin shows in the paper beside the ticket; the typed page has no pin
     assert.equal(base.overflow, surface.tokens ? undefined : "hidden");
     assert.equal(style(css, ".trow.on").transform, "translateY(-1px)");
@@ -587,15 +602,18 @@ test("the typed page keeps its fold, its edge settings and its gate in step with
     assert.ok([1, 2, 3].every(d => Number.isFinite(own[d])), `the typed page has no ${name} of its own`);
     assert.deepEqual(own, perResolution(TOKENS, name), `the typed page's ${name} drifted from card-tokens.css`);
   }
-  for (const sel of [".trow.testc::before", ".trow.testc::after", ".trow.testc > .trowin::before", ".trow.testc.on"]) {
-    const drawn = style(page, sel);
+  // the shapes of the fold are the shared ones; the face's edge colour and the row's shades are the
+  // page's own, which keeps its tickets' edge and shades (the board's went clear on 20261202)
+  for (const sel of [".trow.testc::before", ".trow.testc::after", ".trow.testc > .trowin::before"]) {
+    const { border, ...drawn } = style(page, sel), { border: _shared, ...shared } = style(TOKENS, sel);
     assert.ok(Object.keys(drawn).length > 1, `${sel} is not on the typed page`);
-    assert.deepEqual(drawn, style(TOKENS, sel), `${sel} drifted from card-tokens.css`);
+    assert.deepEqual(drawn, shared, `${sel} drifted from card-tokens.css`);
   }
-  // the row's hand-over, less the page's own --fold (the shared one is on :root)
-  const { "--fold": fold, ...row } = style(page, ".trow.testc");
+  // the row's hand-over, less the page's own --fold (the shared one is on :root), its shade and its stacking
+  const { "--fold": fold, filter: _f, ...row } = style(page, ".trow.testc");
   assert.equal(fold, "16px");
-  assert.deepEqual(row, style(TOKENS, ".trow.testc"), "the row's hand-over drifted from card-tokens.css");
+  const { isolation: _i, ...sharedRow } = style(TOKENS, ".trow.testc");
+  assert.deepEqual(row, sharedRow, "the row's hand-over drifted from card-tokens.css");
   const gate = /function testReady\(b\)\{[^\n]*\}/;
   assert.equal(gate.exec(SURFACES["the typed page"].html)![0], gate.exec(read("card-logic.js"))![0],
     "the typed page's ready-to-test gate drifted from card-logic.js");

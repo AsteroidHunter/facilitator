@@ -646,7 +646,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.ok(ONBOARDING.includes("[MARK.sun]: '<span role=\"img\" class=\"obmark\" aria-label=\"sun\">' + SUN_ICON"));
   assert.ok(ONBOARDING.includes("[MARK.dock]: '<span role=\"img\" class=\"obmark\" aria-label=\"sun with cloud\">' + DOCK_ICON"));
   assert.ok(ONBOARDING.includes("[MARK.moon]: '<span role=\"img\" class=\"obmark\" aria-label=\"moon\">' + MOON_ICON"));
-  assert.match(ONBOARDING, /\.reply \.obcross::before, \.reply \.obcross::after\{[^}]*width:var\(--bar-mark\); height:var\(--cross-t\); background:#1e1e1e/);
+  assert.match(ONBOARDING, /\.reply \.obcross::before, \.reply \.obcross::after\{[^}]*width:var\(--bar-mark\); height:var\(--cross-t\); background:var\(--sub\)/);
   assert.ok(ONBOARDING.includes("el.reply.innerHTML = withMarks(fmt(raw));"));
   // 101: Hotkeys: the words given, the hover tip and the basic keys as a list, a key's names in lower case but for
   // the first word of one that starts a list item. nothing on it lights on its own
@@ -736,7 +736,6 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   // its face is the board's own, at full strength in the shadow of a box the board holds (.held), since nothing here
   // can hold it and the faint look of a box beside the card being worked in would wash the photo out
   const rule = (sheet: string, start: string) => { const at = sheet.indexOf(start); assert.ok(at >= 0, start); return sheet.slice(at, sheet.indexOf("}", at) + 1); };
-  assert.equal(rule(ONBOARDING, "  #magicbox .mbbar::after{"), rule(MAC, "  #magicbox .mbbar::after{"));
   assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n" +
     "    box-shadow:var(--shade-raised); opacity:1}"));
   assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n"));
