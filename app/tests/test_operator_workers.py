@@ -96,7 +96,7 @@ folder.
             later run of it that ends after the post is told as usual
   nothing   "Nothing to post" as the whole of what the agent writes when a worker ended, in a hand-back turn, in the
             operator's message about the end (Claude Code and Codex alike) or on a card turn, posts nothing and
-            lets the card go
+            lets the card go; a repeating reminder answered so counts as handled, with its next time as set
 
     python3 -B -m unittest tests/test_operator_workers.py -v
 """
@@ -546,6 +546,35 @@ class Workers(unittest.TestCase):
         self.assertEqual(self.rows(card), [])
         self.assertEqual(self.prompts_seen().count(told), 1)
         self.assertEqual([p for p in self.prompts_seen() if p.startswith("Work you started")], [told])
+
+    def test_a_reminder_answered_with_nothing_to_post_counts_as_handled_and_its_next_time_stays_as_set(self):
+        mine, lane = self.quiet("nothing-reminder")
+        card = self.board.new_card(lane, "Phone logs")
+        first = time.time() + 6
+        said = json.dumps({"text": "Check the logs", "every": "5 minutes",
+                           "at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(first))})
+        status, made = self.board.call("POST", "/schedule?box=%s&agent=fake" % card, said)
+        self.assertEqual(status, 200, made)
+        mine_only = lambda: [p for p in self.prompts_seen() if "Check the logs" in p]
+        self.assertTrue(until(lambda: mine_only(), 60), self.prompts_seen()[-3:])
+        # the agent answered "Nothing to post": the operator let the card go, and nothing was posted for it
+        self.assertTrue(until(lambda: any("nothing was posted for an agent's turn" in n for n in mine.notes), 30),
+                        mine.notes[-5:])
+        self.assertTrue(until(lambda: self.settled(lane), 20))
+        self.assertEqual(self.rows(card), [])
+        status, listed = self.board.call("GET", "/schedules?box=" + card)
+        self.assertEqual(status, 200, listed)
+        row = listed["schedules"][0]
+        # handled: its post does not wait, no time was skipped, and the next time is one gap after the first
+        self.assertEqual((row["id"], row.get("waiting"), row.get("skipped", 0)), (made["id"], None, 0), row)
+        gap = calendar.timegm(time.strptime(row["next"][:19], "%Y-%m-%dT%H:%M:%S")) - \
+            calendar.timegm(time.strptime(made["next"][:19], "%Y-%m-%dT%H:%M:%S"))
+        self.assertEqual(gap, 300, (row["next"], made["next"]))
+        self.assertEqual(self.board.call("GET", "/unread?project=" + lane)[1], {"queued": 0, "claimed": 0})
+        status, history = self.board.call("GET", "/schedules/history?box=%s&id=%s" % (card, made["id"]))
+        self.assertEqual(status, 200, history)
+        self.assertEqual([e["event"] for e in history["events"]], ["fired", "set"], history["events"])
+        self.assertEqual(len(mine_only()), 1, "the reminder was handed over once")
 
     def wait_end(self, name, **said):
         """The worker name ends as said, once the stand-in has read the file."""
