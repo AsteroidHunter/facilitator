@@ -63,7 +63,7 @@ test("both pages build the spinner after the four chips, the arrows last, and se
   assert.match(phone, /grid-template-areas:"cross moon dock sun hist"/, "m.html: the bar has no cell for the sun");
   assert.match(board, /grid-template-areas:"cross moon dock sun hist"/, "index.html: the bar has no cell for the sun");
   for (const [name, html] of [["index.html", board], ["m.html", phone]]) {
-    assert.match(html, /setCardSpinner\(el\.cardSpin, cardSpinning\(b\)\)/, `${name}: the spinner is not driven by the shared rule`);
+    assert.match(html, /setCardSpinner\(el\.cardSpin, cardSpinning\(b\), ticketPaused\(b\)\)/, `${name}: the spinner is not driven by the shared rule`);
   }
   const page = await readFile(path.join(ROOT, "page.html"), "utf8");
   assert.doesNotMatch(page, /cardspin|cardSpin/, "page.html must not change");

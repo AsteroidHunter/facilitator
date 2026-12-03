@@ -781,15 +781,51 @@ function cardPictureSeen(img: HTMLImageElement){
   l = Math.max(l, 0); t = Math.max(t, 0); r = Math.min(r, win.innerWidth); b = Math.min(b, win.innerHeight);
   return r - l > 0.5 && b - t > 0.5 ? { x: l, y: t, w: r - l, h: b - t } : null;
 }
-// the clip that, on the copy laid over `home`, leaves only `seen` showing, as
-// shares of the copy's own box: the same at any size or zoom, and drawn alike by
-// every engine (Chromium 152 drew an animated clip's px at a Retina Mac's half)
-function cardPictureClip(seen: PictureRect, home: PictureRect){
-  return "inset(" + [(seen.y - home.y) / home.h, (home.x + home.w - seen.x - seen.w) / home.w,
-    (home.y + home.h - seen.y - seen.h) / home.h, (seen.x - home.x) / home.w]
-    .map(v => Math.round(Math.max(0, v) * 1e6) / 1e4 + "%").join(" ") + ")";
+// the copy's cut, which keeps it to the part of the card's picture the card
+// shows (cardPictureSeen) as it leaves the card and comes back: two boxes round
+// it, each the layer's size, that cut off what they hold past their edges
+// (#picfull .picfull-cut). the cut's top left corner is the outer box's and its
+// bottom right corner the inner box's, and the copy stands in the inner one.
+// the boxes are only ever slid, and the copy slid and scaled, all three on one
+// time and curve, so the compositor moves the cut on the same frame as the
+// copy's zoom, the page busy or not. a cut animated as the copy's clip-path
+// waited on the page: a frame behind the zoom on every open and close, and for
+// as long as the page was busy, so a strip of the picture went missing as it
+// opened and one landed over the typing row as it closed
+function cardPictureCut(doc: Document){
+  const outer = doc.createElement("div"), inner = doc.createElement("div");
+  outer.className = inner.className = "picfull-cut";
+  outer.appendChild(inner);
+  return [outer, inner];
 }
-const CARD_PICTURE_WHOLE = "inset(0% 0% 0% 0%)";
+// where the layer stands. the cut's boxes stand there where they are not slid,
+// and a cut of the whole layer cuts nothing
+function cardPictureFrame(layer: HTMLElement){
+  const r = layer.getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+// the part two places share, or null where they share none
+function cardPictureMeet(a: PictureRect, b: PictureRect){
+  const l = Math.max(a.x, b.x), t = Math.max(a.y, b.y), r = Math.min(a.x + a.w, b.x + b.w), btm = Math.min(a.y + a.h, b.y + b.h);
+  return r > l && btm > t ? { x: l, y: t, w: r - l, h: btm - t } : null;
+}
+// the transforms that show the copy at `pic` cut to `cut`, a part of the layer
+// at `frame`: the outer box slid to the cut's top left corner, the inner one on
+// to its bottom right, and the copy, placed at `at` in the inner one, slid back
+// by what the two moved it and laid over `pic`. each is a straight blend of its
+// two ends on the way, as the cut and the copy are, so on every frame the cut
+// stands where the copy's zoom has got to
+function cardPictureCutAt(pic: PictureRect, cut: PictureRect, frame: PictureRect, at: PictureRect){
+  const dx = cut.x + cut.w - frame.x - frame.w, dy = cut.y + cut.h - frame.y - frame.h;
+  return ["translate(" + (cut.x - frame.x) + "px, " + (cut.y - frame.y) + "px)",
+    "translate(" + (cut.w - frame.w) + "px, " + (cut.h - frame.h) + "px)",
+    cardPictureOver({ x: pic.x - dx, y: pic.y - dy, w: pic.w, h: pic.h }, at)];
+}
+// the cut's boxes carried from one end to the other on `timing`, with the copy
+// (whose own motion the caller makes on the same timing)
+function cardPictureSlide(z: CardPictureView, ends: string[][], timing: KeyframeAnimationOptions){
+  z.slides = z.cut.map((box, i) => box.animate(ends.map(end => ({ transform: end[i] })), timing));
+}
 // the transform that lays the copy, placed at `to`, over `from`
 function cardPictureOver(from: PictureRect, to: PictureRect){
   return "translate(" + (from.x - to.x) + "px, " + (from.y - to.y) + "px) scale(" +
@@ -993,10 +1029,12 @@ function cardPictureHeld(z: CardPictureView, r: PictureRect){
   return { x: axis(r.x, r.w, box.x, box.w), y: axis(r.y, r.h, box.y, box.h), w: r.w, h: r.h };
 }
 // the motion of the moment run out at once, so a gesture starts from where the
-// copy stands
+// copy stands, and the cut let go, so the copy is cut nowhere
 function cardPictureSettle(z: CardPictureView){
   if (!z.grow) return;
   z.grow.finish(); z.grow.cancel(); z.grow = null;
+  for (const slide of z.slides || []) slide.cancel();
+  z.slides = null;
   z.dim!.finish();
 }
 // the copy at r, there at once or, with `glide`, carried there from where it was
@@ -1162,21 +1200,25 @@ function openCardPicture(img: HTMLImageElement, back: Element | null){
   big.src = img.currentSrc || img.src; big.alt = img.alt; big.draggable = false;
   big.style.borderRadius = win.getComputedStyle(img).borderRadius;
   const from = cardPictureRect(img), seen = from && cardPictureSeen(img);
-  layer.appendChild(big);
+  const cut = cardPictureCut(doc);
+  cut[1].appendChild(big);
+  layer.appendChild(cut[0]);
   layer.classList.add("on");
   cardTopLayer(layer, img);
   const to = cardPictureFit(img.naturalWidth, img.naturalHeight, cardPictureBox(layer));
   cardPicturePlace(big, to);
   img.classList.add("picfull-from");
-  const z: CardPictureView = cardPictureShown = { img, big, layer, veil, to, at: to, back, closing: false,
+  const z: CardPictureView = cardPictureShown = { img, big, layer, veil, cut, to, at: to, back, closing: false,
     touch: null, drag: null, tapped: null };
-  // it stands at full size now; the transform carries it back over the card's
-  // picture, cut to the part of it the card shows, and lets go, which is what
-  // lands it exactly
+  // it stands at full size now; the transforms carry it back over the card's
+  // picture, cut to the part of it the card shows, and let go, which is what
+  // lands it exactly. on the way the cut opens out to the copy's own edges,
+  // which it meets as it lands. a picture the card shows none of is not cut
+  const frame = cardPictureFrame(layer);
+  const ends = [cardPictureCutAt(from || to, seen || frame, frame, to), cardPictureCutAt(to, seen ? to : frame, frame, to)];
   const timing: KeyframeAnimationOptions = { duration: cardPictureStill(win) ? 0 : CARD_PICTURE_MS, easing: CARD_PICTURE_EASE, fill: "both" };
-  z.grow = z.opening = big.animate([
-    { transform: cardPictureOver(from || to, to), clipPath: seen ? cardPictureClip(seen, from) : CARD_PICTURE_WHOLE },
-    { transform: "none", clipPath: CARD_PICTURE_WHOLE }], timing);
+  cardPictureSlide(z, ends, timing);
+  z.grow = z.opening = big.animate(ends.map(end => ({ transform: end[2] })), timing);
   z.dim = veil.animate([{ opacity: 0 }, { opacity: CARD_PICTURE_VEIL }], timing);
   win.addEventListener("resize", refitCardPicture);
   return true;
@@ -1207,21 +1249,29 @@ function closeCardPicture(){
   // rest. a picture the card has drawn again since, or keeps out of sight, has
   // no place to come to, and the copy only fades where it is
   const home = cardPictureRect(z.img), seen = home && cardPictureSeen(z.img);
-  // the starting values are read above the cancels, which drop them to the
-  // sheet's. caught halfway out it turns round from where it is, and takes only
-  // the time it has spent getting there
-  const cs = win.getComputedStyle(z.big);
-  const start = { transform: cs.transform, clipPath: cs.clipPath && cs.clipPath !== "none" ? cs.clipPath : CARD_PICTURE_WHOLE, opacity: cs.opacity };
+  // the copy and its cut where the screen shows them now, read above the
+  // cancels, which drop them to where the sheet places them. caught halfway out
+  // it turns round from where it is, and takes only the time it has spent
+  // getting there. the cut sets off from no larger than the copy, so its edge is
+  // the copy's edge all the way back
+  const frame = cardPictureFrame(z.layer);
+  const shown = z.big.getBoundingClientRect(), tl = z.cut[0].getBoundingClientRect(), br = z.cut[1].getBoundingClientRect();
+  const pic = { x: shown.left, y: shown.top, w: shown.width, h: shown.height };
+  const cut = cardPictureMeet({ x: tl.left, y: tl.top, w: br.right - tl.left, h: br.bottom - tl.top }, frame);
+  const start = cardPictureCutAt(pic, cut && cardPictureMeet(cut, pic) || frame, frame, z.at);
+  const opacity = win.getComputedStyle(z.big).opacity;
   const dim = win.getComputedStyle(z.veil).opacity;
   const part = cardPictureTurn(z.grow === z.opening ? z.grow! : null);
   const still = cardPictureStill(win);
   const timing: KeyframeAnimationOptions = { duration: still ? 0 : CARD_PICTURE_MS * part, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow?.cancel(); z.dim!.cancel();
-  z.grow = z.big.animate([start, seen ? { transform: cardPictureOver(home, z.at), clipPath: cardPictureClip(seen, home), opacity: 1 }
-    : { transform: start.transform, clipPath: start.clipPath, opacity: 0 }], timing);
+  for (const slide of z.slides || []) slide.cancel();
+  const end = seen ? cardPictureCutAt(home, seen, frame, z.at) : start;
+  cardPictureSlide(z, [start, end], timing);
+  z.grow = z.big.animate([{ transform: start[2], opacity }, { transform: end[2], opacity: seen ? 1 : 0 }], timing);
   z.dim = z.veil.animate([{ opacity: dim }, { opacity: 0 }], timing);
   const done = () => {
-    z.big.remove(); z.dim!.cancel();
+    z.cut[0].remove(); z.dim!.cancel();
     z.img.classList.remove("picfull-from");
     z.layer.classList.remove("on");
     cardTopLayerOff(z.layer);
@@ -1848,6 +1898,13 @@ function ticketGreen(b: HostBox){
   if (frozen) greenKept.set(b, on);
   return on;
 }
+
+// a paused ticket: a handoff stopped the card's workers to write what carries their work to a new
+// conversation, which takes the work up by itself. the card stays green, the board holds its work clock
+// still (greenStop) and says since when it is paused (greenPaused), and the pages draw it as a ticket at
+// rest: the working green gone to fine stripes, a softer title, its clock standing beside a pause mark
+// (card-tokens.css). it is a green ticket in every other way, so every working rule stays for it
+function ticketPaused(b: HostBox){ return ticketGreen(b) && (b.greenPaused || 0) > 0; }
 
 // a grey ticket: a message is waiting for the agent to pick it up
 function ticketQueued(b: HostBox){ return queueState(b) === "queued"; }
@@ -12320,19 +12377,56 @@ function makeCardSpinner(){
   spin.dataset.f = SPIN_FRAMES[0];
   return spin;
 }
-function setCardSpinner(spin: HTMLElement | null, on: boolean){
-  if (!spin || spin.classList.contains("on") === on) return;
-  if (on){
-    const id = spinCardId(spin);
-    if (id) cardPaint(spin, spinGlyph(id));
-    spinCards.add(spin);
-  } else spinCards.delete(spin);
+// a paused card's clock stands still beside a pause mark after its minutes (card-tokens.css, .paused). the mark
+// fades in as the card pauses (.pausing) and out as its work carries on (.waking, which keeps the mark's room
+// until it has gone), by the same fades as the paused ticket's, and not at all on a clock's first draw, for a
+// card that was not on show, or with reduced motion on, where every change is a cut. a clock that goes out
+// keeps its mark while it fades. the screen reader says "Paused" where the clock said "working"
+const PAUSE_MARK_MS = 450;   // longer than the mark's fade (300 ms after a 150 ms start is the longest), so a missed animationend still ends it
+const pauseTimers = new WeakMap<Element, number>();
+function pauseMotion(el: Element, kind: "pausing" | "waking", ms = PAUSE_MARK_MS, done?: () => void){
+  const running = pauseTimers.get(el);
+  if (running) clearTimeout(running);
+  el.classList.remove("pausing", "waking");
+  el.classList.add(kind);
+  pauseTimers.set(el, setTimeout(() => {
+    pauseTimers.delete(el);
+    if (done) done(); else el.classList.remove(kind);
+  }, ms));
+}
+// a paused ticket's fades take longest on the title and the clock, which turn to the softer ink over 780 ms
+// after 273 ms, so the class stays a little longer than that
+const PAUSE_ROW_MS = 1200;
+function pauseRowMotion(row: Element, kind: "pausing" | "waking"){
+  if (!stillMotion()) pauseMotion(row, kind, PAUSE_ROW_MS);
+}
+function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
+  if (!spin) return;
+  const wasOn = spin.classList.contains("on"), wasPaused = spin.classList.contains("paused");
+  const pause = on ? paused : wasOn && wasPaused;
+  if (wasOn === on && wasPaused === pause) return;
+  if (wasOn !== on){
+    if (on){
+      const id = spinCardId(spin);
+      if (id) cardPaint(spin, spinGlyph(id));
+      spinCards.add(spin);
+    } else spinCards.delete(spin);
+  }
+  const motion = wasOn && on && !stillMotion();
+  const waking = motion && wasPaused && !pause;
   // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
   const turn = () => {
     spin.classList.toggle("on", on);
     spin.setAttribute("aria-hidden", on ? "false" : "true");
+    spin.classList.toggle("paused", pause);
+    spin.setAttribute("aria-label", pause ? "Paused" : "working");
+    if (waking) spin.classList.add("waking");
+    else if (!pause || !motion) spin.classList.remove("waking", "pausing");
   };
   if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
+  if (motion && pause && !wasPaused) pauseMotion(spin, "pausing");
+  // the mark has faded out: the room it held goes, and the marks on the clock's right slide to where it leaves them
+  if (waking) pauseMotion(spin, "waking", PAUSE_MARK_MS, () => slideTopMarks(spin, () => spin.classList.remove("waking")));
 }
 
 // ---- quick notes ------------------------------------------------------------------

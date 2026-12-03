@@ -116,7 +116,7 @@ class Routes(unittest.TestCase):
         self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
 
     def test_the_operator_is_of_a_later_version(self):
-        self.assertEqual(agent_operator.VERSION, "86")
+        self.assertEqual(agent_operator.VERSION, "87")
 
 
 class BoardSide(unittest.TestCase):
@@ -541,6 +541,210 @@ class BoardSide(unittest.TestCase):
         self.assertEqual(told("demo", ["m3"], ["m1"], headers=L.CURL, remote=door)[0], 200)
         self.assertEqual(self.card("m3")["greenStop"], 0)
         self.assertEqual(told("demo", ["m3"], "m3", headers=L.CURL, remote=door)[0], 400)
+
+    # -- paused: cards whose workers were stopped for a handoff, off the list and still the agent's
+    def told(self, cards_, paused=None, project="facilitator", headers=None, remote=None, **more):
+        """The operator's next list for a lane with the cards paused for a handoff beside it."""
+        self.seqs[project] = self.seqs.get(project, 0) + 1
+        body = {"run": RUN, "seq": self.seqs[project], "cards": cards_, **more}
+        if paused is not None:
+            body["paused"] = paused
+        return self.agent("POST", "/live-work", "project=" + project, json.dumps(body).encode(), headers or OPERATOR,
+                          remote)
+
+    def deferred_under_work(self, bid="m1"):
+        """A reply landed under the green of the card's work: deferred, the turn not handed over; with a sound
+        waiting for the person's turn."""
+        self.live([bid])
+        self.reply(bid, b"A subagent is on it")
+        with S._lock:
+            S._box(bid)["sound_due"] = "attention"
+        self.assertEqual(S._box(bid)["state"], "deferred")
+        self.assertFalse(S._box(bid).get("turn_ts"))
+        self.pushed.clear()
+
+    def test_a_card_moving_from_the_list_to_paused_keeps_its_flag_and_state_with_no_handover_push_or_sound(self):
+        self.deferred_under_work()
+        self.assertEqual(self.card("m1")["greenPaused"], 0)
+        shown = self.card("m1")
+        status, said = self.told([], ["m1"])
+        # the card is held as a listed one, though the operator does not tell the board it has work running
+        self.assertEqual((status, said), (200, {"ok": True, "cards": [], "replies": {}}))
+        box = S._box("m1")
+        self.assertTrue(box["flag"])
+        self.assertEqual((box["state"], box.get("turn_ts")), ("deferred", None))
+        self.assertNotIn("rang", box)
+        self.assertEqual(box["sound_due"], "attention")
+        self.assertEqual(self.pushes(), [])
+        kept = self.card("m1")
+        self.assertEqual((kept["state"], kept["bg"], kept["ball"]), (shown["state"], True, shown["ball"]))
+        self.assertGreater(kept["greenPaused"], 0)
+        self.assertEqual(kept["greenStop"], kept["greenPaused"])
+        # the lane's sweep does not hand it over, and each list that names it again renews the lane's ten minutes
+        for _ in range(3):
+            self.later(9 * MINUTE)
+            self.assertEqual(self.told([], ["m1"])[0], 200)
+            self.assertEqual(self.colour("m1"), ("working", True))
+        self.assertEqual(self.pushes(), [])
+        self.assertFalse(S._box("m1").get("turn_ts"))
+
+    def test_a_paused_card_that_leaves_the_list_altogether_is_the_persons_turn_with_the_push_and_the_sound(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        self.later(60)
+        # the new conversation did not take the work up: the next list leaves the card off both sets
+        self.assertEqual(self.told([]), (200, {"ok": True, "cards": [], "replies": {}}))
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["ball"], b["greenPaused"], b["greenStop"]), ("yours", False, "you", 0, 0))
+        self.assertGreater(b["turnTs"], 0)
+        self.assertEqual(self.pushes(), ["m1"])
+        self.assertEqual(S._box("m1")["rang"]["level"], "attention")
+        self.assertNotIn("green_paused", S._box("m1"))
+
+    def test_the_card_is_the_persons_turn_when_the_list_that_holds_it_lapses(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        self.later(9 * MINUTE + 59)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.later(1)
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["greenPaused"]), ("yours", False, 0))
+        self.assertEqual(self.pushes(), ["m1"])
+
+    def test_the_clock_of_a_paused_card_stands_still_and_counts_on_when_the_work_carries_on(self):
+        self.live(["m1"])
+        self.later(10 * MINUTE)
+        self.live(["m1"])
+        self.later(4 * MINUTE)
+        counting = self.card("m1")
+        self.assertEqual(counting["greenStop"], 0)
+        self.told([], ["m1"])
+        held = self.card("m1")
+        self.assertGreater(held["greenStop"], 0)
+        self.assertEqual((held["greenPaused"], held["greenTs"]), (held["greenStop"], counting["greenTs"]))
+        for _ in range(4):
+            self.later(9 * MINUTE)      # the operator tells the list again at every round: the lane stays in touch
+            self.told([], ["m1"])
+        again = self.card("m1")
+        self.assertEqual((again["greenStop"], again["greenPaused"], again["greenTs"]),
+                         (held["greenStop"], held["greenPaused"], held["greenTs"]), "the clock moved while paused")
+        for reading in (again, self.phone_card("m1")):
+            self.assertEqual((reading["greenStop"], reading["greenPaused"]), (held["greenStop"], held["greenPaused"]))
+        # a worker of the new conversation on it: listed again, the clock counts on from the time it had
+        self.assertEqual(self.told(["m1"], [])[0], 200)
+        live = self.card("m1")
+        self.assertEqual((live["greenStop"], live["greenPaused"]), (0, 0))
+        self.assertAlmostEqual(live["greenTs"], held["greenTs"], delta=5)     # the minutes in all stay in the total
+        self.assertEqual(self.card("m1")["state"], "working")
+
+    def test_a_card_named_in_both_cards_and_paused_counts_as_a_card_and_is_not_paused(self):
+        status, said = self.told(["m1"], ["m1", "m2"])
+        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m1"], "replies": {"m1": ""}}))
+        self.assertEqual(S._live_work["facilitator"]["paused"], {"m2"})
+        self.assertEqual((self.card("m1")["greenPaused"], self.card("m1")["greenStop"]), (0, 0))
+        self.assertGreater(self.card("m2")["greenPaused"], 0)
+        self.assertEqual(self.colour("m2"), ("working", True), "a paused card that was not green is raised")
+        self.assertTrue(self.flag("m2"))
+
+    def test_paused_ids_that_are_not_cards_of_the_lane_or_are_binned_are_left_alone(self):
+        self.assertEqual(self.page("POST", "/bin", "box=m5")[0], 200)
+        status, said = self.told([], ["m404", "m3", "m4", "m5"])
+        self.assertEqual((status, said), (200, {"ok": True, "cards": [], "replies": {}}))
+        for bid in ("m3", "m4"):
+            self.assertFalse(self.flag(bid), bid)
+        self.assertIsNone(S._box("m5"))
+
+    def test_a_list_with_no_paused_field_behaves_as_it_did_and_a_paused_field_of_another_shape_is_refused(self):
+        self.assertEqual(self.told(["m1"])[0], 200)
+        self.assertEqual(S._live_work["facilitator"]["paused"], set())
+        self.assertEqual((self.card("m1")["greenPaused"], self.card("m2")["greenPaused"]), (0, 0))
+        for bad in ("m1", [1], [""], ["x" * (S.LIVE_ID_MAX + 1)], ["m1"] * (S.LIVE_WORK_MAX + 1), {"m1": 1}, None):
+            with self.subTest(paused=str(bad)[:30]):
+                self.seqs["facilitator"] += 1
+                body = json.dumps({"run": RUN, "seq": self.seqs["facilitator"], "cards": [], "paused": bad}).encode()
+                status, said = self.agent("POST", "/live-work", "project=facilitator", body, OPERATOR)
+                self.assertEqual(status, 400, said)
+                self.assertIn("paused", said["error"])
+        self.assertTrue(self.flag("m1"), "a refused list changed a card")
+        # through a server's door the field is taken for its own lane
+        door = {"lane": "demo", "server": "lab", "operator": True}
+        self.assertEqual(self.told([], ["m3"], project="demo", headers=L.CURL, remote=door)[0], 200)
+        self.assertGreater(self.card("m3")["greenPaused"], 0)
+
+    def test_the_persons_message_on_a_paused_card_keeps_it_paused_and_a_claim_on_it_paints_it_green_for_the_time(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"A message for the agent")[0], 200)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.assertGreater(self.card("m1")["greenPaused"], 0, "the message from the page ended the pause")
+        # the agent takes the message: the claim paints the card, and the pause is not drawn while it holds
+        status, got = self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
+        self.assertEqual((status, got.get("box")), (200, "m1"))
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")[0], 200)
+        self.assertEqual(self.card("m1")["greenPaused"], 0)
+        self.assertEqual(self.card("m1")["greenStop"], 0)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        # its reply lands under the flag, deferred and paused again, and nothing is handed over
+        self.later(60)
+        self.reply("m1", b"Noted")
+        b = self.card("m1")
+        self.assertEqual((S._box("m1")["state"], b["bg"]), ("deferred", True))
+        self.assertGreater(b["greenPaused"], 0)
+        self.assertFalse(S._box("m1").get("turn_ts"))
+        self.assertEqual(self.pushes(), [])
+
+    def test_a_board_restart_keeps_a_saved_pause_until_the_operators_first_list(self):
+        self.deferred_under_work()
+        self.later(5 * MINUTE)
+        self.told([], ["m1"])
+        saved = self.card("m1")["greenPaused"]
+        self.assertGreater(saved, 0)
+        self.restart()
+        self.assertEqual(S._live_work, {})
+        self.later(120)
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["greenPaused"]), ("working", True, saved))
+        self.assertEqual(self.pushes(), [])
+        # the first list: it names the card paused again, or it does not and the card is the person's turn
+        self.seqs["facilitator"] = 0
+        self.assertEqual(self.told([], ["m1"])[0], 200)
+        self.assertEqual((self.card("m1")["greenPaused"], self.card("m1")["state"]), (saved, "working"))
+        self.restart()
+        self.seqs["facilitator"] = 0
+        self.assertEqual(self.told([])[0], 200)
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["greenPaused"]), ("yours", False, 0))
+        self.assertEqual(self.pushes(), ["m1"])
+
+    def test_the_agents_bin_of_a_paused_card_is_refused_and_the_persons_bin_clears_the_stamps(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        status, said = self.agent("POST", "/bin", "box=m1")
+        self.assertEqual((status, said["error"], said["green"]), (409, S.GREEN_BIN_STAYS, True))
+        self.assertEqual(self.page("POST", "/bin", "box=m1")[0], 200)
+        entry = next(e for e in json.loads(S.STATE_PATH.read_text())["bin"] if e["card"]["id"] == "m1")
+        for key in ("green_paused", "green_held", "green_ts"):
+            self.assertNotIn(key, entry["card"])
+        self.assertEqual(self.pushes(), [])
+
+    def test_the_agents_held_move_of_a_paused_card_waits_while_it_is_paused_and_is_made_when_it_leaves(self):
+        self.live(["m1"])
+        status, said = self.agent("POST", "/park", "box=m1&v=1")
+        self.assertEqual(status, 200, said)
+        self.assertIn("pending", said)
+        self.told([], ["m1"])
+        self.assertFalse(S._box("m1").get("parked"), "the card moved while its work was only paused")
+        self.told([])
+        self.assertTrue(S._box("m1").get("parked"), "the held move was not made when the pause ended")
+
+    def test_a_paused_card_stays_in_the_section_the_person_put_it_in_and_keeps_its_place_among_the_green_ones(self):
+        self.deferred_under_work()
+        self.assertEqual(self.page("POST", "/dock", "box=m1&v=1")[0], 200)
+        self.told([], ["m1"])
+        b = self.card("m1")
+        self.assertEqual((b["docked"], b["state"], b["greenPaused"] > 0), (True, "working", True))
+        self.assertEqual(self.page("POST", "/dock", "box=m1&v=0")[0], 200)
+        self.assertEqual(self.card("m1")["state"], "working")
 
     def test_a_server_lanes_agent_moves_a_worker_through_the_door_and_the_board_asks_that_servers_operator(self):
         door = {"lane": "demo", "server": "lab", "operator": True}
@@ -1327,6 +1531,422 @@ class Sender(unittest.TestCase):
         settle = source[source.index("        def settle(turn):"):]
         settle = settle[:settle.index("            return turn")]
         self.assertLess(settle.index("self._live_flush()"), settle.index("self._live()"))
+
+    # -- cards paused for a handoff: their workers stopped with notes, so they are on no list but are not the person's
+    def noted(self, mine, lane, stage="winding", notes=(), **more):
+        """The lane's record names a handoff at stage with a note for each (card, key) of notes: a worker stopped for
+        it (stopped, no file needed). more: other fields of the record's entry (paused, state)."""
+        marks = {"stage": stage, "since": 1, "doc": None, "tries": 0} if stage else None
+        if marks is not None and notes:
+            marks["notes"] = [{"key": key, "card": card, "name": key, "path": str(self.root / (key + ".md")),
+                               "stopped": True} for card, key in notes]
+        entry = {"lane": lane, "state": more.pop("state", "running"), "handoff": marks, **more}
+        mine.record.entries[:] = [e for e in mine.record.entries if e["lane"] != lane] + [entry]
+        return entry
+
+    def tie_by(self, mine, lane, tied):
+        """The lane's stand-in agent says which workers run and which cards each is tied to ({key: {cards}}), and
+        which card a request for the person's OK is asked on (self.asked)."""
+        self.tied = tied
+        self.asked = None
+        one = mine._running[lane]
+        one.note_work = lambda keys: {key: set(cards_) for key, cards_ in self.tied.items() if key not in keys}
+        one.asking_card = lambda: self.asked
+
+    def test_the_cards_of_stopped_workers_notes_go_as_paused_and_never_as_cards(self):
+        mine = self.make("demo")
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        self.waiting_of("demo", mine, {"m2"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        sent = self.lists("demo")[0]
+        self.assertEqual((sent["cards"], sent["paused"]), (["m2"], ["m1"]))
+        self.assertNotIn("waiting", sent)
+
+    def test_a_card_whose_worker_still_runs_is_listed_and_not_paused_and_a_list_with_nothing_paused_says_nothing_of_it(self):
+        mine = self.make("demo")
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        self.waiting_of("demo", mine, {"m1", "m2"})     # winding: the worker was told to stop and still runs
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.assertNotIn("paused", self.lists("demo")[0])
+        self.assertEqual(self.lists("demo")[0]["cards"], ["m1", "m2"])
+        # a worker told to run on that ended on its own, with no note file and not stopped, leaves nothing paused
+        self.noted(mine, "demo", "winding", [])
+        mine.record.entries[0]["handoff"]["notes"] = [{"key": "w3", "card": "m3", "name": "w3",
+                                                       "path": str(self.root / "gone.md")}]
+        self.waiting_of("demo", mine, {"m2"})
+        self.assertEqual(mine._paused_for("demo", mine._running["demo"], {"m2"}), frozenset())
+
+    def test_the_cards_stay_paused_through_every_stage_of_the_handoff_and_in_no_other(self):
+        mine = self.make("demo")
+        one = mine._running["demo"]
+        for stage in lanes.PAUSE_STAGES:
+            self.noted(mine, "demo", stage, [("m1", "w1")])
+            self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m1"}), stage)
+        self.assertEqual(lanes.PAUSE_STAGES, ("due", "winding", "writing", "written", "fresh due"))
+        for stage in ("left", None):
+            self.noted(mine, "demo", stage, [("m1", "w1")])
+            self.assertEqual(mine._paused_for("demo", one, set()), frozenset(), stage)
+
+    def test_a_card_that_leaves_the_list_for_a_stopped_worker_is_never_on_neither_list(self):
+        mine = self.make("demo", LIVE_SETTLE=0.5)
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        self.waiting_of("demo", mine, {"m1"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.assertNotIn("paused", self.lists("demo")[0])
+        self.waiting_of("demo", mine, set())            # the worker stopped: its card leaves the list
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) >= 2, 4))
+        for sent in self.lists("demo"):
+            self.assertTrue("m1" in sent["cards"] or "m1" in sent.get("paused", []), sent)
+        self.assertEqual((self.lists("demo")[-1]["cards"], self.lists("demo")[-1]["paused"]), ([], ["m1"]))
+
+    def test_a_change_in_the_paused_set_alone_sends_a_list_at_once_and_an_unchanged_one_is_not_told_again(self):
+        mine = self.make("demo")
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        self.waiting_of("demo", mine, set())
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        mine.live_changed("demo")
+        time.sleep(0.4)
+        self.assertEqual(len(self.lists("demo")), 1, "an unchanged paused set was told again")
+        self.noted(mine, "demo", "winding", [("m1", "w1"), ("m2", "w2")])
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) == 2, 3))
+        self.assertEqual(self.lists("demo")[1]["paused"], ["m1", "m2"])
+        # the handoff ends: the next list says nothing is paused
+        self.noted(mine, "demo", None)
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) == 3, 3))
+        self.assertNotIn("paused", self.lists("demo")[2])
+
+    def test_a_lane_with_no_conversation_running_is_told_the_cards_of_its_kept_notes_at_the_rounds(self):
+        """The new conversation waits (the plan's limit, a held-off start, the Node): nothing runs, the record holds
+        the notes at fresh due, and the cards stay paused."""
+        mine = self.make(LIVE_EVERY=0.4)
+        self.noted(mine, "idle", "fresh due", [("m1", "w1")], state="off")
+        mine.live_changed("idle")
+        self.assertTrue(until(lambda: len(self.lists("idle")) >= 3, 6), self.lists("idle"))
+        for sent in self.lists("idle")[:3]:
+            self.assertEqual((sent["cards"], sent["paused"]), ([], ["m1"]))
+        self.assertEqual([one["seq"] for one in self.lists("idle")[:3]], [1, 2, 3])
+
+    def test_a_worker_other_than_the_stopped_ones_takes_its_card_out_of_the_pause_for_good(self):
+        mine = self.make("demo")
+        one = mine._running["demo"]
+        self.noted(mine, "demo", "fresh due", [("m1", "w1"), ("m2", "w2")])
+        self.tie_by(mine, "demo", {"w1": {"m1"}})          # a stopped worker's own key: not another worker
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m1", "m2"}))
+        self.tied = {"w9": {"m1"}}                         # the old conversation starts another worker on m1
+        self.assertEqual(mine._paused_for("demo", one, {"m1"}), frozenset({"m2"}))
+        self.tied = {}                                      # it ended and its result was posted: m1 stays out
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m2"}))
+        self.assertEqual(mine.pause_worked("demo"), {"m1"})
+        # nothing of the handoff left in the record: the memory goes with it
+        self.noted(mine, "demo", None)
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset())
+        self.assertEqual(mine.pause_worked("demo"), set())
+
+    def test_a_worker_that_started_after_the_others_and_was_stopped_with_its_own_note_does_not_end_the_pause(self):
+        mine = self.make("demo")
+        one = mine._running["demo"]
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        self.tie_by(mine, "demo", {"w5": {"m1"}})          # started after the others were told: no note yet
+        self.assertEqual(mine._paused_for("demo", one, {"m1"}), frozenset())
+        self.tied = {}
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset())
+        # it was told to stop at the next moment and its note names its key: the card is paused again
+        self.noted(mine, "demo", "winding", [("m1", "w1"), ("m1", "w5")])
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m1"}))
+
+    def test_the_card_a_request_for_an_ok_is_asked_on_and_a_hidden_ticket_are_never_paused(self):
+        mine = self.make("demo")
+        one = mine._running["demo"]
+        self.noted(mine, "demo", "winding", [("m1", "w1"), ("m2", "w2"), ("h7", "w3")])
+        self.tie_by(mine, "demo", {})
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m1", "m2"}))
+        self.asked = "m1"
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m2"}))
+
+    def test_the_record_paused_field_keeps_the_cards_paused_after_the_new_conversation_answered(self):
+        mine = self.make("demo")
+        one = mine._running["demo"]
+        self.noted(mine, "demo", None, paused=["m1", "m2"])        # the handoff moved to the new conversation
+        self.tie_by(mine, "demo", {})
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m1", "m2"}))
+        self.assertEqual(mine._paused_for("demo", one, {"m2"}), frozenset({"m1"}))
+        self.tied = {"w9": {"m2"}}                                   # a worker of the new conversation takes m2 up
+        self.assertEqual(mine._paused_for("demo", one, {"m2"}), frozenset({"m1"}))
+        self.tied = {}
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m1"}))
+        # the field is cleared at the new conversation's first turn that ends: nothing is paused
+        mine.record.update("demo", paused=None)
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset())
+        mine.record.update("demo", paused="m1")                     # of another shape: ignored
+        self.assertEqual(mine._paused_for("demo", one, set()), frozenset())
+
+    def test_two_lanes_hand_off_on_their_own(self):
+        mine = self.make("demo", "side")
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        self.noted(mine, "side", "written", [("m4", "w4")])
+        for lane in ("demo", "side"):
+            self.waiting_of(lane, mine, set())
+            mine.live_changed(lane)
+        self.assertTrue(until(lambda: self.lists("demo") and self.lists("side"), 3))
+        self.assertEqual(self.lists("demo")[0]["paused"], ["m1"])
+        self.assertEqual(self.lists("side")[0]["paused"], ["m4"])
+        self.noted(mine, "side", None)
+        mine.live_changed("side")
+        self.assertTrue(until(lambda: len(self.lists("side")) == 2, 3))
+        self.assertNotIn("paused", self.lists("side")[1])
+        time.sleep(0.3)
+        self.assertEqual(len(self.lists("demo")), 1)
+
+    def test_closing_tells_each_lane_its_last_paused_cards_with_no_card_running(self):
+        mine = self.make("demo", "side")
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        for lane in ("demo", "side"):
+            self.waiting_of(lane, mine, {"m2"} if lane == "demo" else {"m4"})
+            mine.live_changed(lane)
+        self.assertTrue(until(lambda: self.lists("demo") and self.lists("side"), 3))
+        mine.close_all()
+        self.assertEqual((self.lists("demo")[-1]["cards"], self.lists("demo")[-1]["paused"]), ([], ["m1"]))
+        self.assertEqual(self.lists("side")[-1]["cards"], [])
+        self.assertNotIn("paused", self.lists("side")[-1])
+
+    def test_a_stand_in_agent_with_no_note_work_still_lists_the_notes_cards_as_paused(self):
+        mine = self.make("demo")
+        self.noted(mine, "demo", "written", [("m1", "w1")])
+        self.cards["demo"] = {"m2"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.assertEqual(self.lists("demo")[0]["paused"], ["m1"])
+
+    def test_the_paused_set_goes_in_the_body_sorted_and_only_when_there_is_one(self):
+        board = FakeBoard()
+        cards.send_live_work(board, "demo", "a" * 16, 1, ["m1"], paused={"m3", "m2"})
+        cards.send_live_work(board, "demo", "a" * 16, 2, ["m1"], paused=frozenset())
+        cards.send_live_work(board, "demo", "a" * 16, 3, ["m1"], paused=None)
+        first, second, third = board.lists()
+        self.assertEqual(first["paused"], ["m2", "m3"])
+        self.assertNotIn("paused", second)
+        self.assertNotIn("paused", third)
+
+    def test_a_board_that_ignores_the_paused_field_changes_nothing_for_the_operator(self):
+        """An older board takes the list and answers as before: the operator sees nothing different."""
+        self.boards["demo"] = FakeBoard(said={"ok": True, "cards": ["m2"], "replies": {"m2": ""}})
+        mine = self.make("demo")
+        self.noted(mine, "demo", "winding", [("m1", "w1")])
+        self.waiting_of("demo", mine, {"m2"})
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        mine.live_changed("demo")
+        time.sleep(0.4)
+        self.assertEqual(len(self.lists("demo")), 1)
+        self.assertEqual(mine._live_paused["demo"], frozenset({"m1"}))
+        self.assertFalse(any("could not" in n for n in mine.notes), mine.notes)
+
+
+# ---- the cards a handoff paused, read through a real Orchestrator
+
+class PausedWorkers(unittest.TestCase):
+    """A real Orchestrator on a real Lanes, the handoff's notes in the record: which workers end the pause of a card
+    (a worker the agent ties with /worker-card, one tied to a note by its brief, a Codex subagent), and what the
+    record's paused field (Orchestrator._answered) and its clearing (_pause_over) do."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-paused-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.board = FakeBoard()
+        patch = mock.patch.object(lanes, "board_of", lambda owner, lane: self.board)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.notes = []
+        self.mine = lanes.Lanes(self.root, "http://127.0.0.1:1", self.root / "key", note=self.notes.append)
+        self.addCleanup(self.mine.close_all)
+        self.one = lanes.Orchestrator(self.mine, "demo", "claude", NAME, "Opus 5.5", "/", "demo")
+        self.one.api = self.board
+        self.addCleanup(self.one.stopping.set)
+        self.mine._running["demo"] = self.one
+        self.hand = lanes._Hand({"box": None}, None, "the message that woke it")     # a turn with no card
+        self.wake = []
+        self.mine.live_changed = self.wake.append       # the wakes of the sender, counted, and nothing sent
+
+    def record(self, stage="fresh due", notes=(("m1", "w1"),), **more):
+        marks = {"stage": stage, "since": 1, "doc": None, "tries": 1,
+                 "notes": [{"key": key, "card": card, "name": key, "path": str(self.root / (key + ".md")),
+                            "stopped": True} for card, key in notes]} if stage else None
+        self.mine.record.put({"lane": "demo", "state": "running", "handoff": marks, "session": "s1", **more})
+
+    def paused(self, wanted=()):
+        self.one.live_split()       # the look the sender takes first
+        return self.mine._paused_for("demo", self.one, set(wanted))
+
+    def run_worker(self, key, tag, **more):
+        self.one._workers[key] = {"name": "beta", "tag": tag, "id": "a-" + key, "call": key, "path": None,
+                                  "kind": "task", **more}
+
+    def test_a_worker_the_agent_ties_with_a_call_ends_the_pause_of_its_card_and_it_stays_ended_after_the_worker_does(self):
+        self.record()
+        self.assertEqual(self.paused(), {"m1"})
+        binding = lanes._Binding()
+        binding.card = "m1"                                     # /worker-card: the card the agent named for it
+        binding.done.set()
+        self.one._bindings["toolu_9"] = binding
+        self.run_worker("toolu_9", self.hand)
+        self.assertEqual(self.one.live_split()[0], {"m1"})
+        self.assertEqual(self.paused({"m1"}), set())
+        del self.one._workers["toolu_9"]                        # its result is posted: the card is not paused again
+        self.assertEqual(self.paused(), set())
+        self.assertEqual(self.mine.pause_worked("demo"), {"m1"})
+
+    def test_a_worker_tied_to_a_note_by_its_brief_ends_the_pause_of_the_notes_card(self):
+        self.record(notes=(("m1", "w1"), ("m2", "w2")))
+        self.one._notes_open = {"worker-20261106-demo-1.md": "m1"}
+        binding = lanes._Binding()
+        binding.note = "m1"
+        binding.done.set()
+        self.one._bindings["toolu_9"] = binding
+        self.run_worker("toolu_9", self.hand)
+        self.assertEqual(self.one.live_split()[0], set(), "tied to no card yet: nothing is listed for it")
+        self.assertTrue(self.one._tie_to_note("a-toolu_9", binding))
+        self.assertEqual(self.one.live_split()[0], {"m1"})
+        self.assertEqual(self.paused({"m1"}), {"m2"})
+        del self.one._workers["toolu_9"]
+        self.assertEqual(self.paused(), {"m2"}, "m1 is in ordinary hands for good")
+
+    def test_a_codex_subagent_tied_to_a_note_ends_the_pause_like_a_claude_worker(self):
+        self.record(notes=(("m1", "w1"),))
+        binding = lanes._Binding()
+        binding.note = "m1"                                     # its followup message names the note's file
+        binding.done.set()
+        self.one._bindings["call-7"] = binding
+        self.run_worker("thread-7", self.hand, kind="thread", id="thread-7", path="/root/beta")
+        self.assertEqual(self.paused(), {"m1"}, "the thread runs, tied to no card yet")
+        self.assertTrue(self.one._tie_to_note("thread-7", binding))
+        self.one._bindings["thread-7"] = binding
+        self.assertEqual(self.paused({"m1"}), set())
+        del self.one._workers["thread-7"]
+        self.assertEqual(self.paused(), set())
+
+    def test_a_worker_tied_to_no_card_and_the_stopped_workers_own_keys_leave_the_pause_alone(self):
+        self.record()
+        self.run_worker("toolu_8", self.hand)                   # tied to no card: nothing runs on any card
+        self.assertEqual(self.paused(), {"m1"})
+        self.one._task_cards["a-toolu_8"] = "m1"
+        # the key of a worker the handoff stopped is never another worker
+        self.one._workers["w1"] = self.one._workers.pop("toolu_8")
+        self.assertEqual(self.paused({"m1"}), set(), "its card is listed while it runs")
+        del self.one._workers["w1"]
+        self.assertEqual(self.paused(), {"m1"})
+        self.assertEqual(self.mine.pause_worked("demo"), set())
+
+    def test_the_new_conversation_answering_writes_the_cards_no_other_worker_took_up_as_the_paused_field(self):
+        self.record(notes=(("m1", "w1"), ("m2", "w2"), ("m1", "w3"), ("h5", "w4")), session="s1")
+        entry = {name: None for name in lanes.OWN_FIELDS}
+        entry.update(session="s2", name="opus-new-1", workers=[], handoff=None)
+        self.one._pending = entry
+        self.mine.fresh_done = lambda lane: None
+        self.mine._pause_worked["demo"] = {"w9": {"m2"}}        # a worker of the new conversation took m2 up
+        self.assertTrue(self.one._answered())
+        kept = self.mine.record.get("demo")
+        self.assertEqual((kept["paused"], kept["session"], kept["handoff"]), (["m1"], "s2", None))
+        self.assertFalse(self.one._answered(), "nothing more to move")
+        # with no card left to pause the field is not set
+        self.record(notes=(("m1", "w1"),))
+        self.one._pending = dict(entry)
+        self.mine._pause_worked.clear()
+        self.mine._pause_worked["demo"] = {"w9": {"m1"}}
+        self.assertTrue(self.one._answered())
+        self.assertNotIn("paused", self.mine.record.get("demo"), "a record that paused no card says nothing of it")
+
+    def test_a_handoff_whose_stage_is_not_one_of_the_pause_stages_leaves_the_field_unset(self):
+        self.record(stage="left")
+        self.one._pending = {**{name: None for name in lanes.OWN_FIELDS}, "session": "s2", "workers": []}
+        self.mine.fresh_done = lambda lane: None
+        self.assertTrue(self.one._answered())
+        self.assertNotIn("paused", self.mine.record.get("demo"))
+
+    def test_the_first_turn_that_ends_clears_the_field_and_asks_for_a_new_list(self):
+        self.record(stage=None, paused=["m1"])
+        self.assertEqual(self.paused(), {"m1"})
+        self.one._pause_over()
+        self.assertIsNone(self.mine.record.get("demo")["paused"])
+        self.assertEqual(self.wake, ["demo"])
+        self.assertEqual(self.paused(), set())
+        self.assertTrue(any("no longer paused" in n for n in self.notes), self.notes)
+        # nothing to clear: no record write, no wake
+        self.one._pause_over()
+        self.assertEqual(self.wake, ["demo"])
+
+    def test_the_field_is_kept_while_the_operator_is_ending(self):
+        self.record(stage=None, paused=["m1"])
+        self.one.stopping.set()
+        self.one._pause_over()
+        self.assertEqual(self.mine.record.get("demo")["paused"], ["m1"])
+        self.assertEqual(self.wake, [])
+
+    def test_a_conversation_brought_back_with_the_field_set_clears_it_at_the_next_turn_that_ends(self):
+        source = (HERE.parent / "agent_operator" / "lanes.py").read_text()
+        reload_ = source[source.index("    def reload(self, table, entry, top"):]
+        reload_ = reload_[:reload_.index("    def _restore_ended")]
+        self.assertIn('self._pause_stale = bool(entry.get("paused"))', reload_)
+        self.assertFalse(self.one._pause_stale)
+        # the turn of a card ends (_finish's end) and of a message with no card (_finish_told's end)
+        for ender in ("_finish", "_finish_told"):
+            body = source[source.index("    def %s(self" % ender):]
+            body = body[:body.index("\n    def ", 10)]
+            self.assertIn("if self._pause_stale:\n", body)
+        self.record(stage=None, paused=["m1"])
+        self.one._pause_stale = True
+        self.one._pause_over()
+        self.assertFalse(self.one._pause_stale)
+        self.assertIsNone(self.mine.record.get("demo")["paused"])
+
+    def test_a_card_that_was_asked_on_and_a_hidden_ticket_are_not_paused_through_the_real_agent(self):
+        self.record(notes=(("m1", "w1"), ("m2", "w2"), ("h5", "w3")))
+        self.assertEqual(self.paused(), {"m1", "m2"})
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        self.one._asking = lanes._Asking(SimpleNamespace(), "m1", hand)
+        self.assertEqual(self.paused(), {"m2"})
+        self.assertEqual(self.one.asking_card(), "m1")
+        self.one._asking = None
+        self.assertIsNone(self.one.asking_card())
+
+    # -- where the pause ends (_finish_told), with the turn's waits and checks stood in for
+    def told_turn(self, hand, stop="end_turn", ties=None, moved=True):
+        """Run _finish_told for hand, whose turn ended as stop says; _answered says whether the record moved and
+        _check_ties answers ties. The names of the calls made, in order."""
+        one, order = self.one, []
+        turn = SimpleNamespace(stop_reason=stop, last_message=lambda: "", folded_into=None)
+        one._wait_turn = lambda hand_, turn_: turn
+        one._unfold = lambda hand_, turn_: turn_
+        one._answered = lambda: order.append("answered") or moved
+        one._check_ties = lambda hand_, turn_=None: order.append("ties") or ties
+        one._pause_over = lambda: order.append("over")
+        one._finished = lambda hand_: None
+        one._let_go = lambda hand_: None
+        one._finish_told(hand, turn)
+        return order
+
+    def test_the_wake_turn_ends_the_pause_when_no_ties_message_follows_and_not_before_it_is_answered_when_one_does(self):
+        self.hand.wake, self.hand.recorded = True, False
+        self.assertEqual(self.told_turn(self.hand, ties=None), ["answered", "ties", "over"])
+        self.assertEqual(self.told_turn(self.hand, ties="a message was sent"), ["answered", "ties"])
+        # the ties message is a hand of its own: its answer ends the pause, whichever way its turn ended
+        ties = lanes._Hand({"box": None}, None, "which workers are for which notes")
+        ties.kind, ties.recorded = "ties", False
+        self.assertEqual(self.told_turn(ties), ["answered", "over"])
+        self.assertEqual(self.told_turn(ties, stop="cancelled"), ["over"])
+
+    def test_a_message_with_no_card_that_moves_the_record_ends_the_pause_and_one_that_moves_nothing_does_not(self):
+        other = lanes._Hand({"box": "m3"}, None, "a message that tells of work that ended")
+        other.recorded = False
+        self.assertEqual(self.told_turn(other, moved=True), ["answered", "over"])
+        self.assertEqual(self.told_turn(other, moved=False), ["answered"])
+        self.assertEqual(self.told_turn(other, stop="cancelled", moved=True), [])
 
 
 # ---- end to end

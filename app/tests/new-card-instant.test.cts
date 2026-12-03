@@ -402,7 +402,7 @@ test("a send for a card the board has not made waits for it, and goes up under t
 });
 
 test("the ticket wears the ring while the card is on its way, the red arrow when it did not get through, and nothing once it is made", () => {
-  assert.match(PHONE, /const ROW_MARKS = \["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc"\]/);
+  assert.match(PHONE, /const ROW_MARKS = \["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc", "paused"\]/);   // new bits go at the end, so every bit keeps its place
   assert.match(PHONE, /b\.standIn === "pending" \? ROW_PEND : b\.standIn === "failed" \? ROW_FAIL : 0/);
   assert.match(PHONE, /standMark\(meta, marks & ROW_PEND \? "ring" : marks & ROW_FAIL \? "fail" : ""\)/);
   assert.match(PHONE, /closest\?\.\("\.answretry"\)/);

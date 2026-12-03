@@ -560,7 +560,19 @@ Endpoints:
                                a dropped network stopped, at most 500, ids of the
                                list only; none is left off], which the board
                                keeps green with their time held (greenStop)
-                               until the operator lists them without it, and,
+                               until the operator lists them without it,
+                               "paused": [the lane's cards whose workers were
+                               stopped for a handoff, at most 500, none of them
+                               on the list (the board takes the ids not in
+                               "cards"); none is left off], which the board
+                               treats as listed for the flag, so the card stays
+                               green and no handover, push or sound follows,
+                               with their time held (greenStop) and the moment
+                               the pause began (greenPaused) for the pages, which
+                               draw them paused, until the operator lists them
+                               in "cards" (the work carried on) or leaves them
+                               off (the new conversation did not take it up: the
+                               card turns to the person), and,
                                from a server's operator through the agent door
                                alone, "green": {card id: the seconds work has
                                run on the card on the server, at most 500}, the
@@ -584,8 +596,8 @@ Endpoints:
                                there. Kept in memory only: a restart of the
                                board forgets it until the next one comes.
                                400 for no project, a project not on the
-                               board or a body of another shape (waiting or
-                               green too); 403 for a
+                               board or a body of another shape (waiting,
+                               paused or green too); 403 for a
                                page, for an agent without the operator's mark
                                once the board asks for its key, and on the
                                board's own port for a project that lives on a
@@ -6480,6 +6492,7 @@ def _bin_box(box: dict) -> None:
     # total the card keeps; one restored under a live flag carries on from there
     _stretch_close(box, time.time())
     box.pop("green_held", None)
+    box.pop("green_paused", None)
     # and so does its pin: a card brought back from the Bin comes back unpinned
     box.pop("pinned_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
@@ -6580,7 +6593,8 @@ def _section_name(card: dict) -> str:
 # operator), agent (the code name, when one made it), green_ts (its current green
 # stretch began; none while a turn ticket is held, listed by the operator as
 # waiting for the internet, which a card records as green_held, a card field
-# only), green_sum (its earlier stretches, in seconds), ended (a
+# only, as it records green_paused, when its lane's list names it as paused for
+# a handoff), green_sum (its earlier stretches, in seconds), ended (a
 # request: when it stopped being current; a turn ticket: when its last stretch
 # closed); a request ticket also host, start, prev (the request before it on the
 # host), merged (the request it was joined into), joined (the requests joined into
@@ -8290,8 +8304,11 @@ _green_clocks: tuple | None = None   # (wall clock, lane clock) at _green_track'
 
 
 def _green_held(b: dict) -> bool:
-    """Whether the card is green only for workers a dropped network stopped:
-    its lane's list names it as waiting, its flag counts (_flag_live) and no
+    """Whether the card is green with its clock standing still, for one of two
+    causes: it is green only for workers a dropped network stopped (its lane's
+    list names it as waiting), or its workers were stopped for a handoff and
+    the new conversation has not taken them up yet (the list names it as
+    paused, _green_paused). Either way its flag counts (_flag_live) and no
     confirmed claim paints it, so the agent's own turn on it counts. Before the
     lane's first list of this run, a card saved held stays held under the same
     two conditions, so a board restart does not count the outage until the
@@ -8299,7 +8316,20 @@ def _green_held(b: dict) -> bool:
     listed = _live_work.get(b.get("project", "facilitator"))
     if listed is None:
         return bool(b.get("green_held")) and _flag_live(b) and not _claim_paints(b)
-    return b["id"] in listed.get("waiting", ()) and _flag_live(b) and not _claim_paints(b)
+    return (b["id"] in listed.get("waiting", ()) or b["id"] in listed.get("paused", ())) \
+        and _flag_live(b) and not _claim_paints(b)
+
+
+def _green_paused(b: dict) -> bool:
+    """Whether the card is held for a handoff alone (_green_held's second
+    cause): its lane's list names it as paused, its flag counts and no
+    confirmed claim paints it. Before the lane's first list of this run, a
+    card saved paused (green_paused) stays so under the same two conditions.
+    Callers hold _lock."""
+    listed = _live_work.get(b.get("project", "facilitator"))
+    if listed is None:
+        return bool(b.get("green_paused")) and _flag_live(b) and not _claim_paints(b)
+    return b["id"] in listed.get("paused", ()) and _flag_live(b) and not _claim_paints(b)
 
 
 def _ticket_held(t: dict, cards: dict) -> bool:
@@ -8375,6 +8405,8 @@ def _green_track(now: float | None = None) -> bool:
     carries on from its total. A card that is green only for workers a dropped
     network stopped (_green_held) stays green with its stretch closed and
     green_held set to when, so its clock stands still until it is carried on.
+    A card held for a handoff (_green_paused) is held the same way and is
+    stamped green_paused too, when the pause began, which the pages draw it by.
     A Mac that slept moves every open stamp forward
     by the sleep first (_green_slept), so the sleep is never counted. Green is
     worked out from many facts at once (a flag, a claim, a state, the lane
@@ -8388,6 +8420,8 @@ def _green_track(now: float | None = None) -> bool:
         if _green_shown(b) and not _green_held(b):
             if b.pop("green_held", None) is not None:
                 moved = True
+            if b.pop("green_paused", None) is not None:
+                moved = True
             if not b.get("green_ts"):
                 b["green_ts"] = now
                 moved = True
@@ -8399,8 +8433,17 @@ def _green_track(now: float | None = None) -> bool:
             if not b.get("green_held"):
                 b["green_held"] = now
                 moved = True
-        elif b.pop("green_held", None) is not None:
-            moved = True
+            if _green_paused(b):
+                if not b.get("green_paused"):
+                    b["green_paused"] = now
+                    moved = True
+            elif b.pop("green_paused", None) is not None:
+                moved = True
+        else:
+            if b.pop("green_held", None) is not None:
+                moved = True
+            if b.pop("green_paused", None) is not None:
+                moved = True
     # the hidden tickets the same way (_ticket_green): a stretch that begins is
     # dated, one that ends is added to the ticket's time (_ticket_close), and the
     # ticket.time rows ride in the save this runs in. A turn ticket's last
@@ -10235,8 +10278,12 @@ def _phone_box(b: dict) -> dict:
         # shows the time worked in all (an Omni ticket's, its current request's
         # alone: _green_since). greenStop is when the card was held, 0 while it
         # is not: green only for workers a dropped network stopped, the faces
-        # count to that moment and show the same total standing still
+        # count to that moment and show the same total standing still.
+        # greenPaused is when the card was paused for a handoff (its workers
+        # stopped, the new conversation not yet on them), 0 while it is not:
+        # its green stands still too, and the pages draw it paused
         "greenTs": _green_since(b), "greenStop": b.get("green_held", 0),
+        "greenPaused": b.get("green_paused", 0),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -10627,8 +10674,10 @@ def _ui_state() -> dict:
                 # when the card turned green, 0 while it is not (_green_track),
                 # read earlier by the time the card has worked before, so the
                 # clock shows the time worked in all (_green_since); greenStop is
-                # the moment it was held for the internet, 0 while it is not
+                # the moment it was held for the internet or for a handoff, 0
+                # while it is not; greenPaused the moment a handoff paused it
                 "greenTs": _green_since(b), "greenStop": b.get("green_held", 0),
+                "greenPaused": b.get("green_paused", 0),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
@@ -19143,11 +19192,15 @@ def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> b
     if before is None:
         return False
     ended = {e["card"] for e in events if e["state"] == "ended"}
-    candidates = ((before["cards"] | before["turns"]) - (now["cards"] | now["turns"])) | ended
+    # a card paused for a handoff is not stopped: it counts as listed, and one that leaves the paused set is checked
+    # as one that leaves the list is
+    held, before_held = now.get("paused", set()), before.get("paused", set())
+    candidates = ((before["cards"] | before["turns"] | before_held) - (now["cards"] | now["turns"] | held)) | ended
     made = False
     for bid in sorted(candidates):
         card = _box(bid)
-        if card is None or card.get("project", "facilitator") != lane or bid in now["cards"] or bid in now["turns"]:
+        if card is None or card.get("project", "facilitator") != lane or bid in now["cards"] or bid in now["turns"] \
+                or bid in held:
             continue
         if not _answer_in(card) or _green_now(card) or bid in _unsettled:
             continue
@@ -19213,8 +19266,12 @@ def _post_live_work(q: Query, text: str):
     one of the same run with a seq no higher than the last taken is stale and
     changes nothing, so a message that arrives late or twice cannot undo a
     newer one. A list may name the cards waiting for the internet (waiting: they
-    stay green with their clock held) and, through a server's door, that
-    server's own count of each card's work (green, _green_figures). Saved once,
+    stay green with their clock held), the cards whose workers were stopped for
+    a handoff and are not on the list (paused: the ids not in cards; each counts
+    as listed for the flag, so the card stays green, nothing is handed over and
+    its clock is held, and it is recorded as paused, _green_paused) and, through
+    a server's door, that server's own count of each card's work (green,
+    _green_figures). Saved once,
     and only when something moved: the operator sends the same list again every
     30 seconds, which must not save the board. The operator's alone: its mark is the nonce this Mac's operator sends with its
     calls (Query.operator), the lane's own key at the agent door; on this
@@ -19259,6 +19316,11 @@ def _post_live_work(q: Query, text: str):
             or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in waiting):
         return 400, {"error": "waiting is the list of the lane's card ids whose only work is workers a dropped "
                               "network stopped"}
+    paused = told.get("paused", [])
+    if not isinstance(paused, list) or len(paused) > LIVE_WORK_MAX \
+            or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in paused):
+        return 400, {"error": "paused is the list of the lane's card ids whose workers were stopped for a handoff "
+                              "and are not on the list"}
     figures = told.get("green")
     if figures is not None and not (
             isinstance(figures, dict) and len(figures) <= LIVE_WORK_MAX
@@ -19276,7 +19338,7 @@ def _post_live_work(q: Query, text: str):
         # a card settles at the reply that ends its turn (_post_reply)
         _live_work[project] = {"run": run, "seq": seq, "at": _lane_now(), "cards": listed, "turns": set(turns),
                                "turnsTold": "turns" in told, "n": last["n"] if again else 0,
-                               "waiting": set(waiting) & listed}
+                               "waiting": set(waiting) & listed, "paused": set(paused) - listed}
         moved = _operator_events(project, events, _live_work[project])
         taken = []
         for b in _state["boxes"]:
@@ -19284,6 +19346,12 @@ def _post_live_work(q: Query, text: str):
                 continue
             if b["id"] in listed:
                 taken.append(b["id"])
+                if not b.get("flag"):
+                    _raise_flag(b)
+                    moved = True
+            elif b["id"] in _live_work[project]["paused"]:
+                # work paused for a handoff: the card is held as a listed one is (its flag up, no handover), but it is
+                # not one of the cards the operator tells the board have work running, so it is not taken
                 if not b.get("flag"):
                     _raise_flag(b)
                     moved = True
