@@ -1603,18 +1603,29 @@
      strip has the section's --q-row, a ticket's height, to size the step-in by. the pin on a row
      is drawn by card-tokens.css */
   #tikpins{display:none}
+  /* --pins-foot is the strip's air under its last row. the open ticket's shade (--lift, card-tokens.css)
+     falls 6px below it and fades over 18px more, 24px in all, and the strip clips what is past its own padding,
+     so the 12px of air that stood there (the shade's reach upward, 18 less its 6 drop) cut the last row's
+     shade in a straight line, with a white band under it. the foot is the shade's whole reach, in pixels as
+     the shade is, and the strip's bottom margin takes the extra back, so no row moves. the airs stand
+     outside the strip's cap, which is the rows' room alone: four short rows are a hair over a third of a
+     small phone's list, and a cap that counted the air cut the foot off a strip that needed no scrolling.
+     the foot lies over the first ticket of the list by what it has past --pins-sep, so only the strip's
+     own rows take a click (pointer-events below) */
   #tiklist.pins{
-    --pins-air:12px; --pins-sep:calc(var(--tik-gap) * 2.5);
+    --pins-air:12px; --pins-foot:24px; --pins-sep:calc(var(--tik-gap) * 2.5);
     margin-top:calc(var(--pins-sep) - 15px - var(--pins-air));
   }
   #tiklist.pins:has(> #tikpins > .trow.on:first-child){margin-top:calc(var(--pins-sep) - 14px - var(--pins-air))}
   #tikpins.on{
     display:flex; flex-direction:column; flex:none; position:relative; z-index:1;
     --tik-gap:var(--tik-row-gap); --q-row:calc(var(--ch)*0.072);
-    gap:var(--tik-gap); max-height:calc(var(--ch)*0.26); overflow-x:hidden; overflow-y:auto;
-    padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-air) calc(var(--list-side) + var(--tik-inset-l));
-    margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-air) - 1px);
+    gap:var(--tik-gap); max-height:calc(var(--ch)*0.26 + var(--pins-air) + var(--pins-foot)); overflow-x:hidden; overflow-y:auto;
+    padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-foot) calc(var(--list-side) + var(--tik-inset-l));
+    margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-foot) - 1px);
+    pointer-events:none;
   }
+  #tikpins.on > *{pointer-events:auto}
   #tikpins > :last-child > .trow.on, #tikpins > .trow.on:last-child{margin-bottom:-1px}
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
