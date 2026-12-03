@@ -10,7 +10,7 @@ const path: typeof import("node:path") = require("node:path");
 const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
 
 interface Card { id: string; title: string; state?: string; reply?: string; replies?: number; asks?: { to: string; ts: number }; }
-interface Link { id: string; title: string; kind?: string; }
+interface Link { id: string; title: string; kind?: string; agent?: string; }
 
 const SEED = { title: "create keeps lines", items: [
   { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
@@ -86,13 +86,14 @@ test("asks for:: on the second line nests the card under the working card", asyn
   assert.equal((await cardOf(work.body.id))!.state, "working");
 });
 
-test("split from:: links with the kind split", async () => {
+test("split from:: links with the kind split, under the agent= the create named", async () => {
   const whole = await create("Whole thing");
-  const made = await create("A part\nsplit from:: [[Whole thing]]\nThe part's words.");
+  const made = await create("A part\nsplit from:: [[Whole thing]]\nThe part's words.", "&agent=opus");
   assert.equal(made.status, 200, JSON.stringify(made.body));
   const link = (await linksOf(made.body.id)).find(l => l.id === whole.body.id);
   assert.ok(link, "linked");
   assert.equal(link!.kind, "split");
+  assert.equal(link!.agent, "opus", "the link names the agent, as a /reply with agent= does");
 });
 
 test("a near-miss title refuses the create: 409, no card, the next number unchanged", async () => {
