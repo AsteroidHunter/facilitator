@@ -2187,30 +2187,27 @@
     --pin-m:min(var(--pin-margin, 0px) + var(--tik-inset-l), 2 * (var(--list-side) + var(--tik-inset-l)) - var(--pin-size) * 2 / 3);
     right:auto; left:calc(-1 * (var(--pin-m) + var(--edge-drawn))); width:var(--pin-m)}
   #tiklist .trow > .pinmark::before{left:calc((var(--pin-m) - var(--pin-size)) / 2)}
-  /* --pins-foot is the strip's air under its last row. the open ticket's shade (--lift, card-tokens.css)
-     falls 6 below it and fades over 18 more, 24 in all, and the strip clips what is past its own padding,
-     so the 12 of air that stood there (the shade's reach upward, 18 less its 6 drop) cut the last row's
-     shade in a straight line, with a white band under it. the foot is the shade's whole reach, in pixels as
-     the shade is, and the strip's bottom margin takes the extra back, so no row moves. the airs stand
-     outside the strip's cap, which is the rows' room alone: four short rows are a hair over a third of a
-     small phone's list, and a cap that counted the air cut the foot off a strip that needed no scrolling.
-     the foot lies over the first ticket of the list by what it has past --pins-sep, so only the strip's
-     own rows take a touch (pointer-events below) */
   #tiklist.pins{
-    --pins-air:calc(12 * var(--u)); --pins-foot:24px; --pins-sep:calc(var(--tik-gap) * 2.5);
+    --pins-air:calc(12 * var(--u)); --pins-sep:calc(var(--tik-gap) * 2.5);
     margin-top:calc(var(--pins-sep) - 15 * var(--u) - var(--pins-air));
   }
   #tiklist.pins:has(> #tikpins > .trow.on:first-child){margin-top:calc(var(--pins-sep) - 14 * var(--u) - var(--pins-air))}
   #tikpins.on{
     display:flex; flex-direction:column; flex:none; position:relative; z-index:1;
     --tik-gap:calc(7 * var(--u)); --q-row:calc(52 * var(--u));
-    gap:var(--tik-gap); max-height:calc(var(--list-room, 400px) * .36 + var(--pins-air) + var(--pins-foot)); overflow-x:hidden; overflow-y:auto;
+    gap:var(--tik-gap); max-height:calc(var(--list-room, 400px) * .36); overflow-x:hidden; overflow-y:auto;
     -webkit-overflow-scrolling:touch;
-    padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-foot) calc(var(--list-side) + var(--tik-inset-l));
-    margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-foot));
-    pointer-events:none;
+    padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-air) calc(var(--list-side) + var(--tik-inset-l));
+    margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-air));
   }
-  #tikpins.on > *{pointer-events:auto}
+  /* a strip whose rows all stand inside it clips only past the open row's shade (.fits, written by
+     fitPinStrip). a scrolling strip clips at its own edge, 12 under its last row, or less where its cap
+     cuts into that air with every row still showing (four pins on a small phone left 2), and the open
+     row's shade (--lift) reaches 24, so it ended there in a straight line with bare paper under it.
+     this one does not scroll, and its clip opens 24 down only, the shade's whole reach, so a row
+     gliding up from the list is still cut there and not drawn across the list. the box is the same
+     either way, so nothing moves; once its rows pass the cap it scrolls and clips as before */
+  #tikpins.on.fits{overflow:visible; clip-path:inset(0 0 -24px 0)}
   #tikpins > :last-child > .trow.on, #tikpins > .trow.on:last-child{margin-bottom:-1px}
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
@@ -6055,12 +6052,33 @@ function paintPhoneStrip(state, pool, touch){
     strip.scrollTop = keep;
     strip.classList.toggle("on", shown.length > 0);
     list.classList.toggle("pins", shown.length > 0);
+    watchPinStrip(strip);
   }
   for (const pane of document.querySelectorAll("#tiksheet > .tikpane")){
     const all = pool.filter(b => viewFilterFor(b, pane.dataset.view));
     pane.classList.toggle("allpinned", all.length > 0 && all.every(b => held.has(b.id)));
   }
   return { held, spin: shown.some(r => r.busy), glide };
+}
+// the strip is .fits while its rows all stand inside it, and then clips only past the open row's
+// shade (m.html): scrolling, it clips at its edge, 12 under its last row or less where its cap cuts
+// into that air (four pins on a small phone left 2), so the open last row's shade, 24 deep, ended
+// there in a straight line. the box is the same either way. it is read when the strip or a row in
+// it changes size, each row watched from when it is drawn, so it is read after layout and lays
+// nothing out
+let pinFit = null;
+function fitPinStrip(){
+  const strip = document.getElementById("tikpins"), last = strip?.lastElementChild;
+  if (!strip) return;
+  const fits = !!last && last.offsetParent === strip && last.offsetTop + last.offsetHeight <= strip.clientHeight;
+  if (strip.classList.contains("fits") !== fits) strip.classList.toggle("fits", fits);
+}
+function watchPinStrip(strip){
+  if (typeof ResizeObserver !== "function") return;
+  pinFit = pinFit || new ResizeObserver(fitPinStrip);
+  pinFit.disconnect();
+  pinFit.observe(strip);
+  for (const row of Array.from(strip.children)) pinFit.observe(row);
 }
 // ---- pinning a ticket -------------------------------------------------------------------
 // a finger held on a ticket in the list lifts it over a dim, with Pin or Unpin under it (over it

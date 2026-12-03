@@ -1,20 +1,36 @@
-// The open ticket's shade is not cut under the last pinned ticket, read off the sheets without a browser.
-// The strip of pinned tickets (#tikpins) scrolls, so it clips everything past its own padding box. The open
-// ticket's shade (--lift, card-tokens.css) falls 6 below the ticket and fades over 18 more, 24 in all, and
-// reaches 12 above it (18 less the 6 drop). The strip's foot was 12, the same as its head, so the shade of
-// the last pinned ticket was cut in a straight line 12 under it (2 under it on a phone where the strip stood
-// at its cap, four pinned rows on a small phone) and a white band showed between the cut and the list. The
-// foot is now the shade's whole reach (--pins-foot), the strip's bottom margin takes the extra back so no ticket
-// moves, the strip's cap counts the rows alone so the foot is not cut by it, and the strip takes no touch or
-// click in the air it now has over the list's first ticket.
+// The open ticket's shade is not cut under the last pinned ticket, read off the pages without a browser.
+// The strip of pinned tickets (#tikpins) scrolls, so it clips everything past its own edge, 12 under its last
+// row, or less where its cap cuts into that air with every row still showing (four pins on a small phone left
+// 2), and the open last row's shade (--lift) reaches 24, so it ended there in a straight line with bare paper
+// under it. A strip whose rows all stand inside it is now .fits (fitPinStrip, written by a ResizeObserver after
+// layout): it does not scroll, and its clip opens down by the shade's reach only. Its box, its cap, its margins
+// and the list under it are as they were, and a strip whose rows pass its cap scrolls and clips as before.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const MAC = read("index.html"), PHONE = read("m.html"), TOKENS = read("card-tokens.css");
+const MAC_TS = read("ts/pages/board/5-board.ts"), PHONE_TS = read("ts/pages/phone/6-phone.ts");
+
+// how far --lift's shadows reach below the ticket, in pixels: each shadow's offset down plus its blur and spread
+test("the strip's clip opens down as far as the open ticket's shade reaches", () => {
+  const m = TOKENS.match(/--lift:([^;]+);/);
+  assert.ok(m, "card-tokens.css names --lift");
+  let down = 0;
+  for (const shadow of m![1].split(/,(?![^(]*\))/)) {
+    const [, dy, blur, spread = 0] = shadow.replace(/rgba?\([^)]*\)/, "").trim().split(/\s+/).map(p => parseFloat(p));
+    down = Math.max(down, dy + blur + spread);
+  }
+  for (const html of [MAC, PHONE]) {
+    const open = html.match(/#tikpins\.on\.fits\{[^}]*clip-path:inset\(0 0 -(\d+)px 0\)/);
+    assert.ok(open, "the fitting strip's clip opens down");
+    assert.ok(Number(open![1]) >= down, `the clip opens ${open![1]}, the shade reaches ${down}`);
+  }
+});
 
 const rule = (html: string, head: string) => {
   const at = html.indexOf(head);
@@ -22,70 +38,102 @@ const rule = (html: string, head: string) => {
   return html.slice(at, html.indexOf("}", at)).replace(/\s+/g, " ");
 };
 
-// how far --lift's shadows reach below and above the ticket, in pixels: a shadow's offset down plus its blur and
-// spread, and its blur and spread less its offset up
-function liftReach() {
-  const m = TOKENS.match(/--lift:([^;]+);/);
-  assert.ok(m, "card-tokens.css names --lift");
-  const shadows = m![1].split(/,(?![^(]*\))/).map(s => s.trim());
-  let down = 0, up = 0;
-  for (const shadow of shadows) {
-    // "0 6px 18px rgba(...)": x, y, blur and an optional spread, the colour left out
-    const [, dy, blur, spread = 0] = shadow.replace(/rgba?\([^)]*\)/, "").trim().split(/\s+/).map(p => parseFloat(p));
-    down = Math.max(down, dy + blur + spread);
-    up = Math.max(up, blur + spread - dy);
+// the page's own fitPinStrip and watchPinStrip, from "let pinFit" to the end of watchPinStrip
+function fitCode(html: string) {
+  const from = html.indexOf("let pinFit = null;"), fn = html.indexOf("function watchPinStrip(", from);
+  assert.ok(from >= 0 && fn > from, "the page has fitPinStrip and watchPinStrip");
+  return html.slice(from, html.indexOf("\n}\n", fn) + 2);
+}
+
+type Box = { offsetTop: number; offsetHeight: number; offsetParent: unknown };
+function stripWith(html: string, { clientHeight, rows, on = true }: { clientHeight: number; rows: Box[]; on?: boolean }) {
+  const classes = new Set(on ? ["on"] : []), toggles: string[] = [];
+  const strip: Record<string, any> = {
+    clientHeight,
+    children: rows,
+    get lastElementChild() { return rows[rows.length - 1] || null; },
+    classList: {
+      contains: (c: string) => classes.has(c),
+      toggle: (c: string, v: boolean) => { toggles.push(c + "=" + v); if (v) classes.add(c); else classes.delete(c); },
+    },
+  };
+  for (const r of rows) if (r.offsetParent === "strip") r.offsetParent = strip;
+  const watched: unknown[] = [];
+  let callback: () => void = () => {};
+  class ResizeObserver {
+    constructor(cb: () => void) { callback = cb; }
+    observe(el: unknown) { watched.push(el); }
+    disconnect() { watched.length = 0; }
   }
-  return { down, up };
+  const sandbox: Record<string, any> = { Array, ResizeObserver, document: { getElementById: (id: string) => id === "tikpins" ? strip : null } };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fitCode(html) + "\nthis.fitPinStrip = fitPinStrip; this.watchPinStrip = watchPinStrip;", sandbox);
+  return { strip, classes, toggles, watched, fire: () => callback(), sandbox };
 }
 
-test("--lift reaches 24 below a ticket and 12 above it", () => {
-  const { down, up } = liftReach();
-  assert.equal(down, 24);
-  assert.equal(up, 12);
-});
+const row = (top: number, height = 32): Box => ({ offsetTop: top, offsetHeight: height, offsetParent: "strip" });
 
-for (const [name, html, air] of [["the Mac board", MAC, /--pins-air:12px;/], ["the phone", PHONE, /--pins-air:calc\(12 \* var\(--u\)\);/]] as const) {
-  test(`${name}: the strip's air under its last ticket is the open ticket's whole shade, and over its first one the shade's reach upward`, () => {
-    const { down, up } = liftReach();
-    const list = rule(html, "  #tiklist.pins{");
-    assert.match(list, air, "the air above the first row stays 12, the shade's reach upward");
-    assert.ok(up <= 12, "the shade does not reach higher than the air above the first row");
-    const foot = list.match(/--pins-foot:(\d+)px;/);
-    assert.ok(foot, "the foot is written in pixels, as the shade is");
-    assert.ok(Number(foot![1]) >= down, `the foot ${foot![1]} holds the shade's reach ${down}`);
+for (const [name, html, src, paint] of [
+  ["the Mac board", MAC, MAC_TS, "function paintPinStrip("],
+  ["the phone", PHONE, PHONE_TS, "function paintPhoneStrip("],
+] as const) {
+  test(`${name}: a strip whose rows all stand inside it clips nothing, its box as it was`, () => {
+    assert.match(html, /\n  #tikpins\.on\.fits\{overflow:visible; clip-path:inset\(0 0 -24px 0\)\}/, "it does not scroll, and its clip opens down by the shade's reach only");
     const strip = rule(html, "  #tikpins.on{");
-    assert.match(strip, /padding:var\(--pins-air\) calc\(var\(--list-side\) \+ var\(--tik-inset-r\)\) var\(--pins-foot\) calc\(var\(--list-side\) \+ var\(--tik-inset-l\)\);/,
-      "the strip's padding is the air above, the sides, and the foot under");
+    // the box is the one it had: the air above and under the rows, the cap, the margin under it, and it scrolls past the cap
+    assert.match(strip, /padding:var\(--pins-air\) calc\(var\(--list-side\) \+ var\(--tik-inset-r\)\) var\(--pins-air\) calc\(var\(--list-side\) \+ var\(--tik-inset-l\)\);/);
+    assert.match(strip, /max-height:calc\((var\(--list-room, 400px\) \* \.36|var\(--ch\)\*0\.26)\);/);
+    assert.match(strip, /margin-bottom:calc\(var\(--pins-sep\) - var\(--pane-top\) - var\(--pins-air\)( - 1px)?\);/);
+    assert.match(strip, /overflow-x:hidden; overflow-y:auto;/);
+    assert.doesNotMatch(html, /--pins-foot/, "no foot: nothing under the strip moves");
   });
 
-  test(`${name}: no ticket moves, because the strip's bottom margin takes the whole foot back`, () => {
-    const strip = rule(html, "  #tikpins.on{");
-    assert.match(strip, /margin-bottom:calc\(var\(--pins-sep\) - var\(--pane-top\) - var\(--pins-foot\)( - 1px)?\)/,
-      "the list starts the same gap under the strip's last row, whatever the foot");
-    assert.doesNotMatch(strip, /margin-bottom:[^;]*--pins-air/, "no margin counts the old air");
-    // the head's air is unchanged, so the margin above the strip is too
-    assert.match(rule(html, "  #tiklist.pins{"), /margin-top:calc\(var\(--pins-sep\) - 15(px| \* var\(--u\)) - var\(--pins-air\)\)/);
+  test(`${name}: four pins whose last row ends 1 inside a cap that cuts into the air fit, and the strip stops clipping`, () => {
+    // a small phone: the cap is 161, the rows end at 160 (12 of air, four 32 rows, three 7 gaps, rounded)
+    const s = stripWith(html, { clientHeight: 161, rows: [row(12), row(51), row(89), row(128)] });
+    s.sandbox.fitPinStrip();
+    assert.ok(s.classes.has("fits"));
+    s.sandbox.fitPinStrip();
+    assert.deepEqual(s.toggles, ["fits=true"], "the class is written only when it changes");
   });
 
-  test(`${name}: the strip's cap is the rows' room alone, so the foot is not cut off a strip that needs no scrolling`, () => {
-    const strip = rule(html, "  #tikpins.on{");
-    assert.match(strip, /max-height:calc\((var\(--list-room, 400px\) \* \.36|var\(--ch\)\*0\.26) \+ var\(--pins-air\) \+ var\(--pins-foot\)\);/);
-    assert.match(strip, /overflow-x:hidden; overflow-y:auto;/, "the strip still scrolls inside its cap");
+  test(`${name}: a row that passes the cap, even by a pixel, keeps the strip scrolling and clipping`, () => {
+    const five = stripWith(html, { clientHeight: 161, rows: [row(12), row(51), row(89), row(128), row(166)] });
+    five.sandbox.fitPinStrip();
+    assert.ok(!five.classes.has("fits"));
+    const hair = stripWith(html, { clientHeight: 161, rows: [row(12), row(51), row(89), row(130)] });
+    hair.classes.add("fits");
+    hair.sandbox.fitPinStrip();
+    assert.ok(!hair.classes.has("fits"), "a strip that held its rows and no longer does clips again");
   });
 
-  test(`${name}: the strip's air over the list's first ticket takes no touch or click, and its rows still do`, () => {
-    assert.match(rule(html, "  #tikpins.on{"), /pointer-events:none;/);
-    assert.match(html, /\n  #tikpins\.on > \*\{pointer-events:auto\}/, "each row, and a question card's wrapper, takes the touch");
+  test(`${name}: an empty strip, or one laid out nowhere (a row with no offsetParent), does not fit`, () => {
+    const empty = stripWith(html, { clientHeight: 0, rows: [] });
+    empty.sandbox.fitPinStrip();
+    assert.ok(!empty.classes.has("fits"));
+    const hidden = stripWith(html, { clientHeight: 0, rows: [{ offsetTop: 0, offsetHeight: 0, offsetParent: null }] });
+    hidden.sandbox.fitPinStrip();
+    assert.ok(!hidden.classes.has("fits"));
   });
 
-  test(`${name}: the open ticket's own rise and the ticket below are as they were`, () => {
-    assert.match(html, /#tikpins > :last-child > \.trow\.on, #tikpins > \.trow\.on:last-child\{margin-bottom:-1px\}/);
-    assert.match(html, /#tiklist\.pins #tiksheet \.tikpane > \.trow\.on:first-child\{margin-top:1px\}/);
+  test(`${name}: the strip and each of its rows are watched, and a change of size reads it again`, () => {
+    const rows = [row(12), row(51)];
+    const s = stripWith(html, { clientHeight: 90, rows });
+    s.sandbox.watchPinStrip(s.strip);
+    assert.deepEqual(s.watched, [s.strip, ...rows]);
+    s.fire();
+    assert.ok(s.classes.has("fits"));
+    s.strip.clientHeight = 80;
+    s.fire();
+    assert.ok(!s.classes.has("fits"), "a cap that shrinks under the rows clips again");
+  });
+
+  test(`${name}: the strip's paint watches its rows again whenever it draws them`, () => {
+    const at = src.indexOf(paint);
+    assert.ok(at >= 0);
+    const body = src.slice(at, src.indexOf("\n}\n", at));
+    assert.match(body, /watchPinStrip\(strip\);/);
+    assert.ok(src.includes("function fitPinStrip(") && src.includes("function watchPinStrip("), "the source has both");
   });
 }
-
-test("the shade itself is untouched: --lift keeps its two shadows and the open ticket wears it", () => {
-  assert.match(TOKENS, /--lift:0 1px 2px rgba\(60,45,20,\.07\), 0 6px 18px rgba\(60,45,20,\.14\);/);
-  assert.match(MAC, /\.trow\.on\{[^}]*box-shadow:var\(--lift\);/);
-  assert.match(PHONE, /\.trow\.on\{transform:translateY\(-1px\); z-index:1; box-shadow:var\(--lift\)\}/);
-});

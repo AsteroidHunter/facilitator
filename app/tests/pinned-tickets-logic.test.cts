@@ -190,7 +190,7 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
     // strip's air stand between, and nothing else is counted, so changing --pins-sep moves both gaps alike
     assert.match(list, /margin-top:calc\(var\(--pins-sep\) - 15(px| \* var\(--u\)) - var\(--pins-air\)\)/);
     const strip = rule(html, "  #tikpins.on{");
-    assert.match(strip, /margin-bottom:calc\(var\(--pins-sep\) - var\(--pane-top\) - var\(--pins-foot\)( - 1px)?\)/, "the list starts a gap under the strip's last row (the foot is the air the open row's shade has under it, pinned-strip-shade.test.cts)");
+    assert.match(strip, /margin-bottom:calc\(var\(--pins-sep\) - var\(--pane-top\) - var\(--pins-air\)( - 1px)?\)/, "the list starts a gap under the strip's last row");
     // the row that is open rises a pixel, which the two gaps take back
     assert.match(html, /#tiklist\.pins:has\(> #tikpins > \.trow\.on:first-child\)\{margin-top:calc\(var\(--pins-sep\) - 14(px| \* var\(--u\)) - var\(--pins-air\)\)\}/);
     assert.match(html, /#tikpins > \.trow\.on:last-child\{margin-bottom:-1px\}/);
