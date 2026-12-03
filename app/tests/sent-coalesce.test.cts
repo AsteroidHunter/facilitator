@@ -497,7 +497,7 @@ test("the sent bubbles share the panel's preview, and the page turn hands them o
 test("both pages read every bubble: the desktop's snap leaves the bubbles' seat out, and the phone opens the one a failed send stands in", () => {
   const snap = DESKTOP.slice(DESKTOP.indexOf("function snapCard(){"), DESKTOP.indexOf("\n}\n", DESKTOP.indexOf("function snapCard(){")));
   assert.match(snap, /const seat = el\.sentwrap \? el\.sentwrap\.getBoundingClientRect\(\)\.height : 0;/);
-  assert.match(snap, /boxBand\(view, el\.pendwrap, seat\)/);
+  assert.match(snap, /boxBand\(view, el\.pendwrap, seat, S\)/);
   assert.doesNotMatch(snap, /sentPanels\(el\)/, "the snap still waits on the bubbles");
   const draw = PHONE.slice(PHONE.indexOf("function drawSent(el, id, arrive){"), PHONE.indexOf("function opBadge(op){"));
   assert.match(draw, /for \(const panel of sentPanels\(el\)\)/);

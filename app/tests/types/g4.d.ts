@@ -1093,6 +1093,7 @@ interface SentBubbleFixesSnapGlobals {
   FOCUS: boolean;
   els: { card: SentBubbleFixesSnapCard };
   selectedId: string;
+  stageScale: number;
   sentPanels: () => unknown[];
   getComputedStyle: (node: unknown) => Partial<CSSStyleDeclaration>;
 }
