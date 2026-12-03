@@ -30,6 +30,11 @@ hands and the Mac's time zone fixed.
   clock     the board's thread looks as it starts and posts what is due
   pile-up   a repeat whose last post still waits unanswered (handed to an
             agent or not) skips its time, counted, and its next post says so
+  empty     a turn that ends with no reply lets the card go (POST /release):
+            the reminder's post leaves the card's queue and the repeat's
+            next time goes off as set, never skipped; only a post that
+            still waits (a claim that bounced or was taken back, or one
+            still held) holds the next time back
   ends      a repeat until a day or for a number of times ends there, an end
             written into a calendar rule is kept the same way, and an end that
             cannot be kept is refused
@@ -961,6 +966,105 @@ class PileUp(Base):
         self.later(HOUR)
         self.assertEqual(self.tick(), 0)
         self.assertEqual(self.saved_card()["schedules"][0]["skipped"], 1)
+
+
+class EmptyTurn(Base):
+    """What the operator does when an agent's turn on a reminder ends with no
+    message: the lane's claim is confirmed (/wait, /ack) and then let go with
+    POST /release. The reminder counts as handled, so a repeat's next time is
+    not held back for a reply, which is the difference from a post that still
+    waits (PileUp)."""
+
+    def hand_over(self, text="Check the logs"):
+        """A repeat goes off and the lane's agent takes and confirms it: the
+        post and the claim's receipt."""
+        sid = self.schedule({"text": text, "every": "1 hour"})[1]["id"]
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
+        self.assertEqual((status, got["box"], [r["text"] for r in got["reminder_messages"]]), (200, "m1", [text]))
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")[0], 200)
+        self.assertEqual((self.posted(), S._state["busy"]["facilitator"]), ([text], "m1"))
+        return sid, got["ack"]
+
+    def empty_turn(self, with_receipt):
+        sid, token = self.hand_over()
+        self.assertTrue(self.listed()[0]["waiting"], "the post is not waiting while the claim holds it")
+        query = f"box=m1&claim={token}" if with_receipt else "box=m1"
+        status, said = self.agent("POST", "/release", query)
+        self.assertEqual((status, said), (200, {"ok": True}))
+        # the post left the card's queue with the claim, and the lane is free
+        self.assertEqual((self.posted(), "reminder_held" in S._box("m1"), S._state["busy"]["facilitator"]),
+                         ([], False, None))
+        self.assertNotIn("waiting", self.listed()[0])
+        # nothing was posted on the card for it
+        self.assertEqual(self.page("GET", "/thread", "box=m1")[1]["messages"], [])
+        # the next time goes off as set, and nothing was counted as skipped
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1, "the next time was skipped after an empty turn")
+        row = self.listed()[0]
+        self.assertEqual((row.get("skipped", 0), row["next"]), (0, self.iso(local(2026, 11, 3, 13, 0))))
+        self.assertEqual(self.posted(), ["Check the logs"])
+        self.assertTrue(self.said()[0].startswith(f"Reminder {sid}, due Tue Nov 3, 12:00 PM MST."), self.said()[0])
+        # and the one after it, once that one is let go the same way
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/release", f"box=m1&claim={got['ack']}")[0], 200)
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.listed()[0].get("skipped", 0), 0)
+
+    def test_an_empty_turn_lets_the_post_go_and_the_next_time_goes_off_as_set(self):
+        self.empty_turn(with_receipt=True)
+
+    def test_a_release_naming_no_claim_lets_the_post_go_the_same_way(self):
+        self.empty_turn(with_receipt=False)
+
+    def test_a_post_the_turn_still_holds_keeps_the_next_time_back(self):
+        # the contrast: before the release (the turn is still open) or with a
+        # claim that the board did not let go, the post waits and the time is skipped
+        sid, token = self.hand_over()
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+        row = self.listed()[0]
+        self.assertEqual((row["waiting"], row["skipped"]), (True, 1))
+        # a release naming another claim is refused and lets nothing go
+        status, said = self.agent("POST", "/release", "box=m1&claim=not-this-claim")
+        self.assertEqual(status, 409, said)
+        self.assertEqual((self.posted(), S._state["busy"]["facilitator"]), (["Check the logs"], "m1"))
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.listed()[0]["skipped"], 2)
+
+    def test_a_release_after_the_claim_ended_changes_nothing_and_a_waiting_post_stays(self):
+        # the lane's claim was taken back (the 15 minute steal-back) before the
+        # operator's release came: the release finds no claim (409), and the
+        # post still waits on the card, so the next time is skipped
+        sid, token = self.hand_over()
+        with S._lock:
+            S._state["busy_ts"]["facilitator"] -= 901
+            with mock.patch.object(S, "_listener_in_touch", lambda lane: False):
+                S._steal_back()
+        self.assertEqual((S._state["busy"]["facilitator"], self.posted()), (None, ["Check the logs"]))
+        status, said = self.agent("POST", "/release", f"box=m1&claim={token}")
+        self.assertEqual((status, said["held"]), (409, False))
+        self.assertTrue(self.listed()[0]["waiting"])
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.listed()[0]["skipped"], 1)
+
+    def test_a_claim_that_bounced_leaves_the_post_waiting_and_the_next_time_is_skipped(self):
+        self.schedule({"text": "Bounce", "every": "1 hour"})
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 1)
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")   # never confirmed
+        with S._lock:
+            S._state["ack"]["facilitator"]["ts"] -= S.ACK_GRACE + 1
+            S._release_unacked()
+        self.assertEqual((self.posted(), S._state["busy"]["facilitator"]), (["Bounce"], None))
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.listed()[0]["skipped"], 1)
 
 
 class Ends(Base):
