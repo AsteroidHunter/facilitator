@@ -12630,9 +12630,11 @@ addEventListener("keydown", e => {
   // range cannot lend editableAdvance its first character. Lay out that one
   // generated grapheme with the pseudo-element's own computed font and use the
   // same rendered advance a real first character would provide.
-  function generatedFirstAdvance(el: Element, scaleX: number){
-    const pcs = getComputedStyle(el, "::before");
-    const grapheme = firstGrapheme(generatedText(pcs.content));
+  function generatedFirstAdvance(el: Element, scaleX: number, placeholder?: boolean){
+    // an input's or textarea's placeholder is the field's own ::placeholder, a
+    // generated title's is its ::before content; either lends its first grapheme
+    const pcs = getComputedStyle(el, placeholder ? "::placeholder" : "::before");
+    const grapheme = firstGrapheme(placeholder ? ((el as HTMLInputElement).placeholder || "") : generatedText(pcs.content));
     if (!grapheme) return null;
     const probe = document.createElement("span");
     for (const p of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch",
@@ -12735,6 +12737,10 @@ addEventListener("keydown", e => {
       if (rest) width = textAdvance(mark.firstChild!, 0,
                                     graphemeAt(el.value!, el.selectionStart));
     }
+    // an empty field shows its placeholder, and the block stands on that
+    // placeholder's first letter at the letter's own width, as an empty
+    // generated title does
+    if (!width && !el.value && el.placeholder) width = generatedFirstAdvance(el, 1, true);
     if (width) width *= rangeScaleX;
     const m = fmetrics(cs);
     // the baseline is the marker's inline box top plus the font's ascent. the

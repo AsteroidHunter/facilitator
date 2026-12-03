@@ -602,6 +602,45 @@ test("a new card's empty title matches the placeholder's first letter", async ()
   }
 });
 
+test("an empty field's block is as wide as its placeholder's first letter", async () => {
+  // the search bar's block stood a half-em cell wide on its "S" placeholder
+  // while the letter is wider: an input or textarea with nothing typed lends
+  // its ::placeholder's first grapheme to the block, as an empty title does
+  const page = await fixture("index.html");
+  try {
+    const read = await page.evaluate(async () => {
+      const out: Record<string, { caret: number; letter: number; half: number }> = {};
+      for (const [id, text] of [["cursor-test-input", "Search cards"], ["cursor-test-textarea", "Write"],
+                                ["cursor-test-input", "Wide"], ["cursor-test-input", "mile"]] as const) {
+        const el = document.getElementById(id) as HTMLInputElement;
+        el.value = "";
+        el.placeholder = text;
+        el.focus();
+        el.setSelectionRange(0, 0);
+        document.dispatchEvent(new Event("selectionchange"));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const probe = document.createElement("span");
+        const cs = getComputedStyle(el, "::placeholder");
+        probe.style.cssText = `position:fixed;left:-8000px;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+        probe.textContent = text[0];
+        document.body.appendChild(probe);
+        const letter = probe.getBoundingClientRect().width;
+        probe.remove();
+        out[id + ":" + text] = { caret: document.getElementById("fatcaret")!.getBoundingClientRect().width,
+                                 letter, half: parseFloat(getComputedStyle(el).fontSize) * 0.5 };
+      }
+      return out;
+    });
+    for (const [key, r] of Object.entries(read)) {
+      assert.ok(Math.abs(r.caret - r.letter) < 0.6, `${key}: block ${r.caret} but the placeholder letter is ${r.letter}`);
+    }
+    assert.ok(Math.abs(read["cursor-test-input:Wide"].caret - read["cursor-test-input:Wide"].half) > 2,
+      "a wide placeholder letter still got the fixed half-em cell");
+  } finally {
+    await page.close();
+  }
+});
+
 // The plain composer, which is what this measures: the drawn block is placed
 // from a mirror of the field's own text layout, and the mirror has to keep the
 // field's fractional width or the wrap it lays out is not the wrap on screen.
