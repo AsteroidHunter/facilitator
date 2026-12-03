@@ -1260,7 +1260,7 @@ class Tickets(Lane):
     ]
 
     def ticket_of(self, lane, op):
-        """A hidden ticket of the lane, made by its operator the way the lane's own door lets it."""
+        """A headless ticket of the lane, made by its operator the way the lane's own door lets it."""
         door = {"lane": lane, "server": "lab", "operator": True}
         body = asyncio.run(ask(self.app, "POST", "/headless", f"project={lane}&kind=handoff&op={op}", b"",
                                {"host": "board", **CURL}, server=operator_link.SERVER_MARK, remote=door))
@@ -1358,7 +1358,7 @@ class StillRefused(Lane):
             with self.subTest(route=key):
                 self.assertEqual(operator_link.AGENT_ROUTES[key], "box")
                 self.assertIn(key[1], operator_link.KNOWN_ROUTES)
-        # a thread is read by the card, or by a hidden ticket of the lane (the "thread" rule)
+        # a thread is read by the card, or by a headless ticket of the lane (the "thread" rule)
         self.assertEqual(operator_link.AGENT_ROUTES[("GET", "/thread")], "thread")
         self.assertIn("/thread", operator_link.KNOWN_ROUTES)
 

@@ -260,7 +260,7 @@ class Board(unittest.TestCase):
         self.assertEqual(box.search(q="fence")["mode"], "keyword")
 
     def test_ticket_rows_are_never_indexed(self):
-        """The board's hidden tickets write rows under ids of their own (kinds ticket, ticket.event, ticket.time,
+        """The board's headless tickets write rows under ids of their own (kinds ticket, ticket.event, ticket.time,
         ticket.merge): the index reads rows of cards, so none of a ticket's words is found and no card is made of one."""
         box = Sandbox(self)
         box.start()
