@@ -4493,8 +4493,12 @@ def _wanted_now(server: str = "") -> list:
 # start empties the file (under the command's lock) and holds none, and the
 # app asks its guard for a new one at every ready, which the board lets in
 # when it meets it. So a cookie caught while the board was down is useless
-# once it is back, on the same port or another. While the board is down the
-# app's window sends nothing to its address (the app's gate, in
+# once it is back, on the same port or another. The one exception is a cloned
+# folder whose board is still to move into the Mac app (_keeps_window_keys):
+# its window is the Chrome window of before the app, which nothing gives a new
+# cookie, so its start keeps the cookies the file holds, as every start did
+# before. While the board is down the app's window sends nothing to its
+# address (the app's gate, in
 # desktop/electron/ts/pure/board-gate.ts), and a window it loads after the
 # board is back starts with no old connection and no service worker of that
 # address.
@@ -4626,6 +4630,21 @@ def _window_keys_emptied() -> None:
         os.close(fd)
 
 
+def _keeps_window_keys() -> bool:
+    """Whether this start keeps the window cookies data/window-keys.json holds,
+    as every start did before: only in a cloned folder whose board is still to
+    move into the Mac app (a move state, and app_download.may_move). Its window
+    is the Chrome window of before the app, which no helper gives a new cookie;
+    it shows the move's cover and is let in by the cookie it already holds.
+    Every board the app or Facilitator Uno runs lets them go at each start."""
+    if app_download is None:
+        return False
+    try:
+        return app_download.read_state(CLONE) is not None and app_download.may_move(CLONE)
+    except Exception:
+        return False
+
+
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
     a new agent key for this run and its curl config, and no window cookie.
@@ -4633,8 +4652,9 @@ def _lock_up() -> None:
     file is emptied, so a key or a window cookie caught while the board was
     down, or kept from an earlier run, is refused from now on; the app's
     window asks for a new cookie at every ready, and the board lets in one it
-    finds in the file after this. A key that cannot be kept stops the start,
-    since a board that could not be asked for one would answer anybody, and so
+    finds in the file after this. A folder still to move into the Mac app
+    keeps the cookies the file holds (_keeps_window_keys). A key that cannot
+    be kept stops the start, since a board that could not be asked for one would answer anybody, and so
     does a window cookie's file that cannot be emptied, since a cookie that
     survives is what the start closes. The key file with the operator's mark
     an earlier board wrote is removed."""
@@ -4653,6 +4673,9 @@ def _lock_up() -> None:
         raise SystemExit(f"the board could not keep its agent key in {AGENT_KEY_PATH.parent}: "
                          f"{error.strerror or error}; it stayed down") from None
     _agent_key = key
+    if _keeps_window_keys():
+        _window_keys = _read_window_keys()
+        return
     _window_keys = []
     try:
         _window_keys_emptied()
@@ -24619,7 +24642,8 @@ def _post_setup_again(q: Query, _):
 # board (epoch), for the cover's watch while the board is replaced by the app's.
 # A state of running or opened with no job holding the lock and no marker is a job that
 # died: at this board's start it becomes failed, closed. No change to the board's lock: the
-# window that pressed Update is let in by the cookie it already holds.
+# window that pressed Update is let in by the cookie it already holds, which a start keeps
+# while the folder may move and has a state (_keeps_window_keys).
 _app_move_lock = threading.Lock()
 _app_move_proc = None   # the job this board started
 
