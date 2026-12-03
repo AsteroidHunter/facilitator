@@ -87,7 +87,7 @@ const LABELS = {
   "onboarding.html": ["Doing And Docked", "Deferred And Done", "Share Feedback", "Older Reply (Ctrl + Shift + Up)",
     "Newer Reply (Ctrl + Shift + Down)"],
   // page.html's "Send (Enter)" went with its quick chat panel (Oct 26)
-  "page.html": ["Edit Layout", "Background Color", "Settings", "Edit Goal", "Cycle Status",
+  "page.html": ["Edit Layout", "Settings", "Edit Goal", "Cycle Status",
     "Edit Task", "Previous Row", "Previous Card (Left)", "Next Card (Right)", "Next Row", "New Project",
     "New Box", "Done", "Deferred", "Remove To-Do"],
 };

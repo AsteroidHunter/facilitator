@@ -1288,8 +1288,8 @@ Endpoints:
                                page has them before its first line runs. The
                                settings are what the reader arranges on the
                                desktop pages: each lane's box places, sizes,
-                               hides and shows, the background colour, the
-                               outline's width, formatting while typing,
+                               hides and shows, the outline's width,
+                               formatting while typing,
                                whether the daily usage counts are shared
                                (usagecounts, "0" when off), whether the board
                                looks for updates (updatecheck, "0" when off),
@@ -1316,8 +1316,9 @@ Endpoints:
                                same board. When run.config.json names a
                                background_default, a #rrggbb colour, it is
                                written after them as
-                               globalThis.BOARD_BGCOLOR_DEFAULT, the colour a
-                               page uses until a bgcolor is saved. While the
+                               globalThis.BOARD_BGCOLOR_DEFAULT, the one
+                               colour the pages use for their paper (nothing
+                               chooses it, and a saved bgcolor is not read). While the
                                profile is not complete (GET /profile) it ends
                                with globalThis.BOARD_ONBOARDING=true, which the
                                board reads to put the onboarding up, after
@@ -2803,12 +2804,12 @@ def _compose_format_default() -> bool:
 
 
 def _background_default() -> str:
-    """The colour a board's pages use until a background colour has been saved
-    with the board's settings, read from run.config.json (machine-local,
-    gitignored) under `background_default`. Only a string of the form #rrggbb
-    counts, kept in lower case; a missing key, a missing file or anything else
-    is empty, which leaves the pages' own paper colour as it is. A saved
-    colour always wins over this."""
+    """The colour a board's pages use for their paper, read from run.config.json
+    (machine-local, gitignored) under `background_default`. Only a string of the
+    form #rrggbb counts, kept in lower case; a missing key, a missing file or
+    anything else is empty, which leaves the pages' own paper colour as it is.
+    Nothing chooses the colour on the board any more, and a bgcolor kept in
+    settings.json by an earlier version is not read."""
     try:
         cfg = json.loads((DATA / "run.config.json").read_text())
     except Exception:
@@ -22330,7 +22331,7 @@ def _post_draft(q: Query, text: str):
 
 # ---- the board's settings ---------------------------------------------------------
 # What the reader arranges on the desktop pages: where each box sits and how
-# big it is, which boxes are put away, the background colour, the outline's
+# big it is, which boxes are put away, the outline's
 # width, formatting while typing, the home chart, the typed page's tasks, and
 # the one-time layout passes that go with them. They lived in each browser's
 # own storage, filed under the board's address, so the board opened at another

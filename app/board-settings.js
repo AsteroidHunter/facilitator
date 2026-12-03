@@ -1,7 +1,7 @@
 /*
  * The board's own settings, for the two desktop pages (index.html and
  * page.html): where each box sits and how big it is, which boxes are put
- * away, the background colour, the outline's width, formatting while typing,
+ * away, the outline's width, formatting while typing,
  * whether the daily usage counts are shared, whether the cards waiting on the
  * reader are listed newest first, whether curse words are saved as [expletive],
  * the home chart, the typed page's

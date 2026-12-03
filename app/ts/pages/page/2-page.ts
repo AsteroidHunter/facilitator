@@ -1,6 +1,6 @@
 
 // the board's own settings, shared with the board page: box places and sizes,
-// the background colour, the outline's width and the task headings below,
+// the outline's width and the task headings below,
 // kept beside the board by board-settings.js. It reads and writes the way
 // localStorage does; a page served without that file uses this browser's own
 const settingsStore: SettingsStore = globalThis.boardSettings || localStorage;
@@ -1904,15 +1904,9 @@ document.getElementById("nright")!.addEventListener("click", () => nav(1, 0));
 document.getElementById("nup")!.addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown")!.addEventListener("click", () => nav(0, 1));
 
-{
-  const pick = document.getElementById<HTMLInputElement>("bgpick")!;
-  const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
-  if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
-  pick.addEventListener("input", () => {
-    document.body.style.setProperty("--paper", pick.value);
-    settingsStore.setItem("bgcolor", pick.value);
-  });
-}
+// the page's paper is one colour for everyone: the board's background_default when its
+// run.config.json names one, the page's own paper otherwise. nothing chooses it any more
+if (globalThis.BOARD_BGCOLOR_DEFAULT) document.body.style.setProperty("--paper", globalThis.BOARD_BGCOLOR_DEFAULT);
 
 // resizable outline: drag the grip, clamped, remembered
 {

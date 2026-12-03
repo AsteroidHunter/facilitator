@@ -130,10 +130,6 @@
   @keyframes pulse{50%{opacity:.35}}
   .prog{font:12px var(--mono); color:var(--sub); white-space:nowrap}
   .prog b{color:var(--green); font-weight:500}
-  #bgpick{width:24px; height:20px; padding:0; border:var(--edge) solid var(--line);
-    border-radius:4px; background:none; cursor:pointer; flex:none}
-  #bgpick::-webkit-color-swatch-wrapper{padding:2px}
-  #bgpick::-webkit-color-swatch{border:none; border-radius:2px}
   /* ---- settings: the page's own choices for this browser, off the bar ----- */
   #setwrap{position:relative; flex:none; display:flex; align-items:center}
   #setbtn{display:flex; align-items:center; padding:2px; border:none;
@@ -1081,7 +1077,7 @@
      tag and the await count all stay out. the big day block below is the
      only clock here */
   body.docview .live, body.docview .prog,
-  body.docview #editbtn, body.docview #bgpick,
+  body.docview #editbtn,
   body.docview .name{display:none !important}
 
   /* the document view's own paper: one warm near-white behind the typed page.
@@ -1313,7 +1309,6 @@
   <span class="live"><span class="dot" id="dot"></span><span id="livetext">idle</span></span>
   <span class="prog" id="prog"></span>
   <button id="editbtn" aria-label="edit layout" data-tip="Edit Layout">✎</button>
-  <input type="color" id="bgpick" aria-label="background color (temporary)" data-tip="Background Color" value="#F5F4F1">
   <span id="setwrap">
     <button id="setbtn" type="button" aria-label="settings" data-tip="Settings" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.6 1.6 0 0 0 .32 1.77l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.6 1.6 0 0 0-1.77-.32 1.6 1.6 0 0 0-1 1.47V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1.05-1.46 1.6 1.6 0 0 0-1.77.32l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.6 1.6 0 0 0 4.6 15a1.6 1.6 0 0 0-1.47-1H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 8.9a1.6 1.6 0 0 0-.32-1.77l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.6 1.6 0 0 0 8.88 4.6H9a1.6 1.6 0 0 0 1-1.47V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.47 1.6 1.6 0 0 0 1.77-.32l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.6 1.6 0 0 0-.32 1.77V9a1.6 1.6 0 0 0 1.47 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.47 1z"/></svg></button>
   </span>
@@ -1483,7 +1478,7 @@ function folderPickerBundle(){
 </script>
 <script>
 // the board's own settings, shared with the board page: box places and sizes,
-// the background colour, the outline's width and the task headings below,
+// the outline's width and the task headings below,
 // kept beside the board by board-settings.js. It reads and writes the way
 // localStorage does; a page served without that file uses this browser's own
 const settingsStore = globalThis.boardSettings || localStorage;
@@ -3387,15 +3382,9 @@ document.getElementById("nright").addEventListener("click", () => nav(1, 0));
 document.getElementById("nup").addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
 
-{
-  const pick = document.getElementById("bgpick");
-  const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
-  if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
-  pick.addEventListener("input", () => {
-    document.body.style.setProperty("--paper", pick.value);
-    settingsStore.setItem("bgcolor", pick.value);
-  });
-}
+// the page's paper is one colour for everyone: the board's background_default when its
+// run.config.json names one, the page's own paper otherwise. nothing chooses it any more
+if (globalThis.BOARD_BGCOLOR_DEFAULT) document.body.style.setProperty("--paper", globalThis.BOARD_BGCOLOR_DEFAULT);
 
 // resizable outline: drag the grip, clamped, remembered
 {
