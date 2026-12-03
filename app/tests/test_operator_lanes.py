@@ -1031,7 +1031,8 @@ class Lines(unittest.TestCase):
         # a card the person wrote on, a reminder that went off on it, and the card of a worker's end: the same turn
         reminder = {"from": "reminder", "id": "r7", "text": "Check the phone logs", "line": "Reminder r7, due now."}
         for claim in ({}, {"messages": ["Any news?"]}, {"reminder_messages": [reminder]}):
-            for said in ("Nothing to post", "nothing to post ", "  NOTHING TO POST\n"):
+            for said in ("Nothing to post", "nothing to post ", "  NOTHING TO POST\n", "Nothing to post.",
+                         "`Nothing to post`"):
                 with self.subTest(claim=sorted(claim), said=said):
                     board = Scripted()
                     done = self.finish(board, [self.written("Let me look.", said)], **claim)
@@ -1048,7 +1049,7 @@ class Lines(unittest.TestCase):
         self.assertEqual((board.posted, board.taken, board.alone, board.released, done["reply"]),
                          ([""], [["Step 1"]], [True], [], ""))
         # the same words with anything else in them are a reply, posted as written
-        for said in ("Nothing to post.", "Nothing to post, the card shows it.", "Nothing new to post"):
+        for said in ("Nothing to post, the card shows it.", "Nothing new to post", "The run was clean. Nothing to post."):
             with self.subTest(said):
                 board = Scripted()
                 done = self.finish(board, [self.written(said)])

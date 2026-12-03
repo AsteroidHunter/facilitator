@@ -83,8 +83,9 @@ of the board on a free port in a /tmp folder, never 8877.
             later update lacking a field never loses what an earlier one gave; a request
             takes the remembered call's, else its own toolCall's, and its reason from
             _meta.jetbrains.air.permission.description
-  nothing   a turn whose whole last message is "Nothing to post" (trimmed, any case, nothing else in
-            it) has no message: Turn.last_message gives "", whether the turn answers a card, a
+  nothing   a turn whose whole last message is "Nothing to post" (trimmed, any case, no other word in
+            it; code marks, bold or quotes around it and a full stop after it are read the same) has no
+            message: Turn.last_message gives "", whether the turn answers a card, a
             reminder or a message about work that ended, from the Claude agent or Codex; any other
             text with those words in it is a message, and an earlier message is no answer
   prompt    a reminder or follow-up that went off on the card is in the
@@ -453,7 +454,9 @@ class Client(FakeAgent):
             made.stop_reason = "end_turn"
             return made
         self.assertEqual(acp.NOTHING_TO_POST, "Nothing to post")
-        for text in ("Nothing to post", "  nothing TO post\n", "NOTHING TO POST", "\n\nNothing to post  "):
+        for text in ("Nothing to post", "  nothing TO post\n", "NOTHING TO POST", "\n\nNothing to post  ",
+                     "Nothing to post.", "`Nothing to post`", "**Nothing to post.**", '"Nothing to post"',
+                     "Nothing to\npost"):
             with self.subTest(text):
                 self.assertEqual(turn(text).last_message(), "")
         # an earlier message of the turn is no answer when the last says nothing
@@ -462,8 +465,9 @@ class Client(FakeAgent):
         self.assertEqual(turn("Nothing to post", ids=False).last_message(), "")
         self.assertEqual(turn("Nothing to ", "post", ids=False).last_message(), "")     # chunks of one message
         # anything else in the message is a message, and it is posted as written
-        for text in ("Nothing to post.", "Nothing to post, the card shows it", "Nothing new to post",
-                     "Nothing to post\n\nThe result is on the card.", "Nothing", "Nothing to post Nothing to post"):
+        for text in ("Nothing to post, the card shows it", "Nothing new to post", "Nothing to post!",
+                     "Nothing to post\n\nThe result is on the card.", "Nothing", "Nothing to post Nothing to post",
+                     "Nothing to posts", "No. Nothing to post", "The run was clean. Nothing to post."):
             with self.subTest(text):
                 self.assertEqual(turn(text).last_message(), text)
         # the phrase earlier in the turn, and words after it, are the words after it

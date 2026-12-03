@@ -2267,13 +2267,13 @@ class Cycles(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.posted, [])
         self.assertIn("an agent wrote nothing when a worker ended, so nothing was posted (lane demo)", self.owner.notes)
-        # the same words with a full stop after them are words
+        # the same words with another word in them are words
         self.card_turn("m6", "toolu_B", "b1", "r4")
         self.end("toolu_B", "b1", "r4")
-        self.words("h2", "Nothing to post.")
+        self.words("h2", "Nothing to post, the run was clean.")
         self.handback("b1")
         self.settled(1)
-        self.assertEqual(self.posted, [("m6", "Nothing to post.")])
+        self.assertEqual(self.posted, [("m6", "Nothing to post, the run was clean.")])
 
     def test_two_ends_of_one_worker_nobody_answered_are_told_in_one_message_naming_it_once(self):
         told = []

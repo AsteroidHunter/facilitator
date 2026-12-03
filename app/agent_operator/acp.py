@@ -297,6 +297,10 @@ AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
 # response had no visible output. Please continue and produce a user-visible response.]", and calls the model
 # again, so what the agent writes after it is the turn's last message
 NOTHING_TO_POST = "Nothing to post"
+# that message as says_nothing reads it: the phrase and no other word, in any case; the marks an agent may wrap it in
+# (the runbook shows it as `Nothing to post`; bold or quoted is the same) and a full stop after it add nothing
+NOTHING_SAID = re.compile(r'[\s`*_"]*' + r"\s+".join(map(re.escape, NOTHING_TO_POST.split())) + r'[\s`*_".]*',
+                          re.IGNORECASE)
 # the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
 # "_claude/rateLimit" (the SDK's SDKRateLimitInfo). An ordinary event holds the windows under
 # unifiedWindows: five_hour, seven_day and seven_day_overage_included (the one Claude Code
@@ -1290,8 +1294,9 @@ def write_limit(path, update):
 
 
 def says_nothing(text):
-    """Whether text is exactly NOTHING_TO_POST, trimmed, in any case, and nothing else."""
-    return text.strip().casefold() == NOTHING_TO_POST.casefold()
+    """Whether text is NOTHING_TO_POST and no other word (NOTHING_SAID): trimmed, in any case, with the marks it may
+    be wrapped in or a full stop after it."""
+    return NOTHING_SAID.fullmatch(text) is not None
 
 
 class Turn:
@@ -1395,7 +1400,7 @@ class Turn:
 
     def last_message(self):
         """The text of the last message that says anything, or '' when there is none or that message is only
-        NOTHING_TO_POST (trimmed, any case, nothing else in it): the turn then has no message, and an earlier
+        NOTHING_TO_POST and no other word (says_nothing): the turn then has no message, and an earlier
         message of it is no answer."""
         for message in reversed(self.messages):
             if message["text"].strip():
