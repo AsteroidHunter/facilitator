@@ -1141,7 +1141,7 @@ test("the overlay's line is dressed as the board's covers are: the board's mono,
   assert.match(TOKENS, /#restarting\{[^}]*color:var\(--ink\); font:400 17px\/1\.4 var\(--sans\)/);
   assert.match(TOKENS, /#restarting\.mono\{font-family:var\(--mono\)\}/);
   const icon = rule("#obsmall svg");
-  assert.match(icon, /display:inline-block; width:1em; height:1em; margin-right:\.4em; vertical-align:-\.225em/, "the cover's drawing: 1em square, a .4em gap, its top .225em under the line's top");
+  assert.match(icon, /display:inline-block; width:1em; height:1em; margin-right:\.55em; vertical-align:-\.15em; transform:translateY\(-\.5px\)/, "the drawing: 1em square, .55em clear of the words, its middle on the capitals' middle (foot .15em under the baseline, raised half a pixel)");
   assert.doesNotMatch(icon, /56px|display:block/, "no big icon above the words");
   assert.match(rule("#obsmall p"), /margin:0/);
   assert.doesNotMatch(rule("#obsmall p"), /max-width/, "the line is as wide as its words");
