@@ -2137,8 +2137,9 @@ class Orchestrator:
             if before.get("no_doc_for") is not None or before.get("no_doc_why") is not None:
                 # a new conversation has not failed to write a doc
                 fields["no_doc_for"] = fields["no_doc_why"] = None
-            self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None,
-                                     paused=paused or None, **fields)
+            if paused or before.get("paused") is not None:
+                fields["paused"] = paused or None       # a record that never paused a card says nothing of it
+            self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
         self.owner.note("a new conversation started from a handoff answered its first card, so the record moved to "

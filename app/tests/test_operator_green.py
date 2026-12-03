@@ -1860,14 +1860,14 @@ class PausedWorkers(unittest.TestCase):
         self.mine._pause_worked.clear()
         self.mine._pause_worked["demo"] = {"w9": {"m1"}}
         self.assertTrue(self.one._answered())
-        self.assertIsNone(self.mine.record.get("demo")["paused"])
+        self.assertNotIn("paused", self.mine.record.get("demo"), "a record that paused no card says nothing of it")
 
     def test_a_handoff_whose_stage_is_not_one_of_the_pause_stages_leaves_the_field_unset(self):
         self.record(stage="left")
         self.one._pending = {**{name: None for name in lanes.OWN_FIELDS}, "session": "s2", "workers": []}
         self.mine.fresh_done = lambda lane: None
         self.assertTrue(self.one._answered())
-        self.assertIsNone(self.mine.record.get("demo")["paused"])
+        self.assertNotIn("paused", self.mine.record.get("demo"))
 
     def test_the_first_turn_that_ends_clears_the_field_and_asks_for_a_new_list(self):
         self.record(stage=None, paused=["m1"])
