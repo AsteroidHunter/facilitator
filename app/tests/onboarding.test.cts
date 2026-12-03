@@ -659,6 +659,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
     "- **" + nb("Control + shift + ←/→") + "** switches cards when your cursor is in the compose box\n" +
     "- **" + nb("Shift + enter") + "** add a new line\n" +
     "- **" + nb("Command + T") + "** creates a new card\n" +
+    "- **" + nb("Command + F") + "** opens the search bar\n" +
     "- Holding **" + nb("control + S") + "** scrolls the agent's answer down, or **" + nb("double tap S") +
     "** and hold it to scroll up\n" +
     "- To organize cards:\n" +
@@ -937,6 +938,7 @@ test("a key's name on a card reads as the keys the keyboard lights", () => {
   };
   const nb: (s: string) => string = s => s.replace(/ /g, " ");
   assert.deepEqual(keysOf(b(nb("Command + T"))), ["cmd", "t"]);
+  assert.deepEqual(keysOf(b(nb("Command + F"))), ["cmd", "f"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Backspace"))), ["ctrl", "shift", "delete"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Enter"))), ["ctrl", "shift", "return"]);
   assert.deepEqual(keysOf(b("Tab")), ["tab"]);
@@ -1127,6 +1129,7 @@ test("a window too small for a whole card gets one overlay with a diagonal arrow
   assert.match(css, /opacity:0; visibility:hidden; pointer-events:none; transition:opacity \.15s ease, visibility 0s \.15s/);
   assert.match(css, /#obsmall\.on\{opacity:1; visibility:visible; pointer-events:auto; transition:opacity \.15s ease, visibility 0s\}/);
   assert.match(css, /position:fixed; inset:0; z-index:100000/);
+  assert.match(css, /padding:24px 16px;/, "16px at the sides: the line with its clearer arrow is still one line in a window 440px wide");
   assert.doesNotMatch(css, /#432BFF/i);
   assert.match(ONBOARDING, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/, "reduced motion drops the fade");
   assert.doesNotMatch(css, /tabindex|<button|<a /);
@@ -1141,7 +1144,7 @@ test("the overlay's line is dressed as the board's covers are: the board's mono,
   assert.match(TOKENS, /#restarting\{[^}]*color:var\(--ink\); font:400 17px\/1\.4 var\(--sans\)/);
   assert.match(TOKENS, /#restarting\.mono\{font-family:var\(--mono\)\}/);
   const icon = rule("#obsmall svg");
-  assert.match(icon, /display:inline-block; width:1em; height:1em; margin-right:\.4em; vertical-align:-\.225em/, "the cover's drawing: 1em square, a .4em gap, its top .225em under the line's top");
+  assert.match(icon, /display:inline-block; width:1em; height:1em; margin-right:\.55em; vertical-align:-3px; transform:translateY\(-\.5px\)/, "the drawing: 1em square, .55em clear of the words, its middle on the capitals' middle (box a whole 3px under the baseline so it snaps with the words, raised half a pixel)");
   assert.doesNotMatch(icon, /56px|display:block/, "no big icon above the words");
   assert.match(rule("#obsmall p"), /margin:0/);
   assert.doesNotMatch(rule("#obsmall p"), /max-width/, "the line is as wide as its words");

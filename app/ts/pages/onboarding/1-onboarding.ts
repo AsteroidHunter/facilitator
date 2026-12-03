@@ -276,6 +276,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
            "- " + key("Control + shift + ←/→") + " switches cards when your cursor is in the compose box\n" +
            "- " + key("Shift + enter") + " add a new line\n" +
            "- " + key("Command + T") + " creates a new card\n" +
+           "- " + key("Command + F") + " opens the search bar\n" +
            "- Holding " + key("control + S") + " scrolls the agent's answer down, or " + key("double tap S") +
            " and hold it to scroll up\n" +
            "- To organize cards:\n" +
