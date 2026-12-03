@@ -986,7 +986,13 @@ report handed back before Claude Code says its worker ended is the worker's end
 (acp.py), told before the cycle, and a reply the agent posted on the card in that
 cycle (_read_ref, since) means nothing more is posted. A cycle that handed back a
 worker's report and matched no result (a worker that only paused) is for that
-worker's card (_handed_card), so what it starts is that card's. An
+worker's card (_handed_card), so what it starts is that card's. A hand-back
+names the worker's task, not a run, and answers every end of that worker still
+waiting (a worker a SendMessage call carried on after it ended has two): neither is
+told to the agent again, and a worker whose ends were not answered is told of once.
+What the agent writes as its whole last message, "Nothing to post" (acp.NOTHING_TO_POST),
+is no message: a hand-back, a card turn, a reminder's turn and a message about work that
+ended all take it as a turn that wrote nothing (acp.Turn.last_message). An
 end a turn took in (a prompt Claude Code took into the cycle, or a cycle a
 turn took in) is carried by that turn's reply when the turn was on the
 worker's card; any other end no cycle answered is told to the agent, once its
@@ -5442,7 +5448,12 @@ class Orchestrator:
         is told to the agent once it is quiet (_settle_ends)."""
         self._let_go_if_quiet()
         with self._ask_lock:
-            mine = [r for r in self._results if r.state == "pending" and r.run is not None and r.run in cycle.runs]
+            # a hand-back names the worker's task, not a run (acp.Cycle.runs holds its last run only), and the report
+            # it hands back is of every end of that worker still waiting: a worker a SendMessage carried on after it
+            # ended has two, and the agent's words about it answer both, so neither is told to the agent again
+            mine = [r for r in self._results if r.state == "pending" and (
+                (r.run is not None and r.run in cycle.runs)
+                or (cycle.handed is not None and r.ident is not None and r.ident == cycle.handed))]
             for result in mine:
                 result.later = None     # answered before the board said which card was named: its turn's, as before
         if mine:
@@ -5718,7 +5729,11 @@ class Orchestrator:
                 if client is None or client.turns_open() or client.cycle_open() \
                         or client.own_idle_seconds() < WORKER_SETTLE:
                     continue
-                due = self._settle([r for r in pending if acp.clock() - r.at >= WORKER_SETTLE], "woken", telling=True)
+                # every end of a worker whose end is due goes in the same message: one that a SendMessage carried on
+                # after it ended is told of once, not once for each end
+                late = {r.ident for r in pending if r.ident is not None and acp.clock() - r.at >= WORKER_SETTLE}
+                due = self._settle([r for r in pending if acp.clock() - r.at >= WORKER_SETTLE or r.ident in late],
+                                   "woken", telling=True)
                 by_card = {}
                 for result in due:
                     by_card.setdefault(result.told, []).append(result)
@@ -5739,7 +5754,9 @@ class Orchestrator:
                                     return
                         ref = results[-1].ref if results[-1].card == card else None
                         restored = [r for r in results if r.restarted]
-                        works = [(r.name, r.status, r.ident) if r.restarted else (r.name, r.status) for r in results]
+                        last = {r.ident: r for r in results if r.ident is not None}
+                        once = [r for r in results if r.ident is None or last[r.ident] is r]    # a worker once
+                        works = [(r.name, r.status, r.ident) if r.restarted else (r.name, r.status) for r in once]
                         if not self._tell_late(card, works, ref, (restored[0].cause or cards.QUIT) if restored else None):
                             return
                 finally:

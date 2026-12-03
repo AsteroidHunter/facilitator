@@ -449,9 +449,16 @@ NO_HANDOFF_LINE = "Facilitator could not hand this conversation off to a new one
 NO_DOC_LINE = ("Facilitator could not write a handoff doc for the switch of this project's agent (%s), so this "
                "conversation starts without one.")
 
+# the sentence every message that asks the agent for an answer on a card ends with, the runbook's "Post only what is
+# new for the person" in one line: when nothing is new, the whole answer is the phrase, which acp.Turn.last_message
+# takes for a turn with no message, so nothing is posted and the card goes as a turn with no message lets it go
+NOTHING_NEW = ("If you have nothing new for the person, such as a result the card already shows, answer with "
+               "exactly %s and nothing else: nothing is posted." % acp.NOTHING_TO_POST)
+
 # what an agent is told when work it started ends after its turn and nothing it wrote about it could be posted
 LATE_NOTE = ("Work you started for card %s ended after the turn you started it in closed:\n%s\n\nCheck the result. "
-             "What you write in answer to this message is posted on card %s, unless you post on that card yourself.")
+             "What you write in answer to this message is posted on card %s, unless you post on that card yourself. "
+             + NOTHING_NEW)
 LATE_WORK = "- %s (%s)"
 # the same, for work that ended before Facilitator quit (or the agent stopped), whose result was not posted
 # (lanes.py _restore_ended): the cause, and each worker with its agent ID
@@ -459,7 +466,7 @@ LATE_RESTART_NOTE = ("This message is from Facilitator's operator, not from a ca
                      "for card %s ended and before what you wrote about it was posted:\n%s\n\nCheck the result: "
                      "your report on it may not be in your conversation, so look at what each worker left (its "
                      "branch, files and commits). What you write in answer to this message is posted on card %s, "
-                     "unless you post on that card yourself.")
+                     "unless you post on that card yourself. " + NOTHING_NEW)
 LATE_RESTART_WORK = "- %s (%s; agent ID %s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
@@ -478,7 +485,7 @@ BUNDLE_NOTE = ("This message came while %s still open, so they can reach you in 
 # agent's turn on it ended as the next message was taken into it, and the card got no answer (lanes.py)
 FOLDED_NOTE = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
                "and card %s got no answer from you there, since only a turn's last message is posted, on its last "
-               "card. Answer it now; your last message in this turn is posted on card %s.")
+               "card. Answer it now; your last message in this turn is posted on card %s. " + NOTHING_NEW)
 # under the first line of a card handed over after a result for it was not posted, because the person's words came
 RESULT_HELD = ("What you wrote about work you started for this card, which ended after that card's turn, was not "
                "posted, because the person wrote on the card before it could be. Answer the words below, and "

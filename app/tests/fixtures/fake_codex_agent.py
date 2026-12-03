@@ -103,6 +103,8 @@ What it does besides is asked for with environment variables:
   FAKE_CODEX_WAKE_SECONDS  seconds a prompt telling it that work ended after its turn (one that
                            starts "Work you started") waits before its message, as a turn that
                            checks the result takes a while
+  FAKE_CODEX_REPLY         the final message of a turn that is answered with "ECHO: " and the prompt's last
+                           line, in place of them (a message about work that ended, say, answered "Nothing to post")
 A prompt whose last line holds "background" starts a command ("npm test", call_bg<n>), says
 it runs in the background, and ends its turn; a moment later the command's output and then
 its end (completed) come with no prompt open. A prompt whose last line holds "subagent"
@@ -597,7 +599,7 @@ def prompt(ident, text, session):
                                "completed", ended=True))
         return
     update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
-            "content": {"type": "text", "text": prefix + "ECHO: " + last}})
+            "content": {"type": "text", "text": os.environ.get("FAKE_CODEX_REPLY") or prefix + "ECHO: " + last}})
     update({"sessionUpdate": "usage_update", "used": 2345, "size": 400000})
     reply(ident, {"stopReason": "end_turn"})
 
