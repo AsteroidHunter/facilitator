@@ -1727,9 +1727,9 @@
      comes back when the room does. off the board (home, edit mode) it is not
      drawn.
      on the board it has a box (the phone's drawer wears none): the card's own
-     white face, edge line and shadow, with corners twice the card's 7px (--mb-round, the
-     sheet's 14px), with a white bar at its top
-     and the card bar's line under it, and its words kept the card answer's inset off its
+     white face, no edge line and its shadow, with the card's corners (--mb-round, the
+     sheet's 12px), with a white bar at its top, as tall as the card's and with no
+     line under it, and its words kept the card answer's inset off its
      sides. the shadow says which of the box and the card is being
      worked in: the one held wears the card's own shadow (--shade-raised, above)
      and the other the faint one (--shade-lighter) at 60% (--shade-unselected),
@@ -1742,7 +1742,7 @@
   :is(#magicbox, #pipebox){display:none}
   body.focus :is(#magicbox, #pipebox).on{display:flex; position:fixed; z-index:1; --mb-inset:calc(var(--pad-x)*2/3)}
   body.focus.home :is(#magicbox, #pipebox).on, body.focus.editmode :is(#magicbox, #pipebox).on{display:none}
-  :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);
+  :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
     box-shadow:var(--shade-lighter); opacity:var(--shade-unselected); transition:box-shadow .2s, opacity .2s}
   :is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}
   /* and never a shadow its card does not wear: with the card lowered to sit
@@ -1755,16 +1755,15 @@
      there. --rise runs from 0, flat with the page with nothing on it, to
      1, where both shadows above are reached and what it holds is at its full
      strength. the shadow's offset, reach and strength and what it holds all
-     follow it together, and its edge line (the border) and its line too
-     (#mbline). risen, the
-     class comes off and the rules above hold it, with the same numbers */
+     follow it together, and its line too (#mbline). risen, the
+     class comes off and the rules above hold it, with the same numbers
+     (--sheet-quiet and --sheet, card-tokens.css) */
   #magicbox.rising{--rise:0; transition:none;
-    border-color:color-mix(in srgb, var(--line) calc(var(--rise) * 100%), transparent);
-    box-shadow:0 calc(3px * var(--rise)) calc(14px * var(--rise)) rgba(60,45,20,calc(.10 * var(--rise))),
-      0 calc(1px * var(--rise)) calc(2px * var(--rise)) rgba(60,45,20,calc(.06 * var(--rise)))}
+    box-shadow:0 calc(1px * var(--rise)) calc(2px * var(--rise)) rgba(60,45,20,calc(.04 * var(--rise))),
+      0 calc(8px * var(--rise)) calc(24px * var(--rise)) rgba(60,45,20,calc(.07 * var(--rise)))}
   #magicbox.rising.held{
-    box-shadow:0 calc(2px * var(--rise)) calc(18px * var(--rise)) rgba(60,45,20,calc(.18 * var(--rise))),
-      0 calc(1px * var(--rise)) calc(3px * var(--rise)) rgba(60,45,20,calc(.10 * var(--rise)))}
+    box-shadow:0 calc(1px * var(--rise)) calc(2px * var(--rise)) rgba(60,45,20,calc(.06 * var(--rise))),
+      0 calc(14px * var(--rise)) calc(40px * var(--rise)) rgba(60,45,20,calc(.13 * var(--rise)))}
   #magicbox.rising > *{opacity:var(--rise)}
   /* the one line that ties the box to its card, as the person chose it
      (magicLine): the card's own edge colour, solid, 4/3 px, straight
@@ -1786,14 +1785,9 @@
   body.focus #mbline.on > g{filter:drop-shadow(0 2px 9px rgba(60,45,20,.18)) drop-shadow(0 1px 1.5px rgba(60,45,20,.10))}
   body.lowered #mbline.on > g{filter:none}
   body.focus:is(.home, .editmode) #mbline.on{display:none}
-  /* the line under its bar is the card bar's own (.topbar, above): an inset
-     shadow of the edge's drawn width in --line along the bar's foot, inside
-     the bar, so it takes nothing from the bar's height and moves nothing in
-     the box, and never lies over what the box holds, a page or a zoomed
-     picture. the sheet's line, which hangs under the bar, stays off. the box
-     fades as a whole, faint or rising, so the line fades with it */
-  #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}
-  #magicbox .mbbar::after{display:none}
+  /* no line under its bar, as the card's has none (.topbar, above): the bar is
+     the card's white and what the box holds runs on from it */
+  #magicbox .mbbar{background:var(--card)}
   /* no scrollbar anywhere in the box, its words or a page's frame, which has its
      own rule (MagicBox.pageDoc); the content still scrolls, the words never
      sideways, and a page wider than the box sideways inside its frame */

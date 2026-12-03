@@ -1860,32 +1860,23 @@
      that counts only words gone under the bar is at the foot, and the top
      has the ticket list's plain one */
   #mbface{display:none; --mb-inset:calc(16 * var(--u));
-    --mb-x:calc(17 * var(--u)); --mb-gap:calc(6.5 * var(--u)); --mb-air:calc(8 * var(--u)); --mb-fade:calc(22 * var(--u));
-    --mb-lead:calc(6 * var(--u)); --mb-round:calc(14 * var(--u))}
+    --mb-x:calc(17 * var(--u)); --mb-gap:calc(8.5 * var(--u)); --mb-air:calc(8 * var(--u)); --mb-fade:calc(22 * var(--u));
+    --mb-lead:calc(6 * var(--u)); --mb-round:calc(12 * var(--u))}
   /* the box is dressed as the board's is (#magicbox, index.html): the card's
-     white face, its edge line and corners twice the card's 7px (--mb-round), and its shadow, here the faint
+     white face, no edge line, the card's corners (--mb-round) and its shadow, here the faint
      one the board's box wears while its card is the one being worked in, which
      on the phone is always (the phone has no raised box), so the board's
      deeper one, and the card's own deeper one beside a box, are never worn here.
-     its bar is white with the card bar's line over it, and its words keep the card answer's
+     its bar is white, as tall as the card's, with no line over it, and its words keep the card answer's
      inset off its sides. a lowered card (body.lowered main) leaves its box level
      too. no line runs between the box and the card */
-  #mbface{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);
-    box-shadow:0 3px 14px rgba(60,45,20,.10), 0 1px 2px rgba(60,45,20,.06)}
+  #mbface{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
+    box-shadow:var(--sheet-quiet)}
   body.lowered #mbface{box-shadow:none}
-  #mbface .mbbar::after{display:none}
   #mbface .mbbar{border-radius:0 0 calc(var(--mb-round) - var(--edge)) calc(var(--mb-round) - var(--edge))}
-  /* the line between its bar and what it holds is the card bar's own (.topbar,
-     above), as on the board: an inset shadow of the edge's drawn width in
-     --line inside the bar, along its top since the bar is at the box's foot,
-     taking nothing from the bar's height and never over what the box holds */
-  #mbface .mbbar{box-shadow:inset 0 var(--edge-drawn) 0 var(--line)}
-  /* with the line along its top, the bar pads out the line's width there in
-     place of the sheet's at its foot, so the cross is centred in the white
-     under the line and stands as far from it as from the box's foot and side
-     (the sheet's side padding). the green button that expands the box is its
-     mirror at the bottom right corner */
-  #mbface .mbbar{padding:var(--edge-drawn) calc(var(--mb-gap) - var(--edge-drawn) / 2) 0}
+  /* the bar is at the box's foot, and the sheet's padding stands the cross as far
+     from the box's foot as from its side. the green button that expands the box
+     is its mirror at the bottom right corner */
   /* expanded (phoneMagicBig), the box stands in the browser's top layer, over
      everything on the page whatever moves or clips the drawer it lives in,
      with nothing of it moved, so a page in it keeps running as it was:
@@ -1922,8 +1913,7 @@
      box to its top. the move's last frame is drawn the same (phoneMagicTravel) */
   #mbface.full{--mb-round:0px; border-width:0; box-shadow:none}
   #mbface.full .mbbar{height:calc(var(--mb-bar) + var(--mb-big-b, 0px));
-    padding:var(--edge-drawn) calc(var(--mb-gap) - var(--edge-drawn) / 2 + var(--mb-big-r, 0px))
-      var(--mb-big-b, 0px) calc(var(--mb-gap) - var(--edge-drawn) / 2 + var(--mb-big-l, 0px))}
+    padding:0 calc(var(--mb-gap) + var(--mb-big-r, 0px)) var(--mb-big-b, 0px) calc(var(--mb-gap) + var(--mb-big-l, 0px))}
   #mbface.full .mbbody{margin-top:calc(var(--mb-air) + env(safe-area-inset-top, 0px))}
   #mbface.full .mbbody:is([data-kind="html"], [data-kind="url"]):has(> .mbframe){margin-top:env(safe-area-inset-top, 0px)}
   #mbface.full .mbbody:is([data-kind="image"], .alone){margin-top:0}
