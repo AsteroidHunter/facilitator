@@ -132,6 +132,27 @@
   }
   .sendbtn:disabled{opacity:.35; cursor:default; transform:none}
 
+  /* the "make this window bigger" overlay: over the whole page, only while the window is too small to show
+     the whole card (the last block of the script below). hidden, it is out of the way of clicks, keys and tabbing.
+     its one line is dressed as the board's own covers are (the restart cover and the server-down screen,
+     #restarting in card-tokens.css): the board's mono, 400, 17px on a 1.4 line, in the ink, with the line
+     drawing a 1em square on the same line, right before the words. the drawing sits .55em from the words (about
+     12.5px of clear space between its ink and the "P", .74 of the text size) and is seated so the middle of its
+     ink is the middle of the capitals: its foot 2.5px under the baseline. the drawing's box and the words each
+     snap to whole pixels, so the box is set a whole 3px under the baseline (it then snaps with the words, at
+     any window height) and raised the last half pixel by the transform, which does not snap; an em or
+     half-pixel seat stands a pixel high in a window an odd number of pixels tall. the sides keep 16px so the
+     line, now 393.5px wide (it was 391px), is still one line in a window 440px wide */
+  #obsmall{position:fixed; inset:0; z-index:100000; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; padding:24px 16px; text-align:center;
+    background:color-mix(in srgb, var(--paper) 92%, transparent);
+    -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
+    color:var(--ink); font:400 17px/1.4 var(--mono);
+    opacity:0; visibility:hidden; pointer-events:none; transition:opacity .15s ease, visibility 0s .15s}
+  #obsmall.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .15s ease, visibility 0s}
+  #obsmall p{margin:0}
+  #obsmall svg{display:inline-block; width:1em; height:1em; margin-right:.55em; vertical-align:-3px; transform:translateY(-.5px)}
+
   /* the board's corners, motion and scroll rules */
   @media (prefers-reduced-motion: reduce){ *{animation:none !important; transition:none !important} }
   .box, textarea, .sendbtn{border-radius:4px !important}
@@ -340,21 +361,19 @@
 
   /* the two panels' seats and measures */
   body.focus .box.sel .sentwrap{
-    display:flex; flex-direction:column; flex:none;
+    display:flex; flex-direction:column; flex:0 1 auto; min-height:0;
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
     background:var(--card);
   }
+  body.focus .box.sel .sentwrap > :not(.open){flex:none}
   body.focus .box.sel .sentwrap:empty{display:none}
-  body.focus .box.sel{
-    --boxleft:calc(var(--pad-x)*2/3);
-    --pend-cap:calc(var(--ch)*var(--frame-h)/2);
-    --under-bar:calc(1px + var(--row-min) + var(--sp-s));
-    --sent-cap:calc(var(--pend-cap) - var(--under-bar) - var(--answ-pad-y) - var(--answ-strip) - var(--sp-s));
-  }
+  body.focus .box.sel{--boxleft:calc(var(--pad-x)*2/3)}
   body.focus .box.sel .pendwrap{
     position:absolute; left:0; right:0; bottom:0;
     display:flex; flex-direction:column; pointer-events:auto;
+    max-height:calc(100% - var(--titleair) - var(--first-gap-panel, 0px));
   }
+  body.focus .box.sel .pendwrap > :not(.sentwrap){flex:none}
   body.focus .box.sel .answwrap{
     display:flex; flex-direction:column; flex:none;
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
@@ -811,6 +830,8 @@
   </div>
   <small id="fbnote" class="sethelp" role="status" aria-live="polite"></small>
 </div></div></div>
+<!-- the overlay that asks for a bigger window (the last block of the script); its arrow stands in front of the words on their line, drawn in the page's own icon style -->
+<div id="obsmall" aria-hidden="true"><p><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>Please expand the window to continue</p></div>
 <script>
 // ---- what card-logic.js reads off the page it runs in -----------------------
 // the board's names for its state, its selected card and its cards, as
@@ -1089,6 +1110,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
            "- " + key("Control + shift + ←/→") + " switches cards when your cursor is in the compose box\n" +
            "- " + key("Shift + enter") + " add a new line\n" +
            "- " + key("Command + T") + " creates a new card\n" +
+           "- " + key("Command + F") + " opens the search bar\n" +
            "- Holding " + key("control + S") + " scrolls the agent's answer down, or " + key("double tap S") +
            " and hold it to scroll up\n" +
            "- To organize cards:\n" +
@@ -2288,6 +2310,33 @@ for (const pane of document.querySelectorAll(".tikpane")){
   addEventListener("resize", refit);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
   show(0);
+})();
+
+// ---- the "make this window bigger" overlay ----------------------------------
+// the cards stand where the board's 1440 by 900 design puts them and do not shrink. from a window under SMALL_W
+// wide the card's right side runs off the window (a card's right edge is at 979.2 px under 1440 wide), and from
+// one under SMALL_H high the last line of the tallest card (the keyboard one) falls under the compose row
+// (it clears the row from 944 px). both numbers were measured on every card
+(() => {
+  const SMALL_W = 980, SMALL_H = 944;
+  // whether a bigger window could reach the number: the screen's usable size, less the window's own frame, is
+  // at least it. a zero or missing size counts as room, since the overlay is then only a request
+  const roomFor = (usable, frame, need) => !(usable > 0) || usable - Math.max(0, frame) >= need;
+  // the overlay shows when a side is under its number and a window could be that big, each side on its own: a
+  // narrow window on a screen too short for the height number still shows it, since a wider window brings the
+  // card's right side back. a window that already fills a screen too small for the number gets no overlay for
+  // that side: asking for more could not help
+  const smallWindow = () =>
+    (innerWidth < SMALL_W && roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) ||
+    (innerHeight < SMALL_H && roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H));
+  const el = document.getElementById("obsmall");
+  const set = () => {
+    const on = smallWindow();
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-hidden", on ? "false" : "true");
+  };
+  set();
+  addEventListener("resize", set);
 })();
 </script>
 </body>

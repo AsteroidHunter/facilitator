@@ -160,6 +160,13 @@ interface GuardEvent {
   [field: string]: unknown;
 }
 
+// what a ready does to the window before the board's gate opens (pure/board-gate.js)
+interface BoardGateSteps {
+  closeConnections: () => Promise<void>;
+  clearWorkers: (origin: string) => Promise<void>;
+  enterPass: (origin: string, from: string | null) => Promise<unknown>;
+}
+
 // the menu bar item's line about the board (pure/tray-menu.js); no port while the
 // board folder is not set
 interface TrayBoard {

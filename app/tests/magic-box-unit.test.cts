@@ -273,8 +273,8 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   // or asked of what it shows, and nothing else is done with it
   assert.match(fn, /const room = magicRoom\(\);\n  if \(!room\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n  const \{ S, rect, fit, most \} = room;\n  if \(!most\.shown\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n/);
   assert.match(fn, /const want = MB\.view\.want\(most, S\) \|\| \(MB\.keep && MB\.body\.dataset\.kind === "html" \? \{ height: MB\.keep \} : null\);\n  const at = MagicBox\.place\(rect, fit, want\);/);
-  // shown, it rises if it is new on the card, and draws no line to the card
-  assert.match(fn, /\/\/ shown: and the rise if it is new on the card\n  boxRise\(MB\);/);
+  // shown, it comes in if it is new on the card, and draws no line to the card
+  assert.match(fn, /\/\/ shown: and it comes in if it is new on the card\n  if \(MB\.arrive\) magicArrive\(\);/);
   assert.ok(!/magicLine|MB\.line/.test(fn), "the box draws a line to the card");
   assert.match(fn, /visibility: MB\.view\.waiting\(\) \? "hidden" : ""/);
   assert.ok(!/floating|--cardbar-h/.test(fn), "a float is left in the placing");
@@ -614,58 +614,184 @@ test("the cross puts the box away as the agent's close does, and the board keeps
   const html = read("index.html");
   assert.match(html, /MB\.el\.querySelector\("\.mbclose"\)\.addEventListener\("click", \(\) => magicClose\(\)\)/);
   const fn = html.slice(html.indexOf("function magicClose(){"), html.indexOf("function magicPlace(){"));
-  // it sinks away first (the rise backwards), and is then taken off the page. the card is the board's,
+  // it fades away first (the popover's close), and is then taken off the page. the card is the board's,
   // frozen, so the cross is written into the page's copy of it (cardWrite)
   assert.match(fn, /if \(b && b\.magic\) cardWrite\(lastState, b\)\.magic\.open = false;\s*magicSink\(\);/);
   assert.match(fn, /fetch\("\/magic\/close\?box=" \+ encodeURIComponent\(id\), \{ method: "POST" \}\)/);
-  // by the steps every box beside the card takes (boxSink), the response piped
-  // out beside a long reply's too, from beside its card if it was expanded
-  assert.match(html, /function magicSink\(\)\{\s*magicSmall\(\);\s*boxSink\(MB, magicOff\);/);
+  // by the popover's close (magicSink), expanded or not, where the response piped out beside a long
+  // reply still sinks by the rise's steps (boxSink)
+  assert.match(html, /function magicSink\(\)\{\s*if \(!MB\.el \|\| MB\.sinking\) return;/);
+  assert.match(html, /fade\.onfinish = \(\) => \{\s*if \(MB\.fade !== fade\) return;\s*MB\.sinking = false;\s*magicOff\(\);/);
   assert.match(html, /function boxSink\(box, off\)\{[\s\S]*?magicRise\(-1, off, box\);/);
   // and the agent's own close sinks it the same way, while anything else takes it off at once
   assert.match(html, /const shut = magicCard\(true\);\s*if \(shut && shut\.id === MB\.id\) magicSink\(\);\s*else magicOff\(\);/);
 });
 
-test("the box's shadow fades in and out on the rise with everything else on the box, and is plain once risen", () => {
+test("the box's shadow, edge and words are the plain ones throughout: it comes and goes by one animation on its strength and size", () => {
   const html = read("index.html"), phone = read("m.html");
   // the box's own rules, with comments left out: its own and those it shares
   // with the response piped out beside a long reply (#pipebox)
   const rules = html.slice(0, html.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "").match(/\n  (?::is\(#magicbox, #pipebox\)|#magicbox)[^{\n]*\{[^}]*\}/g);
-  const rising = rules!.find(r => /^\s*#magicbox\.rising\{/.test(r));
   // the box has no edge line to fade (it matches the card, 20261202): nothing recolours a border
   assert.ok(!/border-color/.test(rules!.join("")), "a rule recolours the edge");
-  // it is the same --rise the contents and the shadow follow, so the same time and curve
-  assert.match(html, /\n  #magicbox\.rising > \*\{opacity:var\(--rise\)\}/);
-  assert.match(rising!, /\{--rise:0; transition:none;/, "the rise starts flat and the box does not ease on its own");
-  // a share of 0% is no shadow and 100% the sheet's own, as the shadow's alpha is
-  assert.match(rising!, /box-shadow:0 calc\(1px \* var\(--rise\)\) calc\(2px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.04 \* var\(--rise\)\)\),\s*0 calc\(8px \* var\(--rise\)\) calc\(24px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.07 \* var\(--rise\)\)\)/);
-  const held = rules!.find(r => /^\s*#magicbox\.rising\.held\{/.test(r));
-  assert.match(held!, /box-shadow:0 calc\(1px \* var\(--rise\)\) calc\(2px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.06 \* var\(--rise\)\)\),\s*0 calc\(14px \* var\(--rise\)\) calc\(40px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.13 \* var\(--rise\)\)\)/);
-  // the box held after the rise is the rule without the class, the shadow unscaled
+  // the rise's rules are the response's alone (#pipebox.rising): the box has none, nothing scales its
+  // shadow or its words on a --rise, and nothing of it is dimmed by a variable
+  assert.ok(!/#magicbox\.rising/.test(html.slice(0, html.indexOf("</style>"))), "the box still has a rise");
+  assert.ok(!rules!.some(r => /--rise/.test(r)), "a rule of the box follows --rise");
+  // while it goes out it does not ease its own strength or shadow under the animation
+  assert.ok(rules!.some(r => /^\s*#magicbox\.sinking\{transition:none\}$/.test(r)), "the box eases on its own as it goes");
+  // the box held is the rule without a class, the shadow unscaled
   assert.match(html, /\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); border:var\(--edge\) solid transparent;/);
   // the phone's box fades inside the drawer, edge included, and has no rise of its own
   assert.match(phone, /#tickets\{\s*\/\*[^*]*\*\/\s*opacity:var\(--list-v\);/);
   assert.ok(!/#mbface[^{]*\.rising|#mbface[^{]*\{[^}]*--rise/.test(phone), "the phone's box has a rise of its own");
 });
 
-test("the box rises out of the page as it first comes, its shadow with it, and faster once the person is at it", () => {
+// what the page's own realm made, as plain data, for comparing
+const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+// the Mac box's popover motions (the picks in the box motions mock, Dec 3): cut out of index.html and run on
+// stand-ins. animations: what each el.animate was asked, and a way to let each finish
+function boardMotions({ still = false, big = false, held = false, on = true, hidden = false, seen = { opacity: "0.6", scale: "none" } } = {}) {
   const html = read("index.html");
-  assert.match(html, /const RISE_MS = 1000, RISE_FAST = 3;/);
-  // what it holds follows the rise, and the shadow's strength too
-  assert.match(html, /\n  #magicbox\.rising > \*\{opacity:var\(--rise\)\}/);
-  assert.match(html, /function magicRiseSet\(t, box = MB\)\{[\s\S]*?box\.el\.style\.setProperty\("--rise", p\.toFixed\(4\)\);\s*if \(box\.line\) box\.line\.style\.opacity = p\.toFixed\(4\);/);
-  // a click, a key or a scroll in the box while it rises hurries the rest
-  assert.match(html, /if \(MB\.el && MB\.rise\.dir > 0 && MB\.el\.contains\(e\.target\)\) MB\.rise\.fast = RISE_FAST;/);
-  assert.match(html, /for \(const type of \["pointerdown", "keydown", "wheel"\]\) addEventListener\(type, magicHurry/);
-  // only a box that opened on the card on screen since the last reading of the
-  // board rises: coming back to its card, or a new revision, shows it risen
+  const src = html.slice(html.indexOf("const BOX_OPEN_MS = "), html.indexOf("// the steps the response piped out beside a long reply (PIPE) takes"));
+  const boxClasses = new Set<string>(on ? ["on"] : []), bodyClasses = new Set<string>();
+  if (held) boxClasses.add("held");
+  const set: (s: Set<string>) => MagicBoxUnitBoardBigClasses = x => ({ add: (...c) => c.forEach(y => x.add(y)), remove: (...c) => c.forEach(y => x.delete(y)), contains: c => x.has(c) });
+  const anims: MagicBoxUnitMotion[] = [], calls: string[] = [];
+  const MB = { el: { classList: set(boxClasses), style: { visibility: hidden ? "hidden" : "" },
+      animate(keys: Keyframe[], opts: KeyframeAnimationOptions) {
+        const a: MagicBoxUnitMotion = { keys, opts, cancelled: false, onfinish: null, cancel() { a.cancelled = true; }, finish() { if (a.onfinish) a.onfinish(); } };
+        anims.push(a); return a;
+      } },
+    view: { big }, fade: null as MagicBoxUnitMotion | null, arrive: true, sinking: false, move: null as object | null };
+  const ctx: MagicBoxUnitBoardBigContext = vm.createContext({ MB, gentleMotion: () => !still,
+    document: { body: { classList: set(bodyClasses) } },
+    getComputedStyle: (el: object) => (el === MB.el ? seen : { getPropertyValue: () => ".6" }),
+    magicOff: () => { calls.push("off"); boxClasses.delete("on"); }, magicMoveOff: () => { calls.push("move off"); MB.move = null; } } satisfies MagicBoxUnitSandbox);
+  vm.runInContext(src, ctx);
+  return { ctx, MB, anims, calls, boxClasses, bodyClasses };
+}
+
+test("the box comes in as a popover opens: 250 ms, quick to start and soft to land, growing from 97% out of the card's side, and goes out in 180 ms from the first frame", () => {
+  const html = read("index.html");
+  // the numbers and curves are the mock's own (the popover's open and close, picked Dec 3)
+  assert.match(html, /const BOX_OPEN_MS = 250, BOX_CLOSE_MS = 180, BOX_SCALE = \.97;/);
+  assert.match(html, /const BOX_OPEN_EASE = "cubic-bezier\(0\.25, 1, 0\.5, 1\)", BOX_CLOSE_EASE = "cubic-bezier\(0, 0, 0\.58, 1\)";/);
+  // the card's dim lifts, and an expanded box's shade, in the same 180 ms and curve
+  const sheet = html.slice(0, html.indexOf("</style>"));
+  assert.match(sheet, /body\.focus\.mbsink main\{transition:box-shadow \.18s cubic-bezier\(0, 0, 0\.58, 1\), opacity \.18s cubic-bezier\(0, 0, 0\.58, 1\)\}/);
+  assert.match(sheet, /body\.focus\.mbsink #mbshade\{transition:opacity \.18s cubic-bezier\(0, 0, 0\.58, 1\), visibility 0s linear \.18s\}/);
+  // only a box that opened on the card on screen since the last reading of the board comes in: coming back to
+  // its card, or a new revision, shows it at once
   assert.match(html, /const was = MB\.known;\s*if \(lastState\)\{\s*MB\.known = new Set\(lastState\.boxes\.filter\(x => x\.magic && x\.magic\.open\)\.map\(x => x\.id\)\);/);
   assert.match(html, /magicLoad\(b\.id, b\.magic\.rev, !!was && !was\.has\(b\.id\)\)/);
-  assert.match(html, /const t = id === MB\.id && MB\.rise\.raf \? MB\.rise\.t : fresh \? 0 : 1;/);
-  assert.match(html, /function magicOff\(keep\)\{[\s\S]*?magicRiseStop\(\);\s*magicRiseSet\(1\);/);
+  assert.match(html, /MB\.arrive = fresh && !\(id === MB\.id && MB\.fade\);/);
+  assert.match(html, /function magicOff\(keep\)\{[\s\S]*?if \(!keep\)\{ MB\.arrive = false; magicFadeStop\(\); \}/);
   // no line is drawn between the card and the box: the svg, its rules and the code that drew it are gone
   assert.ok(!/mbline|magicLine|magicMiddle|lineFade/.test(html), "the line to the card is still in the page");
   assert.match(html, /body\.focus :is\(#magicbox, #pipebox\)\.on\{display:flex; position:fixed; z-index:1;/, "the box's own level");
+  // nothing of the old rise is the magic box's any more: no hurry, no class, no --rise on it
+  assert.ok(!/function magicHurry|boxCome\(MB|boxBack\(MB|boxRise\(MB|boxSink\(MB|MB\.rise/.test(html), "the box still rises by the old steps");
+  // coming in: from nothing at 97% to where it rests (held or expanded whole, else the card's 60%), from its left edge
+  const open = boardMotions({ held: false });
+  open.ctx.magicArrive();
+  assert.equal(open.anims.length, 1);
+  assert.deepEqual(plain(open.anims[0].keys), [{ opacity: 0, scale: "0.97", transformOrigin: "0 50%" }, { opacity: 0.6, scale: "1", transformOrigin: "0 50%" }]);
+  assert.deepEqual(plain(open.anims[0].opts), { duration: 250, easing: "cubic-bezier(0.25, 1, 0.5, 1)" });
+  assert.equal(open.MB.arrive, false, "it comes in once");
+  open.anims[0].finish();
+  assert.equal(open.MB.fade, null, "and lets go of its animation as it lands");
+  // with reduced motion it just appears
+  const still = boardMotions({ still: true });
+  still.ctx.magicArrive();
+  assert.equal(still.anims.length, 0);
+  assert.equal(still.MB.arrive, false);
+});
+
+test("the box goes out in 180 ms from the first frame, the card's dim lifts with it, an expanded box fades where it stands, and one wanted again comes straight back", () => {
+  // beside the card, card in use: from its 60% to nothing, shrinking to 97% toward its left edge
+  const small = boardMotions({ seen: { opacity: "0.6", scale: "none" } });
+  small.ctx.magicSink();
+  assert.equal(small.anims.length, 1);
+  assert.deepEqual(plain(small.anims[0].keys), [{ opacity: "0.6", scale: "1", transformOrigin: "0 50%" }, { opacity: 0, scale: "0.97", transformOrigin: "0 50%" }]);
+  assert.deepEqual(plain(small.anims[0].opts), { duration: 180, easing: "cubic-bezier(0, 0, 0.58, 1)", fill: "forwards" });
+  assert.ok(small.boxClasses.has("sinking") && small.bodyClasses.has("mbsink"), "the box's own easing is off and the card's dim lifts");
+  assert.equal(small.MB.sinking, true);
+  assert.deepEqual(small.calls, [], "nothing is taken off the page before the 180 ms are up");
+  small.ctx.magicSink();
+  assert.equal(small.anims.length, 1, "a second cross while it goes is left to finish");
+  small.anims[0].finish();
+  assert.deepEqual(small.calls, ["off"], "and it is taken off the page as the animation ends");
+  // the box held: from its whole strength; expanded, about its middle, as the shade lifts (body.mbbig comes off)
+  const held = boardMotions({ held: true, seen: { opacity: "1", scale: "none" } });
+  held.ctx.magicSink();
+  assert.equal(held.anims[0].keys[0].opacity, "1");
+  const big = boardMotions({ big: true, seen: { opacity: "1", scale: "none" } });
+  big.bodyClasses.add("mbbig");
+  big.ctx.magicSink();
+  assert.equal(big.anims[0].keys[0].transformOrigin, "50% 50%");
+  assert.equal(big.bodyClasses.has("mbbig"), false, "the shade lifts with it");
+  assert.deepEqual(big.calls, [], "it does not glide home first");
+  // a glide in progress stops where it is laid out before the box is read
+  const gliding = boardMotions();
+  gliding.MB.move = {};
+  gliding.ctx.magicSink();
+  assert.deepEqual(gliding.calls, ["move off"]);
+  // not on screen, hidden for want of room, or with reduced motion: it just goes
+  for (const o of [{ on: false }, { hidden: true }, { still: true }]) {
+    const quick = boardMotions(o);
+    quick.ctx.magicSink();
+    assert.deepEqual(quick.calls, ["off"], JSON.stringify(o));
+    assert.equal(quick.anims.length, 0);
+  }
+  // wanted again while it goes (the agent opens it again): it comes straight back from where it is
+  const back = boardMotions({ seen: { opacity: "0.3", scale: "0.985" } });
+  back.ctx.magicSink();
+  back.ctx.getComputedStyle = (el: object) => (el === back.MB.el ? { opacity: "0.3", scale: "0.985" } : { getPropertyValue: () => ".6" });
+  back.ctx.magicBackIn();
+  assert.equal(back.anims[0].cancelled, true, "the going out is let go");
+  assert.deepEqual(plain(back.anims[1].keys), [{ opacity: "0.3", scale: "0.985", transformOrigin: "0 50%" }, { opacity: 0.6, scale: "1", transformOrigin: "0 50%" }]);
+  assert.equal(back.anims[1].opts.duration, 250);
+  assert.equal(back.MB.sinking, false);
+  assert.equal(back.bodyClasses.has("mbsink"), false);
+  // and a box that is not going is left alone
+  const idle = boardMotions();
+  idle.ctx.magicBackIn();
+  assert.equal(idle.anims.length, 0);
+});
+
+test("the phone's box put away by its cross fades where it stands in 180 ms from the first frame, with its page in it, as the card comes up; expanded, it fades over the card with the shade first", () => {
+  const page = read("m.html");
+  // the pick in the box motions mock (Dec 3): the quick fade, not the page staying in and sliding to the right
+  assert.match(page, /const PB_FADE_OUT_MS = 180, PB_FADE_TO = \.96, PB_FADE_EASE = "cubic-bezier\(0, 0, 0\.58, 1\)";/);
+  const at = page.indexOf("function phoneBoxFade(big){");
+  const fn = page.slice(at, page.indexOf("\n}\n", at) + 3);
+  const consts = page.slice(page.indexOf("const PB_FADE_OUT_MS = "), page.indexOf("\n", page.indexOf("const PB_FADE_OUT_MS = ")));
+  const made: { el: string; keys: Keyframe[]; opts: KeyframeAnimationOptions }[] = [];
+  const part = (el: string) => ({ style: {} as Record<string, string>, getAnimations: () => [], animate: (keys: Keyframe[], opts: KeyframeAnimationOptions) => { made.push({ el, keys, opts }); return { el }; } });
+  const PB = { el: part("box") }, shade = part("shade");
+  const ctx = vm.createContext({ PB, phoneMagicShade: () => shade });
+  vm.runInContext(consts + "\n" + fn, ctx);
+  // beside the card, in the drawer: the box alone, from whole to nothing and 96% of its size
+  vm.runInContext("phoneBoxFade(false)", ctx);
+  assert.deepEqual(plain(made), [{ el: "box", keys: [{ opacity: 1, scale: "1", transformOrigin: "50% 50%" }, { opacity: 0, scale: "0.96", transformOrigin: "50% 50%" }],
+    opts: { duration: 180, easing: "cubic-bezier(0, 0, 0.58, 1)", fill: "forwards" } }]);
+  // expanded: the shade over the page fades with it, in the same time and curve
+  made.length = 0;
+  vm.runInContext("phoneBoxFade(true)", ctx);
+  assert.deepEqual(plain(made.map(m => [m.el, m.opts.duration, m.opts.easing])), [["shade", 180, "cubic-bezier(0, 0, 0.58, 1)"], ["box", 180, "cubic-bezier(0, 0, 0.58, 1)"]]);
+  assert.equal(shade.style.pointerEvents, "none", "the page under the fading shade is the person's again");
+  // the drawer's run keeps the box where it is, whole, while the card comes up, and the page stays in the box until it has gone
+  const off = page.slice(page.indexOf("function phoneMagicOff(fade){"), page.indexOf("const PB_FADE_OUT_MS"));
+  assert.match(off, /if \(!big\) cardUp\(\);\s*fading\.finished\.then\(\(\) => \{\s*if \(big\)\{ phoneMagicSmall\(false, true\); cardUp\(\); \}/);
+  assert.match(off, /boxFading = tickets\.classList\.contains\("boxface"\) && drawerOpen\(\);\s*if \(boxFading\) closeDrawer\(\);/);
+  assert.match(off, /PB\.view\.clear\(\);\s*phoneMagicShows\(null\);\s*phoneMagicLoading\(\);\s*\}, \(\) => \{ phoneBoxGoing = false; \}\);/);
+  // the cross and the agent's close both go this way, and the board's next reading, coming while it fades, leaves it to finish
+  assert.match(page, /phoneMagicOff\(true\);\s*fetch\("\/magic\/close\?box="/);
+  assert.match(page, /const shut = PB\.id !== null && PB\.id === shownId && !!lastState && lastState\.boxes\.some\(x => x\.id === PB\.id && !\(x\.magic && x\.magic\.open\)\);\s*phoneMagicOff\(shut\);/);
+  assert.match(page, /if \(phoneBoxGoing\) return;/);
+  // the drawer's own put-away does not put an expanded box back first while its cross is fading it
+  assert.match(page, /if \(panel === tickets && !\(v > 0\) && !boxFading\) phoneMagicSmall\(\);/);
 });
 
 test("flipping to a card shows its box and lines in the same frame: what it holds is already on the page", () => {
@@ -1061,8 +1187,8 @@ test("whichever of the card and the box is held stands up and the other settles,
   assert.match(html, /\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); border:var\(--edge\) solid transparent; border-radius:var\(--mb-round\);\s*box-shadow:var\(--shade-lighter\); opacity:var\(--shade-unselected\); transition:box-shadow \.2s, opacity \.2s\}/);
   const style = html.slice(0, html.indexOf("</style>"));
   const rules = [...style.matchAll(/\n  ([^\n{]*\.held[^\n{]*)\{([^}]*)\}/g)];
-  assert.deepEqual(rules.map(r => r[1].trim()), [":is(#magicbox, #pipebox).held", "#magicbox.rising.held", "#pipebox.held"],
-    "the box's, the box's as it rises, and the shadow of the response piped out beside a long reply");
+  assert.deepEqual(rules.map(r => r[1].trim()), [":is(#magicbox, #pipebox).held", "#pipebox.held"],
+    "the box's, and the shadow of the response piped out beside a long reply");
   assert.equal(rules[0][2].trim(), "box-shadow:var(--shade-raised); opacity:1", "the box held is whole");
   assert.match(rules[1][2].trim(), /^box-shadow:[^;]*$/);
   assert.match(rule.slice(rule.indexOf("{") + 1, -1), /^box-shadow:var\(--shade-lighter\); opacity:var\(--shade-unselected\)$/);
@@ -1082,15 +1208,11 @@ test("whichever of the card and the box is held stands up and the other settles,
   assert.equal(mark("on", "held"), true, "on and held");
   assert.equal(mark("on"), false, "on, not held");
   assert.equal(mark("held"), false, "held while off the page, as a new revision loads");
-  assert.equal(mark("on", "held", "rising"), true, "held as it rises");
+  assert.equal(mark("on", "held", "sinking"), false, "not held as it goes out: the card's dim lifts at once");
   assert.equal(mark(), false, "taken off");
   // the box stands in the page on the card's own shadow when held and the faint one,
   // faded, when not
   assert.match(html, /\n  :is\(#magicbox, #pipebox\)\.held\{box-shadow:var\(--shade-raised\); opacity:1\}/);
-  // risen, the rising ones are the held one and the settled one exactly
-  const unrise: (s: string) => string = s => s.replace(/calc\(([^)]*?) \* var\(--rise\)\)/g, "$1").replace(/\s+/g, " ").trim();
-  assert.equal(unrise(html.match(/\n  #magicbox\.rising\.held\{\s*box-shadow:([^}]*)\}/)![1]), raised);
-  assert.equal(unrise(html.match(/\n  #magicbox\.rising\{[^}]*?box-shadow:([^}]*)\}/)![1]), lighter);
   // the lowered box has no shadow, and no rule of the lowered card or box touches the fade
   assert.match(html, /\n  body\.lowered :is\(#magicbox, #pipebox\)\.on\{box-shadow:none\}/);
   assert.ok(!/body\.lowered[^{\n]*\{[^}]*opacity/.test(html.slice(0, html.indexOf("</style>"))), "a lowered rule changes the fade");
@@ -1112,10 +1234,9 @@ test("whichever of the card and the box is held stands up and the other settles,
   assert.equal(stands(false), false, "off the page");
   // the box goes off the page settled, and put back first if it was expanded;
   // the agent's next revision keeps it held, and expanded
-  assert.match(html, /function magicOff\(keep\)\{\s*if \(!MB\.el\) return;\s*if \(!keep\) magicSmall\(\);\s*MB\.el\.classList\.remove\("on", "held", "over", "rising"\);/);
-  // and risen, unless it was still rising or sinking, or is new on the card
-  assert.match(html, /const held = id === MB\.id && MB\.el\.classList\.contains\("held"\);\s*const t = id === MB\.id && MB\.rise\.raf \? MB\.rise\.t : fresh \? 0 : 1;\s*(?:\s*\/\/[^\n]*)*\s*const keep = [^\n]*\s*magicOff\(id === MB\.id\);\s*MB\.keep = keep;\s*MB\.el\.classList\.toggle\("held", held\);\s*boxCome\(MB, t\);/);
-  assert.match(html, /function boxCome\(box, t\)\{\s*magicRiseSet\(t, box\);\s*box\.el\.classList\.toggle\("rising", t < 1\);/);
+  assert.match(html, /function magicOff\(keep\)\{\s*if \(!MB\.el\) return;\s*if \(!keep\) magicSmall\(\);\s*MB\.el\.classList\.remove\("on", "held", "over"\);/);
+  // and shown at once, unless it was still coming in or going out, or is new on the card
+  assert.match(html, /const held = id === MB\.id && MB\.el\.classList\.contains\("held"\);\s*(?:\s*\/\/[^\n]*)*\s*if \(id === MB\.id\) magicBackIn\(\);\s*(?:\s*\/\/[^\n]*)*\s*const keep = [^\n]*\s*magicOff\(id === MB\.id\);\s*MB\.keep = keep;\s*MB\.el\.classList\.toggle\("held", held\);\s*MB\.arrive = fresh && !\(id === MB\.id && MB\.fade\);/);
 });
 
 // a selector's weight, for the plain ones these rules use: ids, then classes,
@@ -1153,15 +1274,14 @@ test("the Mac's box has the card's face, corner and shadow; the phone's has no b
   const level = style.match(/\n  (body\.lowered :is\(#magicbox, #pipebox\)\.on)\{box-shadow:none\}/);
   assert.ok(level, "no rule for a box beside a lowered card");
   const shading = [...style.matchAll(/\n  ((?:body\.lowered )?(?::is\(#magicbox, #pipebox\)|#magicbox)[^\n{ ]*)\{[^}]*box-shadow:[^}]*\}/g)].map(m => m[1]).filter(s => s !== level[1]);
-  // the two, and the same two scaled by the rise as it comes and goes
+  // the two, held or not, that it wears throughout as it comes and goes
   const both = ":is(#magicbox, #pipebox)";
-  assert.deepEqual(shading, [both, both + ".held", "#magicbox.rising", "#magicbox.rising.held"], "the box's shadows");
+  assert.deepEqual(shading, [both, both + ".held"], "the box's shadows");
   for (const s of shading) assert.ok(heavier(weight(level[1]), weight(s)) > 0, level[1] + " does not outweigh " + s);
   assert.ok(html.includes("  body.focus.lowered main{box-shadow:none; border-color:var(--line)}"));
-  // and level, the box takes back the card's hairline edge as the card does, faded in on the rise
-  // (1 once risen); the piped response keeps its clear edge (#pipebox, #pipebox.rising)
-  assert.match(style, /\n  body\.lowered #magicbox\.on\{border-color:color-mix\(in srgb, var\(--line\) calc\(var\(--rise, 1\) \* 100%\), transparent\)\}/, "a lowered card's box has no edge");
-  assert.ok(heavier(weight("body.lowered #magicbox.on"), weight("#magicbox.rising")) > 0);
+  // and level, the box takes back the card's hairline edge as the card does, whole as it comes and goes
+  // (the animation fades it with the rest); the piped response keeps its clear edge (#pipebox, #pipebox.rising)
+  assert.match(style, /\n  body\.lowered #magicbox\.on\{border-color:var\(--line\)\}/, "a lowered card's box has no edge");
   // the shared sheet dresses no box: each page does its own
   const sheet = code(boxBlock());
   assert.ok(!/box-shadow|\.held/.test(sheet), "the shared sheet shades the box");
@@ -1701,9 +1821,9 @@ test("every way the box goes on the Mac and the phone passes through the view's 
   // the Mac: the box off (another card or project, the card done) and its sink
   // (closed by the agent or the cross), which ends in it; expanded, it is put back first
   assert.match(html, /function magicOff\(keep\)\{\n  if \(!MB\.el\) return;\n  if \(!keep\) magicSmall\(\);[\s\S]*?\n  MB\.view\.clear\(\);\n\}/);
-  assert.match(html, /function magicSink\(\)\{\n  magicSmall\(\);\n  boxSink\(MB, magicOff\);\n\}/);
+  assert.match(html, /function magicSink\(\)\{\n  if \(!MB\.el \|\| MB\.sinking\) return;[\s\S]*?magicOff\(\);\n  \};\n\}/);
   // the phone: the box off, and another card's box drawn, each put back first
-  assert.match(m, /function phoneMagicOff\(\)\{\n  phoneMagicSmall\(\);[\s\S]*?\n  PB\.view\.clear\(\);/);
+  assert.match(m, /function phoneMagicOff\(fade\)\{[\s\S]*?\n    phoneMagicSmall\(\);[\s\S]*?\n    PB\.view\.clear\(\);/);
   assert.match(m, /if \(PB\.id !== id\)\{ phoneMagicSmall\(\); PB\.view\.clear\(\);/);
   // the view hides a page in one place, and nothing else takes a frame out of sight
   assert.equal((logic.match(/"mbkept"/g) || []).length, 1);
@@ -2217,7 +2337,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     LIST_KEYED: true, LIST_CALM: { matches: false }, LIST_FADE_TOP: .999, LIST_SETUP_MS: 200,
     listSpring: (from: number, to: number): MagicBoxUnitPhoneSpring => ({ ms: 100, at: t => from + (to - from) * Math.min(1, t / 100), velocity: () => 0 }),
     menuTravel: () => 300, menuSign: p => p.dataset.side === "right" ? -1 : 1,
-    listDrop: 120, listLift: 10, listRoom: 400, listPlay: [], listRun: null, ticketDrawerRun: 0, performance: { now: () => 0 },
+    listDrop: 120, listLift: 10, listRoom: 400, listPlay: [], listRun: null, boxFading: false, ticketDrawerRun: 0, performance: { now: () => 0 },
     stopList: () => { classes.delete("swapface"); for (const a of ctx.listPlay) a.cancel(); ctx.listPlay = []; },
     settleTicketDrawer: () => calls.push("settled"), renderTickets() {},
     lastState: { boxes: [{ id: "a", project: "p", done: false, magic: { open: true, rev: 1 } }, { id: "b", project: "p", done: false }] },
@@ -2650,7 +2770,7 @@ test("the drawer's lift is worked out before any run and every run carries it, s
   // the lift included, so where the keyframes end is where the sheet takes over
   const play = page.slice(page.indexOf("function playList(){"), page.indexOf("function paintMenu("));
   assert.match(play, /const place = run\.fit \? at => \[1, from \+ \(to - from\) \* at, up \+ \(upTo - up\) \* at\] : v => \[v, from, listLift\];/);
-  assert.match(play, /play\(tickets, \(v, drop, lift\) => \(\{ transform: `translate3d\(\$\{px\(\(v - 1\) \* travel\)\}, \$\{px\(-\(v \* drop \+ lift\)\)\}, 0px\)`/);
+  assert.match(play, /play\(tickets, \(v, drop, lift\) => run\.boxFade \? \{ transform: `translate3d\(0px, \$\{px\(-\(v \* drop \+ lift\)\)\}, 0px\)`, opacity: 1 \} :\s*\(\{ transform: `translate3d\(\$\{px\(\(v - 1\) \* travel\)\}, \$\{px\(-\(v \* drop \+ lift\)\)\}, 0px\)`/);
   // the faces' swap: the drawer at the new face's lift from the first frame, the face going let
   // down by the lift's change (see the keys' test for the numbers)
   const swap = page.slice(page.indexOf("function drawerSwapFace("), page.indexOf("function drawerSwapFirstFrame("));
@@ -3893,7 +4013,7 @@ function boardBig() {
     view: { big: false, waiting: () => false, expand(on) { this.big = on; calls.push("expand " + on); }, solo() {},
       parts: () => ({ moves: [], picture: null, rides: [] }) } };
   const ctx: MagicBoxUnitBoardBigContext = vm.createContext({ MB, document: doc, stageScale: 0.8, innerWidth: 1200, innerHeight: 800, MagicBox: api(), window: {},
-    magicPlace: () => { calls.push("place"); if (MB.view.big) ctx.magicPlaceBig(); }, magicRiseStop() {}, magicRiseSet() {},
+    magicPlace: () => { calls.push("place"); if (MB.view.big) ctx.magicPlaceBig(); }, magicFadeStop() {},
     cardPictureStill: () => true, setTimeout: fn => timers.push(fn), clearTimeout() {}, queueFatCaret() {},
     keysBack: came => { came.ta.focus(); calls.push("caret back"); return true; },
     boardKeysLive: () => true, projOpen: () => false, searchOpen: false, p3Zoom: null, cardPictureShown: null, imeKey: () => false,
@@ -3967,7 +4087,7 @@ test("on the Mac the button expands the box and Escape puts it back, the focus b
   // the wiring: the button both ways, the shade, a page's Escape, the box going, and the same card's next revision
   const html = read("index.html");
   assert.match(html, /MB\.grow\.addEventListener\("click", e => \{[\s\S]*?if \(MB\.view\.big\) magicSmall\(\);\s*else magicBig\(from\);/);
-  assert.match(html, /MB\.shade\.addEventListener\("click", \(\) => magicSmall\(\)\);/);
+  assert.match(html, /MB\.shade\.addEventListener\("click", \(\) => \{ if \(!MB\.sinking\) magicSmall\(\); \}\);/);
   assert.match(html, /escape: \(\) => magicEscape\(\),/);
   assert.match(html, /if \(MB\.view\.big\)\{ magicPlaceBig\(\); return; \}/);
 });
@@ -4212,7 +4332,7 @@ test("on the Mac the card's next page stands at the height its last page had unt
     bodies: new Map([["c", { rev: 2, box: { kind: "html" } }], ["d", { rev: 1, box: { kind: "html" } }], ["e", { rev: 1, box: { kind: "text" } }]]),
     view: { big: false, want: () => want, waiting: () => false, clear() {} } };
   const ctx = vm.createContext({ MB, MagicBox: api(), magicRoom: () => ({ S: 1, rect: CARD, fit, most }),
-    magicSmall() {}, magicRiseStop() {}, magicRiseSet() {}, magicMoveStop() {}, boxCome() {}, boxRise() {}, magicPlaceBig() {},
+    magicSmall() {}, magicFadeStop() {}, magicBackIn() {}, magicMoveStop() {}, magicPlaceBig() {},
     // drawn: what it holds is shown, and placed
     magicDraw: (box: { kind: string }) => { MB.body.dataset.kind = box.kind; classes.add("on"); vm.runInContext("magicPlace()", ctx); } });
   vm.runInContext(fn("magicOff") + fn("magicLoad") + fn("magicPlace"), ctx);
@@ -4294,7 +4414,7 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   assert.ok(!MB.move && !MB.el.classList.contains("moving"));
   // nothing places it on its way, and the box going stops it where it is
   assert.match(html, /function magicPlace\(\)\{\s*if \(!MB\.el \|\| !MB\.el\.classList\.contains\("on"\)\) return;\s*if \(MB\.move\) return;/);
-  assert.match(html, /magicRiseSet\(1\);\s*if \(!keep\) magicMoveStop\(\);/);
+  assert.match(html, /magicFadeStop\(\); \}\s*if \(!keep\) magicMoveStop\(\);/);
   // the shade fades on the same time and curve, quickly with reduced motion, and the box on its way stands over it
   assert.match(html, /const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;/);
   // by its strength, never its colour, which now and then showed the colour it set off from for one frame as it ended
@@ -4454,7 +4574,7 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   assert.match(page, /if \(PB\.view\.big\) phoneMagicSmall\(true\);\s*else phoneMagicBig\(from\);/);
   assert.match(page, /shade\.addEventListener\("click", \(\) => phoneMagicSmall\(true\)\);/);
   assert.match(page, /if \(!e\.repeat\) phoneMagicSmall\(true\);/);
-  assert.match(page, /function phoneMagicOff\(\)\{\s*phoneMagicSmall\(\);/);
+  assert.match(page, /function phoneMagicOff\(fade\)\{[\s\S]*?if \(!\(fade && PB\.drawn && !cardPictureStill\(window\) && \(big \|\| out\)\)\)\{\s*phoneMagicSmall\(\);/);
   assert.match(code(page), /#mbface:is\(\.big, \.moving\)\{position:fixed; inset:auto; margin:0;/);
   // the picture's own time and curve, and the shade fades on the move's
   assert.match(page, /const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160;/);

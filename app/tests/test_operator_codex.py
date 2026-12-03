@@ -59,7 +59,7 @@ import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, poll_as_operator, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, answering, poll_as_operator, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_codex_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
@@ -209,10 +209,7 @@ class Codex(unittest.TestCase):
         time.sleep(1.5)
         self.assertEqual(len(self.prompts_seen()), 1)
         self.assertEqual(self.entry(lane)["state"], "running")
-        up = socket.socket()
-        up.bind(("127.0.0.1", port))
-        up.listen(5)
-        self.addCleanup(up.close)
+        self.addCleanup(answering(port)[1])
         self.assertTrue(until(lambda: self.board.card(card).get("reply"), 30), mine.notes)
         sent = self.prompts_seen()
         self.assertEqual(len(sent), 2)
@@ -226,12 +223,10 @@ class Codex(unittest.TestCase):
     def test_a_codex_turn_cut_off_while_its_server_answers_takes_the_ordinary_failure_path(self):
         trouble = self.root / ("turn-error-%d.json" % self.n)
         trouble.write_text(json.dumps({"left": 1, "kind": "network"}))
-        up = socket.socket()
-        up.bind(("127.0.0.1", 0))
-        up.listen(5)
-        self.addCleanup(up.close)
+        port, stop = answering()
+        self.addCleanup(stop)
         lane, mine = self.running("net-up", FAKE_CODEX_TURN_ERROR=str(trouble))
-        mine.table["codex"]["server"] = ("127.0.0.1", up.getsockname()[1])
+        mine.table["codex"]["server"] = ("127.0.0.1", port)
         card = self.say(lane, "Cut off", "please fail here")
         self.assertTrue(until(lambda: self.board.card(card).get("reply"), 40), mine.notes)
         told = self.prompts_seen()[-1]
@@ -317,6 +312,22 @@ class Codex(unittest.TestCase):
         card3 = self.say(lane, "Again", "once more")
         self.reply_is(card3, "ECHO: once more")
         self.assertEqual(sum(line in p for p in self.prompts_seen()), 1)
+
+    # -- the project's lessons file
+    def test_a_codex_conversation_is_given_the_lessons_file_before_its_first_card_and_only_then(self):
+        lane, mine = self.running("lessons")
+        handoffs, _ = lanes.handoff_folder(self.folder, lane, "lessons", time.time())
+        text = "- Ask before building: the person wants to agree on the plan first."
+        Path(handoffs, lanes.LESSONS).write_text(text + "\n", encoding="utf-8")
+        card = self.say(lane, "First", "hello there")
+        self.reply_is(card, "ECHO: hello there")
+        # the session was opened with the handoffs folder, so Codex can write the file there
+        self.assertIn(handoffs, [f for d in self.logged("directories") for f in d["folders"]])
+        standing = cards.lessons_standing(os.path.join(handoffs, lanes.LESSONS), text + "\n", len(text.split()))
+        self.assertIn("\n\n" + standing + "\n\nCard %s: First\n\n" % card, self.prompts_seen()[0])
+        card2 = self.say(lane, "Second", "again")
+        self.reply_is(card2, "ECHO: again")
+        self.assertNotIn("lessons", self.prompts_seen()[-1])
 
     def test_codex_that_will_not_take_auto_review_is_put_in_workspace_write_and_says_so(self):
         lane, mine = self.running("manual", FAKE_CODEX_MODES="no-agent")

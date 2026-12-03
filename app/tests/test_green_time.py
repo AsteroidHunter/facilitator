@@ -385,7 +385,7 @@ class GreenTotal(unittest.TestCase):
         ]}))
         self.wall = 1_795_800_000.0
         self.mono = 1_000_000.0
-        self.run_id, self.seq, self.waiting, self.remote = "a" * 32, 0, [], None
+        self.run_id, self.seq, self.waiting, self.paused, self.remote = "a" * 32, 0, [], [], None
         self.patches = [
             mock.patch.multiple(
                 S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -420,7 +420,7 @@ class GreenTotal(unittest.TestCase):
         S._lane_heard.clear()
         S._live_work.clear()
         S._green_clocks = None
-        self.waiting = []
+        self.waiting, self.paused = [], []
         S._load()
         with S._lock:
             S._state["busy"] = {lane: None for lane in S.LANES}
@@ -459,7 +459,7 @@ class GreenTotal(unittest.TestCase):
             self.mono += MIN
             held = S._live_work.get("facilitator")
             if held is not None:
-                self.live(*sorted(held["cards"]), waiting=self.waiting)
+                self.live(*sorted(held["cards"]), waiting=self.waiting, paused=self.paused)
             with S._lock:
                 S._sweep_clocks()
 
@@ -478,7 +478,7 @@ class GreenTotal(unittest.TestCase):
         status, got = self.agent("POST", "/working", f"box={bid}&v={v}")
         self.assertEqual(status, 200, got)
 
-    def live(self, *cards, run=None, waiting=(), green=None, expect=200):
+    def live(self, *cards, run=None, waiting=(), green=None, expect=200, paused=()):
         """The operator's whole list of the cards with work running."""
         if run is not None and run != self.run_id:
             self.run_id, self.seq = run, 0
@@ -486,9 +486,11 @@ class GreenTotal(unittest.TestCase):
         told = {"run": self.run_id, "seq": self.seq, "cards": list(cards)}
         if waiting:
             told["waiting"] = list(waiting)
+        if paused:
+            told["paused"] = list(paused)
         if green is not None:
             told["green"] = green
-        self.waiting = list(waiting)
+        self.waiting, self.paused = list(waiting), list(paused)
         status, got = self.agent("POST", "/live-work", "project=facilitator", json.dumps(told).encode())
         self.assertEqual(status, expect, got)
         return got
@@ -904,6 +906,69 @@ class GreenTotal(unittest.TestCase):
         self.claim("m1")
         self.tick(4)
         self.assertEqual(self.total("m1"), 14.0)
+
+    # -- a handoff: the workers were stopped for it, the card is not on the list and is not the person's turn
+    def test_a_card_the_list_names_paused_stays_green_with_its_clock_held_on_both_faces_and_counts_on_when_listed(self):
+        self.live("m1")
+        self.tick(10)
+        self.live(paused=["m1"])
+        self.tick(30)
+        desk, phone = self.readings("m1")
+        self.assertGreater(desk["greenPaused"], 0)
+        self.assertEqual((desk["greenPaused"], desk["greenStop"]), (phone["greenPaused"], phone["greenStop"]))
+        self.assertEqual(desk["greenPaused"], desk["greenStop"], "paused and held at one moment")
+        self.assertTrue(desk["bg"], "a paused card is still green underneath")
+        self.assertEqual(self.total("m1"), 10.0)
+        self.assertEqual(self.kept("m1"), 10.0, "the stretch was closed into the card's total")
+        # the new conversation's worker is tied to it: the clock counts on from the time it had
+        self.live("m1")
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 15.0)
+        desk, phone = self.readings("m1")
+        self.assertEqual((desk["greenPaused"], desk["greenStop"], phone["greenPaused"]), (0, 0, 0))
+
+    def test_a_paused_card_that_the_pause_leaves_closes_no_second_time_and_a_waiting_one_is_not_paused(self):
+        self.live("m1", "m2")
+        self.tick(4)
+        self.live("m2", waiting=["m2"], paused=["m1"])
+        self.tick(6)
+        one, two = self.readings("m1")[0], self.readings("m2")[0]
+        self.assertGreater(one["greenPaused"], 0)
+        self.assertEqual((two["greenPaused"], two["greenStop"] > 0), (0, True), "a waiting card is held, not paused")
+        self.assertEqual((self.total("m1"), self.total("m2")), (4.0, 4.0))
+
+    def test_a_card_paused_stays_paused_across_a_board_restart_until_the_operators_first_list(self):
+        self.live("m1")
+        self.tick(10)
+        self.live(paused=["m1"])
+        self.tick(5)
+        self.restart(down=2)
+        self.tick(1)
+        self.assertEqual(self.total("m1"), 10.0, "the board counted the outage before the operator's first list")
+        self.assertGreater(self.readings("m1")[0]["greenPaused"], 0)
+        self.live(paused=["m1"])
+        self.tick(3)
+        self.assertEqual(self.total("m1"), 10.0)
+        self.assertGreater(self.readings("m1")[0]["greenPaused"], 0)
+        # the first list that holds no card: the pause is over and the clock is gone with the green
+        self.live()
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.assertEqual(self.readings("m1")[0]["greenPaused"], 0)
+
+    def test_the_agents_turn_on_a_paused_card_counts_and_it_is_paused_again_after_its_reply(self):
+        self.live("m1")
+        self.tick(10)
+        self.live(paused=["m1"])
+        self.tick(5)
+        self.claim("m1")
+        self.tick(4)
+        self.assertEqual(self.total("m1"), 14.0)
+        self.assertEqual(self.readings("m1")[0]["greenPaused"], 0)
+        self.reply("m1")
+        self.tick(3)
+        self.assertEqual(self.total("m1"), 14.0)
+        self.assertGreater(self.readings("m1")[0]["greenPaused"], 0)
 
     def test_a_waiting_id_that_is_not_on_the_list_is_ignored_and_one_of_another_shape_is_a_400(self):
         self.live("m1", waiting=["m2", "nope"])

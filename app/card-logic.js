@@ -781,15 +781,51 @@ function cardPictureSeen(img){
   l = Math.max(l, 0); t = Math.max(t, 0); r = Math.min(r, win.innerWidth); b = Math.min(b, win.innerHeight);
   return r - l > 0.5 && b - t > 0.5 ? { x: l, y: t, w: r - l, h: b - t } : null;
 }
-// the clip that, on the copy laid over `home`, leaves only `seen` showing, as
-// shares of the copy's own box: the same at any size or zoom, and drawn alike by
-// every engine (Chromium 152 drew an animated clip's px at a Retina Mac's half)
-function cardPictureClip(seen, home){
-  return "inset(" + [(seen.y - home.y) / home.h, (home.x + home.w - seen.x - seen.w) / home.w,
-    (home.y + home.h - seen.y - seen.h) / home.h, (seen.x - home.x) / home.w]
-    .map(v => Math.round(Math.max(0, v) * 1e6) / 1e4 + "%").join(" ") + ")";
+// the copy's cut, which keeps it to the part of the card's picture the card
+// shows (cardPictureSeen) as it leaves the card and comes back: two boxes round
+// it, each the layer's size, that cut off what they hold past their edges
+// (#picfull .picfull-cut). the cut's top left corner is the outer box's and its
+// bottom right corner the inner box's, and the copy stands in the inner one.
+// the boxes are only ever slid, and the copy slid and scaled, all three on one
+// time and curve, so the compositor moves the cut on the same frame as the
+// copy's zoom, the page busy or not. a cut animated as the copy's clip-path
+// waited on the page: a frame behind the zoom on every open and close, and for
+// as long as the page was busy, so a strip of the picture went missing as it
+// opened and one landed over the typing row as it closed
+function cardPictureCut(doc){
+  const outer = doc.createElement("div"), inner = doc.createElement("div");
+  outer.className = inner.className = "picfull-cut";
+  outer.appendChild(inner);
+  return [outer, inner];
 }
-const CARD_PICTURE_WHOLE = "inset(0% 0% 0% 0%)";
+// where the layer stands. the cut's boxes stand there where they are not slid,
+// and a cut of the whole layer cuts nothing
+function cardPictureFrame(layer){
+  const r = layer.getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+// the part two places share, or null where they share none
+function cardPictureMeet(a, b){
+  const l = Math.max(a.x, b.x), t = Math.max(a.y, b.y), r = Math.min(a.x + a.w, b.x + b.w), btm = Math.min(a.y + a.h, b.y + b.h);
+  return r > l && btm > t ? { x: l, y: t, w: r - l, h: btm - t } : null;
+}
+// the transforms that show the copy at `pic` cut to `cut`, a part of the layer
+// at `frame`: the outer box slid to the cut's top left corner, the inner one on
+// to its bottom right, and the copy, placed at `at` in the inner one, slid back
+// by what the two moved it and laid over `pic`. each is a straight blend of its
+// two ends on the way, as the cut and the copy are, so on every frame the cut
+// stands where the copy's zoom has got to
+function cardPictureCutAt(pic, cut, frame, at){
+  const dx = cut.x + cut.w - frame.x - frame.w, dy = cut.y + cut.h - frame.y - frame.h;
+  return ["translate(" + (cut.x - frame.x) + "px, " + (cut.y - frame.y) + "px)",
+    "translate(" + (cut.w - frame.w) + "px, " + (cut.h - frame.h) + "px)",
+    cardPictureOver({ x: pic.x - dx, y: pic.y - dy, w: pic.w, h: pic.h }, at)];
+}
+// the cut's boxes carried from one end to the other on `timing`, with the copy
+// (whose own motion the caller makes on the same timing)
+function cardPictureSlide(z, ends, timing){
+  z.slides = z.cut.map((box, i) => box.animate(ends.map(end => ({ transform: end[i] })), timing));
+}
 // the transform that lays the copy, placed at `to`, over `from`
 function cardPictureOver(from, to){
   return "translate(" + (from.x - to.x) + "px, " + (from.y - to.y) + "px) scale(" +
@@ -993,10 +1029,12 @@ function cardPictureHeld(z, r){
   return { x: axis(r.x, r.w, box.x, box.w), y: axis(r.y, r.h, box.y, box.h), w: r.w, h: r.h };
 }
 // the motion of the moment run out at once, so a gesture starts from where the
-// copy stands
+// copy stands, and the cut let go, so the copy is cut nowhere
 function cardPictureSettle(z){
   if (!z.grow) return;
   z.grow.finish(); z.grow.cancel(); z.grow = null;
+  for (const slide of z.slides || []) slide.cancel();
+  z.slides = null;
   z.dim.finish();
 }
 // the copy at r, there at once or, with `glide`, carried there from where it was
@@ -1162,21 +1200,25 @@ function openCardPicture(img, back){
   big.src = img.currentSrc || img.src; big.alt = img.alt; big.draggable = false;
   big.style.borderRadius = win.getComputedStyle(img).borderRadius;
   const from = cardPictureRect(img), seen = from && cardPictureSeen(img);
-  layer.appendChild(big);
+  const cut = cardPictureCut(doc);
+  cut[1].appendChild(big);
+  layer.appendChild(cut[0]);
   layer.classList.add("on");
   cardTopLayer(layer, img);
   const to = cardPictureFit(img.naturalWidth, img.naturalHeight, cardPictureBox(layer));
   cardPicturePlace(big, to);
   img.classList.add("picfull-from");
-  const z = cardPictureShown = { img, big, layer, veil, to, at: to, back, closing: false,
+  const z = cardPictureShown = { img, big, layer, veil, cut, to, at: to, back, closing: false,
     touch: null, drag: null, tapped: null };
-  // it stands at full size now; the transform carries it back over the card's
-  // picture, cut to the part of it the card shows, and lets go, which is what
-  // lands it exactly
+  // it stands at full size now; the transforms carry it back over the card's
+  // picture, cut to the part of it the card shows, and let go, which is what
+  // lands it exactly. on the way the cut opens out to the copy's own edges,
+  // which it meets as it lands. a picture the card shows none of is not cut
+  const frame = cardPictureFrame(layer);
+  const ends = [cardPictureCutAt(from || to, seen || frame, frame, to), cardPictureCutAt(to, seen ? to : frame, frame, to)];
   const timing = { duration: cardPictureStill(win) ? 0 : CARD_PICTURE_MS, easing: CARD_PICTURE_EASE, fill: "both" };
-  z.grow = z.opening = big.animate([
-    { transform: cardPictureOver(from || to, to), clipPath: seen ? cardPictureClip(seen, from) : CARD_PICTURE_WHOLE },
-    { transform: "none", clipPath: CARD_PICTURE_WHOLE }], timing);
+  cardPictureSlide(z, ends, timing);
+  z.grow = z.opening = big.animate(ends.map(end => ({ transform: end[2] })), timing);
   z.dim = veil.animate([{ opacity: 0 }, { opacity: CARD_PICTURE_VEIL }], timing);
   win.addEventListener("resize", refitCardPicture);
   return true;
@@ -1207,21 +1249,29 @@ function closeCardPicture(){
   // rest. a picture the card has drawn again since, or keeps out of sight, has
   // no place to come to, and the copy only fades where it is
   const home = cardPictureRect(z.img), seen = home && cardPictureSeen(z.img);
-  // the starting values are read above the cancels, which drop them to the
-  // sheet's. caught halfway out it turns round from where it is, and takes only
-  // the time it has spent getting there
-  const cs = win.getComputedStyle(z.big);
-  const start = { transform: cs.transform, clipPath: cs.clipPath && cs.clipPath !== "none" ? cs.clipPath : CARD_PICTURE_WHOLE, opacity: cs.opacity };
+  // the copy and its cut where the screen shows them now, read above the
+  // cancels, which drop them to where the sheet places them. caught halfway out
+  // it turns round from where it is, and takes only the time it has spent
+  // getting there. the cut sets off from no larger than the copy, so its edge is
+  // the copy's edge all the way back
+  const frame = cardPictureFrame(z.layer);
+  const shown = z.big.getBoundingClientRect(), tl = z.cut[0].getBoundingClientRect(), br = z.cut[1].getBoundingClientRect();
+  const pic = { x: shown.left, y: shown.top, w: shown.width, h: shown.height };
+  const cut = cardPictureMeet({ x: tl.left, y: tl.top, w: br.right - tl.left, h: br.bottom - tl.top }, frame);
+  const start = cardPictureCutAt(pic, cut && cardPictureMeet(cut, pic) || frame, frame, z.at);
+  const opacity = win.getComputedStyle(z.big).opacity;
   const dim = win.getComputedStyle(z.veil).opacity;
   const part = cardPictureTurn(z.grow === z.opening ? z.grow : null);
   const still = cardPictureStill(win);
   const timing = { duration: still ? 0 : CARD_PICTURE_MS * part, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow?.cancel(); z.dim.cancel();
-  z.grow = z.big.animate([start, seen ? { transform: cardPictureOver(home, z.at), clipPath: cardPictureClip(seen, home), opacity: 1 }
-    : { transform: start.transform, clipPath: start.clipPath, opacity: 0 }], timing);
+  for (const slide of z.slides || []) slide.cancel();
+  const end = seen ? cardPictureCutAt(home, seen, frame, z.at) : start;
+  cardPictureSlide(z, [start, end], timing);
+  z.grow = z.big.animate([{ transform: start[2], opacity }, { transform: end[2], opacity: seen ? 1 : 0 }], timing);
   z.dim = z.veil.animate([{ opacity: dim }, { opacity: 0 }], timing);
   const done = () => {
-    z.big.remove(); z.dim.cancel();
+    z.cut[0].remove(); z.dim.cancel();
     z.img.classList.remove("picfull-from");
     z.layer.classList.remove("on");
     cardTopLayerOff(z.layer);
@@ -1848,6 +1898,13 @@ function ticketGreen(b){
   if (frozen) greenKept.set(b, on);
   return on;
 }
+
+// a paused ticket: a handoff stopped the card's workers to write what carries their work to a new
+// conversation, which takes the work up by itself. the card stays green, the board holds its work clock
+// still (greenStop) and says since when it is paused (greenPaused), and the pages draw it as a ticket at
+// rest: the working green gone to fine stripes, a softer title, its clock standing beside a pause mark
+// (card-tokens.css). it is a green ticket in every other way, so every working rule stays for it
+function ticketPaused(b){ return ticketGreen(b) && (b.greenPaused || 0) > 0; }
 
 // a grey ticket: a message is waiting for the agent to pick it up
 function ticketQueued(b){ return queueState(b) === "queued"; }
@@ -5547,9 +5604,12 @@ function answeredPanel(room){
   if (typeof ResizeObserver !== "undefined"){
     panel.answWatch = new ResizeObserver(() => {
       if (fitAnswered(panel) && panel.answRoom) panel.answRoom();
+      sentStop(panel);
     });
     panel.answWatch.observe(panel.querySelector(".answstack"));
   }
+  // an opened sent bubble's cut is the lane that scrolls, and wears the board's fades
+  panel.querySelector(".answclip")?.addEventListener("scroll", () => sentBands(panel), { passive: true });
   return panel;
 }
 
@@ -5636,7 +5696,10 @@ function openAnswered(panel, open){
   // where the run starts: whatever the cut and its dissolve stand at now, mid
   // run included
   const from = clip.getBoundingClientRect().height;
-  const shadeFrom = answeredShade(panel);
+  let shadeFrom = answeredShade(panel);
+  // an open bubble that showed more below wears its dissolve from the first frame of the cut, so
+  // the last line never flashes to full ink when the mask comes off for the run
+  if (!open && sentLane(panel) && (parseFloat(clip.style.getPropertyValue("--downband")) || 0) > 0) shadeFrom = "1";
   // cutting back: how far the batch's own lane is scrolled, read before
   // anything is laid out again
   const lane = open ? null : answeredLane(panel);
@@ -5662,6 +5725,9 @@ function openAnswered(panel, open){
   panel.classList.toggle("open", open);
   // the column may have been resized while it stood open
   if (!open) fitAnswered(panel);
+  // an opening sent bubble in a large card's foot ends on a whole line of the room it is given,
+  // read before the run is measured so the run lands exactly there
+  if (open) sentStop(panel);
   const still = typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
   const to = clip.getBoundingClientRect().height;
@@ -5677,18 +5743,26 @@ function openAnswered(panel, open){
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
     panel.answCut = false;
+    sentBands(panel);
     return;
   }
-  const shadeTo = panel.classList.contains("more") && !open ? "1" : "0";
+  // an opening sent bubble that is still cut (more is past the room) holds its dissolve through
+  // the run, and the mask's foot fade takes over at the landing
+  // the two ends are read on screen and written as the cut's own height, in the sheet's pixels: the Mac
+  // board draws its stage smaller in a short window (1280 by 800 included), and ends written in the
+  // screen's pixels left the run short, so the bubble jumped the rest at its landing
+  const k = sheetScale(clip);
+  const shadeTo = panel.classList.contains("more") && !open ||
+    open && sentLane(panel) && clip.scrollHeight > to / k + 1 ? "1" : "0";
   // the words the lane had scrolled up, held where the reader saw them
   const words = lane === clip ? panel.querySelector(".answstack") : lane ? panel : null;
-  clip.style.height = from + "px";
+  clip.style.height = from / k + "px";
   clip.style.setProperty("--answ-shade", shadeFrom);
   if (words && off) words.style.transform = "translate3d(0, " + (-off) + "px, 0)";
   void clip.offsetWidth;   // the start values land untimed
   panel.answSpan = { from, to, band: null };
   panel.classList.add("motion");
-  clip.style.height = to + "px";
+  clip.style.height = to / k + "px";
   clip.style.setProperty("--answ-shade", shadeTo);
   if (words && off) words.style.transform = "";   // and down to the batch's head on the run
   // the room this run needs in place of what the measuring held, with the
@@ -5710,6 +5784,7 @@ function openAnswered(panel, open){
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
     panel.answCut = false;
+    sentBands(panel);
   };
   clip.addEventListener("transitionend", done);
   const timer = setTimeout(done, FOLD_TIMER_MS);
@@ -5772,6 +5847,90 @@ function answeredLane(panel){
   const seat = panel.parentNode;
   if (seat && seat !== panel.answView && seat.scrollTop > 0) return seat;
   return null;
+}
+
+// whether a panel is a waiting message in a large card's foot, where an opened one gives way
+// inside the seat and its cut is the lane (card-tokens.css, .pendwrap). the small card's seat is
+// the lane there, and has none of this
+function sentLane(panel){
+  return panel.classList.contains("sent") && !!panel.closest && !!panel.closest(".pendwrap");
+}
+
+// where an opened waiting message in a large card's foot ends. the seat may stand as tall as the
+// room under the title, so a message that fits shows whole; a longer one is cut at the foot of the
+// last line that stands whole in the room the seat gives it, written as --sent-stop, so no line is
+// ever sliced, and the lane's fades (sentBands) say there is more. a picture or a row of upload
+// squares counts as one box, and if none fits whole (a picture taller than the room) no stop is
+// written and the fade marks the cut. the room is read again when the card's foot changes size
+// (the seat's own watch, below) and when the column of messages does (answWatch), never on a
+// frame of a run: the stop is the height the run lands on
+function sentStop(panel){
+  const clip = panel.querySelector(".answclip");
+  if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
+  const seat = panel.closest(".pendwrap");
+  if (!panel.roomWatch && typeof ResizeObserver === "function"){
+    // the room: the seat, and the lane itself, since the room it is given moves with what stands
+    // beside it (the agent's sign leaving) while the seat is held at its cap and does not change
+    // size. writing the stop settles in one more read (the same room gives the same stop)
+    panel.roomWatch = new ResizeObserver(() => sentStop(panel));
+    panel.roomWatch.observe(seat);
+    panel.roomWatch.observe(clip);
+  }
+  const had = clip.style.getPropertyValue("--sent-stop");
+  const keep = clip.scrollTop;   // the reader's place, held through the read below
+  clip.style.removeProperty("--sent-stop");   // the room the seat gives it
+  const room = clip.clientHeight;
+  let stop = 0;
+  if (room && clip.scrollHeight > room + 1){
+    const down = clip.scrollTop;
+    const line = parseFloat(getComputedStyle(clip).lineHeight) || 0;
+    for (const box of answeredInk(clip.querySelector(".answstack"))){
+      if (box.edge) continue;
+      const foot = box.bottom + down;
+      if (foot <= room + .5 && foot > stop) stop = foot;
+    }
+    if (stop < line * 2 - .5 || stop >= room - .5) stop = 0;
+  }
+  const write = stop ? Math.round(stop * 100) / 100 + "px" : "";
+  if (write) clip.style.setProperty("--sent-stop", write);
+  else if (had) clip.style.removeProperty("--sent-stop");
+  if (clip.scrollTop !== keep) clip.scrollTop = keep;
+  sentBands(panel);
+}
+// the fades of an opened sent bubble's lane, the board's own pair
+function sentBands(panel){
+  const clip = panel.querySelector(".answclip");
+  if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
+  laneBands(clip);
+}
+
+// the ticket list's two bands for any lane that scrolls (tickBands): --upband is how far it has
+// scrolled and --downband how far it still can, each in whole pixels and capped at one line of the
+// panel's type (--answ-line), written on the lane itself, only when it changes. a remainder of a
+// pixel or less is none: the phone's heights are fractional, and a 1px fold between the lane and
+// its words is not more below. this feeds a mask and nothing else
+function laneBands(lane){
+  // one line of the panel's type in pixels: the cut's own line height (--answ-line is a calc
+  // the browser leaves as text), read off the first cut a seat holds
+  const probe = lane.classList.contains("answclip") ? lane : lane.querySelector(".answclip") || lane;
+  const fade = parseFloat(getComputedStyle(probe).lineHeight) || 0;
+  const rest = lane.scrollHeight - lane.clientHeight - lane.scrollTop;
+  const up = lane.scrollTop > 1 ? Math.min(Math.round(lane.scrollTop), fade) : 0;
+  const down = rest > 1 ? Math.min(Math.round(rest), fade) : 0;
+  if (up !== lane.bandUp){ lane.bandUp = up; lane.style.setProperty("--upband", up + "px"); }
+  if (down !== lane.bandDown){ lane.bandDown = down; lane.style.setProperty("--downband", down + "px"); }
+}
+// a seat that is itself the lane (the small card's two seats): its bands are read on its scroll,
+// when it changes size and when what it holds changes (a panel opening or being cut back)
+function armLaneBands(lane){
+  if (lane.bandArmed) return;
+  lane.bandArmed = true;
+  const read = () => laneBands(lane);
+  lane.addEventListener("scroll", read, { passive: true });
+  if (typeof ResizeObserver === "function") new ResizeObserver(read).observe(lane);
+  if (typeof MutationObserver === "function")
+    new MutationObserver(read).observe(lane, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  read();
 }
 
 // the room held under the answer while a panel over it is cut back, written on
@@ -5845,6 +6004,14 @@ function answeredText(m, put){
   return m && m.pend ? pendText(m.pend, words) : words;
 }
 
+// how many of the screen's pixels one of the sheet's own is drawn as: the Mac board scales its whole
+// stage to the window, so a size read on screen is that scale of the one the sheet lays out. 1 where
+// the two agree within half a pixel across the element's width
+function sheetScale(el, frame = el.getBoundingClientRect()){
+  const sheet = parseFloat(getComputedStyle(el).width);
+  return sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
+}
+
 // where the batch has ink: one box per line of text that has something on it,
 // and one per picture, player or rule, each measured down from the top of the
 // column of messages and stood on the whole line it sits in rather than on its
@@ -5867,10 +6034,8 @@ function answeredInk(stack){
   const cut = stack.closest(".answclip") || stack;
   const frame = cut.getBoundingClientRect();
   const top = frame.top;
-  // and in the sheet's own pixels, the ones its cut and its lines are counted in: the Mac board scales
-  // its whole stage to the window, and the screen's pixels are that scale of the sheet's
-  const sheet = parseFloat(getComputedStyle(cut).width);
-  const scale = sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
+  // and in the sheet's own pixels, the ones its cut and its lines are counted in
+  const scale = sheetScale(cut, frame);
   const range = document.createRange();
   const boxes = [];
   const wraps = stack.querySelectorAll(".codeblockwrap");
@@ -6556,6 +6721,7 @@ function dropAnswered(el, room){
   if (!el || !el.answ) return;
   el.answ.answRun = (el.answ.answRun || 0) + 1;   // a run still going lands on nothing
   if (el.answ.answWatch) el.answ.answWatch.disconnect();
+  if (el.answ.roomWatch) el.answ.roomWatch.disconnect();
   el.answ.remove();
   el.answ = null;
   el.answId = null;
@@ -6992,6 +7158,11 @@ function sentRoll(was, now, length){
     if (going !== was) Object.assign(going.style, { height:tall(was) + "px", overflow:"hidden" });
     go(stackOf(was), [{ transform:"translateY(0px)" }, { transform:"translateY(" + -way + "px)" }]);
     go(stackOf(now), [{ transform:"translateY(" + way + "px)" }, { transform:"translateY(0px)" }]);
+    // the arrow stays out of the roll: the bubble has one, and it is now's, as in the roll word by
+    // word below, where was is hidden whole. was kept its own, so a bubble cut on both sides of a
+    // change in width (a picture, then its words) showed two arrows side by side
+    const foot = was.querySelector(".answfoot");
+    if (foot) foot.style.visibility = "hidden";
     return { runs, total:length };
   }
   const pin = (copy, words) => {
@@ -8452,6 +8623,7 @@ function sentBubble(el, room){
 function sentDropPanel(panel){
   panel.answRun = (panel.answRun || 0) + 1;   // a run still going lands on nothing
   if (panel.answWatch) panel.answWatch.disconnect();
+  if (panel.roomWatch) panel.roomWatch.disconnect();
   panel.remove();
 }
 
@@ -8630,14 +8802,18 @@ function sentReword(el, panel, was){
       else sentCoalesce(el);
     }
   };
-  // the bubble is itself again the frame after the run's last one is drawn
+  // the bubble is itself again the frame after the run's last one is drawn.
+  // WebKit gives a run's time rounded to the microsecond, so a run whose length
+  // has more places than that can stop a hair short of it: there the time
+  // alone never reached the end, and the layer stood over the bubble for good.
+  // a run that has finished has ended
   const clock = runs[0];
   const step = () => {
     raf = 0;
     if (over) return;
     if (!panel.isConnected || stillMotion()){ land(); return; }
     const t = typeof clock.currentTime === "number" ? clock.currentTime : 0;
-    raf = requestAnimationFrame(t >= ink.total ? land : step);
+    raf = requestAnimationFrame(t >= ink.total || clock.playState === "finished" ? land : step);
   };
   raf = requestAnimationFrame(step);
 }
@@ -9891,72 +10067,6 @@ const CARD_MOTION = ".answered:is(.motion, .sentflight, .coalesce, .markin, .mar
 function cardsMoving(){
   return typeof document !== "undefined" && typeof document.querySelector === "function" &&
     !!(document.querySelector(CARD_MOTION) || document.querySelector(".turnsheet"));
-}
-
-// ---- a still copy, for the fade between projects ---------------------------------------
-// both pages fade the project being left out over the one arriving, and the
-// one being left is the same set of boxes the new one is drawn into, so what
-// fades out is a copy of it taken just before the switch. a copy keeps the
-// markup and none of what lives beside it, so the typed text and a drawing are
-// carried over by hand, and the scroll is carried once the copy is on the
-// page (settle). a framed page is left out, since a copy would load and run
-// it a second time, and a player is told not to fetch or play anything. the
-// copy takes no click, no key and no focus. noIds takes every id off it, for
-// a copy that stands somewhere the page's own ids could find it.
-// leave names elements inside it that are not drawn, which the copy leaves
-// out with all they hold. the board passes its hidden cards: on a board of a
-// thousand cards they are nearly every element of the stage, and copying them
-// and reading each one's scroll was most of a switch's time. only the boxes on
-// the way down to a left-out element are copied one level at a time; every
-// other part is copied whole in one call, as before
-function stillCopy(el, { noIds = false, leave = null } = {}){
-  const out = new Set(leave || []), open = new Set();
-  for (const n of out){
-    const way = [];
-    let p = n.parentNode;
-    while (p && p !== el && !open.has(p)){ way.push(p); p = p.parentNode; }
-    if (!p) continue;   // not inside el: nothing of it is in the copy anyway
-    open.add(el);
-    for (const w of way) open.add(w);
-  }
-  // live and dup are the copied elements and their copies, in the same order
-  const live = [], dup = [], scrolls = [];
-  const copyOf = node => {
-    if (!open.has(node)){
-      const b = node.cloneNode(true);
-      if (node.nodeType === 1){
-        live.push(node); dup.push(b);
-        for (const x of node.querySelectorAll("*")) live.push(x);
-        for (const x of b.querySelectorAll("*")) dup.push(x);
-      }
-      return b;
-    }
-    const b = node.cloneNode(false);
-    live.push(node); dup.push(b);
-    for (let c = node.firstChild; c; c = c.nextSibling) if (!out.has(c)) b.appendChild(copyOf(c));
-    return b;
-  };
-  const copy = copyOf(el);
-  copy.inert = true;
-  copy.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < live.length; i++){
-    const a = live[i], b = dup[i];
-    if (a.scrollTop || a.scrollLeft) scrolls.push([b, a.scrollTop, a.scrollLeft]);
-    if (noIds) b.removeAttribute("id");
-    if (a.tagName === "TEXTAREA" || a.tagName === "INPUT"){ b.value = a.value; b.checked = a.checked; }
-    else if (a.tagName === "CANVAS"){ try { b.getContext("2d").drawImage(a, 0, 0); } catch (err) {} }
-    else if (a.tagName === "IFRAME"){
-      const stub = document.createElement("div");
-      stub.className = b.className;
-      stub.style.cssText = b.style.cssText;
-      b.replaceWith(stub);
-    } else if (a.tagName === "VIDEO" || a.tagName === "AUDIO"){
-      b.removeAttribute("autoplay");
-      b.preload = "none";
-      b.muted = true;
-    }
-  }
-  return { copy, settle(){ for (const [n, top, left] of scrolls){ n.scrollTop = top; n.scrollLeft = left; } } };
 }
 
 // ---- the page turn -----------------------------------------------------------------------
@@ -12311,17 +12421,46 @@ function makeCardSpinner(){
   spin.dataset.f = SPIN_FRAMES[0];
   return spin;
 }
-function setCardSpinner(spin, on){
-  if (!spin || spin.classList.contains("on") === on) return;
-  if (on){
-    const id = spinCardId(spin);
-    if (id) cardPaint(spin, spinGlyph(id));
-    spinCards.add(spin);
-  } else spinCards.delete(spin);
+// the class a paused ticket's fades run by (.pausing, .waking), taken off again once they have run
+const pauseTimers = new WeakMap();
+function pauseMotion(el, kind, ms){
+  const running = pauseTimers.get(el);
+  if (running) clearTimeout(running);
+  el.classList.remove("pausing", "waking");
+  el.classList.add(kind);
+  pauseTimers.set(el, setTimeout(() => {
+    pauseTimers.delete(el);
+    el.classList.remove(kind);
+  }, ms));
+}
+// a paused ticket's fades take longest on the title and the clock, which turn to the softer ink over 780 ms
+// after 273 ms, so the class stays a little longer than that
+const PAUSE_ROW_MS = 1200;
+function pauseRowMotion(row, kind){
+  if (!stillMotion()) pauseMotion(row, kind, PAUSE_ROW_MS);
+}
+// a paused card's clock stands still in a pale green (card-tokens.css, .paused), with no mark beside it: the
+// pale digits alone show the pause, and a pause or a wake is a cut of colour, so nothing in the bar moves or
+// changes width. a clock that goes out keeps its pale as it fades. the screen reader says "Paused" where the
+// clock said "working"
+function setCardSpinner(spin, on, paused = false){
+  if (!spin) return;
+  const wasOn = spin.classList.contains("on"), wasPaused = spin.classList.contains("paused");
+  const pause = on ? paused : wasOn && wasPaused;
+  if (wasOn === on && wasPaused === pause) return;
+  if (wasOn !== on){
+    if (on){
+      const id = spinCardId(spin);
+      if (id) cardPaint(spin, spinGlyph(id));
+      spinCards.add(spin);
+    } else spinCards.delete(spin);
+  }
   // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
   const turn = () => {
     spin.classList.toggle("on", on);
     spin.setAttribute("aria-hidden", on ? "false" : "true");
+    spin.classList.toggle("paused", pause);
+    spin.setAttribute("aria-label", pause ? "Paused" : "working");
   };
   if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
 }

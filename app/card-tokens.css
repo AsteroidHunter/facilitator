@@ -185,9 +185,11 @@
    clock, which would veil its green to a pale one, so the clock is lifted over
    that seat and reads the app's green whole in every section.
    its digits are as tall as the marks beside them are drawn: --clock-digit-h is
-   the mean of the cloud's, the moon's and the cross's drawn heights (11.25, 9 and
-   7.5 at --bar-mark 10), and the face's digits stand .745 of its size (a flat 1,
-   4 or 7 at .73, a round 0, 3 or 6 at .76), so --clock-size is that over .745.
+   .96 of --bar-mark (9.6 at 10), where the cloud, the moon and the cross stand
+   11.25, 9 and 7.4 tall at 10, so the mean of any three of the four marks (the
+   sun's is 11.75), which the board's test reads in each section, is 9.2 to 10.7
+   and 9.6 is within its reach in all four; the face's digits stand .745 of its size
+   (a flat 1, 4 or 7 at .73, a round 0, 3 or 6 at .76), so --clock-size is that over .745.
    they are tabular, so they never jump, and the room a longer clock needs is
    taken from the history control's, which stands at the right end of the bar, the
    marks on the clock's right moving right by as much as it is wider than a seat.
@@ -202,7 +204,12 @@
    the moon's in deferred and the cross's in done. its first digit's room, --clock-lsb,
    and its last digit's, --clock-rsb, are .08em for all ten, set by measuring the drawn
    gap at every first and last digit and window size, so a clock's gap and the marks'
-   differ by about half a pixel at most, which is the pixel the page is drawn on.
+   differ by about half a pixel, which is the pixel the page is drawn on. two things
+   no margin takes out: a mark is drawn on a whole pixel, so two gaps in the row can
+   differ by up to a pixel (the marks' own gaps too), and a clock that starts with a
+   1 stands further from the mark before it (.88 on the Mac, 1.19 on the phone), as
+   San Francisco's tabular 1 stands in the middle of a figure's width; the picked
+   mock draws both the same way, so the margin is not cut for a 1.
    a clock takes its seat's whole column and the marks stand one gap from it, as from
    each other (the margins are set below, with the gap) */
 .cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--sans);
@@ -251,6 +258,84 @@
 .topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}
 .dockbtn svg, .arcbtn svg, .xbtn::before, .xbtn::after{transition:opacity var(--spin-fade) var(--gentle)}
 
+/* ---- a paused card (the look picked on 20261202, "Hatched") ----------------- */
+/* a handoff stops a card's workers for a moment to write what carries their work to a new
+   conversation, which takes the work up by itself. the card stays green and its work clock
+   stands still (the board holds it, greenStop), and the pages draw the card at rest: a ticket
+   white with fine diagonal stripes in the working green, its title and its stopped clock in a
+   softer ink, and the clock's own time beside a pause mark in the working green, with no edge,
+   frame, ring or shade the other tickets lack, and nothing down its left side. the open card
+   has no mark: its clock's digits turn a pale green (--paused-clock, the working green 32 percent
+   over white, as the picked "Pale when paused" mixes it) and the colon holds steady, so the pale
+   digits alone show the pause and nothing in the bar moves or changes width. every value of the
+   look is here and nowhere else, so the look can be swapped in one place.
+   the ticket's mark is the pause mock's two round-cornered bars (a 10 by 12 box, bars 3.6 wide, corners
+   1.2) drawn as a mask in the working green. it is as tall as the digits are drawn: a round digit
+   (0, 3, 6, 8, 9) stands .728 of the size in San Francisco from the foot of its curve to the top of
+   its own, a flat one (1, 4, 7) .7046 from the baseline, and the screen draws a box on its own pixels
+   (a mark of .7046 came out a whole pixel under the digits on a 2x screen, measured by drawing it
+   on the real card), so the mark takes the round digit's .728 and stands at the digits' ink. it is
+   one --pause-gap, the mock's 4 at a 12.5 clock, from the digits' ink: the margin is that gap less
+   the room the digit next to it leaves at that side (--pause-lsb of a first digit, measured in the
+   face at weight 600 and 400), which a 1 leaves more of. it stands before the time on a ticket
+   (.tage::before, the digits keep their place at the row's right edge), so pausing and waking move
+   nothing but the mark. it is not a control: the work restarts by itself. a screen reader says
+   "Paused" before the time, from the mark's alternative text, and the card's clock is labelled
+   "Paused" (card-logic.js setCardSpinner)
+   the motion is the picked "fade" at speed 1, base 600 ms: pausing, the green goes out over 780 ms with
+   the stripes already under it, the title and the clock turn to the softer ink over 780 ms
+   after 273 ms, and the mark comes in over 300 ms after 150 ms; waking, the green comes back over
+   the stripes in 600 ms, the mark goes in 300 ms and the title and clock come back in 300 ms. the
+   open card's clock changes colour as a cut.
+   the green is the top layer of the ticket's own background, --pg, so it covers the stripes and
+   the row's whole box, edge strip included. the pages add .pausing or .waking for a card seen
+   working on the list's last draw, and take it off when the fades have run, so a page's first
+   draw and a card changed while off screen draw at rest, and with reduced motion on each
+   change is a cut */
+@property --pg{syntax:"<color>"; inherits:false; initial-value:transparent}
+:root{
+  --paused-ink:#85827B; --paused-green:#2F6B3C; --paused-fill:#F3FFF0;
+  --paused-clock:color-mix(in srgb, var(--paused-green) 32%, #fff);
+  --paused-stripes:repeating-linear-gradient(135deg, rgba(47,107,60,.09) 0 1px, transparent 1px 7px);
+  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Crect width='3.6' height='12' rx='1.2'/%3E%3Crect x='6.4' width='3.6' height='12' rx='1.2'/%3E%3C/svg%3E");
+  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 10 / 12); --pause-gap:.32em; --pause-lsb:.06em;
+}
+.trow.working.paused, .trow.working.waking{
+  background-image:linear-gradient(var(--pg), var(--pg)), var(--paused-stripes), linear-gradient(#fff, #fff);
+  background-origin:border-box;
+}
+.trow.working.paused .ttl{color:var(--paused-ink)}
+.trow.working.paused .tmeta .tage{color:var(--paused-ink)}
+.cardspin.timed.paused{color:var(--paused-clock)}
+.trow.working.paused .colon.off, .cardspin.timed.paused .colon.off{color:inherit}
+.trow.working.paused .tage::before, .trow.working.waking .tage::before{
+  content:""; content:"" / "Paused";
+  display:inline-block; vertical-align:baseline; flex:none;
+  width:var(--pause-w); height:var(--pause-h); margin-right:calc(var(--pause-gap) - var(--pause-lsb));
+  background:var(--paused-green);
+  -webkit-mask:var(--pause-mark) right center / var(--pause-w) var(--pause-h) no-repeat;
+  mask:var(--pause-mark) right center / var(--pause-w) var(--pause-h) no-repeat;
+}
+.trow.working.pausing{animation:pause-green 780ms ease}
+.trow.working.pausing .ttl{animation:pause-title 780ms ease 273ms backwards}
+.trow.working.pausing .tmeta .tage{animation:pause-age 780ms ease 273ms backwards}
+.trow.working.pausing .tage::before{animation:pause-tick-in 300ms ease 150ms backwards}
+.trow.working.waking{animation:wake-green 600ms ease forwards}
+.trow.working.waking .ttl, .trow.working.waking .tmeta .tage{animation:wake-ink 300ms ease backwards}
+.trow.working.waking .tage::before{animation:pause-tick-out 300ms ease forwards}
+@keyframes pause-green{from{--pg:var(--paused-fill)}}
+@keyframes wake-green{to{--pg:var(--paused-fill)}}
+@keyframes pause-title{from{color:var(--ink)}}
+@keyframes pause-age{from{color:var(--sub)}}
+@keyframes wake-ink{from{color:var(--paused-ink)}}
+@keyframes pause-tick-in{from{opacity:0; width:0; margin-right:0}}
+@keyframes pause-tick-out{to{opacity:0; width:0; margin-right:0}}
+@media (prefers-reduced-motion: reduce){
+  .trow.working.pausing, .trow.working.pausing :is(.ttl, .tage, .tage::before),
+  .trow.working.waking :is(.ttl, .tage), .trow.working.waking .tage::before{animation:none}
+  .trow.working.waking{animation:none; --pg:var(--paused-fill)}
+}
+
 /* The sun, the cloud and the moon are drawn --chip-scale times --bar-mark; the
    cross is drawn as it always was, its bars --bar-mark long and --cross-t thick.
    each stands in a seat of --bar-sq, the rectangle a hover or a press paints, the
@@ -275,7 +360,7 @@
    in the glyph's own 11 units (stroke 1.5, the path ending 1 in from the side) */
 .topbar{
   --chip-w:calc(var(--bar-mark) * var(--chip-scale)); --mark-u:calc(var(--chip-w) / 24);
-  --clock-digit-h:calc(var(--bar-mark) * .925); --clock-size:calc(var(--clock-digit-h) / .745);
+  --clock-digit-h:calc(var(--bar-mark) * .96); --clock-size:calc(var(--clock-digit-h) / .745);
   --clock-rsb:.08em; --clock-lsb:.08em; --clock-lift:.04em; --cross-ink:.384;
   --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);
   --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r));
@@ -741,6 +826,29 @@
 }
 /* the room for the word is read by the sign under the newest bubble too (below) */
 .sentsign{--answ-tag:calc(17 * var(--u))}
+/* the air under a card's title is the air under the panel of the person's
+   messages, as the eye reads it. under a panel the eye sees the white from its
+   grey to the answer's first letters: the room the word stands in (--answ-tag),
+   the seat's step (--sp-s) and the head of the answer's first line down to its
+   tall letters (about two fifths of the answer's size). the same white stands under
+   the title, from the title's lowest letters (about a twelfth of its size above
+   the foot of its line) to whatever comes first: the panel, a picture, a cut
+   batch or the answer's own words. the answer's scroller opens with that white,
+   less the body's own air under the title (--titleair) and the title's foot, as
+   --first-gap. an answer with nothing over it takes just that, and its first
+   line's own head makes up the rest; a panel stands a head lower
+   (--first-gap-panel), since it has none of its own. every part is a measure of
+   the face at its size, so the white is the same on every card, at every window
+   height and text size, and nothing about the card moves it. each page puts the
+   gap on its scroller as the scroller's own padding, where the answer's snap
+   counts it. the card's foot reads the same three measures, so an opened
+   waiting message, which may stand as tall as the room under the title, never
+   stands closer to it than the panel over the answer does */
+.replyview, .pendwrap{
+  --answ-tag:calc(17 * var(--u));
+  --first-gap:calc(var(--answ-tag) + var(--sp-s) - var(--titleair) - var(--title-size) * .08);
+  --first-gap-panel:calc(var(--first-gap) + var(--reply-size) * .39);
+}
 .answered.gap{--answ-peek:calc(var(--answ-line) * 3)}
 /* the cut. a batch longer than the preview shows its first lines and dissolves
    into the panel's own grey over the last line of them, and an opened
@@ -899,9 +1007,18 @@
    it and cut it back. what is its own is its seat, which each page gives it,
    how far it may open, and how it comes in. its preview is the panel's over
    the answer, the cut above.
-   open, a long batch stops at --sent-cap, which each large card writes as the
-   room the panel may take over the answer, and the rest scrolls inside the cut.
-   a surface that writes none gives the panel a seat that scrolls instead.
+   open, in a large card's foot (.pendwrap) the bubble gives way inside a seat
+   that may stand as tall as the room under the title, so a message that fits
+   shows whole and the cut is the one lane that scrolls. a longer one ends on
+   a whole line (--sent-stop, written by card-logic.js, the foot of the last
+   line that stands whole in the room) and dissolves at both edges under the
+   board's own ramp, the one the ticket list's sections wear: --upband is how
+   far the cut has scrolled and --downband how far it still can, one line of
+   the bubble's type deep at most. no mask is drawn on a run. the small card
+   keeps its own seat as the lane (index.html, #magic2) and wears the same
+   ramp on the seat. every give-way rule here is scoped to .pendwrap: in the
+   small card's seat, which holds the other waiting bubble too, they shrank
+   the open bubble to a line.
    a local send flies from the typing field to a bubble of its own in
    card-logic.js over 650ms: a box that starts as the typing field moves
    sideways, setting off on the first frame, then up, and compresses from the
@@ -914,7 +1031,35 @@
    whole way. A send without measurable field geometry uses the small rise and
    fade below.
    Only a send changes the fold's timing; a manual fold keeps its own run. */
-.answered.sent.open .answclip{max-height:var(--sent-cap, none); overflow-y:auto; overscroll-behavior:contain}
+.pendwrap .answered.sent.open{
+  display:flex; flex-direction:column; flex:0 1 auto;
+  min-height:calc(var(--answ-pad-y) + var(--answ-line) * 2 + var(--answ-strip));
+}
+.pendwrap .answered.sent.open .answclip{
+  flex:0 1 auto; min-height:calc(var(--answ-line) * 2);
+  max-height:var(--sent-stop, none); overflow-y:auto; overscroll-behavior:contain;
+}
+.pendwrap .answered.sent.open .answfoot{flex:none}
+.pendwrap .answered.sent.open:not(.motion) .answclip{
+  -webkit-mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+    rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+    rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+    rgba(0,0,0,0) 100%);
+  mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+    rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+    rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+    rgba(0,0,0,0) 100%);
+}
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
 .answered.arrive, .answmsg.arrive{animation:answarrive var(--answ-come) var(--sent-ease)}
@@ -2354,6 +2499,11 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    (m.html) so the room is its whole screen inside the safe areas */
 #picfull .picfull-room{position:absolute; inset:var(--picfull-inset, var(--sp-inset) 0);
   width:var(--picfull-w, calc(100% - 2 * var(--sp-inset))); margin:0 auto}
+/* the two boxes that cut the copy on its way out of the card and back
+   (cardPictureCut): each the layer's size and cutting off what it holds past its
+   edges, so standing where they are placed they cut nothing; slid, the outer
+   one's top left corner and the inner one's bottom right are the cut's */
+#picfull .picfull-cut{position:absolute; inset:0; overflow:hidden}
 #picfull .picfull-img{position:absolute; display:block; max-width:none; max-height:none; margin:0;
   transform-origin:0 0; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none}
 

@@ -1170,7 +1170,8 @@ class Moves(unittest.TestCase):
     def orchestrator(self, board=None, binder=False, lane="demo", name=NAME):
         self.recorded = []
         record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: self.recorded.append(fields),
-                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None)
+                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None,
+                                 start_no_card_turn=lambda lane: None, end_no_card_turn=lambda lane: None)
         owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
                                 record=record, events=[], woken=[])
         owner.note = owner.notes.append

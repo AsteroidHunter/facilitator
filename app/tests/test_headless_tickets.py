@@ -1,4 +1,4 @@
-"""Hidden tickets, the board's half (server.py, "hidden tickets"; operator_link.py's
+"""Headless tickets, the board's half (server.py, "headless tickets"; operator_link.py's
 door), driven through the board's own application with the lane's clock in the
 test's hands.
 
@@ -191,9 +191,11 @@ class Tickets(unittest.TestCase):
         self.assertEqual(self.agent("POST", "/reply", f"box={bid}", text)[0], 200)
         time.sleep(0.005)
 
-    def live(self, cards=(), turns=None, events=None, project="facilitator", waiting=None):
+    def live(self, cards=(), turns=None, events=None, project="facilitator", waiting=None, paused=None):
         self.seq += 1
         body = {"run": RUN, "seq": self.seq, "cards": list(cards)}
+        if paused is not None:
+            body["paused"] = list(paused)
         if turns is not None:
             body["turns"] = list(turns)
         if events is not None:
@@ -632,6 +634,37 @@ class Tickets(unittest.TestCase):
         self.live([])
         self.assertEqual((self.desk()["greenTs"], self.phone()["greenTs"]), (0, 0))
 
+    def test_an_omni_tickets_request_clock_holds_with_its_paused_host_and_counts_on_when_it_is_listed_again(self):
+        self.say("Phase one.")
+        self.live(["m1"])
+        stamp = self.card("m1")["green_ts"]
+        self.assertEqual(self.ticket("h1")["green_ts"], stamp)
+        with S._lock:
+            S._ticket("h1")["green_sum"] = 3600
+            S._save()
+        # the host's workers were stopped for a handoff: the host stays green with its clock held, and so does the
+        # request, whose stretch is closed into its total
+        self.live([], paused=["m1"])
+        host, request = self.card("m1"), self.ticket("h1")
+        self.assertGreater(host["green_paused"], 0)
+        self.assertNotIn("green_ts", request)
+        self.assertAlmostEqual(request["green_sum"], 3600, delta=5)
+        for reading in (self.desk(), self.phone()):
+            self.assertEqual((reading["greenStop"], reading["greenPaused"]), (host["green_paused"], host["green_paused"]))
+            self.assertAlmostEqual(reading["greenTs"], host["green_paused"] - 3600, delta=5, msg="the held request total")
+        # the new conversation's worker is on it again
+        self.live(["m1"])
+        self.assertAlmostEqual(self.ticket("h1")["green_ts"], time.time(), delta=5)
+        self.assertEqual((self.desk()["greenStop"], self.desk()["greenPaused"]), (0, 0))
+
+    def test_a_turn_ticket_is_never_paused_and_a_ticket_named_paused_is_left_alone(self):
+        tid = self.make()
+        self.live([tid])
+        self.live([], paused=[tid])
+        t = self.ticket(tid)
+        self.assertFalse(t.get("flag"), "a ticket in paused was kept green: notes name real cards only")
+        self.assertEqual(self.card("m2").get("green_paused", 0), 0)
+
     def test_as_same_joins_the_request_the_board_opened_to_the_one_before(self):
         self.say("Phase one.")
         self.live(["m1"])
@@ -917,7 +950,7 @@ class Tickets(unittest.TestCase):
         self.assertIsNotNone(self.ticket(self.card("m1")["request"]))
 
     def test_an_operator_that_sends_no_tickets_still_gets_omni_request_tickets(self):
-        """An operator from before hidden tickets lists cards alone: the board opens requests by itself."""
+        """An operator from before headless tickets lists cards alone: the board opens requests by itself."""
         self.say("Phase one.")
         self.live(["m1"])                                # its list, with no ticket in it
         self.assertEqual(self.ticket("h1")["host"], "m1")

@@ -119,7 +119,7 @@ function fnSource(signature: string){
 }
 const SOURCE = [
   line("const GRID = "), line("const onStar = "), line("const REGION_SEL = "),
-  fnSource("function regionId(el)"), fnSource("function layoutSource()"),
+  fnSource("function regionId(el)"), line("let regionMain = "), fnSource("function regionEls()"), fnSource("function layoutSource()"),
   fnSource("function applySavedLayout()"),
   "this.apply = project => { activeProject = project; applySavedLayout(); };",
 ].join("\n");
@@ -129,13 +129,15 @@ const IDS = ["main", "rail", "tickets", "magic1", "magic2", "magic3", "magic4", 
 function board(saved: Record<string, string>){
   const writes: unknown[][] = [], propertyCalls: unknown[][] = [];
   const els = IDS.map(id => ({
-    id: id === "main" ? "" : id, tagName: id === "main" ? "MAIN" : "DIV",
+    id: id === "main" ? "" : id, tagName: id === "main" ? "MAIN" : "DIV", isConnected: true,
     style: { left: "", top: "", width: "", height: "",
       setProperty: (...args: unknown[]) => propertyCalls.push(args) },
     classList: { toggle: () => {}, add: () => {} },
   }));
   const sandbox: DefaultPlayerSandbox = {
-    document: { body: { dataset: {}, classList: { add: () => {} } }, querySelectorAll: () => els },
+    document: { body: { dataset: {}, classList: { add: () => {} } },
+      querySelector: (sel: string) => (sel === "main" ? els[0] : null),
+      getElementById: (id: string) => els.find(el => el.id === id) || null },
     settingsStore: { getItem: k => (k in saved ? saved[k] : null),
       setItem: (...a) => writes.push(a), removeItem: (...a) => writes.push(a) },
     regionHidden: () => false, fileNavBoxes: () => false, buildHandles: () => {}, fitStage: () => {}, seatPagePill: () => {},

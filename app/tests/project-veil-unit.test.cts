@@ -389,7 +389,7 @@ test("the board's veil starts once a folder is chosen and a new project is to be
   const after = code.slice(begun);
   assert.match(after, /!px\?\.ok \|\| !pr\?\.id\)\{\s*\/\/[^\n]*\n[^\n]*\n\s*veil\.end\(\);\s*projNote\(folderRefusal/, "a refusal takes the veil away before it says why");
   assert.match(after, /veil\.step\(1\);/);
-  assert.match(after, /boardFadeLand\(fade\);[\s\S]*?veil\.ready\(\);\s*\} finally \{/, "Ready once the new lane is drawn");
+  assert.match(after, /await poll\(\);[^\n]*\n[\s\S]*?veil\.ready\(\);\s*\} finally \{/, "Ready once the new lane is drawn");
   assert.equal(after.match(/await poll\(\)/g)!.length, 1, "no reading is waited for past the lane drawn");
   assert.match(after, /\} finally \{\s*veil\.end\(\);\s*\}/, "whatever way it ends, the veil is taken away");
 });

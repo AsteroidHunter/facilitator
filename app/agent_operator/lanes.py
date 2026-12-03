@@ -328,7 +328,8 @@ it (moved_off). One that is off gets the mark alone. The lane's next card or
 reminder then starts a new conversation, on the agent the record names unless
 the agent model setting asks for the other one, model, mode and effort set up
 as for any new one, and its first message is what the agent is (INTRO),
-PREVIOUS_LINE, the text, then the card. After a restart the text is read from doc; with neither, the mark is
+PREVIOUS_LINE, the text, the project's lessons file (the folder's lessons.md: its text with its word count and
+path, or a line saying there is none yet and where to make it; Orchestrator._lead), then the card. After a restart the text is read from doc; with neither, the mark is
 cleared, with a line in the log, and the lane goes on with its conversation. The
 record stays on the previous conversation (its session, name, model, effort and
 past_sessions as they were) until a turn of the new one ends well, with
@@ -538,7 +539,12 @@ turn tells the conversation its code name, that the new conversation is given
 only the doc it writes and none of the project's earlier ones, which stay in the
 folder (cards.HANDOFF_EARLIER), asks for exactly that file and for
 the person's frontmatter with [[handover]] in its links (cards.handoff_text),
-and only that file counts. No handoff starts, with a line in the log once each
+and only that file counts. The folder also holds the project's lessons file (lessons.md, LESSONS, 0600):
+the person's complaints about how the agent works, understood with their intent and not in their words, which
+the agent revises each time the person corrects it, and at most cards.LESSONS_WORDS words. The handoff message
+gives its text and word count (_lessons_file; the operator never cuts or refuses it, and a file it cannot read
+is none), the instructions have the writer bring it up to date first and end the doc with a "## Lessons"
+section copying it, and the log line of a kept doc says its word count. No handoff starts, with a line in the log once each
 time the conversation becomes due, and with one line the project's next reply
 ends with, once (cards.NO_HANDOFF_LINE, through the agent's Notice), when the
 agent was not given the folder (one that
@@ -606,7 +612,11 @@ file name in its brief, which ties that worker to the note's card, a
 /worker-card call made first still winning (_note_card); Codex, whose adapter
 reports a spawned worker by its thread and path alone, is asked to call
 /worker-card first, as before (cards.woken_text, Orchestrator._wake_up). That turn holds no
-claim and is not recorded as a card's turn: nothing of it is posted (its
+claim and is not recorded as a card's turn, but the record counts it open until it
+ends (no_card_turns, which mid_turn reads, as it does for the messages below that tie workers
+to cards and tell of work that ended for no card), and the operator is not quiet from the doc's
+end until that start (Lanes.hand_off, nothing_running), so a newer operator waits to replace this
+one, which would end the conversation with the message lost: nothing of it is posted (its
 blocked steps go under the cards of its notes, below), it turns no card green, a request for the
 person's OK in it is asked on an Omni ticket as any request with no card's
 turn is, and work it started that ends after it tied to no card is only logged.
@@ -1090,7 +1100,7 @@ several (_note_card, _tie_to_note), unless it has a card of its own already (a
 later run's); any other
 keeps the card of its turn or cycle, as before, found as it ends, and for a
 blocked step of it once the gather is over, except one with no card of its turn or
-cycle that the person sees, which is tied to a hidden ticket (below). A subagent that ended before
+cycle that the person sees, which is tied to a headless ticket (below). A subagent that ended before
 the board answered keeps the card of its turn until it did, and takes the
 named card then, unless a cycle of the agent's own answered its end first,
 which is posted where it was before any call (_Result.later). A Codex
@@ -1109,12 +1119,12 @@ old card drops off it after LIVE_SETTLE seconds, and the call answers once the
 board was told the new one (Lanes.live_flush). Refused, with nothing changed, for
 a worker that does not run here and an agent that is not this lane's.
 
-Hidden tickets. A subagent never runs tied to nothing: one that starts in a message of
+Headless tickets. A subagent never runs tied to nothing: one that starts in a message of
 the operator's own with no card attached (the handoff turn, the switch turn, the turn that
 brings workers to a close, the one that tells of background work, the first message of a
 conversation woken after its handoff, the message about untied workers, the one about work
 that ended and no card is known for), in a turn Claude Code runs by itself that answers no
-card (a cycle), or with no turn and no cycle open, is tied to a hidden ticket the board
+card (a cycle), or with no turn and no cycle open, is tied to a headless ticket the board
 keeps for that turn (POST /headless, cards.new_ticket, once for each turn under one
 operation id however often it is asked, on the binder's thread: _ticket_for), when the board
 named no card for it, the agent did not move it, no earlier run of it has a card, and no note
@@ -1171,6 +1181,18 @@ that are on it only for workers a network drop killed (_dropped) and that nothin
 names; the list carries them as waiting, and a change in them alone sends a list at once.
 The board keeps those cards green and holds their time, which counts again once the agent
 carries the workers on.
+
+Paused for a handoff. A worker stopped for a handoff leaves its card off the list (it is no longer running),
+which would hand the card to the person. The list therefore carries a second set, paused: the cards of the
+handoff's notes (the record's handoff, while its stage is one of PAUSE_STAGES) and, once the new conversation
+answered, the record's paused field, less the cards whose work runs (they are listed), the card a request for
+the person's OK is asked on, headless tickets, and each card a worker other than the stopped ones was tied to since
+the notes were made (Orchestrator.note_work, Lanes._pause_worked): that card is in ordinary hands for good. The
+board keeps a paused card green underneath and holds its time; the pages draw it paused. The new conversation's
+first turn that ends (the wake turn with its ties message, or the first card's turn that carried the notes)
+clears the field (Orchestrator._pause_over), so a card the new conversation did not take up goes to the person
+then; an operator that finds the field set after a restart clears it at the end of its next turn. The operator's
+end keeps sending the last paused set. An older board ignores the field.
 
 A server's count. On a paired server (Lanes.door) the sender also counts, on the server's own
 clock, the seconds each card's agent works (the third set of live_split: a worker running or
@@ -1304,6 +1326,7 @@ import queue
 import re
 import socket
 import secrets
+import ssl
 import stat
 import threading
 import time
@@ -1379,6 +1402,7 @@ ENDED_KEPT = 50                 # ended workers whose result waits to be posted 
 BINDINGS_KEPT = 500             # subagents whose card the agent named are remembered, the newest (_bindings)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
 NETWORK_TRY = 5                 # seconds one try at connecting to an agent's own server may take (Lanes._network_back)
+ANSWER_TRY = 10                 # seconds the server then has to answer the try's TLS opening (reachable)
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
 MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operator starts (see the top of this file)
@@ -1393,6 +1417,9 @@ UPDATE_RETRY_GAPS = (120, 300, 600, 900)    # seconds from an update copy's fail
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
 OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "model_id", "effort", "mode", "follows",
               "usage", "introduced", "told", "handoff", "workers", "cut_off_workers", "held_cards")
+# the stages of a lane's handoff in which the cards of its notes are paused (the list's paused set, Lanes._paused_for)
+PAUSE_STAGES = ("due", "winding", "writing", "written", "fresh due")
+PAUSED_MOST = 500               # cards one list's paused set holds at most (the board's LIVE_WORK_MAX)
 HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
                                 # it takes and answers its cards exactly as before (a test turns it off)
@@ -1421,6 +1448,9 @@ HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn u
 HANDOFF_INSTRUCTIONS = "handoff-instructions.md"   # Facilitator's own handoff instructions, in the operator's folder
 HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane for its project's handoff docs
                                 # (handoff_folder), which can hold more of the project's files later
+LESSONS = "lessons.md"          # in each lane's handoffs folder: the project's lessons file, the person's complaints about how
+                                # the agent works understood with their intent, which the agent keeps up to date each
+                                # time (cards.LESSONS_WORDS words at most); no handoff, list or note name is it
 HANDOFF_MOC = "handover.md"     # in each lane's handoffs folder: the list of its handoff docs (handoff_folder,
                                 # list_doc), the map of content each doc's frontmatter links as [[handover]]
 HANDOFF_MOC_MOST = 1024 * 1024  # bytes of the largest handover.md a line is added to
@@ -1599,7 +1629,10 @@ class Record:
         except (OSError, ValueError):
             return []
         items = data.get("agents") if isinstance(data, dict) else None
-        return [e for e in items or [] if isinstance(e, dict) and isinstance(e.get("lane"), str)]
+        found = [e for e in items or [] if isinstance(e, dict) and isinstance(e.get("lane"), str)]
+        for e in found:
+            e.pop("no_card_turns", None)    # a turn an earlier run had open is over with that run
+        return found
 
     def _save(self):
         try:
@@ -1669,6 +1702,29 @@ class Record:
                     self._save()
                     return
 
+    def start_no_card_turn(self, lane):
+        """A turn of a message with no card attached is open now (_Hand.counted): one count for each open one,
+        which mid_turn reads, since such a turn is in no card's working list."""
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane:
+                    entry["no_card_turns"] = (entry["no_card_turns"] if _whole(entry.get("no_card_turns"))
+                                              and entry["no_card_turns"] > 0 else 0) + 1
+                    self._save()
+                    return
+
+    def end_no_card_turn(self, lane):
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane and _whole(entry.get("no_card_turns")):
+                    left = entry["no_card_turns"] - 1
+                    if left > 0:
+                        entry["no_card_turns"] = left
+                    else:
+                        del entry["no_card_turns"]
+                    self._save()
+                    return
+
 
 def mid_turn(folder):
     """The lanes of the agents the record in this folder says are in the middle of
@@ -1677,7 +1733,9 @@ def mid_turn(folder):
     handoff turn under way (the record's handoff says writing: that turn has
     no card, and the card turn that made the conversation due has ended), or
     its workers paused for the handoff (winding: their notes are in the record
-    and the doc is not yet asked for), which a restart would end. Read off the
+    and the doc is not yet asked for), or a turn of a message with no card
+    attached under way (no_card_turns: the first message of a conversation
+    woken after its handoff, say), which a restart would end. Read off the
     file, so another process can ask it: the next version of the operator,
     deciding whether it may replace this one, which it does only once none is
     named (update.mid_turn holds the same rule for a server's update)."""
@@ -1688,14 +1746,14 @@ def mid_turn(folder):
     items = data.get("agents") if isinstance(data, dict) else None
     return [e["lane"] for e in items or []
             if isinstance(e, dict) and isinstance(e.get("lane"), str) and e.get("state") == "running"
-            and (e.get("working") or e.get("workers") or e.get("cut_off_workers")
+            and (e.get("working") or e.get("workers") or e.get("cut_off_workers") or e.get("no_card_turns")
                  or _stage(e) in ("winding", "writing"))]
 
 
 # ---- one orchestrator -----------------------------------------------------------------
 
 def _shown_card(card):
-    """The card as the person sees it: None for a hidden ticket (cards.is_ticket), the card itself otherwise. A
+    """The card as the person sees it: None for a headless ticket (cards.is_ticket), the card itself otherwise. A
     worker tied to a ticket is treated as one with no card wherever a card decides what is posted, told or asked:
     nothing is posted on a ticket, since the board shows the person none."""
     return None if cards.is_ticket(card) else card
@@ -1717,7 +1775,9 @@ class _Hand:
     whose wake is True);
     result is the _Result such a message's answer is posted as (_tell_late), else None;
     workers are the record's cut-off workers (cut_off_workers) this hand-over or message tells of,
-    which the record lets go once its turn has ended."""
+    which the record lets go once its turn has ended. counted: the record counts its turn open
+    (Record.start_no_card_turn, which mid_turn reads) until _finished, as a message with no card
+    attached has no card whose working list holds it."""
 
     def __init__(self, claim, mine, text):
         self.claim, self.card, self.mine, self.text = claim, claim["box"], mine, text
@@ -1731,9 +1791,10 @@ class _Hand:
         self.resend = False
         self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
         self.recorded = True    # its turn is open in the record; not for a message that only tells (_tell_filed)
+        self.counted = False    # its turn is counted open in the record, as one with no card is (_count_open)
         self.wake = False       # the first message of a conversation woken after its handoff (_wake_up)
-        self.kind = None        # what a message with no card is, for its hidden ticket (wake, ties, unplaced)
-        self.ticket = None      # the hidden ticket a subagent started in it with no card is tied to, once made
+        self.kind = None        # what a message with no card is, for its headless ticket (wake, ties, unplaced)
+        self.ticket = None      # the headless ticket a subagent started in it with no card is tied to, once made
         self.ticket_op = None   # the operation id the ticket is asked under, so a retry makes one (_ticket_for)
         self.sent = 0           # the number of the last message sent for it, in the order the operator sent them
         self.finished = False
@@ -1823,7 +1884,7 @@ class _Binding:
         self.moved = False      # the agent moved the subagent to a card since (Orchestrator.move_worker): that one stays
         self.note = None        # the card of the handoff note whose file name the subagent's brief holds, or None
         self.worker = None      # the code name the subagent's start names its worker by (_worker_name), or None
-        self.tag = None         # the tag of the turn or cycle it started in, or None: whose hidden ticket it is tied to
+        self.tag = None         # the tag of the turn or cycle it started in, or None: whose headless ticket it is tied to
         self.task = None        # its ID (a Claude Code worker's task, Codex's thread), or None
 
 
@@ -1834,7 +1895,7 @@ class _HandoffTurn:
     writes. words: the person answered a request for an OK in it with words,
     which stop it; stopped: why the operator stopped it, or None; uncounted: it
     was stopped for the plan's limit, which counts no try. kind says which turn it is (handoff, switch,
-    wind-down, background, helper), for the hidden ticket a subagent started in it is tied to (ticket, made once
+    wind-down, background, helper), for the headless ticket a subagent started in it is tied to (ticket, made once
     for the operation id ticket_op)."""
 
     def __init__(self, kind="handoff"):
@@ -1880,7 +1941,7 @@ class Orchestrator:
         self._sending = threading.Lock()    # one message sent at a time, numbered in that order (_prompt, _Hand.sent)
         self._sent = 0
         self._worker_card_known = True  # False once the board did not know the ask (404, or a door's 403)
-        self._tickets_known = True      # False once the board did not know the ask for a hidden ticket (_ticket_for)
+        self._tickets_known = True      # False once the board did not know the ask for a headless ticket (_ticket_for)
         self._ticket_lock = threading.Lock()    # one ticket asked for at a time, on the binder's thread
         self._loose = _HandoffTurn("loose")     # the stand-in tag of a subagent that starts with no turn and no cycle
                                                 # open: only holds its ticket, never sent
@@ -1983,6 +2044,10 @@ class Orchestrator:
         self._paused_runs = {}          # a paused worker's ID -> when the run that paused started (_worker_started)
         self._pause_refs = {}           # a paused worker's ID -> {run, card, ref, answered, ready}: its card's last reply
                                         # as read at the pause, which its real end is measured against (_read_paused)
+        self._tied_now = {}             # the key of each worker running at the last look (live_split) -> the cards it is
+                                        # tied to, for the cards of workers the handoff's notes do not name (note_work)
+        self._pause_stale = False       # brought back from a record whose paused field was set: the next turn that ends
+                                        # clears it (_pause_over)
 
     # -- starting
     def start(self, table, previous=None, wake=None, notes=None):
@@ -2092,12 +2157,21 @@ class Orchestrator:
         """A turn of a conversation started from a handoff ended well (with
         end_turn, the agent not failing): the record moves to it, the previous
         conversation's id goes to past_sessions, and fresh is cleared. Nothing
-        for any other conversation."""
+        for any other conversation. True when the record moved. The record's paused field then names the cards
+        of the handoff's notes that no other worker was tied to, still paused until the turn that follows
+        (_pause_over)."""
         with self._pending_lock:
             entry = self._pending
             if entry is None:
-                return
+                return False
             before = self.owner.record.get(self.lane) or {}
+            # the cards of the notes of the workers stopped for the handoff stay paused, less the cards a worker
+            # other than those took up since, until this conversation's first turn that ends (_pause_over)
+            worked = set(getattr(self.owner, "pause_worked", lambda lane: ())(self.lane))
+            paused = [card for card in dict.fromkeys(card for _, card, _ in _note_list(_notes(before.get("handoff")))
+                                                     if isinstance(card, str) and card)
+                      if card not in worked and not cards.is_ticket(card)] \
+                if _stage(before) in PAUSE_STAGES else []
             past = [x for x in before.get("past_sessions") or [] if isinstance(x, str)]
             old = before.get("session")
             if isinstance(old, str) and old != entry["session"] and old not in past:
@@ -2109,12 +2183,15 @@ class Orchestrator:
             if before.get("no_doc_for") is not None or before.get("no_doc_why") is not None:
                 # a new conversation has not failed to write a doc
                 fields["no_doc_for"] = fields["no_doc_why"] = None
+            if paused or before.get("paused") is not None:
+                fields["paused"] = paused or None       # a record that never paused a card says nothing of it
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
         self.owner.note("a new conversation started from a handoff answered its first card, so the record moved to "
                         "it (%s, lane %s, session %s); the previous conversation (session %s) is kept as a past one"
                         % (self.agent, self.lane, entry["session"], old))
+        return True
 
     def _own(self):
         """This conversation's record fields: the lane's record, or the ones kept
@@ -2276,6 +2353,8 @@ class Orchestrator:
         if told_of is not None and os.path.realpath(told_of) == self.folder:
             told_of = None
         self._moved_from = told_of
+        # cards a handoff paused are still named in the record: the next turn that ends sets them free (_pause_over)
+        self._pause_stale = bool(entry.get("paused"))
         self.owner.record.update(self.lane, state="running", reason=None, folder=self.folder, moved_from=told_of)
         restored = self._restore_ended(entry, ended)
         self._go()
@@ -2843,6 +2922,7 @@ class Orchestrator:
         self._wake_left = tuple(left)
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._count_open(hand)      # its turn is no card's: a replacement of the operator waits for it as for a card's
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
@@ -2881,7 +2961,7 @@ class Orchestrator:
         loose, tied = [], set()
         for key, one in running:
             card = _shown_card(self._card_for(key, one.get("id"), one["tag"], wait=True))
-            if card is None:        # a worker tied to a hidden ticket counts as tied to no card
+            if card is None:        # a worker tied to a headless ticket counts as tied to no card
                 if one["tag"] is hand:
                     loose.append((one.get("name"), one.get("path") or one.get("id")))
             else:
@@ -2897,6 +2977,7 @@ class Orchestrator:
         told.kind = "ties"
         with self._handed_lock:
             self._open_hands.add(told)
+        self._count_open(told)
         try:
             turn = self._prompt(told, told.text)
         except acp.AcpError as problem:
@@ -2984,10 +3065,17 @@ class Orchestrator:
                 elif steps:
                     self.owner.note("auto mode blocked %d step(s) in a message with no card (lane %s); nothing was "
                                     "posted for them" % (len(steps), self.lane))
+                # the cards of the handoff's notes are paused until the new conversation's first turn ends: the wake
+                # turn when no ties message follows it, else that message's, or the first message that moves the record
+                over = hand.kind == "ties"
                 if turn.stop_reason == "end_turn":
-                    self._answered()        # a conversation started from a handoff: the record moves to it
+                    moved = self._answered()        # a conversation started from a handoff: the record moves to it
                     if hand.wake:
-                        self._check_ties(hand, turn)
+                        over = self._check_ties(hand, turn) is None
+                    elif moved:
+                        over = True
+                if over:
+                    self._pause_over()
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
@@ -3000,6 +3088,8 @@ class Orchestrator:
                 self._let_go(hand)
                 if hand.recorded:
                     self.owner.record.end_turn(self.lane, hand.card)
+                if self._pause_stale:
+                    self._pause_over()      # brought back with cards paused: this turn is the next that ended
 
     def _unfold(self, hand, turn):
         """A message about work that ended for a card (hand.result) whose turn
@@ -3291,7 +3381,7 @@ class Orchestrator:
 
     def _wait_turn(self, hand, turn):
         """turn, once it ended (acp.Turn.wait). A turn that failed because the network dropped (acp.network_lost,
-        an agent's own error) is not a failed agent: once a connection to the agent's own server works again
+        an agent's own error) is not a failed agent: once the agent's own server answers again (reachable)
         (_network_back) the same message is sent again for hand, under the same claim, with what happened
         (cards.network_text), as often as the network drops. Any other error, and a drop that was over by the
         first look, is raised as it is, for the ordinary failure path."""
@@ -3314,12 +3404,12 @@ class Orchestrator:
         return acp.network_lost(kind, error)
 
     def _network_back(self, waiting="an agent's turn waits for it"):
-        """After a turn failed on a dropped network: False when a first try at connecting to the agent's own
-        servers (agents.own_servers: its entry's, or those its own settings name) works at once, or when they
-        cannot be known, so the failure is an ordinary one; else waits, on BACKOFF's steps and with no end but
-        the operator's own, until a try works and returns True; False when the operator ends first. Workers a
-        drop killed wait here too before the agent is told of them (_tell_dropped). waiting: what waits, for the
-        log line."""
+        """After a turn failed on a dropped network: False when a first try at the agent's own servers (reachable:
+        a connection, then an answer to a TLS opening; agents.own_servers: its entry's, or those its own settings
+        name) works at once, or when they cannot be known, so the failure is an ordinary one; else waits, on
+        BACKOFF's steps and with no end but the operator's own, until a try works and returns True; False when
+        the operator ends first. Workers a drop killed wait here too before the agent is told of them
+        (_tell_dropped). waiting: what waits, for the log line."""
         servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
                                      self.folder)
         if not servers or any(reachable(one) for one in servers):
@@ -3426,7 +3516,8 @@ class Orchestrator:
     def _lead(self, intro):
         """(the lines to put above the next card, what to record as told): what
         the agent is, with its code name, when intro says it is not told yet
-        (intro_text, then the handoff's line and text); else, from the record's
+        (intro_text, then the handoff's line and text, then the project's lessons
+        file, when the agent was given the handoffs folder); else, from the record's
         told ({name, day}), the code names given in a line, a rename, or a new
         day's date code, each only once (TOLD_NAMES, TOLD_RENAMED, TOLD_DAY).
         (None, None) when it was told it all."""
@@ -3437,6 +3528,8 @@ class Orchestrator:
             text = intro_text(self.project, self.lane, name, day)
             if previous is not None:
                 text += "\n\n" + previous_line(was) + "\n\n" + previous.strip()
+            if self.handoffs is not None:
+                text += "\n\n" + cards.lessons_standing(*_lessons_file(self.handoffs))
             return text, told
         known = self._own().get("told")
         if not (isinstance(known, dict) and isinstance(known.get("name"), str) and isinstance(known.get("day"), str)):
@@ -3472,9 +3565,20 @@ class Orchestrator:
             self._open_hands.discard(hand)
             if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
                 self._kept = None
+        if hand.counted:
+            hand.counted = False
+            self.owner.record.end_no_card_turn(self.lane)
         self._work_event("turn", "ended", hand.card)
         self._live()
         self._let_go_if_quiet()
+
+    def _count_open(self, hand):
+        """The turn of a message with no card attached, which no card's working list holds, is open in the record
+        until _finished: the agent counts as in the middle of a turn (mid_turn), so a newer operator waits to replace
+        this one, which would end the conversation (an agent with nothing open is not brought back, _reload) and lose
+        the message. Not for a message that only tells (_tell_filed), whose card's answer is posted already."""
+        hand.counted = True
+        self.owner.record.start_no_card_turn(self.lane)
 
     def _finish(self, hand, first):
         card, mine = hand.card, hand.mine
@@ -3535,8 +3639,10 @@ class Orchestrator:
             if self.stopping.is_set():
                 return
             self._card_went_through(card)
-            if turns and turns[-1].stop_reason == "end_turn":
-                self._answered()        # a conversation started from a handoff answered: the record moves to it
+            if turns and turns[-1].stop_reason == "end_turn" and self._answered():
+                # a conversation started from a handoff answered: the record moves to it, and the cards of the notes
+                # it carried (its first card's message) that no worker was tied to are the person's now
+                self._pause_over()
             if unreached is not None:
                 self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
                 self._post_later(hand.claim, mine, turns, hand.taken + cards.steps_of(turns))
@@ -3571,6 +3677,8 @@ class Orchestrator:
             if not self.stopping.is_set():
                 self._let_go(hand)
                 self.owner.record.end_turn(self.lane, card)
+                if self._pause_stale:
+                    self._pause_over()      # brought back with cards paused: this turn is the next that ended
                 self.nudge()        # a setting that waited for this turn is taken before the next card
 
     def _post_later(self, claim, mine, turns, steps=()):
@@ -3700,7 +3808,7 @@ class Orchestrator:
         explanation = self._explanation(request) if boxed else None
         if request.done.is_set() or self.stopping.is_set():
             return
-        card = _shown_card(self._worker_card(getattr(request, "worker", None)))   # a hidden ticket's worker has none
+        card = _shown_card(self._worker_card(getattr(request, "worker", None)))   # a headless ticket's worker has none
         if card is not None:
             with self._handed_lock:
                 kept = self._kept[0] if self._kept is not None else None
@@ -4181,7 +4289,7 @@ class Orchestrator:
         cards.attach_steps). A board that does not take steps (an older one) is
         given their lines as a reply of their own, kept as the operator's own
         (_mark_own), unless the lane holds the card now. The steps are kept for
-        the card's next reply when the board cannot take them. A hidden ticket
+        the card's next reply when the board cannot take them. A headless ticket
         is no card: nothing is posted on it."""
         if cards.is_ticket(card):
             self.owner.note("auto mode blocked %d step(s) in a message with no card; nothing was posted for them "
@@ -4300,13 +4408,13 @@ class Orchestrator:
 
         running is the cards with work really running now, for a server's count of the time its agent works on each
         card: a worker (running or paused), a card being told of an end, late work, a command after its turn, the
-        hidden ticket of an open turn and the card of every turn still running (claim turns and message turns
+        headless ticket of an open turn and the card of every turn still running (claim turns and message turns
         alike). Not a result that only waits to be posted, not a worker that only waits for the internet and not a
         turn that ended whose reply waits to be posted: none of those is work on bob's side of the link."""
         if self.stopping.is_set():
             return set(), set(), set()
         self._reconcile()
-        live, running, dropped, asking = set(), set(), set(), None
+        live, running, dropped, asking, tied = set(), set(), set(), None, {}
         with self._ask_lock:
             for key, one in self._workers.items():
                 with self._bind_lock:
@@ -4318,6 +4426,8 @@ class Orchestrator:
                     both = {card} | set(self._also_cards(key, one))
                     live.update(both)
                     running.update(both)
+                    tied[key] = both
+            self._tied_now = tied
             live.update(r.card for r in self._results
                         if r.state in ("pending", "posting") and r.card is not None and r.later is None)
             dropped.update(one["card"] for one in self._dropped)
@@ -4331,7 +4441,7 @@ class Orchestrator:
             live.update(h.card for h in self._open_hands if h.mine is None and h.recorded and not h.finished)
             running.update(h.card for h in self._open_hands if h.card and h.open())
         client = self.client
-        # the hidden ticket of every turn open now (a subagent started in a message with no card made one): green
+        # the headless ticket of every turn open now (a subagent started in a message with no card made one): green
         # while the turn runs, and while a worker tied to it does (above)
         tickets = self._open_tickets()
         live.update(tickets)
@@ -4346,6 +4456,35 @@ class Orchestrator:
         for each in (live, waiting, running):
             each.discard(asking)
         return live, waiting, running
+
+    def note_work(self, note_keys):
+        """{key: the cards it is tied to} of each worker running at the last look (live_split) whose key is none of
+        note_keys, the keys of the workers the lane's handoff stopped (its notes): a worker that is not one of those.
+        A card such a worker runs on is in ordinary hands from then on and is never paused for the handoff again
+        (Lanes._paused_for)."""
+        with self._ask_lock:
+            tied = dict(self._tied_now)
+        return {key: set(cards_of) for key, cards_of in tied.items() if key not in note_keys}
+
+    def asking_card(self):
+        """The card a request for the person's OK is asked on now, or None."""
+        with self._ask_lock:
+            return self._asking.card if self._asking is not None else None
+
+    def _pause_over(self):
+        """The first turn that ends of a conversation that answered after a handoff (or, for one brought back from a
+        record whose paused field was set, the next turn that ends): the record's paused field is cleared, so the
+        cards it names that no worker took up turn to the person with the next list. Nothing while the operator is
+        ending (a quit keeps the pause), nothing when the field is not set."""
+        self._pause_stale = False
+        if self.stopping.is_set():
+            return
+        if (self.owner.record.get(self.lane) or {}).get("paused") is None:
+            return
+        self.owner.record.update(self.lane, paused=None)
+        self.owner.note("the cards paused for the handoff of lane %s are no longer paused: the conversation's first "
+                        "turn ended" % self.lane)
+        self._live()
 
     def replies_seen(self, replies):
         """The board's answer to a list of cards with work running names the last reply of each card it took
@@ -4385,7 +4524,7 @@ class Orchestrator:
         return turns | self._open_tickets()
 
     def _open_tickets(self):
-        """The hidden tickets of the turns open now (a tag's ticket, made when a subagent started in it with no card).
+        """The headless tickets of the turns open now (a tag's ticket, made when a subagent started in it with no card).
         A cycle's is not among them: the client keeps no handle on the open cycle, so it is green while its workers
         run."""
         open_tags = getattr(self.client, "open_tags", None)
@@ -4469,7 +4608,7 @@ class Orchestrator:
             work, self._late_work, self._late_gathering = self._late_work, [], False
             for card, title, status in work:
                 if cards.is_ticket(card):
-                    # a hidden ticket is no card: its work is told as work with no card known, never counted in
+                    # a headless ticket is no card: its work is told as work with no card known, never counted in
                     # _telling and never falling to the agent's most recent card
                     unplaced.append((title, status))
                     continue
@@ -4561,6 +4700,7 @@ class Orchestrator:
         hand.kind = "unplaced"
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._count_open(hand)
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
@@ -4577,7 +4717,7 @@ class Orchestrator:
     # -- workers: subagents in the background, and what the agent writes when one ends (see the top of this file)
     def _card_of(self, tag):
         """The card a turn's or a cycle's tag is for: a hand-over's card, a
-        cycle's once it was found, else the tag's hidden ticket when a subagent
+        cycle's once it was found, else the tag's headless ticket when a subagent
         started in it with no card made one (self._loose standing in for no tag at
         all), else None."""
         card = tag.card if isinstance(tag, (_Hand, acp.Cycle)) else None
@@ -4587,7 +4727,7 @@ class Orchestrator:
 
     @staticmethod
     def _ticket_kind(tag):
-        """What a hidden ticket made for this tag is called on the board: the kind of a handoff-like turn, a
+        """What a headless ticket made for this tag is called on the board: the kind of a handoff-like turn, a
         message's own kind (wake, ties, unplaced) or "message", "cycle" for a cycle of the agent's own, else "loose"
         (a subagent started with no turn and no cycle open)."""
         if isinstance(tag, _HandoffTurn):
@@ -4645,7 +4785,7 @@ class Orchestrator:
         if not self._worker_card_known or (binding.worker is None and info.get("kind") == "task"):
             # no board to ask, or a Claude Code start that names no worker (one the agent's call cannot be for): it
             # takes nothing, so the call made for the worker that is yet to start stays. One that no note tied is
-            # for its turn's hidden ticket, which the binder asks for, so it is done when that is
+            # for its turn's headless ticket, which the binder asks for, so it is done when that is
             self._tie_to_note(info.get("id") or info.get("task"), binding)
             if self._needs_ticket(binding):
                 self._binds.put(("ticket", key, binding.task, binding))
@@ -4769,11 +4909,11 @@ class Orchestrator:
             self._record_workers()
         elif card is None:
             self._tie_to_note(task, binding)     # no call was made: the note its brief names, if any
-            self._tie_to_ticket(task, binding)   # and with none, the hidden ticket of its turn
+            self._tie_to_ticket(task, binding)   # and with none, the headless ticket of its turn
 
-    # -- hidden tickets: a subagent never runs tied to no card (see "Hidden tickets" at the top of this file)
+    # -- headless tickets: a subagent never runs tied to no card (see "Headless tickets" at the top of this file)
     def _needs_ticket(self, binding):
-        """Whether a subagent that started has no card the person sees and so is to be tied to a hidden ticket: the
+        """Whether a subagent that started has no card the person sees and so is to be tied to a headless ticket: the
         board keeps tickets (_tickets_known), no card was named for it, the agent did not move it, no earlier run of it
         has a card (_task_cards), and the tag of the turn it started in has none (_shown_card: a card's turn needs
         none; a tag that already has its ticket still passes, and _ticket_for hands that ticket back with no call to
@@ -4789,7 +4929,7 @@ class Orchestrator:
         return _shown_card(self._card_of(binding.tag)) is None
 
     def _ticket_for(self, tag):
-        """The hidden ticket of a tag, made when none is: no tag (no turn and no cycle open) is self._loose. Asked of the
+        """The headless ticket of a tag, made when none is: no tag (no turn and no cycle open) is self._loose. Asked of the
         board once for each tag, under one operation id however often it is sent (so a try that failed on a lost
         answer makes no second one) and tried twice on a failure; on the binder's thread, one at a time
         (_ticket_lock). A tag whose card is a ticket already (the message that tells of cut-off workers whose card
@@ -4811,13 +4951,13 @@ class Orchestrator:
                     ticket, known = cards.new_ticket(self.api, self.lane, self._ticket_kind(tag), tag.ticket_op)
                 except cards.BoardError as problem:
                     if attempt:
-                        self.owner.note("could not ask the board for a hidden ticket for a subagent started in a "
+                        self.owner.note("could not ask the board for a headless ticket for a subagent started in a "
                                         "message with no card (%s); it stays tied to no card (lane %s)"
                                         % (problem, self.lane))
                     continue
                 if not known:
                     self._tickets_known = False
-                    self.owner.note("the board keeps no hidden tickets, so a subagent started in a message with no "
+                    self.owner.note("the board keeps no headless tickets, so a subagent started in a message with no "
                                     "card stays tied to no card, as before (lane %s)" % self.lane)
                     return None
                 break
@@ -4828,7 +4968,7 @@ class Orchestrator:
         return ticket
 
     def _tie_to_ticket(self, task, binding):
-        """Tie a subagent to the hidden ticket of the turn it started in, when no card was named for it
+        """Tie a subagent to the headless ticket of the turn it started in, when no card was named for it
         (_needs_ticket): as for a card the board gave, so every lookup by its key or ID finds it (_named_card), a
         later run of it keeps it, and the record holds it (_record_workers). True when it was tied. Nothing is posted
         on the ticket when the worker ends: the agent is told its work ended with no card known (_settle_ends)."""
@@ -4846,14 +4986,14 @@ class Orchestrator:
                 self._task_also.pop(task, None)
                 while len(self._task_cards) > BINDINGS_KEPT:
                     self._task_cards.pop(next(iter(self._task_cards)))
-        self.owner.note("tied a subagent started in a message with no card to that message's hidden ticket (lane %s)"
+        self.owner.note("tied a subagent started in a message with no card to that message's headless ticket (lane %s)"
                         % self.lane)
         self._record_workers()
         return True
 
     def _tie_cycle_workers(self, cycle):
         """A cycle of the agent's own ended with no card the person sees found for it: each subagent started in it
-        that no card was named for is tied to a hidden ticket now (the binder's "ticket" job), the one the cycle's
+        that no card was named for is tied to a headless ticket now (the binder's "ticket" job), the one the cycle's
         card is when that is a ticket (a hand-back of a ticket worker's report), else a ticket of the cycle's own. A
         cycle whose card was found leaves them to it, as before tickets (_cycle_ended)."""
         cycle.over = True
@@ -4969,7 +5109,7 @@ class Orchestrator:
                 named = binding.card if binding is not None and binding.card is not None else \
                     self._task_cards.get(task) if task else None        # (_named_card, whose lock this holds)
                 before = None if waiting else (named if named is not None else self._card_of(one["tag"]))
-                before = _shown_card(before)        # a worker tied to a hidden ticket has no card to leave: null
+                before = _shown_card(before)        # a worker tied to a headless ticket has no card to leave: null
                 kept = set(self._task_also.get(task or key, ()))
                 keep = (({before} if before is not None else set()) | kept) - {card} if also else set()
                 if before == card and keep == kept:
@@ -5260,7 +5400,7 @@ class Orchestrator:
             elif _shown_card(result.card) is not None:
                 result.ref, answered = self._ref_since(result.card, result.since)
             else:
-                answered = False        # no card, or a hidden ticket: there is no reply to read
+                answered = False        # no card, or a headless ticket: there is no reply to read
             if answered:
                 self.owner.note("the agent posted on the card itself in a worker's hand-back, so nothing more is "
                                 "posted (lane %s)" % self.lane)
@@ -5325,7 +5465,7 @@ class Orchestrator:
             # it handed back the report of a worker that has no result waiting (one that only paused, say): the
             # workers it started are for that worker's card, as the runbook says
             cycle.card = self._handed_card(cycle.handed)
-        self._tie_cycle_workers(cycle)      # none found: what it started is tied to a hidden ticket, as for any message
+        self._tie_cycle_workers(cycle)      # none found: what it started is tied to a headless ticket, as for any message
         if cycle.card is not None:
             with self._ask_lock:
                 launched = any(one["tag"] is cycle for one in self._workers.values())
@@ -5354,7 +5494,7 @@ class Orchestrator:
             return
         by_card = {}
         for result in mine:
-            if _shown_card(result.card) is not None:     # one with no card, or a hidden ticket, is told to the agent
+            if _shown_card(result.card) is not None:     # one with no card, or a headless ticket, is told to the agent
                 by_card.setdefault(result.card, []).append(result)      # (_settle_ends)
         for card, results in by_card.items():
             live = self._take_results(results)
@@ -5460,7 +5600,7 @@ class Orchestrator:
         since (the agent's own, say); and only while nothing waits on the card
         and the lane does not hold it, as new words mean the text is not
         posted: the card's next hand-over then says so (_take_held). Tries
-        until the board answers or the agent is stopped. A hidden ticket is no
+        until the board answers or the agent is stopped. A headless ticket is no
         card: nothing is posted on it, and its results are dropped."""
         with self._results_cv:
             live = [r for r in results if r.state == "posting"]
@@ -5522,7 +5662,7 @@ class Orchestrator:
                 self._held_cards.add(held)
             if telling:
                 for result in moved:
-                    result.told = _shown_card(result.card)      # a hidden ticket's end is told as one with no card
+                    result.told = _shown_card(result.card)      # a headless ticket's end is told as one with no card
                 for card in {r.told for r in moved if r.told is not None}:
                     self._telling[card] = self._telling.get(card, 0) + 1
             self._results = [r for r in self._results if r.state in ("pending", "posting")]
@@ -5982,7 +6122,7 @@ class Orchestrator:
         return max(1, min(wait, int(self._look_at - acp.clock()) + 1))
 
     def _network_up(self):
-        """Whether a connection to the agent's own servers (agents.own_servers) can be made now; True when they
+        """Whether the agent's own servers (agents.own_servers) answer now (reachable); True when they
         cannot be known."""
         servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
                                      self.folder)
@@ -6149,7 +6289,8 @@ class Orchestrator:
         tag = _HandoffTurn("handoff")
         try:
             turn = self.client.start_prompt(cards.handoff_text(filled, percent, instructions, path, _day(now()), left,
-                                                               name=self.name), tag=tag)
+                                                               name=self.name, lessons=_lessons_file(handoffs)),
+                                           tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, tries, "the turn could not be sent (%s)" % _short(problem))
             self._fail(str(problem))
@@ -6185,9 +6326,10 @@ class Orchestrator:
         with self._handoff_lock:
             self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": tries,
                                       **({"notes": notes} if notes else {})})     # the notes wake the new conversation
-        self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes) in the project's handoffs folder"
-                        % (self.lane, os.path.basename(path), len(text.encode("utf-8"))))
+        self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes; %s) in the project's handoffs folder"
+                        % (self.lane, os.path.basename(path), len(text.encode("utf-8")), _words_note(handoffs)))
         _owner_only(path)
+        _owner_only(os.path.join(handoffs, LESSONS))     # the lessons file is this account's alone too
         for one in notes:
             _owner_only(one["path"])        # the notes it names are this account's alone too
         self.owner.list_doc(self.lane, path)
@@ -6231,7 +6373,8 @@ class Orchestrator:
         tag = _HandoffTurn("switch")
         try:
             turn = self.client.start_prompt(cards.switch_text(label, instructions, path, _day(now()), left,
-                                                              name=self.name), tag=tag)
+                                                              name=self.name, lessons=_lessons_file(handoffs)),
+                                          tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, 1, "the turn could not be sent (%s)" % _short(problem))
             self._fail(str(problem))
@@ -6267,10 +6410,11 @@ class Orchestrator:
         with self._handoff_lock:
             self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": 1,
                                       "switch": agent})
-        self.owner.note("the agent of lane %s wrote its handoff doc for the switch to %s (%s, %d bytes) in the "
+        self.owner.note("the agent of lane %s wrote its handoff doc for the switch to %s (%s, %d bytes; %s) in the "
                         "project's handoffs folder" % (self.lane, label, os.path.basename(path),
-                                                       len(text.encode("utf-8"))))
+                                                       len(text.encode("utf-8")), _words_note(handoffs)))
         _owner_only(path)
+        _owner_only(os.path.join(handoffs, LESSONS))     # the lessons file is this account's alone too
         for one in notes:
             _owner_only(one["path"])        # the notes it names are this account's alone too
         self.owner.list_doc(self.lane, path)
@@ -7482,7 +7626,7 @@ class _Helper(Orchestrator):
         old_label = old_entry.get("label") or old.get("agent")
         text = cards.separate_text(old_label, entry.get("label") or self.agent, old_entry.get("plan") or old_label,
                                    words, old.get("name"), transcript, size, lines, partial, instructions, path,
-                                   _day(now()))
+                                   _day(now()), lessons=_lessons_file(handoffs))
         self.owner.note("asked a separate %s agent to write the handoff doc of lane %s from its saved conversation, "
                         "by Facilitator's handoff instructions" % (self._label(table), self.lane))
         tag = _HandoffTurn("helper")
@@ -7522,13 +7666,28 @@ class _Helper(Orchestrator):
 
 
 def reachable(server):
-    """Whether a connection to server, (host, port) of an agent's own server, can be made now: its name is found
-    and it answers. A test points it at a port of its own."""
+    """Whether server, (host, port) of an agent's own server, answers now: its name is found, a connection opens
+    within NETWORK_TRY, and the server answers the opening of a TLS handshake within ANSWER_TRY. Any answer
+    counts, a certificate this Python cannot check, a server that speaks no TLS, a close and a reset included;
+    only no answer at all is a link that carries none, as when connections still open but the answers stall. A
+    test points it at a port of its own."""
     try:
-        socket.create_connection(tuple(server), timeout=NETWORK_TRY).close()
-        return True
+        sock = socket.create_connection(tuple(server), timeout=NETWORK_TRY)
     except OSError:
         return False
+    try:
+        sock.settimeout(ANSWER_TRY)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.wrap_socket(sock, server_hostname=server[0]).close()
+    except socket.timeout:
+        return False
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    return True
 
 
 def _crash_reason(reason):
@@ -8051,6 +8210,22 @@ def _handoff_doc(path):
     return text, None
 
 
+def _lessons_file(folder):
+    """(the path of the project's lessons file in the handoffs folder folder, its text, its word count): the text
+    and count are None and 0 when there is no file there, or it is a link, not a file, over HANDOFF_DOC_MOST bytes,
+    not UTF-8 or empty (the checks of a handoff doc, _handoff_doc). Nothing is made or cut: a read that fails is
+    a file that is not there."""
+    path = os.path.join(folder, LESSONS)
+    text, _ = _handoff_doc(path)
+    return (path, None, 0) if text is None else (path, text, len(text.split()))
+
+
+def _words_note(folder):
+    """What a log line says of the lessons file in folder: its word count, or that there is none."""
+    count = _lessons_file(folder)[2]
+    return "its lessons file is %d words" % count if count else "no lessons file yet"
+
+
 def _answer_texts(reply, steps):
     """What is posted for a turn's answer outside finish_card, in the order
     tried, each (the words, whether the steps auto mode blocked go with them,
@@ -8149,6 +8324,7 @@ class Lanes:
         self._loading = {}              # lane -> Orchestrator being started or brought back, ended with the others
         self._starting = set()
         self._elsewhere = set()         # lanes whose switch doc a separate agent writes now (_elsewhere_doc): held
+        self._handing = set()           # lanes whose handoff step runs now (hand_off): not quiet (nothing_running)
         self._wake_notes = {}           # lane -> (name, card, path) of the notes of workers stopped for a handoff, until
                                         # the new conversation's start tells them (_wake_lane, _start_from)
         self._wake_threads = []         # the starts of _wake_lane, which a test can join
@@ -8192,6 +8368,11 @@ class Lanes:
         self._live_seq = {}             # lane -> the seq of the last list sent
         self._live_sent = {}            # lane -> the cards of the last list the board took
         self._live_waiting = {}         # lane -> the cards of it that only wait for the internet, as the board took them
+        self._live_paused = {}          # lane -> the cards of it paused for a handoff, as the board took them
+        self._pause_lock = threading.Lock()     # guards _pause_worked and nothing else, taken alone
+        self._pause_worked = {}         # lane -> {the key of a worker other than the handoff's stopped ones: its cards}
+                                        # since its notes were made: those cards are never paused again (_paused_for),
+                                        # in memory only
         self._live_out = {}             # lane -> {card: when it left the list}, told gone once LIVE_SETTLE has passed
         self._live_dirty = set()        # lanes whose list may have changed since the sender last looked
         self._live_tick = 0
@@ -8874,12 +9055,26 @@ class Lanes:
         card or reminder starts the new conversation from the doc (E6). A
         conversation whose doc was kept earlier (written), or one picked up
         again after its new conversation could not start (fresh due), is
-        ended for that doc now, read again from its file (_doc_ended)."""
+        ended for that doc now, read again from its file (_doc_ended).
+        While this runs the lane is not quiet (_handing, nothing_running):
+        from the doc's end until the new conversation's start marks it
+        starting (_wake_lane), nothing of the agent runs and the record
+        counts no turn, so a newer operator that read a quiet word written
+        then would replace this one and lose the new conversation's first
+        message."""
         if not HANDOFF_GOES_AHEAD or self._closing.is_set():
             return False
         with self._lock:
             if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
                 return False
+            self._handing.add(mine.lane)
+        try:
+            return self._hand_off(mine)
+        finally:
+            with self._lock:
+                self._handing.discard(mine.lane)
+
+    def _hand_off(self, mine):
         step = mine._handoff_step()
         if step == "due":
             written = mine.write_handoff()
@@ -9261,11 +9456,12 @@ class Lanes:
             self._loading.pop(lane, None)
         if kept:
             _owner_only(outcome[1])
+            _owner_only(os.path.join(os.path.dirname(outcome[1]), LESSONS))
             self.list_doc(lane, outcome[1], mine.project)
-            self.note("a separate %s agent wrote the handoff doc of lane %s (%s, %d bytes) from the saved "
+            self.note("a separate %s agent wrote the handoff doc of lane %s (%s, %d bytes; %s) from the saved "
                       "conversation, since the %s plan's usage limit is reached; the next card starts %s from it"
-                      % (new_label, lane, os.path.basename(outcome[1]), len(outcome[2].encode("utf-8")), old_plan,
-                         new_label))
+                      % (new_label, lane, os.path.basename(outcome[1]), len(outcome[2].encode("utf-8")),
+                         _words_note(os.path.dirname(outcome[1])), old_plan, new_label))
         elif outcome is None or ending:
             self.note("the operator ended while a separate agent wrote the switch doc of lane %s; the switch is "
                       "tried again when the conversation is next picked up" % lane)
@@ -10184,7 +10380,9 @@ class Lanes:
                 else:
                     self._live_due.pop(lane, None)
             wanted = current | held
-            changed = sent is None or wanted != sent or waiting != self._live_waiting.get(lane, frozenset())
+            paused = self._paused_for(lane, mine, wanted)
+            changed = sent is None or wanted != sent or waiting != self._live_waiting.get(lane, frozenset()) \
+                or paused != self._live_paused.get(lane, frozenset())
             with self._live_cv:
                 facts = bool(self._work_out.get(lane))
             # facts go at once to a board that takes them; one that knows no such route hears the rounds alone
@@ -10193,9 +10391,52 @@ class Lanes:
                     self._live_done[lane] = marks.get(lane, 0)
                     self._live_cv.notify_all()
                 continue
-            self._live_tell(lane, wanted, now, marks, waiting)
+            self._live_tell(lane, wanted, now, marks, waiting, paused)
 
-    def _live_tell(self, lane, wanted, now, marks, waiting=frozenset()):
+    def pause_worked(self, lane):
+        """The cards of lane that a worker other than the handoff's stopped ones was tied to since the notes were made
+        (a copy), which the record's paused field leaves out (Orchestrator._answered)."""
+        with self._pause_lock:
+            return set().union(*self._pause_worked.get(lane, {}).values())
+
+    def _paused_for(self, lane, mine, wanted):
+        """The cards of lane that are paused for a handoff now, a frozenset, as the list tells the board: the cards of
+        the notes of its handoff (the record, while the stage is one of PAUSE_STAGES: no conversation need run) and
+        the record's paused field (the notes' cards the new conversation did not take up yet, Orchestrator._answered),
+        less the cards in wanted (their work runs: they are on the list), every card a worker other than the stopped
+        ones was tied to since the notes were made (_pause_worked), the card a request for the person's OK is asked
+        on and headless tickets. mine is the lane's running conversation or None."""
+        try:
+            entry = self.record.get(lane) or {}
+            marks = entry.get("handoff")
+            notes = _notes(marks) if _stage(entry) in PAUSE_STAGES else []
+            named = {card for _, card, _ in _note_list(notes) if isinstance(card, str) and card}
+            kept = entry.get("paused")
+            kept = {card for card in kept if isinstance(card, str) and card} if isinstance(kept, list) else set()
+            keys = {one["key"] for one in notes}
+            worked_now = {}
+            note_work = getattr(mine, "note_work", None) if mine is not None and not mine.stopping.is_set() else None
+            if note_work is not None and (notes or kept):
+                worked_now = note_work(keys)
+            with self._pause_lock:
+                if not (notes or kept):
+                    self._pause_worked.pop(lane, None)
+                    return frozenset()
+                tied = self._pause_worked.setdefault(lane, {})
+                for key in [key for key in tied if key in keys]:
+                    del tied[key]       # a worker that started after the others was told to stop has its note now
+                tied.update(worked_now)
+                worked = set().union(*tied.values())
+            asking = getattr(mine, "asking_card", None) if mine is not None else None
+            asking = asking() if callable(asking) else None
+            return frozenset(sorted(card for card in (named | kept) - worked - set(wanted)
+                                    if card != asking and not cards.is_ticket(card))[:PAUSED_MOST])
+        except Exception as problem:
+            self.note("could not tell which cards of lane %s are paused for a handoff: unexpected %s"
+                      % (lane, type(problem).__name__))
+            return frozenset()
+
+    def _live_tell(self, lane, wanted, now, marks, waiting=frozenset(), paused=frozenset()):
         """One list on the wire for lane. True when the board took it. A list the board did not take is tried
         again after the usual BACKOFF; a board with no such route is told at the rounds only (one line in the log),
         and one with no such project is left out of the rounds until the lane runs again."""
@@ -10209,13 +10450,15 @@ class Lanes:
             turns = set()
         figures, told_figures = self._green_told(lane, set(wanted) | set(turns))
         try:
-            said, known = self._live_send(lane, wanted, turns=turns, events=facts, waiting=waiting, green=figures)
+            said, known = self._live_send(lane, wanted, turns=turns, events=facts, waiting=waiting, green=figures,
+                                          paused=paused)
         except cards.Refused as problem:
             with self._live_cv:
                 self._work_out.pop(lane, None)
                 self._live_gone.add(lane)
                 self._live_sent.pop(lane, None)
                 self._live_waiting.pop(lane, None)
+                self._live_paused.pop(lane, None)
                 self._live_due.pop(lane, None)
                 self._live_done[lane] = marks.get(lane, 0)
                 self._live_cv.notify_all()
@@ -10256,6 +10499,7 @@ class Lanes:
                 self._live_old.discard(lane)
                 self._live_sent[lane] = frozenset(wanted)
                 self._live_waiting[lane] = frozenset(waiting)
+                self._live_paused[lane] = frozenset(paused)
                 self._live_done[lane] = marks.get(lane, 0)
                 self._live_cv.notify_all()
         if known:
@@ -10266,17 +10510,18 @@ class Lanes:
                       "keep the green (lane %s)" % lane)
         return known
 
-    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None, waiting=None, green=None):
+    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None, waiting=None, green=None,
+                   paused=None):
         """(said, known) of one list for lane, under the next seq, with the cards a turn is open on, the facts
-        for the board's rules, the cards that only wait for the internet and a server's count of the seconds
-        its agent worked on cards, when they are given."""
+        for the board's rules, the cards that only wait for the internet, the cards paused for a handoff and a
+        server's count of the seconds its agent worked on cards, when they are given."""
         with self._live_send_lock:
             seq = self._live_seq[lane] = self._live_seq.get(lane, 0) + 1
             board = self._live_boards.get(lane)
             if board is None:
                 board = self._live_boards[lane] = board_of(self, lane)
             more = {name: value for name, value in (("turns", turns), ("events", events), ("waiting", waiting),
-                                                    ("green", green))
+                                                    ("green", green), ("paused", paused))
                     if value is not None}
             return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout, **more)
 
@@ -10295,7 +10540,11 @@ class Lanes:
         self._green_save()
         for lane in sorted(lanes):
             try:
-                self._live_send(lane, (), LIVE_CLOSE, green=self._green_told(lane, ())[0])
+                # the cards paused for a handoff stay paused: the list ends with no card running, which is not a
+                # card turning to the person
+                with self._live_cv:
+                    paused = self._live_paused.get(lane)
+                self._live_send(lane, (), LIVE_CLOSE, green=self._green_told(lane, ())[0], paused=paused)
             except cards.Refused:
                 continue
             except cards.BoardError:
@@ -10323,7 +10572,7 @@ class Lanes:
     def _green_count(self, lane, running, now):
         """The sender looks at lane at now, on the server's own clock (only lengths of time ever leave it): the
         seconds since its last look go to each card that had work running then, and the cards running now are kept
-        for the next look. A hidden ticket is never counted. A card past GREEN_KEPT that was counted longest ago is
+        for the next look. A headless ticket is never counted. A card past GREEN_KEPT that was counted longest ago is
         dropped, and one that comes back starts again from zero, which the board takes as a new base. Only on a
         server."""
         if self.door is None:
@@ -10530,12 +10779,13 @@ class Lanes:
         use (Orchestrator._nothing_running, only looking: no agent is held off from cards): no turn open, no
         subagent, command or request for the person's OK, nothing handed over or owed. An agent being started or
         brought back is about to work, so it counts as running, and so does a lane a separate agent writes the
-        switch doc for (_elsewhere_doc); one that is ending runs nothing. The operator
+        switch doc for (_elsewhere_doc), and one whose handoff step runs (hand_off), which ends its conversation
+        and starts the next; one that is ending runs nothing. The operator
         writes this every few seconds (agent_operator.write_quiet) for the board, which uses it to pick the moment
-        a downloaded update's pop-up may come up."""
+        a downloaded update's pop-up may come up, and for a newer operator waiting to replace this one."""
         with self._lock:
             mine = list(self._running.values())
-            starting = bool(self._loading or self._starting or self._elsewhere)
+            starting = bool(self._loading or self._starting or self._elsewhere or self._handing)
         if starting:
             return False
         return all(o.stopping.is_set() or o._nothing_running(hold=False) for o in mine)

@@ -276,6 +276,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
            "- " + key("Control + shift + ←/→") + " switches cards when your cursor is in the compose box\n" +
            "- " + key("Shift + enter") + " add a new line\n" +
            "- " + key("Command + T") + " creates a new card\n" +
+           "- " + key("Command + F") + " opens the search bar\n" +
            "- Holding " + key("control + S") + " scrolls the agent's answer down, or " + key("double tap S") +
            " and hold it to scroll up\n" +
            "- To organize cards:\n" +
@@ -1475,4 +1476,31 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   addEventListener("resize", refit);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
   show(0);
+})();
+
+// ---- the "make this window bigger" overlay ----------------------------------
+// the cards stand where the board's 1440 by 900 design puts them and do not shrink. from a window under SMALL_W
+// wide the card's right side runs off the window (a card's right edge is at 979.2 px under 1440 wide), and from
+// one under SMALL_H high the last line of the tallest card (the keyboard one) falls under the compose row
+// (it clears the row from 944 px). both numbers were measured on every card
+(() => {
+  const SMALL_W = 980, SMALL_H = 944;
+  // whether a bigger window could reach the number: the screen's usable size, less the window's own frame, is
+  // at least it. a zero or missing size counts as room, since the overlay is then only a request
+  const roomFor = (usable: number, frame: number, need: number) => !(usable > 0) || usable - Math.max(0, frame) >= need;
+  // the overlay shows when a side is under its number and a window could be that big, each side on its own: a
+  // narrow window on a screen too short for the height number still shows it, since a wider window brings the
+  // card's right side back. a window that already fills a screen too small for the number gets no overlay for
+  // that side: asking for more could not help
+  const smallWindow = () =>
+    (innerWidth < SMALL_W && roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) ||
+    (innerHeight < SMALL_H && roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H));
+  const el = document.getElementById("obsmall")!;
+  const set = () => {
+    const on = smallWindow();
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-hidden", on ? "false" : "true");
+  };
+  set();
+  addEventListener("resize", set);
 })();

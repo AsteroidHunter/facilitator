@@ -58,8 +58,8 @@ const E8 = [
 
 // root S8's board keys, and the Mac page's own since (Command+0 opens its home page;
 // it cancels Chrome's zoom, tab, find-next and new-window keys, app/index.html
-// chromeShortcutBlocked), as accelerators would spell them
-const BOARD_KEYS = ["Command+T", "Command+1", "Command+2", "Command+3", "Command+4", "Command+5", "Command+6",
+// chromeShortcutBlocked; Command+F opens its search), as accelerators would spell them
+const BOARD_KEYS = ["Command+T", "Command+F", "Command+1", "Command+2", "Command+3", "Command+4", "Command+5", "Command+6",
   "Command+7", "Command+8", "Command+9", "Command+0", "Command+=", "Command+-", "Command+Shift+=", "Command+G",
   "Command+N", "Command+S", "Command+[", "Command+]", "Command+/", "Shift+Command+K", "Command+I", "Command+Left",
   "Command+Right", "Command+Up", "Command+Down", "Control+Shift+Left", "Control+Shift+Right", "Control+Shift+Up",
@@ -382,7 +382,7 @@ async function pressed(board?, key?) {
   return last ? { seen: true, trusted: last.trusted, defaultPrevented: last.defaultPrevented } : { seen: false };
 }
 
-test("the board's newer keys reach the page; Find and the terminal's key pass its panels; Command-A keeps to its words",
+test("the board's newer keys reach the page; Find opens its search and passes the folder picker, the terminal's key passes both panels; Command-A keeps to its words",
   { timeout: 300000 }, async () => {
     const info = makeFixture();
     let app;
@@ -456,13 +456,18 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       await board.keyboard.press("Backspace");
       await board.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
 
-      // 3. Command+F and Command+J (the terminal) are left to the app
-      // while the search panel and the folder picker are open (the links sheet has no
-      // way in since v0.2.464)
+      // 3. Command+F is the board's own: with nothing open it opens the search with the
+      // cursor in its field, and with the search open it is taken again (cancelled, the
+      // search kept open); with the folder picker open it is left to the app. Command+J
+      // (the terminal) is left to the app while the search panel and the folder picker are
+      // open (the links sheet has no way in since v0.2.464)
       const panels: any = {};
       const both = async () => ({ commandF: await pressed(board, "Meta+f"), commandJ: await pressed(board, "Meta+j") });
-      await board.locator("#searchbtn").click();
+      const opened = await pressed(board, "Meta+f");
       await h.waitFor(() => pageValue(board, () => searchOpen), ok => ok, 5000);
+      out.commandFOpens = { ...opened, field: await pageValue(board, () => document.activeElement === document.getElementById("searchq")) };
+      assert.ok(opened.seen && opened.defaultPrevented === true, `Command+F did not open the search: ${JSON.stringify(opened)}`);
+      assert.equal(out.commandFOpens.field, true, "Command+F left the cursor out of the search field");
       panels.search = await both();
       await board.keyboard.press("Escape");
       await h.waitFor(() => pageValue(board, () => !searchOpen), ok => ok, 5000);
@@ -475,8 +480,11 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       await board.evaluate(() => setHome(false));
       out.panels = panels;
       for (const [name, keys] of Object.entries(panels))
-        for (const [key, k] of Object.entries(keys))
-          assert.ok(k.seen && k.defaultPrevented === false, `${key} was cancelled by the ${name}: ${JSON.stringify(k)}`);
+        for (const [key, k] of Object.entries(keys)) {
+          // the search panel takes Command+F again (it stays open, the browser's find shut); everything else is left to the app
+          const taken = name === "search" && key === "commandF";
+          assert.ok(k.seen && k.defaultPrevented === taken, `${key} was ${taken ? "left alone" : "cancelled"} by the ${name}: ${JSON.stringify(k)}`);
+        }
 
       // 4. Command+A in the answer's caret (Control+Option+Up from the typing row) and
       // in the response piped out beside a long reply: the words of that answer alone.
@@ -486,8 +494,7 @@ test("the board's newer keys reach the page; Find and the terminal's key pass it
       const answered = await boardCards.answered(info, "facilitator", "Answer caret card", "A question.",
                                                  "The first answer line.\n\nThe second answer line.\n");
       await boardCards.pick(board, answered);
-      await h.waitFor(() => pageValue(board, id => els[id].reply.textContent.includes("The second answer line") &&
-        !document.body.classList.contains("boardswap"), answered), ok => ok, 10000);
+      await h.waitFor(() => pageValue(board, id => els[id].reply.textContent.includes("The second answer line"), answered), ok => ok, 10000);
       await board.evaluate(id => els[id].ta.focus(), answered);
       const up = await pressed(board, "Control+Alt+ArrowUp");
       const inAnswer = await h.waitFor(() => pageValue(board, id => document.activeElement === els[id].reply, answered),

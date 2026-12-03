@@ -134,9 +134,11 @@ function reloadsAtReady(event: GuardEvent, page: { committed: boolean; moved: bo
 // starts or finds (--own-board); it may move the board to a free pair, as facilitator
 // run does, only when the port came from the board's own config, so a run that
 // names its port (FACILITATOR_APP_PORT) is refused as before; and a packaged app
-// names its bundle for the record the CLI reads (--bundle)
+// names its bundle for the record the CLI reads (--bundle). the app always asks the guard
+// to wait for its `gated` word before it stops the board (--gate): the window sends nothing
+// to the board's address from the guard's `stopping` on (pure/board-gate.js)
 function guardFlags(env: EnvVars, bundle: string | null): string[] {
-  const flags = ["--own-board"];
+  const flags = ["--own-board", "--gate"];
   if (env.FACILITATOR_APP_PORT === undefined || env.FACILITATOR_APP_PORT === "") flags.push("--may-move");
   if (bundle) flags.push("--bundle", bundle);
   return flags;

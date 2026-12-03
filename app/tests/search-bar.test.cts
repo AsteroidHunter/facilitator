@@ -137,10 +137,10 @@ test("it is pressed as the glass is: whiter and a little larger, held while the 
 
 test("the phone has no search bar, no search panel and no search box", () => {
   assert.doesNotMatch(phone, /searchbtn|searchwords|searchpanel|Search the board/);
-  // nothing outside the top bar draws it, and no key opens it
+  // nothing outside the top bar draws it, and the one key that opens it is Command + F
   assert.equal([...html.matchAll(/id="searchwords"/g)].length, 1, "the word stands in one place");
   assert.equal([...html.matchAll(/Search the board/g)].length, 0, "the old words are gone");
-  assert.equal([...html.matchAll(/openSearch\(\)/g)].length, 2, "openSearch is called from somewhere new");
+  assert.equal([...html.matchAll(/openSearch\(\)/g)].length, 3, "openSearch is called from somewhere new");
 });
 
 test("the docs name the search bar, and none still says the magnifier opens the search", () => {
