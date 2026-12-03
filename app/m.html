@@ -1160,20 +1160,6 @@
   #restarting{z-index:39}
   #cards{display:flex; flex-direction:column; flex:1 1 auto; min-height:0; position:relative}
   main.blank #cards{display:none}
-  /* a switch to another project crosses the card on the board's own fade, its
-     length and curve (index.html, beside home's): a still copy of the card
-     being left (paneFadeTake) stands over the pane's inside and fades out
-     while what the new project shows there fades in, with no movement. the
-     pane's own fill and edge are the same for both, so they stay put. the
-     copy takes no touch, no key and no focus, and nothing in it moves while
-     it goes */
-  @keyframes panefadein{from{opacity:0}}
-  @keyframes panefadeout{to{opacity:0}}
-  body.paneswap main > :is(#cards, #empty){animation:panefadein .18s ease both}
-  .paneghost{position:absolute; inset:0; display:flex; flex-direction:column; min-height:0;
-    pointer-events:none; animation:panefadeout .18s ease both}
-  .paneghost *{animation:none !important; transition:none !important}
-  body:not(.paneswap) .paneghost, body.home .paneghost{display:none}
   .box{display:none; flex:1 1 auto; min-height:0; flex-direction:column}
   /* the two depths the card's fades are cut to, the desktop's own numbers:
      --replyfade is the ramp, --replyair the clear white the answer leaves over
@@ -1364,6 +1350,9 @@
      so the Mac's shares would put an h2 at the words' own size. named on each
      place --u is, so the size is the one the title is drawn at there */
   :root, #page, #projmenu{--title-size:calc(21.6 * var(--u) * var(--ts)); --md-h1:.85; --md-h2:.8; --md-h3:.7}
+  /* the answer's size, as the rule for .reply draws it, which the air under the
+     title is worked out from (card-tokens.css, --first-gap) */
+  :root, #page, #projmenu{--reply-size:calc(17 * var(--u) * var(--ts))}
   .title{
     display:block; min-width:0; white-space:normal; overflow-wrap:anywhere;
     font:700 calc(21.6 * var(--u) * var(--ts))/calc(1.25 * 21.6px * var(--ts)) var(--inter); letter-spacing:-.01em; color:var(--ink);
@@ -1401,16 +1390,19 @@
     flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
     overscroll-behavior:contain;
     margin-bottom:var(--replyair);
+    /* the white under the title is the white under a panel of the messages (card-tokens.css) */
+    padding-top:var(--first-gap);
     /* the browser's own scroll anchoring is off, so a panel opened while the
        reader is scrolled part way past it grows down into the answer rather
        than sliding up under the title away from the tap */
     overflow-anchor:none;
   }
+  .replyview:has(> .answwrap:not(:empty)){padding-top:var(--first-gap-panel)}
   /* the answer prose is a block inside the scroller now; it does not shrink so it
      stands at its own height and lets the scroller take the overflow */
   .reply{
     flex:none; color:var(--ink);
-    font-size:calc(17 * var(--u) * var(--ts)); line-height:calc(1.55 * var(--ln));
+    font-size:var(--reply-size); line-height:calc(1.55 * var(--ln));
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) 0 calc(var(--pad-x)*2/3);
   }
   .reply.cardmd, .answmsg.cardmd{font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif}   /* card text in San Francisco, the stack the board's other system-font places use */
@@ -5178,59 +5170,10 @@ function deselect(){
   reachLater();
   handMadeMoved();
 }
-// ---- the card's crossfade between projects ------------------------------------
-// the card being left is copied before the switch (stillCopy, card-logic.js),
-// with no ids, so nothing on the page can find it. once the new project is
-// drawn the copy stands over the pane's inside and fades out as the pane's
-// new card, or its empty line, fades in (the stylesheet holds the fade). no
-// copy is taken while the card is not on screen (home, a lane with no card, a
-// swipe under way, a hidden page) or when the reader has asked for less
-// motion, and the switch is the cut it always was
-let paneGhost = null;
-function paneFadeTake(){
-  if (homeOpen || document.hidden) return null;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  const pane = document.getElementById("pane"), card = selectedId && els[selectedId]?.box;
-  if (!card || !card.classList.contains("sel") || pane.classList.contains("blank")) return null;
-  if (pane.classList.contains("cardswiping") || document.body.classList.contains("carddrag")) return null;
-  const still = stillCopy(card, { noIds: true });
-  const ghost = document.createElement("div");
-  ghost.className = "paneghost";
-  ghost.inert = true;
-  ghost.setAttribute("aria-hidden", "true");
-  ghost.appendChild(still.copy);
-  return { ...still, ghost, project: activeProject };
-}
-// the new project is drawn: the copy goes up and the two fades start together
-function paneFadeLand(fade){
-  if (!fade || activeProject === fade.project || homeOpen) return;
-  const cards = document.getElementById("cards");
-  // a switch that lands during a fade takes the copy before it down first,
-  // and the pane's fade begins again
-  paneFadeStop();
-  const ghost = paneGhost = fade.ghost;
-  cards.after(ghost);
-  void cards.offsetWidth;
-  document.body.classList.add("paneswap");
-  fade.settle();   // the copy is laid out from here, so it can take its scroll
-  const end = e => { if (e.target === ghost && ghost === paneGhost) paneFadeStop(); };
-  ghost.addEventListener("animationend", end);
-  ghost.addEventListener("animationcancel", end);
-}
-function paneFadeStop(){
-  if (paneGhost) paneGhost.remove();
-  paneGhost = null;
-  document.body.classList.remove("paneswap");
-}
-// the copy chooseRow takes before it leaves home, so a project chosen from
-// home has none (home has no card on show). left undefined, setTab takes its own
-let paneFadeGiven;
 function setTab(project){
   if (macHost && parent.macPhoneProject && project !== parent.macPhoneProject) return;
   if (!validProjects.has(project)) return;
   if (trustHold(lastState, project, () => setTab(project), null, trustPlace())) return;
-  const fade = paneFadeGiven !== undefined ? paneFadeGiven : project !== activeProject ? paneFadeTake() : null;
-  paneFadeGiven = undefined;
   // the card on screen is the one this project comes back to. select() records
   // it, but a card can be on screen without select() (the one kept from the
   // last visit), so leaving records it too, and so does coming back from home
@@ -5249,11 +5192,10 @@ function setTab(project){
     endPhoneTrace(trace, { action: "project", part: "apply" });
   }
   // the shut list holds the rows of the project left, or none on a page that has not drawn it yet: it is
-  // drawn again at rest once the switch's fade is over, so a pull that follows the pick finds it ready
+  // drawn again at rest once the switch has drawn, so a pull that follows the pick finds it ready
   // (the card list drawn at rest, below). a list out was drawn by apply, and warmList leaves it
   if (project !== leaving) listWarm.due = true;
   if (listWarm.due) queueListWarm(LIST_SWITCH_WARM_MS);
-  paneFadeLand(fade);
 }
 // the board's tabs, without the ones the board has closed, in the projects'
 // one order (projectOrder in card-logic.js): the project the capsule names
@@ -5361,12 +5303,9 @@ function chooseRow(row){
   if (!lane) return;
   // the question first when the project's folder is not trusted yet; the list shuts as it asks
   if (trustHold(lastState, lane, () => chooseRow(row), null, trustPlace())) return;
-  // the card being left, for the crossfade, taken before home goes
-  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
   if (lane === activeProject && !homeOpen && selectedId && !browsing){ unselectShown(); return; }
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(lane);
-  paneFadeGiven = undefined;
 }
 // the list's own taps. the house's press opens home through its own listener
 // (the home page, below), the last row opens the board's folder picker, and
@@ -5448,10 +5387,8 @@ async function addFolderProject(folder){
 }
 function landOnProject(lane){
   if (trustHold(lastState, lane, () => landOnProject(lane), null, trustPlace())) return;
-  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(lane);
-  paneFadeGiven = undefined;
 }
 document.getElementById("projshade").addEventListener("click", closeProjects);
 document.addEventListener("keydown", e => {
@@ -6456,6 +6393,9 @@ const LIST_KEYED = LIST_EASED && typeof cardPane.animate === "function";
 const LIST_SETUP_MS = 200;
 const LIST_CALM = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 let listRun = null;   // the run being played
+// the box being put away by its cross, in the drawer that is shutting: the next run out to
+// shut keeps the box where it is, to fade out in place (phoneMagicOff), not to slide away
+let boxFading = false;
 let listPlay = [];    // its keyframes, when it is played as keyframes: the list's own first
 const listLandings = [];   // called as keyframes land, which a transitionend says for a transition
 // a run of the fraction from `from` to `to`, leaving at `speed` (fraction per ms,
@@ -6607,8 +6547,13 @@ function playList(){
     { duration: run.ms, easing: "linear", fill: "backwards", id: "list-run" });
   // a refit comes after the run before it has played out, with no stop between: that run is let go here
   for (const a of listPlay) if (a.playState !== "running") letRunGo(a);
+  // the box put away by its cross stays where it is, whole, and fades by a fade of its own
+  // (phoneBoxFade): the drawer's own run keeps its place against the card and the window and
+  // goes nowhere across and never fades
+  run.boxFade = boxFading && !run.fit && run.to === 0 && tickets.classList.contains("boxface");
   listPlay = [
-    play(tickets, (v, drop, lift) => ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
+    play(tickets, (v, drop, lift) => run.boxFade ? { transform: `translate3d(0px, ${px(-(v * drop + lift))}, 0px)`, opacity: 1 } :
+      ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
       ...run.fit ? {} : { opacity: Math.min(v, LIST_FADE_TOP) } })),
     play(tikwin, (v, drop) => ({ transform: `translate3d(0px, ${px(v * drop)}, 0px)` })),
     play(cardPane, (v, drop) => ({ transform: `translate(0px, ${px(v * drop)})` })),
@@ -7679,7 +7624,7 @@ function apply(state){
 // nothing keeps running: one timeout, cleared as it runs. a pull or a tap that comes first draws
 // the list as it always has
 const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
-const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: past the switch's fade (panefadein, .18s), well before a pull that follows
+const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: once the switch has drawn, well before a pull that follows
 const listWarm = { due: true, timer: 0, live: false };
 let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
 for (const type of ["touchstart", "touchend", "touchcancel"])
@@ -11420,22 +11365,81 @@ function drawerFace(box){
 }
 function phoneMagicSync(){
   const b = phoneMagicCard();
-  if (!b){ phoneMagicOff(); return; }
+  if (!b){
+    // the card on screen's box shut by its agent goes as the cross has it go
+    const shut = PB.id !== null && PB.id === shownId && !!lastState && lastState.boxes.some(x => x.id === PB.id && !(x.magic && x.magic.open));
+    phoneMagicOff(shut);
+    return;
+  }
   if (PB.id !== b.id || PB.rev !== b.magic.rev) phoneMagicLoad(b.id, b.magic.rev, b.magic);
   // a widget's page hears what its agent answered since, a page kept from its
   // card's last showing as well
   PB.view.widgetSync(b.magic);
 }
-// the box gone with everything in it, and the drawer back if it was out for it
-function phoneMagicOff(){
-  phoneMagicSmall();
-  if (tickets.classList.contains("boxface") && drawerOpen()) closeDrawer();
+// the box gone with everything in it, and the drawer back if it was out for it.
+// fade: put away by its cross or its agent, with the box out: it fades out where it
+// stands (phoneBoxFade), its page in it until it has gone, and the drawer does not
+// slide away with it. beside the card in the drawer, the card comes up on the drawer's
+// spring as it fades; expanded, it fades over the card and the shade fades with it, and
+// the card comes up after. with reduced motion, or with the box not out, it goes at
+// once, as it did
+let phoneBoxGoing = false;
+function phoneMagicOff(fade){
+  // the board's next reading says it is shut and comes here again while it fades: left to finish
+  if (phoneBoxGoing) return;
+  const big = !!PB.view.big, out = tickets.classList.contains("boxface") && drawerOpen();
+  if (!(fade && PB.drawn && !cardPictureStill(window) && (big || out))){
+    phoneMagicSmall();
+    if (out) closeDrawer();
+    PB.held = false;
+    if (PB.id === null) return;
+    PB.id = null; PB.rev = 0; PB.asked++; PB.drawn = false;
+    PB.view.clear();
+    phoneMagicShows(null);
+    phoneMagicLoading();
+    return;
+  }
+  phoneBoxGoing = true;
   PB.held = false;
-  if (PB.id === null) return;
   PB.id = null; PB.rev = 0; PB.asked++; PB.drawn = false;
-  PB.view.clear();
-  phoneMagicShows(null);
-  phoneMagicLoading();
+  const asked = PB.asked, fading = phoneBoxFade(big);
+  // the card comes up on the drawer's spring, which stays where the box is, whole, as
+  // the box fades; the fade is let go once the drawer has landed and taken its face off
+  const cardUp = () => {
+    boxFading = tickets.classList.contains("boxface") && drawerOpen();
+    if (boxFading) closeDrawer();
+    const keyed = boxFading && !!listRun && !!listRun.boxFade && listPlay.length > 0;
+    boxFading = false;
+    const letGo = () => { try { fading.cancel(); } catch (e) {} };
+    if (keyed) listPlay[0].finished.then(letGo, letGo);
+    else setTimeout(letGo, 1000);
+  };
+  if (!big) cardUp();
+  fading.finished.then(() => {
+    if (big){ phoneMagicSmall(false, true); cardUp(); }
+    phoneBoxGoing = false;
+    // a box drawn again meanwhile is left as it is
+    if (PB.asked !== asked) return;
+    PB.view.clear();
+    phoneMagicShows(null);
+    phoneMagicLoading();
+  }, () => { phoneBoxGoing = false; });
+}
+// the box fading out where it stands: its strength to nothing and its size to
+// PB_FADE_TO over PB_FADE_OUT_MS, quick from the first frame (PB_FADE_EASE), the
+// mock's "Quick fade", and it stays gone until it is let go. expanded, the shade
+// over the page fades with it
+const PB_FADE_OUT_MS = 180, PB_FADE_TO = .96, PB_FADE_EASE = "cubic-bezier(0, 0, 0.58, 1)";
+function phoneBoxFade(big){
+  if (big){
+    const shade = phoneMagicShade();
+    shade.style.pointerEvents = "none";
+    shade.getAnimations().forEach(a => a.cancel());
+    shade.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PB_FADE_OUT_MS, easing: PB_FADE_EASE, fill: "forwards" });
+  }
+  return PB.el.animate([{ opacity: 1, scale: "1", transformOrigin: "50% 50%" },
+    { opacity: 0, scale: String(PB_FADE_TO), transformOrigin: "50% 50%" }],
+  { duration: PB_FADE_OUT_MS, easing: PB_FADE_EASE, fill: "forwards" });
 }
 // the card on show's box: drawn at once if the page already has it, and
 // otherwise when it and its picture are in. another card's box is cleared
@@ -11919,7 +11923,7 @@ function phoneMagicBig(from){
 // box going put it back at once, and land it at once if it is still on its
 // way. the focus goes back to what held it as the box was expanded, unless it
 // has been put somewhere else on the page meanwhile
-function phoneMagicSmall(glide){
+function phoneMagicSmall(glide, faded){
   if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
   const was = phoneMagicMoveStop();
   PB.view.expand(false);
@@ -11933,8 +11937,14 @@ function phoneMagicSmall(glide){
   const shade = PB.shade, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
   shade.style.pointerEvents = "none";
   shade.getAnimations().forEach(a => a.cancel());
-  shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
-  PB.shadeDown = setTimeout(() => { shade.getAnimations().forEach(a => a.cancel()); hide(); }, time.duration);
+  if (faded){
+    // the shade has faded already, with the box that went (phoneBoxFade)
+    clearTimeout(PB.shadeDown);
+    hide();
+  } else {
+    shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
+    PB.shadeDown = setTimeout(() => { shade.getAnimations().forEach(a => a.cancel()); hide(); }, time.duration);
+  }
   const back = PB.bigFrom, now = document.activeElement;
   PB.bigFrom = null;
   if (!back || !back.isConnected || now === back || (now && now !== document.body && !PB.el.contains(now))) return;
@@ -11973,7 +11983,7 @@ function phoneMagicClose(){
   if (!id) return;
   const b = lastState && lastState.boxes.find(x => x.id === id);
   if (b && b.magic) b.magic = { ...b.magic, open: false };
-  phoneMagicOff();
+  phoneMagicOff(true);
   fetch("/magic/close?box=" + encodeURIComponent(id), { method: "POST", credentials: "same-origin" })
     .then(() => poll(), () => {});
 }
@@ -12181,7 +12191,7 @@ function drawerSwapFirstFrame(playing){
   // expanded box back in it first; setting out with the box's face, it makes
   // a page held for the card's settling at once, since the box is wanted now
   runMenu = function(panel, v, ...more){
-    if (panel === tickets && !(v > 0)) phoneMagicSmall();
+    if (panel === tickets && !(v > 0) && !boxFading) phoneMagicSmall();
     const ran = moveMenu(panel, v, ...more);
     if (panel === tickets && v > 0 && tickets.classList.contains("boxface")) phoneMagicSoon(true);
     return ran;

@@ -2382,59 +2382,10 @@ function deselect(){
   reachLater();
   handMadeMoved();
 }
-// ---- the card's crossfade between projects ------------------------------------
-// the card being left is copied before the switch (stillCopy, card-logic.js),
-// with no ids, so nothing on the page can find it. once the new project is
-// drawn the copy stands over the pane's inside and fades out as the pane's
-// new card, or its empty line, fades in (the stylesheet holds the fade). no
-// copy is taken while the card is not on screen (home, a lane with no card, a
-// swipe under way, a hidden page) or when the reader has asked for less
-// motion, and the switch is the cut it always was
-let paneGhost: HTMLElement | null = null;
-function paneFadeTake(){
-  if (homeOpen || document.hidden) return null;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  const pane = document.getElementById("pane")!, card = selectedId && els[selectedId]?.box;
-  if (!card || !card.classList.contains("sel") || pane.classList.contains("blank")) return null;
-  if (pane.classList.contains("cardswiping") || document.body.classList.contains("carddrag")) return null;
-  const still = stillCopy(card, { noIds: true });
-  const ghost = document.createElement("div");
-  ghost.className = "paneghost";
-  ghost.inert = true;
-  ghost.setAttribute("aria-hidden", "true");
-  ghost.appendChild(still.copy);
-  return { ...still, ghost, project: activeProject };
-}
-// the new project is drawn: the copy goes up and the two fades start together
-function paneFadeLand(fade: ReturnType<typeof paneFadeTake>){
-  if (!fade || activeProject === fade.project || homeOpen) return;
-  const cards = document.getElementById("cards")!;
-  // a switch that lands during a fade takes the copy before it down first,
-  // and the pane's fade begins again
-  paneFadeStop();
-  const ghost = paneGhost = fade.ghost;
-  cards.after(ghost);
-  void cards.offsetWidth;
-  document.body.classList.add("paneswap");
-  fade.settle();   // the copy is laid out from here, so it can take its scroll
-  const end: (e: Event) => void = e => { if (e.target === ghost && ghost === paneGhost) paneFadeStop(); };
-  ghost.addEventListener("animationend", end);
-  ghost.addEventListener("animationcancel", end);
-}
-function paneFadeStop(){
-  if (paneGhost) paneGhost.remove();
-  paneGhost = null;
-  document.body.classList.remove("paneswap");
-}
-// the copy chooseRow takes before it leaves home, so a project chosen from
-// home has none (home has no card on show). left undefined, setTab takes its own
-let paneFadeGiven: ReturnType<typeof paneFadeTake> | undefined;
 function setTab(project: string){
   if (macHost && parent.macPhoneProject && project !== parent.macPhoneProject) return;
   if (!validProjects.has(project)) return;
   if (trustHold(lastState, project, () => setTab(project), null, trustPlace())) return;
-  const fade = paneFadeGiven !== undefined ? paneFadeGiven : project !== activeProject ? paneFadeTake() : null;
-  paneFadeGiven = undefined;
   // the card on screen is the one this project comes back to. select() records
   // it, but a card can be on screen without select() (the one kept from the
   // last visit), so leaving records it too, and so does coming back from home
@@ -2453,11 +2404,10 @@ function setTab(project: string){
     endPhoneTrace(trace, { action: "project", part: "apply" });
   }
   // the shut list holds the rows of the project left, or none on a page that has not drawn it yet: it is
-  // drawn again at rest once the switch's fade is over, so a pull that follows the pick finds it ready
+  // drawn again at rest once the switch has drawn, so a pull that follows the pick finds it ready
   // (the card list drawn at rest, below). a list out was drawn by apply, and warmList leaves it
   if (project !== leaving) listWarm.due = true;
   if (listWarm.due) queueListWarm(LIST_SWITCH_WARM_MS);
-  paneFadeLand(fade);
 }
 // the board's tabs, without the ones the board has closed, in the projects'
 // one order (projectOrder in card-logic.js): the project the capsule names
@@ -2565,12 +2515,9 @@ function chooseRow(row: { dataset: DOMStringMap }){
   if (!lane) return;
   // the question first when the project's folder is not trusted yet; the list shuts as it asks
   if (trustHold(lastState, lane, () => chooseRow(row), null, trustPlace())) return;
-  // the card being left, for the crossfade, taken before home goes
-  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
   if (lane === activeProject && !homeOpen && selectedId && !browsing){ unselectShown(); return; }
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(lane);
-  paneFadeGiven = undefined;
 }
 // the list's own taps. the house's press opens home through its own listener
 // (the home page, below), the last row opens the board's folder picker, and
@@ -2652,10 +2599,8 @@ async function addFolderProject(folder: ChosenFolder){
 }
 function landOnProject(lane: string){
   if (trustHold(lastState, lane, () => landOnProject(lane), null, trustPlace())) return;
-  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(lane);
-  paneFadeGiven = undefined;
 }
 document.getElementById("projshade")!.addEventListener("click", closeProjects);
 document.addEventListener("keydown", e => {
@@ -3660,6 +3605,9 @@ const LIST_KEYED = LIST_EASED && typeof cardPane.animate === "function";
 const LIST_SETUP_MS = 200;
 const LIST_CALM = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 let listRun: PhoneListRun | null = null;   // the run being played
+// the box being put away by its cross, in the drawer that is shutting: the next run out to
+// shut keeps the box where it is, to fade out in place (phoneMagicOff), not to slide away
+let boxFading = false;
 let listPlay: Animation[] = [];    // its keyframes, when it is played as keyframes: the list's own first
 const listLandings: (() => void)[] = [];   // called as keyframes land, which a transitionend says for a transition
 // a run of the fraction from `from` to `to`, leaving at `speed` (fraction per ms,
@@ -3811,8 +3759,13 @@ function playList(){
     { duration: run.ms, easing: "linear", fill: "backwards", id: "list-run" });
   // a refit comes after the run before it has played out, with no stop between: that run is let go here
   for (const a of listPlay) if (a.playState !== "running") letRunGo(a);
+  // the box put away by its cross stays where it is, whole, and fades by a fade of its own
+  // (phoneBoxFade): the drawer's own run keeps its place against the card and the window and
+  // goes nowhere across and never fades
+  run.boxFade = boxFading && !run.fit && run.to === 0 && tickets.classList.contains("boxface");
   listPlay = [
-    play(tickets, (v, drop, lift) => ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
+    play(tickets, (v, drop, lift) => run.boxFade ? { transform: `translate3d(0px, ${px(-(v * drop + lift))}, 0px)`, opacity: 1 } :
+      ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
       ...run.fit ? {} : { opacity: Math.min(v, LIST_FADE_TOP) } })),
     play(tikwin, (v, drop) => ({ transform: `translate3d(0px, ${px(v * drop)}, 0px)` })),
     play(cardPane, (v, drop) => ({ transform: `translate(0px, ${px(v * drop)})` })),
@@ -4883,7 +4836,7 @@ function apply(state: PhoneBoard){
 // nothing keeps running: one timeout, cleared as it runs. a pull or a tap that comes first draws
 // the list as it always has
 const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
-const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: past the switch's fade (panefadein, .18s), well before a pull that follows
+const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: once the switch has drawn, well before a pull that follows
 const listWarm = { due: true, timer: 0, live: false };
 let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
 for (const type of ["touchstart", "touchend", "touchcancel"])

@@ -9959,72 +9959,6 @@ function cardsMoving(){
     !!(document.querySelector(CARD_MOTION) || document.querySelector(".turnsheet"));
 }
 
-// ---- a still copy, for the fade between projects ---------------------------------------
-// both pages fade the project being left out over the one arriving, and the
-// one being left is the same set of boxes the new one is drawn into, so what
-// fades out is a copy of it taken just before the switch. a copy keeps the
-// markup and none of what lives beside it, so the typed text and a drawing are
-// carried over by hand, and the scroll is carried once the copy is on the
-// page (settle). a framed page is left out, since a copy would load and run
-// it a second time, and a player is told not to fetch or play anything. the
-// copy takes no click, no key and no focus. noIds takes every id off it, for
-// a copy that stands somewhere the page's own ids could find it.
-// leave names elements inside it that are not drawn, which the copy leaves
-// out with all they hold. the board passes its hidden cards: on a board of a
-// thousand cards they are nearly every element of the stage, and copying them
-// and reading each one's scroll was most of a switch's time. only the boxes on
-// the way down to a left-out element are copied one level at a time; every
-// other part is copied whole in one call, as before
-function stillCopy(el: TaggedElement, { noIds = false, leave = null }: { noIds?: boolean; leave?: Iterable<Node> | null } = {}){
-  const out = new Set(leave || []), open = new Set();
-  for (const n of out){
-    const way = [];
-    let p = n.parentNode;
-    while (p && p !== el && !open.has(p)){ way.push(p); p = p.parentNode; }
-    if (!p) continue;   // not inside el: nothing of it is in the copy anyway
-    open.add(el);
-    for (const w of way) open.add(w);
-  }
-  // live and dup are the copied elements and their copies, in the same order
-  const live: TaggedElement[] = [], dup: TaggedElement[] = [], scrolls: [TaggedElement, number, number][] = [];
-  const copyOf: (node: TaggedElement) => TaggedElement = node => {
-    if (!open.has(node)){
-      const b = node.cloneNode(true) as TaggedElement;
-      if (node.nodeType === 1){
-        live.push(node); dup.push(b);
-        for (const x of node.querySelectorAll<TaggedElement>("*")) live.push(x);
-        for (const x of b.querySelectorAll<TaggedElement>("*")) dup.push(x);
-      }
-      return b;
-    }
-    const b = node.cloneNode(false) as TaggedElement;
-    live.push(node); dup.push(b);
-    for (let c = node.firstChild; c; c = c.nextSibling) if (!out.has(c)) b.appendChild(copyOf(c as TaggedElement));
-    return b;
-  };
-  const copy = copyOf(el) as TaggedElement;
-  copy.inert = true;
-  copy.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < live.length; i++){
-    const a = live[i], b = dup[i];
-    if (a.scrollTop || a.scrollLeft) scrolls.push([b, a.scrollTop, a.scrollLeft]);
-    if (noIds) b.removeAttribute("id");
-    if (a.tagName === "TEXTAREA" || a.tagName === "INPUT"){ b.value = a.value; b.checked = a.checked; }
-    else if (a.tagName === "CANVAS"){ try { b.getContext!("2d")!.drawImage(a as HTMLCanvasElement, 0, 0); } catch (err) {} }
-    else if (a.tagName === "IFRAME"){
-      const stub = document.createElement("div");
-      stub.className = b.className;
-      stub.style.cssText = b.style.cssText;
-      b.replaceWith(stub);
-    } else if (a.tagName === "VIDEO" || a.tagName === "AUDIO"){
-      b.removeAttribute("autoplay");
-      b.preload = "none";
-      b.muted = true;
-    }
-  }
-  return { copy, settle(){ for (const [n, top, left] of scrolls){ n.scrollTop = top; n.scrollLeft = left; } } };
-}
-
 // ---- the page turn -----------------------------------------------------------------------
 // the answer to what stands in the sent panel lands on the card on show, and the
 // card turns to a new page in one motion. what the reader was looking at, the
@@ -12377,21 +12311,16 @@ function makeCardSpinner(){
   spin.dataset.f = SPIN_FRAMES[0];
   return spin;
 }
-// a paused card's clock stands still beside a pause mark after its minutes (card-tokens.css, .paused). the mark
-// fades in as the card pauses (.pausing) and out as its work carries on (.waking, which keeps the mark's room
-// until it has gone), by the same fades as the paused ticket's, and not at all on a clock's first draw, for a
-// card that was not on show, or with reduced motion on, where every change is a cut. a clock that goes out
-// keeps its mark while it fades. the screen reader says "Paused" where the clock said "working"
-const PAUSE_MARK_MS = 450;   // longer than the mark's fade (300 ms after a 150 ms start is the longest), so a missed animationend still ends it
+// the class a paused ticket's fades run by (.pausing, .waking), taken off again once they have run
 const pauseTimers = new WeakMap<Element, number>();
-function pauseMotion(el: Element, kind: "pausing" | "waking", ms = PAUSE_MARK_MS, done?: () => void){
+function pauseMotion(el: Element, kind: "pausing" | "waking", ms: number){
   const running = pauseTimers.get(el);
   if (running) clearTimeout(running);
   el.classList.remove("pausing", "waking");
   el.classList.add(kind);
   pauseTimers.set(el, setTimeout(() => {
     pauseTimers.delete(el);
-    if (done) done(); else el.classList.remove(kind);
+    el.classList.remove(kind);
   }, ms));
 }
 // a paused ticket's fades take longest on the title and the clock, which turn to the softer ink over 780 ms
@@ -12400,6 +12329,10 @@ const PAUSE_ROW_MS = 1200;
 function pauseRowMotion(row: Element, kind: "pausing" | "waking"){
   if (!stillMotion()) pauseMotion(row, kind, PAUSE_ROW_MS);
 }
+// a paused card's clock stands still in a pale green (card-tokens.css, .paused), with no mark beside it: the
+// pale digits alone show the pause, and a pause or a wake is a cut of colour, so nothing in the bar moves or
+// changes width. a clock that goes out keeps its pale as it fades. the screen reader says "Paused" where the
+// clock said "working"
 function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
   if (!spin) return;
   const wasOn = spin.classList.contains("on"), wasPaused = spin.classList.contains("paused");
@@ -12412,21 +12345,14 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
       spinCards.add(spin);
     } else spinCards.delete(spin);
   }
-  const motion = wasOn && on && !stillMotion();
-  const waking = motion && wasPaused && !pause;
   // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
   const turn = () => {
     spin.classList.toggle("on", on);
     spin.setAttribute("aria-hidden", on ? "false" : "true");
     spin.classList.toggle("paused", pause);
     spin.setAttribute("aria-label", pause ? "Paused" : "working");
-    if (waking) spin.classList.add("waking");
-    else if (!pause || !motion) spin.classList.remove("waking", "pausing");
   };
   if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
-  if (motion && pause && !wasPaused) pauseMotion(spin, "pausing");
-  // the mark has faded out: the room it held goes, and the marks on the clock's right slide to where it leaves them
-  if (waking) pauseMotion(spin, "waking", PAUSE_MARK_MS, () => slideTopMarks(spin, () => spin.classList.remove("waking")));
 }
 
 // ---- quick notes ------------------------------------------------------------------

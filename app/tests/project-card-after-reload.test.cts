@@ -59,7 +59,6 @@ function load(kind: string, store: Map<string, string>, project = "alpha") {
       projPill: null,   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
       setHome(on: boolean) { context.homeOpen = on; },
       endDraft() {}, applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {},
-      boardFadeTake() { return null; }, boardFadeLand() {},
       wearShownEditor() {}, syncDesktopHistoryAvailability() {}, updatePwd() {},
       scrollTo() {}, snapCard() {}, requestAnimationFrame() {}, magicSync() {},
     });
@@ -67,10 +66,10 @@ function load(kind: string, store: Map<string, string>, project = "alpha") {
     run(between(html, "function select(id, opts){", "// the arrow keys and a tab switch:"));
   } else {
     Object.assign(context, {
-      macHost: null, validProjects: new Set(projects), paneFadeGiven: undefined,
+      macHost: null, validProjects: new Set(projects),
       trustPlace: () => ({}),   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
       listWarm: { due: false, timer: 0, live: false }, queueListWarm() {}, LIST_SWITCH_WARM_MS: 200,   // the list drawn at rest after a project is picked (setTab asks for it)
-      paneFadeTake() { return null; }, paneFadeLand() {}, tracePhone() {}, endPhoneTrace() {},
+      tracePhone() {}, endPhoneTrace() {},
       ensureCard: (id: string) => els[id], syncPhoneHistory() {}, wearEditor() {}, seatScroll() {}, reachLater() {},
     });
     run(between(html, "function setTab(project){", "// the board's tabs, without the ones the board has"));
