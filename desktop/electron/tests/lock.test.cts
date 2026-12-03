@@ -6,8 +6,9 @@
 // box and the narrow view draw, the terminal opens in the project's folder, "Quit
 // Facilitator?" asks while an agent listens (its read of /state carries the key), a
 // board the guard moved to the next pair is let in there, and a restart, which has the
-// board let go of every pass, gives the window a new one at its ready, before the page
-// loads again, without the lock's page being drawn
+// board let go of every pass, gives the window a new one at its ready, without the lock's
+// page being drawn: one the command makes itself leaves the page as it is, one the guard
+// makes shuts the window's gate before the board stops, then loads the page again
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const http: typeof import("node:http") = require("node:http");
@@ -229,7 +230,7 @@ test("a board the guard moved to the next pair is let in there", { timeout: 1800
   }
 });
 
-test("a restart gives the window a new pass at its ready and loads the board again, and the lock's page is never drawn", { timeout: 240000 }, async () => {
+test("a restart the command makes itself gives the window a new pass at its ready, keeps the page, and the lock's page is never drawn", { timeout: 240000 }, async () => {
   const info = makeFixture();
   let app;
   const out: any = (found.lost = {});
@@ -276,6 +277,96 @@ test("a restart gives the window a new pass at its ready and loads the board aga
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "lock-lost");
+    removeFixture(info);
+  }
+});
+
+// a restart the board guard makes (SIGUSR1 to it, as `facilitator restart` does when it finds the
+// app running): the guard says `stopping` and waits for the app's `gated`, so from there the window
+// sends nothing to the board's address, whatever answers it; at the ready the window gets a new
+// pass, has no service worker of an earlier run left for the board's address, and loads the page again
+test("a restart the guard makes shuts the window's gate before the board stops, then gives the window a new pass and loads the page again", { timeout: 240000 }, async () => {
+  const info = makeFixture();
+  let app;
+  const out: any = (found.gated = {});
+  try {
+    const began = Date.now();
+    app = await h.launchApp(info);
+    const board = await h.boardPage(app, info.origin, 60000);
+    await h.usable(info, "launch", began, 60000);
+    const loadedAt = await board.evaluate(() => performance.timeOrigin);
+    const keys = path.join(info.board, "data", "window-keys.json");
+    const held = (JSON.parse(fs.readFileSync(keys, "utf8")).keys as { hash: string }[]).map(k => k.hash);
+    assert.ok(held.length >= 1, "the app's pass is in the list");
+    const first = h.listenerPids(info.port)[0];
+    const guardPid = await h.within(app.evaluate(() => globalThis.facilitatorTest.guardPid()), 5000);
+    assert.ok(guardPid, "the app has no guard");
+    // a service worker the window holds for the board's address besides the board's own, as a program
+    // that held the port during a stop would leave there: the ready clears every one of them
+    const scopes = () => board.evaluate(async () => (await navigator.serviceWorker.getRegistrations())
+      .map(r => new URL(r.scope).pathname).sort());
+    out.workersBefore = await board.evaluate(async () => {
+      await navigator.serviceWorker.register("/sw.js", { scope: "/__held/" });
+      return (await navigator.serviceWorker.getRegistrations()).map(r => new URL(r.scope).pathname).sort();
+    });
+    assert.ok(out.workersBefore.includes("/__held/"), "the extra worker was not registered: " + JSON.stringify(out.workersBefore));
+
+    // from the page: a read of the board, over and over, and from here: whether the old board still
+    // answers its own key. a read of the page that fails while the old board still answers is the
+    // gate's cancel, since a board that answers would have answered the page too
+    const answers = async () => fetch(info.origin + "/state", { headers: h.keyHeaders(info), signal: AbortSignal.timeout(1000) })
+      .then(r => r.ok, () => false);
+    const read = () => h.within(board.evaluate(async () => {
+      try { return (await fetch("/state", { cache: "no-store" })).status; } catch (e) { return "failed"; }
+    }), 3000).catch(() => "no answer");
+    const since = h.logLines(info).length;
+    process.kill(guardPid, "SIGUSR1");
+    const samples: { page: any; before: boolean; after: boolean }[] = [];
+    let ready: any = null;
+    const ends = Date.now() + 60000;
+    while (!ready && Date.now() < ends) {
+      const before = await answers();
+      const page = await read();
+      const after = await answers();
+      samples.push({ page, before, after });
+      ready = h.logLines(info).slice(since).find(l => l.kind === "ready" && l.src === "guard") || null;
+    }
+    const lines = h.logLines(info).slice(since);
+    const gate = lines.find(l => l.kind === "gate");
+    out.guard = { first, ready, gate, restart: lines.filter(l => l.kind === "restart").length };
+    out.samples = { all: samples.length,
+                    cancelledWhileTheBoardAnswered: samples.filter(s => s.page === "failed" && s.before && s.after).length,
+                    answeredWhileTheBoardAnswered: samples.filter(s => s.page === 200 && s.before && s.after).length };
+    assert.ok(ready, "the guard did not bring the board back");
+    assert.equal(ready.mode, "owned");
+    assert.ok(out.guard.restart >= 1, "the guard was not asked to restart");
+    assert.ok(gate && gate.heard === true, "the guard did not hear the app's gated: " + JSON.stringify(gate));
+    assert.ok(out.samples.cancelledWhileTheBoardAnswered >= 1,
+              "the window kept reading a board that was about to stop: " + JSON.stringify(out.samples));
+
+    // the page loads again from the ready, with a new pass, and the board's lock never turns it away
+    const reloadedAt = await h.waitFor(() => board.evaluate(() => performance.timeOrigin).catch(() => 0), t => t > loadedAt, 30000);
+    const reload = h.logLines(info).slice(since).find(l => l.kind === "window" && l.event === "reload");
+    const page = await h.waitFor(() => app.windows().find(p => p.url().startsWith(info.origin + "/")) || null, p => !!p, 30000);
+    const status = await h.waitFor(() => page.evaluate(async () => (await fetch("/state")).status).catch(() => 0), v => v === 200, 30000);
+    const text = await page.evaluate(() => document.body.innerText);
+    const now = (JSON.parse(fs.readFileSync(keys, "utf8")).keys as { hash: string }[]).map(k => k.hash);
+    out.after = { reload, reloadedAt, loadedAt, status, keys: now.length,
+                  locked: windowLines(info, since).filter(l => l.event === "locked"),
+                  passes: windowLines(info, since).filter(l => l.event === "pass").map(l => l.made) };
+    out.workersAfter = await h.waitFor(() => scopes().catch(() => null), v => !!v, 15000);
+    assert.equal(reload && reload.why, "restart");
+    assert.ok(!out.workersAfter.includes("/__held/"), "the worker of an earlier run was kept: " + JSON.stringify(out.workersAfter));
+    assert.ok(!text.includes("facilitator run"), "the lock's page was drawn");
+    assert.deepEqual(out.after.locked, [], "the board's lock turned the window away");
+    assert.ok(out.after.passes.includes(true), "no new pass was made at the ready");
+    assert.equal(now.length, 1, "the new pass is the app's only one");
+    assert.ok(!held.includes(now[0]), "the board kept the pass it had before the restart");
+    assert.equal((await h.statusView(app)).state, "none");
+    assert.equal((await lockFacts(info)).without, 401);
+  } finally {
+    await h.closeApp(app, info);
+    h.copyEvidence(info, "lock-gated");
     removeFixture(info);
   }
 });
