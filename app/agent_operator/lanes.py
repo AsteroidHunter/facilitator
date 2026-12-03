@@ -1172,6 +1172,18 @@ names; the list carries them as waiting, and a change in them alone sends a list
 The board keeps those cards green and holds their time, which counts again once the agent
 carries the workers on.
 
+Paused for a handoff. A worker stopped for a handoff leaves its card off the list (it is no longer running),
+which would hand the card to the person. The list therefore carries a second set, paused: the cards of the
+handoff's notes (the record's handoff, while its stage is one of PAUSE_STAGES) and, once the new conversation
+answered, the record's paused field, less the cards whose work runs (they are listed), the card a request for
+the person's OK is asked on, hidden tickets, and each card a worker other than the stopped ones was tied to since
+the notes were made (Orchestrator.note_work, Lanes._pause_worked): that card is in ordinary hands for good. The
+board keeps a paused card green underneath and holds its time; the pages draw it paused. The new conversation's
+first turn that ends (the wake turn with its ties message, or the first card's turn that carried the notes)
+clears the field (Orchestrator._pause_over), so a card the new conversation did not take up goes to the person
+then; an operator that finds the field set after a restart clears it at the end of its next turn. The operator's
+end keeps sending the last paused set. An older board ignores the field.
+
 A server's count. On a paired server (Lanes.door) the sender also counts, on the server's own
 clock, the seconds each card's agent works (the third set of live_split: a worker running or
 paused, a turn open, the agent told of an end, a command after its turn; never a result or a
@@ -1395,6 +1407,9 @@ UPDATE_RETRY_GAPS = (120, 300, 600, 900)    # seconds from an update copy's fail
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
 OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "model_id", "effort", "mode", "follows",
               "usage", "introduced", "told", "handoff", "workers", "cut_off_workers", "held_cards")
+# the stages of a lane's handoff in which the cards of its notes are paused (the list's paused set, Lanes._paused_for)
+PAUSE_STAGES = ("due", "winding", "writing", "written", "fresh due")
+PAUSED_MOST = 500               # cards one list's paused set holds at most (the board's LIVE_WORK_MAX)
 HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
                                 # it takes and answers its cards exactly as before (a test turns it off)
@@ -1985,6 +2000,10 @@ class Orchestrator:
         self._paused_runs = {}          # a paused worker's ID -> when the run that paused started (_worker_started)
         self._pause_refs = {}           # a paused worker's ID -> {run, card, ref, answered, ready}: its card's last reply
                                         # as read at the pause, which its real end is measured against (_read_paused)
+        self._tied_now = {}             # the key of each worker running at the last look (live_split) -> the cards it is
+                                        # tied to, for the cards of workers the handoff's notes do not name (note_work)
+        self._pause_stale = False       # brought back from a record whose paused field was set: the next turn that ends
+                                        # clears it (_pause_over)
 
     # -- starting
     def start(self, table, previous=None, wake=None, notes=None):
@@ -2094,12 +2113,21 @@ class Orchestrator:
         """A turn of a conversation started from a handoff ended well (with
         end_turn, the agent not failing): the record moves to it, the previous
         conversation's id goes to past_sessions, and fresh is cleared. Nothing
-        for any other conversation."""
+        for any other conversation. True when the record moved. The record's paused field then names the cards
+        of the handoff's notes that no other worker was tied to, still paused until the turn that follows
+        (_pause_over)."""
         with self._pending_lock:
             entry = self._pending
             if entry is None:
-                return
+                return False
             before = self.owner.record.get(self.lane) or {}
+            # the cards of the notes of the workers stopped for the handoff stay paused, less the cards a worker
+            # other than those took up since, until this conversation's first turn that ends (_pause_over)
+            worked = set(getattr(self.owner, "pause_worked", lambda lane: ())(self.lane))
+            paused = [card for card in dict.fromkeys(card for _, card, _ in _note_list(_notes(before.get("handoff")))
+                                                     if isinstance(card, str) and card)
+                      if card not in worked and not cards.is_ticket(card)] \
+                if _stage(before) in PAUSE_STAGES else []
             past = [x for x in before.get("past_sessions") or [] if isinstance(x, str)]
             old = before.get("session")
             if isinstance(old, str) and old != entry["session"] and old not in past:
@@ -2111,12 +2139,15 @@ class Orchestrator:
             if before.get("no_doc_for") is not None or before.get("no_doc_why") is not None:
                 # a new conversation has not failed to write a doc
                 fields["no_doc_for"] = fields["no_doc_why"] = None
+            if paused or before.get("paused") is not None:
+                fields["paused"] = paused or None       # a record that never paused a card says nothing of it
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
         self.owner.note("a new conversation started from a handoff answered its first card, so the record moved to "
                         "it (%s, lane %s, session %s); the previous conversation (session %s) is kept as a past one"
                         % (self.agent, self.lane, entry["session"], old))
+        return True
 
     def _own(self):
         """This conversation's record fields: the lane's record, or the ones kept
@@ -2278,6 +2309,8 @@ class Orchestrator:
         if told_of is not None and os.path.realpath(told_of) == self.folder:
             told_of = None
         self._moved_from = told_of
+        # cards a handoff paused are still named in the record: the next turn that ends sets them free (_pause_over)
+        self._pause_stale = bool(entry.get("paused"))
         self.owner.record.update(self.lane, state="running", reason=None, folder=self.folder, moved_from=told_of)
         restored = self._restore_ended(entry, ended)
         self._go()
@@ -2986,10 +3019,17 @@ class Orchestrator:
                 elif steps:
                     self.owner.note("auto mode blocked %d step(s) in a message with no card (lane %s); nothing was "
                                     "posted for them" % (len(steps), self.lane))
+                # the cards of the handoff's notes are paused until the new conversation's first turn ends: the wake
+                # turn when no ties message follows it, else that message's, or the first message that moves the record
+                over = hand.kind == "ties"
                 if turn.stop_reason == "end_turn":
-                    self._answered()        # a conversation started from a handoff: the record moves to it
+                    moved = self._answered()        # a conversation started from a handoff: the record moves to it
                     if hand.wake:
-                        self._check_ties(hand, turn)
+                        over = self._check_ties(hand, turn) is None
+                    elif moved:
+                        over = True
+                if over:
+                    self._pause_over()
         except acp.AcpError as problem:
             if not self.stopping.is_set():
                 self._fail(str(problem))
@@ -3002,6 +3042,8 @@ class Orchestrator:
                 self._let_go(hand)
                 if hand.recorded:
                     self.owner.record.end_turn(self.lane, hand.card)
+                if self._pause_stale:
+                    self._pause_over()      # brought back with cards paused: this turn is the next that ended
 
     def _unfold(self, hand, turn):
         """A message about work that ended for a card (hand.result) whose turn
@@ -3537,8 +3579,10 @@ class Orchestrator:
             if self.stopping.is_set():
                 return
             self._card_went_through(card)
-            if turns and turns[-1].stop_reason == "end_turn":
-                self._answered()        # a conversation started from a handoff answered: the record moves to it
+            if turns and turns[-1].stop_reason == "end_turn" and self._answered():
+                # a conversation started from a handoff answered: the record moves to it, and the cards of the notes
+                # it carried (its first card's message) that no worker was tied to are the person's now
+                self._pause_over()
             if unreached is not None:
                 self.owner.note("an agent could not finish a card (%s); posting once the board answers" % unreached)
                 self._post_later(hand.claim, mine, turns, hand.taken + cards.steps_of(turns))
@@ -3573,6 +3617,8 @@ class Orchestrator:
             if not self.stopping.is_set():
                 self._let_go(hand)
                 self.owner.record.end_turn(self.lane, card)
+                if self._pause_stale:
+                    self._pause_over()      # brought back with cards paused: this turn is the next that ended
                 self.nudge()        # a setting that waited for this turn is taken before the next card
 
     def _post_later(self, claim, mine, turns, steps=()):
@@ -4308,7 +4354,7 @@ class Orchestrator:
         if self.stopping.is_set():
             return set(), set(), set()
         self._reconcile()
-        live, running, dropped, asking = set(), set(), set(), None
+        live, running, dropped, asking, tied = set(), set(), set(), None, {}
         with self._ask_lock:
             for key, one in self._workers.items():
                 with self._bind_lock:
@@ -4320,6 +4366,8 @@ class Orchestrator:
                     both = {card} | set(self._also_cards(key, one))
                     live.update(both)
                     running.update(both)
+                    tied[key] = both
+            self._tied_now = tied
             live.update(r.card for r in self._results
                         if r.state in ("pending", "posting") and r.card is not None and r.later is None)
             dropped.update(one["card"] for one in self._dropped)
@@ -4348,6 +4396,35 @@ class Orchestrator:
         for each in (live, waiting, running):
             each.discard(asking)
         return live, waiting, running
+
+    def note_work(self, note_keys):
+        """{key: the cards it is tied to} of each worker running at the last look (live_split) whose key is none of
+        note_keys, the keys of the workers the lane's handoff stopped (its notes): a worker that is not one of those.
+        A card such a worker runs on is in ordinary hands from then on and is never paused for the handoff again
+        (Lanes._paused_for)."""
+        with self._ask_lock:
+            tied = dict(self._tied_now)
+        return {key: set(cards_of) for key, cards_of in tied.items() if key not in note_keys}
+
+    def asking_card(self):
+        """The card a request for the person's OK is asked on now, or None."""
+        with self._ask_lock:
+            return self._asking.card if self._asking is not None else None
+
+    def _pause_over(self):
+        """The first turn that ends of a conversation that answered after a handoff (or, for one brought back from a
+        record whose paused field was set, the next turn that ends): the record's paused field is cleared, so the
+        cards it names that no worker took up turn to the person with the next list. Nothing while the operator is
+        ending (a quit keeps the pause), nothing when the field is not set."""
+        self._pause_stale = False
+        if self.stopping.is_set():
+            return
+        if (self.owner.record.get(self.lane) or {}).get("paused") is None:
+            return
+        self.owner.record.update(self.lane, paused=None)
+        self.owner.note("the cards paused for the handoff of lane %s are no longer paused: the conversation's first "
+                        "turn ended" % self.lane)
+        self._live()
 
     def replies_seen(self, replies):
         """The board's answer to a list of cards with work running names the last reply of each card it took
@@ -8209,6 +8286,11 @@ class Lanes:
         self._live_seq = {}             # lane -> the seq of the last list sent
         self._live_sent = {}            # lane -> the cards of the last list the board took
         self._live_waiting = {}         # lane -> the cards of it that only wait for the internet, as the board took them
+        self._live_paused = {}          # lane -> the cards of it paused for a handoff, as the board took them
+        self._pause_lock = threading.Lock()     # guards _pause_worked and nothing else, taken alone
+        self._pause_worked = {}         # lane -> {the key of a worker other than the handoff's stopped ones: its cards}
+                                        # since its notes were made: those cards are never paused again (_paused_for),
+                                        # in memory only
         self._live_out = {}             # lane -> {card: when it left the list}, told gone once LIVE_SETTLE has passed
         self._live_dirty = set()        # lanes whose list may have changed since the sender last looked
         self._live_tick = 0
@@ -10201,7 +10283,9 @@ class Lanes:
                 else:
                     self._live_due.pop(lane, None)
             wanted = current | held
-            changed = sent is None or wanted != sent or waiting != self._live_waiting.get(lane, frozenset())
+            paused = self._paused_for(lane, mine, wanted)
+            changed = sent is None or wanted != sent or waiting != self._live_waiting.get(lane, frozenset()) \
+                or paused != self._live_paused.get(lane, frozenset())
             with self._live_cv:
                 facts = bool(self._work_out.get(lane))
             # facts go at once to a board that takes them; one that knows no such route hears the rounds alone
@@ -10210,9 +10294,52 @@ class Lanes:
                     self._live_done[lane] = marks.get(lane, 0)
                     self._live_cv.notify_all()
                 continue
-            self._live_tell(lane, wanted, now, marks, waiting)
+            self._live_tell(lane, wanted, now, marks, waiting, paused)
 
-    def _live_tell(self, lane, wanted, now, marks, waiting=frozenset()):
+    def pause_worked(self, lane):
+        """The cards of lane that a worker other than the handoff's stopped ones was tied to since the notes were made
+        (a copy), which the record's paused field leaves out (Orchestrator._answered)."""
+        with self._pause_lock:
+            return set().union(*self._pause_worked.get(lane, {}).values())
+
+    def _paused_for(self, lane, mine, wanted):
+        """The cards of lane that are paused for a handoff now, a frozenset, as the list tells the board: the cards of
+        the notes of its handoff (the record, while the stage is one of PAUSE_STAGES: no conversation need run) and
+        the record's paused field (the notes' cards the new conversation did not take up yet, Orchestrator._answered),
+        less the cards in wanted (their work runs: they are on the list), every card a worker other than the stopped
+        ones was tied to since the notes were made (_pause_worked), the card a request for the person's OK is asked
+        on and hidden tickets. mine is the lane's running conversation or None."""
+        try:
+            entry = self.record.get(lane) or {}
+            marks = entry.get("handoff")
+            notes = _notes(marks) if _stage(entry) in PAUSE_STAGES else []
+            named = {card for _, card, _ in _note_list(notes) if isinstance(card, str) and card}
+            kept = entry.get("paused")
+            kept = {card for card in kept if isinstance(card, str) and card} if isinstance(kept, list) else set()
+            keys = {one["key"] for one in notes}
+            worked_now = {}
+            note_work = getattr(mine, "note_work", None) if mine is not None and not mine.stopping.is_set() else None
+            if note_work is not None and (notes or kept):
+                worked_now = note_work(keys)
+            with self._pause_lock:
+                if not (notes or kept):
+                    self._pause_worked.pop(lane, None)
+                    return frozenset()
+                tied = self._pause_worked.setdefault(lane, {})
+                for key in [key for key in tied if key in keys]:
+                    del tied[key]       # a worker that started after the others was told to stop has its note now
+                tied.update(worked_now)
+                worked = set().union(*tied.values())
+            asking = getattr(mine, "asking_card", None) if mine is not None else None
+            asking = asking() if callable(asking) else None
+            return frozenset(sorted(card for card in (named | kept) - worked - set(wanted)
+                                    if card != asking and not cards.is_ticket(card))[:PAUSED_MOST])
+        except Exception as problem:
+            self.note("could not tell which cards of lane %s are paused for a handoff: unexpected %s"
+                      % (lane, type(problem).__name__))
+            return frozenset()
+
+    def _live_tell(self, lane, wanted, now, marks, waiting=frozenset(), paused=frozenset()):
         """One list on the wire for lane. True when the board took it. A list the board did not take is tried
         again after the usual BACKOFF; a board with no such route is told at the rounds only (one line in the log),
         and one with no such project is left out of the rounds until the lane runs again."""
@@ -10226,13 +10353,15 @@ class Lanes:
             turns = set()
         figures, told_figures = self._green_told(lane, set(wanted) | set(turns))
         try:
-            said, known = self._live_send(lane, wanted, turns=turns, events=facts, waiting=waiting, green=figures)
+            said, known = self._live_send(lane, wanted, turns=turns, events=facts, waiting=waiting, green=figures,
+                                          paused=paused)
         except cards.Refused as problem:
             with self._live_cv:
                 self._work_out.pop(lane, None)
                 self._live_gone.add(lane)
                 self._live_sent.pop(lane, None)
                 self._live_waiting.pop(lane, None)
+                self._live_paused.pop(lane, None)
                 self._live_due.pop(lane, None)
                 self._live_done[lane] = marks.get(lane, 0)
                 self._live_cv.notify_all()
@@ -10273,6 +10402,7 @@ class Lanes:
                 self._live_old.discard(lane)
                 self._live_sent[lane] = frozenset(wanted)
                 self._live_waiting[lane] = frozenset(waiting)
+                self._live_paused[lane] = frozenset(paused)
                 self._live_done[lane] = marks.get(lane, 0)
                 self._live_cv.notify_all()
         if known:
@@ -10283,17 +10413,18 @@ class Lanes:
                       "keep the green (lane %s)" % lane)
         return known
 
-    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None, waiting=None, green=None):
+    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None, waiting=None, green=None,
+                   paused=None):
         """(said, known) of one list for lane, under the next seq, with the cards a turn is open on, the facts
-        for the board's rules, the cards that only wait for the internet and a server's count of the seconds
-        its agent worked on cards, when they are given."""
+        for the board's rules, the cards that only wait for the internet, the cards paused for a handoff and a
+        server's count of the seconds its agent worked on cards, when they are given."""
         with self._live_send_lock:
             seq = self._live_seq[lane] = self._live_seq.get(lane, 0) + 1
             board = self._live_boards.get(lane)
             if board is None:
                 board = self._live_boards[lane] = board_of(self, lane)
             more = {name: value for name, value in (("turns", turns), ("events", events), ("waiting", waiting),
-                                                    ("green", green))
+                                                    ("green", green), ("paused", paused))
                     if value is not None}
             return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout, **more)
 
@@ -10312,7 +10443,11 @@ class Lanes:
         self._green_save()
         for lane in sorted(lanes):
             try:
-                self._live_send(lane, (), LIVE_CLOSE, green=self._green_told(lane, ())[0])
+                # the cards paused for a handoff stay paused: the list ends with no card running, which is not a
+                # card turning to the person
+                with self._live_cv:
+                    paused = self._live_paused.get(lane)
+                self._live_send(lane, (), LIVE_CLOSE, green=self._green_told(lane, ())[0], paused=paused)
             except cards.Refused:
                 continue
             except cards.BoardError:

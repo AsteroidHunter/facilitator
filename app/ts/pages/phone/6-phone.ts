@@ -847,7 +847,7 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     el.box.classList.toggle("parked", cs === "parked");
     el.box.classList.toggle("docked", cardSection(b) === "docked");
     paintSectionChips(el, b);
-    setCardSpinner(el.cardSpin, cardSpinning(b));
+    setCardSpinner(el.cardSpin, cardSpinning(b), ticketPaused(b));
     syncPhoneHistory(b);
     // a note about a send that failed or was held stays until the card can
     // take another; any other note is the poll's to clear. a held send clears
@@ -3004,6 +3004,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, touch: ()
       if (part.marks !== marks){
         touch();
         setRowMarks(r, marks);
+        phonePauseMotion(r, part.marks, marks);
         if ((part.marks ^ marks) & 1) spin = true;
         part.marks = marks;
       }
@@ -3048,11 +3049,12 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, touch: ()
   return spin;
 }
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }
-const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc"];   // one bit each, in this order
+const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc", "paused"];   // one bit each, in this order
 const ROW_FOLDED = 1 << 5;
 const ROW_SETTLED = 1 << 6;
 const ROW_PEND = 1 << 7;   // a card the board has not made yet (standIn): its ticket wears the ring and is faint
 const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks again
+const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a pause mark
 function rowMarks(b: HostBox, s: string, busy: boolean){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -3062,7 +3064,14 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0) |
          (settledShown(b) ? ROW_SETTLED : 0) |   // a card its agent has settled, drawn in its warm white
-         (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0);
+         (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0) |
+         (busy && (b.greenPaused || 0) > 0 ? ROW_PAUSED : 0);   // ticketPaused: a green card the board says is paused
+}
+// a working ticket that pauses or wakes while the list is out and still fades by the paused ticket's own motion
+// (card-tokens.css); one drawn as the list comes out, at its first draw or while the list was shut changes with a cut
+function phonePauseMotion(row: Element, was: number, now: number){
+  if (!(was & now & 1) || !((was ^ now) & ROW_PAUSED) || !tickets.classList.contains("drawer-settled")) return;
+  pauseRowMotion(row, now & ROW_PAUSED ? "pausing" : "waking");
 }
 function setRowMarks(row: Element, marks: number){
   const stood = row.classList.contains("pendc") || row.classList.contains("failc");
@@ -3220,10 +3229,16 @@ function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () 
     strip.dataset.ids = ids;
     const keep = strip.scrollTop;
     strip.textContent = "";
+    // the marks the strip's rows were drawn with, to tell a row that pauses or wakes from one that is new to it
+    const stood: Record<string, number> = JSON.parse(strip.dataset.marks || "{}");
+    const drawn: Record<string, number> = {};
     for (const r of shown){
       const part = phoneRow(r.b, r.marks, r.age, r.short, !r.kid);
       strip.appendChild(questionNode(part.row, r.kid));
+      if (r.b.id in stood) phonePauseMotion(part.row, stood[r.b.id], r.marks);
+      drawn[r.b.id] = r.marks;
     }
+    strip.dataset.marks = JSON.stringify(drawn);
     strip.scrollTop = keep;
     strip.classList.toggle("on", shown.length > 0);
     list.classList.toggle("pins", shown.length > 0);

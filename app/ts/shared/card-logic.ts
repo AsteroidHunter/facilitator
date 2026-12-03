@@ -1899,6 +1899,13 @@ function ticketGreen(b: HostBox){
   return on;
 }
 
+// a paused ticket: a handoff stopped the card's workers to write what carries their work to a new
+// conversation, which takes the work up by itself. the card stays green, the board holds its work clock
+// still (greenStop) and says since when it is paused (greenPaused), and the pages draw it as a ticket at
+// rest: the working green gone to fine stripes, a softer title, its clock standing beside a pause mark
+// (card-tokens.css). it is a green ticket in every other way, so every working rule stays for it
+function ticketPaused(b: HostBox){ return ticketGreen(b) && (b.greenPaused || 0) > 0; }
+
 // a grey ticket: a message is waiting for the agent to pick it up
 function ticketQueued(b: HostBox){ return queueState(b) === "queued"; }
 
@@ -12370,19 +12377,56 @@ function makeCardSpinner(){
   spin.dataset.f = SPIN_FRAMES[0];
   return spin;
 }
-function setCardSpinner(spin: HTMLElement | null, on: boolean){
-  if (!spin || spin.classList.contains("on") === on) return;
-  if (on){
-    const id = spinCardId(spin);
-    if (id) cardPaint(spin, spinGlyph(id));
-    spinCards.add(spin);
-  } else spinCards.delete(spin);
+// a paused card's clock stands still beside a pause mark after its minutes (card-tokens.css, .paused). the mark
+// fades in as the card pauses (.pausing) and out as its work carries on (.waking, which keeps the mark's room
+// until it has gone), by the same fades as the paused ticket's, and not at all on a clock's first draw, for a
+// card that was not on show, or with reduced motion on, where every change is a cut. a clock that goes out
+// keeps its mark while it fades. the screen reader says "Paused" where the clock said "working"
+const PAUSE_MARK_MS = 450;   // longer than the mark's fade (300 ms after a 150 ms start is the longest), so a missed animationend still ends it
+const pauseTimers = new WeakMap<Element, number>();
+function pauseMotion(el: Element, kind: "pausing" | "waking", ms = PAUSE_MARK_MS, done?: () => void){
+  const running = pauseTimers.get(el);
+  if (running) clearTimeout(running);
+  el.classList.remove("pausing", "waking");
+  el.classList.add(kind);
+  pauseTimers.set(el, setTimeout(() => {
+    pauseTimers.delete(el);
+    if (done) done(); else el.classList.remove(kind);
+  }, ms));
+}
+// a paused ticket's fades take longest on the title and the clock, which turn to the softer ink over 780 ms
+// after 273 ms, so the class stays a little longer than that
+const PAUSE_ROW_MS = 1200;
+function pauseRowMotion(row: Element, kind: "pausing" | "waking"){
+  if (!stillMotion()) pauseMotion(row, kind, PAUSE_ROW_MS);
+}
+function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
+  if (!spin) return;
+  const wasOn = spin.classList.contains("on"), wasPaused = spin.classList.contains("paused");
+  const pause = on ? paused : wasOn && wasPaused;
+  if (wasOn === on && wasPaused === pause) return;
+  if (wasOn !== on){
+    if (on){
+      const id = spinCardId(spin);
+      if (id) cardPaint(spin, spinGlyph(id));
+      spinCards.add(spin);
+    } else spinCards.delete(spin);
+  }
+  const motion = wasOn && on && !stillMotion();
+  const waking = motion && wasPaused && !pause;
   // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
   const turn = () => {
     spin.classList.toggle("on", on);
     spin.setAttribute("aria-hidden", on ? "false" : "true");
+    spin.classList.toggle("paused", pause);
+    spin.setAttribute("aria-label", pause ? "Paused" : "working");
+    if (waking) spin.classList.add("waking");
+    else if (!pause || !motion) spin.classList.remove("waking", "pausing");
   };
   if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
+  if (motion && pause && !wasPaused) pauseMotion(spin, "pausing");
+  // the mark has faded out: the room it held goes, and the marks on the clock's right slide to where it leaves them
+  if (waking) pauseMotion(spin, "waking", PAUSE_MARK_MS, () => slideTopMarks(spin, () => spin.classList.remove("waking")));
 }
 
 // ---- quick notes ------------------------------------------------------------------

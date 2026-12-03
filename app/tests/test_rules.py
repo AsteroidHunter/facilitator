@@ -1045,9 +1045,11 @@ class Operator(Base):
         S._live_work.clear()
         super().tearDown()
 
-    def live(self, cards=(), turns=None, events=None, project="facilitator", seq=None):
+    def live(self, cards=(), turns=None, events=None, project="facilitator", seq=None, paused=None):
         self.seq = self.seq + 1 if seq is None else seq
         body = {"run": RUN, "seq": self.seq, "cards": list(cards)}
+        if paused is not None:
+            body["paused"] = list(paused)
         if turns is not None:
             body["turns"] = list(turns)
         if events is not None:
@@ -1131,6 +1133,37 @@ class Operator(Base):
         self.persons_turn()                                 # the reply landed under the green, as deferred
         self.assertEqual(self.types(self.live(events=[self.fact(2, "worker", "ended", how="finished")])), [
             ("worker.ended", "m2"), ("card.settled", "m2")])
+
+    def test_a_card_paused_for_a_handoff_does_not_settle_and_settles_when_the_pause_ends_with_its_turn_the_persons(self):
+        self.live()
+        self.live(cards=["m2"], events=[self.fact(1, "worker", "started", ident="a-1")])
+        self.persons_turn()
+        # the worker is stopped for the handoff: the card is held, no worker end settles it, no list does
+        self.assertEqual(self.types(self.live(cards=[], paused=["m2"], events=[
+            self.fact(2, "worker", "ended", ident="a-1", how="finished")])), [("worker.ended", "m2")])
+        self.assertEqual(self.live(cards=[], paused=["m2"]), [])
+        self.assertTrue(S._box("m2")["flag"])
+        # the new conversation did not take it up: the pause ends, and the person's turn settles it as any list
+        # that drops a card does
+        self.assertEqual(self.types(self.live(cards=[])), [("card.settled", "m2")])
+        self.assertFalse(S._box("m2").get("flag"))
+
+    def test_a_card_whose_worker_was_stopped_for_the_handoff_does_not_settle_when_the_pause_ends(self):
+        self.live()
+        self.live(cards=["m2"], events=[self.fact(1, "worker", "started", ident="a-1")])
+        self.persons_turn()
+        self.assertEqual(self.types(self.live(cards=[], paused=["m2"], events=[
+            self.fact(2, "worker", "ended", ident="a-1", how="stopped")])), [("worker.ended", "m2")])
+        self.assertEqual(self.live(cards=[]), [], "a stopped worker's card is the person's turn, never settled")
+        self.assertFalse(S._box("m2").get("flag"))
+
+    def test_a_card_that_goes_from_paused_to_listed_is_not_checked_as_stopped(self):
+        self.live()
+        self.live(cards=["m2"])
+        self.persons_turn()
+        self.assertEqual(self.live(cards=[], paused=["m2"]), [])
+        self.assertEqual(self.live(cards=["m2"]), [], "the work carried on")
+        self.assertEqual(self.live(cards=[], paused=["m2"]), [])
 
     def test_a_card_does_not_settle_while_a_worker_a_turn_or_the_claim_holds_it(self):
         self.live()

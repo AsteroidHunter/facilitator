@@ -251,6 +251,97 @@
 .topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}
 .dockbtn svg, .arcbtn svg, .xbtn::before, .xbtn::after{transition:opacity var(--spin-fade) var(--gentle)}
 
+/* ---- a paused card (the look picked on 20261202, "Hatched") ----------------- */
+/* a handoff stops a card's workers for a moment to write what carries their work to a new
+   conversation, which takes the work up by itself. the card stays green and its work clock
+   stands still (the board holds it, greenStop), and the pages draw the card at rest: a ticket
+   white with fine diagonal stripes in the working green, its title and its stopped clock in a
+   softer ink, and the clock's own time beside a pause mark in the working green, with no edge,
+   frame, ring or shade the other tickets lack, and nothing down its left side. the open card
+   gets nothing but the mark after its clock and a steady colon. every value of the look is here
+   and nowhere else, so the look can be swapped in one place.
+   the mark is the pause mock's two round-cornered bars (a 10 by 12 box, bars 3.6 wide, corners
+   1.2) drawn as a mask in the working green. it is as tall as the digits are drawn: a round digit
+   (0, 3, 6, 8, 9) stands .728 of the size in San Francisco from the foot of its curve to the top of
+   its own, a flat one (1, 4, 7) .7046 from the baseline, and the screen draws a box on its own pixels
+   (a mark of .7046 came out a whole pixel under the digits on a 2x screen, measured by drawing it
+   on the real card), so the mark takes the round digit's .728 and stands at the digits' ink. it is
+   one --pause-gap, the mock's 4 at a 12.5 clock, from the digits' ink: the margin is that gap less
+   the room the digit next to it leaves at that side (--pause-rsb of a last digit, --pause-lsb of a
+   first, measured in the face at weight 600 and 400), which a 1 leaves more of. it stands before
+   the time on a ticket (.tage::before, the digits keep their place at the row's right edge) and
+   after the minutes inside the card's clock (.cardspin::after), so pausing and waking move
+   nothing but the mark. it is not a control: the work restarts by itself. a screen reader says
+   "Paused" before the time, from the mark's alternative text, and the card's clock is labelled
+   "Paused" (card-logic.js setCardSpinner)
+   the motion is the picked "fade" at speed 1, base 600 ms: pausing, the green goes out over 780 ms with
+   the stripes already under it, the title and the clock turn to the softer ink over 780 ms
+   after 273 ms, and the mark comes in over 300 ms after 150 ms; waking, the green comes back over
+   the stripes in 600 ms, the mark goes in 300 ms and the title and clock come back in 300 ms.
+   the green is the top layer of the ticket's own background, --pg, so it covers the stripes and
+   the row's whole box, edge strip included. the pages add .pausing or .waking for a card seen
+   working on the list's last draw, and take it off when the fades have run, so a page's first
+   draw and a card changed while off screen draw at rest, and with reduced motion on each
+   change is a cut */
+@property --pg{syntax:"<color>"; inherits:false; initial-value:transparent}
+:root{
+  --paused-ink:#85827B; --paused-green:#2F6B3C; --paused-fill:#F3FFF0;
+  --paused-stripes:repeating-linear-gradient(135deg, rgba(47,107,60,.09) 0 1px, transparent 1px 7px);
+  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Crect width='3.6' height='12' rx='1.2'/%3E%3Crect x='6.4' width='3.6' height='12' rx='1.2'/%3E%3C/svg%3E");
+  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 10 / 12); --pause-gap:.32em; --pause-rsb:.05em; --pause-lsb:.06em;
+}
+.trow.working.paused, .trow.working.waking{
+  background-image:linear-gradient(var(--pg), var(--pg)), var(--paused-stripes), linear-gradient(#fff, #fff);
+  background-origin:border-box;
+}
+.trow.working.paused .ttl{color:var(--paused-ink)}
+.trow.working.paused .tmeta .tage{color:var(--paused-ink)}
+.trow.working.paused .colon.off, .cardspin.timed.paused .colon.off{color:inherit}
+.trow.working.paused .tage::before, .trow.working.waking .tage::before{
+  content:""; content:"" / "Paused";
+  display:inline-block; vertical-align:baseline; flex:none;
+  width:var(--pause-w); height:var(--pause-h); margin-right:calc(var(--pause-gap) - var(--pause-lsb));
+  background:var(--paused-green);
+  -webkit-mask:var(--pause-mark) right center / var(--pause-w) var(--pause-h) no-repeat;
+  mask:var(--pause-mark) right center / var(--pause-w) var(--pause-h) no-repeat;
+}
+.cardspin.timed.paused::after, .cardspin.timed.waking::after{
+  content:""; content:"" / "Paused";
+  display:inline-block; vertical-align:baseline;
+  width:var(--pause-w); height:var(--pause-h); margin-left:calc(var(--pause-gap) - var(--pause-rsb));
+  background:var(--paused-green);
+  -webkit-mask:var(--pause-mark) center / 100% 100% no-repeat; mask:var(--pause-mark) center / 100% 100% no-repeat;
+}
+/* the mark has no side room of its own, so a paused clock's right margin does not give back the
+   last digit's (--clock-rsb): the mark's edge is the clock's edge, one gap from the next mark */
+.topbar > .cardspin.timed:is(.paused, .waking),
+.topbar:is(:has(> .dockbtn[aria-disabled="true"]), :has(> .arcbtn[aria-disabled="true"]), :has(> .xbtn[aria-disabled="true"])) > .cardspin.timed:is(.paused, .waking){
+  margin-right:calc(var(--gap-ink) / 2);
+}
+.trow.working.pausing{animation:pause-green 780ms ease}
+.trow.working.pausing .ttl{animation:pause-title 780ms ease 273ms backwards}
+.trow.working.pausing .tmeta .tage{animation:pause-age 780ms ease 273ms backwards}
+.trow.working.pausing .tage::before{animation:pause-tick-in 300ms ease 150ms backwards}
+.cardspin.pausing::after{animation:pause-mark-in 300ms ease 150ms backwards}
+.trow.working.waking{animation:wake-green 600ms ease forwards}
+.trow.working.waking .ttl, .trow.working.waking .tmeta .tage{animation:wake-ink 300ms ease backwards}
+.trow.working.waking .tage::before{animation:pause-tick-out 300ms ease forwards}
+.cardspin.waking::after{animation:pause-mark-out 300ms ease forwards}
+@keyframes pause-green{from{--pg:var(--paused-fill)}}
+@keyframes wake-green{to{--pg:var(--paused-fill)}}
+@keyframes pause-title{from{color:var(--ink)}}
+@keyframes pause-age{from{color:var(--sub)}}
+@keyframes wake-ink{from{color:var(--paused-ink)}}
+@keyframes pause-tick-in{from{opacity:0; width:0; margin-right:0}}
+@keyframes pause-tick-out{to{opacity:0; width:0; margin-right:0}}
+@keyframes pause-mark-in{from{opacity:0}}
+@keyframes pause-mark-out{to{opacity:0}}
+@media (prefers-reduced-motion: reduce){
+  .trow.working.pausing, .trow.working.pausing :is(.ttl, .tage, .tage::before), .cardspin.pausing::after,
+  .trow.working.waking :is(.ttl, .tage), .trow.working.waking .tage::before, .cardspin.waking::after{animation:none}
+  .trow.working.waking{animation:none; --pg:var(--paused-fill)}
+}
+
 /* The sun, the cloud and the moon are drawn --chip-scale times --bar-mark; the
    cross is drawn as it always was, its bars --bar-mark long and --cross-t thick.
    each stands in a seat of --bar-sq, the rectangle a hover or a press paints, the
