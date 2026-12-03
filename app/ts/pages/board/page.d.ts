@@ -64,7 +64,13 @@ interface MacMagicMeasure {
 // where the keys were before it took them, its shade, its cast and its expand button, the focus a
 // press came from, the watch on its words' size, around its expanding (the focus it goes
 // back to, whether it was held, the shade's timer), and its scroller for control+S
-interface MacMagicBox extends RiseBox {
+interface MacMagicBox {
+  el: HTMLElement;
+  // its coming in or going out (magicArrive, magicSink), whether it is to come in once it is
+  // first shown, and whether it is going out
+  fade: Animation | null;
+  arrive: boolean;
+  sinking: boolean;
   id: string | null;
   rev: number;
   asked: number;

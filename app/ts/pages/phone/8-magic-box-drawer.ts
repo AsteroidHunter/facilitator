@@ -101,22 +101,81 @@ function drawerFace(box: boolean){
 }
 function phoneMagicSync(){
   const b = phoneMagicCard();
-  if (!b){ phoneMagicOff(); return; }
+  if (!b){
+    // the card on screen's box shut by its agent goes as the cross has it go
+    const shut = PB.id !== null && PB.id === shownId && !!lastState && lastState.boxes.some(x => x.id === PB.id && !(x.magic && x.magic.open));
+    phoneMagicOff(shut);
+    return;
+  }
   if (PB.id !== b.id || PB.rev !== b.magic.rev) phoneMagicLoad(b.id, b.magic.rev, b.magic);
   // a widget's page hears what its agent answered since, a page kept from its
   // card's last showing as well
   PB.view.widgetSync(b.magic);
 }
-// the box gone with everything in it, and the drawer back if it was out for it
-function phoneMagicOff(){
-  phoneMagicSmall();
-  if (tickets.classList.contains("boxface") && drawerOpen()) closeDrawer();
+// the box gone with everything in it, and the drawer back if it was out for it.
+// fade: put away by its cross or its agent, with the box out: it fades out where it
+// stands (phoneBoxFade), its page in it until it has gone, and the drawer does not
+// slide away with it. beside the card in the drawer, the card comes up on the drawer's
+// spring as it fades; expanded, it fades over the card and the shade fades with it, and
+// the card comes up after. with reduced motion, or with the box not out, it goes at
+// once, as it did
+let phoneBoxGoing = false;
+function phoneMagicOff(fade?: boolean){
+  // the board's next reading says it is shut and comes here again while it fades: left to finish
+  if (phoneBoxGoing) return;
+  const big = !!PB.view.big, out = tickets.classList.contains("boxface") && drawerOpen();
+  if (!(fade && PB.drawn && !cardPictureStill(window) && (big || out))){
+    phoneMagicSmall();
+    if (out) closeDrawer();
+    PB.held = false;
+    if (PB.id === null) return;
+    PB.id = null; PB.rev = 0; PB.asked++; PB.drawn = false;
+    PB.view.clear();
+    phoneMagicShows(null);
+    phoneMagicLoading();
+    return;
+  }
+  phoneBoxGoing = true;
   PB.held = false;
-  if (PB.id === null) return;
   PB.id = null; PB.rev = 0; PB.asked++; PB.drawn = false;
-  PB.view.clear();
-  phoneMagicShows(null);
-  phoneMagicLoading();
+  const asked = PB.asked, fading = phoneBoxFade(big);
+  // the card comes up on the drawer's spring, which stays where the box is, whole, as
+  // the box fades; the fade is let go once the drawer has landed and taken its face off
+  const cardUp = () => {
+    boxFading = tickets.classList.contains("boxface") && drawerOpen();
+    if (boxFading) closeDrawer();
+    const keyed = boxFading && !!listRun && !!listRun.boxFade && listPlay.length > 0;
+    boxFading = false;
+    const letGo = () => { try { fading.cancel(); } catch (e) {} };
+    if (keyed) listPlay[0].finished.then(letGo, letGo);
+    else setTimeout(letGo, 1000);
+  };
+  if (!big) cardUp();
+  fading.finished.then(() => {
+    if (big){ phoneMagicSmall(false, true); cardUp(); }
+    phoneBoxGoing = false;
+    // a box drawn again meanwhile is left as it is
+    if (PB.asked !== asked) return;
+    PB.view.clear();
+    phoneMagicShows(null);
+    phoneMagicLoading();
+  }, () => { phoneBoxGoing = false; });
+}
+// the box fading out where it stands: its strength to nothing and its size to
+// PB_FADE_TO over PB_FADE_OUT_MS, quick from the first frame (PB_FADE_EASE), the
+// mock's "Quick fade", and it stays gone until it is let go. expanded, the shade
+// over the page fades with it
+const PB_FADE_OUT_MS = 180, PB_FADE_TO = .96, PB_FADE_EASE = "cubic-bezier(0, 0, 0.58, 1)";
+function phoneBoxFade(big: boolean){
+  if (big){
+    const shade = phoneMagicShade();
+    shade.style.pointerEvents = "none";
+    shade.getAnimations().forEach(a => a.cancel());
+    shade.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PB_FADE_OUT_MS, easing: PB_FADE_EASE, fill: "forwards" });
+  }
+  return PB.el.animate([{ opacity: 1, scale: "1", transformOrigin: "50% 50%" },
+    { opacity: 0, scale: String(PB_FADE_TO), transformOrigin: "50% 50%" }],
+  { duration: PB_FADE_OUT_MS, easing: PB_FADE_EASE, fill: "forwards" });
 }
 // the card on show's box: drawn at once if the page already has it, and
 // otherwise when it and its picture are in. another card's box is cleared
@@ -600,7 +659,7 @@ function phoneMagicBig(from: Element | null | undefined){
 // box going put it back at once, and land it at once if it is still on its
 // way. the focus goes back to what held it as the box was expanded, unless it
 // has been put somewhere else on the page meanwhile
-function phoneMagicSmall(glide?: boolean){
+function phoneMagicSmall(glide?: boolean, faded?: boolean){
   if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
   const was = phoneMagicMoveStop();
   PB.view.expand(false);
@@ -614,8 +673,14 @@ function phoneMagicSmall(glide?: boolean){
   const shade = PB.shade!, hide = () => { try { shade.hidePopover(); } catch (e) {} }, time = phoneMagicTime(was ? was.part : 1);
   shade.style.pointerEvents = "none";
   shade.getAnimations().forEach(a => a.cancel());
-  shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
-  PB.shadeDown = setTimeout(() => { shade.getAnimations().forEach(a => a.cancel()); hide(); }, time.duration);
+  if (faded){
+    // the shade has faded already, with the box that went (phoneBoxFade)
+    clearTimeout(PB.shadeDown);
+    hide();
+  } else {
+    shade.animate([{ opacity: 1 }, { opacity: 0 }], { ...time, fill: "forwards" });
+    PB.shadeDown = setTimeout(() => { shade.getAnimations().forEach(a => a.cancel()); hide(); }, time.duration);
+  }
   const back = PB.bigFrom, now = document.activeElement;
   PB.bigFrom = null;
   if (!back || !back.isConnected || now === back || (now && now !== document.body && !PB.el.contains(now))) return;
@@ -654,7 +719,7 @@ function phoneMagicClose(){
   if (!id) return;
   const b = lastState && lastState.boxes.find(x => x.id === id);
   if (b && b.magic) b.magic = { ...b.magic, open: false };
-  phoneMagicOff();
+  phoneMagicOff(true);
   fetch("/magic/close?box=" + encodeURIComponent(id), { method: "POST", credentials: "same-origin" })
     .then(() => poll(), () => {});
 }
@@ -862,7 +927,7 @@ function drawerSwapFirstFrame(playing: Animation[]){
   // expanded box back in it first; setting out with the box's face, it makes
   // a page held for the card's settling at once, since the box is wanted now
   runMenu = function(panel, v, ...more){
-    if (panel === tickets && !(v > 0)) phoneMagicSmall();
+    if (panel === tickets && !(v > 0) && !boxFading) phoneMagicSmall();
     const ran = moveMenu(panel, v, ...more);
     if (panel === tickets && v > 0 && tickets.classList.contains("boxface")) phoneMagicSoon(true);
     return ran;
