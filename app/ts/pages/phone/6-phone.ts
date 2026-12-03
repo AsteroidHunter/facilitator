@@ -3187,12 +3187,40 @@ function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () 
     strip.scrollTop = keep;
     strip.classList.toggle("on", shown.length > 0);
     list.classList.toggle("pins", shown.length > 0);
+    watchPinStrip(strip);
   }
   for (const pane of document.querySelectorAll<HTMLElement>("#tiksheet > .tikpane")){
     const all = pool.filter(b => viewFilterFor(b, pane.dataset.view!));
     pane.classList.toggle("allpinned", all.length > 0 && all.every(b => held.has(b.id)));
   }
   return { held, spin: shown.some(r => r.busy), glide };
+}
+// the strip is .fits while its rows all stand inside it, and then clips only past the open row's
+// shade (m.html): scrolling, it clips at its edge, 12 under its last row or less where its cap cuts
+// into that air (four pins on a small phone left 2), so the open last row's shade, 24 deep, ended
+// there in a straight line. the box is the same either way. it is read when the strip or a row in
+// it changes size, each row watched from when it is drawn, so it is read after layout and lays
+// nothing out. a row gliding in (glideRows, card-logic.js) slides up from where it stood in the
+// list, under the strip's edge, so while one glides the strip clips at its edge as before and is
+// read again when the glide ends
+let pinFit: ResizeObserver | null = null;
+function fitPinStrip(){
+  const strip = document.getElementById("tikpins"), last = strip?.lastElementChild as HTMLElement | null | undefined;
+  if (!strip) return;
+  let gliding = false;
+  for (const row of Array.from(strip.querySelectorAll(".trow"))){
+    const glide = rowGlides.get(row);
+    if (glide?.playState === "running"){ gliding = true; glide.finished.then(fitPinStrip, fitPinStrip); }
+  }
+  const fits = !gliding && !!last && last.offsetParent === strip && last.offsetTop + last.offsetHeight <= strip.clientHeight;
+  if (strip.classList.contains("fits") !== fits) strip.classList.toggle("fits", fits);
+}
+function watchPinStrip(strip: HTMLElement){
+  if (typeof ResizeObserver !== "function") return;
+  pinFit = pinFit || new ResizeObserver(fitPinStrip);
+  pinFit.disconnect();
+  pinFit.observe(strip);
+  for (const row of Array.from(strip.children)) pinFit.observe(row);
 }
 // ---- pinning a ticket -------------------------------------------------------------------
 // a finger held on a ticket in the list lifts it over a dim, with Pin or Unpin under it (over it
