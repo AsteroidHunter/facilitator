@@ -11,7 +11,7 @@ const { contextMenuItems }: import("../../ts/pure/context-menu").Api = require("
 const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem }: import("../../ts/pure/login").Api = require("../../src/pure/login");
 const { trayTemplate, stateLine, boardStateAfter }: import("../../ts/pure/tray-menu").Api = require("../../src/pure/tray-menu");
 
-const on = { zoom: () => {}, board: () => {}, pageView: () => {}, devTools: () => {}, terminal: () => {},
+const on = { zoom: () => {}, board: () => {}, pageView: () => {}, terminal: () => {},
              login: () => {}, checkForUpdates: () => {} };
 const template = buildMenuTemplate({ appName: "Facilitator", fullScreen: false, on });
 const items: ClickedItem[] = flatten(template);
@@ -69,7 +69,6 @@ test("the menu holds exactly E8's items and accelerators", () => {
     ["View", "Board", null],
     ["View", "Page view", null],
     ["View", "Show Terminal", "Command+J"],
-    ["View", "Developer Tools", null],
     ["Window", "minimize", "CommandOrControl+M"],
     ["Window", "zoom", null],
     ["Window", "close", "CommandOrControl+W"],
@@ -126,7 +125,7 @@ test("every accelerator carries Command, and the zoom items are keyless, not rol
     assert.ok(item && !item.role && typeof item.click === "function", id);
     assert.equal(item.accelerator, undefined, id);
   }
-  assert.equal(items.find(i => i.id === "devtools")!.accelerator, undefined);
+  assert.equal(items.find(i => i.id === "devtools" || /developer tools/i.test(i.label || "")), undefined, "Developer Tools is in no build");
   assert.equal(items.find(i => i.role === "quit")!.id, "quit");
   for (const role of ["cut", "copy", "paste", "pasteAndMatchStyle"])
     assert.equal(items.find(i => i.role === role)!.registerAccelerator, false, role);

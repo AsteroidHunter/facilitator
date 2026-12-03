@@ -11597,7 +11597,7 @@ activityStart();
   // label has it, and the Check for Updates button, the app's own check, the one its menu's Check for Updates…
   // runs, with its line shown under the version (updateCheckRow in card-logic.js)
   const versionLabel = String(document.getElementById("npversion")!.textContent || "").trim();
-  if (versionLabel) document.getElementById("setversion")!.textContent = "You are on " + versionLabel;
+  if (versionLabel) document.getElementById("setversion")!.textContent = versionLabel;
   const updateNow = updateCheckRow({
     row: document.getElementById("setcheckrow")!,
     button: document.getElementById<HTMLButtonElement>("setcheck")!,
@@ -11632,12 +11632,10 @@ activityStart();
   appLogin.read();
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
-  // for newest first, and the line under the name says which is chosen
+  // for newest first, and its name says so
   const wait = document.getElementById<HTMLInputElement>("setwait")!;
-  const waitNote = document.getElementById("setwaitnote")!;
   const showWait = () => {
     wait.checked = waitNewestFirst();
-    waitNote.textContent = wait.checked ? "Newest first" : "Oldest first";
   };
   // whether the reader's curse words are saved as [expletive] (_curse_free in
   // server.py): the board's expletives setting, "1" for on and absent for
@@ -11841,7 +11839,7 @@ activityStart();
       row.dataset.id = c.id;
       const words = h("div", "setlabel");
       words.append(h("span", "bintitle", c.title || "Untitled"),
-        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", deleted " + binAgo(c.ts)));
+        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", " + binAgo(c.ts)));
       const restore = binButton("binrestore", "Restore", "Restore", BIN_RESTORE_ICON);
       const gone = binButton("bindelete", "Delete for good", "Delete For Good", BIN_ICON);
       const act = (route: string) => async () => {

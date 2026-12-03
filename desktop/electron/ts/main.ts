@@ -297,7 +297,6 @@ function run() {
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow!.alive()) load(origin + "/"); },
         pageView: () => { if (origin && boardWindow!.alive()) load(origin + "/page"); },
-        devTools: () => { if (boardWindow!.alive()) win()!.webContents.toggleDevTools(); },
       },
     })));
   }

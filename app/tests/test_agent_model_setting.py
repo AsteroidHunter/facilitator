@@ -355,7 +355,7 @@ class Offered(unittest.TestCase):
 
 
 class Page(unittest.TestCase):
-    """The rows in Settings: their own section, Default orchestrator, after Editor."""
+    """The rows in Settings: their own section, Agents, after Editor."""
 
     PAGES = (("index.html", '<div id="setsrc"', '<div id="appframe"',
               ["general", "profile", "appearance", "editor", "agents", "improvements", "experimental", "bin"]),
@@ -371,8 +371,8 @@ class Page(unittest.TestCase):
                       for i, m in enumerate(found)}
             self.assertEqual([m.group(1) for m in found], order, page)
             label, html = groups["agents"]
-            self.assertEqual(label, "Default orchestrator", page)
-            self.assertNotIn(">Agents<", html, page)
+            self.assertEqual(label, "Agents", page)
+            self.assertNotIn(">Default orchestrator<", html, page)
             # each agent's sign-in row (2345588e), Gemini's among them and hidden (test_gemini_hidden.py),
             # then Harness, Model and Effort, then Auto-handoff (auto-handoff-setting.test.cts)
             self.assertEqual(len(re.findall(r'class="setrow', html)), 7, page)
@@ -382,7 +382,7 @@ class Page(unittest.TestCase):
             self.assertLess(html.index('id="setharness"'), html.index('id="setmodel"'), page)
             self.assertLess(html.index('id="setmodel"'), html.index('id="seteffort"'), page)
             self.assertLess(html.index('id="seteffort"'), html.index('id="sethandoff"'), page)
-            for key, name in (("harness", "Harness"), ("model", "Model"), ("effort", "Effort")):
+            for key, name in (("harness", "Agent"), ("model", "Model"), ("effort", "Effort")):
                 self.assertIn('<div class="setlabel" id="set%slabel"><span>%s</span></div>' % (key, name), html, page)
                 self.assertIn('id="set%s" class="setfield setpick" aria-labelledby="set%slabel set%sname"' % (key, key, key),
                               html, page)

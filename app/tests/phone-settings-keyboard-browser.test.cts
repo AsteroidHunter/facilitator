@@ -81,12 +81,16 @@ async function keyboardDown(page: Page, id: string, screen = PHONE.height) {
   await settle(900);
 }
 
-// the two agents' rows as a phone signed in to both shows them: a line of words under each
-// name, which wrap in the drawer's width. The fixture board has no agents to ask, so they are
-// written here; they are what put Auto-handoff low enough to be under the keyboard
+// the two agents' rows as a phone shows them when each is signed in the way the board does not
+// accept: setup's own lines, which wrap in the drawer's width ("Signed in" alone is one short line
+// and would leave Auto-handoff clear of the keyboard). The fixture board has no agents to ask, so
+// they are written here; they are what put Auto-handoff low enough to be under the keyboard
 function signedIn(page: Page) {
   return page.evaluate(() => {
-    const words: Record<string, string> = { claude: "Signed in with your Claude account", codex: "Signed in with your ChatGPT account" };
+    const words: Record<string, string> = {
+      claude: "Claude Code is signed in without a Claude plan. Facilitator needs your Claude account with a paid plan.",
+      codex: "Codex is signed in with an API key. Facilitator needs your ChatGPT account.",
+    };
     for (const [agent, text] of Object.entries(words)) document.querySelector(`#setagent-${agent} .agentstate`)!.textContent = text;
   });
 }
