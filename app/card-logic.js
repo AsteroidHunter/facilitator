@@ -6999,6 +6999,11 @@ function sentRoll(was, now, length){
     if (going !== was) Object.assign(going.style, { height:tall(was) + "px", overflow:"hidden" });
     go(stackOf(was), [{ transform:"translateY(0px)" }, { transform:"translateY(" + -way + "px)" }]);
     go(stackOf(now), [{ transform:"translateY(" + way + "px)" }, { transform:"translateY(0px)" }]);
+    // the arrow stays out of the roll: the bubble has one, and it is now's, as in the roll word by
+    // word below, where was is hidden whole. was kept its own, so a bubble cut on both sides of a
+    // change in width (a picture, then its words) showed two arrows side by side
+    const foot = was.querySelector(".answfoot");
+    if (foot) foot.style.visibility = "hidden";
     return { runs, total:length };
   }
   const pin = (copy, words) => {
@@ -8637,14 +8642,18 @@ function sentReword(el, panel, was){
       else sentCoalesce(el);
     }
   };
-  // the bubble is itself again the frame after the run's last one is drawn
+  // the bubble is itself again the frame after the run's last one is drawn.
+  // WebKit gives a run's time rounded to the microsecond, so a run whose length
+  // has more places than that can stop a hair short of it: there the time
+  // alone never reached the end, and the layer stood over the bubble for good.
+  // a run that has finished has ended
   const clock = runs[0];
   const step = () => {
     raf = 0;
     if (over) return;
     if (!panel.isConnected || stillMotion()){ land(); return; }
     const t = typeof clock.currentTime === "number" ? clock.currentTime : 0;
-    raf = requestAnimationFrame(t >= ink.total ? land : step);
+    raf = requestAnimationFrame(t >= ink.total || clock.playState === "finished" ? land : step);
   };
   raf = requestAnimationFrame(step);
 }
