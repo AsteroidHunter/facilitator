@@ -132,6 +132,18 @@
   }
   .sendbtn:disabled{opacity:.35; cursor:default; transform:none}
 
+  /* the "make this window bigger" overlay: over the whole page, only while the window is too small to show
+     the whole card (the last block of the script below). hidden, it is out of the way of clicks, keys and tabbing */
+  #obsmall{position:fixed; inset:0; z-index:100000; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:18px; padding:24px; text-align:center;
+    background:color-mix(in srgb, var(--paper) 92%, transparent);
+    -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
+    color:var(--ink); font:600 20px/1.35 var(--inter);
+    opacity:0; visibility:hidden; pointer-events:none; transition:opacity .15s ease, visibility 0s .15s}
+  #obsmall.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .15s ease, visibility 0s}
+  #obsmall svg{width:56px; height:56px; flex:none}
+  #obsmall p{margin:0; max-width:22em}
+
   /* the board's corners, motion and scroll rules */
   @media (prefers-reduced-motion: reduce){ *{animation:none !important; transition:none !important} }
   .box, textarea, .sendbtn{border-radius:4px !important}
@@ -811,6 +823,8 @@
   </div>
   <small id="fbnote" class="sethelp" role="status" aria-live="polite"></small>
 </div></div></div>
+<!-- the overlay that asks for a bigger window (the last block of the script); its arrow is the page's own icon style -->
+<div id="obsmall" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg><p>Please expand the window to continue</p></div>
 <script>
 // ---- what card-logic.js reads off the page it runs in -----------------------
 // the board's names for its state, its selected card and its cards, as
@@ -2288,6 +2302,33 @@ for (const pane of document.querySelectorAll(".tikpane")){
   addEventListener("resize", refit);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
   show(0);
+})();
+
+// ---- the "make this window bigger" overlay ----------------------------------
+// the cards stand where the board's 1440 by 900 design puts them and do not shrink. from a window under SMALL_W
+// wide the card's right side runs off the window (a card's right edge is at 979.2 px under 1440 wide), and from
+// one under SMALL_H high the last line of the tallest card (the keyboard one) falls under the compose row
+// (it clears the row from 944 px). both numbers were measured on every card
+(() => {
+  const SMALL_W = 980, SMALL_H = 944;
+  // whether a bigger window could reach the number: the screen's usable size, less the window's own frame, is
+  // at least it. a zero or missing size counts as room, since the overlay is then only a request
+  const roomFor = (usable, frame, need) => !(usable > 0) || usable - Math.max(0, frame) >= need;
+  // the overlay shows when a side is under its number and a window could be that big, each side on its own: a
+  // narrow window on a screen too short for the height number still shows it, since a wider window brings the
+  // card's right side back. a window that already fills a screen too small for the number gets no overlay for
+  // that side: asking for more could not help
+  const smallWindow = () =>
+    (innerWidth < SMALL_W && roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) ||
+    (innerHeight < SMALL_H && roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H));
+  const el = document.getElementById("obsmall");
+  const set = () => {
+    const on = smallWindow();
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-hidden", on ? "false" : "true");
+  };
+  set();
+  addEventListener("resize", set);
 })();
 </script>
 </body>
