@@ -797,11 +797,11 @@ test("the lowered look is drawn only on the board, which the home page hides", (
   const rules = css.match(/^[^\n{]*\.lowered[^\n{]*\{/gm) || [];
   assert.deepEqual(rules.map(r => r.trim()),
     ["body.focus.lowered main{", "body.lowered :is(#magicbox, #pipebox).on{",
-     "body.lowered #mbline.on > g{", "body.lowered #pipeline.on > g{"]);
+     "body.lowered #pipeline.on > g{"]);
   // all of it stands on the stage, and home hides the stage
   const at: (marker: string) => number = marker => { const i = css.indexOf(marker); assert.ok(i >= 0, marker); return i; };
   assert.ok(at('<div id="stage">') < at('<div id="tickets">') && at('<div id="tickets">') < at("\n<main>"));
-  for (const id of ["magicbox", "mbline", "pipebox", "pipeline"])
+  for (const id of ["magicbox", "pipebox", "pipeline"])
     assert.ok(at('<div id="stage">') < at(` id="${id}"`) && at(` id="${id}"`) < at("\n<main>"), `#${id} is off the stage`);
   assert.ok(at("\n</main>\n</div>\n") < at('<section id="home"'), "the home page is inside the stage");
   assert.match(css, /body\.focus\.home #stage\{visibility:hidden; opacity:0; pointer-events:none\}/);

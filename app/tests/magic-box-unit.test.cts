@@ -273,9 +273,9 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   // or asked of what it shows, and nothing else is done with it
   assert.match(fn, /const room = magicRoom\(\);\n  if \(!room\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n  const \{ S, rect, fit, most \} = room;\n  if \(!most\.shown\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n/);
   assert.match(fn, /const want = MB\.view\.want\(most, S\) \|\| \(MB\.keep && MB\.body\.dataset\.kind === "html" \? \{ height: MB\.keep \} : null\);\n  const at = MagicBox\.place\(rect, fit, want\);/);
-  // shown, it draws the line to the card from the card's and the box's own
-  // rectangles, with no workspace edge to keep it under
-  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);/);
+  // shown, it rises if it is new on the card, and draws no line to the card
+  assert.match(fn, /\/\/ shown: and the rise if it is new on the card\n  boxRise\(MB\);/);
+  assert.ok(!/magicLine|MB\.line/.test(fn), "the box draws a line to the card");
   assert.match(fn, /visibility: MB\.view\.waiting\(\) \? "hidden" : ""/);
   assert.ok(!/floating|--cardbar-h/.test(fn), "a float is left in the placing");
   // still open: hiding it closes nothing and takes nothing off the page, and
@@ -678,25 +678,9 @@ test("the box rises out of the page as it first comes, its line with it, and fas
   assert.match(html, /magicLoad\(b\.id, b\.magic\.rev, !!was && !was\.has\(b\.id\)\)/);
   assert.match(html, /const t = id === MB\.id && MB\.rise\.raf \? MB\.rise\.t : fresh \? 0 : 1;/);
   assert.match(html, /function magicOff\(keep\)\{[\s\S]*?magicRiseStop\(\);\s*magicRiseSet\(1\);/);
-  // the lines lie beneath the card and the box: before the card on the page,
-  // at the card's level, and under the box's; the card's own edge colour,
-  // never the accent
-  assert.ok(html.indexOf('<svg id="mbline"') < html.indexOf("<main>"));
-  const rule = html.slice(0, html.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "").match(/\n  body\.focus #mbline\.on\{[^}]*\}/)![0];
-  assert.match(rule, /z-index:0/);
-  assert.match(html, /body\.focus :is\(#magicbox, #pipebox\)\.on\{display:flex; position:fixed; z-index:1;/, "the box's own level, over the lines'");
-  // it wears the card's own shadow, both layers, at the strength a filter gives
-  // them (half the blur), and none when the card is lowered, as the box has none.
-  // the shadow is on the group inside the svg and never on the svg, a layer of
-  // its own whose filter is blurred again on every frame of a scroll
-  assert.ok(!/filter/.test(rule), "the svg's own layer wears the filter: " + rule);
-  assert.match(html, /\n  body\.focus #mbline\.on > g\{filter:drop-shadow\(0 2px 9px rgba\(60,45,20,\.18\)\) drop-shadow\(0 1px 1\.5px rgba\(60,45,20,\.10\)\)\}/);
-  assert.match(html, /\n  body\.lowered #mbline\.on > g\{filter:none\}/);
-  assert.match(linesCode(), /MB\.line\.innerHTML = '<g><path d="M' \+ [^;]*stroke-linecap="butt"\/><\/g>';/);
-  assert.match(html, /\n  body\.focus:is\(\.home, \.editmode\) #mbline\.on\{display:none\}/);
-  const lines = linesCode();
-  assert.match(lines, /const ink = getComputedStyle\(document\.querySelector\("main"\)\)\.borderTopColor/);
-  assert.ok(!/--accent|#432BFF|#D9D1BE/i.test(lines));
+  // no line is drawn between the card and the box: the svg, its rules and the code that drew it are gone
+  assert.ok(!/mbline|magicLine|magicMiddle|lineFade/.test(html), "the line to the card is still in the page");
+  assert.match(html, /body\.focus :is\(#magicbox, #pipebox\)\.on\{display:flex; position:fixed; z-index:1;/, "the box's own level");
 });
 
 test("flipping to a card shows its box and lines in the same frame: what it holds is already on the page", () => {
@@ -985,102 +969,10 @@ test("the window hidden lets go of the kept pages and writes the heights, and sh
   assert.match(phone, /keep: 3, keepLoaded: true,/);
 });
 
-// the one line, run outside the page on stand-ins
-const linesCode = () => {
-  const html = read("index.html");
-  return html.slice(html.indexOf("const LINE = {"), html.indexOf("if (MB.el){", html.indexOf("function magicLine(")));
-};
-// the card and the box as the connector mock has them (
-// mock-box-connector-20261013.html), in stage pixels: the card at its saved
-// place and size, the box's left edge at 1055.38 and its top at 89.86, 488 high
-const PICK = { card: { left: 466.56, top: 51.84, width: 506.88, height: 760.32 }, box: { left: 1055.38, top: 89.86, width: 344.47, height: 488 } };
-// the line's level is read off the box's own rectangle, so the stand-in needs
-// no element to read: only the svg the line is drawn into
-const lined = (scale = 1) => {
-  const svg = () => { const s = { innerHTML: "", ons: 0, classList: { add() { s.ons++; } } }; return s; };
-  const MB = { line: svg(), el: {} };
-  const ctx = vm.createContext({ MB, stageScale: scale, getComputedStyle: () => ({ borderTopColor: "rgb(202, 202, 202)" }),
-    document: { querySelector: () => ({}) } });
-  vm.runInContext(linesCode(), ctx);
-  return { ctx, MB };
-};
-// every path drawn: [start x, start y, end x, end y]
-const PATH = /<path d="M([-\d.]+) ([-\d.]+)L([-\d.]+) ([-\d.]+)" fill="none" stroke="rgb\(202, 202, 202\)" stroke-width="1\.3333333333333333" stroke-linecap="butt"\/>/g;
-const paths: (svg: { innerHTML: string }) => number[][] = svg => [...svg.innerHTML.matchAll(PATH)].map(m => m.slice(1, 5).map(Number));
-
-test("the line is the pick from views.html (view 5): one solid line at exactly the middle of the box's height, from the card's edge to the box's and no further", () => {
-  const { ctx, MB } = lined();
-  const near = (a: number, b: number, d = .01) => Math.abs(a - b) <= d;
-  const { card, box } = PICK;
-  const mid = ctx.magicMiddle(card, box);
-  assert.equal(mid.y, box.top + box.height / 2);
-  // it starts exactly at the card's right edge and stops at the box's left
-  // edge: nothing of it is under either, which shows through whichever is faded
-  assert.equal(mid.from, card.left + card.width);
-  assert.equal(mid.to, box.left);
-  ctx.magicLine(card, box);
-  assert.equal(MB.line.ons, 1);
-  // one level path, solid, 4/3 wide (two thirds of the 2 the connector mock
-  // drew), flat ends, in the card's edge colour, and nothing else in the group
-  assert.match(MB.line.innerHTML, /^<g><path [^>]*\/><\/g>$/);
-  const got = paths(MB.line);
-  assert.equal(got.length, 1, MB.line.innerHTML);
-  const [[x1, y1, x2, y2]] = got;
-  assert.ok(near(y1, mid.y) && near(y2, mid.y), "the line is not level at the box's middle: " + [y1, y2]);
-  assert.ok(near(x1, card.left + card.width) && near(x2, box.left), "the line runs elsewhere: " + [x1, x2]);
-  assert.ok(!/dasharray/.test(MB.line.innerHTML), "the line is dashed");
-  // the same box, the same line, however often it is drawn
-  const first = MB.line.innerHTML;
-  ctx.magicLine(card, box);
-  assert.equal(MB.line.innerHTML, first);
-});
-
-test("the line sits at the middle of the box's height on a box of any size, at any scale, and that middle is always beside the card", () => {
-  assert.equal(vm.runInContext("JSON.stringify(LINE)", lined().ctx), JSON.stringify({ gap: 8, width: 4 / 3 }));
-  const { card, box } = PICK;
-  const y = (b: MagicRect, scale = 1) => lined(scale).ctx.magicMiddle(card, b).y;
-  // the rectangles are in the stage's own pixels: another scale reads the same
-  assert.equal(y(box, .5), y(box));
-  assert.equal(y(box, 2), y(box));
-  for (const height of [40, 90, 110, 200, 488, 600, 900]) {
-    const at = y({ ...box, height });
-    assert.ok(close(at - box.top, height / 2, 1e-9), `a box ${height} high: ${at}`);
-    const { ctx, MB } = lined();
-    ctx.magicLine(card, { ...box, height });
-    assert.equal(paths(MB.line).length, 1, MB.line.innerHTML);
-  }
-  // the box stands within the card's height wherever MagicBox.place stands it,
-  // words or a picture of any height, so a level line at its middle always
-  // starts on the card's edge
-  for (const w of [1100, 1280, 1512, 1800, 2400])
-    for (const want of [undefined, { height: 60 }, { height: 300 }, { height: 5000 }, { width: 2000, height: 400 }, { width: 300, height: 1200 }]) {
-      const at = place(CARD, fitAt(w), want);
-      if (!at.shown) continue;
-      const m = MIDDLE(at);
-      assert.ok(m > CARD.top && m < CARD.top + CARD.height, `a window ${w} wide: the box's middle ${m} off the card`);
-    }
-});
-
-test("with no room for it no line is drawn: a gap narrower than 8 px", () => {
-  const { ctx, MB } = lined();
-  const { card, box } = PICK;
-  const edge = card.left + card.width;
-  assert.equal(ctx.magicMiddle(card, { ...box, left: edge }), null, "no gap");
-  assert.equal(ctx.magicMiddle(card, { ...box, left: edge + 7.9 }), null);
-  assert.ok(ctx.magicMiddle(card, { ...box, left: edge + 8 }));
-  ctx.magicLine(card, { ...box, left: edge });
-  assert.equal(MB.line.innerHTML, "", "a line was drawn with no gap");
-  assert.equal(MB.line.ons, 0);
-});
-
-test("every box draws this same line: nothing is picked, kept or read from the box, and the old layouts are gone", () => {
+test("no box draws a line to its card: nothing is picked, kept or read from the box, and the old layouts are gone", () => {
   const html = read("index.html"), server = read("server.py");
-  const code = linesCode();
-  assert.ok(!/Math\.random/.test(code), "the page picks the line itself");
-  assert.ok(!/magic\.lines|lastState/.test(code), "the page reads a stored style");
   for (const gone of ["magicRoute", "magicLines", "magicChosen", "MAGIC_NEAR", "mblines", "mbtabs"])
     assert.ok(!html.includes(gone), gone + " is still in the page");
-  assert.ok(!/\.2205|\.0601|\.436|\.0413|\.887|\.0959/.test(code), "an old layout's numbers are in the line's code");
   for (const gone of ["MAGIC_LINES", "_magic_lines", "magic_lines_last"])
     assert.ok(!server.includes(gone), gone + " is still in the server");
   // what a box record keeps is no longer a style: a widget's name and record
@@ -1096,15 +988,6 @@ test("the line is plain and single: no second line, dashes, barbell, tabs, dots,
   for (const page of [html, onboarding])
     for (const gone of ["magicTwo", "const TWO = {", "TWO.", "two dashed lines"])
       assert.ok(!page.includes(gone), gone + " is still in a page");
-  assert.ok(!/\.083\b|share|dash|\.ys\b/.test(linesCode()), "the old lines' numbers are in the line's code");
-  const { ctx, MB } = lined();
-  ctx.magicLine(PICK.card, PICK.box);
-  // one straight path of two points, nothing else
-  const parts = MB.line.innerHTML.match(/<(path|rect|circle|ellipse)\b/g);
-  assert.deepEqual(parts, ["<path"], MB.line.innerHTML);
-  for (const [, d] of MB.line.innerHTML.matchAll(/<path d="([^"]*)"/g))
-    assert.ok(!/[aAcCqQ]/.test(d), "the line's path is not straight: " + d);
-  assert.ok(!/stroke-linecap="round"|stroke-dasharray/.test(MB.line.innerHTML), "the line is dashed or dotted");
 });
 
 test("a site that will not be framed comes square, with its name and a new-page mark in a box in the middle", () => {
@@ -4011,14 +3894,13 @@ test("both pages hand the view their expand, say when the box is moving, and sho
 function boardBig() {
   const html = read("index.html");
   const src = html.slice(html.indexOf("function magicPlaceBig(){"), html.indexOf("// the card's rectangle on the stage, the fit's edges"));
-  const calls: string[] = [], boxClasses = new Set(["on"]), bodyClasses = new Set<string>(), lines = new Set<string>(), inBox = new Set(), timers: (() => void)[] = [], listeners: Record<string, (e: object) => void> = {};
+  const calls: string[] = [], boxClasses = new Set(["on"]), bodyClasses = new Set<string>(), inBox = new Set(), timers: (() => void)[] = [], listeners: Record<string, (e: object) => void> = {};
   const set: (s: Set<string>) => MagicBoxUnitBoardBigClasses = s => ({ add: (...c) => c.forEach(x => s.add(x)), remove: (...c) => c.forEach(x => s.delete(x)), contains: c => s.has(c) });
   const doc: MagicBoxUnitBoardBigDoc = { activeElement: null, body: { classList: set(bodyClasses) },
     getElementById: () => ({ getBoundingClientRect: () => ({ x: 20, y: 41 }) }) };
   doc.activeElement = doc.body;
   const field: (name: string) => MagicBoxUnitBoardBigField = name => ({ name, isConnected: true, focus() { doc.activeElement = this; calls.push("focus " + name); } });
   const MB: MagicBoxUnitBoardBigMB = { el: { classList: set(boxClasses), style: {}, contains: x => inBox.has(x), animate() { calls.push("fade"); } },
-    line: { classList: set(lines), animate: () => ({ cancel() {} }) },
     body: { style: {}, querySelector: () => null }, shade: { style: {} }, came: null,
     view: { big: false, waiting: () => false, expand(on) { this.big = on; calls.push("expand " + on); }, solo() {},
       parts: () => ({ moves: [], picture: null, rides: [] }) } };
@@ -4032,7 +3914,7 @@ function boardBig() {
   const escape = (more = {}) => { const e = { key: "Escape", repeat: false, defaultPrevented: false, taken: false,
     preventDefault() { e.defaultPrevented = true; }, stopImmediatePropagation() { e.taken = true; }, ...more };
     listeners.keydown(e); return e; };
-  return { ctx, MB, doc, calls, bodyClasses, lines, inBox, timers, field, escape };
+  return { ctx, MB, doc, calls, bodyClasses, inBox, timers, field, escape };
 }
 
 test("on the Mac the expanded box and its shade are written in the stage's pixels: the box nine tenths of the window, the shade all of it", () => {
@@ -4099,7 +3981,7 @@ test("on the Mac the button expands the box and Escape puts it back, the focus b
   assert.match(html, /MB\.grow\.addEventListener\("click", e => \{[\s\S]*?if \(MB\.view\.big\) magicSmall\(\);\s*else magicBig\(from\);/);
   assert.match(html, /MB\.shade\.addEventListener\("click", \(\) => magicSmall\(\)\);/);
   assert.match(html, /escape: \(\) => magicEscape\(\),/);
-  assert.match(html, /if \(MB\.view\.big\)\{ if \(!MB\.lineFade\) MB\.line\.classList\.remove\("on"\); magicPlaceBig\(\); return; \}/);
+  assert.match(html, /if \(MB\.view\.big\)\{ magicPlaceBig\(\); return; \}/);
 });
 
 test("on the Mac a box that held the keys as it was expanded still holds them as it goes back, and one that did not lets them go", () => {
@@ -4342,7 +4224,7 @@ test("on the Mac the card's next page stands at the height its last page had unt
     bodies: new Map([["c", { rev: 2, box: { kind: "html" } }], ["d", { rev: 1, box: { kind: "html" } }], ["e", { rev: 1, box: { kind: "text" } }]]),
     view: { big: false, want: () => want, waiting: () => false, clear() {} } };
   const ctx = vm.createContext({ MB, MagicBox: api(), magicRoom: () => ({ S: 1, rect: CARD, fit, most }),
-    magicSmall() {}, magicRiseStop() {}, magicRiseSet() {}, magicMoveStop() {}, magicLineStop() {}, boxCome() {}, magicLine() {}, boxRise() {}, magicPlaceBig() {},
+    magicSmall() {}, magicRiseStop() {}, magicRiseSet() {}, magicMoveStop() {}, boxCome() {}, boxRise() {}, magicPlaceBig() {},
     // drawn: what it holds is shown, and placed
     magicDraw: (box: { kind: string }) => { MB.body.dataset.kind = box.kind; classes.add("on"); vm.runInContext("magicPlace()", ctx); } });
   vm.runInContext(fn("magicOff") + fn("magicLoad") + fn("magicPlace"), ctx);
@@ -4444,77 +4326,25 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   assert.match(read("card-tokens.css"), /\.magicbox:is\(\.big, \.moving\) \.mbimg\{object-fit:scale-down\}/);
 });
 
-test("on the Mac the lines to the card fade out as the box expands and back in as it is reduced, on its move's own time and curve", () => {
-  const { ctx, MB, lines } = boardBig();
+test("on the Mac the box's move draws no line to the card: it expands and comes back on its own time and curve alone", () => {
+  const { ctx, MB } = boardBig();
   const html = read("index.html");
-  const moves: MagicBoxUnitBoardBigAnim[] = [], fades: MagicBoxUnitBoardBigAnim[] = [];
+  const moves: MagicBoxUnitBoardBigAnim[] = [];
   MB.el.animate = (keys, opts) => { const a = { keys: flat(keys), opts: flat(opts), playState: "running", currentTime: 0,
     cancel() { a.playState = "idle"; } }; moves.push(a); return a; };
-  MB.line.animate = (keys, opts) => { const a = { keys: flat(keys), opts: flat(opts), cancelled: false,
-    cancel() { a.cancelled = true; } }; fades.push(a); return a; };
-  // how strongly the lines are drawn: as far as a fade has got, or the rise's own
-  let strength = "1";
   const small = { left: "700px", top: "120px", width: "400px", height: "600px" };
-  // the page's placing: beside the card it draws the lines afresh at their place, and expanded it takes
-  // them off unless they are fading out
-  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: el => el === MB.line ? { opacity: strength } : MB.el.style,
-    magicPlace: () => { if (MB.view.big){ if (!MB.lineFade) lines.delete("on"); ctx.magicPlaceBig(); }
-      else { Object.assign(MB.el.style, small); lines.add("on"); } } } satisfies MagicBoxUnitSandbox);
-  assert.match(html, /if \(MB\.view\.big\)\{ if \(!MB\.lineFade\) MB\.line\.classList\.remove\("on"\); magicPlaceBig\(\); return; \}\n  MB\.line\.classList\.remove\("on"\);/);
+  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => MB.el.style,
+    magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, small); } } satisfies MagicBoxUnitSandbox);
   const move = { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" };
   Object.assign(MB.el.style, small, { opacity: "0.6" });
-  lines.add("on");
-  // expanded: the lines it had stay where they were drawn and fade out from their full strength on the
-  // box's own time and curve, held at nothing until they are taken off
   ctx.magicBig(null);
-  assert.ok(lines.has("on"));
-  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 0 }]);
-  assert.deepEqual(fades[0].opts, { ...move, fill: "forwards" });
   assert.deepEqual(moves[0].opts, move);
-  fades[0].onfinish!();
   moves[0].onfinish!();
-  assert.ok(!lines.has("on") && fades[0].cancelled && !MB.lineFade, "expanded, the lines are off");
-  // reduced: they are drawn at once at the box's place beside the card and fade in from nothing on the
-  // box's own time and curve, to the strength the rise gives them, so they are whole the frame it lands
   ctx.magicSmall();
-  assert.ok(lines.has("on") && MB.el.classList.contains("moving"));
-  assert.deepEqual(fades[1].keys, [{ opacity: 0 }, {}]);
-  assert.deepEqual(fades[1].opts, move);
   assert.deepEqual(moves[1].opts, move);
-  // turned round, they go back from the strength they had got to, in the time the box had spent
-  strength = "0.7";
-  moves[1].currentTime = 150;
-  ctx.magicBig(null);
-  assert.ok(fades[1].cancelled && lines.has("on"));
-  assert.deepEqual(fades[2].keys, [{ opacity: 0.7 }, { opacity: 0 }]);
-  assert.equal(fades[2].opts.duration, 150);
-  assert.equal(moves[2].opts.duration, 150);
-  strength = "0.2";
-  moves[2].currentTime = 30;
-  ctx.magicSmall();
-  assert.ok(fades[2].cancelled && lines.has("on"));
-  assert.deepEqual(fades[3].keys, [{ opacity: 0.2 }, {}]);
-  assert.equal(fades[3].opts.duration, moves[3].opts.duration);
-  moves[3].onfinish!();
-  fades[3].onfinish!();
-  assert.ok(lines.has("on") && !fades[3].cancelled && !MB.lineFade, "landed, they are whole with no fade left on them");
-  // with reduced motion the box does not travel and the lines fade as it does, quickly; the box placed
-  // again while they fade out leaves them be
-  ctx.cardPictureStill = () => true;
-  strength = "1";
-  ctx.magicBig(null);
-  assert.deepEqual(fades[4].keys, [{ opacity: 1 }, { opacity: 0 }]);
-  assert.deepEqual(fades[4].opts, { duration: 160, easing: "ease", fill: "forwards" });
-  ctx.magicPlace();
-  assert.ok(lines.has("on"));
-  fades[4].onfinish!();
-  assert.ok(!lines.has("on"));
-  ctx.magicSmall();
-  assert.ok(lines.has("on"));
-  assert.deepEqual(fades[5].keys, [{ opacity: 0 }, {}]);
-  assert.deepEqual(fades[5].opts, { duration: 160, easing: "ease" });
-  // the box going stops any fade and takes the lines off
-  assert.match(html, /if \(!keep\) magicMoveStop\(\);\s*magicLineStop\(\);\s*MB\.line\.classList\.remove\("on"\);/);
+  // the page keeps no line, its fade or its stop
+  assert.ok(!/magicLineFade|magicLineStop|lineFade|MB\.line/.test(html), "a line to the card is still in the page");
+  assert.match(html, /if \(!keep\) magicMoveStop\(\);\s*MB\.keep = 0;/);
 });
 
 test("on the Mac the keys moving while the box is on its way take it to its new strength from where it is, over the box's own .2s", () => {

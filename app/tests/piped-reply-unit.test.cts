@@ -608,7 +608,6 @@ test("the brace is a { to a response on the card's right and a } to one on its l
   assert.match(draw, /stroke-width="' \+\s*PIPE_STROKE \+/);
   assert.equal(STROKE, LINE.width / 2, "half the box's line");
   assert.equal(STROKE, 2 / 3);
-  assert.match(fn("magicLine"), /stroke-width="' \+ LINE\.width \+/, "the box's own line keeps its width");
   assert.ok(!/accent|purple|#[0-9a-f]{3,6}/i.test(draw), "no colour of its own");
   // its top arm at the top of the response's first line, as the place reads it (pipeLevel),
   // with the words' scroll taken back, and in by the corner with no words

@@ -737,33 +737,26 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   // can hold it and the faint look of a box beside the card being worked in would wash the photo out
   const rule = (sheet: string, start: string) => { const at = sheet.indexOf(start); assert.ok(at >= 0, start); return sheet.slice(at, sheet.indexOf("}", at) + 1); };
   assert.equal(rule(ONBOARDING, "  #magicbox .mbbar::after{"), rule(MAC, "  #magicbox .mbbar::after{"));
-  assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n" +
+  assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n" +
     "    box-shadow:var(--shade-raised); opacity:1}"));
-  assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n"));
+  assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n"));
   assert.ok(MAC.includes(":is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}"));
   const token = (sheet: string, name: string) => new RegExp(`${name}:([^;}]+)`).exec(sheet)![1].trim();
   assert.equal(token(ONBOARDING, "--shade-raised"), token(MAC, "--shade-raised"));
   assert.doesNotMatch(ONBOARDING, /--shade-lighter|--shade-unselected/, "the box wears the faint look");
-  // the line under its bar is the card bar's own, as the board draws it under its box's bar (v0.2.508)
-  assert.ok(ONBOARDING.includes("  #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}"));
-  assert.match(ONBOARDING, /body\.focus \.box\.sel \.topbar\{[^}]*box-shadow:inset 0 calc\(-1 \* var\(--edge-drawn\)\) 0 var\(--line\);/);
-  // its line to the card is the board's: the svg before the card, its rules, and LINE, magicMiddle and magicLine
-  // word for word, taken off at every placing and drawn once the box is shown, as magicPlace does
-  assert.ok(MAC.includes('<svg id="mbline" aria-hidden="true"></svg>'));
-  assert.ok(ONBOARDING.includes('</section>\n<!-- the line from the card to its magic box, one solid line beneath the\n' +
-    '     card and the box: before the card on the page, so it is drawn over it -->\n' +
-    '<svg id="mbline" aria-hidden="true"></svg>\n<div id="obstage">'));
-  for (const start of ["  #mbline{", "  body.focus #mbline.on{", "  body.focus #mbline.on > g{"])
-    assert.equal(rule(ONBOARDING, start), rule(MAC, start));
-  const piece = (source: string, start: string, end: string) => { const at = source.indexOf(start); assert.ok(at >= 0, start); return source.slice(at, source.indexOf(end, at) + end.length); };
-  const unindent: (text: string) => string = text => text.replace(/^  /gm, "");
-  assert.ok(ONBOARDING.includes("\n  " + piece(MAC, "const LINE = {", "};") + "\n"));
-  assert.equal(unindent(piece(ONBOARDING, "  function magicMiddle(card, box){", "\n  }\n")), piece(MAC, "function magicMiddle(card, box){", "\n}\n"));
-  assert.equal(unindent(piece(ONBOARDING, "  function magicLine(card, box){", "\n  }\n")).replaceAll("BOX.line", "MB.line"),
-    piece(MAC, "function magicLine(card, box){", "\n}\n"));
-  assert.ok(MAC.includes('  MB.line.classList.remove("on");\n  const room = magicRoom();') && MAC.includes("  magicLine(rect, at);\n  boxRise(MB);"));
-  assert.ok(ONBOARDING.includes('BOX.el.classList.toggle("on", on);\n    BOX.line.classList.remove("on");\n    if (!on) return;'));
-  assert.ok(ONBOARDING.includes('height: seat.height + "px", visibility: "" });\n    // shown: its line to the card\n    magicLine(rect, seat);\n  }'));
+  // the card is a clean sheet (20261202): no edge line, no line under the bar of the card or of its box
+  assert.ok(ONBOARDING.includes("  #magicbox .mbbar{background:var(--card)}"));
+  assert.doesNotMatch(ONBOARDING, /body\.focus \.box\.sel \.topbar\{[^}]*box-shadow:inset/);
+  assert.match(ONBOARDING, /body\.focus main\{[^}]*border:var\(--edge\) solid transparent; background:#fff; border-radius:var\(--card-round\);\s*box-shadow:var\(--sheet\);/);
+  // and no line from the card to its box (the pick of 20261202): no svg, no rules, no drawing code, here or on the board
+  for (const page of [MAC, ONBOARDING]) assert.doesNotMatch(page, /mbline|magicLine|magicMiddle/);
+  assert.ok(ONBOARDING.includes('BOX.el.classList.toggle("on", on);\n    if (!on) return;'));
+  assert.ok(ONBOARDING.includes('height: seat.height + "px", visibility: "" });\n  }'));
+  // its tickets are the board's: no edge, 8px corners, regular 15px titles with the open one semibold, and the lift
+  assert.match(ONBOARDING, /\.trow\{[^}]*border:var\(--edge\) solid transparent; border-radius:8px;/);
+  assert.match(ONBOARDING, /\.ttl\{flex:1; min-width:0; font:400 15px\/1\.3 var\(--sans\)/);
+  assert.match(ONBOARDING, /\.trow\.on \.ttl\{font-weight:600\}/);
+  assert.match(ONBOARDING, /\.trow\.on\{[^}]*box-shadow:var\(--lift\)/);
   // a plain lossy WebP, RIFF and one VP8 chunk with nothing after it, so it holds no Exif, XMP or ICC chunk
   const picture = fs.readFileSync(path.join(ROOT, "assets", "phone_app_on_stand.webp"));
   assert.equal(picture.toString("latin1", 0, 4) + picture.toString("latin1", 8, 16), "RIFFWEBPVP8 ");
