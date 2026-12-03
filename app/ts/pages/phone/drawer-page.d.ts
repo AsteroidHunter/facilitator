@@ -54,6 +54,7 @@ declare const LIST_FADE_TOP: PhoneDrawerHost["LIST_FADE_TOP"];
 declare const tikArrows: PhoneDrawerHost["tikArrows"];
 declare let listPlay: PhoneDrawerHost["listPlay"];
 declare let listRun: PhoneDrawerHost["listRun"];
+declare let boxFading: PhoneDrawerHost["boxFading"];
 declare var apply: PhoneDrawerHost["apply"];
 declare var select: PhoneDrawerHost["select"];
 declare var deselect: PhoneDrawerHost["deselect"];

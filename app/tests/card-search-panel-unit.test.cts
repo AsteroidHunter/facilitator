@@ -357,9 +357,10 @@ function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
     addEventListener(type, fn) { (win[type] ||= []).push(fn); },
     fetch: (url, opts) => b.ask(url, opts && opts.signal).then(({ status, body }) => ({ status, json: async () => body })),
     FOCUS: true, LOCKED: over.LOCKED || null, lastState: state, activeProject: over.activeProject || "facilitator",
-    homeOpen: !!over.homeOpen, draft: null, pageMenu: null, lastSel: {}, els: {},
+    homeOpen: !!over.homeOpen, draft: null, pageMenu: null, pinMenuId: null, pageWarn: null, setOpen: false, lastSel: {}, els: {},
     validActiveProjectIds: new Set(["facilitator", "garden", "house"]),
     closeProjMenu: () => calls.push("closeProjMenu"), shutPageMenu: () => calls.push("shutPageMenu"),
+    shutPinMenu: () => { calls.push("shutPinMenu"); context.pinMenuId = null; },
     miniHold: inside => calls.push("miniHold " + inside),
     tabClosed: lane => (over.closed || []).includes(lane),
     setTab: lane => { calls.push("setTab " + lane); context.activeProject = lane; context.homeOpen = false; },
@@ -377,7 +378,10 @@ function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
     let stopped = false;
     const e = { key: k, target: dom.active || body, keyCode: 0, defaultPrevented: false, cancelable: true,
       preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { stopped = true; }, ...extra };
-    for (const fn of win.keydown || []) fn(e);
+    for (const fn of win.keydown || []){
+      fn(e);
+      if (stopped) break;
+    }
     return { prevented: e.defaultPrevented, stopped };
   };
   const type: (q: string) => void = q => { ids.searchq.value = q; ids.searchq.fire("input"); };
@@ -660,6 +664,130 @@ test("while it is open the board's keys wait, the field keeps its typing and the
   assert.equal(p.ids.searchq.fire("mousedown").defaultPrevented, false);
 });
 
+// ---- Command + F, the Mac's Find, as the search bar's own key ---------------------------------
+// the key as the Mac sends it: the command key, the letter and its physical key
+const CMD_F = { metaKey: true, code: "KeyF" };
+
+test("Command + F opens the search as a press on the search bar does, and the browser's find stays shut", () => {
+  const p = page();
+  assert.deepEqual(p.key("f", CMD_F), { prevented: true, stopped: true });
+  assert.equal(p.isOpen(), true);
+  assert.equal(p.ids.searchbtn.attributes["aria-expanded"], "true");
+  assert.equal(dom.active, p.ids.searchq, "the cursor is in the field, ready to type");
+  assert.equal(p.ids.searchq.selected, true, "its words picked whole");
+  // whatever else had the keys lets them go, exactly as for a click
+  assert.deepEqual(p.calls, ["closeProjMenu", "miniHold false"]);
+  assert.equal(p.b.calls.length, 0, "an empty field asks nothing");
+  // the panel's own transition places the block caret again, as after a click
+  p.ids.searchpanel.fire("transitionend", { propertyName: "transform" });
+  assert.equal(p.calls.filter(c => c === "caret").length, 1);
+  // typing goes into the field and is searched as ever
+  p.type("fence");
+  assert.equal(p.ids.searchq.value, "fence");
+  assert.deepEqual(p.clk.pending(), [150]);
+});
+
+test("Command + F from a typing box is given back to that box by Escape, and from the home page it opens too", () => {
+  const p = page();
+  dom.active = p.outside;   // a card's typing box held the keys
+  p.key("f", CMD_F);
+  assert.equal(p.isOpen(), true);
+  assert.equal(dom.active, p.ids.searchq);
+  p.key("Escape");
+  assert.equal(p.isOpen(), false);
+  assert.equal(dom.active, p.outside, "Escape gives the keys back to the typing box");
+  // the home page: the search bar is pressed there too
+  const home = page({ homeOpen: true });
+  assert.deepEqual(home.key("f", CMD_F), { prevented: true, stopped: true });
+  assert.equal(home.isOpen(), true);
+  assert.equal(dom.active, home.ids.searchq);
+  // and a project's own window, which searches its project alone
+  const locked = page({ LOCKED: "garden" });
+  locked.key("f", CMD_F);
+  assert.equal(locked.isOpen(), true);
+});
+
+test("Command + F with the search open keeps it open, brings the keys back to the field and picks its words", () => {
+  const p = page();
+  p.open();
+  p.type("fence");
+  p.ids.searchq.selected = false;
+  dom.active = p.outside;
+  assert.deepEqual(p.key("f", { ...CMD_F, target: p.outside }), { prevented: true, stopped: true });
+  assert.equal(p.isOpen(), true, "it did not shut as the search bar's own press does");
+  assert.equal(dom.active, p.ids.searchq);
+  assert.equal(p.ids.searchq.selected, true);
+  assert.equal(p.ids.searchq.value, "fence");
+  // held down, it stays open and asks the board nothing more
+  assert.deepEqual(p.key("f", { ...CMD_F, repeat: true }), { prevented: true, stopped: true });
+  assert.equal(p.isOpen(), true);
+  assert.equal(p.calls.filter(c => c === "closeProjMenu").length, 1, "it opened once");
+});
+
+test("Command + F shuts a ticket's pin menu, the pill's list and a page's menu, as a press on the search bar does", () => {
+  const p = page();
+  p.context.pinMenuId = "f1";        // a right click on a ticket put its Pin menu up
+  p.context.pageMenu = { pid: "p1", dot: null };
+  assert.deepEqual(p.key("f", CMD_F), { prevented: true, stopped: true });
+  assert.equal(p.isOpen(), true);
+  assert.deepEqual(p.calls, ["closeProjMenu", "shutPageMenu", "shutPinMenu", "miniHold false"]);
+  assert.equal(p.context.pinMenuId, null, "the pin menu is down, not left standing beside the search");
+});
+
+test("Command + F is read as the board reads its Command keys: the physical key on a layout of another script", () => {
+  const p = page();
+  assert.deepEqual(p.key("а", CMD_F), { prevented: true, stopped: true }, "the F key on a Russian layout");
+  assert.equal(p.isOpen(), true);
+  p.key("Escape");
+  assert.deepEqual(p.key("а", { metaKey: true, code: "KeyA" }), { prevented: false, stopped: false }, "that layout's A key is not F");
+  assert.equal(p.isOpen(), false);
+});
+
+test("only Command + F opens it: Control + F, Control + Command + F, Option, Shift, a plain f, other letters and an input method's keys are left alone", () => {
+  const p = page();
+  const left: [string, Record<string, unknown>][] = [
+    ["f", { ctrlKey: true, code: "KeyF" }],                    // the Mac's caret one letter on
+    ["f", { ...CMD_F, ctrlKey: true }],                        // full screen
+    ["ƒ", { ...CMD_F, altKey: true }],
+    ["F", { ...CMD_F, shiftKey: true }],
+    ["f", { code: "KeyF" }],
+    ["g", { metaKey: true, code: "KeyG" }],
+    ["f", { ...CMD_F, isComposing: true }],
+    ["f", { ...CMD_F, keyCode: 229 }],
+    ["f", { ...CMD_F, defaultPrevented: true }],               // a key something else already answered
+  ];
+  for (const [k, extra] of left) {
+    assert.deepEqual(p.key(k, extra), { prevented: !!extra.defaultPrevented, stopped: false }, JSON.stringify(extra));
+    assert.equal(p.isOpen(), false, JSON.stringify(extra));
+  }
+  assert.deepEqual(p.calls, [], "nothing was asked of the board");
+});
+
+test("where the search bar cannot be pressed, Command + F is left to the browser or the app", () => {
+  const covers: [string, (p: CardSearchPanelPage) => void][] = [
+    ["the settings page, the folder picker or a picture opened full size", p => { p.body.classes.add("overlayup"); }],
+    ["the settings page", p => { p.context.setOpen = true; }],
+    ["the confirmation window", p => { p.context.pageWarn = { pid: "p", project: "garden", from: null }; }],
+    ["the expanded box", p => { p.body.classes.add("mbbig"); }],
+    ["the Mac's phone view", p => { p.body.classes.add("phoneview-active"); }],
+  ];
+  for (const [what, cover] of covers) {
+    const p = page();
+    cover(p);
+    assert.deepEqual(p.key("f", CMD_F), { prevented: false, stopped: false }, what);
+    assert.equal(p.isOpen(), false, what);
+    assert.deepEqual(p.calls, [], what);
+  }
+});
+
+test("with the search open Command + J and Control + F are not taken: the first is the app's, the second the field's own", () => {
+  const p = page();
+  p.open();
+  assert.deepEqual(p.key("j", { metaKey: true, code: "KeyJ" }), { prevented: false, stopped: true });
+  assert.deepEqual(p.key("f", { ctrlKey: true, code: "KeyF" }), { prevented: false, stopped: true });
+  assert.equal(p.isOpen(), true);
+});
+
 // ---- the bar and the sheet, as written ----------------------------------------------------
 const BAR = between(HTML, '<div class="bar">', "<!-- the pill's list");
 const SHEET = [...HTML.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -716,10 +844,11 @@ test("the panel is the pill's list's glass, round, shade and timings, with no ac
   assert.doesNotMatch(between(HTML, "// ---- the search ---", "// ---- the fat caret"), /—/);
 });
 
-test("no key opens the search: the search bar is its one way in, and the phone has none", () => {
+test("the search bar and Command + F are the two ways in, and the phone has neither", () => {
   const code = between(HTML, "// ---- the search ---", "// ---- the fat caret");
-  assert.deepEqual([...HTML.matchAll(/openSearch\(\)/g)].length, 2, "openSearch is called from somewhere new");
+  assert.deepEqual([...HTML.matchAll(/openSearch\(\)/g)].length, 3, "openSearch is called from somewhere new");
   assert.match(code, /searchBtn\.addEventListener\("click", \(\) => \{ if \(searchOpen\) closeSearch\(\); else openSearch\(\); \}\);/);
+  assert.match(code, /if \(searchOpen \|\| e\.defaultPrevented \|\| !searchFindKey\(e\) \|\| !searchBarFree\(\)\) return;\n  e\.preventDefault\(\);\n  e\.stopImmediatePropagation\(\);\n  openSearch\(\);/);
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   assert.doesNotMatch(phone, /searchbtn|searchpanel|cardSearch|\/search\b/);
 });

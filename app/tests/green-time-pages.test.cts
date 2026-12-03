@@ -847,9 +847,9 @@ test("the card's clock is the app's working green, in tabular digits as tall as 
   assert.match(rule(".cardspin.timed"), /color:var\(--green\)/);
   assert.match(rule(".cardspin.timed"), /font:600 var\(--clock-size, calc\(var\(--cardspin-s\) \* \.9\)\)\/var\(--cardspin-s\) var\(--sans\)/);
   assert.match(rule(".cardspin.timed"), /font-variant-numeric:tabular-nums/);
-  // the digits are the mean drawn height of the cloud, the moon and the cross, over the face's digit height
+  // the digits are drawn .96 of the marks' size (9.6 px at --bar-mark 10, the phone's .985 of it), over the face's digit height
   const bar = /\.topbar\{\s*([^}]*)\}/.exec(SHEET.replace(/\/\*[\s\S]*?\*\//g, ""))![1];
-  assert.match(bar, /--clock-digit-h:calc\(var\(--bar-mark\) \* \.925\); --clock-size:calc\(var\(--clock-digit-h\) \/ \.745\);/);
+  assert.match(bar, /--clock-digit-h:calc\(var\(--bar-mark\) \* \.96\); --clock-size:calc\(var\(--clock-digit-h\) \/ \.745\);/);
   // the marks' own unit has a name of its own: --u is the page's pixel, which the phone's history count is sized in
   assert.doesNotMatch(bar, /(^|[;\s])--u:/, "the bar takes the page's own pixel, --u, from everything it holds");
   // in Doing the off sun's seat, a white square at the off fade drawn after the spinner, would
@@ -1052,51 +1052,48 @@ test("phone: a row is paused and woken in place, fading only while the list is o
   assert.equal(pending().length, 0);
 });
 
-test("a card's clock takes the pause mark when its card is paused, and gives it back when the work carries on", () => {
+test("a card's clock turns pale when its card is paused, with no mark, and turns back when the work carries on", () => {
   at(0);
   timeouts.clear();
   const green: Partial<BoardBox> = { id: "cs1", ts: START, greenTs: START - 10 * MIN, greenStop: START, greenPaused: START, state: "working", bg: true };
-  // a clock drawn paused on its first draw rests with the mark and no fade
+  // a clock drawn paused on its first draw rests pale
   const first = spinner("cs1");
   cardSpinning(green); setCardSpinner(first, true, true);
-  assert.ok(first.classList.contains("on") && first.classList.contains("paused") && !first.classList.contains("pausing"));
-  assert.equal(pending().filter(t => t.ms === 450).length, 0);
+  assert.ok(first.classList.contains("on") && first.classList.contains("paused"));
+  assert.equal(pending().length, 0);
   timeouts.clear();
   stopClock();
-  // a running clock that is paused fades its mark in, and is labelled for a screen reader
+  // a running clock that is paused turns pale at once, and is labelled for a screen reader
   const spin = spinner("cs2");
   cardSpinning({ ...green, id: "cs2" }); setCardSpinner(spin, true, false);
   assert.ok(spin.classList.contains("on") && !spin.classList.contains("paused"));
   const labels: string[] = [];
   spin.setAttribute = (name: string, value: string) => { if (name === "aria-label") labels.push(value); };
+  timeouts.clear();
   setCardSpinner(spin, true, true);
-  assert.ok(spin.classList.contains("paused") && spin.classList.contains("pausing"));
+  assert.ok(spin.classList.contains("paused"));
+  assert.ok(!spin.classList.contains("pausing") && !spin.classList.contains("waking"), "the clock has no fade to run by: the colour is a cut");
   assert.deepEqual(labels, ["Paused"]);
-  const [fade] = pending();
-  assert.equal(fade.ms, 450, "the fade's class is taken off once the mark's 300 ms after 150 have run");
-  timeouts.clear(); fade.fn();
-  assert.ok(!spin.classList.contains("pausing") && spin.classList.contains("paused"));
+  assert.equal(pending().length, 0, "nothing is left to take off after a fade");
   setCardSpinner(spin, true, true);
   assert.equal(pending().length, 0, "the same reading draws nothing");
-  // the work carries on: the mark fades out and keeps its room until it has gone
+  // the work carries on: the clock is green again at once, and keeps no room for a mark
   setCardSpinner(spin, true, false);
-  assert.ok(!spin.classList.contains("paused") && spin.classList.contains("waking"), "the mark's room is kept while it fades");
+  assert.ok(!spin.classList.contains("paused") && !spin.classList.contains("waking"), "no mark's room is kept");
   assert.deepEqual(labels, ["Paused", "working"]);
-  const [gone] = pending();
-  timeouts.clear(); gone.fn();
-  assert.ok(!spin.classList.contains("waking"), "gone, its room goes");
-  // a clock that goes out while paused keeps its mark as it fades, and the next one starts as the card is
+  assert.equal(pending().length, 0);
+  // a clock that goes out while paused keeps its pale as it fades, and the next one starts as the card is
   setCardSpinner(spin, true, true);
   timeouts.clear();
   setCardSpinner(spin, false, false);
-  assert.ok(!spin.classList.contains("on") && spin.classList.contains("paused"), "the mark goes with the clock's own fade");
+  assert.ok(!spin.classList.contains("on") && spin.classList.contains("paused"), "the pale goes with the clock's own fade");
   setCardSpinner(spin, true, false);
-  assert.ok(spin.classList.contains("on") && !spin.classList.contains("paused") && !spin.classList.contains("waking"), "a clock that was off comes on with no mark and no fade");
+  assert.ok(spin.classList.contains("on") && !spin.classList.contains("paused"), "a clock that was off comes on green");
   timeouts.clear();
   stopClock();
 });
 
-test("with reduced motion on, a pause and a wake are cuts: no class to fade by, and no mark kept to fade out", () => {
+test("with reduced motion on, a pause and a wake of a card's clock are the same cuts, and a paused ticket's row takes no class to fade by", () => {
   at(0);
   timeouts.clear();
   sandbox.matchMedia = () => ({ matches: true });
@@ -1116,7 +1113,7 @@ test("with reduced motion on, a pause and a wake are cuts: no class to fade by, 
   stopClock();
 });
 
-test("card-tokens.css holds the paused look once: stripes, softer ink, the mark as a mask, the fades and the cuts", () => {
+test("card-tokens.css holds the paused look once: stripes, softer ink, the ticket's mark as a mask, the card clock's pale green, the fades and the cuts", () => {
   const css = read("card-tokens.css").replace(/\/\*[\s\S]*?\*\//g, "");
   const rule = (selector: string) => {
     const hit = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(m => m[1].trim().replace(/\s+/g, " ") === selector);
@@ -1130,7 +1127,8 @@ test("card-tokens.css holds the paused look once: stripes, softer ink, the mark 
   assert.match(tokens[0], /--paused-green:#2F6B3C/);
   assert.match(tokens[0], /--paused-stripes:repeating-linear-gradient\(135deg, rgba\(47,107,60,\.09\) 0 1px, transparent 1px 7px\)/);
   assert.match(tokens[0], /--pause-h:\.728em/, "as tall as the digits are drawn: a round digit's height in the face");
-  assert.match(tokens[0], /--pause-gap:\.32em; --pause-rsb:\.05em; --pause-lsb:\.06em/);
+  assert.match(tokens[0], /--pause-gap:\.32em; --pause-lsb:\.06em/);
+  assert.match(tokens[0], /--paused-clock:color-mix\(in srgb, var\(--paused-green\) 32%, #fff\)/, "the open card's paused clock: the working green 32 percent over white");
   assert.match(tokens[0], /rect width='3\.6' height='12' rx='1\.2'.*rect x='6\.4' width='3\.6' height='12' rx='1\.2'/, "the pause mock's two round-cornered bars");
   // the ticket: a working row with the stripes under the fading green, a softer title and clock, and no edge, frame or shade of its own
   const ticket = rule(".trow.working.paused, .trow.working.waking");
@@ -1140,18 +1138,20 @@ test("card-tokens.css holds the paused look once: stripes, softer ink, the mark 
   assert.equal(rule(".trow.working.paused .ttl"), "color:var(--paused-ink)");
   assert.equal(rule(".trow.working.paused .tmeta .tage"), "color:var(--paused-ink)");
   assert.doesNotMatch(css, /\.trow[^{}]*paused[^{}]*(?:border-left|::before)[^{}]*\{[^{}]*(?:left|border)/, "nothing down the ticket's left side");
-  // the mark beside the time on a ticket, and after the minutes in the card's clock: a mask in the working green, never a control
+  // the mark beside the time on a ticket: a mask in the working green, never a control
   const tick = rule(".trow.working.paused .tage::before, .trow.working.waking .tage::before");
   assert.match(tick, /background:var\(--paused-green\)/);
   assert.match(tick, /mask:var\(--pause-mark\)/);
   assert.match(tick, /height:var\(--pause-h\)/);
   assert.match(tick, /margin-right:calc\(var\(--pause-gap\) - var\(--pause-lsb\)\)/, "the digits stand at the row's right edge and keep their place");
   assert.match(tick, /content:"" \/ "Paused"/, "a screen reader says Paused before the time");
-  const clock = rule(".cardspin.timed.paused::after, .cardspin.timed.waking::after");
-  assert.match(clock, /margin-left:calc\(var\(--pause-gap\) - var\(--pause-rsb\)\)/);
-  assert.match(clock, /mask:var\(--pause-mark\)/);
-  assert.match(css, /\.topbar > \.cardspin\.timed:is\(\.paused, \.waking\),[^{}]*\{\s*margin-right:calc\(var\(--gap-ink\) \/ 2\);?\s*\}/, "the mark has no side room, so the clock does not give back a digit's");
-  // the colon stands still beside the mark, and the clock takes no presses
+  // the open card's clock: its digits in the pale green and nothing else, so no mark, no room for one and nothing moves
+  assert.equal(rule(".cardspin.timed.paused"), "color:var(--paused-clock)");
+  assert.doesNotMatch(css, /\.cardspin(?:\.[\w-]+)*::after/, "the card's clock has no mark of any kind");
+  assert.doesNotMatch(css, /\.cardspin[^{}]*(?:waking|pausing)/, "the card's clock has no fade of a mark's");
+  assert.doesNotMatch(css, /--pause-rsb|pause-mark-(?:in|out)/, "nothing is left of the clock's mark");
+  assert.doesNotMatch(css, /\.topbar > \.cardspin\.timed:is\(\.paused/, "a paused clock keeps the margins a working clock has");
+  // the colon stands still in the pale digits, and the clock takes no presses
   assert.match(css, /\.trow\.working\.paused \.colon\.off, \.cardspin\.timed\.paused \.colon\.off\{color:inherit\}/);
   assert.match(rule(".cardspin"), /pointer-events:none/);
   // the fades: the picked "fade", speed 1, base 600 ms
@@ -1159,10 +1159,8 @@ test("card-tokens.css holds the paused look once: stripes, softer ink, the mark 
   assert.equal(rule(".trow.working.pausing .ttl"), "animation:pause-title 780ms ease 273ms backwards");
   assert.equal(rule(".trow.working.pausing .tmeta .tage"), "animation:pause-age 780ms ease 273ms backwards");
   assert.equal(rule(".trow.working.pausing .tage::before"), "animation:pause-tick-in 300ms ease 150ms backwards");
-  assert.equal(rule(".cardspin.pausing::after"), "animation:pause-mark-in 300ms ease 150ms backwards");
   assert.equal(rule(".trow.working.waking"), "animation:wake-green 600ms ease forwards");
   assert.equal(rule(".trow.working.waking .tage::before"), "animation:pause-tick-out 300ms ease forwards");
-  assert.equal(rule(".cardspin.waking::after"), "animation:pause-mark-out 300ms ease forwards");
   assert.match(css, /@property --pg\{syntax:"<color>"; inherits:false; initial-value:transparent\}/);
   // with reduced motion on, every change is a cut
   const still = /@media \(prefers-reduced-motion: reduce\)\{([^@]*?\.trow\.working\.pausing[^@]*)\}\s*(?=\n|$|@|\.)/.exec(css);

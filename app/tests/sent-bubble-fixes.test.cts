@@ -433,7 +433,7 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
     const el: SentBubbleFixesSnapCard = { box: { classList: { contains: c => c === "sel" } },
       reply, replyview: view, pendwrap, sentwrap, answ: null, answwrap: null, titleEl: { style: style() } };
     const context = vm.createContext({
-      FOCUS: true, els: { card: el }, selectedId: "card",
+      FOCUS: true, els: { card: el }, selectedId: "card", stageScale: 1,
       sentPanels: () => [],
       getComputedStyle: node => ({ lineHeight: "28px", marginBottom: node === view ? "3.5px" : "0px", paddingTop: "0px", font: "18px x" }),
     } satisfies SentBubbleFixesSnapGlobals);
@@ -442,7 +442,7 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
     const at = LOGIC.indexOf("function fitTitle(");
     vm.runInContext(fn("boxBand") + fn("snapCard") + LOGIC.slice(at, LOGIC.indexOf("\n}\n", at) + 2), context);
     vm.runInContext("snapCard()", context);
-    written.push(view.style.marginTop);
+    written.push(view.style.marginBottom);
   }
   assert.ok(written[0], "the snap wrote nothing");
   assert.deepEqual(written, [written[0], written[0], written[0]], `the answer was snapped to another place for each seat: ${written.join(", ")}`);

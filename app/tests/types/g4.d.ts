@@ -742,6 +742,17 @@ interface MagicBoxUnitBoardBigContext extends NodeJS.Dict<any> {
   magicHold?: (inside: boolean) => void;
 }
 
+// an animation the box's popover motions play on a stand-in box (the board's box motions test):
+// what it was asked, whether it was let go, its end and a way to end it
+interface MagicBoxUnitMotion {
+  keys: Keyframe[];
+  opts: KeyframeAnimationOptions;
+  cancelled: boolean;
+  onfinish: (() => void) | null;
+  cancel: () => void;
+  finish: () => void;
+}
+
 // the stand-in MB of the check of the keys moving while the box is on its way: the
 // box's classes and its animate, and its move and where the keys came from
 interface MagicBoxUnitMacKeysMB {
@@ -1093,6 +1104,7 @@ interface SentBubbleFixesSnapGlobals {
   FOCUS: boolean;
   els: { card: SentBubbleFixesSnapCard };
   selectedId: string;
+  stageScale: number;
   sentPanels: () => unknown[];
   getComputedStyle: (node: unknown) => Partial<CSSStyleDeclaration>;
 }
