@@ -1362,7 +1362,7 @@
   :root, #page, #projmenu{--title-size:calc(21.6 * var(--u) * var(--ts)); --md-h1:.85; --md-h2:.8; --md-h3:.7}
   .title{
     display:block; min-width:0; white-space:normal; overflow-wrap:anywhere;
-    font:625 calc(21.6 * var(--u) * var(--ts))/calc(1.25 * 21.6px * var(--ts)) var(--inter); color:var(--ink);
+    font:700 calc(21.6 * var(--u) * var(--ts))/calc(1.25 * 21.6px * var(--ts)) var(--inter); letter-spacing:-.01em; color:var(--ink);
     padding:0 calc(var(--pad-x)*2/3); min-height:1.25em; outline:none;
   }
   .title[contenteditable]:empty::before{content:"Card Name"; color:var(--bubble-fill, #F3F3F3)}
@@ -2263,7 +2263,7 @@
     display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}   /* every title is one line, cut with an ellipsis (20261130) */
   .ttl{font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif}   /* ticket titles in San Francisco, like card text */
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:calc(2 * var(--u))}
-  .tmeta .tage{font:600 calc(12.5 * var(--u) * var(--ts)) var(--mono); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
+  .tmeta .tage{font:600 calc(12.5 * var(--u) * var(--ts)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
   .tnum{font:inherit; font-weight:400; color:#C1C1C1; margin-right:.45em}
   .tempty{font:calc(12.5 * var(--u) * var(--ts)) var(--sans); color:#B4AA99; padding:calc(8 * var(--u)) calc(12 * var(--u))}
   .trow.working{background:#F3FFF0; border-color:var(--line)}

@@ -314,7 +314,8 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
 
   // the board's colours and faces, and the mono after Berkeley Mono's two names
   for (const piece of ["--paper:#F5F4F1;", "--ink:#211D17;", "--sub:#75695A;", "--line:#CACACA;",
-                       '--sans:"IBM Plex Sans", -apple-system, sans-serif;', "--gentle:cubic-bezier(.42,.06,.38,1);"]) {
+                       '--sf:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;', "--sans:var(--sf);",
+                       "--gentle:cubic-bezier(.42,.06,.38,1);"]) {
     has(tokens, piece, "the board's token");
     has(css, piece, "the terminal's token");
   }

@@ -858,7 +858,7 @@
   :root{--title-size:calc(27px * var(--ts)); --md-h1:.8; --md-h2:.7; --md-h3:.6}
   body.focus .box.sel .title{
     order:10; flex:0 0 100%; min-width:0; white-space:normal;
-    font:625 calc(27px * var(--ts))/1.25 var(--inter); margin-top:0;
+    font:700 calc(27px * var(--ts))/1.25 var(--inter); letter-spacing:-.01em; margin-top:0;
     padding-left:calc(var(--pad-x)*2/3); padding-right:calc(var(--pad-x)*2/3);
   }
   body.focus .box.sel .wstat{display:none}
@@ -1558,7 +1558,7 @@
     display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}   /* every title is one line, cut with an ellipsis (20261130) */
   .ttl, .toc-entry .ttitle{font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif}   /* ticket titles in San Francisco, like card text */
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:2px}
-  .tmeta .tage{font:600 calc(12.5px * var(--ts)) var(--mono); color:var(--sub); font-variant-numeric:tabular-nums;
+  .tmeta .tage{font:600 calc(12.5px * var(--ts)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums;
     min-height:16px}
   /* the number lives inside the title text, so it sits on the title's first
      line by construction, wrapped or not. it inherits the title's typeface,
@@ -3485,6 +3485,9 @@
      two are one rule, so a change to Search's look is the date's as well */
   body.focus :is(#searchbtn, #dateline){font:400 14px/17px var(--sans)}
   body.focus :is(#searchwords, #dateline){color:var(--sub); opacity:.6}
+  /* San Francisco's figures are not all one width, so the time's are set even: the
+     line keeps its width and the day beside it its place as the seconds tick */
+  body.focus #dateline{font-variant-numeric:tabular-nums}
   /* the date, one line in the top row: the time, then the short day and date
      ("3:47:47 PM  Tue, Dec 1st"), ending just before the search bar. #datebar
      is the room between the project names and the search bar, which it takes

@@ -33,9 +33,15 @@
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
   --serif:"Newsreader", Georgia, serif;
-  --sans:"IBM Plex Sans", -apple-system, sans-serif;
+  /* one typeface (the pick of 20261202): San Francisco, the Mac's own, for every
+     word on the board and the phone, on the system stack where there is no
+     San Francisco. --inter is the name the card titles, headings and the
+     new-project landing have always read, and it keeps its name, now the same
+     face as --sans. --mono is for code alone */
+  --sf:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --sans:var(--sf);
   --mono:"IBM Plex Mono", ui-monospace, monospace;
-  --inter:"Inter", -apple-system, sans-serif;   /* card titles and the new-project landing */
+  --inter:var(--sf);
 }
 
 /* ---- the edge's width ------------------------------------------------------ */
@@ -196,7 +202,7 @@
    differ by about half a pixel at most, which is the pixel the page is drawn on.
    a clock takes its seat's whole column and the marks stand one gap from it, as from
    each other (the margins are set below, with the gap) */
-.cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--mono);
+.cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--sans);
   font-variant-numeric:tabular-nums; white-space:nowrap; text-align:center}
 .cardspin.timed::before{display:none}
 /* the colon of a clock, on the card's top and on its ticket alike (card-logic.js
