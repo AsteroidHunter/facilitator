@@ -1304,6 +1304,7 @@ import queue
 import re
 import socket
 import secrets
+import ssl
 import stat
 import threading
 import time
@@ -1379,6 +1380,7 @@ ENDED_KEPT = 50                 # ended workers whose result waits to be posted 
 BINDINGS_KEPT = 500             # subagents whose card the agent named are remembered, the newest (_bindings)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
 NETWORK_TRY = 5                 # seconds one try at connecting to an agent's own server may take (Lanes._network_back)
+ANSWER_TRY = 10                 # seconds the server then has to answer the try's TLS opening (reachable)
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
 MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operator starts (see the top of this file)
@@ -3291,7 +3293,7 @@ class Orchestrator:
 
     def _wait_turn(self, hand, turn):
         """turn, once it ended (acp.Turn.wait). A turn that failed because the network dropped (acp.network_lost,
-        an agent's own error) is not a failed agent: once a connection to the agent's own server works again
+        an agent's own error) is not a failed agent: once the agent's own server answers again (reachable)
         (_network_back) the same message is sent again for hand, under the same claim, with what happened
         (cards.network_text), as often as the network drops. Any other error, and a drop that was over by the
         first look, is raised as it is, for the ordinary failure path."""
@@ -3314,12 +3316,12 @@ class Orchestrator:
         return acp.network_lost(kind, error)
 
     def _network_back(self, waiting="an agent's turn waits for it"):
-        """After a turn failed on a dropped network: False when a first try at connecting to the agent's own
-        servers (agents.own_servers: its entry's, or those its own settings name) works at once, or when they
-        cannot be known, so the failure is an ordinary one; else waits, on BACKOFF's steps and with no end but
-        the operator's own, until a try works and returns True; False when the operator ends first. Workers a
-        drop killed wait here too before the agent is told of them (_tell_dropped). waiting: what waits, for the
-        log line."""
+        """After a turn failed on a dropped network: False when a first try at the agent's own servers (reachable:
+        a connection, then an answer to a TLS opening; agents.own_servers: its entry's, or those its own settings
+        name) works at once, or when they cannot be known, so the failure is an ordinary one; else waits, on
+        BACKOFF's steps and with no end but the operator's own, until a try works and returns True; False when
+        the operator ends first. Workers a drop killed wait here too before the agent is told of them
+        (_tell_dropped). waiting: what waits, for the log line."""
         servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
                                      self.folder)
         if not servers or any(reachable(one) for one in servers):
@@ -5982,7 +5984,7 @@ class Orchestrator:
         return max(1, min(wait, int(self._look_at - acp.clock()) + 1))
 
     def _network_up(self):
-        """Whether a connection to the agent's own servers (agents.own_servers) can be made now; True when they
+        """Whether the agent's own servers (agents.own_servers) answer now (reachable); True when they
         cannot be known."""
         servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
                                      self.folder)
@@ -7522,13 +7524,28 @@ class _Helper(Orchestrator):
 
 
 def reachable(server):
-    """Whether a connection to server, (host, port) of an agent's own server, can be made now: its name is found
-    and it answers. A test points it at a port of its own."""
+    """Whether server, (host, port) of an agent's own server, answers now: its name is found, a connection opens
+    within NETWORK_TRY, and the server answers the opening of a TLS handshake within ANSWER_TRY. Any answer
+    counts, a certificate this Python cannot check, a server that speaks no TLS, a close and a reset included;
+    only no answer at all is a link that carries none, as when connections still open but the answers stall. A
+    test points it at a port of its own."""
     try:
-        socket.create_connection(tuple(server), timeout=NETWORK_TRY).close()
-        return True
+        sock = socket.create_connection(tuple(server), timeout=NETWORK_TRY)
     except OSError:
         return False
+    try:
+        sock.settimeout(ANSWER_TRY)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        context.wrap_socket(sock, server_hostname=server[0]).close()
+    except socket.timeout:
+        return False
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    return True
 
 
 def _crash_reason(reason):
