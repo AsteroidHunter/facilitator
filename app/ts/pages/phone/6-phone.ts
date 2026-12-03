@@ -3200,12 +3200,19 @@ function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () 
 // into that air (four pins on a small phone left 2), so the open last row's shade, 24 deep, ended
 // there in a straight line. the box is the same either way. it is read when the strip or a row in
 // it changes size, each row watched from when it is drawn, so it is read after layout and lays
-// nothing out
+// nothing out. a row gliding in (glideRows, card-logic.js) slides up from where it stood in the
+// list, under the strip's edge, so while one glides the strip clips at its edge as before and is
+// read again when the glide ends
 let pinFit: ResizeObserver | null = null;
 function fitPinStrip(){
   const strip = document.getElementById("tikpins"), last = strip?.lastElementChild as HTMLElement | null | undefined;
   if (!strip) return;
-  const fits = !!last && last.offsetParent === strip && last.offsetTop + last.offsetHeight <= strip.clientHeight;
+  let gliding = false;
+  for (const row of Array.from(strip.querySelectorAll(".trow"))){
+    const glide = rowGlides.get(row);
+    if (glide?.playState === "running"){ gliding = true; glide.finished.then(fitPinStrip, fitPinStrip); }
+  }
+  const fits = !gliding && !!last && last.offsetParent === strip && last.offsetTop + last.offsetHeight <= strip.clientHeight;
   if (strip.classList.contains("fits") !== fits) strip.classList.toggle("fits", fits);
 }
 function watchPinStrip(strip: HTMLElement){

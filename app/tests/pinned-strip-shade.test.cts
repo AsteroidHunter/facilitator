@@ -5,6 +5,7 @@
 // under it. A strip whose rows all stand inside it is now .fits (fitPinStrip, written by a ResizeObserver after
 // layout): it does not scroll, and its clip opens down by the shade's reach only. Its box, its cap, its margins
 // and the list under it are as they were, and a strip whose rows pass its cap scrolls and clips as before.
+// While a row glides in from the list (glideRows), the strip clips at its edge as before, until the glide ends.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -52,6 +53,7 @@ function stripWith(html: string, { clientHeight, rows, on = true }: { clientHeig
     clientHeight,
     children: rows,
     get lastElementChild() { return rows[rows.length - 1] || null; },
+    querySelectorAll: (sel: string) => sel === ".trow" ? rows : [],
     classList: {
       contains: (c: string) => classes.has(c),
       toggle: (c: string, v: boolean) => { toggles.push(c + "=" + v); if (v) classes.add(c); else classes.delete(c); },
@@ -65,7 +67,9 @@ function stripWith(html: string, { clientHeight, rows, on = true }: { clientHeig
     observe(el: unknown) { watched.push(el); }
     disconnect() { watched.length = 0; }
   }
-  const sandbox: Record<string, any> = { Array, ResizeObserver, document: { getElementById: (id: string) => id === "tikpins" ? strip : null } };
+  // the glides glideRows started (card-logic.js), by row
+  const rowGlides = new Map<unknown, unknown>();
+  const sandbox: Record<string, any> = { Array, ResizeObserver, rowGlides, document: { getElementById: (id: string) => id === "tikpins" ? strip : null } };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(fitCode(html) + "\nthis.fitPinStrip = fitPinStrip; this.watchPinStrip = watchPinStrip;", sandbox);
@@ -115,6 +119,25 @@ for (const [name, html, src, paint] of [
     const hidden = stripWith(html, { clientHeight: 0, rows: [{ offsetTop: 0, offsetHeight: 0, offsetParent: null }] });
     hidden.sandbox.fitPinStrip();
     assert.ok(!hidden.classes.has("fits"));
+  });
+
+  test(`${name}: while a row glides in, the strip clips at its edge, and it opens again when the glide ends`, async () => {
+    // a ticket pinned from the list slides up from under the strip's edge; with the clip open it showed
+    // over the list's first ticket for the start of the slide
+    const rows = [row(12), row(51), row(89), row(128)];
+    const s = stripWith(html, { clientHeight: 161, rows });
+    s.classes.add("fits");
+    let land: () => void = () => {};
+    const glide = { playState: "running", finished: new Promise<void>(r => { land = r; }) };
+    s.sandbox.rowGlides.set(rows[3], glide);
+    s.sandbox.fitPinStrip();
+    assert.ok(!s.classes.has("fits"), "the gliding row is cut at the strip's edge, as before");
+    s.sandbox.rowGlides.set(rows[0], { playState: "finished", finished: Promise.resolve() });
+    glide.playState = "finished";
+    land();
+    await glide.finished;
+    await new Promise(r => setImmediate(r));
+    assert.ok(s.classes.has("fits"), "once it lands, the shade shows whole again");
   });
 
   test(`${name}: the strip and each of its rows are watched, and a change of size reads it again`, () => {
