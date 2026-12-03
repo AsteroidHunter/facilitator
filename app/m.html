@@ -2140,10 +2140,9 @@
   .trow{
     position:relative; flex:none; height:calc(52 * var(--u)); contain:size layout;
     touch-action:manipulation;
-    border:var(--edge) solid var(--line); border-radius:calc(5 * var(--u)); background:#fff;
-    box-shadow:0 1px 4px rgba(60,45,20,.05);
+    border:var(--edge) solid transparent; border-radius:calc(8 * var(--u)); background:#fff;
     display:flex; flex-direction:column; cursor:pointer;
-    transition:border-color .3s, background-color .3s;
+    transition:background-color .3s;
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%; padding:0 var(--sp-x)}
   /* the pinned strip (20261119), as the board draws it: the cards the reader has
@@ -2234,7 +2233,7 @@
   @property --drawer-pick-scale{syntax:"<number>"; inherits:true; initial-value:1}
   #tickets .trow{
     --drawer-pick-scale:1; transform:scale(var(--drawer-pick-scale)); transform-origin:center;
-    transition:border-color .3s, background-color .3s, --drawer-pick-scale .14s ease-out;
+    transition:background-color .3s, --drawer-pick-scale .14s ease-out;
   }
   #tickets .trow.on{transform:translateY(-1px) scale(var(--drawer-pick-scale))}
   #tickets .trow.drawer-pick{--drawer-pick-scale:1.03; overflow:visible; z-index:0}
@@ -2242,7 +2241,7 @@
     /* 1.5% per side reserves the full 3% growth; the extra 5px remains clear
        of the enlarged border box at every density and ticket width. */
     content:""; position:absolute; inset:calc(-1.5% - 1.03 * var(--edge-drawn) - 5px);
-    border-radius:calc(5 * var(--u) * 1.03 + 5px);
+    border-radius:calc(8 * var(--u) * 1.03 + 5px);
     pointer-events:none; z-index:0;
     background:none; border:1px solid var(--card);
     box-shadow:0 1px 3px color-mix(in srgb, var(--ink) 8%, transparent);
@@ -2256,7 +2255,7 @@
   #tickets .trow.drawer-pick.testc > .trowin::before{z-index:2}
   #tickets .trow.drawer-pick > .omni-sweep{border-radius:inherit; overflow:hidden}
   @media (prefers-reduced-motion: reduce){
-    #tickets .trow{transition:border-color .3s, background-color .3s}
+    #tickets .trow{transition:background-color .3s}
   }
   .trow.seen .ttl{color:#847A6B}
   /* quieter ticket text (20261202): a title regular, the open one semibold, the time small and grey */
@@ -2267,12 +2266,11 @@
   .tmeta .tage{font:400 calc(12 * var(--u) * var(--ts)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
   .tnum{font:inherit; font-weight:400; color:#C1C1C1; margin-right:.45em}
   .tempty{font:calc(12.5 * var(--u) * var(--ts)) var(--sans); color:#B4AA99; padding:calc(8 * var(--u)) calc(12 * var(--u))}
-  .trow.working{background:#F3FFF0; border-color:var(--line)}
-  .trow.yours{background:#FFFBEB; border-color:var(--line)}
-  .trow.queuedc{background:#F7F7F7; border-color:var(--line)}
+  .trow.working{background:#F3FFF0}
+  .trow.yours{background:#FFFBEB}
+  .trow.queuedc{background:#F7F7F7}
   .trow.donec{opacity:.55}
-  .trow.on{border-color:var(--line); transform:translateY(-1px); z-index:1;
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10)}
+  .trow.on{transform:translateY(-1px); z-index:1; box-shadow:var(--lift)}
   /* a ready-to-test row wears no fill or edge of its own: its whole marker is
      the folded top right corner, drawn for this page and the desktop alike in
      card-tokens.css. this row is 52 to the desktop's 64.8, and a 16 flap

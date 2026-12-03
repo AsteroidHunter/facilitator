@@ -1542,15 +1542,16 @@
   /* the ticket list, the file navigator panes, the answer and the compose row scroll
      with no bar and no lane reserved for one: the page-wide rule in
      card-tokens.css hides every bar, so none is styled or slimmed here. */
+  /* a ticket is a soft tile of its state's colour and nothing round it (20261202):
+     no edge line (the border keeps its width and goes clear, so nothing inside moves),
+     no shadow, the tile's own 8px corner. the open ticket is the only one that lifts */
   .trow{
     position:relative; flex:none; height:var(--tik-row);
-    border:var(--edge) solid var(--line); border-radius:5px; background:#fff;
-    box-shadow:0 1px 4px rgba(60,45,20,.05);
+    border:var(--edge) solid transparent; border-radius:8px; background:#fff;
     display:flex; flex-direction:column;
     cursor:pointer;
-    transition:border-color .3s, background-color .3s;
+    transition:background-color .3s;
   }
-  .trow:hover{border-color:var(--line)}
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
   .trow.seen .ttl{color:#847A6B}   /* read but still awaiting: the title relaxes */
@@ -1571,20 +1572,19 @@
   .trow .tt{flex:1; min-width:0; font:500 12.5px/1.25 var(--sans); color:var(--ink);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .trow .ta{flex:none; font:10px var(--mono); color:var(--sub)}
-  .trow.working{background:#F3FFF0; border-color:var(--line)}
-  .trow.yours{background:#FFFBEB; border-color:var(--line)}
-  .trow.queuedc{background:#F7F7F7; border-color:var(--line)}
+  .trow.working{background:#F3FFF0}
+  .trow.yours{background:#FFFBEB}
+  .trow.queuedc{background:#F7F7F7}
   .trow.donec{opacity:.55}
   /* a ready-to-test row wears no fill or edge of its own: its whole marker is
      the folded top right corner, drawn for this page and the phone alike in
      card-tokens.css, at the 16px that clears this row's age */
   .trow.on{
-    border-color:var(--line);
-    /* the selected row rises off the list: the chat frame's own shadow shape,
-       inked deeper so it reads at a glance, plus a one-pixel lift. z-index
-       keeps the spread from sliding under the neighbour below. colors stay */
+    /* the selected row rises off the list: a soft lift (--lift) and a one-pixel
+       rise. z-index keeps the spread from sliding under the neighbour below.
+       colors stay */
     transform:translateY(-1px); z-index:1;
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    box-shadow:var(--lift);
   }
   /* the pinned strip (20261119): the cards the reader has pinned, from every
      section of the open project, in one strip under the names and over the list, a
@@ -1642,9 +1642,7 @@
   body:is(.editmode, .choosing, .setopen) .bincan{display:none}
   /* past capacity the panel contains itself: internal scroll, no overhang */
   body.focus #tickets.scroll{overflow-y:auto; overflow-x:hidden}
-  #tickets.scroll .trow.on{width:auto; margin-right:0.6vw;
-    border-right:var(--edge) solid var(--line)}
-  .trow.on .tt{font-weight:600}
+  #tickets.scroll .trow.on{width:auto; margin-right:0.6vw}
   /* the new-card plus (20261014): under the ticket list, centred on the rows. a
      click makes a card exactly as command+T does (newCardHere). #tikfoot is a
      zero-height seat after the list, across the rows' own sides as #tikhead is,
@@ -3029,7 +3027,7 @@
   .tdot{width:11px; height:11px; border-radius:50%; flex:none; cursor:pointer;
     border:var(--edge) solid var(--line); background:#E9ECEF}
   /* selecting a task highlights its chats in the left box */
-  .trow.match{background:var(--accent-soft); border-color:var(--line)}
+  .trow.match{background:var(--accent-soft)}
   /* ---- the rail: started date, dotted track, red goal dot --------------- */
   body.focus #rail{
     position:fixed;
