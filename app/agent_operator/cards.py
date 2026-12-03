@@ -620,7 +620,7 @@ HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_RUN + "%s" + HANDOFF_FILE + HAND
 # the project's lessons file (lessons.md in its handoffs folder, which the agent keeps up to date each time the person
 # corrects it or complains about how it works): a lesson is the person's complaint understood with its intent, not
 # their words. It is given in the first message of a new conversation (LESSONS_STANDING, LESSONS_NONE) and in a handoff
-# request (LESSONS_GIVEN, LESSONS_GIVEN_SEPARATE, LESSONS_NONE_YET); the operator never cuts or refuses its text
+# request (LESSONS_GIVEN, LESSONS_NONE_YET, LESSONS_SEPARATE_ADD); the operator never cuts or refuses its text
 LESSONS_WORDS = 1000          # the most words the lessons file holds (the agent keeps to it; the operator cuts nothing)
 LESSONS_OVER = ("The file is over the 1,000-word cap: merge lessons that say the same thing and shorten it first, "
                 "then delete the one least likely to matter again.")
@@ -631,9 +631,10 @@ LESSONS_KEEP = ("Each time the person corrects you or complains about how you wo
                 "the lesson, merge lessons that say the same thing, delete one that is stale, and keep it at or "
                 "under 1,000 words. ")
 LESSONS_WINS = "Where a lesson and a note you keep for yourself disagree, the lesson is right."
-# the end of a new conversation's first message, after the handoff doc (if any) and before the first card
-LESSONS_STANDING = ("These are this project's standing lessons for the whole conversation, from the lessons file %(path)s "
-                    "(%(words)s). " + LESSONS_KEEP + "%(over)s" + LESSONS_WINS + "\n\n%(text)s")
+# the end of a new conversation's first message, after the handoff doc (if any) and before the first card; it says
+# what a lesson is too, since the agent revises the file all through the conversation, not only at a handoff
+LESSONS_STANDING = ("These are this project's standing lessons for the whole conversation, from the lessons file "
+                    "%(path)s (%(words)s). " + LESSONS_RULE + LESSONS_KEEP + "%(over)s" + LESSONS_WINS + "\n\n%(text)s")
 LESSONS_NONE = ("This project has no lessons file yet. The first time the person corrects you or complains about how "
                 "you work, make it at %(path)s, headed \"## Lessons\". " + LESSONS_RULE + "Keep it at or under "
                 "1,000 words and revise it each time the person corrects you again. " + LESSONS_WINS)
@@ -1684,8 +1685,9 @@ def _lessons_part(lessons, separate=False):
 
 
 def _handoff_body(instructions, path, day, lessons):
-    """HANDOFF_BODY filled in for a switch (switch_text), with the lessons file's part (_lessons_part) between its two halves."""
-    return (HANDOFF_RUN % (instructions, path) + _lessons_part(lessons) + HANDOFF_FILE % (day, day) + HANDOFF_TAIL)
+    """HANDOFF_BODY filled in for a switch (switch_text), with the lessons file's part (_lessons_part) after its
+    first part (HANDOFF_RUN)."""
+    return HANDOFF_RUN % (instructions, path) + _lessons_part(lessons) + HANDOFF_FILE % (day, day) + HANDOFF_TAIL
 
 
 def handoff_text(filled, threshold, instructions, path, day, notes=(), name=None, lessons=None):

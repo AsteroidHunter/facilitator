@@ -89,6 +89,9 @@ class FirstMessage(MomentCase):
         self.assertLess(doc_at, lessons_at)
         self.assertIn("from the lessons file %s (%d words)." % (path, FILE[2]), text)
         self.assertIn("for the whole conversation", text)
+        # what a lesson is, since the agent revises the file all through the conversation
+        self.assertIn("understood properly with the intent behind their words", text)
+        self.assertIn("not a copy of their words", text)
         self.assertIn("Each time the person corrects you or complains about how you work, revise the file right then",
                       text)
         self.assertIn("Where a lesson and a note you keep for yourself disagree, the lesson is right.", text)

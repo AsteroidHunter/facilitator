@@ -313,6 +313,22 @@ class Codex(unittest.TestCase):
         self.reply_is(card3, "ECHO: once more")
         self.assertEqual(sum(line in p for p in self.prompts_seen()), 1)
 
+    # -- the project's lessons file
+    def test_a_codex_conversation_is_given_the_lessons_file_before_its_first_card_and_only_then(self):
+        lane, mine = self.running("lessons")
+        handoffs, _ = lanes.handoff_folder(self.folder, lane, "lessons", time.time())
+        text = "- Ask before building: the person wants to agree on the plan first."
+        Path(handoffs, lanes.LESSONS).write_text(text + "\n", encoding="utf-8")
+        card = self.say(lane, "First", "hello there")
+        self.reply_is(card, "ECHO: hello there")
+        # the session was opened with the handoffs folder, so Codex can write the file there
+        self.assertIn(handoffs, [f for d in self.logged("directories") for f in d["folders"]])
+        standing = cards.lessons_standing(os.path.join(handoffs, lanes.LESSONS), text + "\n", len(text.split()))
+        self.assertIn("\n\n" + standing + "\n\nCard %s: First\n\n" % card, self.prompts_seen()[0])
+        card2 = self.say(lane, "Second", "again")
+        self.reply_is(card2, "ECHO: again")
+        self.assertNotIn("lessons", self.prompts_seen()[-1])
+
     def test_codex_that_will_not_take_auto_review_is_put_in_workspace_write_and_says_so(self):
         lane, mine = self.running("manual", FAKE_CODEX_MODES="no-agent")
         self.assertEqual(self.entry(lane)["mode"], "workspace-write")
