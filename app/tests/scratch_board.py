@@ -25,6 +25,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -64,6 +65,37 @@ def free_pair():
             except OSError:
                 continue
         return port
+
+
+def answering(port=0):
+    """Something on port of this machine (0: a free one) that answers each connection by closing it, as an agent's
+    own server answers: the operator's network check (lanes.reachable) counts an answer, not an open connection
+    alone. (the port, a function that stops it)."""
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", port))
+    server.listen(5)
+    server.settimeout(0.2)
+    done = threading.Event()
+
+    def serve():
+        while not done.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            conn.close()
+        server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+
+    def stop():
+        done.set()
+        thread.join(2)
+    return server.getsockname()[1], stop
 
 
 def operator_log_files(folder):

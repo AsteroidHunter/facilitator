@@ -114,7 +114,7 @@ import acp  # noqa: E402
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, answering, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))
@@ -1517,11 +1517,8 @@ class Workers(unittest.TestCase):
         return port
 
     def come_back(self, port):
-        """Something listens on port: the network is back."""
-        up = socket.socket()
-        up.bind(("127.0.0.1", port))
-        up.listen(5)
-        self.addCleanup(up.close)
+        """Something answers on port: the network is back."""
+        self.addCleanup(answering(port)[1])
 
     def quick_backoff(self):
         quick = mock.patch.object(lanes, "BACKOFF", (0.2,))
