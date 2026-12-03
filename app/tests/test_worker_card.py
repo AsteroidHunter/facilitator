@@ -653,6 +653,19 @@ class TakeCall(unittest.TestCase):
         self.assertEqual(told.splitlines()[1:3], ["- alpha (finished)", "- beta (failed)"])
         self.assertIn("is posted on card m7, unless you post on that card yourself.", told.splitlines()[-1])
 
+    def test_the_runbook_and_the_late_messages_say_to_post_only_what_is_new(self):
+        runbook = (Path(cards.__file__).resolve().parent.parent / "RUNBOOK.md").read_text(encoding="utf-8")
+        for gone in ("Answer the card in your last message to avoid it", "so the person sees no reply from you",
+                     "reply on the card with what was done and found, in full", "so your reply is all the person sees",
+                     "Restate rather than reference"):
+            self.assertNotIn(gone, runbook)
+        for there in ("Post only what is new for the person", "`Nothing to post`"):
+            self.assertIn(there, runbook)
+        said = "answer with exactly Nothing to post and nothing else"
+        for note in (cards.LATE_NOTE, cards.LATE_RESTART_NOTE, cards.FOLDED_NOTE):
+            self.assertIn(said, note)
+        self.assertTrue(cards.late_text("m7", [("alpha", "completed")]).rstrip().endswith("nothing is posted."))
+
 
 class Binder(unittest.TestCase):
     """The operator's pieces that ask the board which card a subagent is for, with a scripted board and no program."""
