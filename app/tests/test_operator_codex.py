@@ -686,5 +686,28 @@ class Entry(unittest.TestCase):
         self.assertEqual(acp.model_named(options, "gpt-6-astra"), ("model", "gpt-6-astra", "6 Astra"))
 
 
+class WorkWithNoCard(unittest.TestCase):
+    def test_work_started_in_a_turn_with_no_card_is_told_as_work_with_no_card_known(self):
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None,
+                                notes=[], limits_file=None,
+                                record=SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None))
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, "demo", "codex", "test-1", "Test", "/", "demo")
+        self.addCleanup(mine.stopping.set)
+        mine._last_card = "m9"
+        mine.table = {"codex": {"late_work": "wake"}}
+        told, unplaced = [], []
+        mine._tell_late = lambda card, works, *a, **k: told.append(card) or True
+        mine._tell_unplaced = lambda works: unplaced.append(works) or True
+        mine._live = lambda: None
+        update = {"toolCallId": "c1", "title": "sleep 600", "status": "completed", "rawInput": {}}
+        with mock.patch.object(lanes, "LATE_SECONDS", 0.05):
+            mine._late(update, lanes._HandoffTurn("wind-down"))
+            self.assertTrue(until(lambda: unplaced, 10))
+        self.assertEqual(told, [])
+        self.assertEqual(unplaced, [[("sleep 600", "completed")]])
+        self.assertNotIn("m9", mine.live_cards())
+
+
 if __name__ == "__main__":
     unittest.main()

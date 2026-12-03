@@ -424,6 +424,7 @@ result on before it answers the prompt. And:
                            turn ("The cards in this turn, in order: ..."), it first posts a reply of
                            its own ("Posted by the agent itself.") on each of those cards but the
                            last, or on the first FAKE_ACP_BUNDLE_ANSWERS of them
+  FAKE_ACP_BUNDLE_WINDOW   seconds a prompt waits for the next one to join its model turn (0.5)
 """
 
 import json
@@ -1044,7 +1045,7 @@ def bundled(message, session):
     read meanwhile is kept for later."""
     joined = [message]
     while True:
-        line = readline(0.5)
+        line = readline(float(os.environ.get("FAKE_ACP_BUNDLE_WINDOW") or 0.5))
         if not line:
             if line == "":
                 LINES.put("")       # the input ended: the main loop reads that too

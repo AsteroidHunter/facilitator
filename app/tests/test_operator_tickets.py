@@ -438,13 +438,14 @@ class Operator(unittest.TestCase):
             self.assertTrue(until(lambda: told, 10))
         self.assertEqual(told, [[("run it", "completed")]])
         self.assertEqual(self.mine._telling, {})
-        # a handoff turn with no ticket falls to the most recent card, as before (nothing started a subagent in it)
+        # a handoff turn with no ticket answers no card either: its late work is told as work with no card known,
+        # never as the most recent card's
         told.clear()
         with mock.patch.object(lanes, "LATE_SECONDS", 0):
             self.mine._late({"title": "run it", "status": "completed", "toolCallId": "c2"}, lanes._HandoffTurn("handoff"))
             self.assertTrue(until(lambda: told, 5))
-        self.assertEqual(told[0][0], "late")
-        self.assertEqual(told[0][1][0], "m9")
+        self.assertEqual(told, [[("run it", "completed")]])
+        self.assertEqual(self.mine._telling, {})
 
     def test_a_ticket_workers_request_for_an_ok_goes_where_a_cardless_workers_goes_today(self):
         tag = lanes._HandoffTurn("handoff")
@@ -471,7 +472,7 @@ class Operator(unittest.TestCase):
         self.mine._ask(third)
         self.assertEqual(asked, ["m7"])
 
-    def test_a_ticket_workers_blocked_steps_go_to_the_most_recent_card_as_today(self):
+    def test_a_ticket_workers_blocked_steps_are_shown_under_no_card(self):
         self.mine._last_card = "m9"
         tag = lanes._HandoffTurn("handoff")
         self.start("t1", info("alpha", tag))
@@ -480,7 +481,12 @@ class Operator(unittest.TestCase):
         self.mine._stray = [(("t1", "task-alpha", tag), {"id": "s1"})]
         with mock.patch.object(lanes, "GATHER_SECONDS", 0):
             self.mine._post_stray()
-        self.assertEqual(posted, [("m9", [{"id": "s1"}])])
+        self.assertEqual(posted, [], "a ticket's worker has no card, so its steps never go under the most recent one")
+        # a step nothing owns still goes under the agent's most recent card
+        self.mine._stray = [(None, {"id": "s2"})]
+        with mock.patch.object(lanes, "GATHER_SECONDS", 0):
+            self.mine._post_stray()
+        self.assertEqual(posted, [("m9", [{"id": "s2"}])])
 
     def test_check_ties_still_tells_of_a_ticket_worker_while_a_notes_card_has_none(self):
         hand = self.hand(None)

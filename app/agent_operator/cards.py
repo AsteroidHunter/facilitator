@@ -477,6 +477,17 @@ BUNDLE_NOTE = ("This message came while %s still open, so they can reach you in 
                "order: %s. Your last message in the turn is posted only on card %s, the last one. Answer each other "
                "card with its own reply call (the runbook's \"Agents the operator starts\"), unless you answered it "
                "already. A card you leave unanswered comes back to you after this turn, in a turn of its own.")
+# the same, for a message for a card sent while a turn of the agent's that answers no card is open, or while work of
+# its own that ended may hand a report back in the same model turn (lanes.py _bundled): that turn's later words are
+# the card's, and its last message is posted there, so the agent is told which card it lands on
+JOINED_NOTE = ("This message came while another turn of yours was still open, so they can reach you in one turn. Your "
+               "last message in the turn is posted only on card %s, this one: make it your answer to this card alone.")
+JOINED_NO_CARD = ("That turn holds a message from Facilitator's operator with no card attached: what you do for it "
+                  "needs no words in your last message, and what it says about nothing being posted holds only for "
+                  "what you wrote before this message came.")
+JOINED_CYCLE = ("A report on work of yours that ended may come into this turn too: keep it out of your last message. "
+                "Post it on its worker's card with its own reply call, or leave it, and a message about it comes "
+                "after this turn.")
 # under the first lines of a card, or of a message about work that ended, sent again in a turn of its own because the
 # agent's turn on it ended as the next message was taken into it, and the card got no answer (lanes.py)
 FOLDED_NOTE = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
@@ -1627,16 +1638,26 @@ def unplaced_text(works):
     return UNPLACED_NOTE % "\n".join(lines)
 
 
-def bundle_text(others, card):
+def bundle_text(others, card, loose=False, cycle=False):
     """The lines above a message for card sent while the agent's turns on the
     cards others (in the order they were sent) are still open (BUNDLE_NOTE):
     every card the turn may hold, in order, and that its last message is posted
-    only on card, the last one."""
-    if len(others) == 1:
-        open_now = "your turn on card %s was" % others[0]
+    only on card, the last one. With no others, JOINED_NOTE says the same for a
+    turn that holds no card; loose adds that such a turn is open (JOINED_NO_CARD),
+    cycle that a worker's report may come into it (JOINED_CYCLE)."""
+    if others:
+        if len(others) == 1:
+            open_now = "your turn on card %s was" % others[0]
+        else:
+            open_now = "your turns on cards %s and %s were" % (", ".join(others[:-1]), others[-1])
+        parts = [BUNDLE_NOTE % (open_now, ", ".join(list(others) + [card]), card)]
     else:
-        open_now = "your turns on cards %s and %s were" % (", ".join(others[:-1]), others[-1])
-    return BUNDLE_NOTE % (open_now, ", ".join(list(others) + [card]), card)
+        parts = [JOINED_NOTE % card]
+    if loose:
+        parts.append(JOINED_NO_CARD)
+    if cycle:
+        parts.append(JOINED_CYCLE)
+    return " ".join(parts)
 
 
 def folded_text(text, card):

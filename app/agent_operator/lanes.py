@@ -1375,6 +1375,7 @@ STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
 GATHER_SECONDS = 60             # blocked steps that come with no turn open are gathered this long, then posted
 EXPLAIN_WAIT = explain.EXPLAIN_WAIT     # seconds a request waits for its explanation before it is posted without one
+UNPLACED = object()             # late work of a turn with no card, told as work with no card known (_late, _wake)
 LATE_SECONDS = 3                # work that ends with no turn open is gathered this long, then the agent is told
 WORKER_SETTLE = 60              # seconds the agent is quiet, with no turn and no cycle of its own open, before a
                                 # worker's end that no cycle answered is told to it in a message (_settle_ends)
@@ -3373,11 +3374,23 @@ class Orchestrator:
         client = self.client
         if client is None or not getattr(client, "background_subagents", False) or not self._answers(hand):
             return None
-        others = []
+        others, loose = [], False
         for tag in client.open_tags():
-            if tag is not hand and self._answers(tag) and tag.card != hand.card and tag.card not in others:
+            if tag is hand:
+                continue
+            if not self._answers(tag):
+                loose = True        # a message of the operator's own, or a handoff-like turn: its later words are this card's
+            elif tag.card != hand.card and tag.card not in others:
                 others.append(tag.card)
-        return cards.bundle_text(others, hand.card) if others else None
+        # Claude Code's own hand-back turn, open now or still to come for an end no cycle answered yet
+        cycle_open = getattr(client, "cycle_open", None)
+        cycle = bool(cycle_open()) if callable(cycle_open) else False
+        if not cycle:
+            with self._ask_lock:
+                cycle = any(r.state == "pending" and r.run is not None for r in self._results)
+        if not (others or loose or cycle):
+            return None
+        return cards.bundle_text(others, hand.card, loose=loose, cycle=cycle)
 
     def _wait_turn(self, hand, turn):
         """turn, once it ended (acp.Turn.wait). A turn that failed because the network dropped (acp.network_lost,
@@ -4269,7 +4282,9 @@ class Orchestrator:
         by_card = {}
         for owner, step in stray:
             card = _shown_card(self._card_for(*owner, wait=True)) if owner is not None else None
-            by_card.setdefault(card or self._last_card, []).append(step)
+            # a worker or a cycle whose card is a hidden ticket, or none, has its steps shown under no card; only a
+            # step nothing owns goes under the agent's most recent card
+            by_card.setdefault(card if owner is not None else self._last_card, []).append(step)
         for card, steps in by_card.items():
             if card is None:
                 self.owner.note("auto mode blocked %d steps with no card to name them on (lane %s)"
@@ -4432,7 +4447,8 @@ class Orchestrator:
                         if r.state in ("pending", "posting") and r.card is not None and r.later is None)
             dropped.update(one["card"] for one in self._dropped)
             told = {card for card, count in self._telling.items() if count > 0}
-            late = {card or self._last_card for card, _, _ in self._late_work if card or self._last_card}
+            late = {card or self._last_card for card, _, _ in self._late_work
+                    if card is not UNPLACED and (card or self._last_card)}
             live.update(told, late)
             running.update(told, late)
             if self._asking is not None:
@@ -4583,6 +4599,10 @@ class Orchestrator:
                                 "(lane %s)" % self.lane)
                 return
             card = self._named_card("thread " + thread, thread, wait=False) or card
+        if card is None and isinstance(tag, _HandoffTurn):
+            # work of a handoff-like turn, which answers no card: told as work with no card known (_wake), never
+            # as the agent's most recent card's
+            card = UNPLACED
         if card is None and isinstance(tag, _Hand):
             # work of the message with no card that woke a conversation after its handoff (_wake_up), tied to no
             # card: nothing is told or posted for it, and it never falls to the agent's most recent card
@@ -4607,7 +4627,7 @@ class Orchestrator:
         with self._ask_lock:
             work, self._late_work, self._late_gathering = self._late_work, [], False
             for card, title, status in work:
-                if cards.is_ticket(card):
+                if card is UNPLACED or cards.is_ticket(card):
                     # a headless ticket is no card: its work is told as work with no card known, never counted in
                     # _telling and never falling to the agent's most recent card
                     unplaced.append((title, status))
@@ -5496,6 +5516,13 @@ class Orchestrator:
         for result in mine:
             if _shown_card(result.card) is not None:     # one with no card, or a headless ticket, is told to the agent
                 by_card.setdefault(result.card, []).append(result)      # (_settle_ends)
+        if len(by_card) > 1:
+            # one model call answered ends for workers of several cards: its one text belongs to no single card, so
+            # it is posted on none, and each card's end is told to the agent in a message of its own (_settle_ends),
+            # unless the agent posted on the card itself first
+            self.owner.note("an agent wrote one text about workers of %d cards, so it was posted on none and each "
+                            "card's end is asked for on its own (lane %s)" % (len(by_card), self.lane))
+            return
         for card, results in by_card.items():
             live = self._take_results(results)
             if not live:
