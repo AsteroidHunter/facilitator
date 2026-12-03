@@ -832,6 +832,27 @@
 }
 /* the room for the word is read by the sign under the newest bubble too (below) */
 .sentsign{--answ-tag:calc(17 * var(--u))}
+/* the air under a card's title is the air under the panel of the person's
+   messages, as the eye reads it. under a panel the eye sees the white from its
+   grey to the answer's first letters: the room the word stands in (--answ-tag),
+   the seat's step (--sp-s) and the head of the answer's first line down to its
+   tall letters (about two fifths of the answer's size). the same white stands under
+   the title, from the title's lowest letters (about a twelfth of its size above
+   the foot of its line) to whatever comes first: the panel, a picture, a cut
+   batch or the answer's own words. the answer's scroller opens with that white,
+   less the body's own air under the title (--titleair) and the title's foot, as
+   --first-gap. an answer with nothing over it takes just that, and its first
+   line's own head makes up the rest; a panel stands a head lower
+   (--first-gap-panel), since it has none of its own. every part is a measure of
+   the face at its size, so the white is the same on every card, at every window
+   height and text size, and nothing about the card moves it. each page puts the
+   gap on its scroller as the scroller's own padding, where the answer's snap
+   counts it */
+.replyview{
+  --answ-tag:calc(17 * var(--u));
+  --first-gap:calc(var(--answ-tag) + var(--sp-s) - var(--titleair) - var(--title-size) * .08);
+  --first-gap-panel:calc(var(--first-gap) + var(--reply-size) * .39);
+}
 .answered.gap{--answ-peek:calc(var(--answ-line) * 3)}
 /* the cut. a batch longer than the preview shows its first lines and dissolves
    into the panel's own grey over the last line of them, and an opened

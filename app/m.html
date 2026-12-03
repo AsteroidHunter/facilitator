@@ -1364,6 +1364,9 @@
      so the Mac's shares would put an h2 at the words' own size. named on each
      place --u is, so the size is the one the title is drawn at there */
   :root, #page, #projmenu{--title-size:calc(21.6 * var(--u) * var(--ts)); --md-h1:.85; --md-h2:.8; --md-h3:.7}
+  /* the answer's size, as the rule for .reply draws it, which the air under the
+     title is worked out from (card-tokens.css, --first-gap) */
+  :root, #page, #projmenu{--reply-size:calc(17 * var(--u) * var(--ts))}
   .title{
     display:block; min-width:0; white-space:normal; overflow-wrap:anywhere;
     font:700 calc(21.6 * var(--u) * var(--ts))/calc(1.25 * 21.6px * var(--ts)) var(--inter); letter-spacing:-.01em; color:var(--ink);
@@ -1401,16 +1404,19 @@
     flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch;
     overscroll-behavior:contain;
     margin-bottom:var(--replyair);
+    /* the white under the title is the white under a panel of the messages (card-tokens.css) */
+    padding-top:var(--first-gap);
     /* the browser's own scroll anchoring is off, so a panel opened while the
        reader is scrolled part way past it grows down into the answer rather
        than sliding up under the title away from the tap */
     overflow-anchor:none;
   }
+  .replyview:has(> .answwrap:not(:empty)){padding-top:var(--first-gap-panel)}
   /* the answer prose is a block inside the scroller now; it does not shrink so it
      stands at its own height and lets the scroller take the overflow */
   .reply{
     flex:none; color:var(--ink);
-    font-size:calc(17 * var(--u) * var(--ts)); line-height:calc(1.55 * var(--ln));
+    font-size:var(--reply-size); line-height:calc(1.55 * var(--ln));
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) 0 calc(var(--pad-x)*2/3);
   }
   .reply.cardmd, .answmsg.cardmd{font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif}   /* card text in San Francisco, the stack the board's other system-font places use */

@@ -2507,12 +2507,15 @@ if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObser
 // first line down to the 3.5px of clear air above the box's top edge, and that
 // 3.5 is the answer's own margin-bottom read off the sheet rather than typed in
 // here, so the two feet are one measure by construction.
-// the remainder is spent as a margin at the head of the answer's scroller, the
-// one measure this writes. it stands under the head, so it changes the air
-// under the title and never the title's own place, which is the head's padding
-// alone. the answer's own foot is no help: the cut is the box's top edge less
-// the clear air, the box is pinned to the card's floor, and the answer scrolls
-// from its own first line, so a margin at the foot moves neither of those.
+// the remainder is spent as a margin at the foot of the answer's scroller, the
+// one measure this writes. it lifts the scroller's foot, and the fade with it,
+// so the room ends on a whole line and the spare space stands as white just
+// above the box. nothing above the scroller is touched: the title stands where
+// the head's padding puts it, and the air under it is the sheet's own (--first-gap),
+// the same on every card at every window height. the band is no part of it:
+// boxBand reads the margin as the clear air, so lifting the foot by the remainder
+// moves the line the ramp is cut on by that much and leaves the band itself as
+// it was
 //
 // two differences from the mock, and both are the real board being variable
 // where the sheet was fixed.
@@ -2559,7 +2562,7 @@ function snapCard(){
   const view = el.replyview;     // the scroller that owns the scroll and the fades
   // the last run's margin is taken off before a single measurement is taken, so
   // every run reads the sheet's own column and not the one the last run left
-  view.style.marginTop = "";
+  view.style.marginBottom = "";
   const cs = getComputedStyle(r);
   const vcs = getComputedStyle(view);
   const line = parseFloat(cs.lineHeight);
@@ -2570,27 +2573,27 @@ function snapCard(){
   if (![...r.children].some(n => n.getBoundingClientRect().height > 2)) return;
   // the room is the answer's first line down to the cut. the panel above the answer
   // rides inside this same scroller, so the height it holds is room the prose
-  // does not have; the run-out at the foot is the scroll's own and no part
-  // of it either. subtracting both leaves the whole number of lines the ramp needs
-  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height : 0;
-  const room = rect.height - boxBand(view, el.pendwrap, seat) - answH - parseFloat(vcs.paddingTop || 0);
+  // does not have, and so is the scroller's own air at its head (--first-gap,
+  // which keeps the title's gap); the run-out at the foot is the scroll's own and no
+  // part of it either. subtracting them leaves the whole number of lines the ramp
+  // needs. the screen's pixels are turned into the answer's own, as the band is
+  // (watchBand): the stage is drawn smaller in a short window, and a room read
+  // on screen was counted in lines of the answer's own size, which left the cut
+  // anywhere between two lines
+  const S = stageScale || 1;
+  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height / S : 0;
+  const room = rect.height / S - boxBand(view, el.pendwrap, seat, S) - answH - parseFloat(vcs.paddingTop || 0);
+  // less than a line of room has no whole line to end on, and the answer stands
+  // as the sheet puts it
+  if (room < line) return;
   const rem = room % line;
-  // the remainder goes to the NEARER whole line, so the air under the title is
-  // the sheet's own, up to half a line more or a quarter of a line less, and it
-  // changes from page to page only with the height of the panel over the answer.
-  // it is never spent at the foot: a scroller lifted off the bar lifts the fade
-  // with it, and the answer then dissolves up to a line above the bar's line
-  // with empty white under it. the answered panel rides at the head of this
-  // same scroller, so it moves with the answer, and the white between the two
-  // is the same on every card.
-  // the pull up is held to a quarter of a line, the nearest the panel ever came
-  // to the title when the title slid to even out its two gaps: a full half line
-  // stood the panel's grey a few pixels under a title's descenders. a remainder
-  // past that quarter leaves the line grid by a quarter of a line at most, and
-  // the answer's last line runs that far under the cut, at the foot of the ramp
-  // where its ink has already faded to nothing
-  const s = Math.max(rem > line / 2 ? rem - line : rem, -line / 4);
-  if (Math.abs(s) > 0.5) view.style.marginTop = s.toFixed(2) + "px";
+  // the remainder is always spent at the foot: the scroller's own foot margin
+  // grows by it, so the answer ends on a whole line and the white it leaves goes
+  // just above the box, a little less than a line at the most and different from
+  // one card to the next. it is never spent at the head, since that is the air
+  // under the title, which is the same on every card. a remainder within half a
+  // pixel of nothing or of a whole line is left alone, as it was
+  if (rem > 0.5 && rem < line - 0.5) view.style.marginBottom = (parseFloat(vcs.marginBottom) + rem).toFixed(2) + "px";
 }
 
 // fmt and replyFull are shared with the phone page in card-logic.js; the short
