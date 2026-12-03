@@ -1,19 +1,23 @@
 """This Mac's operator sends the board's agent key only to a board that has
-proved it holds it (cards.Board): a call with a nonce of its own and no key is
-answered with the key's HMAC over the board's port and the nonce. A program
-that took the port while the board was down cannot make that, so it is sent
-nothing, and neither is one that passes the question on to the board from
-another port. Fake boards on free ports, never 8877, record every call.
+just proved it holds it, on the connection the call goes on (cards.Board): a
+call first sends a nonce of its own and no key and is answered with the key's
+HMAC over the board's port and the nonce, then goes on the same connection. A
+program that took the port while the board was down, or after the board's last
+proof, cannot make that, so it is sent nothing, and neither is one that passes
+the question on to the board from another port. Fake boards on free ports,
+never 8877, record every call.
 
-  proof     the key goes to a board that proves it holds it, once for each key
-            (a new key is proved anew), and the answer is read as before
+  proof     the key goes to a board that proves it holds it, asked at every call
+            on that call's own connection, and the answer is read as before
   none      a program that gives no proof, a proof made with another key, one
             for another port, or one of the wrong shape (a character past ASCII
             included) is sent no key, and the call is a BoardError the operator
             treats as a board it cannot reach yet; nothing answering is the same
-  before    a board from before the proof (no proof header) is sent the key only
-            when the lock beside the key file names its port and a live pid
-            this account may signal
+  lock      a board that gives no proof is sent nothing whatever the lock beside
+            the key file says (an older board is not sent the key, nor is a
+            program that took the port while the board's process still lives)
+  after     a program that took the port after the board proved itself is sent
+            nothing: the proof of an earlier call is no proof for this one
   door      a board through a server's agent door asks for no proof: it is sent
             its lane's key, which its seal checks
 
@@ -54,18 +58,23 @@ class Fake:
     it takes; False, with none; FILE, with the key file's key as it is then; or a
     function of the nonce and the port. It never seals an answer."""
 
-    def __init__(self, takes, proves=None, key_file=None, after_proof=None, port=0):
+    def __init__(self, takes, proves=None, key_file=None, after_proof=None, port=0, closes=False):
         fake = self
         self.takes, self.proves, self.key_file, self.after_proof = takes, proves, key_file, after_proof
+        self.closes = closes            # answers a question of proof with "Connection: close"
         self.seen = []
+        self.on = []                    # the client port each of seen came from: one number is one connection
 
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"       # the proof's question and the call share a connection
+
             def log_message(self, *args):
                 pass
 
             def do_GET(self):
                 given, nonce = self.headers.get("Authorization"), self.headers.get(wire.BOARD_NONCE_HEADER)
                 fake.seen.append((self.path, given, nonce))
+                fake.on.append(self.client_address[1])
                 head = {}
                 if nonce is not None:
                     made = fake.proof(nonce)
@@ -80,6 +89,8 @@ class Fake:
                 self.send_header("Content-Length", str(len(data)))
                 for name, value in head.items():
                     self.send_header(name, value)
+                if nonce is not None and fake.closes:
+                    self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(data)
                 if nonce is not None and fake.after_proof is not None and len(fake.probes()) == 1:
@@ -138,18 +149,25 @@ class Proof(unittest.TestCase):
                          [("/state", True, True), ("/state", False, False)])
         self.assertRegex(fake.probes()[0][2], r"^[0-9a-f]{32}$")
         self.assertEqual(fake.keyed(), ["Bearer " + KEY])
+        self.assertEqual(len(set(fake.on)), 1, "the question and the call went on one connection")
 
-    def test_a_key_is_proved_once_and_a_new_key_is_proved_anew(self):
+    def test_the_proof_is_asked_on_every_call_and_the_key_rides_that_calls_own_connection(self):
         with Fake(KEY) as fake:
             board = self.board(fake)
             for _ in range(3):
                 self.assertEqual(board.call("GET", "/state")[0], 200)
-            self.assertEqual(len(fake.probes()), 1)
+            self.assertEqual(len(fake.probes()), 3)
             fake.takes = NEW
             self.write(NEW)
             self.assertEqual(board.call("GET", "/state")[0], 200)
-        self.assertEqual(len(fake.probes()), 2)
+        self.assertEqual(len(fake.probes()), 4)
         self.assertEqual(fake.keyed(), ["Bearer " + KEY] * 3 + ["Bearer " + NEW])
+        self.assertEqual([(path, given is None) for path, given, _ in fake.seen],
+                         [("/state", True), ("/state", False)] * 4)
+        # each question and the call after it came from one connection, and no two calls shared one
+        pairs = [fake.on[i:i + 2] for i in range(0, 8, 2)]
+        self.assertTrue(all(a == b for a, b in pairs), pairs)
+        self.assertEqual(len({a for a, _ in pairs}), 4)
 
     def test_a_board_that_just_made_a_new_key_is_sent_it_at_once(self):
         # the file was read before the new key was in it: the proof is for the key it holds now
@@ -188,13 +206,13 @@ class Proof(unittest.TestCase):
                         self.board(fake).call("GET", "/state")
                 self.assertEqual(fake.keyed(), [])
 
-    def test_a_call_that_gets_no_answer_drops_the_proof(self):
+    def test_a_call_that_gets_no_answer_and_then_a_program_on_the_port_sends_the_program_nothing(self):
         # the operator runs for days: a program that takes the port while the board is down is not sent the key
         with Fake(KEY) as first:
             board = self.board(first)
             self.assertEqual(board.call("GET", "/state")[0], 200)
             self.assertEqual(board.call("GET", "/state")[0], 200)
-            self.assertEqual(len(first.probes()), 1)
+            self.assertEqual(len(first.probes()), 2)
             port = first.port
         with self.assertRaises(cards.BoardError):
             board.call("GET", "/state")
@@ -210,34 +228,60 @@ class Proof(unittest.TestCase):
         with self.assertRaises(cards.BoardError):
             cards.Board(base, self.key_file).call("GET", "/state")
 
-    def test_a_board_from_before_the_proof_is_sent_the_key_only_for_this_folders_live_server(self):
+    def test_no_proof_means_no_key_whatever_the_lock_says(self):
+        # a program that took the port while the board's process still lived (the lock still names
+        # the board's pid and port), or a board from before the proof: sent nothing
         with Fake(KEY, proves=False) as fake:
             lock = self.root / "server.lock"
-            for name, record, held in (
-                    ("no lock", None, False),
-                    ("this port and a live pid", {"pid": os.getpid(), "port": fake.port, "bridge": fake.port + 1}, True),
-                    ("another port", {"pid": os.getpid(), "port": fake.port + 2, "bridge": fake.port + 3}, False),
-                    ("a dead pid", {"pid": 2 ** 22 + 12345, "port": fake.port}, False),
-                    # the board runs as this account: a pid that may not be signalled is another account's
-                    # process now (the number was used again), never this folder's board (pid 1 is launchd's)
-                    ("another account's pid", {"pid": 1, "port": fake.port}, False),
-                    ("no pid", {"port": fake.port}, False),
-                    ("a text pid", {"pid": "1", "port": fake.port}, False),
-                    ("a pid that is a group", {"pid": -1, "port": fake.port}, False),
-                    ("broken", "not json", False)):
+            for name, record in (
+                    ("no lock", None),
+                    ("this port and a live pid", {"pid": os.getpid(), "port": fake.port, "bridge": fake.port + 1}),
+                    ("another port", {"pid": os.getpid(), "port": fake.port + 2, "bridge": fake.port + 3}),
+                    ("a dead pid", {"pid": 2 ** 22 + 12345, "port": fake.port}),
+                    ("another account's pid", {"pid": 1, "port": fake.port}),
+                    ("broken", "not json")):
                 with self.subTest(name):
                     lock.unlink(missing_ok=True)
                     if record is not None:
                         lock.write_text(record if isinstance(record, str) else json.dumps(record))
-                    before = len(fake.keyed())
-                    board = self.board(fake)
-                    if held:
-                        self.assertEqual(board.call("GET", "/state")[0], 200)
-                        self.assertEqual(len(fake.keyed()), before + 1)
-                    else:
-                        with self.assertRaises(cards.BoardError):
-                            board.call("GET", "/state")
-                        self.assertEqual(len(fake.keyed()), before)
+                    with self.assertRaises(cards.BoardError) as raised:
+                        self.board(fake).call("GET", "/state")
+                    self.assertEqual(str(raised.exception), cards.NOT_PROVED)
+        self.assertEqual(fake.keyed(), [])
+        self.assertTrue(fake.probes())
+
+    def test_a_program_that_takes_the_port_after_the_board_proved_is_sent_nothing(self):
+        # the operator runs for days: the board proved itself, stopped, and another program took the
+        # port before the operator's next call, with no failed call in between to make it ask again
+        with Fake(KEY) as first:
+            board = self.board(first)
+            self.assertEqual(board.call("GET", "/state")[0], 200)
+            self.assertEqual(board.call("GET", "/state")[0], 200)
+            port = first.port
+        (self.root / "server.lock").write_text(json.dumps({"pid": os.getpid(), "port": port}))
+        with Fake(None, proves=False, port=port) as squatter:
+            for _ in range(3):
+                with self.assertRaises(cards.BoardError):
+                    board.call("GET", "/state")
+        self.assertEqual(squatter.keyed(), [])
+        self.assertEqual(len(squatter.probes()), 3)
+
+    def test_a_program_that_answers_the_question_and_closes_is_never_sent_the_key_on_a_new_connection(self):
+        with Fake(KEY, closes=True) as fake:
+            with self.assertRaises(cards.BoardError):
+                self.board(fake).call("GET", "/state")
+        self.assertEqual(fake.keyed(), [])
+        self.assertEqual(len(fake.seen), 1)
+
+    def test_a_proof_made_for_one_connection_is_no_proof_for_the_next(self):
+        # a board that proves once and then lets a program in on a second connection
+        with Fake(KEY) as fake:
+            board = self.board(fake)
+            self.assertEqual(board.call("GET", "/state")[0], 200)
+            fake.proves = False
+            with self.assertRaises(cards.BoardError):
+                board.call("GET", "/state")
+        self.assertEqual(fake.keyed(), ["Bearer " + KEY])
 
     def test_a_proof_that_does_not_match_is_never_made_up_for_by_the_lock(self):
         (self.root / "server.lock").write_text(json.dumps({"pid": os.getpid(), "port": 1}))

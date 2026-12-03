@@ -67,6 +67,8 @@ class FakeBoard:
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"       # the proof's question and the call share a connection
+
             def log_message(self, *a):
                 pass
 
