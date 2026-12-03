@@ -1494,9 +1494,15 @@ mine_none = _NoAgent()
 
 
 def bare(prompt):
-    """A prompt without what the agent is, which rides on top of the first card."""
+    """A prompt without what the agent is and the lessons file, which ride on top of the first card."""
     head, gap, rest = prompt.partition("Answer it by these rules.\n\n")
-    return rest if gap and head.startswith("You are the Facilitator orchestrator") else prompt
+    if not (gap and head.startswith("You are the Facilitator orchestrator")):
+        return prompt
+    # the project's lessons file (a line saying there is none, or its text) is given between what the agent is and the card
+    if rest.startswith(("This project has no lessons file yet.", "These are this project's standing lessons")):
+        rest = rest.partition("\n\nCard ")[2]
+        return "Card " + rest if rest else ""
+    return rest
 
 
 def _gone(pid):

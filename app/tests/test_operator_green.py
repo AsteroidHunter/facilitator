@@ -116,7 +116,7 @@ class Routes(unittest.TestCase):
         self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
 
     def test_the_operator_is_of_a_later_version(self):
-        self.assertEqual(agent_operator.VERSION, "88")
+        self.assertEqual(agent_operator.VERSION, "89")
 
 
 class BoardSide(unittest.TestCase):
@@ -1071,7 +1071,7 @@ class CardList(unittest.TestCase):
             mine._open_hands.add(claimed)
         self.assertEqual(mine.live_split(), ({"m1", "m2"}, set(), {"m3"}))
         claimed.finished = True
-        # a worker paused, a card being told of an end, and the hidden ticket of an open turn
+        # a worker paused, a card being told of an end, and the headless ticket of an open turn
         binding = lanes._Binding()
         binding.done.set()
         mine._bindings["toolu_3"] = binding
@@ -1476,7 +1476,7 @@ class Sender(unittest.TestCase):
         self.assertTrue(until(lambda: len(self.lists("demo")) >= 3, 3))
         self.assertEqual(self.lists("demo")[2]["green"], {"m1": 130.0}, "a listed card's figure goes with its list")
 
-    def test_a_card_stops_counting_at_the_wake_that_ends_its_turn_and_a_hidden_ticket_is_never_counted(self):
+    def test_a_card_stops_counting_at_the_wake_that_ends_its_turn_and_a_headless_ticket_is_never_counted(self):
         mine = self.server("demo")
         self.cards["demo"], self.running["demo"] = {"m1", "h7"}, {"m1", "h7"}
         self.looked(mine)
@@ -1662,7 +1662,7 @@ class Sender(unittest.TestCase):
         self.noted(mine, "demo", "winding", [("m1", "w1"), ("m1", "w5")])
         self.assertEqual(mine._paused_for("demo", one, set()), frozenset({"m1"}))
 
-    def test_the_card_a_request_for_an_ok_is_asked_on_and_a_hidden_ticket_are_never_paused(self):
+    def test_the_card_a_request_for_an_ok_is_asked_on_and_a_headless_ticket_are_never_paused(self):
         mine = self.make("demo")
         one = mine._running["demo"]
         self.noted(mine, "demo", "winding", [("m1", "w1"), ("m2", "w2"), ("h7", "w3")])
@@ -1906,7 +1906,7 @@ class PausedWorkers(unittest.TestCase):
         self.assertFalse(self.one._pause_stale)
         self.assertIsNone(self.mine.record.get("demo")["paused"])
 
-    def test_a_card_that_was_asked_on_and_a_hidden_ticket_are_not_paused_through_the_real_agent(self):
+    def test_a_card_that_was_asked_on_and_a_headless_ticket_are_not_paused_through_the_real_agent(self):
         self.record(notes=(("m1", "w1"), ("m2", "w2"), ("h5", "w3")))
         self.assertEqual(self.paused(), {"m1", "m2"})
         hand = lanes._Hand({"box": "m1"}, 1, "text")

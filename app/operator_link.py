@@ -207,7 +207,7 @@ PAIR_TARGET = "/remote/pair"
 # The agent's own call that names the card (/worker-card) is not sealed, as no call
 # an agent makes is. Its list of the lane's cards with work running (/live-work) is
 # sealed too: an answer it could not check as the board's is one it sends again. So is
-# its ask for a hidden ticket for a turn of the agent's that has no card (/headless): a
+# its ask for a headless ticket for a turn of the agent's that has no card (/headless): a
 # ticket's id the operator could not check would tie a subagent to nothing the board has
 # (the agent's own call that corrects an Omni ticket's request, /request, is not sealed)
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
@@ -256,7 +256,7 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # (/worker-card/move, the same way, which the board puts to the lane's operator),
 # and tells the board, whole, which of the lane's cards have work running, which
 # is what keeps them green (/live-work, by project=),
-# and makes a hidden ticket for a turn of its agent's that has no card (/headless, by project=),
+# and makes a headless ticket for a turn of its agent's that has no card (/headless, by project=),
 # and says whether the person's message on one of its lane's Omni tickets goes on the request
 # before it (/request, by the card),
 # and tags its lane's cards and reads the tags in use there (/tag and /untag, by the card;
@@ -271,7 +271,7 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # one card in the Bin of the lane, which the "box" rule cannot name, since a card in the Bin
 # is on no board), and lists its lane's cards in the Bin (GET /bin, handed the lane),
 # and sets and reads a card's branch and status (/props, by the card) and reads its
-# earlier messages (/thread, "thread": by the card, or by a hidden ticket of the lane, which
+# earlier messages (/thread, "thread": by the card, or by a headless ticket of the lane, which
 # is no card),
 # and links two of its lane's cards and takes a link away (/link and /unlink, "link": from= and to=
 # each one card of the lane), hangs one of its lane's cards under another or takes it out
@@ -1943,7 +1943,7 @@ class RemoteGate:
     board is the server's side of it: board.remote (the Remote, or None when
     the board keeps no servers), board.projects(server id), board.box_lane
     (box), board.bin_lane (box, the project of a card in the Bin),
-    board.ticket_lane (box, the project of a hidden ticket, which GET /thread
+    board.ticket_lane (box, the project of a headless ticket, which GET /thread
     reads; a board without it refuses a ticket's id), board.first_name() (the first word of the profile's name, or None),
     board.lane_cards(lane) (the lane's own cards, as the operator reads them)
     and board.wanted(server id) (that server's wanted lanes), each taking the
@@ -2090,7 +2090,7 @@ class RemoteGate:
             boxes = query.get("box") or []
             ok = len(boxes) == 1 and await self._in_thread(self.board.bin_lane, boxes[0]) == lane
         elif rule == "thread":
-            # a card of the lane, or a hidden ticket of it (ticket_lane): a board without the
+            # a card of the lane, or a headless ticket of it (ticket_lane): a board without the
             # question refuses a ticket as before. Every other "box" route below names cards alone,
             # so a ticket's id never passes the door for /reply, /steps or any other write
             boxes = query.get("box") or []

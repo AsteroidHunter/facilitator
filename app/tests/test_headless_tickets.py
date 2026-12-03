@@ -1,4 +1,4 @@
-"""Hidden tickets, the board's half (server.py, "hidden tickets"; operator_link.py's
+"""Headless tickets, the board's half (server.py, "headless tickets"; operator_link.py's
 door), driven through the board's own application with the lane's clock in the
 test's hands.
 
@@ -950,7 +950,7 @@ class Tickets(unittest.TestCase):
         self.assertIsNotNone(self.ticket(self.card("m1")["request"]))
 
     def test_an_operator_that_sends_no_tickets_still_gets_omni_request_tickets(self):
-        """An operator from before hidden tickets lists cards alone: the board opens requests by itself."""
+        """An operator from before headless tickets lists cards alone: the board opens requests by itself."""
         self.say("Phase one.")
         self.live(["m1"])                                # its list, with no ticket in it
         self.assertEqual(self.ticket("h1")["host"], "m1")

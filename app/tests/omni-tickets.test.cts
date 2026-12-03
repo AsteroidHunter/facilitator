@@ -89,7 +89,7 @@ after(async () => {
 
 test("creation, rename, lane scope, replay and project defaults share one contract", async () => {
   const burst = await Promise.all(Array.from({ length: 8 }, () =>
-    post("/create?project=facilitator&op=omni-burst-0001", "  OmNi  \nignored")));
+    post("/create?project=facilitator&op=omni-burst-0001", "  OmNi  ")));
   assert.ok(burst.every(answer => answer.status === 200), JSON.stringify(burst));
   assert.equal(new Set(burst.map(answer => answer.body.id)).size, 1, "one operation created multiple cards");
   assert.equal(burst.filter(answer => !answer.body.replayed).length, 1);
