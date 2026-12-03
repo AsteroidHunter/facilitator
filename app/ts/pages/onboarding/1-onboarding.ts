@@ -1476,3 +1476,32 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
   show(0);
 })();
+
+// ---- the "make this window bigger" overlay ----------------------------------
+// the cards stand where the board's 1440 by 900 design puts them and do not shrink. from a window under SMALL_W
+// wide the card's right side runs off the window (a card's right edge is at 979.2 px under 1440 wide), and from
+// one under SMALL_H high the last line of the tallest card (the keyboard one) falls under the compose row
+// (it clears the row from 944 px). both numbers were measured on every card
+(() => {
+  const SMALL_W = 980, SMALL_H = 944;
+  // whether a bigger window could reach the number: the screen's usable size, less the window's own frame, is
+  // at least it. a zero or missing size counts as room, since the overlay is then only a request
+  const roomFor = (usable: number, frame: number, need: number) => !(usable > 0) || usable - Math.max(0, frame) >= need;
+  // the overlay shows when a side is under its number and a window could be that big. a window that already
+  // fills a screen too small for the number gets no overlay: asking for more could not help
+  const smallWindow = () => {
+    const shortW = innerWidth < SMALL_W, shortH = innerHeight < SMALL_H;
+    if (!shortW && !shortH) return false;
+    if (shortW && !roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) return false;
+    if (shortH && !roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H)) return false;
+    return true;
+  };
+  const el = document.getElementById("obsmall")!;
+  const set = () => {
+    const on = smallWindow();
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-hidden", on ? "false" : "true");
+  };
+  set();
+  addEventListener("resize", set);
+})();

@@ -1100,3 +1100,64 @@ test("the Profile section is in Settings on the Mac, editable, and on the phone,
   assert.ok(PHONE.includes("settingsZoneWords(p.timeZone)") && PHONE.includes("SETTINGS_PICTURES[p.picture]"));
   assert.doesNotMatch(mac + phone, /--accent|purple/);
 });
+
+// the overlay that asks for a bigger window: its markup and words, the quick fade, the two measured numbers and the
+// screen rule, run on the page's own script with a window and a screen made up
+function overlayOn(win: { w: number, h: number, ow?: number, oh?: number }, scr: { w: number, h: number }) {
+  const el = { on: false, aria: "", classList: { toggle: (_name: string, on: boolean) => { el.on = on; } },
+               setAttribute: (_k: string, v: string) => { el.aria = v; } };
+  const listeners: Record<string, () => void> = {};
+  const context = vm.createContext({ innerWidth: win.w, innerHeight: win.h, outerWidth: win.ow ?? win.w, outerHeight: win.oh ?? win.h + 28,
+    screen: { availWidth: scr.w, availHeight: scr.h }, document: { getElementById: () => el },
+    addEventListener: (name: string, fn: () => void) => { listeners[name] = fn; } });
+  vm.runInContext(grab("(() => {\n  const SMALL_W", "</script>\n</body>"), context);
+  const resize = (w: number, h: number) => { context.innerWidth = w; context.innerHeight = h; context.outerWidth = w; context.outerHeight = h + 28; listeners.resize(); };
+  return { el, resize, listeners };
+}
+
+test("a window too small for a whole card gets one overlay with a diagonal arrow and one sentence, faded in and out in 150 ms", () => {
+  const html = ONBOARDING.slice(ONBOARDING.indexOf('<div id="obsmall"'), ONBOARDING.indexOf("</div>", ONBOARDING.indexOf('<div id="obsmall"')) + 6);
+  assert.match(html, /aria-hidden="true"/, "hidden it is out of the reading order");
+  assert.equal((html.match(/<svg/g) || []).length, 1);
+  for (const d of ['d="M15 3h6v6"', 'd="m21 3-7 7"', 'd="m3 21 7-7"', 'd="M9 21H3v-6"']) assert.ok(html.includes(d), "the arrow's " + d);
+  assert.ok(html.includes("<p>Make this window bigger to see the whole card.</p>"));
+  assert.doesNotMatch(html, /—|#432BFF/i);
+  const css = ONBOARDING.slice(ONBOARDING.indexOf("#obsmall{"), ONBOARDING.indexOf("#obsmall p{"));
+  assert.match(css, /opacity:0; visibility:hidden; pointer-events:none; transition:opacity \.15s ease, visibility 0s \.15s/);
+  assert.match(css, /#obsmall\.on\{opacity:1; visibility:visible; pointer-events:auto; transition:opacity \.15s ease, visibility 0s\}/);
+  assert.match(css, /position:fixed; inset:0; z-index:100000/);
+  assert.doesNotMatch(css, /#432BFF/i);
+  assert.match(ONBOARDING, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/, "reduced motion drops the fade");
+  assert.doesNotMatch(css, /tabindex|<button|<a /);
+});
+
+test("the overlay comes on under 980 wide or 944 high, goes off from there, and follows every resize", () => {
+  const screenBig = { w: 1512, h: 982 };
+  assert.ok(ONBOARDING.includes("const SMALL_W = 980, SMALL_H = 944;"));
+  for (const [w, h, on] of [[1512, 949, false], [1440, 900, true], [980, 949, false], [979, 949, true], [1512, 944, false], [1512, 943, true], [800, 600, true], [1024, 700, true], [980, 944, false]] as [number, number, boolean][])
+    assert.equal(overlayOn({ w, h }, screenBig).el.on, on, `${w} by ${h}`);
+  const page = overlayOn({ w: 1512, h: 949 }, screenBig);
+  assert.deepEqual([page.el.on, page.el.aria], [false, "true"]);
+  page.resize(800, 600);
+  assert.deepEqual([page.el.on, page.el.aria], [true, "false"]);
+  page.resize(1512, 949);
+  assert.deepEqual([page.el.on, page.el.aria], [false, "true"]);
+});
+
+test("a window that already fills a screen too small for a whole card gets no overlay, since a bigger window cannot help", () => {
+  // a 1280 by 800 screen: usable 800 high less the 28 px frame is 772, under 944, whatever the window does
+  assert.equal(overlayOn({ w: 1280, h: 772 }, { w: 1280, h: 800 }).el.on, false, "fills the screen");
+  assert.equal(overlayOn({ w: 1100, h: 700 }, { w: 1280, h: 800 }).el.on, false, "short, and the screen is shorter than the number");
+  // a small screen in width: 800 wide cannot reach 980
+  assert.equal(overlayOn({ w: 800, h: 949 }, { w: 800, h: 982 }).el.on, false);
+  // a big screen with a small window: the window can be made bigger
+  assert.equal(overlayOn({ w: 800, h: 600 }, { w: 1512, h: 982 }).el.on, true);
+  assert.equal(overlayOn({ w: 1512, h: 900 }, { w: 1512, h: 982 }).el.on, true);
+  // the frame counts: a 944 high window needs 944 + 28 of screen
+  assert.equal(overlayOn({ w: 1512, h: 900 }, { w: 1512, h: 960 }).el.on, false);
+  assert.equal(overlayOn({ w: 1512, h: 900 }, { w: 1512, h: 972 }).el.on, true);
+  // an unknown screen size is no reason to hold the request back
+  assert.equal(overlayOn({ w: 800, h: 600 }, { w: 0, h: 0 }).el.on, true);
+  // a window that is fine is never covered, on any screen
+  assert.equal(overlayOn({ w: 1512, h: 949 }, { w: 800, h: 600 }).el.on, false);
+});
