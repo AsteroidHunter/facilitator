@@ -1012,9 +1012,6 @@ interface ColumnJoint {
   bow?: number;
   k?: number;
 }
-// an element of a card read by its tag for what an element of that tag has (stillCopy): a
-// field's words and tick, a canvas's drawing, a player's loading and sound
-type TaggedElement = HTMLElement & Partial<Pick<HTMLInputElement, "value" | "checked">> & Partial<Pick<HTMLCanvasElement, "getContext">> & Partial<Pick<HTMLMediaElement, "preload" | "muted">>;
 // a new answer's turn of the card's page (turnBegin): a print or a glide, where the sheet
 // stands and where the sent panel stood, the sheet and its page, the part of the card it is
 // laid in, and the clock that ends it

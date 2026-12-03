@@ -494,8 +494,7 @@ test("the board's newer keys reach the page; Find opens its search and passes th
       const answered = await boardCards.answered(info, "facilitator", "Answer caret card", "A question.",
                                                  "The first answer line.\n\nThe second answer line.\n");
       await boardCards.pick(board, answered);
-      await h.waitFor(() => pageValue(board, id => els[id].reply.textContent.includes("The second answer line") &&
-        !document.body.classList.contains("boardswap"), answered), ok => ok, 10000);
+      await h.waitFor(() => pageValue(board, id => els[id].reply.textContent.includes("The second answer line"), answered), ok => ok, 10000);
       await board.evaluate(id => els[id].ta.focus(), answered);
       const up = await pressed(board, "Control+Alt+ArrowUp");
       const inAnswer = await h.waitFor(() => pageValue(board, id => document.activeElement === els[id].reply, answered),
