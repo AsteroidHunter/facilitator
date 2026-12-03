@@ -150,7 +150,10 @@ instructions (the file handoff-instructions.md, which ships with the operator's
 files and which the message names by its path, so no skill of the person's
 stands in for it), into the one file the operator names in the project's handoffs
 folder, starting it with the person's frontmatter, which links [[handover]] (lanes.py);
-nothing it writes is posted. Workers it still runs then are first brought to a
+the message also gives the project's lessons file (lessons.md in that folder: the person's
+complaints about how the agent works, understood with their intent, which the agent keeps up
+to date each time) with its word count, and asks it to end the doc with a "## Lessons"
+section copying the file; nothing it writes is posted. Workers it still runs then are first brought to a
 close (wind_down_text): the ones the agent expects to end soon run on, and
 their results are posted as any worker's; every other one commits its work,
 writes a note to the file the operator names for it in the same folder, and
@@ -399,10 +402,10 @@ CUT_OFF_GONE_FOR = ("This message is from Facilitator's operator, not from a car
                 "answer to this message is posted.")
 CUT_OFF_GONE = _say(CUT_OFF_GONE_FOR)
 
-# the same three for workers whose card is a hidden ticket (the board's list of tickets no card shows, one
+# the same three for workers whose card is a headless ticket (the board's list of tickets no card shows, one
 # for each message of the operator's own with no card attached that a worker started in), which the agent was
 # not told a number for: they say it was a message with no card attached, and that nothing is posted when a
-# worker ends, since a ticket has no card to post on (lanes.py, "Hidden tickets"). The first two are for
+# worker ends, since a ticket has no card to post on (lanes.py, "Headless tickets"). The first two are for
 # workers a quit cut off, the third for a conversation that cannot be picked up again
 CUT_OFF_OPEN_NO_CARD_FOR = ("This message is from Facilitator's operator, not from a card. {Cause} while workers "
                             "you started in a message from Facilitator's operator with no card attached were "
@@ -617,8 +620,42 @@ HANDOFF_TAIL = ("- In this turn, post nothing on any card, start no worker or ba
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
 HANDOFF_BODY = HANDOFF_RUN + HANDOFF_FILE + HANDOFF_TAIL
 # a conversation due for a handoff is asked: its opening, the line that gives it its code name (%s, empty when
-# it has none), then the body
-HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_BODY
+# it has none), the body's first part, the lessons file's part (%s, empty when none is given: _lessons_part), then the
+# rest of the body
+HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_RUN + "%s" + HANDOFF_FILE + HANDOFF_TAIL
+
+# the project's lessons file (lessons.md in its handoffs folder, which the agent keeps up to date each time the person
+# corrects it or complains about how it works): a lesson is the person's complaint understood with its intent, not
+# their words. It is given in the first message of a new conversation (LESSONS_STANDING, LESSONS_NONE) and in a handoff
+# request (LESSONS_GIVEN, LESSONS_NONE_YET, LESSONS_SEPARATE_ADD); the operator never cuts or refuses its text
+LESSONS_WORDS = 1000          # the most words the lessons file holds (the agent keeps to it; the operator cuts nothing)
+LESSONS_OVER = ("The file is over the 1,000-word cap: merge lessons that say the same thing and shorten it first, "
+                "then delete the one least likely to matter again.")
+LESSONS_RULE = ("A lesson is what the person was complaining about or asking for, understood properly with the intent "
+                "behind their words, and how to work from now on: not a copy of their words, and never about where "
+                "the work stands. ")
+LESSONS_KEEP = ("Each time the person corrects you or complains about how you work, revise the file right then: add "
+                "the lesson, merge lessons that say the same thing, delete one that is stale, and keep it at or "
+                "under 1,000 words. ")
+LESSONS_WINS = "Where a lesson and a note you keep for yourself disagree, the lesson is right."
+# the end of a new conversation's first message, after the handoff doc (if any) and before the first card; it says
+# what a lesson is too, since the agent revises the file all through the conversation, not only at a handoff
+LESSONS_STANDING = ("These are this project's standing lessons for the whole conversation, from the lessons file "
+                    "%(path)s (%(words)s). " + LESSONS_RULE + LESSONS_KEEP + "%(over)s" + LESSONS_WINS + "\n\n%(text)s")
+LESSONS_NONE = ("This project has no lessons file yet. The first time the person corrects you or complains about how "
+                "you work, make it at %(path)s, headed \"## Lessons\". " + LESSONS_RULE + "Keep it at or under "
+                "1,000 words and revise it each time the person corrects you again. " + LESSONS_WINS)
+# in a handoff request, after the line naming the doc's file and before the rules for it
+LESSONS_GIVEN = ("This project's lessons file, which you can write in, is %(path)s. It holds %(words)s; its text "
+                 "follows. Before writing the doc, bring it up to date from this conversation as Facilitator's "
+                 "handoff instructions say, and end the doc with a section headed \"## Lessons\" holding a copy of "
+                 "the file as it stands.%(over)s%(extra)s\n\n----- the lessons file begins -----\n%(text)s\n"
+                 "----- the lessons file ends -----\n\n")
+LESSONS_NONE_YET = ("This project has no lessons file yet. Before writing the doc, make it at %(path)s from this "
+                    "conversation as Facilitator's handoff instructions say, and end the doc with a section headed "
+                    "\"## Lessons\" holding a copy of the file as it stands.%(extra)s\n\n")
+LESSONS_SEPARATE_ADD = (" You may also revise the lessons file, as the one file besides the doc that you change. You "
+                        "were not in that conversation, so add a lesson only where the conversation shows it.")
 
 # what a separate agent is asked in the operator's own message (lanes.py, _Helper.write_doc): the old conversation
 # could not write its own doc because its plan's usage limit is reached, so an agent of the other kind, started only for
@@ -1189,7 +1226,7 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
     lines = _worker_lines(workers, agent)
     listed = "\n".join(lines) if lines else CUT_OFF_UNNAMED[_kind(agent)]
     if ticket:
-        # a hidden ticket is no card: the words name none, and a turn of the agent's the ticket holds open
+        # a headless ticket is no card: the words name none, and a turn of the agent's the ticket holds open
         # is never a card's (held_open does not apply)
         return "\n\n".join([_say(CUT_OFF_OPEN_NO_CARD_FOR, cause), listed, _worker_rules(agent, cause, handoff),
                              CUT_OFF_HANDOFF_END if handoff is not None else CUT_OFF_END_NO_CARD])
@@ -1626,7 +1663,41 @@ def result_held_text(text):
     return first + "\n\n" + RESULT_HELD + ("\n\n" + rest if rest else "")
 
 
-def handoff_text(filled, threshold, instructions, path, day, notes=(), name=None):
+def _word_count(words):
+    """words as "1 word" or "250 words"."""
+    return "%d word%s" % (words, "" if words == 1 else "s")
+
+
+def lessons_standing(path, text, words):
+    """The part of a new conversation's first message that gives the project's lessons file (path, its text and its
+    word count words, or None for text when there is no file yet), after the handoff doc and before the first card."""
+    if text is None:
+        return LESSONS_NONE % {"path": path}
+    return LESSONS_STANDING % {"path": path, "words": _word_count(words), "text": text.strip(),
+                               "over": LESSONS_OVER + " " if words > LESSONS_WORDS else ""}
+
+
+def _lessons_part(lessons, separate=False):
+    """What a handoff request says of the lessons file: lessons is (path, text, words), text None when there is no
+    file yet, or None for no word of it (the message then is what it was before). separate says the writer is a
+    separate agent, which was not in the conversation."""
+    if lessons is None:
+        return ""
+    path, text, words = lessons
+    fields = {"path": path, "extra": LESSONS_SEPARATE_ADD if separate else ""}
+    if text is None:
+        return LESSONS_NONE_YET % fields
+    return LESSONS_GIVEN % {**fields, "words": _word_count(words), "text": text.strip(),
+                            "over": " " + LESSONS_OVER if words > LESSONS_WORDS else ""}
+
+
+def _handoff_body(instructions, path, day, lessons):
+    """HANDOFF_BODY filled in for a switch (switch_text), with the lessons file's part (_lessons_part) after its
+    first part (HANDOFF_RUN)."""
+    return HANDOFF_RUN % (instructions, path) + _lessons_part(lessons) + HANDOFF_FILE % (day, day) + HANDOFF_TAIL
+
+
+def handoff_text(filled, threshold, instructions, path, day, notes=(), name=None, lessons=None):
     """The message, with no card attached, asking a conversation due for a
     handoff to write its handoff doc by Facilitator's handoff instructions
     (the file instructions) into the file path, with the person's
@@ -1635,43 +1706,47 @@ def handoff_text(filled, threshold, instructions, path, day, notes=(), name=None
     card, path) of each note a worker stopped for the handoff left, which the
     doc is to name (HANDOFF_NOTES). name is the conversation's code name, which
     the doc names it by as its author, and which it names earlier conversations
-    and workers by (HANDOFF_NAME); none when it has none. Nothing the turn
-    writes is posted."""
-    text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", instructions, path, day,
-                           day)
+    and workers by (HANDOFF_NAME); none when it has none. lessons is the
+    project's lessons file as (path, text, words), text None when it does not
+    exist yet; none adds nothing. Nothing the turn writes is posted."""
+    text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", instructions, path,
+                           _lessons_part(lessons), day, day)
     if notes:
         text += _notes_text(notes)
     return text
 
 
-def switch_text(new_label, instructions, path, day, notes=(), name=None):
+def switch_text(new_label, instructions, path, day, notes=(), name=None, lessons=None):
     """The message, with no card attached, asking a conversation whose project
     the person's pick of the other agent moves (to new_label, the other
     agent's name for the person) to write its handoff doc: the same turn as
     handoff_text's, with the opening that says the person switched the
     project's agent, so the other agent starts from the doc. instructions, path, day,
-    notes and name are as there."""
+    notes, name and lessons are as there."""
     text = SWITCH_OPENING % (new_label, new_label) + (HANDOFF_NAME % name + "\n\n" if name else "") \
-        + HANDOFF_BODY % (instructions, path, day, day)
+        + _handoff_body(instructions, path, day, lessons)
     if notes:
         text += _notes_text(notes)
     return text
 
 
 def separate_text(old_label, new_label, old_plan, words, old_name, transcript, size, lines, partial, instructions,
-                  path, day):
+                  path, day, lessons=None):
     """The message, with no card attached, asking a separate agent (a new session of the other agent's kind, started
     only for this, new_label) to write the handoff doc of a conversation (old_name, on old_label) that could not write
     it, since its plan (old_plan) has reached its usage limit, which old_label said in words. transcript is the file
     the conversation was read back into (size bytes, lines lines, oldest first), partial the file the old agent had
     begun its own doc in, when it holds something (else None), instructions the file of Facilitator's handoff
-    instructions, path the one file the doc goes in and day (yyyymmdd) the date of its frontmatter. Nothing the
-    turn writes is posted."""
+    instructions, path the one file the doc goes in and day (yyyymmdd) the date of its frontmatter. lessons is the
+    project's lessons file as for handoff_text. Nothing the turn writes is posted."""
     fields = {"old_label": old_label, "new_label": new_label, "old_plan": old_plan, "words": words,
               "old_name": old_name, "transcript": transcript, "size": size, "lines": lines,
               "instructions": instructions, "path": path, "partial": SEPARATE_PARTIAL % partial if partial else ""}
+    rules = SEPARATE_RULES % fields
+    if lessons is not None:
+        rules = rules.replace("change no file but the doc", "change no file but the doc and the lessons file", 1)
     return (SEPARATE_OPENING % fields + SEPARATE_SOURCES % fields + SEPARATE_RUN % fields
-            + HANDOFF_FILE % (day, day) + SEPARATE_RULES % fields)
+            + _lessons_part(lessons, separate=True) + HANDOFF_FILE % (day, day) + rules)
 
 
 def no_handoff_line(why):
@@ -2125,20 +2200,20 @@ def take_worker_card(board, lane, agent, worker=None, timeout=WORKER_CARD_TIMEOU
     return (box if isinstance(box, str) and box else None), True
 
 
-# a hidden ticket's id (the board's list of tickets no card shows, one for each message of the operator's own with
+# a headless ticket's id (the board's list of tickets no card shows, one for each message of the operator's own with
 # no card attached that a subagent started in, and one for each request on an Omni ticket): h and a number, which a
-# card's id never is (lanes.py, "Hidden tickets")
+# card's id never is (lanes.py, "Headless tickets")
 TICKET_ID = re.compile(r"h[1-9][0-9]*")
 
 
 def is_ticket(card):
-    """Whether a card id is a hidden ticket's: the operator ties a subagent started with no card to one, and the
+    """Whether a card id is a headless ticket's: the operator ties a subagent started with no card to one, and the
     board shows the person no card of that id."""
     return isinstance(card, str) and TICKET_ID.fullmatch(card) is not None
 
 
 def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
-    """Ask the board to make a hidden ticket for a turn of the agent's that has no card (POST /headless), once for
+    """Ask the board to make a headless ticket for a turn of the agent's that has no card (POST /headless), once for
     the operation id op however often it is sent: kind names the turn (handoff, wake, ...). (id, known): id is the
     ticket's when the board answered 200, ok, with one; known is False, with no id, for a 404 or a 403, sealed or
     not (an Unsealed with that status too): a board older than this operator, or a door that does not let the route
@@ -2155,7 +2230,7 @@ def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
         return None, False
     ticket = said.get("id") if status == 200 and _ok(said) else None
     if not is_ticket(ticket):
-        raise BoardError("the board answered %s to the request for a hidden ticket" % status)
+        raise BoardError("the board answered %s to the request for a headless ticket" % status)
     return ticket, True
 
 

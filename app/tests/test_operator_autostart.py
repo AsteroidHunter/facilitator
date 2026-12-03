@@ -839,8 +839,10 @@ class Autostart(unittest.TestCase):
         told = self.prompts_seen()
         self.assertEqual(len(told), 1, "what the agent is went in a turn of its own")
         intro = lanes.intro_text("by-card", lane, "haiku-default-irm-06-1", "irm-06")
-        self.assertEqual(told[0], intro + "\n\nCard %s: First\n\nMessage from the person:\nwords of the first card"
-                         % card)
+        # the project has no lessons file yet, which the first message says, between what the agent is and the card
+        none = cards.lessons_standing(os.path.join(self.lanes._running[lane].handoffs, lanes.LESSONS), None, 0)
+        self.assertEqual(told[0], intro + "\n\n" + none + "\n\nCard %s: First\n\nMessage from the person:\nwords of "
+                         "the first card" % card)
         self.assertIn("You never listen to the board", told[0])
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["mode"],

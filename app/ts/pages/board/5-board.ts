@@ -8659,6 +8659,9 @@ function renderMiniCards(state: BoardReading){
       // and the seat for the panel of what has been sent and not answered, the
       // large card's sent panel at this card's size, over the row
       const sentwrap = h("div", "sentwrap");
+      // both seats are the lane an opened batch scrolls in, and wear the board's scroll fades
+      armLaneBands(answwrap);
+      armLaneBands(sentwrap);
       const compose = h("div", "mcompose");
       const ta = h("textarea");
       ta.rows = 1;
@@ -9210,10 +9213,38 @@ function paintPinStrip(state: BoardReading){
   const moved = strip.dataset.ids !== ids;
   const was = moved ? rowTops() : null;
   strip.dataset.ids = ids;
+  const drawn = strip.dataset.sig;
   paintRows(strip, pool, "pins", "pins|" + selectedTask, shape, true, false);
   strip.classList.toggle("on", pool.length > 0);
   list.classList.toggle("pins", pool.length > 0);
+  if (strip.dataset.sig !== drawn) watchPinStrip(strip);
   return was;
+}
+// the strip is .fits while its rows all stand inside it, and then clips only past the open row's
+// shade (index.html): scrolling, it clips at its edge, 12px under its last row or less where its cap
+// cuts into that air, so the open last row's shade, 24px deep, ended there in a straight line. the
+// box is the same either way. it is read when the strip or a row in it changes size, each row
+// watched from when it is drawn, so it is read after layout and lays nothing out. a row gliding in
+// (glideRows, card-logic.js) slides up from where it stood in the list, under the strip's edge, so
+// while one glides the strip clips at its edge as before and is read again when the glide ends
+let pinFit: ResizeObserver | null = null;
+function fitPinStrip(){
+  const strip = document.getElementById("tikpins"), last = strip?.lastElementChild as HTMLElement | null | undefined;
+  if (!strip) return;
+  let gliding = false;
+  for (const row of Array.from(strip.querySelectorAll(".trow"))){
+    const glide = rowGlides.get(row);
+    if (glide?.playState === "running"){ gliding = true; glide.finished.then(fitPinStrip, fitPinStrip); }
+  }
+  const fits = !gliding && !!last && last.offsetParent === strip && last.offsetTop + last.offsetHeight <= strip.clientHeight;
+  if (strip.classList.contains("fits") !== fits) strip.classList.toggle("fits", fits);
+}
+function watchPinStrip(strip: HTMLElement){
+  if (typeof ResizeObserver !== "function") return;
+  pinFit = pinFit || new ResizeObserver(fitPinStrip);
+  pinFit.disconnect();
+  pinFit.observe(strip);
+  for (const row of Array.from(strip.children)) pinFit.observe(row);
 }
 // ---- the garbage can ----------------------------------------------------------
 // a small can fades in just left of the ticket the pointer is over, or over the

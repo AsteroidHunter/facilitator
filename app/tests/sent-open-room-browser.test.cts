@@ -1,0 +1,474 @@
+// An opened waiting message stands as tall as the room under the title allows, on
+// the Mac board, on the phone and in the small card beside the board. A message
+// that fits shows whole; a longer one ends on the foot of a whole line, wears the
+// board's own scroll fades at the edges it can still be scrolled to, and the
+// answer and the title stay where they were.
+//
+//   whole     a 15-line message that has been read, opened, stands as tall as its
+//             words (the clip's height is its words' height) on the Mac at two text
+//             sizes and on the phone; a one-line message has no arrow, no stop and
+//             no bands
+//   long      a 45-line message opened stands from under the title down to the typing
+//             bar: no line is sliced at rest (the clip ends on the foot of a line),
+//             the down band is on and the up band off; scrolled half way both are on;
+//             at the end the down band is off, the up band on and the last line whole;
+//             its arrow and its word (Delivered) stay in the window the whole time
+//   still     opening it moves nothing else: the first line of the answer, the answer's
+//             scroll and margin and the title's box are the same to the pixel
+//   runs      every frame of the open run and of the fold run: the clip's height moves
+//             one way, no mask is drawn on any frame of a run, the dissolve at the cut
+//             never lets go and comes back, neither end jumps (in a 1280 by 800 window
+//             too, where the stage is drawn smaller), and the height the run lands on
+//             is the height at rest a moment later
+//   moves     folded by its arrow it is the two-line preview with its fade again; a
+//             message sent while it stands open folds it and flies in; a reply landing
+//             while it stands open takes it into the panel over the new answer
+//   small     the small card beside the board: a wheel over the open message's words
+//             scrolls its seat (it did nothing), the seat wears the fades, and at the
+//             end of the seat the arrow is in view
+//
+// The harness is tests/compose-cdp-fixture.cts: a browser that is already running
+// (CHROME_CDP_URL, for example http://127.0.0.1:9223), connected to and never
+// started, and every tab made in the background. Nothing here launches, activates
+// or brings a browser forward, and the pages are made silent. Every card, message
+// and answer below is invented.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const fixture: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
+
+const { DESKTOP, PHONE, settle, until, clearLane, open, pickDesktopCard, pickPhoneCard, origin } = fixture;
+const LANE = "facilitator";
+
+const LONG = "> 2. The dividers in the ticket list are drawn in a warm tone, so next to the white cards they look muddy. " +
+  "A neutral line, or none between the rows, would read cleaner.\n\n" +
+  "Sketch a few kinds of dividers as a mock on a nested card, and give me some sliders for their weight " +
+  "and colour.\n\n" +
+  "In the same mock, show the dividers on the card too (I would like to see it on the Mac and the phone both). " +
+  "The phone matters most because the new look has to sit on frosted glass, or on some of it at the least.";
+const PARA = "Okay so the thing I keep running into is that when I open the board in the morning the list of cards in " +
+  "Doing is longer than what I can hold in my head, and I end up scrolling up and down trying to remember which " +
+  "ones are waiting on me and which ones are waiting on an agent. ";
+const VLONG = [
+  PARA + "I think the colour helps a little but not enough, and the order changes every time something lands, so " +
+    "the card I was looking at a second ago jumps somewhere else.",
+  "What I would like is something calmer. Maybe the cards that wait on me stay at the top in the order they came " +
+    "in, and everything an agent is working on sits below them and does not move until it is done. I do not know " +
+    "if that is the right split, so think about it and tell me what you would do differently.",
+  PARA + "Also the phone has the same problem but worse, because the screen is small and every jump costs me my " +
+    "place. On the phone I mostly read, so maybe the phone can keep the order fixed for the whole time the page " +
+    "is open and only re-sort when I pull down.",
+  "One more thing: the little dots next to the titles are hard to tell apart. I would rather have words or no " +
+    "marks at all than five shades of the same grey. Look at how a good mail app shows unread and flagged, it is " +
+    "one bold title and one colour, nothing else.",
+  "Last, I want to be able to say park this for later without opening the card. A swipe on the phone and a key on " +
+    "the Mac. Do not build anything yet, write it up first and show me a mock of the list both ways, the way it is " +
+    "now and the way you would do it, side by side, at my window size.",
+].join("\n\n");
+const REPLY_LONG = ["Here is where the list stands and what I would change, in order of what you see first."]
+  .concat(Array.from({ length: 12 }, (_, i) => `${i + 1}. The rows in this part of the list are drawn the way they ` +
+    "were set up in the autumn, with the title first and the state after it, and a change here would keep every " +
+    "row the height it is now so nothing else moves.")).join("\n\n");
+
+// a call as the lane's agent makes it (the unlocked copy reads no Origin as an agent), or as the board's own
+// page sends the person's words
+async function call(who: "agent" | "person", method: string, route: string, body?: string): Promise<any> {
+  const headers: Record<string, string> = who === "person" ? { Origin: origin(), "Sec-Fetch-Site": "same-origin" } : {};
+  const answer = await fetch(origin() + route, { method, body, headers });
+  return { status: answer.status, body: await answer.json().catch(() => null) };
+}
+async function send(id: string, words: string) {
+  assert.equal((await call("person", "POST", "/send?box=" + id, words)).status, 200);
+}
+// the lane's next claim taken and confirmed, so the message it holds says Read. the lane hands out no other card
+// while one it handed is unanswered, so the cards a set left claimed are answered before the next set is made
+const claimed = new Set<string>();
+async function read(id: string, agent: string) {
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const got = (await call("agent", "GET", `/wait?project=${LANE}&agent=${agent}&timeout=10`)).body;
+    if (!got || !got.box) continue;
+    assert.equal((await call("agent", "POST", `/ack?project=${LANE}&token=${got.ack}`)).status, 200);
+    // a card of an earlier set that still has words waiting is handed first: it is answered and the wait goes on
+    if (got.box !== id) { await reply(got.box, "Answered."); continue; }
+    claimed.add(id);
+    return;
+  }
+  throw new Error("the lane was never handed " + id);
+}
+async function create(title: string): Promise<string> {
+  const made = await call("agent", "POST", "/create?project=" + LANE, title);
+  assert.equal(made.status, 200);
+  return made.body.id;
+}
+async function reply(id: string, words: string) {
+  assert.equal((await call("agent", "POST", "/reply?box=" + id, words)).status, 200);
+}
+
+// the cards, each the shape of one the reader has seen: a reply standing with a 15-line message read and a one-line message
+// delivered; a long reply with a 45-line message delivered; a short reply with a one-line message delivered
+async function cards() {
+  for (const id of claimed) await reply(id, "Answered.");
+  claimed.clear();
+  await clearLane();
+  const agent = "opus";
+  const long = await create("Dividers in the list");
+  await send(long, "Three comments, answer briefly");
+  await read(long, agent);
+  await reply(long, "Short answers: the dividers are drawn at 8 percent ink, the card edge is a hairline, and the list " +
+    "keeps its rows the same height. Tell me which of the three to change first.");
+  await send(long, LONG);
+  await read(long, agent);
+  await send(long, "Move all of that to a nested card and let us carry on here");
+  const vlong = await create("Calmer list of cards");
+  await reply(vlong, REPLY_LONG);
+  await send(vlong, VLONG);
+  const short = await create("Check the release notes");
+  await reply(short, "The notes are ready.");
+  await send(short, "Looks good, go ahead");
+  return { long, vlong, short };
+}
+
+async function textSize(page: any, stop: number) {
+  await page.evaluate((s: number) => (globalThis as any).textSizeApply(s, true), stop);
+  await settle(700);
+}
+
+// the first waiting bubble of the card, as it stands: its cut, its stop, its bands, whether a line of its words is
+// sliced by the cut's foot or head, whether its arrow and its word are in the window, and what must not move
+function probe(page: any, id: string): Promise<any> {
+  return page.evaluate((cardId: string) => {
+    const box = document.querySelector("#box-" + cardId) as HTMLElement;
+    const panel = box.querySelector(".sentwrap .answered.sent") as HTMLElement;
+    const clip = panel.querySelector(".answclip") as HTMLElement;
+    const cr = clip.getBoundingClientRect();
+    const range = document.createRange();
+    const cuts: string[] = [];
+    const walk = (node: Node) => {
+      for (const kid of [...node.childNodes]) {
+        if (kid.nodeType === 3) {
+          if (!/\S/.test(kid.textContent || "")) continue;
+          range.selectNodeContents(kid);
+          for (const r of range.getClientRects()) {
+            if (r.top < cr.bottom - 1 && r.bottom > cr.bottom + 1) cuts.push("foot");
+            if (r.top < cr.top - 1 && r.bottom > cr.top + 1) cuts.push("head");
+          }
+        } else if (kid.nodeType === 1) walk(kid);
+      }
+    };
+    walk(clip);
+    const win = (el: Element | null) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + .5; };
+    const view = box.querySelector(".replyview") as HTMLElement;
+    const reply = box.querySelector(".reply") as HTMLElement;
+    const first = [...reply.children].find(n => n.getBoundingClientRect().height > 2);
+    const title = box.querySelector(".title") as HTMLElement;
+    const grey = panel.getBoundingClientRect();
+    const pend = box.querySelector(".pendwrap") as HTMLElement;
+    // the room the card's foot leaves under the title: a seat of the same kind, taller than any card, is let stand
+    // beside it for a moment, hidden, and held at its cap
+    const air = () => {
+      const probe = document.createElement("div");
+      probe.className = pend.className;
+      probe.style.cssText = "height:9999px; visibility:hidden; pointer-events:none";
+      pend.parentElement!.appendChild(probe);
+      const cap = probe.offsetHeight;
+      const room = (probe.offsetParent as HTMLElement).clientHeight;
+      probe.remove();
+      return room - cap;
+    };
+    const mask = getComputedStyle(clip).maskImage;
+    const after = getComputedStyle(clip, "::after");
+    return {
+      cls: panel.className, client: clip.clientHeight, scroll: clip.scrollHeight, top: Math.round(clip.scrollTop),
+      stop: clip.style.getPropertyValue("--sent-stop"),
+      up: parseFloat(clip.style.getPropertyValue("--upband")) || 0, down: parseFloat(clip.style.getPropertyValue("--downband")) || 0,
+      cuts, arrow: win(panel.querySelector(".answfoot")),
+      word: /Delivered|Read/.test(getComputedStyle(panel, "::after").content),
+      mask: !!mask && mask !== "none", after: +after.opacity, hasArrow: !!panel.querySelector(".answfoot") && getComputedStyle(panel.querySelector(".answfoot")!).display !== "none",
+      titleBox: JSON.stringify(title.getBoundingClientRect()), firstLine: first ? first.getBoundingClientRect().top : null,
+      viewTop: view.scrollTop, viewMargin: view.style.marginTop + "|" + view.style.marginBottom,
+      gap: grey.top - title.getBoundingClientRect().bottom,
+      // the room the seat leaves under the title (the card's body less the seat's cap: the title's air and the white the
+      // panel over the answer stands under it), in the page's own pixels, and the screen's pixels to those
+      air: air(),
+      scale: panel.getBoundingClientRect().width / panel.offsetWidth,
+    };
+  }, id);
+}
+
+// the first waiting bubble's arrow, pressed
+async function press(page: any, id: string, phone: boolean) {
+  const at = await page.evaluate((cardId: string) => {
+    const f = document.querySelector(`#box-${cardId} .sentwrap .answered.sent .answfoot`)!.getBoundingClientRect();
+    return { x: f.left + f.width / 2, y: f.top + f.height / 2 };
+  }, id);
+  if (phone) await page.touchscreen.tap(at.x, at.y); else await page.mouse.click(at.x, at.y);
+}
+async function wheel(page: any, id: string, delta: number) {
+  const at = await page.evaluate((cardId: string) => {
+    const r = (document.querySelector(`#box-${cardId} .sentwrap .answered.sent`) as HTMLElement).getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 200) };
+  }, id);
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.wheel({ deltaY: delta });
+  await settle(500);
+}
+// every frame of a run of the first waiting bubble, read in the page itself so a slow machine cannot miss one
+function startFrames(page: any, id: string) {
+  return page.evaluate((cardId: string) => {
+    const w = window as any;
+    w.__frames = [];
+    const tick = () => {
+      if (!w.__frames) return;
+      const panel = document.querySelector(`#box-${cardId} .sentwrap .answered.sent`) as HTMLElement;
+      const clip = panel.querySelector(".answclip") as HTMLElement;
+      const mask = getComputedStyle(clip).maskImage;
+      w.__frames.push({ motion: panel.classList.contains("motion"), h: clip.getBoundingClientRect().height,
+        mask: !!mask && mask !== "none", after: +getComputedStyle(clip, "::after").opacity });
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, id);
+}
+function stopFrames(page: any): Promise<{ motion: boolean; h: number; mask: boolean; after: number }[]> {
+  return page.evaluate(() => { const w = window as any; const out = w.__frames; w.__frames = null; return out; });
+}
+
+before(async () => { await fixture.start(); });
+after(async () => { await fixture.stop(); });
+
+type Surface = { name: string; phone: boolean; size: number; window?: { width: number; height: number } };
+const SURFACES: readonly Surface[] = [
+  { name: "the Mac board at text size 4", phone: false, size: 4 },
+  { name: "the Mac board at text size 5", phone: false, size: 5 },
+  { name: "the phone", phone: true, size: 4 },
+];
+// a window short of the board's own size, where the Mac board draws its stage smaller (1280 by 800 draws it at
+// 0.9): a run whose ends were written in the screen's pixels stopped a tenth short and jumped the rest on landing
+const SHORT_WINDOW: Surface = { name: "the Mac board in a 1280 by 800 window", phone: false, size: 5, window: { width: 1280, height: 800 } };
+
+async function surface(s: Surface, id: string) {
+  if (s.phone) {
+    const tab = await open(`/m?box=${id}`, PHONE, { fakeViewport: true, quiet: true });
+    await pickPhoneCard(tab.page, id);
+    return tab;
+  }
+  const tab = await open("/", s.window || DESKTOP, { quiet: true });
+  await pickDesktopCard(tab.page, id);
+  await textSize(tab.page, s.size);
+  return tab;
+}
+async function waitSeat(page: any, id: string) {
+  await until(page, (cardId: string) => {
+    const wrap = document.querySelector(`#box-${cardId} .sentwrap`);
+    const bubbles = wrap ? [...wrap.children].filter(n => n.classList.contains("answered")) : [];
+    return bubbles.length > 0 && !wrap!.querySelector(".sentgoo, .sentmorph, .sentflight, .motion");
+  }, "the waiting messages to stand still", 15000, id);
+  await settle(500);
+}
+
+test("a message that fits opens whole, and a one-line message has no arrow, stop or band", async () => {
+  const { long, short } = await cards();
+  for (const s of SURFACES) {
+    const tab = await surface(s, long);
+    try {
+      await waitSeat(tab.page, long);
+      const shut = await probe(tab.page, long);
+      assert.match(shut.cls, /\bmore\b/, s.name + ": the 15-line message has no arrow");
+      assert.ok(shut.client < shut.scroll, s.name + ": the preview shows all of it");
+      await press(tab.page, long, s.phone);
+      await settle(1500);
+      const opened = await probe(tab.page, long);
+      assert.match(opened.cls, /\bopen\b/, s.name + ": the press did not open it");
+      assert.ok(Math.abs(opened.client - opened.scroll) <= 1, `${s.name}: the 15-line message opened is cut: ${opened.client} of ${opened.scroll}`);
+      assert.deepEqual(opened.cuts, [], s.name + ": a line of it is sliced");
+      assert.equal(opened.stop, "", s.name + ": a stop was written for a message that fits");
+      assert.ok(opened.arrow && opened.word, s.name + ": its arrow or its word is out of the window");
+    } finally { await tab.page.close(); }
+  }
+  // a one-line message: no arrow, no stop, no band
+  const tab = await open("/", DESKTOP, { quiet: true });
+  try {
+    await pickDesktopCard(tab.page, short);
+    await waitSeat(tab.page, short);
+    const one = await probe(tab.page, short);
+    assert.ok(!/\bmore\b/.test(one.cls) && !one.hasArrow, "a one-line message wears an arrow");
+    assert.equal(one.stop, "");
+    assert.equal(one.up + one.down, 0, "a one-line message wears a band");
+    assert.equal(one.mask, false, "a one-line message at rest wears a mask");
+  } finally { await tab.page.close(); }
+});
+
+test("a 45-line message opened stands under the title, ends on a whole line, scrolls with fades and moves nothing else", async () => {
+  const { vlong } = await cards();
+  for (const s of SURFACES) {
+    const tab = await surface(s, vlong);
+    try {
+      await waitSeat(tab.page, vlong);
+      const before = await probe(tab.page, vlong);
+      await press(tab.page, vlong, s.phone);
+      await settle(1500);
+      const at = await probe(tab.page, vlong);
+      assert.match(at.cls, /\bopen\b/, s.name + ": the press did not open it");
+      // standing from under the title down to the bar: far taller than the preview and than half the card
+      assert.ok(at.client > 220, `${s.name}: the opened message stands only ${at.client}px tall`);
+      assert.ok(at.gap > 0, s.name + ": the opened message covers the title");
+      // never closer to the title than the panel over the answer stands: the seat's cap leaves that white (--first-gap-panel)
+      // on top of the title's air, and the grey stands at or below the cap
+      assert.ok(at.air > 20, `${s.name}: the seat leaves only ${at.air}px under the title`);
+      assert.ok(at.gap / at.scale >= at.air - 1, `${s.name}: the opened message stands ${at.gap / at.scale}px under the title, closer than ${at.air}`);
+      assert.deepEqual(at.cuts, [], s.name + ": a line is sliced at rest");
+      assert.ok(at.down > 0 && at.up === 0, `${s.name}: the fades at rest are ${at.up} and ${at.down}`);
+      assert.ok(at.arrow && at.word, s.name + ": its arrow or its word is out of the window");
+      assert.equal(at.mask, true, s.name + ": no fade is drawn at rest");
+      // nothing else moved
+      assert.equal(at.titleBox, before.titleBox, s.name + ": the title moved");
+      assert.equal(at.firstLine, before.firstLine, s.name + ": the answer's first line moved");
+      assert.equal(at.viewTop, before.viewTop, s.name + ": the answer scrolled");
+      assert.equal(at.viewMargin, before.viewMargin, s.name + ": the answer's margins changed");
+      // half way: both fades; the end: the foot's off, the head's on, the last line whole
+      await wheel(tab.page, vlong, 160);
+      const mid = await probe(tab.page, vlong);
+      assert.ok(mid.top > 0 && mid.up > 0 && mid.down > 0, `${s.name}: the fades half way are ${mid.up} and ${mid.down} at ${mid.top}`);
+      assert.ok(mid.arrow && mid.word, s.name + ": its arrow or its word left the window while it scrolled");
+      for (let i = 0; i < 8; i++) await wheel(tab.page, vlong, 600);
+      const end = await probe(tab.page, vlong);
+      assert.ok(end.up > 0 && end.down === 0, `${s.name}: the fades at the end are ${end.up} and ${end.down}`);
+      assert.deepEqual(end.cuts, [], s.name + ": the last line is sliced at the end");
+      assert.ok(end.arrow && end.word, s.name + ": its arrow or its word left the window at the end");
+    } finally { await tab.page.close(); }
+  }
+});
+
+test("every frame of the open run and the fold run moves the height one way, draws no mask and lands where it rests", async () => {
+  const { vlong } = await cards();
+  for (const s of [...SURFACES, SHORT_WINDOW]) {
+    const tab = await surface(s, vlong);
+    try {
+      await waitSeat(tab.page, vlong);
+      for (const way of ["open", "fold"] as const) {
+        await startFrames(tab.page, vlong);
+        await settle(150);
+        await press(tab.page, vlong, s.phone);
+        await settle(1500);
+        const frames = await stopFrames(tab.page);
+        const run = frames.filter(f => f.motion);
+        assert.ok(run.length >= 5, `${s.name}: the ${way} run drew ${run.length} frames`);
+        assert.equal(run.filter(f => f.mask).length, 0, `${s.name}: a mask is drawn on a frame of the ${way} run`);
+        assert.ok(run.every(f => f.after >= .99), `${s.name}: the dissolve at the cut let go during the ${way} run`);
+        let up = 0, down = 0;
+        for (let i = 1; i < frames.length; i++) {
+          if (frames[i].h > frames[i - 1].h + .05) up++;
+          if (frames[i].h < frames[i - 1].h - .05) down++;
+        }
+        assert.ok(way === "open" ? down === 0 && up > 0 : up === 0 && down > 0, `${s.name}: the ${way} run went both ways (${up} up, ${down} down)`);
+        // no jump at either end: the run starts where the bubble stood and its last frame is where it comes to rest
+        // (a run written in the screen's pixels on a stage drawn smaller jumped 26px at 1280 by 800)
+        const first = frames.findIndex(f => f.motion), last = frames.map(f => f.motion).lastIndexOf(true);
+        const start = first > 0 ? frames[first].h - frames[first - 1].h : 0;
+        const end = last + 1 < frames.length ? frames[last + 1].h - frames[last].h : 0;
+        assert.ok(Math.abs(start) <= 2 && Math.abs(end) <= 2, `${s.name}: the ${way} run jumped ${start.toFixed(1)}px as it set off and ${end.toFixed(1)}px as it landed`);
+        const landed = frames[frames.length - 1].h;
+        const at = await probe(tab.page, vlong);
+        const rest = at.client;
+        // the frames are the screen's pixels and the clip's height the page's own: a stage drawn smaller is that
+        // scale of it (the scale is read off whole pixels, so one within a fiftieth of 1 is 1)
+        const k = Math.abs(at.scale - 1) < .02 ? 1 : at.scale;
+        assert.ok(Math.abs(landed / k - rest) < 1, `${s.name}: the ${way} run landed at ${landed} and rests at ${rest}`);
+        if (way === "open") assert.ok(rest > 220);
+      }
+    } finally { await tab.page.close(); }
+  }
+});
+
+test("folded by its arrow it is the preview with its fade; a send folds it; a reply takes it into the panel", async () => {
+  const { long, vlong } = await cards();
+  const tab = await open("/", DESKTOP, { quiet: true });
+  try {
+    await pickDesktopCard(tab.page, vlong);
+    await waitSeat(tab.page, vlong);
+    await press(tab.page, vlong, false);
+    await settle(1500);
+    await press(tab.page, vlong, false);
+    await settle(1500);
+    const shut = await probe(tab.page, vlong);
+    assert.match(shut.cls, /\bmore\b/);
+    assert.ok(!/\bopen\b/.test(shut.cls), "the arrow did not fold it");
+    assert.equal(shut.after, 1, "the folded preview has no fade");
+    assert.ok(shut.client < 80, "the folded preview is not two lines: " + shut.client);
+    // a message typed while it stands open: it folds, and the new one comes in
+    await press(tab.page, vlong, false);
+    await settle(1500);
+    assert.match((await probe(tab.page, vlong)).cls, /\bopen\b/);
+    const field = await tab.page.evaluate((cardId: string) => {
+      const e = document.querySelector(`#box-${cardId} .cm-content, #box-${cardId} textarea`)!.getBoundingClientRect();
+      return { x: e.left + 20, y: e.top + e.height / 2 };
+    }, vlong);
+    await tab.page.mouse.click(field.x, field.y);
+    await settle(300);
+    await tab.page.keyboard.type("One more short thing");
+    await tab.page.keyboard.press("Enter");
+    await until(tab.page, (cardId: string) => {
+      const wrap = document.querySelector(`#box-${cardId} .sentwrap`)!;
+      return !wrap.querySelector(".open, .motion, .sentflight, .sentgoo, .sentmorph") && /One more short thing/.test(wrap.textContent || "");
+    }, "the open message to fold and the new one to land", 15000, vlong);
+    // the reply landing while the 15-line message stands open
+    await pickDesktopCard(tab.page, long);
+    await waitSeat(tab.page, long);
+    await press(tab.page, long, false);
+    await settle(1500);
+    assert.match((await probe(tab.page, long)).cls, /\bopen\b/);
+    await reply(long, "Got all three. The mock is in a nested card now.");
+    await until(tab.page, (cardId: string) => {
+      const box = document.querySelector(`#box-${cardId}`)!;
+      const wrap = box.querySelector(".sentwrap")!;
+      const panel = box.querySelector(".answwrap .answered");
+      return !wrap.querySelector(".open") && !!panel && /dividers in the ticket list/.test(panel.textContent || "");
+    }, "the read message to move into the panel over the new answer", 20000, long);
+  } finally { await tab.page.close(); }
+});
+
+test("in the small card a wheel over the open message scrolls its seat, which wears the fades", async () => {
+  const { long } = await cards();
+  const tab = await open("/", DESKTOP, { quiet: true });
+  try {
+    // the small card is hidden unless the board's setting shows it, and shows the card this tab names; the fixture
+    // clears the tab's own store on every load, so the choice is written after it, on each new document
+    await tab.page.evaluate(async () => { await (globalThis as any).boardSettings.setItem("show.facilitator.magic2", "1"); });
+    await tab.page.evaluateOnNewDocument((cardId: string) => { try { localStorage.setItem("minibox.facilitator", cardId); } catch (error) {} }, long);
+    await settle(1200);
+    await tab.page.reload({ waitUntil: "domcontentloaded" });
+    await until(tab.page, () => !!document.querySelector("#magic2 .mbox:not(.off) .sentwrap .answered.sent.more"), "the small card's waiting message", 30000);
+    await settle(800);
+    const state = () => tab.page.evaluate(() => {
+      const seat = document.querySelector("#magic2 .mbox:not(.off) .sentwrap") as HTMLElement;
+      const panel = seat.querySelector(".answered.sent.open, .answered.sent.more") as HTMLElement;
+      const arrow = panel.querySelector(".answfoot")!.getBoundingClientRect(), sr = seat.getBoundingClientRect();
+      const mask = getComputedStyle(seat).maskImage;
+      return { cls: panel.className, top: Math.round(seat.scrollTop), up: parseFloat(seat.style.getPropertyValue("--upband")) || 0,
+        down: parseFloat(seat.style.getPropertyValue("--downband")) || 0, mask: !!mask && mask !== "none",
+        arrowIn: arrow.height > 0 && arrow.top >= sr.top - 1 && arrow.bottom <= sr.bottom + 1,
+        rect: { x: panel.getBoundingClientRect().left, y: panel.getBoundingClientRect().top, w: panel.getBoundingClientRect().width } };
+    });
+    const arrow = await tab.page.evaluate(() => {
+      const f = document.querySelector("#magic2 .mbox:not(.off) .sentwrap .answered.sent.more .answfoot")!.getBoundingClientRect();
+      return { x: f.left + f.width / 2, y: f.top + f.height / 2 };
+    });
+    await tab.page.mouse.click(arrow.x, arrow.y);
+    await settle(1500);
+    const opened = await state();
+    assert.match(opened.cls, /\bopen\b/, "the press did not open the small card's message");
+    assert.ok(opened.down > 0, "the seat wears no fade at its foot at rest: " + opened.down);
+    assert.equal(opened.mask, true);
+    await tab.page.mouse.move(opened.rect.x + opened.rect.w / 2, opened.rect.y + 60);
+    await tab.page.mouse.wheel({ deltaY: 60 });
+    await settle(600);
+    const moved = await state();
+    assert.ok(moved.top > 0, "a wheel over the open message's words did not scroll the seat");
+    assert.ok(moved.up > 0 && moved.down > 0, `the seat's fades once scrolled are ${moved.up} and ${moved.down}`);
+    for (let i = 0; i < 10; i++) { await tab.page.mouse.wheel({ deltaY: 400 }); await settle(120); }
+    await settle(500);
+    const end = await state();
+    assert.ok(end.arrowIn, "the arrow is out of the seat at its end");
+    assert.ok(end.up > 0 && end.down === 0, `the seat's fades at its end are ${end.up} and ${end.down}`);
+  } finally { await tab.page.close(); }
+});

@@ -841,8 +841,10 @@
    the face at its size, so the white is the same on every card, at every window
    height and text size, and nothing about the card moves it. each page puts the
    gap on its scroller as the scroller's own padding, where the answer's snap
-   counts it */
-.replyview{
+   counts it. the card's foot reads the same three measures, so an opened
+   waiting message, which may stand as tall as the room under the title, never
+   stands closer to it than the panel over the answer does */
+.replyview, .pendwrap{
   --answ-tag:calc(17 * var(--u));
   --first-gap:calc(var(--answ-tag) + var(--sp-s) - var(--titleair) - var(--title-size) * .08);
   --first-gap-panel:calc(var(--first-gap) + var(--reply-size) * .39);
@@ -1005,9 +1007,18 @@
    it and cut it back. what is its own is its seat, which each page gives it,
    how far it may open, and how it comes in. its preview is the panel's over
    the answer, the cut above.
-   open, a long batch stops at --sent-cap, which each large card writes as the
-   room the panel may take over the answer, and the rest scrolls inside the cut.
-   a surface that writes none gives the panel a seat that scrolls instead.
+   open, in a large card's foot (.pendwrap) the bubble gives way inside a seat
+   that may stand as tall as the room under the title, so a message that fits
+   shows whole and the cut is the one lane that scrolls. a longer one ends on
+   a whole line (--sent-stop, written by card-logic.js, the foot of the last
+   line that stands whole in the room) and dissolves at both edges under the
+   board's own ramp, the one the ticket list's sections wear: --upband is how
+   far the cut has scrolled and --downband how far it still can, one line of
+   the bubble's type deep at most. no mask is drawn on a run. the small card
+   keeps its own seat as the lane (index.html, #magic2) and wears the same
+   ramp on the seat. every give-way rule here is scoped to .pendwrap: in the
+   small card's seat, which holds the other waiting bubble too, they shrank
+   the open bubble to a line.
    a local send flies from the typing field to a bubble of its own in
    card-logic.js over 650ms: a box that starts as the typing field moves
    sideways, setting off on the first frame, then up, and compresses from the
@@ -1020,7 +1031,35 @@
    whole way. A send without measurable field geometry uses the small rise and
    fade below.
    Only a send changes the fold's timing; a manual fold keeps its own run. */
-.answered.sent.open .answclip{max-height:var(--sent-cap, none); overflow-y:auto; overscroll-behavior:contain}
+.pendwrap .answered.sent.open{
+  display:flex; flex-direction:column; flex:0 1 auto;
+  min-height:calc(var(--answ-pad-y) + var(--answ-line) * 2 + var(--answ-strip));
+}
+.pendwrap .answered.sent.open .answclip{
+  flex:0 1 auto; min-height:calc(var(--answ-line) * 2);
+  max-height:var(--sent-stop, none); overflow-y:auto; overscroll-behavior:contain;
+}
+.pendwrap .answered.sent.open .answfoot{flex:none}
+.pendwrap .answered.sent.open:not(.motion) .answclip{
+  -webkit-mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+    rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+    rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+    rgba(0,0,0,0) 100%);
+  mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+    rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+    rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+    rgba(0,0,0,0) 100%);
+}
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
 .answered.arrive, .answmsg.arrive{animation:answarrive var(--answ-come) var(--sent-ease)}

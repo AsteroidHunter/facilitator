@@ -2301,7 +2301,11 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   const to = TOKENS.indexOf(".cardmd .attachment");
   const part = TOKENS.slice(from, to);
   assert.ok(from > 0 && to > from);
-  assert.ok(!/mask/.test(part.replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
+  // the one mask in the block is the open waiting message's scroll fades, drawn only while it stands open and
+  // is not running; no run and no turn draws one
+  const fades = rule(TOKENS, ".pendwrap .answered.sent.open:not(.motion) .answclip");
+  assert.ok(part.includes(fades), "the open bubble's fades are not in the block the run's rules are read in");
+  assert.ok(!/mask/.test(part.replace(fades, "").replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
   // the one registered property is the panel's grey, so that it can run with the words
   assert.deepEqual([...TOKENS.matchAll(/@property (--[a-z-]+)/g)].map(m => m[1]), ["--answ-fill"], "a custom property is still run");
   assert.ok(!/--answ-cut/.test(TOKENS + LOGIC), "the old run dissolve is still there");
@@ -2338,8 +2342,47 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   assert.ok(!/\n\.answstack\{[^}]*will-change/.test(part) && !/\n\.answfoot\{[^}]*will-change/.test(part),
     "a layer is held at rest");
   assert.match(DESKTOP, /#magic2 \.mbox:has\(\.answwrap \.answered\.motion\) \.mreply\{will-change:transform\}/);
-  // the sent panel opens only as far as the room its card gives it
-  assert.match(rule(TOKENS, ".answered.sent.open .answclip"), /max-height:var\(--sent-cap, none\); overflow-y:auto/);
+});
+
+test("an opened waiting message stands as tall as the room under the title, ends on a whole line and wears the board's fades", () => {
+  const fades = rule(TOKENS, ".pendwrap .answered.sent.open:not(.motion) .answclip");
+  // the sent panel opens as far as the room under the title gives it: in a large card's foot the open bubble gives
+  // way inside the seat and its cut is the one lane that scrolls, ending on the stop the script writes. every
+  // give-way rule is scoped to the seat (.pendwrap): in the small card's seat, which holds the other waiting bubble
+  // too, they shrank the open bubble to a line
+  assert.match(rule(TOKENS, ".pendwrap .answered.sent.open .answclip"),
+    /min-height:calc\(var\(--answ-line\) \* 2\);\s*max-height:var\(--sent-stop, none\); overflow-y:auto; overscroll-behavior:contain/);
+  assert.match(rule(TOKENS, ".pendwrap .answered.sent.open"), /display:flex; flex-direction:column; flex:0 1 auto;\s*min-height:calc\(var\(--answ-pad-y\) \+ var\(--answ-line\) \* 2 \+ var\(--answ-strip\)\)/);
+  assert.match(rule(TOKENS, ".pendwrap .answered.sent.open .answfoot"), /flex:none/);
+  assert.ok(!TOKENS.includes("\n.answered.sent.open .answclip{"), "an open bubble's lane rule reaches the small card's seat");
+  // the board's own ramp, from the two bands the script writes, and never on a run
+  assert.match(fades, /rgba\(0,0,0,1\) var\(--upband, 0px\)[\s\S]*rgba\(0,0,0,1\) calc\(100% - var\(--downband, 0px\)\)/);
+  assert.equal((fades.match(/mask-image:linear-gradient/g) || []).length, 2, "the fades are not written for both engines");
+  // no page keeps the old caps: the stop is the room under the title, and the lane's end is the script's
+  const ONBOARDING = readFileSync(path.join(ROOT, "onboarding.html"), "utf8");
+  for (const [where, text] of [["card-tokens.css", TOKENS], ["index.html", DESKTOP], ["m.html", PHONE], ["onboarding.html", ONBOARDING]])
+    for (const name of ["--sent-cap", "--pend-cap", "--under-bar"])
+      assert.ok(!text.includes(name), `${where} still carries ${name}`);
+  // each large card's seat may stand as tall as the room under the title, less the white the panel over the answer
+  // stands under it, and the seat's other parts keep their size
+  const capped = /max-height:calc\(100% - var\(--titleair\) - var\(--first-gap-panel, 0px\)\)/;
+  for (const [where, text, seat] of [["the desktop", DESKTOP, "  body.focus .box.sel .pendwrap"],
+      ["the phone", PHONE, "  .pendwrap"], ["onboarding", ONBOARDING, "  body.focus .box.sel .pendwrap"]]) {
+    assert.match(rule(text, seat), capped, `${where} does not cap the seat at the room under the title`);
+    assert.match(text, /\.sentwrap\{\s*display:flex; flex-direction:column; flex:0 1 auto; min-height:0;/, `${where} keeps the waiting list from giving way`);
+    assert.match(text, /\.sentwrap > :not\(\.open\)\{flex:none\}/, `${where} lets a bubble that is not open give way`);
+    assert.match(text, /\.pendwrap > :not\(\.sentwrap\)\{flex:none\}/, `${where} lets the bar or the row give way`);
+  }
+  // the seat reads the three measures of the white under the title (--answ-tag, --first-gap, --first-gap-panel) that the
+  // answer's scroller reads, so the cap above leaves the white the panel over the answer stands under the title
+  assert.match(TOKENS, /\n\.replyview, \.pendwrap\{\s*--answ-tag:calc\(17 \* var\(--u\)\);\s*--first-gap:[^;]+;\s*--first-gap-panel:/,
+    "the card's foot does not read the white under the title");
+  // the small card's two seats wear the same ramp only while a panel stands open and not running
+  assert.match(rule(DESKTOP, "  #magic2 :is(.answwrap, .sentwrap):has(.answered.open):not(:has(.answered.motion))"), /mask-image:linear-gradient/);
+  assert.match(DESKTOP, /armLaneBands\(answwrap\);\s*armLaneBands\(sentwrap\);/, "the small card's seats are not armed for their fades");
+  // the script writes the stop and the bands, and not on a run
+  assert.match(LOGIC, /function sentStop\(panel\)\{[\s\S]*?panel\.classList\.contains\("motion"\)\) return;[\s\S]*?setProperty\("--sent-stop"/);
+  assert.match(LOGIC, /if \(open\) sentStop\(panel\);/, "an opening bubble is not given its stop before the run is measured");
 });
 
 test("both pages seat the sent panel at the foot and hand the turn a pass that draws nothing first", () => {
@@ -3508,7 +3551,9 @@ test("a panel whose own lane was scrolled comes down to its head on the run, not
   mini.answwrap.className = "answwrap";
   mbox.append(mini.answwrap, mini.reply);
   context.syncAnswered(mini, context.liveAnswered({ ...liveBox(), id: "m1" }), null);
-  const miniClip = layOutLong(mini.answ!, FakeResizeObserver.made[1]);
+  // the card's own watch of its words: the sent panel above has made one of its own on the room (sentStop)
+  const miniWatch = FakeResizeObserver.made.find(w => w.targets.includes(mini.answ!.querySelector(".answstack")!))!;
+  const miniClip = layOutLong(mini.answ!, miniWatch);
   assert.equal(mini.answ!.answView, null, "a small card's panel took a scroller it does not ride in");
   mini.answ!.fire("click", { target: mini.answ });
   landRun(mini.answ!);
