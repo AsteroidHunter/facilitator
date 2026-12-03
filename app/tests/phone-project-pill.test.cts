@@ -89,6 +89,18 @@ test("the capsule takes its tap from the click alone, a key's press included, an
   assert.doesNotMatch(between("// ---- the capsule: a tap opens the list", "function applySelection("), /passive\s*:\s*false|preventDefault/);
 });
 
+test("a project switch on the phone is instant: no copy of the card being left and no fade, and the list's rows still switch on the tap, never on a press a scroll may start", () => {
+  assert.doesNotMatch(PHONE, /paneFade|paneGhost|paneghost|paneswap|panefade|stillCopy/, "the card's crossfade between projects is gone");
+  const setTab = between("function setTab(project){", "// the board's tabs, without the ones the board has").replace(/\/\/[^\n]*/g, "");
+  assert.doesNotMatch(setTab, /fade|ghost|copy/i, "setTab takes no copy and starts no fade");
+  // a finger that starts a scroll of the list must not switch: the rows are chosen by the click a tap makes, never by touchstart or pointerdown
+  const rows = between("// a project chosen in the list by a tap.", "// ---- \"Open a new folder\"");
+  assert.match(rows, /projMenu\.addEventListener\("click"/);
+  assert.doesNotMatch(rows, /touchstart|touchend|pointerdown|pointerup|mousedown/, "a row switches on the tap's click alone");
+  assert.doesNotMatch(PHONE, /projMenu\.addEventListener\([^)]*(touchstart|pointerdown|mousedown)/);
+  assert.doesNotMatch(PHONE, /projList\.addEventListener\([^)]*(touchstart|pointerdown|mousedown)/);
+});
+
 // ---- the markup and the sheet -----------------------------------------------------------
 test("the row holds four glass buttons in the person's order, a name-only project pill, two inline icons and the settings logo", () => {
   const dock = /<nav id="dock"[^>]*>([\s\S]*?)<\/nav>/.exec(PHONE);
@@ -182,7 +194,6 @@ function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
     poll: async () => { calls.push("poll"); if (over.made) { state.pwds[over.made] = "/home/robin/" + over.made; state.tabs.order.push(over.made); } },
     setHome: on => { context.homeOpen = on; calls.push("home " + on); },
     setTab: lane => calls.push("tab " + lane),
-    paneFadeTake: () => null,
     // where the folder question would stand (landOnProject's trustHold): the
     // folder was chosen in the picker, which asked it already
     trustPlace: () => ({}),
