@@ -680,7 +680,7 @@ interface BoardSizing extends ResizeStart {
 }
 // a field the block caret follows (the fat caret's trackable): a textarea, a text input
 // or an editable element, read for a field's caret and words where it is one
-type CaretField = HTMLElement & Partial<Pick<HTMLInputElement, "selectionStart" | "selectionEnd" | "value" | "type">>;
+type CaretField = HTMLElement & Partial<Pick<HTMLInputElement, "selectionStart" | "selectionEnd" | "value" | "type" | "placeholder">>;
 
 // a card's id as the page holds the one it shows (selectedId, magic box 2's miniId):
 // every string, written string & {}, which typescript does not take for one that may be

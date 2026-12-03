@@ -12733,9 +12733,11 @@ addEventListener("keydown", e => {
   // range cannot lend editableAdvance its first character. Lay out that one
   // generated grapheme with the pseudo-element's own computed font and use the
   // same rendered advance a real first character would provide.
-  function generatedFirstAdvance(el: Element, scaleX: number){
-    const pcs = getComputedStyle(el, "::before");
-    const grapheme = firstGrapheme(generatedText(pcs.content));
+  function generatedFirstAdvance(el: CaretField, scaleX: number, placeholder?: boolean){
+    // an input's or textarea's placeholder is the field's own ::placeholder, a
+    // generated title's is its ::before content; either lends its first grapheme
+    const pcs = getComputedStyle(el, placeholder ? "::placeholder" : "::before");
+    const grapheme = firstGrapheme(placeholder ? (el.placeholder || "") : generatedText(pcs.content));
     if (!grapheme) return null;
     const probe = document.createElement("span");
     for (const p of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch",
@@ -12838,6 +12840,10 @@ addEventListener("keydown", e => {
       if (rest) width = textAdvance(mark.firstChild!, 0,
                                     graphemeAt(el.value!, el.selectionStart));
     }
+    // an empty field shows its placeholder, and the block stands on that
+    // placeholder's first letter at the letter's own width, as an empty
+    // generated title does
+    if (!width && !el.value && el.placeholder) width = generatedFirstAdvance(el, 1, true);
     if (width) width *= rangeScaleX;
     const m = fmetrics(cs);
     // the baseline is the marker's inline box top plus the font's ascent. the
@@ -13007,6 +13013,24 @@ addEventListener("keydown", e => {
     return (field && field.view) || null;
   }
 
+  // An empty formatted composer shows codemirror's placeholder row, real text
+  // standing where the first letter would, so the block takes that text's
+  // first grapheme at the width it is drawn at. The range is laid out in
+  // viewport pixels already, so no stage scale is added. A hidden placeholder
+  // has no rectangle and keeps the half-em cell.
+  function cmPlaceholderAdvance(view: import("@codemirror/view").EditorView){
+    if (view.state.doc.length) return null;
+    const holder = view.contentDOM.querySelector(".cm-placeholder");
+    if (!holder) return null;
+    const walk = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT) as TextWalker;
+    let node;
+    while ((node = walk.nextNode())){
+      const grapheme = firstGrapheme(node.data);
+      if (grapheme) return textAdvance(node, 0, grapheme);
+    }
+    return null;
+  }
+
   // codemirror owns the mapping from document positions to the decorated dom.
   // ask the view in its own editor rather than reading the browser selection: a
   // collapsed range inside a zero-size markdown marker has no height even though
@@ -13046,7 +13070,7 @@ addEventListener("keydown", e => {
     const top = cmInlineBodyTop(view, pos, selected, m.boxH * scaleX);
     return { x: glyph ? glyph.left : selected.left, base: top + m.asc * scaleX,
              fs, fbA: m.fbA, fbD: m.fbD,
-             capH: m.capH, width: glyph && glyph.width, scaleX, clip };
+             capH: m.capH, width: glyph ? glyph.width : cmPlaceholderAdvance(view), scaleX, clip };
   }
 
   // contenteditable path: codemirror maps its own decorated document first;
