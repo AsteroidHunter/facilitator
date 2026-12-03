@@ -8633,6 +8633,9 @@ function renderMiniCards(state: BoardReading){
       // and the seat for the panel of what has been sent and not answered, the
       // large card's sent panel at this card's size, over the row
       const sentwrap = h("div", "sentwrap");
+      // both seats are the lane an opened batch scrolls in, and wear the board's scroll fades
+      armLaneBands(answwrap);
+      armLaneBands(sentwrap);
       const compose = h("div", "mcompose");
       const ta = h("textarea");
       ta.rows = 1;

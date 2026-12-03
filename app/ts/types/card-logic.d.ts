@@ -106,9 +106,17 @@ type SettingsLight = HTMLElement & Partial<Pick<HTMLButtonElement, "type">>;
 // a card's answered panel (answeredPanel), and a sent bubble made of one (sentBubble):
 // the room it tells when its size changes and the watch that tells it, and for a sent
 // bubble the messages it holds and its way to ask for the next merge
+// a lane that scrolls and wears the board's two fades, and what it last wrote (laneBands)
+interface BandLane extends HTMLElement {
+  bandUp?: number;
+  bandDown?: number;
+  bandArmed?: boolean;
+}
 interface AnsweredPanel extends HTMLDivElement {
   answRoom?: (() => void) | null;
   answWatch?: ResizeObserver;
+  // an opened waiting message's watch on the card's foot, the room it is given (sentStop)
+  roomWatch?: ResizeObserver;
   // its runs open and cut back, numbered, the answer's scroller it rides in, and the two
   // ends of the run on its way (openAnswered)
   answRun?: number;

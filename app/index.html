@@ -1079,37 +1079,28 @@
      run (sentBand in card-logic.js), so the white covers what the band's fade
      has already taken down */
   body.focus .box.sel .sentwrap{
-    display:flex; flex-direction:column; flex:none;
+    display:flex; flex-direction:column; flex:0 1 auto; min-height:0;
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
     background:var(--card);
   }
+  body.focus .box.sel .sentwrap > :not(.open){flex:none}
   body.focus .box.sel .sentwrap:empty{display:none}
-  body.focus .box.sel{
-    --boxleft:calc(var(--pad-x)*2/3);
-    /* half the card, the one number the open panel is measured against. it is
-       not typed in: it is the pane's own height rule cut in two, so a pane
-       drawn at another size still stops its panel on its own middle line */
-    --pend-cap:calc(var(--ch)*var(--frame-h)/2);   /* 383.04px */
-    /* what stands under the panel: the bar's own hairline, the typing row at
-       rest, and the step between the two. the row is counted at rest on
-       purpose, since a composer grown to several lines pushes the pair past
-       the middle line, which is right: what is being typed is
-       the one thing on the card allowed to */
-    --under-bar:calc(1px + var(--row-min) + var(--sp-s));
-    /* how tall the opened batch may stand: half the card, less what stands
-       under the panel and the panel's own air, strip and step, so the whole
-       panel still stops on the middle line. the rest scrolls inside it */
-    --sent-cap:calc(var(--pend-cap) - var(--under-bar) - var(--answ-pad-y) - var(--answ-strip) - var(--sp-s));
-  }
+  body.focus .box.sel{--boxleft:calc(var(--pad-x)*2/3)}
   /* ---- the foot of the card: the sent panel, the bar and the row ---------- */
   /* the wrapper is laid over the answer at the card's floor rather than under
      it in the column, which is what lets the answer run on beneath it. the sent
      panel's seat stands in it over the bar, empty and taking no room until
      something has been sent */
+  /* the seat may stand as tall as the room under the title, less the white the
+     panel over the answer stands under it, so an opened message that fits shows
+     whole; the open bubble gives way inside it (card-tokens.css) and the seat's
+     other parts keep their size */
   body.focus .box.sel .pendwrap{
     position:absolute; left:0; right:0; bottom:0;
     display:flex; flex-direction:column; pointer-events:auto;
+    max-height:calc(100% - var(--titleair) - var(--first-gap-panel, 0px));
   }
+  body.focus .box.sel .pendwrap > :not(.sentwrap){flex:none}
 
   /* ---- the messages the answer on the card was given --------------------- */
   /* the panel's shape is the shared sheet's (card-tokens.css); what is this
@@ -2944,6 +2935,30 @@
   #magic2 .sentwrap:empty{display:none}
   #magic2 .sentwrap:has(.answered.open),
   #magic2 .sentwrap:has(.answered.motion){flex:0 1 auto; min-height:0; max-height:40%; overflow-y:auto}
+  /* a seat that scrolls an opened batch wears the board's scroll fades, the
+     ticket list's ramp (card-logic.js writes --upband and --downband on the
+     seat, one line of this card's type deep), and wears none on a run or
+     while nothing stands open */
+  #magic2 :is(.answwrap, .sentwrap):has(.answered.open):not(:has(.answered.motion)){
+    -webkit-mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,0) 0,
+      rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+      rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+      rgba(0,0,0,1) var(--upband, 0px),
+      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) 100%);
+    mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,0) 0,
+      rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+      rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+      rgba(0,0,0,1) var(--upband, 0px),
+      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) 100%);
+  }
   /* the reply keeps its first line whole under a panel: its own step over it and
      one line of its own type under that, which border-box counts together */
   #magic2 .mbox:has(.answered) .mreply{min-height:calc(var(--sp-m) + 12px*1.55)}
@@ -13645,6 +13660,9 @@ function renderMiniCards(state){
       // and the seat for the panel of what has been sent and not answered, the
       // large card's sent panel at this card's size, over the row
       const sentwrap = h("div", "sentwrap");
+      // both seats are the lane an opened batch scrolls in, and wear the board's scroll fades
+      armLaneBands(answwrap);
+      armLaneBands(sentwrap);
       const compose = h("div", "mcompose");
       const ta = h("textarea");
       ta.rows = 1;

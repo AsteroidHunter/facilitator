@@ -5604,9 +5604,12 @@ function answeredPanel(room: (() => void) | null){
   if (typeof ResizeObserver !== "undefined"){
     panel.answWatch = new ResizeObserver(() => {
       if (fitAnswered(panel) && panel.answRoom) panel.answRoom();
+      sentStop(panel);
     });
     panel.answWatch.observe(panel.querySelector(".answstack")!);
   }
+  // an opened sent bubble's cut is the lane that scrolls, and wears the board's fades
+  panel.querySelector(".answclip")!.addEventListener("scroll", () => sentBands(panel), { passive: true });
   return panel;
 }
 
@@ -5693,7 +5696,10 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   // where the run starts: whatever the cut and its dissolve stand at now, mid
   // run included
   const from = clip.getBoundingClientRect().height;
-  const shadeFrom = answeredShade(panel);
+  let shadeFrom = answeredShade(panel);
+  // an open bubble that showed more below wears its dissolve from the first frame of the cut, so
+  // the last line never flashes to full ink when the mask comes off for the run
+  if (!open && sentLane(panel) && (parseFloat(clip.style.getPropertyValue("--downband")) || 0) > 0) shadeFrom = "1";
   // cutting back: how far the batch's own lane is scrolled, read before
   // anything is laid out again
   const lane = open ? null : answeredLane(panel);
@@ -5719,6 +5725,9 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   panel.classList.toggle("open", open);
   // the column may have been resized while it stood open
   if (!open) fitAnswered(panel);
+  // an opening sent bubble in a large card's foot ends on a whole line of the room it is given,
+  // read before the run is measured so the run lands exactly there
+  if (open) sentStop(panel);
   const still = typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
   const to = clip.getBoundingClientRect().height;
@@ -5734,9 +5743,13 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
     panel.answCut = false;
+    sentBands(panel);
     return;
   }
-  const shadeTo = panel.classList.contains("more") && !open ? "1" : "0";
+  // an opening sent bubble that is still cut (more is past the room) holds its dissolve through
+  // the run, and the mask's foot fade takes over at the landing
+  const shadeTo = panel.classList.contains("more") && !open ||
+    open && sentLane(panel) && clip.scrollHeight > to + 1 ? "1" : "0";
   // the words the lane had scrolled up, held where the reader saw them
   const words = lane === clip ? panel.querySelector(".answstack") : lane ? panel : null;
   clip.style.height = from + "px";
@@ -5767,6 +5780,7 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
     panel.answCut = false;
+    sentBands(panel);
   };
   clip.addEventListener("transitionend", done);
   const timer = setTimeout(done, FOLD_TIMER_MS);
@@ -5829,6 +5843,85 @@ function answeredLane(panel: AnsweredPanel){
   const seat = panel.parentNode as HTMLElement;
   if (seat && seat !== panel.answView && seat.scrollTop > 0) return seat;
   return null;
+}
+
+// whether a panel is a waiting message in a large card's foot, where an opened one gives way
+// inside the seat and its cut is the lane (card-tokens.css, .pendwrap). the small card's seat is
+// the lane there, and has none of this
+function sentLane(panel: AnsweredPanel){
+  return panel.classList.contains("sent") && !!panel.closest(".pendwrap");
+}
+
+// where an opened waiting message in a large card's foot ends. the seat may stand as tall as the
+// room under the title, so a message that fits shows whole; a longer one is cut at the foot of the
+// last line that stands whole in the room the seat gives it, written as --sent-stop, so no line is
+// ever sliced, and the lane's fades (sentBands) say there is more. a picture or a row of upload
+// squares counts as one box, and if none fits whole (a picture taller than the room) no stop is
+// written and the fade marks the cut. the room is read again when the card's foot changes size
+// (the seat's own watch, below) and when the column of messages does (answWatch), never on a
+// frame of a run: the stop is the height the run lands on
+function sentStop(panel: AnsweredPanel){
+  const clip = panel.querySelector<HTMLElement>(".answclip");
+  if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
+  const seat = panel.closest<HTMLElement>(".pendwrap")!;
+  if (!panel.roomWatch && typeof ResizeObserver === "function"){
+    // the room, never the lane itself, so writing the stop wakes nothing of its own
+    panel.roomWatch = new ResizeObserver(() => sentStop(panel));
+    panel.roomWatch.observe(seat);
+  }
+  const had = clip.style.getPropertyValue("--sent-stop");
+  clip.style.removeProperty("--sent-stop");   // the room the seat gives it
+  const room = clip.clientHeight;
+  let stop = 0;
+  if (room && clip.scrollHeight > room + 1){
+    const down = clip.scrollTop;
+    const line = parseFloat(getComputedStyle(clip).lineHeight) || 0;
+    for (const box of answeredInk(clip.querySelector(".answstack")!)){
+      if (box.edge) continue;
+      const foot = box.bottom + down;
+      if (foot <= room + .5 && foot > stop) stop = foot;
+    }
+    if (stop < line * 2 - .5 || stop >= room - .5) stop = 0;
+  }
+  const write = stop ? Math.round(stop * 100) / 100 + "px" : "";
+  if (write) clip.style.setProperty("--sent-stop", write);
+  else if (had) clip.style.removeProperty("--sent-stop");
+  sentBands(panel);
+}
+// the fades of an opened sent bubble's lane, the board's own pair
+function sentBands(panel: AnsweredPanel){
+  const clip = panel.querySelector<HTMLElement>(".answclip");
+  if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
+  laneBands(clip);
+}
+
+// the ticket list's two bands for any lane that scrolls (tickBands): --upband is how far it has
+// scrolled and --downband how far it still can, each in whole pixels and capped at one line of the
+// panel's type (--answ-line), written on the lane itself, only when it changes. a remainder of a
+// pixel or less is none: the phone's heights are fractional, and a 1px fold between the lane and
+// its words is not more below. this feeds a mask and nothing else
+function laneBands(lane: BandLane){
+  // one line of the panel's type in pixels: the cut's own line height (--answ-line is a calc
+  // the browser leaves as text), read off the first cut a seat holds
+  const probe = lane.classList.contains("answclip") ? lane : lane.querySelector(".answclip") || lane;
+  const fade = parseFloat(getComputedStyle(probe).lineHeight) || 0;
+  const rest = lane.scrollHeight - lane.clientHeight - lane.scrollTop;
+  const up = lane.scrollTop > 1 ? Math.min(Math.round(lane.scrollTop), fade) : 0;
+  const down = rest > 1 ? Math.min(Math.round(rest), fade) : 0;
+  if (up !== lane.bandUp){ lane.bandUp = up; lane.style.setProperty("--upband", up + "px"); }
+  if (down !== lane.bandDown){ lane.bandDown = down; lane.style.setProperty("--downband", down + "px"); }
+}
+// a seat that is itself the lane (the small card's two seats): its bands are read on its scroll,
+// when it changes size and when what it holds changes (a panel opening or being cut back)
+function armLaneBands(lane: BandLane){
+  if (lane.bandArmed) return;
+  lane.bandArmed = true;
+  const read = () => laneBands(lane);
+  lane.addEventListener("scroll", read, { passive: true });
+  if (typeof ResizeObserver === "function") new ResizeObserver(read).observe(lane);
+  if (typeof MutationObserver === "function")
+    new MutationObserver(read).observe(lane, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  read();
 }
 
 // the room held under the answer while a panel over it is cut back, written on
@@ -6613,6 +6706,7 @@ function dropAnswered(el: Partial<CardParts>, room: (() => void) | null){
   if (!el || !el.answ) return;
   el.answ.answRun = (el.answ.answRun || 0) + 1;   // a run still going lands on nothing
   if (el.answ.answWatch) el.answ.answWatch.disconnect();
+  if (el.answ.roomWatch) el.answ.roomWatch.disconnect();
   el.answ.remove();
   el.answ = null;
   el.answId = null;
@@ -8514,6 +8608,7 @@ function sentBubble(el: Partial<CardParts>, room: (() => void) | null){
 function sentDropPanel(panel: AnsweredPanel){
   panel.answRun = (panel.answRun || 0) + 1;   // a run still going lands on nothing
   if (panel.answWatch) panel.answWatch.disconnect();
+  if (panel.roomWatch) panel.roomWatch.disconnect();
   panel.remove();
 }
 

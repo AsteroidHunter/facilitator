@@ -1500,8 +1500,13 @@
   .box.histview .replyview{opacity:.8}
 
   /* ---- the foot: the sent panel over the typing row ------------------------ */
+  /* the seat may stand as tall as the room under the title, so an opened
+     message that fits shows whole; the open bubble gives way inside it
+     (card-tokens.css) and the seat's other parts keep their size */
   .pendwrap{position:absolute; left:0; right:0; bottom:0;
-    display:flex; flex-direction:column; background:var(--card)}
+    display:flex; flex-direction:column; background:var(--card);
+    max-height:calc(100% - var(--titleair) - var(--first-gap-panel, 0px))}
+  .pendwrap > :not(.sentwrap){flex:none}
   .meta{margin:0 calc(var(--pad-x)*2/3); font:calc(11.5 * var(--u)) var(--mono); color:var(--sub); background:var(--card)}
   .meta:empty{display:none}
   /* the history arrows' chevron */
@@ -1513,13 +1518,14 @@
      small step under it is the step the old box left before the row. the seat
      is the card's white, like the whole of the foot, so it covers the answer
      under the panel, the answer's band ending on its top edge.
-     open, a long batch stops so the whole panel stands in the old box's room,
-     under two fifths of the screen above the keyboard, and scrolls inside */
+     open, a long batch stands as tall as the room under the title allows and
+     scrolls inside, ending on a whole line under the board's fades */
   .sentwrap{
-    display:flex; flex-direction:column; flex:none;
+    display:flex; flex-direction:column; flex:0 1 auto; min-height:0;
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
     background:var(--card);
   }
+  .sentwrap > :not(.open){flex:none}
   .sentwrap:empty{display:none}
   /* the sign under the newest bubble while the card's agent writes, the
      desktop's (card-tokens.css .sentsign) in the phone's measures: 22
@@ -1527,9 +1533,6 @@
      left, in the page's own pixel. the shared sheet is read after this one, so
      the seat's name is put before the sign's to win over the desktop's */
   .sentwrap > .sentsign{--sign-under:calc(22 * var(--u)); --sign-over:calc(17 * var(--u)); --sign-in:calc(5 * var(--u))}
-  /* a share of the screen's height is taken of the page's own height, --rest of
-     it, here and on the typing row's cap */
-  .box{--sent-cap:calc(var(--vvh, 100vh) * .38 * var(--rest) - var(--answ-pad-y) - var(--answ-strip))}
   /* a message the board has not confirmed yet: drawn the moment it is sent, a
      shade lighter, and kept on the card until the board has it. while the phone
      is still trying it again on its own its row carries the tray's turning ring,

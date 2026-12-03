@@ -356,21 +356,19 @@
 
   /* the two panels' seats and measures */
   body.focus .box.sel .sentwrap{
-    display:flex; flex-direction:column; flex:none;
+    display:flex; flex-direction:column; flex:0 1 auto; min-height:0;
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
     background:var(--card);
   }
+  body.focus .box.sel .sentwrap > :not(.open){flex:none}
   body.focus .box.sel .sentwrap:empty{display:none}
-  body.focus .box.sel{
-    --boxleft:calc(var(--pad-x)*2/3);
-    --pend-cap:calc(var(--ch)*var(--frame-h)/2);
-    --under-bar:calc(1px + var(--row-min) + var(--sp-s));
-    --sent-cap:calc(var(--pend-cap) - var(--under-bar) - var(--answ-pad-y) - var(--answ-strip) - var(--sp-s));
-  }
+  body.focus .box.sel{--boxleft:calc(var(--pad-x)*2/3)}
   body.focus .box.sel .pendwrap{
     position:absolute; left:0; right:0; bottom:0;
     display:flex; flex-direction:column; pointer-events:auto;
+    max-height:calc(100% - var(--titleair) - var(--first-gap-panel, 0px));
   }
+  body.focus .box.sel .pendwrap > :not(.sentwrap){flex:none}
   body.focus .box.sel .answwrap{
     display:flex; flex-direction:column; flex:none;
     padding:0 calc(var(--pad-x)*5/3 - var(--sbar)) var(--sp-s) calc(var(--pad-x)*2/3);
