@@ -12202,9 +12202,11 @@ if (graphBtn){
 // card-logic.js), a group for each project, the first card picked. the arrows
 // move the pick, and Enter or a click opens that card the way a click on its
 // ticket does, in its own project. Escape, a press outside or the search bar
-// again shuts it. while it is open the keys are its own and the board's wait,
-// as they do for the folder picker. what was typed stays, so opened again it
-// searches the same words, picked whole so that typing replaces them
+// again shuts it. Command + F opens it as a press on the search bar does (the
+// key beside the shut handler below). while it is open the keys are its own and
+// the board's wait, as they do for the folder picker. what was typed stays, so
+// opened again it searches the same words, picked whole so that typing
+// replaces them
 const searchBtn = document.getElementById("searchbtn")!;
 const searchPanel = document.getElementById("searchpanel")!;
 const searchField = document.getElementById<HTMLInputElement>("searchq")!;
@@ -12279,9 +12281,12 @@ function drawSearch(){
 drawSearch();
 function openSearch(){
   if (searchOpen || !FOCUS) return;
-  // whatever else had the keys lets them go: the pill's list, a page's menu and the small card
+  // whatever else had the keys lets them go: the pill's list, a page's menu, a
+  // ticket's pin menu and the small card. a press on the search bar shuts the
+  // pin menu by itself (its own press outside); Command + F presses nothing
   closeProjMenu();
   if (pageMenu) shutPageMenu();
+  if (pinMenuId != null) shutPinMenu();
   miniHold(false);
   searchBack = searchPress && Date.now() - searchPress.at < 1000 ? searchPress.el : document.activeElement;
   searchPress = null;
@@ -12346,11 +12351,37 @@ document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("
 addEventListener("resize", () => { if (searchOpen && document.body.classList.contains("phoneview-active")) closeSearch(false); });
 // the block caret is placed once more when the panel has finished coming in
 searchPanel.addEventListener("transitionend", e => { if (e.target === searchPanel && e.propertyName === "transform") queueFatCaret(); });
+// Command + F, the Mac's Find, opens this search as a press on the search bar
+// does: the field takes the keys, ready to type, and Escape gives them back to
+// where they were. it works from a typing box, a card, the home page and with a
+// box beside the card, and it is left to the browser or the app wherever the
+// bar itself cannot be pressed: under the settings page, the folder picker, a
+// picture opened full size or the confirmation window (body.overlayup,
+// pageWarn), the expanded box (body.mbbig) and the Mac's phone view. Command
+// alone, read as the board reads its other command keys (cardCommandKey).
+// Control + F is the Mac's own, a caret one letter on in every text box, and
+// Control + Command + F is full screen: neither is this key
+function searchFindKey(e: KeyboardEvent){
+  return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing && e.keyCode !== 229 &&
+    cardCommandKey(e) === "f";
+}
+function searchBarFree(){
+  const cls = document.body.classList;
+  return !pageWarn && !setOpen && !cls.contains("overlayup") && !cls.contains("mbbig") && !cls.contains("phoneview-active");
+}
+addEventListener("keydown", e => {
+  if (searchOpen || e.defaultPrevented || !searchFindKey(e) || !searchBarFree()) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  openSearch();
+}, true);
 // every key while it is open, before the board hears it: Escape shuts it, the
 // up and down arrows move the pick, Enter opens the picked card, and the rest
-// are the field's own. Enter pressed before the words on show have been
-// searched waits for that search and opens its first card. the Chrome
-// shortcuts the board blocks stay blocked, since its guard never hears them
+// are the field's own. Command + F again keeps it open, with the keys back in
+// the field and its words picked whole, and the browser's find shut. Enter
+// pressed before the words on show have been searched waits for that search
+// and opens its first card. the Chrome shortcuts the board blocks stay
+// blocked, since its guard never hears them
 addEventListener("keydown", e => {
   if (!searchOpen) return;
   e.stopImmediatePropagation();
@@ -12358,7 +12389,8 @@ addEventListener("keydown", e => {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.target !== searchField) searchField.focus({ preventScroll: true });
   const bare = !e.metaKey && !e.ctrlKey && !e.altKey;
-  if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
+  if (searchFindKey(e)){ e.preventDefault(); searchField.select(); }
+  else if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
   else if (bare && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")){
     e.preventDefault();
     boardSearch.move!(e.key === "ArrowDown" ? 1 : -1);
@@ -13275,7 +13307,7 @@ if ("serviceWorker" in navigator){
 }
 
 // ---- the Mac page's browser shortcuts ------------------------------------------
-// Find and reload stay the browser's (the Mac app has no Find, so Command+F does nothing there). The card/editor commands and native window/OS
+// Reload stays the browser's; Command+F is the board's own search key (searchFindKey, the search section). The card/editor commands and native window/OS
 // controls keep their existing paths; only the listed page defaults are held.
 function chromeShortcutBlocked(e: KeyboardEvent){
   if (e.isComposing) return false;
