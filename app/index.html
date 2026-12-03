@@ -1554,11 +1554,14 @@
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
   .trow.seen .ttl{color:#847A6B}   /* read but still awaiting: the title relaxes */
-  .ttl{flex:1; min-width:0; font:500 calc(17px * var(--ts))/1.3 var(--sans); color:var(--ink);
+  /* quieter ticket text (20261202): a title 15px regular, the open one semibold, the step between
+     the list (15), the card's words (18) and the card's title (27); the row's height is its own,
+     so the same tickets fit */
+  .ttl{flex:1; min-width:0; font:400 calc(15px * var(--ts))/1.3 var(--sans); color:var(--ink);
     display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}   /* every title is one line, cut with an ellipsis (20261130) */
-  .ttl, .toc-entry .ttitle{font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif}   /* ticket titles in San Francisco, like card text */
+  .trow.on .ttl{font-weight:600}
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:2px}
-  .tmeta .tage{font:600 calc(12.5px * var(--ts)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums;
+  .tmeta .tage{font:400 calc(12px * var(--ts)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums;
     min-height:16px}
   /* the number lives inside the title text, so it sits on the title's first
      line by construction, wrapped or not. it inherits the title's typeface,
