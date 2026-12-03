@@ -4489,19 +4489,28 @@ def _wanted_now(server: str = "") -> list:
 # program of this account that can write the file can let a window in this
 # way; it can read the agent key there too.
 #
+# A window cookie dies at every start of the board, as the agent key does: the
+# start empties the file (under the command's lock) and holds none, and the
+# app asks its guard for a new one at every ready, which the board lets in
+# when it meets it. So a cookie caught while the board was down is useless
+# once it is back, on the same port or another. While the board is down the
+# app's window sends nothing to its address (the app's gate, in
+# desktop/electron/ts/pure/board-gate.ts), and a window it loads after the
+# board is back starts with no old connection and no service worker of that
+# address.
+#
 # The limit, which no secret sent over a loopback port can close: while the
 # board is down, during a restart say, a program of another account can take
-# its port and catch what the window or an agent sends it. What an agent sends
-# is a key the next start makes useless; the window's cookie is not part of
-# that, and is caught the same way. The facilitator command, this Mac's
-# operator and the app's reads send the key only after the board has shown it
-# holds it without being sent it (BoardLock: a call with a board nonce and no
-# key is answered with the key's HMAC over the board's own port and the
-# nonce), so those send such a program nothing; an agent's own curl does not
-# ask, and its key is the one the next start makes useless. A cookie also
-# belongs to the host and not the port, so a browser holding a window cookie
-# sends it to every port of 127.0.0.1, and a page another account serves on
-# one of them could catch it when opened there.
+# its port and catch what an agent sends it. What an agent sends is a key the
+# next start makes useless. The facilitator command, this Mac's operator and
+# the app's reads send the key only after the board has shown it holds it
+# without being sent it (BoardLock: a call with a board nonce and no key is
+# answered with the key's HMAC over the board's own port and the nonce), so
+# those send such a program nothing; an agent's own curl does not ask, and its
+# key is the one the next start makes useless. A cookie also belongs to the
+# host and not the port, so a browser holding a window cookie sends it to
+# every port of 127.0.0.1, and a page another account serves on one of them
+# could catch it when opened there.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
 # the key with the operator's mark that the agents the operator started were given
@@ -4586,13 +4595,48 @@ def _read_window_keys() -> list:
             and WINDOW_HASH_SHAPE.fullmatch(k["hash"])][-WINDOW_KEYS_KEPT:]
 
 
+WINDOW_KEYS_LOCK_WAIT = 2.0   # seconds the start waits for the command's lock on the data folder
+
+
+def _window_keys_emptied() -> None:
+    """data/window-keys.json written with no cookie in it, whole and moved into
+    place, for this account alone, while this process holds the exclusive lock
+    on the data folder the command takes to write the file (window_keys_locked
+    in the command), so a cookie it is making is not written over half way.
+    The lock is tried every 10 ms for WINDOW_KEYS_LOCK_WAIT seconds and the
+    file written after that anyway, since a cookie that survives the start is
+    what this closes. OSError when the file could not be written."""
+    fd = os.open(WINDOW_KEYS_PATH.parent, os.O_RDONLY)
+    try:
+        deadline = time.monotonic() + WINDOW_KEYS_LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+            except OSError:
+                break
+        _write_private(WINDOW_KEYS_PATH, json.dumps({"keys": []}, indent=1) + "\n")
+        if stat.S_IMODE(WINDOW_KEYS_PATH.stat().st_mode) != 0o600:
+            os.chmod(WINDOW_KEYS_PATH, 0o600)
+    finally:
+        os.close(fd)
+
+
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
-    a new agent key for this run and its curl config, and the window cookies'
-    hashes. Both files are written anew at every start, so a key caught while
-    the board was down, or kept from an earlier run, is refused from now on. A
-    key that cannot be kept stops the start, since a board that could not be
-    asked for one would answer anybody. The key file with the operator's mark
+    a new agent key for this run and its curl config, and no window cookie.
+    The key files are written anew at every start and the window cookies'
+    file is emptied, so a key or a window cookie caught while the board was
+    down, or kept from an earlier run, is refused from now on; the app's
+    window asks for a new cookie at every ready, and the board lets in one it
+    finds in the file after this. A key that cannot be kept stops the start,
+    since a board that could not be asked for one would answer anybody, and so
+    does a window cookie's file that cannot be emptied, since a cookie that
+    survives is what the start closes. The key file with the operator's mark
     an earlier board wrote is removed."""
     global _board_lock, _agent_key, _window_keys
     _board_lock = (not os.environ.get("FACILITATOR_TEST_PORT")
@@ -4609,7 +4653,12 @@ def _lock_up() -> None:
         raise SystemExit(f"the board could not keep its agent key in {AGENT_KEY_PATH.parent}: "
                          f"{error.strerror or error}; it stayed down") from None
     _agent_key = key
-    _window_keys = _read_window_keys()
+    _window_keys = []
+    try:
+        _window_keys_emptied()
+    except OSError as error:
+        raise SystemExit(f"the board could not clear its window cookies in {WINDOW_KEYS_PATH.parent}: "
+                         f"{error.strerror or error}; it stayed down") from None
 
 
 def _keyed(scope: dict) -> bool:

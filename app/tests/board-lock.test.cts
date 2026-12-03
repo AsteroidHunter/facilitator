@@ -14,7 +14,8 @@
 // and message is invented.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
-const { execFile }: typeof import("node:child_process") = require("node:child_process");
+const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
+const { once }: typeof import("node:events") = require("node:events");
 const { request }: typeof import("node:http") = require("node:http");
 const { chmod, copyFile, readFile, readdir, stat, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const path: typeof import("node:path") = require("node:path");
@@ -233,9 +234,10 @@ test("the phone's door is the gate's: it asks for the phone's sign-in, not the k
   assert.deepEqual([forwarded.status, json(forwarded)], [401, { error: "sign in required" }]);
 });
 
-test("a restart makes a new key, refuses the old one and keeps the window's cookie", async () => {
+test("a restart makes a new key, refuses the old one and lets go of the window's pass; a pass made after the start opens it", async () => {
   const before = board.key();
   const cookie = await windowCookie();
+  assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: cookie } })).status, 200);
   await board.restart(async () => {
     await chmod(path.join(board.data, "agent.key"), 0o644);
     await writeFile(path.join(board.data, "agent.curl"), "edited\n");
@@ -249,7 +251,46 @@ test("a restart makes a new key, refuses the old one and keeps the window's cook
     assert.equal((await stat(path.join(board.data, name))).mode & 0o777, 0o600, name);
   assert.equal(await readFile(path.join(board.data, "agent.curl"), "utf8"),
                `header = "Authorization: Bearer ${after}"\nnoproxy = "*"\n`);
-  assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: cookie } })).status, 200);
+  // the window's pass of the run before is let go, and so is its hash in the file
+  assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: cookie } })).status, 401);
+  assert.equal((await raw("GET", "/", { headers: { ...OPEN, Cookie: cookie } })).status, 401);
+  const kept = path.join(board.data, "window-keys.json");
+  assert.deepEqual(JSON.parse(await readFile(kept, "utf8")), { keys: [] });
+  assert.equal((await stat(kept)).mode & 0o777, 0o600);
+  // a pass made after the start is let in, as the app's guard makes one at every ready
+  const fresh = await windowCookie();
+  assert.notEqual(fresh, cookie);
+  assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: fresh } })).status, 200);
+  assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: cookie } })).status, 401);
+});
+
+test("a start empties the window's pass file whole, for this account alone, whatever was in it", async () => {
+  await windowCookie();
+  const kept = path.join(board.data, "window-keys.json");
+  assert.equal(JSON.parse(await readFile(kept, "utf8")).keys.length >= 1, true);
+  await board.restart(async () => { await chmod(kept, 0o644); });
+  assert.deepEqual(JSON.parse(await readFile(kept, "utf8")), { keys: [] });
+  assert.equal((await stat(kept)).mode & 0o777, 0o600);
+  assert.equal((await readdir(board.data)).includes("window-keys.json.tmp"), false, "the start left its scratch file");
+});
+
+test("a start waits a moment for another writer of the pass file, then empties it anyway", async () => {
+  const kept = path.join(board.data, "window-keys.json");
+  await windowCookie();
+  assert.equal(JSON.parse(await readFile(kept, "utf8")).keys.length >= 1, true);
+  // a program holding the exclusive lock on the data folder, as the command does while it writes the file
+  const holder = spawn("python3", ["-c", [
+    "import fcntl, os, sys, time",
+    "fd = os.open(sys.argv[1], os.O_RDONLY)",
+    "fcntl.flock(fd, fcntl.LOCK_EX)",
+    "print('held', flush=True)",
+    "time.sleep(30)",
+  ].join("\n"), board.data], { stdio: ["ignore", "pipe", "ignore"] });
+  try {
+    await once(holder.stdout, "data");
+    await board.restart();
+    assert.deepEqual(JSON.parse(await readFile(kept, "utf8")), { keys: [] });
+  } finally { holder.kill("SIGKILL"); }
 });
 
 // the command, beside the board as on an install: what it asks the board

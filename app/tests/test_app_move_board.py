@@ -1,11 +1,13 @@
 """The board's side of moving a Chrome-version board into the Mac app (server.py,
 "the move into the Mac app"; app/app_download.py is the job it starts).
 
-  hand-over  a board started on this branch's code over a data folder holding a
-             window-keys.json written the way v0.3.72 writes it lets that Chrome
-             window's cookie in, and nothing without it: the Chrome window that
-             pressed Update reloads onto this board and is let in by the cookie
-             it already has, which the whole design rests on
+  hand-over  a board started on this branch's code lets in a window cookie whose
+             hash is in a window-keys.json written the way v0.3.72 writes it, once
+             the file holds it (the board reads the file again for a cookie it does
+             not hold), and nothing without it; a board lets go of every cookie it
+             was started over, as it makes a new agent key at each start, so a
+             Chrome window that held a cookie of the board before gets a new one
+             from the app's guard, and the lock's page until then
   readings   every reading carries appMove, {run, state, stage, done, total, why},
              only where the folder may move and the job has a state file;
              GET /app-move answers the same, with the board's run
@@ -48,7 +50,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-from scratch_board import WindowBoard  # noqa: E402
+from scratch_board import ScratchBoard, WindowBoard  # noqa: E402
 
 try:
     import app_download  # noqa: E402
@@ -60,7 +62,7 @@ REAL_WHY_NOT_OFFERED = getattr(app_download, "why_not_offered", None)
 
 
 class HandOver(unittest.TestCase):
-    """The window cookie v0.3.72's board made is the one this board reads."""
+    """The file v0.3.72's board wrote, in its shape, is the one this board reads."""
 
     @classmethod
     def setUpClass(cls):
@@ -77,7 +79,8 @@ class HandOver(unittest.TestCase):
 
     def test_the_cookie_written_the_way_v0372_writes_it_is_let_in_and_nothing_else_is(self):
         board = self.board
-        # v0.3.72's _new_window_key: {"keys": [{"hash": sha256(value), "made": time}]}
+        # v0.3.72's _new_window_key: {"keys": [{"hash": sha256(value), "made": time}]}, here put
+        # in the file once the board is up, as the app's guard puts a pass in at each ready
         written = json.loads((board.data / "window-keys.json").read_text())
         self.assertEqual(sorted(written), ["keys"])
         self.assertEqual(sorted(written["keys"][0]), ["hash", "made"])
@@ -86,6 +89,29 @@ class HandOver(unittest.TestCase):
             self.assertEqual(status, 200, (route, said))
             status, said = board.call("GET", route, headers={})
             self.assertEqual(status, 401, (route, said))
+
+
+class HandOverRestart(unittest.TestCase):
+    """A cookie in the file before the board starts is let go by the start."""
+
+    def test_a_cookie_the_file_held_before_the_start_is_let_go_and_one_put_in_after_it_is_let_in(self):
+        root = Path(tempfile.mkdtemp(prefix="app-move-board-")).resolve()
+        board = WindowBoard(root)
+        try:
+            with mock.patch.dict(os.environ, {"FACILITATOR_TEST_LOCK": "1"}):
+                board.start()
+                self.assertEqual(board.call("GET", "/state", page=True)[0], 200)
+                board.stop()
+                board.let_window_in()      # the file as the first run left it
+                ScratchBoard.start(board)  # the same board again, the file as the first run left it
+            self.assertEqual(json.loads((board.data / "window-keys.json").read_text()), {"keys": []})
+            self.assertEqual(board.call("GET", "/state", page=True)[0], 401, "a cookie of the run before opened the board")
+            time.sleep(1.2)                # the board reads the file again for a cookie it lacks once a second
+            board.let_window_in()
+            self.assertEqual(board.call("GET", "/state", page=True)[0], 200)
+        finally:
+            board.stop()
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def _load_server():

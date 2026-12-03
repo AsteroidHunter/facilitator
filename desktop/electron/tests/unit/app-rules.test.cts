@@ -305,12 +305,12 @@ test("the permissions and the routing follow the board's address when the board 
   assert.deepEqual(boardNavigation(O + "/page", moved), { action: "outside" });
 });
 
-test("the guard's flags: the app owns the board, and may move it only when the port is the config's", () => {
-  assert.deepEqual(guardFlags({ FACILITATOR_APP_CHECKOUT: "/tmp/f/board" }, null), ["--own-board", "--may-move"]);
+test("the guard's flags: the app owns the board, gates its window at a stop, and may move it only when the port is the config's", () => {
+  assert.deepEqual(guardFlags({ FACILITATOR_APP_CHECKOUT: "/tmp/f/board" }, null), ["--own-board", "--gate", "--may-move"]);
   assert.deepEqual(guardFlags({ FACILITATOR_APP_CHECKOUT: "/tmp/f/board", FACILITATOR_APP_PORT: "38167" }, null),
-                   ["--own-board"]);
+                   ["--own-board", "--gate"]);
   assert.deepEqual(guardFlags({}, "/Users/o/Applications/Facilitator.app"),
-                   ["--own-board", "--may-move", "--bundle", "/Users/o/Applications/Facilitator.app"]);
+                   ["--own-board", "--gate", "--may-move", "--bundle", "/Users/o/Applications/Facilitator.app"]);
   assert.equal(originFromReady("http://127.0.0.1:38169/"), "http://127.0.0.1:38169");
   for (const url of ["http://localhost:38169/", "http://127.0.0.1:38169", "http://127.0.0.1:80/", "https://127.0.0.1:38169/",
                      "http://127.0.0.1:38169/page", "http://127.0.0.2:38169/", null, 7])

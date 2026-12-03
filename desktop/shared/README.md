@@ -60,12 +60,12 @@ has no <name>." The window always loads `http://127.0.0.1:<port>/`, never `local
 ## The board guard (root S3 to S6, S12, S13)
 
     <folder>/data/.venv/bin/python3 <bundle>/Contents/Resources/board_guard.py --checkout <folder> --port <port> --engine electron|tauri
-        [--own-board [--may-move] [--bundle <app>]]
+        [--own-board [--may-move] [--gate] [--bundle <app>]]
 
 In development the engine runs this folder's `board_guard.py` instead. The Electron
 app always passes `--own-board`, with `--may-move` exactly when its port came from the
-board's config (no `FACILITATOR_APP_PORT`) and `--bundle` when it is packaged; without
-`--own-board` the guard behaves as it always has (the Tauri app's copy).
+board's config (no `FACILITATOR_APP_PORT`), `--gate` (below) and `--bundle` when it is
+packaged; without `--own-board` the guard behaves as it always has (the Tauri app's copy).
 
 It sets `sys.dont_write_bytecode`, then loads the board's own command,
 `app/facilitator`, as a module (as `app/tests/cli-launch.test.cts` does) and uses its
@@ -100,7 +100,7 @@ Serve").
 | `moved` | `from`, `to`, `why` (`elsewhere` only) | with `--may-move`: the board's pair is now `to`, written into the config |
 | `quit-asked` | | with `--own-board`: `facilitator stop` asks the app to quit (SIGUSR2) |
 | `replace-asked` | | with `--own-board`: `facilitator restart` asks the app to close and leave the board running for a new copy (SIGINFO) |
-| `stopping` | | a quit started on an owned or adopted server |
+| `stopping` | | a stop of an owned or adopted server is about to start: a quit, a restart (SIGUSR1) or a Try again that stops the server it started. With `--gate` the app answers `gated` (below) |
 | `stopped` | `ms` | that server is gone and both ports are free |
 | `stop-refused` | `text` | the server still ran after STOP_WAIT and was left alone |
 | `bye` | | the guard is exiting |
@@ -133,6 +133,13 @@ the app (below).
   A `retry` sooner than RETRY_GAP after the last start waits until then (one `retry`
   line with `held_ms`), and more while it waits join it, so a server that stops at
   once is not started over as fast as the button can be pressed.
+- `gated`: with `--gate`, the app's answer to `stopping`: its window has stopped sending
+  anything to the board's address, so nothing of the window's reaches a program that
+  takes the port while the board is down. A restart and a Try again wait up to
+  `GATE_WAIT` (0.5 s) for it after they say `stopping`, then stop the board whether it
+  came or not (one `gate` log line with `heard`); a quit waits for nothing, since the
+  app is closing. Without `--gate` the guard says `stopping` and goes on at once, so an
+  app that does not pass it (the Tauri copy, an older Electron build) loses no time.
 - `log {...}`: one of the app's own log lines. The app sends `kind` and that kind's
   fields; the guard adds `ts`, `level` (`error` when the object carries
   `"level": "error"`, otherwise `info`) and `src: "shell"`, and writes the line.
@@ -143,9 +150,10 @@ the app (below).
   `<hash>`, 64 lowercase hex characters, the SHA-256 of the cookie the app held
   before; anything else after `pass` lets nothing go. The value goes to the app in
   one `pass` event, on this pipe alone, never in the log, and no route answers with
-  it. The board reads the file again when a window cookie it does not hold arrives,
-  at most once a second, so the cookie opens a board that started before it was
-  made. A `pass` event with no `value` when the command is not loaded or could not
+  it. The board lets go of every window cookie when it starts (it empties the file),
+  so the app asks for a new one at every `ready`. The board reads the file again when
+  a window cookie it does not hold arrives, at most once a second, so the cookie opens
+  a board that started before it was made. A `pass` event with no `value` when the command is not loaded or could not
   write the file. The guard makes a pass only
   when asked.
 
@@ -287,7 +295,7 @@ and 30 files kept, as the server's own logs. The guard's own kinds are `probe`,
 `start`, `auto-start`, `attach`, `adopt`, `ready`, `lost` (with `stopped` for a stop
 someone asked for), `refused`, `bridge`, `moved`, `restart`, `quit-asked`,
 `replace-asked`, `detached`, `orphaned`, `record`, `quit`, `stopped`,
-`stop-refused` and `pass` (with `outcome`: `made`, `unwritten` or `unsupported`);
+`stop-refused`, `gate` (with `heard`: whether the app's `gated` came in time) and `pass` (with `outcome`: `made`, `unwritten` or `unsupported`);
 the app sends `launch`,
 `config`, `usable`, `window`, `floor`, `fullscreen`, `nav-denied`, `popup`,
 `open-outside`, `download`, `terminal`, `leave`, `board`, `login-item`, `tray`,

@@ -5,9 +5,9 @@
 // loads and becomes usable with no refusal, the live line is up, a picture in a card's
 // box and the narrow view draw, the terminal opens in the project's folder, "Quit
 // Facilitator?" asks while an agent listens (its read of /state carries the key), a
-// board the guard moved to the next pair is let in there, and a cookie the board no
-// longer keeps (its list of windows emptied while it runs, then the board started
-// again) is got again, without the lock's page being drawn
+// board the guard moved to the next pair is let in there, and a restart, which has the
+// board let go of every pass, gives the window a new one at its ready, before the page
+// loads again, without the lock's page being drawn
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const http: typeof import("node:http") = require("node:http");
@@ -229,7 +229,7 @@ test("a board the guard moved to the next pair is let in there", { timeout: 1800
   }
 });
 
-test("a cookie the board no longer keeps is got again, and the lock's page is never drawn", { timeout: 240000 }, async () => {
+test("a restart gives the window a new pass at its ready and loads the board again, and the lock's page is never drawn", { timeout: 240000 }, async () => {
   const info = makeFixture();
   let app;
   const out: any = (found.lost = {});
@@ -240,34 +240,37 @@ test("a cookie the board no longer keeps is got again, and the lock's page is ne
     await h.usable(info, "launch", began, 60000);
     await board.evaluate(() => { (window as any).__before = 1; });
     const keys = path.join(info.board, "data", "window-keys.json");
-    out.keysBefore = JSON.parse(fs.readFileSync(keys, "utf8")).keys.length;
-    assert.ok(out.keysBefore >= 1, "the app's pass is in the list");
+    const held = (JSON.parse(fs.readFileSync(keys, "utf8")).keys as { hash: string }[]).map(k => k.hash);
+    out.keysBefore = held.length;
+    assert.ok(held.length >= 1, "the app's pass is in the list");
 
-    // the list emptied while the board runs, then the board started again: it reads the
-    // empty list at its start and no longer knows the app's cookie
-    fs.writeFileSync(keys, JSON.stringify({ keys: [] }, null, 1) + "\n", { mode: 0o600 });
+    // the board lets go of every pass at its start, so the app's cookie is no longer one it
+    // knows: the app asks its helper for a new one at the ready that ends the restart,
+    // before the page loads again, so the board's lock never turns the window away
     const since = h.logLines(info).length;
     const first = h.listenerPids(info.port)[0];
     const restarted = await cli(info, "restart").done;
     assert.equal(restarted.status, 0, restarted.err);
     await h.waitFor(() => h.listenerPids(info.port), p => p.length === 1 && p[0] !== first, 40000);
-
-    // the page's next read is refused, it opens itself, the app cancels that open
-    // before it draws, gets a new pass and loads the board again
-    const refused = await h.waitForLog(info, l => l.kind === "window" && l.event === "locked", 60000, since);
     const again = await h.waitForLog(info, l => l.kind === "window" && l.event === "pass" && l.made === true, 60000, since);
+    // the command stops and starts the board itself, so the guard sees it lost and then found again, and the page
+    // stays as it is (a restart the guard makes itself loads the page again, tested in test_board_guard.py and
+    // the unit tests); its next reads carry the new pass and open the board
     const page = await h.waitFor(() => app.windows().find(p => p.url().startsWith(info.origin + "/")) || null, p => !!p, 30000);
-    await h.waitFor(() => page.evaluate(() => (window as any).__before === undefined && document.body.classList.contains("layout-ready")),
-                    ok => ok, 60000);
+    const read = await h.waitFor(() => page.evaluate(async () => (await fetch("/state")).status), status => status === 200, 30000);
     const text = await page.evaluate(() => document.body.innerText);
-    out.recovered = { refused, again, keysAfter: JSON.parse(fs.readFileSync(keys, "utf8")).keys.length,
+    const now = (JSON.parse(fs.readFileSync(keys, "utf8")).keys as { hash: string }[]).map(k => k.hash);
+    out.recovered = { again, read, kept: await page.evaluate(() => (window as any).__before === 1), keysAfter: now.length,
+                      locked: windowLines(info, since).filter(l => l.event === "locked"),
                       failed: windowLines(info, since).filter(l => l.event === "load-failed") };
     assert.ok(!text.includes("facilitator run"), "the lock's page was drawn");
     const view = await h.waitFor(() => h.statusView(app), v => v.state === "none", 15000).catch(async () => h.statusView(app));
     out.view = view;
     assert.equal(view.state, "none", "the status view shows: " + JSON.stringify(view));
-    assert.deepEqual(out.recovered.failed, [], "the refused open counted as a failed load");
-    assert.equal(out.recovered.keysAfter, 1, "the new pass is the app's only one");
+    assert.deepEqual(out.recovered.locked, [], "the board's lock turned the window away");
+    assert.deepEqual(out.recovered.failed, [], "a load of the board failed");
+    assert.equal(now.length, 1, "the new pass is the app's only one");
+    assert.ok(!held.includes(now[0]), "the board kept the pass it had before the restart");
     assert.equal((await lockFacts(info)).without, 401);
     await h.capture(app, path.join(h.evidenceDir("lock"), "recovered.png"));
   } finally {
