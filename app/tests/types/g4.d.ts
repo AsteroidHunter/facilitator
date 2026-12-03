@@ -729,14 +729,12 @@ interface MagicBoxUnitBoardBigAnim {
 // keeps on it as they play
 interface MagicBoxUnitBoardBigMB {
   el: { classList: MagicBoxUnitBoardBigClasses; style: Record<string, string>; contains: (x: unknown) => boolean; animate: (keys: unknown, opts: unknown) => unknown };
-  line: { classList: MagicBoxUnitBoardBigClasses; animate: (keys: unknown, opts: unknown) => unknown };
   body: { style: Record<string, string>; querySelector: (sel: string) => unknown };
   shade: { style: Record<string, string> };
   came: { ta: MagicBoxUnitBoardBigField } | null;
   view: { big: boolean; waiting: () => boolean; expand(on: boolean): void; solo: (img: unknown) => unknown;
     parts: () => { moves: unknown[]; picture: null; rides: unknown[] } };
   move?: unknown;
-  lineFade?: unknown;
 }
 // the vm context the board's expanded box runs in (boardBig): the page's names, any as
 // the vm holds them, and the hold a test puts in place of the page's (magicHold)

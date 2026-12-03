@@ -845,7 +845,7 @@ test("a timed spinner stands in the frame's cell, takes its own section's seat, 
 
 test("the card's clock is the app's working green, in tabular digits as tall as the marks, and fades in and out with the spinner", () => {
   assert.match(rule(".cardspin.timed"), /color:var\(--green\)/);
-  assert.match(rule(".cardspin.timed"), /font:600 var\(--clock-size, calc\(var\(--cardspin-s\) \* \.9\)\)\/var\(--cardspin-s\) var\(--mono\)/);
+  assert.match(rule(".cardspin.timed"), /font:600 var\(--clock-size, calc\(var\(--cardspin-s\) \* \.9\)\)\/var\(--cardspin-s\) var\(--sans\)/);
   assert.match(rule(".cardspin.timed"), /font-variant-numeric:tabular-nums/);
   // the digits are the mean drawn height of the cloud, the moon and the cross, over the face's digit height
   const bar = /\.topbar\{\s*([^}]*)\}/.exec(SHEET.replace(/\/\*[\s\S]*?\*\//g, ""))![1];
