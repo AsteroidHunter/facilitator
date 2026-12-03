@@ -690,7 +690,7 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   const { CARDS, FINISH, PHONE_APP, NEXT, NEXT_PHONE, MARK } = context as Pick<OnboardingTestCardWords, "CARDS" | "FINISH" | "PHONE_APP" | "NEXT" | "NEXT_PHONE" | "MARK">;
   const ids = CARDS.map(c => c.id);
   assert.deepEqual(out(ids.slice(-3)), ["hotkeys", "phone", "fin"], "101: Phone App and the last card do not follow 101: Hotkeys");
-  // 101: Phone App: the paragraphs and the code block word for word, with no picture among them, and its key to go
+  // 101: Phone App: the paragraphs word for word, the last line as changed on Dec 2 (no code block), with no picture among them, and its key to go
   // on with the full stop it was given
   const phone = CARDS.find(c => c.id === "phone")!;
   assert.equal(phone.title, "101: Phone App");
@@ -701,13 +701,12 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
     "allowing you to get work done even when you don't have your laptop!\n\n" +
     "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**.\n\n" +
     "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes. " +
-    "Just run the following on the terminal:\n\n" +
-    "```\nfacilitator bridge setup\n```");
+    "Just press the phone button at the right of the top bar.");
   assert.doesNotMatch(PHONE_APP, /Bonus|coming soon/i);
   assert.ok(!phone.closing, "101: Phone App ends the run");
   assert.equal(phone.next, NEXT_PHONE);
   assert.equal(NEXT_PHONE, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0→** to continue.");
-  // the code block's copy button is wired as the phone page wires it, and a press keeps the focus where it was
+  // the copy button of a code block in a sent message is wired as the phone page wires it, and a press keeps the focus where it was
   assert.ok(ONBOARDING.includes("if (button) CardMarkdown.copyCodeBlock(button);"));
   assert.ok(ONBOARDING.includes('sections.addEventListener("mousedown", e => { if (e.target.closest?.(".copybtn")) e.preventDefault(); });'));
   assert.equal(MARK.picture, undefined, "the picture is a mark in the card's words");
