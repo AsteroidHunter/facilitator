@@ -230,8 +230,6 @@ function desktop(): BrowseAndReadDesktop<Node> {
     URLSearchParams, location: { search: "", pathname: "/", hash: "" },
     // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
     projPill: null,
-    // the crossfade between projects has no page to stand on here
-    boardFadeTake: () => null, boardFadeLand: noop, boardFadeStop: noop,
   };
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
