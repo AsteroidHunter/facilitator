@@ -608,7 +608,8 @@ reports a spawned worker by its thread and path alone, is asked to call
 /worker-card first, as before (cards.woken_text, Orchestrator._wake_up). That turn holds no
 claim and is not recorded as a card's turn, but the record counts it open until it
 ends (no_card_turns, which mid_turn reads, as it does for the messages below that tie workers
-to cards and tell of work that ended for no card), so a newer operator waits to replace this
+to cards and tell of work that ended for no card), and the operator is not quiet from the doc's
+end until that start (Lanes.hand_off, nothing_running), so a newer operator waits to replace this
 one, which would end the conversation with the message lost: nothing of it is posted (its
 blocked steps go under the cards of its notes, below), it turns no card green, a request for the
 person's OK in it is asked on an Omni ticket as any request with no card's
@@ -8291,6 +8292,7 @@ class Lanes:
         self._loading = {}              # lane -> Orchestrator being started or brought back, ended with the others
         self._starting = set()
         self._elsewhere = set()         # lanes whose switch doc a separate agent writes now (_elsewhere_doc): held
+        self._handing = set()           # lanes whose handoff step runs now (hand_off): not quiet (nothing_running)
         self._wake_notes = {}           # lane -> (name, card, path) of the notes of workers stopped for a handoff, until
                                         # the new conversation's start tells them (_wake_lane, _start_from)
         self._wake_threads = []         # the starts of _wake_lane, which a test can join
@@ -9021,12 +9023,26 @@ class Lanes:
         card or reminder starts the new conversation from the doc (E6). A
         conversation whose doc was kept earlier (written), or one picked up
         again after its new conversation could not start (fresh due), is
-        ended for that doc now, read again from its file (_doc_ended)."""
+        ended for that doc now, read again from its file (_doc_ended).
+        While this runs the lane is not quiet (_handing, nothing_running):
+        from the doc's end until the new conversation's start marks it
+        starting (_wake_lane), nothing of the agent runs and the record
+        counts no turn, so a newer operator that read a quiet word written
+        then would replace this one and lose the new conversation's first
+        message."""
         if not HANDOFF_GOES_AHEAD or self._closing.is_set():
             return False
         with self._lock:
             if self._running.get(mine.lane) is not mine or mine.stopping.is_set():
                 return False
+            self._handing.add(mine.lane)
+        try:
+            return self._hand_off(mine)
+        finally:
+            with self._lock:
+                self._handing.discard(mine.lane)
+
+    def _hand_off(self, mine):
         step = mine._handoff_step()
         if step == "due":
             written = mine.write_handoff()
@@ -10730,12 +10746,13 @@ class Lanes:
         use (Orchestrator._nothing_running, only looking: no agent is held off from cards): no turn open, no
         subagent, command or request for the person's OK, nothing handed over or owed. An agent being started or
         brought back is about to work, so it counts as running, and so does a lane a separate agent writes the
-        switch doc for (_elsewhere_doc); one that is ending runs nothing. The operator
+        switch doc for (_elsewhere_doc), and one whose handoff step runs (hand_off), which ends its conversation
+        and starts the next; one that is ending runs nothing. The operator
         writes this every few seconds (agent_operator.write_quiet) for the board, which uses it to pick the moment
-        a downloaded update's pop-up may come up."""
+        a downloaded update's pop-up may come up, and for a newer operator waiting to replace this one."""
         with self._lock:
             mine = list(self._running.values())
-            starting = bool(self._loading or self._starting or self._elsewhere)
+            starting = bool(self._loading or self._starting or self._elsewhere or self._handing)
         if starting:
             return False
         return all(o.stopping.is_set() or o._nothing_running(hold=False) for o in mine)

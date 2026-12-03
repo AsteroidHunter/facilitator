@@ -13,6 +13,8 @@ the end to end case, with the real wake turn, is in test_operator_handoff.py.
   ties      the message that ties the wake's workers to cards counts its turn the same
   unplaced  the message that tells of work with no known card counts its turn the same
   filed     the message that tells of a card the person filed is left as it was: its turn is not counted
+  handoff   from the doc's end until the new conversation is marked starting, the operator is not quiet
+            (Lanes.nothing_running, which a newer operator also reads): the record counts no turn then
 
     python3 -B -m unittest tests/test_operator_no_card_turns.py -v
 """
@@ -210,6 +212,48 @@ class Messages(unittest.TestCase):
         self.assertEqual(self.seen, [(None, [], False)])
         self.assertEqual(lanes.mid_turn(self.root), [])
         self.finish()
+
+
+class HandOff(unittest.TestCase):
+    """The handoff's own step, from the doc's end to the new conversation's start: nothing of the agent runs and the
+    record counts no turn, so the operator's word that nothing runs is what a newer operator reads then."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="no-card-handoff-")).resolve()
+        self.addCleanup(shutil.rmtree, str(self.root), True)
+        self.mine = lanes.Lanes(self.root, "http://127.0.0.1:1", self.root / "key", note=lambda words: None)
+        self.addCleanup(self.mine.close_all)
+        # the conversation at its safe moment, its doc kept: nothing of it runs
+        self.one = SimpleNamespace(lane="demo", stopping=threading.Event(), _handoff_step=lambda: "written",
+                                   handoff_marks=lambda: {"doc": str(self.root / "doc.md")},
+                                   _nothing_running=lambda hold=True: True)
+        self.mine._running["demo"] = self.one
+        self.addCleanup(self.mine._running.pop, "demo", None)       # a stand-in: nothing for close_all to end
+        self.mine._doc_text = lambda lane, path, kept=False: ("the doc", None)
+
+    def test_the_operator_is_not_quiet_while_the_conversation_ends_for_its_doc_and_the_next_one_starts(self):
+        seen = []
+
+        def ended(one, path, text, wake=False):
+            seen.append(self.mine.nothing_running())
+            self.one.stopping.set()         # ended as start_fresh ends it: nothing of it runs any more
+            seen.append(self.mine.nothing_running())
+            return True
+
+        self.mine._doc_ended = ended
+        self.assertTrue(self.mine.nothing_running())
+        self.assertTrue(self.mine.hand_off(self.one))
+        self.assertEqual(seen, [False, False])
+        self.assertTrue(self.mine.nothing_running())        # the step is over: the start, if any, marks the lane
+
+    def test_a_step_that_breaks_leaves_the_operator_quiet_again(self):
+        def broken(one, path, text, wake=False):
+            raise RuntimeError("broke")
+
+        self.mine._doc_ended = broken
+        with self.assertRaises(RuntimeError):
+            self.mine.hand_off(self.one)
+        self.assertTrue(self.mine.nothing_running())
 
 
 if __name__ == "__main__":
