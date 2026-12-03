@@ -606,7 +606,10 @@ file name in its brief, which ties that worker to the note's card, a
 /worker-card call made first still winning (_note_card); Codex, whose adapter
 reports a spawned worker by its thread and path alone, is asked to call
 /worker-card first, as before (cards.woken_text, Orchestrator._wake_up). That turn holds no
-claim and is not recorded as a card's turn: nothing of it is posted (its
+claim and is not recorded as a card's turn, but the record counts it open until it
+ends (no_card_turns, which mid_turn reads, as it does for the messages below that tie workers
+to cards and tell of work that ended for no card), so a newer operator waits to replace this
+one, which would end the conversation with the message lost: nothing of it is posted (its
 blocked steps go under the cards of its notes, below), it turns no card green, a request for the
 person's OK in it is asked on an Omni ticket as any request with no card's
 turn is, and work it started that ends after it tied to no card is only logged.
@@ -1616,7 +1619,10 @@ class Record:
         except (OSError, ValueError):
             return []
         items = data.get("agents") if isinstance(data, dict) else None
-        return [e for e in items or [] if isinstance(e, dict) and isinstance(e.get("lane"), str)]
+        found = [e for e in items or [] if isinstance(e, dict) and isinstance(e.get("lane"), str)]
+        for e in found:
+            e.pop("no_card_turns", None)    # a turn an earlier run had open is over with that run
+        return found
 
     def _save(self):
         try:
@@ -1686,6 +1692,29 @@ class Record:
                     self._save()
                     return
 
+    def start_no_card_turn(self, lane):
+        """A turn of a message with no card attached is open now (_Hand.counted): one count for each open one,
+        which mid_turn reads, since such a turn is in no card's working list."""
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane:
+                    entry["no_card_turns"] = (entry["no_card_turns"] if _whole(entry.get("no_card_turns"))
+                                              and entry["no_card_turns"] > 0 else 0) + 1
+                    self._save()
+                    return
+
+    def end_no_card_turn(self, lane):
+        with self._lock:
+            for entry in self.entries:
+                if entry["lane"] == lane and _whole(entry.get("no_card_turns")):
+                    left = entry["no_card_turns"] - 1
+                    if left > 0:
+                        entry["no_card_turns"] = left
+                    else:
+                        del entry["no_card_turns"]
+                    self._save()
+                    return
+
 
 def mid_turn(folder):
     """The lanes of the agents the record in this folder says are in the middle of
@@ -1694,7 +1723,9 @@ def mid_turn(folder):
     handoff turn under way (the record's handoff says writing: that turn has
     no card, and the card turn that made the conversation due has ended), or
     its workers paused for the handoff (winding: their notes are in the record
-    and the doc is not yet asked for), which a restart would end. Read off the
+    and the doc is not yet asked for), or a turn of a message with no card
+    attached under way (no_card_turns: the first message of a conversation
+    woken after its handoff, say), which a restart would end. Read off the
     file, so another process can ask it: the next version of the operator,
     deciding whether it may replace this one, which it does only once none is
     named (update.mid_turn holds the same rule for a server's update)."""
@@ -1705,7 +1736,7 @@ def mid_turn(folder):
     items = data.get("agents") if isinstance(data, dict) else None
     return [e["lane"] for e in items or []
             if isinstance(e, dict) and isinstance(e.get("lane"), str) and e.get("state") == "running"
-            and (e.get("working") or e.get("workers") or e.get("cut_off_workers")
+            and (e.get("working") or e.get("workers") or e.get("cut_off_workers") or e.get("no_card_turns")
                  or _stage(e) in ("winding", "writing"))]
 
 
@@ -1734,7 +1765,9 @@ class _Hand:
     whose wake is True);
     result is the _Result such a message's answer is posted as (_tell_late), else None;
     workers are the record's cut-off workers (cut_off_workers) this hand-over or message tells of,
-    which the record lets go once its turn has ended."""
+    which the record lets go once its turn has ended. counted: the record counts its turn open
+    (Record.start_no_card_turn, which mid_turn reads) until _finished, as a message with no card
+    attached has no card whose working list holds it."""
 
     def __init__(self, claim, mine, text):
         self.claim, self.card, self.mine, self.text = claim, claim["box"], mine, text
@@ -1748,6 +1781,7 @@ class _Hand:
         self.resend = False
         self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
         self.recorded = True    # its turn is open in the record; not for a message that only tells (_tell_filed)
+        self.counted = False    # its turn is counted open in the record, as one with no card is (_count_open)
         self.wake = False       # the first message of a conversation woken after its handoff (_wake_up)
         self.kind = None        # what a message with no card is, for its hidden ticket (wake, ties, unplaced)
         self.ticket = None      # the hidden ticket a subagent started in it with no card is tied to, once made
@@ -2878,6 +2912,7 @@ class Orchestrator:
         self._wake_left = tuple(left)
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._count_open(hand)      # its turn is no card's: a replacement of the operator waits for it as for a card's
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
@@ -2932,6 +2967,7 @@ class Orchestrator:
         told.kind = "ties"
         with self._handed_lock:
             self._open_hands.add(told)
+        self._count_open(told)
         try:
             turn = self._prompt(told, told.text)
         except acp.AcpError as problem:
@@ -3516,9 +3552,20 @@ class Orchestrator:
             self._open_hands.discard(hand)
             if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
                 self._kept = None
+        if hand.counted:
+            hand.counted = False
+            self.owner.record.end_no_card_turn(self.lane)
         self._work_event("turn", "ended", hand.card)
         self._live()
         self._let_go_if_quiet()
+
+    def _count_open(self, hand):
+        """The turn of a message with no card attached, which no card's working list holds, is open in the record
+        until _finished: the agent counts as in the middle of a turn (mid_turn), so a newer operator waits to replace
+        this one, which would end the conversation (an agent with nothing open is not brought back, _reload) and lose
+        the message. Not for a message that only tells (_tell_filed), whose card's answer is posted already."""
+        hand.counted = True
+        self.owner.record.start_no_card_turn(self.lane)
 
     def _finish(self, hand, first):
         card, mine = hand.card, hand.mine
@@ -4640,6 +4687,7 @@ class Orchestrator:
         hand.kind = "unplaced"
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._count_open(hand)
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:

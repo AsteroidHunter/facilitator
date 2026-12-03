@@ -734,6 +734,8 @@ class Rules(unittest.TestCase):
             [{"lane": "a", "state": "running", "handoff": {"stage": "winding"}}],
             [{"lane": "a", "state": "running", "handoff": {"stage": "due"}}],
             [{"lane": "a", "state": "running", "handoff": {"stage": "done"}}],
+            [{"lane": "a", "state": "running", "no_card_turns": 1}],
+            [{"lane": "a", "state": "off", "no_card_turns": 1}],
             [{"lane": "a", "state": "stopped", "working": ["c"]}, {"lane": 3, "state": "running", "working": ["c"]}, "odd"],
         ]
         for entries in records:

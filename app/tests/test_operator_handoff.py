@@ -1850,6 +1850,27 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
         self.assertEqual(self.posts(), {**posts, later: 1})
 
+    def test_the_wake_turn_counts_as_a_turn_in_the_middle_so_a_newer_operator_waits_for_it_and_then_goes_ahead(self):
+        # the first message has no card, so no card's working list holds its turn: the record counts it itself
+        # (no_card_turns), or a waiting replacement saw nothing at work and ended the conversation, message lost
+        mine, lane, folder, handoffs = self.writes("wake-waits", FAKE_ACP_TAKES="4")
+        card, note = self.keep_doc(mine, lane, handoffs, name="take your time")
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: any("not from a card" in p for p in self.prompts_sent()), 20), mine.notes)
+        rec = {"home": str(self.folder), "mac": True}
+        self.assertEqual(self.entry(lane)["working"], [])       # no card's turn is open
+        self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        self.assertEqual(agent_operator.in_a_turn(rec), [lane])
+        self.assertEqual(agent_operator.at_work(rec, os.getpid()), [lane])      # what a waiting replacement reads
+        self.assertEqual(self.entry(lane)["no_card_turns"], 1)
+        self.assertFalse(mine.nothing_running())
+        # the turn ends: the count goes, and the replacement goes ahead
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 30), mine.notes)
+        self.assertTrue(until(lambda: lanes.mid_turn(self.folder) == [], 10), self.entry(lane))
+        self.assertEqual(agent_operator.in_a_turn(rec), [])
+        self.assertNotIn("no_card_turns", self.entry(lane))
+        self.assertEqual(self.entry(lane)["working"], [])
+
     def watch_pauses(self, lane):
         """Record, for the lane, each list the operator tells the board (its cards and its paused set) and the record's
         paused field at each call of _pause_over, then run the real ones. The two lists."""

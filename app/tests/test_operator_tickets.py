@@ -98,7 +98,8 @@ class Operator(unittest.TestCase):
         self.owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None,
                                      notes=[], records=[], events=[])
         self.owner.record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: self.owner.records.append(fields),
-                                            start_turn=lambda lane, card: None, end_turn=lambda lane, card: None)
+                                            start_turn=lambda lane, card: None, end_turn=lambda lane, card: None,
+                                            start_no_card_turn=lambda lane: None, end_no_card_turn=lambda lane: None)
         self.owner.note = self.owner.notes.append
         self.owner.work_event = lambda lane, event: self.owner.events.append(event)
         self.mine = lanes.Orchestrator(self.owner, "demo", "claude", "opus-test-1", "Opus 5.5", "/", "demo")

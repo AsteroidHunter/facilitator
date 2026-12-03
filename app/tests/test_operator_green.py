@@ -116,7 +116,7 @@ class Routes(unittest.TestCase):
         self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
 
     def test_the_operator_is_of_a_later_version(self):
-        self.assertEqual(agent_operator.VERSION, "87")
+        self.assertEqual(agent_operator.VERSION, "88")
 
 
 class BoardSide(unittest.TestCase):
@@ -828,7 +828,8 @@ class CardList(unittest.TestCase):
 
     def orchestrator(self, board=None):
         record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None,
-                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None)
+                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None,
+                                 start_no_card_turn=lambda lane: None, end_no_card_turn=lambda lane: None)
         owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
                                 record=record)
         owner.note = owner.notes.append
