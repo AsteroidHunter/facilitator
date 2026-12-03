@@ -31,6 +31,7 @@ Codex entry, with the scripted agent as its program.
             is posted on that card; when the person wrote on the card before that answer
             could be posted, it is not posted, the card's next hand-over says
             so, and the reply to the person's words is the only new one
+  nothing   Codex answering the message about work that ended with "Nothing to post" alone posts nothing
   env       no API key, CODEX_PATH, CODEX_CONFIG, MODEL_PROVIDER,
             DEFAULT_AUTH_REQUEST or APP_SERVER_LOGS reaches the agent;
             INITIAL_AGENT_MODE and NO_BROWSER do, and CODEX_HOME only when set
@@ -59,7 +60,7 @@ import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, poll_as_operator, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, answering, poll_as_operator, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_codex_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
@@ -209,10 +210,7 @@ class Codex(unittest.TestCase):
         time.sleep(1.5)
         self.assertEqual(len(self.prompts_seen()), 1)
         self.assertEqual(self.entry(lane)["state"], "running")
-        up = socket.socket()
-        up.bind(("127.0.0.1", port))
-        up.listen(5)
-        self.addCleanup(up.close)
+        self.addCleanup(answering(port)[1])
         self.assertTrue(until(lambda: self.board.card(card).get("reply"), 30), mine.notes)
         sent = self.prompts_seen()
         self.assertEqual(len(sent), 2)
@@ -226,12 +224,10 @@ class Codex(unittest.TestCase):
     def test_a_codex_turn_cut_off_while_its_server_answers_takes_the_ordinary_failure_path(self):
         trouble = self.root / ("turn-error-%d.json" % self.n)
         trouble.write_text(json.dumps({"left": 1, "kind": "network"}))
-        up = socket.socket()
-        up.bind(("127.0.0.1", 0))
-        up.listen(5)
-        self.addCleanup(up.close)
+        port, stop = answering()
+        self.addCleanup(stop)
         lane, mine = self.running("net-up", FAKE_CODEX_TURN_ERROR=str(trouble))
-        mine.table["codex"]["server"] = ("127.0.0.1", up.getsockname()[1])
+        mine.table["codex"]["server"] = ("127.0.0.1", port)
         card = self.say(lane, "Cut off", "please fail here")
         self.assertTrue(until(lambda: self.board.card(card).get("reply"), 40), mine.notes)
         told = self.prompts_seen()[-1]
@@ -317,6 +313,22 @@ class Codex(unittest.TestCase):
         card3 = self.say(lane, "Again", "once more")
         self.reply_is(card3, "ECHO: once more")
         self.assertEqual(sum(line in p for p in self.prompts_seen()), 1)
+
+    # -- the project's lessons file
+    def test_a_codex_conversation_is_given_the_lessons_file_before_its_first_card_and_only_then(self):
+        lane, mine = self.running("lessons")
+        handoffs, _ = lanes.handoff_folder(self.folder, lane, "lessons", time.time())
+        text = "- Ask before building: the person wants to agree on the plan first."
+        Path(handoffs, lanes.LESSONS).write_text(text + "\n", encoding="utf-8")
+        card = self.say(lane, "First", "hello there")
+        self.reply_is(card, "ECHO: hello there")
+        # the session was opened with the handoffs folder, so Codex can write the file there
+        self.assertIn(handoffs, [f for d in self.logged("directories") for f in d["folders"]])
+        standing = cards.lessons_standing(os.path.join(handoffs, lanes.LESSONS), text + "\n", len(text.split()))
+        self.assertIn("\n\n" + standing + "\n\nCard %s: First\n\n" % card, self.prompts_seen()[0])
+        card2 = self.say(lane, "Second", "again")
+        self.reply_is(card2, "ECHO: again")
+        self.assertNotIn("lessons", self.prompts_seen()[-1])
 
     def test_codex_that_will_not_take_auto_review_is_put_in_workspace_write_and_says_so(self):
         lane, mine = self.running("manual", FAKE_CODEX_MODES="no-agent")
@@ -445,6 +457,20 @@ class Codex(unittest.TestCase):
         answer = "ECHO: " + told.splitlines()[-1]
         self.assertTrue(until(lambda: self.rows(card) == ["The tests run in the background.", answer], 20),
                         self.rows(card))
+        self.assertTrue(self.free(lane))
+
+    def test_codex_answering_the_message_about_work_that_ended_with_nothing_to_post_posts_nothing(self):
+        lane, mine = self.running("background-quiet", FAKE_CODEX_REPLY="Nothing to post")
+        card = self.say(lane, "Tests", "run the tests in the background")
+        self.reply_is(card, "The tests run in the background.")
+        told = cards.late_text(card, [("npm test", "completed")])
+        self.assertIn("answer with exactly Nothing to post and nothing else", told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        time.sleep(2)
+        # what Codex wrote in answer is the phrase alone: nothing is posted, and it is told once
+        self.assertEqual(self.rows(card), ["The tests run in the background."])
+        self.assertEqual(self.prompts_seen().count(told), 1)
         self.assertTrue(self.free(lane))
 
     def test_a_subagent_that_ends_later_wakes_codex_with_the_card_that_started_it(self):

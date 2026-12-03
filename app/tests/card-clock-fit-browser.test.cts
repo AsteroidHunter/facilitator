@@ -1,5 +1,5 @@
 // The green clock in the card's top bar is as tall as the marks beside it, level with them and
-// as far from them as they are from each other.
+// as far from them as they are from each other, and a paused card's clock is the same clock in a pale green.
 //
 // The report pinned here: the clock's digits were
 // shorter than the icons, the middle of the digits stood above the middle of the icons, and the
@@ -261,10 +261,70 @@ const placesOf = (page: ComposeCdpPage) => page.evaluate(() => {
   return { cross: at(".xbtn"), moon: at(".arcbtn"), dock: at(".dockbtn"), sun: at(".sunbtn"), clock: at(".cardspin") };
 });
 
+// ---- a paused card -------------------------------------------------------------------------------------------
+// the operator lists a card whose workers a handoff stopped as paused: the board keeps it green with its clock held
+// (/live-work, "paused"), and the card's clock turns a pale green, the working green 32 percent over white. It has
+// no mark after it: the pale digits alone show the pause, and nothing in the bar moves
+let liveSeq = 0;
+const LIVE_RUN = "c0ffee00c0ffee00c0ffee00c0ffee00";
+const live = (body: object) => api("/live-work?project=facilitator", JSON.stringify({ run: LIVE_RUN, seq: ++liveSeq, ...body }));
+
+async function pausedCard(title: string) {
+  const id = await answeredCard(title);
+  // the agent takes the messages the card holds and answers them, so none is left for another check's /wait to claim
+  await turnGreen(id);
+  assert.equal((await api(`/reply?box=${id}`, "Done.")).status, 200);
+  assert.equal((await live({ cards: [id] })).status, 200);
+  assert.equal((await live({ cards: [], paused: [id] })).status, 200);
+  return id;
+}
+
+// the clock the page shows is written by the test, and the page's own timer is let go, so every last digit can be read
+async function paintClock(page: ComposeCdpPage, text: string) {
+  await page.waitForFunction(() => {
+    const spin = document.querySelector("article.box.sel .cardspin");
+    return !!spin && spin.classList.contains("on") && spin.classList.contains("timed") && spin.classList.contains("paused");
+  }, { timeout: 15000 });
+  await page.evaluate(want => {
+    const w = window as unknown as Record<string, unknown>;
+    w.spinStamp = () => {};
+    const spin = document.querySelector("article.box.sel .cardspin")!;
+    (w.clockText as (el: Element, text: string) => void)(spin, want);
+    (spin as HTMLElement).dataset.f = want;
+    spin.querySelectorAll(".colon.off").forEach(c => c.classList.remove("off"));
+    document.getAnimations().forEach(a => { a.finish(); });
+  }, text);
+  await settle(450 + slideMs);
+}
+
+// the pale the paused clock is drawn in: the working green, #2F6B3C, 32 percent over white, in 0 to 255
+const PALE = [188.44, 207.64, 192.6];
+const GREEN = [47, 107, 60];
+// an element's computed colour as three numbers in 0 to 255: the browser writes a mixed colour as color(srgb r g b) in 0 to 1
+async function colourOf(page: ComposeCdpPage, selector: string): Promise<number[]> {
+  const text = await page.evaluate(sel => getComputedStyle(document.querySelector("article.box.sel " + sel)!).color, selector);
+  const srgb = /^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(text);
+  if (srgb) return [1, 2, 3].map(i => Number(srgb[i]) * 255);
+  const rgb = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(text);
+  assert.ok(rgb, `an unreadable colour: ${text}`);
+  return [1, 2, 3].map(i => Number(rgb![i]));
+}
+const near = (a: number[], b: number[], tolerance: number) => a.every((v, i) => Math.abs(v - b[i]) <= tolerance);
+
 const round = (n: number) => Math.round(n * 100) / 100;
 const gap = (a: ClockInk, b: ClockInk) => round(b.left - a.right);
 const midY = (ink: ClockInk) => (ink.top + ink.bottom) / 2;
 const mean = (xs: number[]) => xs.reduce((sum, x) => sum + x, 0) / xs.length;
+// How far a clock's gap to the mark before it may stand from the marks' own gap, in px. Two things the face and the screen do
+// that no margin can take out, measured on the Mac and the phone with the clock's spacing as it is:
+// - San Francisco's tabular 1 stands in the middle of a figure's width, so a clock that starts with a 1 stands further from
+//   the mark before it than one that starts with another digit: .88 on the Mac and 1.19 on the phone, against .6 at most for
+//   the other nine. A clock may stand up to ONE_ROOM further from the mark before it when its first digit is a 1.
+// - the marks are drawn on whole CSS pixels (a mark at 72.41 is drawn at 72), so a gap read between two marks, or a mark and
+//   the clock, is up to a pixel off the one the layout gives, as the two marks' own gaps in the same row already differ (23.63
+//   and 24 on the phone). SNAP is that pixel and the half pixel the shapes' edges differ by.
+const ONE_ROOM = 1.4, SNAP = 1.4;
+const leadsWithOne = (text: string) => text.startsWith("1");
 
 let ready = false;
 const opened = new Set<ComposeCdpPage>();
@@ -328,7 +388,8 @@ for (const surface of SURFACES) {
       assert.ok(Math.abs(between[0] - between[1]) <= 0.75, `${say}: the marks' own gaps are ${between}`);
       // and the clock's gap to the cloud is theirs, edge to edge
       const clockGap = gap(marks.dock!, clock!);
-      assert.ok(Math.abs(clockGap - mean(between)) <= 0.6, `${say}: the clock is ${clockGap} from the cloud and the marks ${between} from each other`);
+      const excess = clockGap - mean(between);
+      assert.ok(excess >= -0.6 && excess <= (leadsWithOne(text) ? ONE_ROOM : 0.6), `${say}: the clock is ${clockGap} from the cloud and the marks ${between} from each other`);
       assert.ok(clock!.right < read.bar.right, `${say}: the clock runs out of the bar's right end`);
     }
     } finally { await closeTab(page); }
@@ -405,7 +466,10 @@ for (const surface of SURFACES) {
           assert.deepEqual(items.map(([name]) => name), order, `${say}: the row's order`);
           const gaps = items.slice(1).map(([, ink], i) => gap(items[i][1], ink));
           t.diagnostic(JSON.stringify({ say, own: round(own), gaps, clock: [round(clock!.left), round(clock!.right)] }));
-          for (const g of gaps) assert.ok(Math.abs(g - own) <= 0.9, `${say}: a gap in the row is ${g} and the marks' own is ${round(own)} (${gaps})`);
+          gaps.forEach((g, i) => {
+            const before = items[i + 1][0] === "clock" && leadsWithOne(text);   // the gap on the left of a clock that starts with a 1
+            assert.ok(g - own >= -SNAP && g - own <= (before ? SNAP + ONE_ROOM : SNAP), `${say}: a gap in the row is ${g} and the marks' own is ${round(own)} (${gaps})`);
+          });
           const wanted = mean(items.filter(([name]) => name !== "clock").map(([, ink]) => ink.bottom - ink.top));
           assert.ok(Math.abs((digits!.bottom - digits!.top) - wanted) <= 1.5, `${say}: the digits are ${round(digits!.bottom - digits!.top)} tall and the marks ${round(wanted)}`);
           assert.ok(Math.abs(midY(digits!) - mean(items.filter(([name]) => name !== "clock").map(([, ink]) => midY(ink)))) <= 0.5, `${say}: the digits are not level with the marks`);
@@ -488,4 +552,117 @@ for (const surface of SURFACES) {
       assert.ok(Math.abs(ten.clock.left - nine.clock.left) <= 0.05, `${say}: the clock's left edge moved`);
     } finally { await closeTab(page); }
   });
+
+  // a paused clock is the working clock in a pale green: as tall as the marks, level with them, the marks' own gap from the
+  // cloud, and nothing after the minutes, whatever the last digit
+  test(`${surface.name}: in doing a paused clock is the working clock in a pale green, as tall as the marks and level with them, and has no mark after it`, async t => {
+    if (!ready) return t.skip("no browser on the debugging port");
+    const id = await pausedCard(`Paused clock fit on the ${surface.name}`);
+    const page = await cardOpenAs(id);
+    try {
+      for (const text of ["0:47", "2:42", "12:30", "0:10", "0:11", "0:03", "0:05", "0:06", "0:08", "0:09"]) {
+        await paintClock(page, text);
+        const read = await readBar(page);
+        const say = `${surface.name} paused ${text}`;
+        const { digits, clock, marks } = read;
+        assert.ok(digits && clock && marks.dock && marks.moon && marks.cross, `${say}: a clock and the cloud, the moon and the cross are drawn`);
+        const heights = [marks.dock!, marks.moon!, marks.cross!].map(ink => ink.bottom - ink.top);
+        t.diagnostic(JSON.stringify({ say, digitH: round(digits!.bottom - digits!.top), markH: heights.map(round), digitMid: round(midY(digits!)),
+          gaps: [gap(marks.cross!, marks.moon!), gap(marks.moon!, marks.dock!), gap(marks.dock!, clock!)] }));
+        assert.ok(Math.abs((digits!.bottom - digits!.top) - mean(heights)) <= 0.5,
+          `${say}: the digits are ${round(digits!.bottom - digits!.top)} tall and the marks ${round(mean(heights))} on the mean`);
+        const level = mean([marks.dock!, marks.moon!, marks.cross!].map(midY));
+        assert.ok(Math.abs(midY(digits!) - level) <= 0.45, `${say}: the digits' middle stands ${round(midY(digits!) - level)} from the marks'`);
+        const between = [gap(marks.cross!, marks.moon!), gap(marks.moon!, marks.dock!)];
+        const clockGap = gap(marks.dock!, clock!);
+        const excess = clockGap - mean(between);
+        assert.ok(excess >= -0.6 && excess <= (leadsWithOne(text) ? ONE_ROOM : 0.6), `${say}: the clock is ${clockGap} from the cloud and the marks ${between} from each other`);
+        // nothing after the minutes: the clock's ink ends with its last digit
+        assert.ok(Math.abs(clock!.right - digits!.right) <= 0.05, `${say}: the clock ends at ${round(clock!.right)} and its digits at ${round(digits!.right)}`);
+        assert.ok(clock!.right < read.bar.right, `${say}: the clock runs out of the bar's right end`);
+        // the pale green, and the colon steady in it
+        const ink = await colourOf(page, ".cardspin");
+        assert.ok(near(ink, PALE, 2), `${say}: the clock is drawn in ${ink.map(round)}, and the pale green is ${PALE}`);
+        assert.ok(near(await colourOf(page, ".cardspin .colon"), PALE, 2), `${say}: the colon is not steady in the pale green`);
+      }
+      const after = await page.evaluate(() => {
+        const spin = document.querySelector("article.box.sel .cardspin")!;
+        return { content: getComputedStyle(spin, "::after").content, text: spin.textContent, label: spin.getAttribute("aria-label") };
+      });
+      assert.ok(after.content === "none" || after.content === "normal", `${surface.name}: the paused clock has an ::after of ${after.content}`);
+      assert.equal(after.text, "0:09", `${surface.name}: the clock holds only its time`);
+      assert.equal(after.label, "Paused", `${surface.name}: a screen reader is told the pause`);
+      await live({ cards: [] });
+    } finally { await closeTab(page); }
+  });
+
+  // pausing changes the clock's colour and nothing else: with the pause taken off the same clock, every mark, the clock's edges and
+  // the digits stand where they stood, and the working clock is the app's green whole
+  test(`${surface.name}: a clock that pauses changes colour alone, so no mark and no edge of it moves`, async t => {
+    if (!ready) return t.skip("no browser on the debugging port");
+    const id = await pausedCard(`Paused clock keeps its place on the ${surface.name}`);
+    const page = await cardOpenAs(id);
+    try {
+      for (const text of ["2:42", "12:34"]) {
+        await paintClock(page, text);
+        const paused = { places: await placesOf(page), colour: await colourOf(page, ".cardspin"), read: await readBar(page) };
+        assert.ok(near(paused.colour, PALE, 2), `${surface.name} ${text}: paused, the clock is ${paused.colour.map(round)}`);
+        await page.evaluate(() => document.querySelector("article.box.sel .cardspin")!.classList.remove("paused"));
+        await settle(100);
+        const working = { places: await placesOf(page), colour: await colourOf(page, ".cardspin"), read: await readBar(page) };
+        assert.ok(near(working.colour, GREEN, 2), `${surface.name} ${text}: working, the clock is ${working.colour.map(round)}`);
+        for (const name of ["cross", "moon", "dock", "sun", "clock"] as const) {
+          assert.ok(Math.abs(paused.places[name].left - working.places[name].left) <= 0.05 && Math.abs(paused.places[name].right - working.places[name].right) <= 0.05,
+            `${surface.name} ${text}: the ${name} moved when the clock paused: ${JSON.stringify(paused.places[name])} against ${JSON.stringify(working.places[name])}`);
+        }
+        const [p, w] = [paused.read, working.read];
+        assert.ok(p.digits && w.digits && p.clock && w.clock, `${surface.name} ${text}: the digits are drawn working and paused`);
+        for (const edge of ["left", "right", "top", "bottom"] as const) {
+          assert.ok(Math.abs(p.digits![edge] - w.digits![edge]) <= 0.2, `${surface.name} ${text}: the digits' ${edge} edge moved from ${round(w.digits![edge])} to ${round(p.digits![edge])}`);
+        }
+        await page.evaluate(() => document.querySelector("article.box.sel .cardspin")!.classList.add("paused"));
+      }
+      await live({ cards: [] });
+    } finally { await closeTab(page); }
+  });
+
+  for (const section of ["docked", "deferred", "done"] as const) {
+    test(`${surface.name}: in ${section} the paused clock stands in its chip's seat, pale, and every gap in the row is the marks' own gap`, async t => {
+      if (!ready) return t.skip("no browser on the debugging port");
+      const id = await pausedCard(`Paused clock in ${section} on the ${surface.name}`);
+      const page = await cardOpenAs(id);
+      try {
+        await paintClock(page, "2:42");
+        const doing = await readBar(page);
+        assert.ok(doing.marks.dock && doing.marks.moon && doing.marks.cross, `${surface.name}: the marks are drawn in doing`);
+        const own = mean([gap(doing.marks.cross!, doing.marks.moon!), gap(doing.marks.moon!, doing.marks.dock!)]);
+        await inSection(page, section);
+        const seat = { docked: "dock", deferred: "moon", done: "cross" }[section] as Mark;
+        const order: (Mark | "clock")[] = (["cross", "moon", "dock", "sun"] as Mark[]).map(name => name === seat ? "clock" : name);
+        for (const text of ["0:47", "2:42", "12:30"]) {
+          await paintClock(page, text);
+          const read = await readBar(page);
+          const say = `${surface.name} ${section} paused ${text}`;
+          const { digits, clock, marks } = read;
+          assert.ok(digits && clock, `${say}: a clock is drawn`);
+          const items: [Mark | "clock", ClockInk][] = [["clock", clock!]];
+          for (const [name, ink] of Object.entries(marks) as [Mark, ClockInk][]) if (name !== seat) items.push([name, ink]);
+          items.sort((a, b) => a[1].left - b[1].left);
+          assert.deepEqual(items.map(([name]) => name), order, `${say}: the row's order`);
+          const gaps = items.slice(1).map(([, ink], i) => gap(items[i][1], ink));
+          t.diagnostic(JSON.stringify({ say, own: round(own), gaps, clock: [round(clock!.left), round(clock!.right)] }));
+          gaps.forEach((g, i) => {
+            const before = items[i + 1][0] === "clock" && leadsWithOne(text);   // the gap on the left of a clock that starts with a 1
+            assert.ok(g - own >= -SNAP && g - own <= (before ? SNAP + ONE_ROOM : SNAP), `${say}: a gap in the row is ${g} and the marks' own is ${round(own)} (${gaps})`);
+          });
+          const wanted = mean(items.filter(([name]) => name !== "clock").map(([, ink]) => ink.bottom - ink.top));
+          assert.ok(Math.abs((digits!.bottom - digits!.top) - wanted) <= 1.5, `${say}: the digits are ${round(digits!.bottom - digits!.top)} tall and the marks ${round(wanted)}`);
+          assert.ok(Math.abs(midY(digits!) - mean(items.filter(([name]) => name !== "clock").map(([, ink]) => midY(ink)))) <= 0.5, `${say}: the digits are not level with the marks`);
+          assert.ok(clock!.left > read.bar.left && clock!.right < read.bar.right, `${say}: the clock leaves the bar`);
+          assert.ok(near(await colourOf(page, ".cardspin"), PALE, 2), `${say}: the clock is not pale`);
+        }
+        await live({ cards: [] });
+      } finally { await closeTab(page); }
+    });
+  }
 }

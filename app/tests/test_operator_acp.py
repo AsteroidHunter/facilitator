@@ -83,6 +83,11 @@ of the board on a free port in a /tmp folder, never 8877.
             later update lacking a field never loses what an earlier one gave; a request
             takes the remembered call's, else its own toolCall's, and its reason from
             _meta.jetbrains.air.permission.description
+  nothing   a turn whose whole last message is "Nothing to post" (trimmed, any case, no other word in
+            it; code marks, bold or quotes around it and a full stop after it are read the same) has no
+            message: Turn.last_message gives "", whether the turn answers a card, a
+            reminder or a message about work that ended, from the Claude agent or Codex; any other
+            text with those words in it is a message, and an earlier message is no answer
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
@@ -437,6 +442,50 @@ class Client(FakeAgent):
         self.assertEqual((turn.usage["used"], turn.usage["size"]), (1234, 200000))
         self.assertEqual(seen, ["agent_message_chunk", "tool_call", "agent_message_chunk",
                                 "agent_message_chunk", "usage_update"])
+
+    def test_a_turns_whole_last_message_of_nothing_to_post_is_no_message(self):
+        def turn(*texts, ids=True):
+            made = acp.Turn()
+            for n, text in enumerate(texts):
+                update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+                if ids:
+                    update["messageId"] = "m%d" % n
+                made.add(update)
+            made.stop_reason = "end_turn"
+            return made
+        self.assertEqual(acp.NOTHING_TO_POST, "Nothing to post")
+        for text in ("Nothing to post", "  nothing TO post\n", "NOTHING TO POST", "\n\nNothing to post  ",
+                     "Nothing to post.", "`Nothing to post`", "**Nothing to post.**", '"Nothing to post"',
+                     "Nothing to\npost"):
+            with self.subTest(text):
+                self.assertEqual(turn(text).last_message(), "")
+        # an earlier message of the turn is no answer when the last says nothing
+        self.assertEqual(turn("The study is done.", "Nothing to post").last_message(), "")
+        # Codex's adapter sends its messages with no id too
+        self.assertEqual(turn("Nothing to post", ids=False).last_message(), "")
+        self.assertEqual(turn("Nothing to ", "post", ids=False).last_message(), "")     # chunks of one message
+        # anything else in the message is a message, and it is posted as written
+        for text in ("Nothing to post, the card shows it", "Nothing new to post", "Nothing to post!",
+                     "Nothing to post\n\nThe result is on the card.", "Nothing", "Nothing to post Nothing to post",
+                     "Nothing to posts", "No. Nothing to post", "The run was clean. Nothing to post."):
+            with self.subTest(text):
+                self.assertEqual(turn(text).last_message(), text)
+        # the phrase earlier in the turn, and words after it, are the words after it
+        self.assertEqual(turn("Nothing to post", "Found it.").last_message(), "Found it.")
+        self.assertEqual(turn("Nothing to post", "  ").last_message(), "")
+        self.assertEqual(turn().last_message(), "")
+        # a cycle of the agent's own (the turn Claude Code runs to hand a worker's report back) is read the same
+        cycle = acp.Cycle()
+        cycle.add({"sessionUpdate": "agent_message_chunk", "messageId": "c1",
+                   "content": {"type": "text", "text": "Nothing to post"}})
+        self.assertEqual(cycle.last_message(), "")
+
+    def test_a_stand_in_agent_that_answers_nothing_to_post_gives_a_turn_with_no_message(self):
+        client = self.client(FAKE_ACP_REPLY="Nothing to post")
+        turn = client.prompt("Card c1: a title\n\nMessage from the person:\nhello there")
+        self.assertEqual(turn.stop_reason, "end_turn")
+        self.assertEqual([m["text"] for m in turn.messages], ["Let me look.", "Nothing to post"])
+        self.assertEqual(turn.last_message(), "")
 
     def limits(self, *infos, **env):
         """Run one turn that sends these rate_limit_info objects, with the limits file named, and say what it holds."""
@@ -1898,7 +1947,9 @@ class Prompt(unittest.TestCase):
     def test_a_card_or_a_message_sent_again_after_its_turn_was_folded_says_so_under_its_first_lines(self):
         note = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
                 "and card m3 got no answer from you there, since only a turn's last message is posted, on its last "
-                "card. Answer it now; your last message in this turn is posted on card m3.")
+                "card. Answer it now; your last message in this turn is posted on card m3. If you have nothing new "
+                "for the person, such as a result the card already shows, answer with exactly Nothing to post and "
+                "nothing else: nothing is posted.")
         self.assertEqual(cards.folded_text("Card m3: Title\n\nMessage from the person:\nhi", "m3"),
                          "Card m3: Title\n\n" + note + "\n\nMessage from the person:\nhi")
         late = cards.late_text("m3", [("alpha", "completed")])

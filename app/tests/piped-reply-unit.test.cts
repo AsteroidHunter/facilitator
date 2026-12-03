@@ -529,9 +529,10 @@ test("the answer's fade ends on the top of the row's line on a board drawn small
   const reply = { getBoundingClientRect: () => ({ bottom: 800 * 0.87 }) };
   const wrap = { getBoundingClientRect: () => ({ top: (800 - 398) * 0.87 }) };
   assert.ok(423 - context.boxBand(reply, wrap) > 50);
-  // the band written for the mask takes the stage's scale; the snap's own reading is as it was
+  // the band written for the mask takes the stage's scale, and so does the snap's own reading,
+  // which counts the room in the answer's own pixels
   assert.match(fn("watchBand"), /sentBand\(el, boxBand\(el\.replyview, el\.pendwrap, 0, stageScale \|\| 1\) \+ waitAir\(el\)\)/);
-  assert.match(fn("snapCard"), /boxBand\(view, el\.pendwrap, seat\) - answH/);
+  assert.match(fn("snapCard"), /boxBand\(view, el\.pendwrap, seat, S\)/);
 });
 
 // ---- the brace ------------------------------------------------------------------------
@@ -598,17 +599,18 @@ test("the brace is a { to a response on the card's right and a } to one on its l
   const least = 2 * (CLEAR + STROKE / 2 + BRACE.dash);
   assert.equal(brace.pipeBrace(card, { left: 973 + least - 1, top: 90, width: 400, height: 300 }, "right", most, opts), null);
   assert.ok(brace.pipeBrace(card, { left: 973 + least + 1, top: 90, width: 400, height: 300 }, "right", most, opts));
-  // it is drawn in the card's edge colour as the box's line is, dashed 6 long with gaps of 4 as the
+  // it is drawn in the board's hairline ink (--line), the colour the card's edge was before the card
+  // became a clean sheet (its edge is clear now, so its colour would draw nothing), dashed 6 long with gaps of 4 as the
   // box's two lines were, at half the box's line's width, from the response's own first line and
   // line of words, clear of both boxes
   const draw = fn("pipeLine");
-  assert.match(draw, /borderTopColor/);
+  assert.match(draw, /getComputedStyle\(document\.querySelector\("main"\)\)\.getPropertyValue\("--line"\)\.trim\(\)/);
+  assert.doesNotMatch(draw, /borderTopColor/, "the brace reads the card's clear edge");
   assert.match(draw, /stroke-dasharray="' \+ BRACE\.dash \+ ' ' \+ BRACE\.space/);
   assert.equal(JSON.stringify(BRACE), JSON.stringify({ share: 52 / 488, dash: 6, space: 4 }), "the brace's own numbers moved");
   assert.match(draw, /stroke-width="' \+\s*PIPE_STROKE \+/);
   assert.equal(STROKE, LINE.width / 2, "half the box's line");
   assert.equal(STROKE, 2 / 3);
-  assert.match(fn("magicLine"), /stroke-width="' \+ LINE\.width \+/, "the box's own line keeps its width");
   assert.ok(!/accent|purple|#[0-9a-f]{3,6}/i.test(draw), "no colour of its own");
   // its top arm at the top of the response's first line, as the place reads it (pipeLevel),
   // with the words' scroll taken back, and in by the corner with no words
@@ -827,8 +829,8 @@ test("the brace's top is the tops of the first line's tall letters, in the type 
 });
 
 // ---- coming and going ------------------------------------------------------------------
-test("the response comes, rises and sinks by the magic box's own steps and curve, a little quicker than the box", () => {
-  // both boxes on one clock, through the steps cut out of the page
+test("the response comes, rises and sinks by the rise's steps and curve, over less than the second the magic box's used to take", () => {
+  // the response on one clock, through the steps cut out of the page
   const clock = { t: 0 }, asked = new Map<number, (t: number) => void>();
   let next = 1;
   const fake: () => PipedReplyFakeEl = () => {
@@ -842,8 +844,8 @@ test("the response comes, rises and sinks by the magic box's own steps and curve
   const RISE_MS = Number(cut("const RISE_MS = ", ",").slice("const RISE_MS = ".length));
   assert.ok(PIPE_MS >= 400 && PIPE_MS <= 0.7 * RISE_MS, `quicker than the box, and still a motion: ${PIPE_MS} against ${RISE_MS}`);
   assert.match(HTML, /ground: document\.getElementById\("pipeground"\), id: null, raw: null, ms: PIPE_MS,/);
-  const MB = box(), PIPE: PipedReplyRiseBox & { ground: { style: Record<string, string> }; ms: number } = { ...box(), ground: { style: {} }, ms: PIPE_MS };
-  const context = vm.createContext({ MB, PIPE, performance: { now: () => clock.t },
+  const PIPE: PipedReplyRiseBox & { ground: { style: Record<string, string> }; ms: number } = { ...box(), ground: { style: {} }, ms: PIPE_MS };
+  const context = vm.createContext({ PIPE, performance: { now: () => clock.t },
     requestAnimationFrame: cb => { asked.set(next, cb); return next++; }, cancelAnimationFrame: id => asked.delete(id) } satisfies PipedReplyFrames);
   vm.runInContext(cut("const RISE_MS = ", "\n") + "\n" + cut("function riseEase(", "\n") + "\n" +
     ["magicRiseSet", "magicRise", "magicRiseStep", "magicRiseStop", "boxCome", "boxRise", "boxBack", "boxSink"].map(fn).join(""), context);
@@ -852,35 +854,32 @@ test("the response comes, rises and sinks by the magic box's own steps and curve
   const look: (b: PipedReplyRiseBox) => unknown[] = b => [b.el.style.props["--rise"], b.line.style.opacity, b.el.classList.contains("rising")];
   const at = (ms: number, i: number) => ease(Math.min(1, Math.max(0, i * (1000 / 60) / ms)));
   const on = (b: PipedReplyRiseBox, v: number) => Math.abs(Number(b.el.style.props["--rise"]) - v) < 2e-4;
-  // new on the page: flat, then risen, each over its own time on the one curve
-  for (const b of [MB, PIPE]) { context.boxCome(b, 0); b.el.classList.add("on"); context.boxRise(b); }
+  // new on the page: flat, then risen, over its own time on the one curve
+  for (const b of [PIPE]) { context.boxCome(b, 0); b.el.classList.add("on"); context.boxRise(b); }
   assert.deepEqual(look(PIPE), ["0.0000", "0.0000", true]);
   for (let i = 1; i <= 70; i++) {
     frame();
     assert.ok(on(PIPE, at(PIPE_MS, i)), `frame ${i}`);
-    assert.ok(on(MB, at(RISE_MS, i)), `the box, frame ${i}`);
     assert.equal(PIPE.line.style.opacity, PIPE.el.style.props["--rise"], "its brace with it");
     assert.equal(PIPE.ground.style.opacity, PIPE.el.style.props["--rise"], "the patch of board under it with it");
   }
-  assert.deepEqual(look(MB), ["1.0000", "1.0000", false]);
   assert.deepEqual(look(PIPE), ["1.0000", "1.0000", false]);
-  // put away: each sinks on the same curve over its own time and then goes
-  const gone = { MB: -1, PIPE: -1 };
+  // put away: it sinks on the same curve over its own time and then goes
+  const gone = { PIPE: -1 };
   let f = 0;
-  context.boxSink(MB, () => { gone.MB = f; });
   context.boxSink(PIPE, () => { gone.PIPE = f; });
   for (f = 1; f <= 70; f++) {
     frame();
     if (gone.PIPE < 0) assert.ok(on(PIPE, at(PIPE_MS, PIPE_MS / (1000 / 60) - f)), `sinking, frame ${f}`);
   }
   const frames: (ms: number) => number = ms => Math.ceil(ms / (1000 / 60));
-  assert.ok(Math.abs(gone.PIPE - frames(PIPE_MS)) <= 1 && Math.abs(gone.MB - frames(RISE_MS)) <= 1, `each gone on its own time: ${JSON.stringify(gone)}`);
-  // wanted again while it sinks, each rises back from where it is; one not on screen just goes
-  for (const b of [MB, PIPE]) { b.rise.t = 1; context.boxSink(b, () => {}); }
+  assert.ok(Math.abs(gone.PIPE - frames(PIPE_MS)) <= 1, `gone on its own time: ${JSON.stringify(gone)}`);
+  // wanted again while it sinks, it rises back from where it is; one not on screen just goes
+  for (const b of [PIPE]) { b.rise.t = 1; context.boxSink(b, () => {}); }
   for (let i = 0; i < 12; i++) frame();
   const low = Number(PIPE.el.style.props["--rise"]);
   assert.ok(low > 0.3 && low < 1, "part way down");
-  for (const b of [MB, PIPE]) context.boxBack(b);
+  for (const b of [PIPE]) context.boxBack(b);
   const back: number[] = [];
   for (let i = 0; i < 70; i++) { frame(); back.push(Number(PIPE.el.style.props["--rise"])); }
   assert.ok(back[0] >= low && back.every((v, i) => !i || v >= back[i - 1]) && back.at(-1) === 1, "back up from where it was");
@@ -888,11 +887,10 @@ test("the response comes, rises and sinks by the magic box's own steps and curve
   PIPE.el.style.visibility = "hidden";
   context.boxSink(PIPE, () => off++);
   assert.equal(off, 1, "hidden, it just goes");
-  // and both paths go through those steps: the box's and the response's, and the response has no rise of its own
-  assert.match(fn("magicLoad"), /boxCome\(MB, t\);/);
-  assert.match(fn("magicPlace"), /boxRise\(MB\);/);
-  assert.match(fn("magicSink"), /boxSink\(MB, magicOff\);/);
-  assert.match(fn("magicSync"), /boxBack\(MB\);/);
+  // the response goes through those steps and the magic box no longer does: it comes and goes as a popover does
+  // (magic-box-unit.test.cts), so nothing of its own calls the rise
+  for (const name of ["magicLoad", "magicPlace", "magicSink", "magicSync", "magicOff", "magicBig"])
+    assert.ok(!/boxCome\(MB|boxRise\(MB|boxSink\(MB|boxBack\(MB|magicRise\(|magicRiseSet\(|magicRiseStop\(|"rising"/.test(fn(name)), name + " moves the magic box by the rise");
   assert.match(fn("pipeSync"), /boxCome\(PIPE, 0\);[\s\S]*boxBack\(PIPE\);/);
   assert.match(fn("pipePlace"), /boxRise\(PIPE\);/);
   assert.match(fn("pipeSink"), /boxSink\(PIPE, pipeOff\);/);
@@ -1163,11 +1161,10 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   // every rule that places and dresses the box is the pipe's too, word for word
   const both = ":is(#magicbox, #pipebox)";
   for (const sel of [both, "body.focus " + both + ".on", both + ".held", "body.lowered " + both + ".on"]) rule(sel);
-  assert.ok(style.includes("\n  :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);"));
+  assert.ok(style.includes("\n  :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);"));
   assert.match(rule(both + ".held"), /opacity:1/);
-  // the box's look as it rises is the box's alone
-  for (const sel of ["#magicbox.rising", "#magicbox.rising.held", "#magicbox.rising > *"]) rule(sel);
-  assert.match(rule("#magicbox.rising > *"), /^opacity:var\(--rise\)$/);
+  // the box has no rise of its own now (it comes and goes as a popover does), and the pipe's is not borrowed from it
+  assert.ok(!/#magicbox\.rising/.test(style), "the box still has a rise");
   assert.ok(!/#pipebox\)?\.rising(\.held)? > \*|:is\(#magicbox, #pipebox\)\.rising/.test(style), "nothing of the box's rise is the pipe's");
   // its own rules: its look, whole, its shadow, and its rise as a whole
   const own = style.match(/\n  #pipebox[^{]*\{[^}]*\}/g) || [];
@@ -1177,7 +1174,7 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   assert.match(rule("#pipebox"), /^opacity:1;/, "never faded as the box is while the card holds the keys");
   // and no edge on its sides: its face the board's own paper, whatever colour the board is
   assert.match(rule("#pipebox"), /^opacity:1; background:var\(--paper\);/);
-  assert.match(HTML, /document\.body\.style\.setProperty\("--paper", pick\.value\);/, "the board's colour is the paper's");
+  assert.match(HTML, /document\.body\.style\.setProperty\("--paper", globalThis\.BOARD_BGCOLOR_DEFAULT\);/, "the board's colour is the paper's");
   assert.equal(rule("#pipebox.rising"), "--rise:0; transition:none; opacity:var(--rise)", "it comes and goes as a whole on the box's --rise");
   assert.ok(!own.join("").match(/transform|--shade-unselected/), "no motion or fade of its own");
   // its shadow: the box's own two, each layer pulled in at the sides by half again its blur,
@@ -1187,10 +1184,12 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
     assert.ok(n, "a layer " + l);
     return { y: +n[1], blur: +n[2], spread: +(n[3] || 0), a: n[4] };
   });
-  const vars = style.match(/\n  body\.focus\{--shade-raised:([^;]*);\s*--shade-lighter:([^;]*);/);
+  const sheetShadow = (name: string) => read("card-tokens.css").match(new RegExp("\n  " + name + ":([^;]*);"))![1].trim();
+  const named = style.match(/\n  body\.focus\{--shade-raised:var\((--sheet)\);\s*--shade-lighter:var\((--sheet-quiet)\);/);
+  const vars = ["", sheetShadow(named![1]), sheetShadow(named![2])];
   const reach: (ls: PipedReplyShadow[]) => { top: number; foot: number; side: number } = ls => ({ top: Math.max(...ls.map(l => l.blur + l.spread - l.y)), foot: Math.max(...ls.map(l => l.blur + l.spread + l.y)),
     side: Math.max(...ls.map(l => l.blur + l.spread)) });
-  for (const [mine, box] of [[rule("#pipebox"), vars![2]], [rule("#pipebox.held"), vars![1]]]) {
+  for (const [mine, box] of [[rule("#pipebox"), vars[2]], [rule("#pipebox.held"), vars[1]]]) {
     const ls = layers(mine.match(/box-shadow:([^;]*)$/)![1]), theirs = layers(box);
     assert.equal(ls.length, 4, "a layer for the top and one for the foot, for each of the box's two");
     assert.ok(reach(ls).side <= 0 && ls.every(l => l.blur + l.spread <= -l.blur / 2), "nothing past the sides");

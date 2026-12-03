@@ -845,11 +845,11 @@ test("a timed spinner stands in the frame's cell, takes its own section's seat, 
 
 test("the card's clock is the app's working green, in tabular digits as tall as the marks, and fades in and out with the spinner", () => {
   assert.match(rule(".cardspin.timed"), /color:var\(--green\)/);
-  assert.match(rule(".cardspin.timed"), /font:600 var\(--clock-size, calc\(var\(--cardspin-s\) \* \.9\)\)\/var\(--cardspin-s\) var\(--mono\)/);
+  assert.match(rule(".cardspin.timed"), /font:600 var\(--clock-size, calc\(var\(--cardspin-s\) \* \.9\)\)\/var\(--cardspin-s\) var\(--sans\)/);
   assert.match(rule(".cardspin.timed"), /font-variant-numeric:tabular-nums/);
-  // the digits are the mean drawn height of the cloud, the moon and the cross, over the face's digit height
+  // the digits are drawn .96 of the marks' size (9.6 px at --bar-mark 10, the phone's .985 of it), over the face's digit height
   const bar = /\.topbar\{\s*([^}]*)\}/.exec(SHEET.replace(/\/\*[\s\S]*?\*\//g, ""))![1];
-  assert.match(bar, /--clock-digit-h:calc\(var\(--bar-mark\) \* \.925\); --clock-size:calc\(var\(--clock-digit-h\) \/ \.745\);/);
+  assert.match(bar, /--clock-digit-h:calc\(var\(--bar-mark\) \* \.96\); --clock-size:calc\(var\(--clock-digit-h\) \/ \.745\);/);
   // the marks' own unit has a name of its own: --u is the page's pixel, which the phone's history count is sized in
   assert.doesNotMatch(bar, /(^|[;\s])--u:/, "the bar takes the page's own pixel, --u, from everything it holds");
   // in Doing the off sun's seat, a white square at the off fade drawn after the spinner, would
@@ -881,7 +881,10 @@ for (const [name, sheet] of Object.entries(colonSheets)) {
     // no fade, no keyframes, no transition: the switch is a step
     assert.doesNotMatch(body, /clockcolon/, "no keyframes fade the colon any more");
     const colonRules = [...body.matchAll(/([^{}]*\.colon[^{}]*)\{([^{}]*)\}/g)].map(m => [m[1].trim(), m[2].trim()]);
-    assert.deepEqual(colonRules.map(r => r[0]), [".colon.off", ".colon.off"], "the colon has its off look and the reduced-motion rule, and no other");
+    // and, in the sheet the paused card's look is in, the paused ticket's and the paused clock's colon standing whole (card-tokens.css)
+    const steady = /\.trow\.working\.paused \.colon\.off, \.cardspin\.timed\.paused \.colon\.off/;
+    assert.deepEqual(colonRules.map(r => r[0]).filter(r => !steady.test(r)), [".colon.off", ".colon.off"], "the colon has its off look and the reduced-motion rule, and no other but the paused card's steady one");
+    assert.ok(colonRules.map(r => r[0]).filter(r => steady.test(r)).length <= 1);
     for (const [, declarations] of colonRules) assert.doesNotMatch(declarations, /animation|transition|opacity|width|margin|padding|font|letter-spacing|display|visibility/,
       "only the colour changes, so the colon keeps its room");
   });
@@ -896,6 +899,274 @@ test("a ticket's clock keeps the ticket's own ink, and green is the card's top a
   const greens = rules.filter(([, body]) => /var\(--green\)/.test(body)).map(([sel]) => sel);
   assert.ok(greens.includes(".cardspin.timed"));
   assert.equal(greens.filter(sel => /\.tage|\.tmeta|\.colon/.test(sel)).length, 0, "no rule makes a ticket's time or the colon green");
+});
+
+// ---- a paused card ------------------------------------------------------------------------
+// a handoff stops a card's workers for a moment, and the new conversation takes the work up by itself. the card
+// stays green, its clock stands still (greenStop, which the board sets with greenPaused), and the pages draw a
+// ticket at rest: a working row with the class "paused", the clock in its time slot in the same form as ever
+// ("0:10", never "10m"), and no light across it. the pause and the wake fade by the classes "pausing" and
+// "waking", for a card seen working on the list's last draw, and never on a first draw
+const { ticketPaused } = sandbox;
+const paused = (id: string, extra: Partial<BoardBox> = {}) =>
+  working(id, { greenTs: START - 10 * MIN, greenStop: START, greenPaused: START, ...extra });
+const classesOf = (row: FakeElement) => row.className.split(/\s+/);
+
+test("ticketPaused is a green card the board says is paused, and no other", () => {
+  assert.equal(ticketPaused(paused("pz1")), true);
+  assert.equal(ticketPaused(working("pz2", { greenTs: START })), false, "a green card the board has not paused");
+  assert.equal(ticketPaused(paused("pz3", { greenPaused: 0 })), false, "0 is the board's not paused");
+  assert.equal(ticketPaused(paused("pz4", { bg: false, state: "yours", ball: "you" })), false, "a card that does not work is never paused");
+  assert.equal(ticketPaused(paused("pz5", { done: true, state: "done", bg: true })), true, "a card put away while it works is paused too");
+});
+
+for (const where of ["desktop", "phone"] as const) {
+  test(`${where}: a paused row is a working row at rest, its clock standing still in the form it had, with no light across it`, () => {
+    at(0);
+    const row0 = PAINT[where]([paused("pr1")], where === "desktop" ? [] : undefined).find(r => r.dataset.id === "pr1")!;
+    const names = classesOf(row0);
+    assert.ok(names.includes("working") && names.includes("paused"), "working stays, so every working rule stays");
+    assert.ok(!names.includes("sweep"), "no light, even for a card that was not green at the last draw");
+    assert.ok(!names.includes("pausing") && !names.includes("waking"), "a first draw plays no fade");
+    const slot = find(row0, "tage")!;
+    assert.equal(slot.textContent, "0:10");
+    assert.ok(colonOf(slot), "the clock keeps its colon as an element of its own");
+    // an hour on, the clock still reads what it stood at when the card was paused
+    at(MIN * 60);
+    assert.equal(age(where, paused("pr1")), "0:10", "held, not counting");
+    // the card that is not paused counts on
+    assert.equal(age(where, working("pr2", { greenTs: START - 10 * MIN })), "1:10");
+    assert.ok(!classesOf(PAINT[where]([working("pr3", { greenTs: START })]).find(r => r.dataset.id === "pr3")!).includes("paused"));
+  });
+}
+
+// the Mac's painter told what was drawn last: the cards green and the cards paused at the list's last draw
+// (greenBefore and pausedBefore, which renderCarousel sets after each draw), and with the page's real fade
+function pausePainter() {
+  const [paint, last] = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
+    "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
+    "select", "onFold", "unfoldTicket", "questionRows", "questionNode", "agentShown", "settledShown", "pauseRowMotion",
+    `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return [paintTicketPane, (green, held) => { greenBefore = green; pausedBefore = held; }];`,
+  )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, clockText, () => "todo", "none", null, testReady,
+    appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown, sandbox.pauseRowMotion);
+  return (pool: Partial<BoardBox>[], green: string[] | null, held: string[] | null) => {
+    last(green && new Set(green), held && new Set(held));
+    const pane = new FakeElement("div");
+    paint(pane, pool, "todo");
+    return pane.children;
+  };
+}
+
+test("desktop: a row fades out its green as its card pauses and back as the work carries on, once, and never on a first draw", () => {
+  at(0);
+  const draw = pausePainter();
+  const rowOf = (b: Partial<BoardBox>, green: string[] | null, held: string[] | null) => draw([b], green, held).find(r => r.dataset.id === b.id)!;
+  timeouts.clear();
+  // pausing: green at the last draw, not paused then, paused now
+  const pausing = rowOf(paused("fz1"), ["fz1"], []);
+  assert.ok(classesOf(pausing).includes("pausing") && classesOf(pausing).includes("paused") && classesOf(pausing).includes("working"));
+  const [timer] = pending();
+  assert.ok(timer && timer.ms >= 1100, "the class is taken off once the fades, which run 1053 ms at the longest, have");
+  timeouts.clear(); timer.fn();
+  assert.ok(!classesOf(pausing).includes("pausing") && classesOf(pausing).includes("paused"), "the fades over, the row rests");
+  // none on the list's first draw, for a card already paused, for one not green before, or after a project switch
+  for (const [what, green, held] of [["a first draw", null, null], ["already paused", ["fz2"], ["fz2"]], ["not green at the last draw", [], []]] as const) {
+    const row0 = rowOf(paused("fz2"), green as string[] | null, held as string[] | null);
+    assert.ok(!classesOf(row0).includes("pausing"), what);
+    assert.equal(pending().length, 0, what + ": no timer");
+  }
+  // waking: paused at the last draw, green and not paused now
+  const waking = rowOf(working("fz3", { greenTs: START - 600 }), ["fz3"], ["fz3"]);
+  assert.ok(classesOf(waking).includes("waking") && classesOf(waking).includes("working") && !classesOf(waking).includes("paused"));
+  assert.ok(!classesOf(waking).includes("sweep"), "the work carrying on is no new green: no light");
+  timeouts.clear();
+  // a paused card that stopped working (a reply came) is no waking: it is a plain row of its new colour
+  const yours = rowOf({ id: "fz4", title: "A card", project: "lane", ball: "you", replies: 1, agentTs: START - 600, ts: START - 600, pending: 0, pendingStamps: [], state: "yours" } as Partial<BoardBox>, ["fz4"], ["fz4"]);
+  assert.ok(!classesOf(yours).includes("waking") && !classesOf(yours).includes("working"));
+  assert.equal(pending().length, 0);
+  // a sweep still plays for a card turning green that is not paused
+  assert.ok(classesOf(rowOf(working("fz5", { greenTs: START }), [], [])).includes("sweep"));
+  timeouts.clear();
+});
+
+test("desktop: the cards paused at a draw are the cards the board says are paused, drawn after the list's green", () => {
+  const board = HTML.desktop.slice(HTML.desktop.indexOf("function renderCarousel("));
+  assert.match(board, /greenBefore = new Set\(state\.boxes\.filter\(b => ticketGreen\(b\)\)\.map\(b => b\.id\)\);\s*pausedBefore = new Set\(state\.boxes\.filter\(b => ticketPaused\(b\)\)\.map\(b => b\.id\)\);/);
+});
+
+// the phone's painter, kept across draws so a row is toggled in place, as the page does. tickets is the list's
+// element: only the list that is out and still (drawer-settled) fades
+function phonePainter() {
+  const tickets = { classList: { contains: (name: string) => name === "drawer-settled" && settled } };
+  let settled = true;
+  const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
+    "spinGlyph", "clockText", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
+    "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
+    "agentShown", "settledShown", "tickets", "pauseRowMotion",
+    `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
+  )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, clockText, "none", testReady, appendOmniRowArt, noop,
+    noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown,
+    tickets, sandbox.pauseRowMotion);
+  const pane = new FakeElement("div");
+  return {
+    draw: (pool: Partial<BoardBox>[]) => { paint(pane, pool, "todo", noop); return pane.children; },
+    settle: (on: boolean) => { settled = on; },
+  };
+}
+
+test("phone: a row is paused and woken in place, fading only while the list is out and still", () => {
+  at(0);
+  timeouts.clear();
+  const phone = phonePainter();
+  const green = (extra: Partial<BoardBox> = {}) => working("ph1", { greenTs: START - 10 * MIN, ...extra });
+  const row0 = phone.draw([green()])[0];
+  assert.ok(classesOf(row0).includes("working") && !classesOf(row0).includes("paused"));
+  const paused1 = phone.draw([green({ greenStop: START, greenPaused: START })])[0];
+  assert.equal(paused1, row0, "the same row, toggled in place");
+  assert.ok(classesOf(row0).includes("working") && classesOf(row0).includes("paused") && classesOf(row0).includes("pausing"));
+  const [timer] = pending();
+  assert.ok(timer && timer.ms >= 1100);
+  timeouts.clear(); timer.fn();
+  assert.ok(!classesOf(row0).includes("pausing") && classesOf(row0).includes("paused"));
+  assert.equal(phone.draw([green({ greenStop: START, greenPaused: START })])[0], row0, "a reading that says the same changes nothing");
+  assert.equal(pending().length, 0);
+  phone.draw([green()]);
+  assert.ok(!classesOf(row0).includes("paused") && classesOf(row0).includes("waking") && classesOf(row0).includes("working"));
+  const [woke] = pending();
+  timeouts.clear(); woke.fn();
+  assert.ok(!classesOf(row0).includes("waking"), "the fades over, the row is a working row again");
+  // a list that is not out and still (it is coming out, or was shut while the card changed) is cut, not faded
+  phone.settle(false);
+  phone.draw([green({ greenStop: START, greenPaused: START })]);
+  assert.ok(classesOf(row0).includes("paused") && !classesOf(row0).includes("pausing"), "a cut");
+  phone.draw([green()]);
+  assert.ok(!classesOf(row0).includes("paused") && !classesOf(row0).includes("waking"), "a cut");
+  assert.equal(pending().length, 0);
+  phone.settle(true);
+  // a card that stops working while paused is a plain row of its new colour: no fade
+  phone.draw([green({ greenStop: START, greenPaused: START })]);
+  timeouts.clear();
+  const yours = { id: "ph1", title: "A card", project: "lane", ball: "you", replies: 1, agentTs: START - 60, ts: START - 60, pending: 0, pendingStamps: [], state: "yours" } as Partial<BoardBox>;
+  phone.draw([yours]);
+  assert.ok(!classesOf(row0).includes("working") && !classesOf(row0).includes("paused") && !classesOf(row0).includes("waking"));
+  assert.equal(pending().length, 0);
+});
+
+test("a card's clock turns pale when its card is paused, with no mark, and turns back when the work carries on", () => {
+  at(0);
+  timeouts.clear();
+  const green: Partial<BoardBox> = { id: "cs1", ts: START, greenTs: START - 10 * MIN, greenStop: START, greenPaused: START, state: "working", bg: true };
+  // a clock drawn paused on its first draw rests pale
+  const first = spinner("cs1");
+  cardSpinning(green); setCardSpinner(first, true, true);
+  assert.ok(first.classList.contains("on") && first.classList.contains("paused"));
+  assert.equal(pending().length, 0);
+  timeouts.clear();
+  stopClock();
+  // a running clock that is paused turns pale at once, and is labelled for a screen reader
+  const spin = spinner("cs2");
+  cardSpinning({ ...green, id: "cs2" }); setCardSpinner(spin, true, false);
+  assert.ok(spin.classList.contains("on") && !spin.classList.contains("paused"));
+  const labels: string[] = [];
+  spin.setAttribute = (name: string, value: string) => { if (name === "aria-label") labels.push(value); };
+  timeouts.clear();
+  setCardSpinner(spin, true, true);
+  assert.ok(spin.classList.contains("paused"));
+  assert.ok(!spin.classList.contains("pausing") && !spin.classList.contains("waking"), "the clock has no fade to run by: the colour is a cut");
+  assert.deepEqual(labels, ["Paused"]);
+  assert.equal(pending().length, 0, "nothing is left to take off after a fade");
+  setCardSpinner(spin, true, true);
+  assert.equal(pending().length, 0, "the same reading draws nothing");
+  // the work carries on: the clock is green again at once, and keeps no room for a mark
+  setCardSpinner(spin, true, false);
+  assert.ok(!spin.classList.contains("paused") && !spin.classList.contains("waking"), "no mark's room is kept");
+  assert.deepEqual(labels, ["Paused", "working"]);
+  assert.equal(pending().length, 0);
+  // a clock that goes out while paused keeps its pale as it fades, and the next one starts as the card is
+  setCardSpinner(spin, true, true);
+  timeouts.clear();
+  setCardSpinner(spin, false, false);
+  assert.ok(!spin.classList.contains("on") && spin.classList.contains("paused"), "the pale goes with the clock's own fade");
+  setCardSpinner(spin, true, false);
+  assert.ok(spin.classList.contains("on") && !spin.classList.contains("paused"), "a clock that was off comes on green");
+  timeouts.clear();
+  stopClock();
+});
+
+test("with reduced motion on, a pause and a wake of a card's clock are the same cuts, and a paused ticket's row takes no class to fade by", () => {
+  at(0);
+  timeouts.clear();
+  sandbox.matchMedia = () => ({ matches: true });
+  try {
+    const spin = spinner("cs3");
+    cardSpinning({ id: "cs3", ts: START, greenTs: START - 600, state: "working", bg: true }); setCardSpinner(spin, true, false);
+    setCardSpinner(spin, true, true);
+    assert.ok(spin.classList.contains("paused") && !spin.classList.contains("pausing"));
+    setCardSpinner(spin, true, false);
+    assert.ok(!spin.classList.contains("paused") && !spin.classList.contains("waking"));
+    assert.equal(pending().length, 0);
+    const row0 = pausePainter()([paused("rm1")], ["rm1"], [])[0];
+    assert.ok(classesOf(row0).includes("paused") && !classesOf(row0).includes("pausing"));
+    assert.equal(pending().length, 0);
+  } finally { delete sandbox.matchMedia; }
+  timeouts.clear();
+  stopClock();
+});
+
+test("card-tokens.css holds the paused look once: stripes, softer ink, the ticket's mark as a mask, the card clock's pale green, the fades and the cuts", () => {
+  const css = read("card-tokens.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (selector: string) => {
+    const hit = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(m => m[1].trim().replace(/\s+/g, " ") === selector);
+    assert.ok(hit, `no rule for ${selector}`);
+    return hit![2];
+  };
+  // the look's values, in one place
+  const tokens = rule(":root").length ? [...css.matchAll(/:root\{([^{}]*--paused-ink[^{}]*)\}/g)].map(m => m[1]) : [];
+  assert.equal(tokens.length, 1, "the paused look's tokens stand in one :root rule");
+  assert.match(tokens[0], /--paused-ink:#85827B/);
+  assert.match(tokens[0], /--paused-green:#2F6B3C/);
+  assert.match(tokens[0], /--paused-stripes:repeating-linear-gradient\(135deg, rgba\(47,107,60,\.09\) 0 1px, transparent 1px 7px\)/);
+  assert.match(tokens[0], /--pause-h:\.728em/, "as tall as the digits are drawn: a round digit's height in the face");
+  assert.match(tokens[0], /--pause-gap:\.32em; --pause-lsb:\.06em/);
+  assert.match(tokens[0], /--paused-clock:color-mix\(in srgb, var\(--paused-green\) 32%, #fff\)/, "the open card's paused clock: the working green 32 percent over white");
+  assert.match(tokens[0], /rect width='3\.6' height='12' rx='1\.2'.*rect x='6\.4' width='3\.6' height='12' rx='1\.2'/, "the pause mock's two round-cornered bars");
+  // the ticket: a working row with the stripes under the fading green, a softer title and clock, and no edge, frame or shade of its own
+  const ticket = rule(".trow.working.paused, .trow.working.waking");
+  assert.match(ticket, /var\(--paused-stripes\)/);
+  assert.match(ticket, /linear-gradient\(var\(--pg\), var\(--pg\)\)/, "the green is the top layer, so it covers the stripes");
+  assert.doesNotMatch(ticket, /(?:^|;)\s*(?:border[\w-]*|box-shadow|outline[\w-]*)\s*:/, "no edge, frame, ring or shade");
+  assert.equal(rule(".trow.working.paused .ttl"), "color:var(--paused-ink)");
+  assert.equal(rule(".trow.working.paused .tmeta .tage"), "color:var(--paused-ink)");
+  assert.doesNotMatch(css, /\.trow[^{}]*paused[^{}]*(?:border-left|::before)[^{}]*\{[^{}]*(?:left|border)/, "nothing down the ticket's left side");
+  // the mark beside the time on a ticket: a mask in the working green, never a control
+  const tick = rule(".trow.working.paused .tage::before, .trow.working.waking .tage::before");
+  assert.match(tick, /background:var\(--paused-green\)/);
+  assert.match(tick, /mask:var\(--pause-mark\)/);
+  assert.match(tick, /height:var\(--pause-h\)/);
+  assert.match(tick, /margin-right:calc\(var\(--pause-gap\) - var\(--pause-lsb\)\)/, "the digits stand at the row's right edge and keep their place");
+  assert.match(tick, /content:"" \/ "Paused"/, "a screen reader says Paused before the time");
+  // the open card's clock: its digits in the pale green and nothing else, so no mark, no room for one and nothing moves
+  assert.equal(rule(".cardspin.timed.paused"), "color:var(--paused-clock)");
+  assert.doesNotMatch(css, /\.cardspin(?:\.[\w-]+)*::after/, "the card's clock has no mark of any kind");
+  assert.doesNotMatch(css, /\.cardspin[^{}]*(?:waking|pausing)/, "the card's clock has no fade of a mark's");
+  assert.doesNotMatch(css, /--pause-rsb|pause-mark-(?:in|out)/, "nothing is left of the clock's mark");
+  assert.doesNotMatch(css, /\.topbar > \.cardspin\.timed:is\(\.paused/, "a paused clock keeps the margins a working clock has");
+  // the colon stands still in the pale digits, and the clock takes no presses
+  assert.match(css, /\.trow\.working\.paused \.colon\.off, \.cardspin\.timed\.paused \.colon\.off\{color:inherit\}/);
+  assert.match(rule(".cardspin"), /pointer-events:none/);
+  // the fades: the picked "fade", speed 1, base 600 ms
+  assert.equal(rule(".trow.working.pausing"), "animation:pause-green 780ms ease");
+  assert.equal(rule(".trow.working.pausing .ttl"), "animation:pause-title 780ms ease 273ms backwards");
+  assert.equal(rule(".trow.working.pausing .tmeta .tage"), "animation:pause-age 780ms ease 273ms backwards");
+  assert.equal(rule(".trow.working.pausing .tage::before"), "animation:pause-tick-in 300ms ease 150ms backwards");
+  assert.equal(rule(".trow.working.waking"), "animation:wake-green 600ms ease forwards");
+  assert.equal(rule(".trow.working.waking .tage::before"), "animation:pause-tick-out 300ms ease forwards");
+  assert.match(css, /@property --pg\{syntax:"<color>"; inherits:false; initial-value:transparent\}/);
+  // with reduced motion on, every change is a cut
+  const still = /@media \(prefers-reduced-motion: reduce\)\{([^@]*?\.trow\.working\.pausing[^@]*)\}\s*(?=\n|$|@|\.)/.exec(css);
+  assert.ok(still, "a reduced-motion rule for the fades");
+  assert.match(still![1], /animation:none/);
+  assert.doesNotMatch(read("card-tokens.css"), /#432BFF/i, "no purple");
 });
 
 // ---- the page view -----------------------------------------------------------------------

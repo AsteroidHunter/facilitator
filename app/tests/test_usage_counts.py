@@ -447,7 +447,7 @@ class Counts(Board):
                                          "messages_phone_typed": 1, "words_phone_typed": 2})
 
     def test_ticket_rows_count_nothing(self):
-        """The board's hidden tickets (server.py) write rows of kinds of their own, which no count reads:
+        """The board's headless tickets (server.py) write rows of kinds of their own, which no count reads:
         a day of them alone is not a used day, and beside a day's own rows they change none of its numbers."""
         rows = [{"ts": at(AFTER, 9, 0), "kind": "ticket", "box": "h1", "text": "", "ticket": "request", "by": "board",
                  "host": "m1", "start": at(AFTER, 9, 0)},

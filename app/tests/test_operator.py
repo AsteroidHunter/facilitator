@@ -40,6 +40,9 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from scratch_board import operator_log, operator_log_files  # noqa: E402
 CLONE = HERE.parent.parent
 OPERATOR_DIR = CLONE / "app" / "agent_operator"
 OPERATOR = OPERATOR_DIR / "agent_operator.py"
@@ -323,7 +326,7 @@ class Running(unittest.TestCase):
         DoorHandler.refuse = True
         self.assertTrue(until(lambda: self.state().get("refused"), 30), "the operator did not stop when refused")
         self.assertTrue(until(lambda: "not running" in self.operator("status").stdout, 10))
-        log = (self.top / "operator.log").read_text()
+        log = operator_log(self.top)
         self.assertIn("connected to the board", log)
         self.assertIn("pair this server again", log)
         for secret in (SERVER_KEY, OPERATOR_KEY, str(self.port)):
@@ -353,7 +356,7 @@ class Running(unittest.TestCase):
                 self.assertTrue(until(lambda: len(DoorHandler.requests) > n + 1, 40), "the operator stopped calling")
                 self.assertFalse(self.state().get("refused"))
                 self.assertIn("Not connected to your board right now", self.operator("status").stdout)
-                self.assertIn("could not be checked as your board's", (self.top / "operator.log").read_text())
+                self.assertIn("could not be checked as your board's", operator_log(self.top))
                 self.operator("stop")
                 self.close_door()
                 DoorHandler.requests, DoorHandler.asks = [], []
@@ -391,14 +394,15 @@ class Running(unittest.TestCase):
         self.assertTrue(until(lambda: subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode != 0, 5))
         self.assertIn("not running", self.operator("status").stdout)
         # what the operator writes; the key is the setup program's (test_remote_board)
-        for name in ("operator.lock", "operator.state", "operator.log"):
+        for name in ("operator.lock", "operator.state", *(p.name for p in operator_log_files(self.top))):
             self.assertEqual(os.stat(self.top / name).st_mode & 0o077, 0, name)
+        self.assertTrue(operator_log_files(self.top), "the operator wrote no file of its log")
 
     def test_each_poll_carries_the_operator_version(self):
         self.open_door()
         self.assertEqual(self.operator("start").returncode, 0)
         self.assertTrue(until(lambda: DoorHandler.versions), "no poll arrived")
-        self.assertEqual(set(DoorHandler.versions), {"80"})
+        self.assertEqual(set(DoorHandler.versions), {"90"})
 
     def test_without_a_record_it_says_so(self):
         (self.top / "operator" / "remote.json").unlink()

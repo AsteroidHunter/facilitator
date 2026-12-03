@@ -171,15 +171,12 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
                            picture: null });   // drawn by the first page that needs it, never sent
   assert.equal(fs.statSync(path.join(board.data, "profile.json")).mode & 0o777, 0o600);
 
-  // an edit in Settings while the yes holds goes once, alone; the yes taken back sends nothing more.
-  // a page from before that still sends an agent is taken, and the agent is dropped
-  const edited = await board.call("POST", "/profile", JSON.stringify({ work: "Teaching", agent: "Codex", timeZone: "America/Phoenix" }));
+  // an edit in Settings while the yes holds goes once, alone; the yes taken back sends nothing more
+  const edited = await board.call("POST", "/profile", JSON.stringify({ work: "Teaching", timeZone: "America/Phoenix" }));
   assert.equal(edited.status, 200, edited.text);
-  assert.equal("agent" in json(edited), false, "the answer still holds an agent");
   await until(() => installOf(board).identify_done, "the edit's identify");
   assert.equal(posthog.bodies.length, 2);
   assert.deepEqual(posthog.bodies[1].body.properties, { $geoip_disable: true, $set: { work: "Teaching" } });
-  assert.equal("agent" in JSON.parse(fs.readFileSync(path.join(board.data, "profile.json"), "utf8")), false);
   await board.call("POST", "/profile", JSON.stringify({ emailYes: false }));
   await board.call("POST", "/profile", JSON.stringify({ work: "Writing" }));
   assert.equal(posthog.bodies.length, 2);
@@ -649,7 +646,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.ok(ONBOARDING.includes("[MARK.sun]: '<span role=\"img\" class=\"obmark\" aria-label=\"sun\">' + SUN_ICON"));
   assert.ok(ONBOARDING.includes("[MARK.dock]: '<span role=\"img\" class=\"obmark\" aria-label=\"sun with cloud\">' + DOCK_ICON"));
   assert.ok(ONBOARDING.includes("[MARK.moon]: '<span role=\"img\" class=\"obmark\" aria-label=\"moon\">' + MOON_ICON"));
-  assert.match(ONBOARDING, /\.reply \.obcross::before, \.reply \.obcross::after\{[^}]*width:var\(--bar-mark\); height:var\(--cross-t\); background:#1e1e1e/);
+  assert.match(ONBOARDING, /\.reply \.obcross::before, \.reply \.obcross::after\{[^}]*width:var\(--bar-mark\); height:var\(--cross-t\); background:var\(--sub\)/);
   assert.ok(ONBOARDING.includes("el.reply.innerHTML = withMarks(fmt(raw));"));
   // 101: Hotkeys: the words given, the hover tip and the basic keys as a list, a key's names in lower case but for
   // the first word of one that starts a list item. nothing on it lights on its own
@@ -662,6 +659,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
     "- **" + nb("Control + shift + ←/→") + "** switches cards when your cursor is in the compose box\n" +
     "- **" + nb("Shift + enter") + "** add a new line\n" +
     "- **" + nb("Command + T") + "** creates a new card\n" +
+    "- **" + nb("Command + F") + "** opens the search bar\n" +
     "- Holding **" + nb("control + S") + "** scrolls the agent's answer down, or **" + nb("double tap S") +
     "** and hold it to scroll up\n" +
     "- To organize cards:\n" +
@@ -693,7 +691,7 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   const { CARDS, FINISH, PHONE_APP, NEXT, NEXT_PHONE, MARK } = context as Pick<OnboardingTestCardWords, "CARDS" | "FINISH" | "PHONE_APP" | "NEXT" | "NEXT_PHONE" | "MARK">;
   const ids = CARDS.map(c => c.id);
   assert.deepEqual(out(ids.slice(-3)), ["hotkeys", "phone", "fin"], "101: Phone App and the last card do not follow 101: Hotkeys");
-  // 101: Phone App: the paragraphs and the code block word for word, with no picture among them, and its key to go
+  // 101: Phone App: the paragraphs word for word, the last line as changed on Dec 2 (no code block), with no picture among them, and its key to go
   // on with the full stop it was given
   const phone = CARDS.find(c => c.id === "phone")!;
   assert.equal(phone.title, "101: Phone App");
@@ -704,13 +702,12 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
     "allowing you to get work done even when you don't have your laptop!\n\n" +
     "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**.\n\n" +
     "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes. " +
-    "Just run the following on the terminal:\n\n" +
-    "```\nfacilitator bridge setup\n```");
+    "Just press the phone button at the right of the top bar.");
   assert.doesNotMatch(PHONE_APP, /Bonus|coming soon/i);
   assert.ok(!phone.closing, "101: Phone App ends the run");
   assert.equal(phone.next, NEXT_PHONE);
   assert.equal(NEXT_PHONE, "Press **control\u00a0+\u00a0shift\u00a0+\u00a0→** to continue.");
-  // the code block's copy button is wired as the phone page wires it, and a press keeps the focus where it was
+  // the copy button of a code block in a sent message is wired as the phone page wires it, and a press keeps the focus where it was
   assert.ok(ONBOARDING.includes("if (button) CardMarkdown.copyCodeBlock(button);"));
   assert.ok(ONBOARDING.includes('sections.addEventListener("mousedown", e => { if (e.target.closest?.(".copybtn")) e.preventDefault(); });'));
   assert.equal(MARK.picture, undefined, "the picture is a mark in the card's words");
@@ -740,34 +737,26 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   // its face is the board's own, at full strength in the shadow of a box the board holds (.held), since nothing here
   // can hold it and the faint look of a box beside the card being worked in would wash the photo out
   const rule = (sheet: string, start: string) => { const at = sheet.indexOf(start); assert.ok(at >= 0, start); return sheet.slice(at, sheet.indexOf("}", at) + 1); };
-  assert.equal(rule(ONBOARDING, "  #magicbox .mbbar::after{"), rule(MAC, "  #magicbox .mbbar::after{"));
-  assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n" +
+  assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n" +
     "    box-shadow:var(--shade-raised); opacity:1}"));
-  assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);\n"));
+  assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n"));
   assert.ok(MAC.includes(":is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}"));
   const token = (sheet: string, name: string) => new RegExp(`${name}:([^;}]+)`).exec(sheet)![1].trim();
   assert.equal(token(ONBOARDING, "--shade-raised"), token(MAC, "--shade-raised"));
   assert.doesNotMatch(ONBOARDING, /--shade-lighter|--shade-unselected/, "the box wears the faint look");
-  // the line under its bar is the card bar's own, as the board draws it under its box's bar (v0.2.508)
-  assert.ok(ONBOARDING.includes("  #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}"));
-  assert.match(ONBOARDING, /body\.focus \.box\.sel \.topbar\{[^}]*box-shadow:inset 0 calc\(-1 \* var\(--edge-drawn\)\) 0 var\(--line\);/);
-  // its line to the card is the board's: the svg before the card, its rules, and LINE, magicMiddle and magicLine
-  // word for word, taken off at every placing and drawn once the box is shown, as magicPlace does
-  assert.ok(MAC.includes('<svg id="mbline" aria-hidden="true"></svg>'));
-  assert.ok(ONBOARDING.includes('</section>\n<!-- the line from the card to its magic box, one solid line beneath the\n' +
-    '     card and the box: before the card on the page, so it is drawn over it -->\n' +
-    '<svg id="mbline" aria-hidden="true"></svg>\n<div id="obstage">'));
-  for (const start of ["  #mbline{", "  body.focus #mbline.on{", "  body.focus #mbline.on > g{"])
-    assert.equal(rule(ONBOARDING, start), rule(MAC, start));
-  const piece = (source: string, start: string, end: string) => { const at = source.indexOf(start); assert.ok(at >= 0, start); return source.slice(at, source.indexOf(end, at) + end.length); };
-  const unindent: (text: string) => string = text => text.replace(/^  /gm, "");
-  assert.ok(ONBOARDING.includes("\n  " + piece(MAC, "const LINE = {", "};") + "\n"));
-  assert.equal(unindent(piece(ONBOARDING, "  function magicMiddle(card, box){", "\n  }\n")), piece(MAC, "function magicMiddle(card, box){", "\n}\n"));
-  assert.equal(unindent(piece(ONBOARDING, "  function magicLine(card, box){", "\n  }\n")).replaceAll("BOX.line", "MB.line"),
-    piece(MAC, "function magicLine(card, box){", "\n}\n"));
-  assert.ok(MAC.includes('  MB.line.classList.remove("on");\n  const room = magicRoom();') && MAC.includes("  magicLine(rect, at);\n  boxRise(MB);"));
-  assert.ok(ONBOARDING.includes('BOX.el.classList.toggle("on", on);\n    BOX.line.classList.remove("on");\n    if (!on) return;'));
-  assert.ok(ONBOARDING.includes('height: seat.height + "px", visibility: "" });\n    // shown: its line to the card\n    magicLine(rect, seat);\n  }'));
+  // the card is a clean sheet (20261202): no edge line, no line under the bar of the card or of its box
+  assert.ok(ONBOARDING.includes("  #magicbox .mbbar{background:var(--card)}"));
+  assert.doesNotMatch(ONBOARDING, /body\.focus \.box\.sel \.topbar\{[^}]*box-shadow:inset/);
+  assert.match(ONBOARDING, /body\.focus main\{[^}]*border:var\(--edge\) solid transparent; background:#fff; border-radius:var\(--card-round\);\s*box-shadow:var\(--sheet\);/);
+  // and no line from the card to its box (the pick of 20261202): no svg, no rules, no drawing code, here or on the board
+  for (const page of [MAC, ONBOARDING]) assert.doesNotMatch(page, /mbline|magicLine|magicMiddle/);
+  assert.ok(ONBOARDING.includes('BOX.el.classList.toggle("on", on);\n    if (!on) return;'));
+  assert.ok(ONBOARDING.includes('height: seat.height + "px", visibility: "" });\n  }'));
+  // its tickets are the board's: no edge, 8px corners, regular 15px titles with the open one semibold, and the lift
+  assert.match(ONBOARDING, /\.trow\{[^}]*border:var\(--edge\) solid transparent; border-radius:8px;/);
+  assert.match(ONBOARDING, /\.ttl\{flex:1; min-width:0; font:400 15px\/1\.3 var\(--sans\)/);
+  assert.match(ONBOARDING, /\.trow\.on \.ttl\{font-weight:600\}/);
+  assert.match(ONBOARDING, /\.trow\.on\{[^}]*box-shadow:var\(--lift\)/);
   // a plain lossy WebP, RIFF and one VP8 chunk with nothing after it, so it holds no Exif, XMP or ICC chunk
   const picture = fs.readFileSync(path.join(ROOT, "assets", "phone_app_on_stand.webp"));
   assert.equal(picture.toString("latin1", 0, 4) + picture.toString("latin1", 8, 16), "RIFFWEBPVP8 ");
@@ -949,6 +938,7 @@ test("a key's name on a card reads as the keys the keyboard lights", () => {
   };
   const nb: (s: string) => string = s => s.replace(/ /g, " ");
   assert.deepEqual(keysOf(b(nb("Command + T"))), ["cmd", "t"]);
+  assert.deepEqual(keysOf(b(nb("Command + F"))), ["cmd", "f"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Backspace"))), ["ctrl", "shift", "delete"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Enter"))), ["ctrl", "shift", "return"]);
   assert.deepEqual(keysOf(b("Tab")), ["tab"]);
@@ -1111,4 +1101,89 @@ test("the Profile section is in Settings on the Mac, editable, and on the phone,
   assert.match(phone, /<div class="setpic" id="pfpic" aria-hidden="true" hidden><\/div>/);
   assert.ok(PHONE.includes("settingsZoneWords(p.timeZone)") && PHONE.includes("SETTINGS_PICTURES[p.picture]"));
   assert.doesNotMatch(mac + phone, /--accent|purple/);
+});
+
+// the overlay that asks for a bigger window: its markup and words, the quick fade, the two measured numbers and the
+// screen rule, run on the page's own script with a window and a screen made up
+function overlayOn(win: { w: number, h: number, ow?: number, oh?: number }, scr: { w: number, h: number }) {
+  const el = { on: false, aria: "", classList: { toggle: (_name: string, on: boolean) => { el.on = on; } },
+               setAttribute: (_k: string, v: string) => { el.aria = v; } };
+  const listeners: Record<string, () => void> = {};
+  const context = vm.createContext({ innerWidth: win.w, innerHeight: win.h, outerWidth: win.ow ?? win.w, outerHeight: win.oh ?? win.h + 28,
+    screen: { availWidth: scr.w, availHeight: scr.h }, document: { getElementById: () => el },
+    addEventListener: (name: string, fn: () => void) => { listeners[name] = fn; } });
+  vm.runInContext(grab("(() => {\n  const SMALL_W", "</script>\n</body>"), context);
+  const resize = (w: number, h: number) => { context.innerWidth = w; context.innerHeight = h; context.outerWidth = w; context.outerHeight = h + 28; listeners.resize(); };
+  return { el, resize, listeners };
+}
+
+test("a window too small for a whole card gets one overlay with a diagonal arrow in front of one sentence, on one line, faded in and out in 150 ms", () => {
+  const html = ONBOARDING.slice(ONBOARDING.indexOf('<div id="obsmall"'), ONBOARDING.indexOf("</div>", ONBOARDING.indexOf('<div id="obsmall"')) + 6);
+  assert.match(html, /aria-hidden="true"/, "hidden it is out of the reading order");
+  assert.equal((html.match(/<svg/g) || []).length, 1);
+  assert.equal((html.match(/<p>/g) || []).length, 1, "one line of words");
+  for (const d of ['d="M15 3h6v6"', 'd="m21 3-7 7"', 'd="m3 21 7-7"', 'd="M9 21H3v-6"']) assert.ok(html.includes(d), "the arrow's " + d);
+  assert.match(html, /<p><svg [^>]*>(?:<path [^>]*\/>){4}<\/svg>Please expand the window to continue<\/p>/, "the arrow stands right before the words, in the same paragraph, with no full stop");
+  assert.doesNotMatch(html, /—|#432BFF/i);
+  const css = ONBOARDING.slice(ONBOARDING.indexOf("#obsmall{"), ONBOARDING.indexOf("#obsmall p{"));
+  assert.match(css, /opacity:0; visibility:hidden; pointer-events:none; transition:opacity \.15s ease, visibility 0s \.15s/);
+  assert.match(css, /#obsmall\.on\{opacity:1; visibility:visible; pointer-events:auto; transition:opacity \.15s ease, visibility 0s\}/);
+  assert.match(css, /position:fixed; inset:0; z-index:100000/);
+  assert.match(css, /padding:24px 16px;/, "16px at the sides: the line with its clearer arrow is still one line in a window 440px wide");
+  assert.doesNotMatch(css, /#432BFF/i);
+  assert.match(ONBOARDING, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/, "reduced motion drops the fade");
+  assert.doesNotMatch(css, /tabindex|<button|<a /);
+});
+
+test("the overlay's line is dressed as the board's covers are: the board's mono, 400, 17px on a 1.4 line, the ink, the drawing a 1em square before the words", () => {
+  const TOKENS = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
+  const rule = (sel: string) => { const at = ONBOARDING.indexOf(sel + "{"); return ONBOARDING.slice(at, ONBOARDING.indexOf("}", at) + 1); };
+  assert.match(rule("#obsmall"), /color:var\(--ink\); font:400 17px\/1\.4 var\(--mono\);/);
+  assert.doesNotMatch(rule("#obsmall"), /var\(--inter\)|var\(--sans\)|gap:/, "no other face and no gap between lines: there is one line");
+  // the cover the Mac board and the phone put up (#restarting, and m-sw.js's server-down screen) has the same face, size, weight and ink
+  assert.match(TOKENS, /#restarting\{[^}]*color:var\(--ink\); font:400 17px\/1\.4 var\(--sans\)/);
+  assert.match(TOKENS, /#restarting\.mono\{font-family:var\(--mono\)\}/);
+  const icon = rule("#obsmall svg");
+  assert.match(icon, /display:inline-block; width:1em; height:1em; margin-right:\.55em; vertical-align:-3px; transform:translateY\(-\.5px\)/, "the drawing: 1em square, .55em clear of the words, its middle on the capitals' middle (box a whole 3px under the baseline so it snaps with the words, raised half a pixel)");
+  assert.doesNotMatch(icon, /56px|display:block/, "no big icon above the words");
+  assert.match(rule("#obsmall p"), /margin:0/);
+  assert.doesNotMatch(rule("#obsmall p"), /max-width/, "the line is as wide as its words");
+});
+
+test("the overlay comes on under 980 wide or 944 high, goes off from there, and follows every resize", () => {
+  const screenBig = { w: 1512, h: 982 };
+  assert.ok(ONBOARDING.includes("const SMALL_W = 980, SMALL_H = 944;"));
+  for (const [w, h, on] of [[1512, 949, false], [1440, 900, true], [980, 949, false], [979, 949, true], [1512, 944, false], [1512, 943, true], [800, 600, true], [1024, 700, true], [980, 944, false]] as [number, number, boolean][])
+    assert.equal(overlayOn({ w, h }, screenBig).el.on, on, `${w} by ${h}`);
+  const page = overlayOn({ w: 1512, h: 949 }, screenBig);
+  assert.deepEqual([page.el.on, page.el.aria], [false, "true"]);
+  page.resize(800, 600);
+  assert.deepEqual([page.el.on, page.el.aria], [true, "false"]);
+  page.resize(1512, 949);
+  assert.deepEqual([page.el.on, page.el.aria], [false, "true"]);
+});
+
+test("a window that already fills a screen too small for a whole card gets no overlay, since a bigger window cannot help", () => {
+  // a 1280 by 800 screen: usable 800 high less the 28 px frame is 772, under 944, whatever the window does
+  assert.equal(overlayOn({ w: 1280, h: 772 }, { w: 1280, h: 800 }).el.on, false, "fills the screen");
+  assert.equal(overlayOn({ w: 1100, h: 700 }, { w: 1280, h: 800 }).el.on, false, "short, and the screen is shorter than the number");
+  // a small screen in width: 800 wide cannot reach 980
+  assert.equal(overlayOn({ w: 800, h: 949 }, { w: 800, h: 982 }).el.on, false);
+  // each side on its own: a narrow window on a screen too short for 944 still asks, since a wider window brings
+  // the card's right side back, and once wide enough it asks no more for the height it cannot get
+  const narrow = overlayOn({ w: 900, h: 772 }, { w: 1280, h: 800 });
+  assert.equal(narrow.el.on, true, "900 by 772 on a 1280 by 800 screen");
+  narrow.resize(1280, 772);
+  assert.equal(narrow.el.on, false, "1280 by 772 fills that screen");
+  assert.equal(overlayOn({ w: 1470, h: 891 }, { w: 1470, h: 923 }).el.on, false, "a 13-inch MacBook Air's window that fills the screen");
+  // a big screen with a small window: the window can be made bigger
+  assert.equal(overlayOn({ w: 800, h: 600 }, { w: 1512, h: 982 }).el.on, true);
+  assert.equal(overlayOn({ w: 1512, h: 900 }, { w: 1512, h: 982 }).el.on, true);
+  // the frame counts: a 944 high window needs 944 + 28 of screen
+  assert.equal(overlayOn({ w: 1512, h: 900 }, { w: 1512, h: 960 }).el.on, false);
+  assert.equal(overlayOn({ w: 1512, h: 900 }, { w: 1512, h: 972 }).el.on, true);
+  // an unknown screen size is no reason to hold the request back
+  assert.equal(overlayOn({ w: 800, h: 600 }, { w: 0, h: 0 }).el.on, true);
+  // a window that is fine is never covered, on any screen
+  assert.equal(overlayOn({ w: 1512, h: 949 }, { w: 800, h: 600 }).el.on, false);
 });

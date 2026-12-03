@@ -33,9 +33,15 @@
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
   --serif:"Newsreader", Georgia, serif;
-  --sans:"IBM Plex Sans", -apple-system, sans-serif;
+  /* one typeface (the pick of 20261202): San Francisco, the Mac's own, for every
+     word on the board and the phone, on the system stack where there is no
+     San Francisco. --inter is the name the card titles, headings and the
+     new-project landing have always read, and it keeps its name, now the same
+     face as --sans. --mono is for code alone */
+  --sf:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --sans:var(--sf);
   --mono:"IBM Plex Mono", ui-monospace, monospace;
-  --inter:"Inter", -apple-system, sans-serif;   /* card titles and the new-project landing */
+  --inter:var(--sf);
 }
 
 /* ---- the edge's width ------------------------------------------------------ */
@@ -52,6 +58,22 @@
 :root{--edge:.8px; --edge-drawn:1px}
 @media (min-resolution:2dppx){:root{--edge-drawn:.5px}}
 @media (min-resolution:3dppx){:root{--edge-drawn:calc(2px / 3)}}
+
+/* ---- the card as a clean sheet (the pick of 20261202) ------------------------ */
+/* the card stands on the page by a shadow and not by an edge: no border line
+   (the border keeps its width and goes clear, so nothing inside moves) and no line
+   under its top bar, the sheet's own corner, --card-round, and one soft lifted
+   shadow, --sheet. --sheet-quiet is the same shadow smaller and fainter, which the
+   card and its box wear while the other holds the keys. the bar's marks are all
+   one grey, --sub */
+:root{
+  --card-round:12px;
+  --sheet:0 1px 2px rgba(60,45,20,.06), 0 14px 40px rgba(60,45,20,.13);
+  --sheet-quiet:0 1px 2px rgba(60,45,20,.04), 0 8px 24px rgba(60,45,20,.07);
+  /* a ticket stands as a soft tile with no edge and no shadow of its own; the open one
+     lifts, by --lift, a smaller shadow than the sheet's */
+  --lift:0 1px 2px rgba(60,45,20,.07), 0 6px 18px rgba(60,45,20,.14);
+}
 
 /* ---- the unit ------------------------------------------------------------ */
 /* --u is one pixel. a length that has to follow its page's scale is written as
@@ -163,9 +185,11 @@
    clock, which would veil its green to a pale one, so the clock is lifted over
    that seat and reads the app's green whole in every section.
    its digits are as tall as the marks beside them are drawn: --clock-digit-h is
-   the mean of the cloud's, the moon's and the cross's drawn heights (11.25, 9 and
-   7.5 at --bar-mark 10), and the face's digits stand .745 of its size (a flat 1,
-   4 or 7 at .73, a round 0, 3 or 6 at .76), so --clock-size is that over .745.
+   .96 of --bar-mark (9.6 at 10), where the cloud, the moon and the cross stand
+   11.25, 9 and 7.4 tall at 10, so the mean of any three of the four marks (the
+   sun's is 11.75), which the board's test reads in each section, is 9.2 to 10.7
+   and 9.6 is within its reach in all four; the face's digits stand .745 of its size
+   (a flat 1, 4 or 7 at .73, a round 0, 3 or 6 at .76), so --clock-size is that over .745.
    they are tabular, so they never jump, and the room a longer clock needs is
    taken from the history control's, which stands at the right end of the bar, the
    marks on the clock's right moving right by as much as it is wider than a seat.
@@ -180,10 +204,15 @@
    the moon's in deferred and the cross's in done. its first digit's room, --clock-lsb,
    and its last digit's, --clock-rsb, are .08em for all ten, set by measuring the drawn
    gap at every first and last digit and window size, so a clock's gap and the marks'
-   differ by about half a pixel at most, which is the pixel the page is drawn on.
+   differ by about half a pixel, which is the pixel the page is drawn on. two things
+   no margin takes out: a mark is drawn on a whole pixel, so two gaps in the row can
+   differ by up to a pixel (the marks' own gaps too), and a clock that starts with a
+   1 stands further from the mark before it (.88 on the Mac, 1.19 on the phone), as
+   San Francisco's tabular 1 stands in the middle of a figure's width; the picked
+   mock draws both the same way, so the margin is not cut for a 1.
    a clock takes its seat's whole column and the marks stand one gap from it, as from
    each other (the margins are set below, with the gap) */
-.cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--mono);
+.cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--sans);
   font-variant-numeric:tabular-nums; white-space:nowrap; text-align:center}
 .cardspin.timed::before{display:none}
 /* the colon of a clock, on the card's top and on its ticket alike (card-logic.js
@@ -229,6 +258,84 @@
 .topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}
 .dockbtn svg, .arcbtn svg, .xbtn::before, .xbtn::after{transition:opacity var(--spin-fade) var(--gentle)}
 
+/* ---- a paused card (the look picked on 20261202, "Hatched") ----------------- */
+/* a handoff stops a card's workers for a moment to write what carries their work to a new
+   conversation, which takes the work up by itself. the card stays green and its work clock
+   stands still (the board holds it, greenStop), and the pages draw the card at rest: a ticket
+   white with fine diagonal stripes in the working green, its title and its stopped clock in a
+   softer ink, and the clock's own time beside a pause mark in the working green, with no edge,
+   frame, ring or shade the other tickets lack, and nothing down its left side. the open card
+   has no mark: its clock's digits turn a pale green (--paused-clock, the working green 32 percent
+   over white, as the picked "Pale when paused" mixes it) and the colon holds steady, so the pale
+   digits alone show the pause and nothing in the bar moves or changes width. every value of the
+   look is here and nowhere else, so the look can be swapped in one place.
+   the ticket's mark is the pause mock's two round-cornered bars (a 10 by 12 box, bars 3.6 wide, corners
+   1.2) drawn as a mask in the working green. it is as tall as the digits are drawn: a round digit
+   (0, 3, 6, 8, 9) stands .728 of the size in San Francisco from the foot of its curve to the top of
+   its own, a flat one (1, 4, 7) .7046 from the baseline, and the screen draws a box on its own pixels
+   (a mark of .7046 came out a whole pixel under the digits on a 2x screen, measured by drawing it
+   on the real card), so the mark takes the round digit's .728 and stands at the digits' ink. it is
+   one --pause-gap, the mock's 4 at a 12.5 clock, from the digits' ink: the margin is that gap less
+   the room the digit next to it leaves at that side (--pause-lsb of a first digit, measured in the
+   face at weight 600 and 400), which a 1 leaves more of. it stands before the time on a ticket
+   (.tage::before, the digits keep their place at the row's right edge), so pausing and waking move
+   nothing but the mark. it is not a control: the work restarts by itself. a screen reader says
+   "Paused" before the time, from the mark's alternative text, and the card's clock is labelled
+   "Paused" (card-logic.js setCardSpinner)
+   the motion is the picked "fade" at speed 1, base 600 ms: pausing, the green goes out over 780 ms with
+   the stripes already under it, the title and the clock turn to the softer ink over 780 ms
+   after 273 ms, and the mark comes in over 300 ms after 150 ms; waking, the green comes back over
+   the stripes in 600 ms, the mark goes in 300 ms and the title and clock come back in 300 ms. the
+   open card's clock changes colour as a cut.
+   the green is the top layer of the ticket's own background, --pg, so it covers the stripes and
+   the row's whole box, edge strip included. the pages add .pausing or .waking for a card seen
+   working on the list's last draw, and take it off when the fades have run, so a page's first
+   draw and a card changed while off screen draw at rest, and with reduced motion on each
+   change is a cut */
+@property --pg{syntax:"<color>"; inherits:false; initial-value:transparent}
+:root{
+  --paused-ink:#85827B; --paused-green:#2F6B3C; --paused-fill:#F3FFF0;
+  --paused-clock:color-mix(in srgb, var(--paused-green) 32%, #fff);
+  --paused-stripes:repeating-linear-gradient(135deg, rgba(47,107,60,.09) 0 1px, transparent 1px 7px);
+  --pause-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Crect width='3.6' height='12' rx='1.2'/%3E%3Crect x='6.4' width='3.6' height='12' rx='1.2'/%3E%3C/svg%3E");
+  --pause-h:.728em; --pause-w:calc(var(--pause-h) * 10 / 12); --pause-gap:.32em; --pause-lsb:.06em;
+}
+.trow.working.paused, .trow.working.waking{
+  background-image:linear-gradient(var(--pg), var(--pg)), var(--paused-stripes), linear-gradient(#fff, #fff);
+  background-origin:border-box;
+}
+.trow.working.paused .ttl{color:var(--paused-ink)}
+.trow.working.paused .tmeta .tage{color:var(--paused-ink)}
+.cardspin.timed.paused{color:var(--paused-clock)}
+.trow.working.paused .colon.off, .cardspin.timed.paused .colon.off{color:inherit}
+.trow.working.paused .tage::before, .trow.working.waking .tage::before{
+  content:""; content:"" / "Paused";
+  display:inline-block; vertical-align:baseline; flex:none;
+  width:var(--pause-w); height:var(--pause-h); margin-right:calc(var(--pause-gap) - var(--pause-lsb));
+  background:var(--paused-green);
+  -webkit-mask:var(--pause-mark) right center / var(--pause-w) var(--pause-h) no-repeat;
+  mask:var(--pause-mark) right center / var(--pause-w) var(--pause-h) no-repeat;
+}
+.trow.working.pausing{animation:pause-green 780ms ease}
+.trow.working.pausing .ttl{animation:pause-title 780ms ease 273ms backwards}
+.trow.working.pausing .tmeta .tage{animation:pause-age 780ms ease 273ms backwards}
+.trow.working.pausing .tage::before{animation:pause-tick-in 300ms ease 150ms backwards}
+.trow.working.waking{animation:wake-green 600ms ease forwards}
+.trow.working.waking .ttl, .trow.working.waking .tmeta .tage{animation:wake-ink 300ms ease backwards}
+.trow.working.waking .tage::before{animation:pause-tick-out 300ms ease forwards}
+@keyframes pause-green{from{--pg:var(--paused-fill)}}
+@keyframes wake-green{to{--pg:var(--paused-fill)}}
+@keyframes pause-title{from{color:var(--ink)}}
+@keyframes pause-age{from{color:var(--sub)}}
+@keyframes wake-ink{from{color:var(--paused-ink)}}
+@keyframes pause-tick-in{from{opacity:0; width:0; margin-right:0}}
+@keyframes pause-tick-out{to{opacity:0; width:0; margin-right:0}}
+@media (prefers-reduced-motion: reduce){
+  .trow.working.pausing, .trow.working.pausing :is(.ttl, .tage, .tage::before),
+  .trow.working.waking :is(.ttl, .tage), .trow.working.waking .tage::before{animation:none}
+  .trow.working.waking{animation:none; --pg:var(--paused-fill)}
+}
+
 /* The sun, the cloud and the moon are drawn --chip-scale times --bar-mark; the
    cross is drawn as it always was, its bars --bar-mark long and --cross-t thick.
    each stands in a seat of --bar-sq, the rectangle a hover or a press paints, the
@@ -253,7 +360,7 @@
    in the glyph's own 11 units (stroke 1.5, the path ending 1 in from the side) */
 .topbar{
   --chip-w:calc(var(--bar-mark) * var(--chip-scale)); --mark-u:calc(var(--chip-w) / 24);
-  --clock-digit-h:calc(var(--bar-mark) * .925); --clock-size:calc(var(--clock-digit-h) / .745);
+  --clock-digit-h:calc(var(--bar-mark) * .96); --clock-size:calc(var(--clock-digit-h) / .745);
   --clock-rsb:.08em; --clock-lsb:.08em; --clock-lift:.04em; --cross-ink:.384;
   --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);
   --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r));
@@ -396,7 +503,7 @@
 /* ---- the ready-to-test fold ---------------------------------------------- */
 /* a ticket whose card holds a delivered change for the reader to try folds its
    top right corner over, and the fold is the whole marker: the ticket keeps its
-   own fill, edge and shade, so it reads as the ticket it is with one corner
+   own fill, so it reads as the ticket it is with one corner
    turned down. the page's renderer puts testc on the row; nothing here decides
    when. the fold is the approved stack B corner, with a white underside.
    the corner is cut off along the crease, --fold in along the top edge and
@@ -405,7 +512,7 @@
    everything is placed on the row's border box, so the flap's edges start
    exactly where the ticket's top and right edges stop.
    the row's shade has to follow the cut round the crease: cut off along a
-   straight line instead, the selected row's deep lift shade shows a hard slice
+   straight line instead, the selected row's lift shade shows a hard slice
    where the corner went. a filter runs before a clip on the same element, so
    the row cannot cut itself and then shade what is left. so the row stops
    painting itself: its edge goes clear, its box-shadow becomes the same shade
@@ -413,7 +520,9 @@
    to shade. the row keeps its fill but paints it only under its own glyphs
    (background-clip:text), where ::before already covers it, so ::before can
    inherit whatever fill the row's state gives it. overflow is visible because
-   ::before and the flap sit over the row's edge, outside its padding box.
+   ::before and the flap sit over the row's edge, outside its padding box. the row
+   is its own stacking context (isolation), as its lift's filter makes it once
+   it is open, so the face under its words never falls behind the list.
    --fold is the flap's side: 16px on the desktop row, where it clears the age
    in the row's top right. the phone's shorter row sets its own beside its rows.
    the flap's two free edges are the ticket edge folded over, so they are
@@ -435,10 +544,10 @@
 .trow.testc{
   -webkit-background-clip:text; background-clip:text;
   border-color:transparent; box-shadow:none; overflow:visible;
-  filter:drop-shadow(0 1px 4px rgba(60,45,20,.05));
+  isolation:isolate;
 }
 .trow.testc.on{box-shadow:none;
-  filter:drop-shadow(0 1px 3px rgba(60,45,20,.10)) drop-shadow(0 2px 18px rgba(60,45,20,.18))}
+  filter:drop-shadow(0 1px 2px rgba(60,45,20,.07)) drop-shadow(0 6px 18px rgba(60,45,20,.14))}
 .trow.testc::before, .trow.testc::after, .trow.testc > .trowin::before{
   content:""; position:absolute; box-sizing:border-box; pointer-events:none;
 }
@@ -446,7 +555,7 @@
    drawn --edge-drawn wide, so that far out from the padding box */
 .trow.testc::before{
   z-index:-1; inset:calc(-1 * var(--edge-drawn));
-  background-color:inherit; border:var(--edge) solid var(--line); border-radius:inherit;
+  background-color:inherit; border:var(--edge) solid transparent; border-radius:inherit;
   clip-path:polygon(0 0, calc(100% - var(--fold)) 0, 100% var(--fold), 100% 100%, 0 100%);
 }
 /* the flap and the hole: the border box's top right --fold square, the flap
@@ -508,20 +617,19 @@
    opens the card, then the relaxed one (.trow.seen, each page's own rule, which the page writes
    on a settled row too). the fill is on the row, inside the wrapper, and the joining line is the
    wrapper's own drawing outside the row's box, so no fill ever lies over it */
-.trow.queuedc.settled{background:#FFFEF5; border-color:var(--line)}
+.trow.queuedc.settled{background:#FFFEF5}
 
 /* a card the board has not made yet (.pendc) and one that did not get through (.failc): the
    ticket is the grey of a queued card, faint, and carries the mark a message bubble carries while it
    is not sent, in the corner where the age shows (the age is empty for it): the turning ring while it
    is on its way, the red arrow once it did not get through (the arrow asks again). faint is not Done's
-   55 percent of the whole ticket: the ring stays crisp, so only the fill and the edge (80 percent) and the
+   55 percent of the whole ticket: the ring stays crisp, so only the fill (80 percent) and the
    words and agent tag (50 percent) fade. the open card's ticket keeps its lift (.trow.on), so it
    does not rise only when the board has the card.
    the mark is the bubble's own, drawn by standMark (card-logic.js) */
 .tmeta{position:relative}
 .trow.pendc, .trow.failc, .trow.queuedc.pendc, .trow.queuedc.failc{
-  background:rgba(247,247,247,.8); border-color:rgba(33,29,23,.08)}
-.trow.pendc:not(.on), .trow.failc:not(.on){box-shadow:none}
+  background:rgba(247,247,247,.8)}
 .trow.pendc .ttl, .trow.pendc .teng, .trow.failc .ttl, .trow.failc .teng{opacity:.5}
 .tmeta > .answmark{position:absolute; right:0; top:calc(-1 * var(--u)); transform:none}
 .tmeta > .answmark[data-kind=ring] .tsqring{position:static; width:calc(16 * var(--u)); height:calc(16 * var(--u)); margin:0; opacity:1;
@@ -718,6 +826,29 @@
 }
 /* the room for the word is read by the sign under the newest bubble too (below) */
 .sentsign{--answ-tag:calc(17 * var(--u))}
+/* the air under a card's title is the air under the panel of the person's
+   messages, as the eye reads it. under a panel the eye sees the white from its
+   grey to the answer's first letters: the room the word stands in (--answ-tag),
+   the seat's step (--sp-s) and the head of the answer's first line down to its
+   tall letters (about two fifths of the answer's size). the same white stands under
+   the title, from the title's lowest letters (about a twelfth of its size above
+   the foot of its line) to whatever comes first: the panel, a picture, a cut
+   batch or the answer's own words. the answer's scroller opens with that white,
+   less the body's own air under the title (--titleair) and the title's foot, as
+   --first-gap. an answer with nothing over it takes just that, and its first
+   line's own head makes up the rest; a panel stands a head lower
+   (--first-gap-panel), since it has none of its own. every part is a measure of
+   the face at its size, so the white is the same on every card, at every window
+   height and text size, and nothing about the card moves it. each page puts the
+   gap on its scroller as the scroller's own padding, where the answer's snap
+   counts it. the card's foot reads the same three measures, so an opened
+   waiting message, which may stand as tall as the room under the title, never
+   stands closer to it than the panel over the answer does */
+.replyview, .pendwrap{
+  --answ-tag:calc(17 * var(--u));
+  --first-gap:calc(var(--answ-tag) + var(--sp-s) - var(--titleair) - var(--title-size) * .08);
+  --first-gap-panel:calc(var(--first-gap) + var(--reply-size) * .39);
+}
 .answered.gap{--answ-peek:calc(var(--answ-line) * 3)}
 /* the cut. a batch longer than the preview shows its first lines and dissolves
    into the panel's own grey over the last line of them, and an opened
@@ -876,9 +1007,18 @@
    it and cut it back. what is its own is its seat, which each page gives it,
    how far it may open, and how it comes in. its preview is the panel's over
    the answer, the cut above.
-   open, a long batch stops at --sent-cap, which each large card writes as the
-   room the panel may take over the answer, and the rest scrolls inside the cut.
-   a surface that writes none gives the panel a seat that scrolls instead.
+   open, in a large card's foot (.pendwrap) the bubble gives way inside a seat
+   that may stand as tall as the room under the title, so a message that fits
+   shows whole and the cut is the one lane that scrolls. a longer one ends on
+   a whole line (--sent-stop, written by card-logic.js, the foot of the last
+   line that stands whole in the room) and dissolves at both edges under the
+   board's own ramp, the one the ticket list's sections wear: --upband is how
+   far the cut has scrolled and --downband how far it still can, one line of
+   the bubble's type deep at most. no mask is drawn on a run. the small card
+   keeps its own seat as the lane (index.html, #magic2) and wears the same
+   ramp on the seat. every give-way rule here is scoped to .pendwrap: in the
+   small card's seat, which holds the other waiting bubble too, they shrank
+   the open bubble to a line.
    a local send flies from the typing field to a bubble of its own in
    card-logic.js over 650ms: a box that starts as the typing field moves
    sideways, setting off on the first frame, then up, and compresses from the
@@ -891,7 +1031,35 @@
    whole way. A send without measurable field geometry uses the small rise and
    fade below.
    Only a send changes the fold's timing; a manual fold keeps its own run. */
-.answered.sent.open .answclip{max-height:var(--sent-cap, none); overflow-y:auto; overscroll-behavior:contain}
+.pendwrap .answered.sent.open{
+  display:flex; flex-direction:column; flex:0 1 auto;
+  min-height:calc(var(--answ-pad-y) + var(--answ-line) * 2 + var(--answ-strip));
+}
+.pendwrap .answered.sent.open .answclip{
+  flex:0 1 auto; min-height:calc(var(--answ-line) * 2);
+  max-height:var(--sent-stop, none); overflow-y:auto; overscroll-behavior:contain;
+}
+.pendwrap .answered.sent.open .answfoot{flex:none}
+.pendwrap .answered.sent.open:not(.motion) .answclip{
+  -webkit-mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+    rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+    rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+    rgba(0,0,0,0) 100%);
+  mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+    rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+    rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+    rgba(0,0,0,0) 100%);
+}
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
 .answered.arrive, .answmsg.arrive{animation:answarrive var(--answ-come) var(--sent-ease)}
@@ -1448,7 +1616,7 @@
    and the same shade held on the one that is chosen */
 .sp-item{display:flex; align-items:center; justify-content:space-between; gap:8px;
   width:100%; padding:9px 12px; border:none; border-radius:var(--sq); background:none;
-  color:var(--ink); font:500 14px/1.3 var(--sans); text-align:left; cursor:pointer}
+  color:var(--ink); font:400 14px/1.3 var(--sans); text-align:left; cursor:pointer}
 .sp-item:hover{background:color-mix(in srgb, #000 var(--press), transparent)}
 .sp-item.on{background:color-mix(in srgb, #000 var(--press), transparent); color:var(--ink)}
 .sp-next{display:none; flex:none; color:var(--sub)}
@@ -1465,18 +1633,19 @@
   font:14px/1.35 var(--sans); color:var(--ink); cursor:pointer}
 .sp-pane .sethelp, .sp-pane .agentstate, .sp-pane .agentnote{margin:0; font:12px/1.5 var(--sans); color:var(--sub)}
 .sp-pane .sethelp:empty, .sp-pane .agentstate:empty{display:none}
-/* an on and off choice is a switch: a pill that is the line grey when off and the
-   ink when on, and a white pill knob that slides across. it is still the row's
-   own checkbox, drawn over, so the click, the label and the space bar all work */
+/* an on and off choice is a switch, the Mac's shape: a 40px pill that is a soft
+   grey when off and the ink when on, and a round white knob that slides across.
+   it is still the row's own checkbox, drawn over, so the click, the label and
+   the space bar all work */
 .sp-pane .setrow input[type="checkbox"]{flex:none; position:relative; box-sizing:border-box;
-  width:46px; height:24px; margin:0; border:none; border-radius:12px;
-  -webkit-appearance:none; appearance:none; background:var(--line); cursor:pointer;
-  box-shadow:inset 0 1px 2px rgba(0,0,0,.14); transition:background-color .18s}
+  width:40px; height:24px; margin:0; border:none; border-radius:12px;
+  -webkit-appearance:none; appearance:none; background:#DAD8D4; cursor:pointer;
+  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.06); transition:background-color .18s}
 .sp-pane .setrow input[type="checkbox"]::before{content:""; position:absolute;
-  top:3px; left:3px; width:27px; height:18px; border-radius:9px; background:var(--card);
-  box-shadow:0 1px 2px rgba(0,0,0,.28); transition:transform .18s var(--gentle)}
+  top:2px; left:2px; width:20px; height:20px; border-radius:50%; background:var(--card);
+  box-shadow:0 1px 2px rgba(0,0,0,.22), 0 0 0 .5px rgba(0,0,0,.05); transition:transform .18s var(--gentle)}
 .sp-pane .setrow input[type="checkbox"]:checked{background:var(--ink)}
-.sp-pane .setrow input[type="checkbox"]:checked::before{transform:translateX(13px)}
+.sp-pane .setrow input[type="checkbox"]:checked::before{transform:translateX(16px)}
 @media (prefers-reduced-motion: reduce){
   .sp-pane .setrow input[type="checkbox"], .sp-pane .setrow input[type="checkbox"]::before{transition:none}
 }
@@ -1508,11 +1677,11 @@
 @media (prefers-reduced-motion: reduce){
   .textsize i{transition:none}
 }
-/* a choice in words is a field: the card's white, the line's edge and the
-   board's own corner and type, with the ink's edge while it is typed in */
+/* a choice in words is a field: the card's white, a warm 14 percent edge and
+   8px corners, with the ink's edge while it is typed in */
 .sp-pane .setrow .setfield{flex:0 1 280px; min-width:0; box-sizing:border-box; margin:0;
   padding:7px 10px; font:14px/1.35 var(--sans); color:var(--ink); background:var(--card);
-  border:var(--edge) solid var(--line); border-radius:var(--sq); outline:none;
+  border:var(--edge) solid rgba(33,29,23,.14); border-radius:8px; outline:none;
   transition:border-color .18s}
 .sp-pane .setrow .setfield:focus{border-color:var(--ink)}
 /* a whole number (handoffField in card-logic.js) is that field cut to its two digits,
@@ -1603,6 +1772,9 @@
 .fbta:focus{border-color:var(--ink)}
 .sp-mac .fbta{border-color:rgba(0,0,0,.12)}
 .sp-mac .fbta:focus{border-color:var(--ink)}
+.sp-panes .fbta{border-radius:8px}
+.sp-mac .sp-panes .fbta{border-color:rgba(33,29,23,.14)}
+.sp-mac .sp-panes .fbta:focus{border-color:var(--ink)}
 .fbbox[data-state="locked"] .fbta{opacity:.5; cursor:default;
   background:color-mix(in srgb, #000 4%, var(--card))}
 .fbsend{position:absolute; right:calc(8 * var(--u, 1px)); bottom:calc(8 * var(--u, 1px));
@@ -1635,14 +1807,14 @@
 @media (prefers-reduced-motion: reduce){
   .fbsend{transition:none}
 }
-/* an action is a button with the words that go with it under it. it is the
-   card's own kind of control, no border and the card's white for a fill, with
-   the board's one press shade mixed into that fill */
+/* an action is a button with the words that go with it under it: a soft button,
+   a faint tint of the ink for a fill and no line, 8px corners, the fill a step
+   deeper under a pointer */
 .sp-pane .setact{display:flex; flex-direction:column; align-items:flex-start; gap:8px;
   padding:14px 0; border-top:var(--edge) solid var(--line)}
-.sp-btn{font:500 14px/1.2 var(--sans); color:var(--ink); background:var(--card);
-  border:none; border-radius:var(--sq); padding:9px 14px; cursor:pointer}
-.sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
+.sp-btn{font:500 14px/1.2 var(--sans); color:var(--ink); background:color-mix(in srgb, var(--ink) 6%, transparent);
+  border:none; border-radius:8px; padding:9px 14px; cursor:pointer}
+.sp-btn:hover, .sp-btn:active{background:color-mix(in srgb, var(--ink) 12%, transparent)}
 /* an agent's row in Agents (agentSignInRows in card-logic.js): its name and where its sign-in stands, with
    Sign in at the right while it is not signed in, and under them the slot the app's sign-in box opens in
    (the row grows downward). the tick of a signed-in line is the page's green. Sign in wears the page's black
@@ -1650,15 +1822,14 @@
 .sp-pane .setrow.agentrow{display:block}
 .sp-pane .setrow.agentrow[hidden]{display:none}
 .agenttop{display:flex; align-items:center; justify-content:space-between; gap:20px}
-.agentslot{height:0; overflow:hidden}
+.agentslot{height:0}
 .agentslot[hidden]{display:none}
 .agentstate .tick{color:var(--green)}
-.agentsignin{flex:none; border:var(--edge) solid var(--line); outline:none}
-.sp-mac .agentsignin{border-color:rgba(0,0,0,.12)}
+.agentsignin{flex:none; border:var(--edge) solid transparent; outline:none}
 .agentsignin:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
 .agentsignin[hidden]{display:none}
 .sp-btn:disabled{opacity:.6; cursor:default}
-.sp-btn:disabled:hover{background:var(--card)}
+.sp-btn:disabled:hover{background:color-mix(in srgb, var(--ink) 6%, transparent)}
 /* the Speech to text item (Dictation.settings in dictation.js), the same on both
    pages: its words over a line holding the key's field and its button, as the
    feedback box stands under its own. the buttons wear the field's edge, so they
@@ -1677,13 +1848,11 @@
 .sp-pane .setapprovedlist li{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;
   padding:7px 0; border-top:var(--edge) solid var(--line)}
 .sp-pane .setapprovedlist li:last-child{border-bottom:var(--edge) solid var(--line)}
-.sp-mac .setapprovedlist li{border-top:1px solid rgba(0,0,0,.055)}
-.sp-mac .setapprovedlist li:last-child{border-bottom:1px solid rgba(0,0,0,.055)}
+.sp-mac .setapprovedlist li{border-top:1px solid rgba(0,0,0,.07)}
+.sp-mac .setapprovedlist li:last-child{border-bottom:1px solid rgba(0,0,0,.07)}
 .sp-pane .setapprovedlist .apaddr{min-width:0; overflow-wrap:break-word; font:14px/1.35 var(--sans); color:var(--ink)}
-.setapprovedlist .sp-btn{flex:none; margin-left:auto; border:var(--edge) solid var(--line)}
-.sp-mac .setapprovedlist .sp-btn{border-color:rgba(0,0,0,.12)}
-.setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn, .setphonerow .sp-btn{flex:none; border:var(--edge) solid var(--line)}
-.sp-mac .setspeechkey .sp-btn, .sp-mac .setcheckrow .sp-btn, .sp-mac .setloginrow .sp-btn, .sp-mac .setphonerow .sp-btn{border-color:rgba(0,0,0,.12)}
+.setapprovedlist .sp-btn{flex:none; margin-left:auto; border:var(--edge) solid transparent}
+.setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn, .setphonerow .sp-btn{flex:none; border:var(--edge) solid transparent}
 /* General's Open at Login (loginRow), Check for Updates (updateCheckRow) and Phone app (phoneSetupItems) stand only
    where the Facilitator app is; a row's flex would keep the hidden attribute from hiding it, and a row after a hidden first one would
    keep the line a row after another has over it. its switch gives way to a button while macOS waits for the
@@ -1735,26 +1904,29 @@
 @media (prefers-reduced-motion: reduce){
   .sp-veil, .sp-veil.open, .sp-veil .sp-page.sp-mac{transition-duration:0s}
 }
+/* one typeface: every word on the Settings page, its title included, is in the system's face (San
+   Francisco on a Mac and an iPhone) in place of Inter and IBM Plex Sans. only the Settings page:
+   the feedback sheet, the Links page and the pop-ups share .sp-page and keep the board's faces */
+.sp-page.sp-mac:has(> .sp-body > .sp-panes){--sans:-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --inter:var(--sans)}
+.sp-page.sp-mac:has(> .sp-body > .sp-panes) .sp-title{font-weight:600}
 .sp-mac .sp-head{border-bottom-color:rgba(0,0,0,.08)}
 .sp-mac .sp-body{grid-template-columns:210px minmax(0, 1fr)}
 .sp-mac .sp-list{border-right-color:rgba(0,0,0,.08)}
-/* a section: its mark, then its name, and the chosen one on a light grey, half
-   the press shade the page used to hold it in */
-.sp-mac .sp-item{justify-content:flex-start; gap:10px; padding:8px 10px; border-radius:7px}
-.sp-mac .sp-item:hover, .sp-mac .sp-item.on{background:color-mix(in srgb, #000 4.5%, #fff)}
+/* a section: its mark, then its name in the regular weight, and the chosen one
+   in semibold on a soft tint of the ink */
+.sp-mac .sp-item{justify-content:flex-start; gap:10px; padding:8px 10px; border-radius:8px}
+.sp-mac .sp-item:hover{background:color-mix(in srgb, #000 4.5%, #fff)}
+.sp-mac .sp-item.on{background:color-mix(in srgb, var(--ink) 6%, #fff); font-weight:600}
 .sp-mac .sp-ico{flex:none; display:flex; color:var(--sub)}
 .sp-mac .sp-ico svg{display:block}
 .sp-mac .sp-item.on .sp-ico{color:var(--ink)}
 .sp-mac .sp-next{margin-left:auto}
-.sp-mac .sp-panes{padding:28px 32px 40px}
-/* a section's choices lie in one rounded light grey box, a thin line between
-   one choice and the next */
-.sp-mac .sp-box{background:color-mix(in srgb, #000 2.2%, #fff); border-radius:12px; padding:0 18px}
+.sp-mac .sp-panes{padding:10px 32px 40px}
+/* a section's choices lie straight on the white page, a thin line between one
+   choice and the next */
 .sp-mac .sp-box .setrow{border-top:none; padding:14px 0}
-.sp-mac .sp-box .setrow + .setrow, .sp-mac .sp-box .setprofile + .setrow{border-top:1px solid rgba(0,0,0,.055)}
-.sp-mac .setrow .setfield{border-color:rgba(0,0,0,.12)}
-.sp-mac .setrow input[type="checkbox"]{background:#D6D6D6}
-.sp-mac .setrow input[type="checkbox"]:checked{background:var(--ink)}
+.sp-mac .sp-box .setrow + .setrow, .sp-mac .sp-box .setprofile + .setrow{border-top:1px solid rgba(0,0,0,.07)}
 /* the profile's top: a square picture, as tall as the name and the email
    together, which each take half its height beside it */
 .sp-mac .setprofile{--half:52px; display:flex; align-items:stretch; gap:18px; padding:14px 0}
@@ -1762,18 +1934,22 @@
    the mark half the picture's side, in that page's ink, on the answered
    bubble's grey, which fills the square */
 .sp-mac .setpic{--av:calc(2 * var(--half)); flex:none; box-sizing:border-box; width:var(--av); height:var(--av);
-  display:grid; place-items:center; border-radius:10px; overflow:hidden; background:var(--bubble-fill); color:#1e1e1e}
+  display:grid; place-items:center; border-radius:12px; overflow:hidden; background:var(--bubble-fill); color:#1e1e1e}
 .sp-mac .setpic svg{display:block; width:calc(var(--av) * .5); height:calc(var(--av) * .5)}
 .sp-mac .setpic[hidden]{display:none}
 .sp-mac .setpair{flex:1; min-width:0}
 .sp-mac .setpair .setrow{box-sizing:border-box; height:var(--half); padding:0}
 .sp-mac .setprofile .setfield{flex:0 1 240px}
-/* the box stands as far under the title bar as it does in from the sides, 20px */
-.sp-mac[data-narrow] .sp-panes{padding:20px 20px 32px}
-.sp-mac[data-narrow] .sp-item{padding:15px 20px; border-radius:0}
-.sp-mac[data-narrow] .sp-item.on{background:none}
+/* a section's first row stands where the list's first row does, 16px under the title bar (the row's
+   own 14px with 2px above it) */
+.sp-mac[data-narrow] .sp-panes{padding:2px 20px 32px}
+/* the list's lines start at the words, under the mark, and are as faint as the rows' */
+.sp-mac[data-narrow] .sp-item{position:relative; padding:15px 20px; border-radius:0; border-bottom:none}
+.sp-mac[data-narrow] .sp-item::after{content:""; position:absolute; left:47px; right:0; bottom:0; height:1px;
+  background:rgba(0,0,0,.07)}
+.sp-mac[data-narrow] .sp-item.on{background:none; font-weight:400}
 /* an action under a choice (the phone's notification buttons) has the same thin line */
-.sp-mac .sp-box .setact{border-top:1px solid rgba(0,0,0,.055)}
+.sp-mac .sp-box .setact{border-top:1px solid rgba(0,0,0,.07)}
 .sp-mac .sp-box > .setact:first-child{border-top:none}
 /* narrow, which is the phone's drawer (289px at most) and a small window: the
    picture stands above the name and the email, which take the width under it,
@@ -1785,7 +1961,6 @@
 /* a shown value (.setstat, the phone's Profile rows): on a line of its own under
    its label, the width of the box, so an email or a time zone is never broken
    in the middle of a word */
-.sp-mac[data-narrow] .sp-box{padding:0 14px}
 .sp-mac[data-narrow] .setstat{flex-direction:column; align-items:flex-start; justify-content:center; gap:2px}
 .sp-mac[data-narrow] .setstat > .setvalue{flex:none; max-width:100%; text-align:left}
 
@@ -2080,11 +2255,11 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .magicbox{display:flex; flex-direction:column; overflow:hidden; position:relative;
   /* its own lengths, in the board's pixels; the phone gives them in its own
      (m.html). --mb-x is the cross's seat and --mb-gap the space round it: the
-     bar, --mb-bar, is the seat and that gap over and under it, still shorter
-     than the card's own bar. the line takes --edge-drawn of that height, so
-     the white about the seat is --mb-gap less half the line on every side
-     (the bar's padding, below), the same at the box's edge, at the line and
-     at the box's side.
+     bar, --mb-bar, is the seat and that gap over and under it, the card's own
+     bar's height (--cardbar-h, 34px), so the seat stands as far in from the
+     box's side as from its edge (the bar's padding, below). the box matches
+     the card (20261202): no edge line, no line under its bar, the card's corner
+     and its shadow.
      --mb-air is the space the box keeps between what it holds and its far
      edge, and --mb-fade the depth of the fuzz, the ticket list's own 22px.
      --mb-lead is the space over the words' first line, from the bar's foot
@@ -2093,35 +2268,25 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
      the 12px a card keeps over its own first line (.head's top padding). it
      is also how far the words scroll before any has gone under the bar, so
      the fuzz (below) counts from there */
-  --mb-x:17px; --mb-gap:6.5px; --mb-bar:calc(var(--mb-x) + 2 * var(--mb-gap)); --mb-air:8px; --mb-fade:22px; --mb-lead:6px;
-  /* --mb-round is the corner the page gives the box, twice the card's 7px: the
-     bar and what the box holds are rounded to it too, inside the edge line, so
+  --mb-x:17px; --mb-gap:8.5px; --mb-bar:calc(var(--mb-x) + 2 * var(--mb-gap)); --mb-air:8px; --mb-fade:22px; --mb-lead:6px;
+  /* --mb-round is the corner the page gives the box, the card's own (--card-round):
+     the bar and what the box holds are rounded to it too, inside the edge, so
      nothing of theirs pokes out of a corner. --mb-green is the expand button's
      circle, a soft green beside the cross's soft red, --mb-pink */
-  --mb-round:14px; --mb-green:#8AD6A0; --mb-pink:#FF7A72}
-/* its bar: nothing of its own but the line along its foot, the edge it
-   shares with what the box holds, which dissolves as it goes under it (the
-   fuzz, below).
-   the line is the ticket list's under its section names (#tikhead::after
-   in each page): the card's hairline, --edge of --line, drawn as a top edge
-   of no height so it takes nothing from the bar, across the whole width of
-   what the box holds, as that one runs across the tickets' own sides. at
-   the bar's left, where the card bar's cross stands, one cross puts the box
+  --mb-round:var(--card-round); --mb-green:#8AD6A0; --mb-pink:#FF7A72}
+/* its bar: nothing of its own, no line along its foot, so what the box holds
+   runs on from it, dissolving as it goes under it (the fuzz, below). at the
+   bar's left, where the card bar's cross stands, one cross puts the box
    away: the card bar's own kind of mark (MAGIC_CROSS, card-logic.js) at the
    card bar's mark size, in a round seat. it comes first in the markup too,
-   so the keyboard reaches it first, as the eye does. the bar pads out the
-   line's own width on the line's side, so the seat is centred in the white
-   the line leaves, and pads its sides by the white over and under the seat,
-   so the seat stands as far in from the box's side as from the box's edge
-   and from the line. the seat is a small circle of soft red with the mark
-   at its middle, the ink it always had; the pointer over it, and a press,
-   shade it with the one press shade. a finger's tap reaches past it */
+   so the keyboard reaches it first, as the eye does. the bar pads its sides
+   by the white over and under the seat, so the seat stands as far in from the
+   box's side as from the box's edge. the seat is a small circle of soft red
+   with the mark at its middle, the ink it always had; the pointer over it, and
+   a press, shade it with the one press shade. a finger's tap reaches past it */
 .magicbox .mbbar{flex:none; position:relative; display:flex; align-items:center; justify-content:flex-start;
-  height:var(--mb-bar); padding:0 calc(var(--mb-gap) - var(--edge-drawn) / 2) var(--edge-drawn);
+  height:var(--mb-bar); padding:0 var(--mb-gap);
   border-radius:calc(var(--mb-round) - var(--edge)) calc(var(--mb-round) - var(--edge)) 0 0}
-.magicbox .mbbar::after{content:""; position:absolute; pointer-events:none;
-  left:0; right:0; bottom:0; height:0;
-  border-top:var(--edge) solid var(--line)}
 .magicbox .mbclose{position:relative; flex:none; display:grid; place-items:center;
   width:var(--mb-x); height:var(--mb-x); padding:0; border:none; border-radius:50%;
   background:var(--mb-pink); color:#1e1e1e; cursor:pointer}
@@ -2334,6 +2499,11 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    (m.html) so the room is its whole screen inside the safe areas */
 #picfull .picfull-room{position:absolute; inset:var(--picfull-inset, var(--sp-inset) 0);
   width:var(--picfull-w, calc(100% - 2 * var(--sp-inset))); margin:0 auto}
+/* the two boxes that cut the copy on its way out of the card and back
+   (cardPictureCut): each the layer's size and cutting off what it holds past its
+   edges, so standing where they are placed they cut nothing; slid, the outer
+   one's top left corner and the inner one's bottom right are the cut's */
+#picfull .picfull-cut{position:absolute; inset:0; overflow:hidden}
 #picfull .picfull-img{position:absolute; display:block; max-width:none; max-height:none; margin:0;
   transform-origin:0 0; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none}
 

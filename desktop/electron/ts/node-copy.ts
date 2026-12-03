@@ -20,23 +20,17 @@
 //      copy's SHA-256 held to the bundle's, the copy run once with --version, which must print
 //      v<version>, the stamp written last, and then an incomplete folder moved aside and the staged
 //      one into its place
-//   3. the socket folder the retired agent host made under the per-user temporary folder
-//      (facilitator-<12 hex>/) is removed, once, when it is this account's, mode 700 and holds
-//      nothing but its socket
 // a failure says so with the board's words for a step (board-folder.js, WORDS.node) and starts no board
 const crypto: typeof import("node:crypto") = require("node:crypto");
 const fs: typeof import("node:fs") = require("node:fs");
-const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { execFile, execFileSync }: typeof import("node:child_process") = require("node:child_process");
+const { execFile }: typeof import("node:child_process") = require("node:child_process");
 const { WORDS }: import("./board-folder").Api = require("./board-folder");
 
 const STAMP = "installed-node.sha256";      // in a release's folder, written last: the pinned tarball's SHA-256
 const RELEASE = /^22\.\d+\.\d+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const VERSION_WAIT_MS = 15000;              // the copy's answer to --version
-const HOST_FOLDER_PREFIX = "facilitator-";  // the retired host's socket folder: this and 12 digits of a SHA-256
-const HOST_SOCKET = "agent-host.sock";
 
 // pin.json as the build writes it, or null when the text is missing or is not that
 function parseNodePin(text: string | null): NodeCopyPin | null {
@@ -94,36 +88,6 @@ function versionOf(program: string): Promise<string | null> {
   });
 }
 
-// macOS's per-user temporary folder, as getconf names it, else node's (TMPDIR)
-function userTemp(): string {
-  try {
-    const named = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", timeout: 5000 }).trim();
-    if (path.isAbsolute(named)) return named;
-  } catch (e) { /* not macOS, or getconf did not answer */ }
-  return os.tmpdir();
-}
-
-// the folder the retired agent host made for this board's socket: in the per-user temporary folder, named after
-// the real path of the board's operator folder, as the host worked it out
-function hostFolderOf(operator: string, temp: string = userTemp()): string {
-  return path.join(temp, HOST_FOLDER_PREFIX + crypto.createHash("sha256").update(fs.realpathSync(operator)).digest("hex").slice(0, 12));
-}
-
-// that folder removed, when it is this account's, a real folder, private (mode 700) and holds nothing but its socket;
-// true when it was removed. anything else is left, and nothing here ever throws
-function removeHostFolder(operator: string, temp?: string): boolean {
-  try {
-    const dir = hostFolderOf(operator, temp);
-    const seen = fs.lstatSync(dir);
-    if (!seen.isDirectory() || seen.isSymbolicLink() || (process.getuid && seen.uid !== process.getuid()) || (seen.mode & 0o077) !== 0) return false;
-    if (fs.readdirSync(dir).some(name => name !== HOST_SOCKET)) return false;
-    fs.rmSync(dir, { recursive: true, force: true });
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
 // the copy made and put in place. throws with the reason; leaves a complete copy that was there as it was
 async function installCopy(operator: string, final: string, pin: NodeCopyPin, program: string, licence: string) {
   const room = path.join(operator, "node");
@@ -161,7 +125,7 @@ async function installCopy(operator: string, final: string, pin: NodeCopyPin, pr
 
 // puts the bundle's Node where the operator finds it; see the top of this file. never starts anything, and is
 // cheap when the copy is complete: one file read and one stat
-async function placeNode({ folder, resources, log, temp }: NodeCopyOptions): Promise<NodeCopyResult> {
+async function placeNode({ folder, resources, log }: NodeCopyOptions): Promise<NodeCopyResult> {
   const fail = (step: "damaged" | "node", detail: string, code?: string): NodeCopyResult => {
     log({ kind: "node-copy", event: "failed", step, detail, level: "error" });
     return { ok: false, step, text: `${WORDS[step]} ${detail}`, ...(code ? { code } : {}) };
@@ -185,10 +149,9 @@ async function placeNode({ folder, resources, log, temp }: NodeCopyOptions): Pro
       return fail("node", reason(error));
     }
   }
-  const hostFolder = removeHostFolder(operator, temp);
-  if (placed || hostFolder) log({ kind: "node-copy", event: "ready", version: pin.version, arch: pin.arch, placed, host_folder_removed: hostFolder });
-  return { ok: true, placed, version: pin.version, hostFolderRemoved: hostFolder };
+  if (placed) log({ kind: "node-copy", event: "ready", version: pin.version, arch: pin.arch, placed });
+  return { ok: true, placed, version: pin.version };
 }
 
-module.exports = { placeNode, parseNodePin, nodeFolderOf, complete, removeHostFolder, hostFolderOf, STAMP } satisfies Api;
-export type Api = { placeNode: typeof placeNode; parseNodePin: typeof parseNodePin; nodeFolderOf: typeof nodeFolderOf; complete: typeof complete; removeHostFolder: typeof removeHostFolder; hostFolderOf: typeof hostFolderOf; STAMP: typeof STAMP };
+module.exports = { placeNode, parseNodePin, nodeFolderOf, complete, STAMP } satisfies Api;
+export type Api = { placeNode: typeof placeNode; parseNodePin: typeof parseNodePin; nodeFolderOf: typeof nodeFolderOf; complete: typeof complete; STAMP: typeof STAMP };

@@ -70,6 +70,9 @@ starts.
             it ran
   record    agents.json is for this account alone and holds no key and no message
             text
+  nothing   a card turn, a reminder's turn or a turn that answers a message about work that ended, whose whole last
+            message is "Nothing to post", posts nothing: the claim is let go, as for a turn with no message,
+            and the steps auto mode blocked in it are still shown
   failed    the operator's own word that an agent failed on a card (it could not
             start, it could not be started again, or it kept failing) is posted
             to bring the card back to Doing, since it needs the person wherever
@@ -98,10 +101,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
+import acp  # noqa: E402
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, operator_log, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))        # the clock at a start, in the tests that fix it
@@ -811,7 +815,7 @@ class Lanes(unittest.TestCase):
         self.assertIsNone(entry["node_folder"])         # and it runs on no copy of Node the app made
         self.assertTrue(isinstance(entry["pid"], int) and entry["pid"] > 1)    # its program's process, by which a
         self.assertTrue(isinstance(entry["pid_start"], int))                    # later operator would find it
-        log = (self.folder / "operator.log").read_text()
+        log = operator_log(self.folder)
         self.assertNotIn(self.board.key(), log)
         self.assertNotIn(self.board.base, log)
 
@@ -1012,6 +1016,44 @@ class Lines(unittest.TestCase):
         done = cards.finish_card(board, "lane", {"box": "m1", "title": "A card"}, lambda: Turn("", "max_tokens"),
                                  None, released=lambda: True)
         self.assertEqual((board.asked, done["released"]), ([], False))
+
+    def written(self, *texts, stop="end_turn", blocked=()):
+        """A real turn (acp.Turn) that wrote these messages, as the agent's updates make it."""
+        turn = acp.Turn()
+        for n, text in enumerate(texts):
+            turn.add({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
+                      "content": {"type": "text", "text": text}})
+        turn.stop_reason = stop
+        turn.blocked = [{"id": title, "title": title, "reason": None} for title in blocked]
+        return turn
+
+    def test_a_turn_whose_whole_last_message_is_nothing_to_post_posts_nothing_and_lets_the_claim_go(self):
+        # a card the person wrote on, a reminder that went off on it, and the card of a worker's end: the same turn
+        reminder = {"from": "reminder", "id": "r7", "text": "Check the phone logs", "line": "Reminder r7, due now."}
+        for claim in ({}, {"messages": ["Any news?"]}, {"reminder_messages": [reminder]}):
+            for said in ("Nothing to post", "nothing to post ", "  NOTHING TO POST\n", "Nothing to post.",
+                         "`Nothing to post`"):
+                with self.subTest(claim=sorted(claim), said=said):
+                    board = Scripted()
+                    done = self.finish(board, [self.written("Let me look.", said)], **claim)
+                    self.assertEqual((board.posted, board.released, board.asked), ([], ["m1"], ["/fresh", "/release"]))
+                    self.assertEqual((done["reply"], done["released"], done["why"]),
+                                     (None, True, "the agent wrote no message to post"))
+        # cut short with only that, it is a turn that wrote nothing too
+        board = Scripted()
+        done = self.finish(board, [self.written("Nothing to post", stop="max_tokens")])
+        self.assertEqual((board.posted, board.released, done["released"]), ([], ["m1"], True))
+        # its blocked steps are all it gave, shown alone as for any turn that wrote nothing
+        board = Scripted()
+        done = self.finish(board, [self.written("Nothing to post", blocked=["Step 1"])])
+        self.assertEqual((board.posted, board.taken, board.alone, board.released, done["reply"]),
+                         ([""], [["Step 1"]], [True], [], ""))
+        # the same words with anything else in them are a reply, posted as written
+        for said in ("Nothing to post, the card shows it.", "Nothing new to post", "The run was clean. Nothing to post."):
+            with self.subTest(said):
+                board = Scripted()
+                done = self.finish(board, [self.written(said)])
+                self.assertEqual((board.posted, board.released, done["reply"]), ([said], [], said))
 
     def test_nothing_is_posted_for_a_card_answered_or_handed_over_again(self):
         board = Scripted(held=None)
@@ -1494,9 +1536,15 @@ mine_none = _NoAgent()
 
 
 def bare(prompt):
-    """A prompt without what the agent is, which rides on top of the first card."""
+    """A prompt without what the agent is and the lessons file, which ride on top of the first card."""
     head, gap, rest = prompt.partition("Answer it by these rules.\n\n")
-    return rest if gap and head.startswith("You are the Facilitator orchestrator") else prompt
+    if not (gap and head.startswith("You are the Facilitator orchestrator")):
+        return prompt
+    # the project's lessons file (a line saying there is none, or its text) is given between what the agent is and the card
+    if rest.startswith(("This project has no lessons file yet.", "These are this project's standing lessons")):
+        rest = rest.partition("\n\nCard ")[2]
+        return "Card " + rest if rest else ""
+    return rest
 
 
 def _gone(pid):

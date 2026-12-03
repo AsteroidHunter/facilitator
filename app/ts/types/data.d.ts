@@ -139,7 +139,6 @@ interface BoardBox {
   // rang (_sound_reading): a page plays a sound when rang.at rises (alertRings)
   sound?: { level: AlertLevel; marked: boolean };
   rang?: { level: AlertLevel; at: number };
-  engine: string;
   writing: boolean;
   bg: boolean;
   state: CardShownState;
@@ -150,6 +149,9 @@ interface BoardBox {
   // when the board held the card, in seconds, and 0 while it is not held: green only for workers a dropped
   // network stopped, so the pages count to this moment and the same total stands still (_green_held)
   greenStop?: number;
+  // when a handoff paused the card, in seconds, and 0 while it is not paused: the card stays green, its clock stands
+  // still (greenStop is set with it) and the pages draw the paused ticket (_green_paused)
+  greenPaused?: number;
   testing: boolean;
   // when the reader pinned the card to the top of its list, 0 while it is not pinned (POST /pin)
   pinnedTs?: number;
@@ -454,6 +456,8 @@ interface PhoneBox {
   greenTs: number;
   // as on the board's card (_green_held)
   greenStop?: number;
+  // as on the board's card (_green_paused)
+  greenPaused?: number;
   magic?: CardMagic;
   testing: boolean;
   // as on the board's card (POST /pin)

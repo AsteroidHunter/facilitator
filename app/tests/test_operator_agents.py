@@ -73,6 +73,8 @@ import json
 import os
 import plistlib
 import shutil
+import socket
+import ssl
 import stat
 import sys
 import tempfile
@@ -511,12 +513,12 @@ class SignIn(Scratch):
     def test_an_api_key_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(API_KEY), self.env),
                          'Claude Code is signed in with "api_key", not a Claude plan, and Facilitator never uses '
-                         "API keys. Sign in with a Claude plan in Settings, under Default orchestrator.")
+                         "API keys. Sign in with a Claude plan in Settings, under Agents.")
 
     def test_signed_out_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(SIGNED_OUT), self.env),
                          "Claude Code is not signed in on this machine. Sign in with a Claude plan "
-                         "in Settings, under Default orchestrator.")
+                         "in Settings, under Agents.")
         # exit 1 is signed out, whatever it printed
         self.assertTrue(agents.read_sign_in(self.claude({"out": "", "code": 1}), self.env)
                         .startswith("Claude Code is not signed in on this machine."))
@@ -607,16 +609,16 @@ class CodexSignIn(Scratch):
     def test_an_api_key_is_refused_though_it_exits_0(self):
         self.assertEqual(self.read(CODEX_API_KEY), "Codex is signed in with an API key, not ChatGPT, and Facilitator "
                                                    "never uses API keys. Sign in with ChatGPT in Settings, under "
-                                                   "Default orchestrator.")
+                                                   "Agents.")
 
     def test_another_way_of_signing_in_is_refused(self):
         self.assertEqual(self.read({"err": "Logged in using access token\n", "code": 0}),
                          'Codex is signed in another way ("access token"), not with ChatGPT. Sign in with ChatGPT '
-                         "in Settings, under Default orchestrator.")
+                         "in Settings, under Agents.")
 
     def test_signed_out_and_a_chatgpt_line_with_a_failing_exit_are_refused(self):
         signed_out = ("Codex is not signed in on this machine. Sign in with ChatGPT in Settings, under "
-                      "Default orchestrator.")
+                      "Agents.")
         self.assertEqual(self.read(CODEX_SIGNED_OUT), signed_out)
         self.assertEqual(self.read({"err": "Logged in using ChatGPT\n", "code": 1}), signed_out)
         self.assertEqual(self.read({"err": "", "code": 1}), signed_out)
@@ -749,9 +751,9 @@ class Choice(Scratch):
         self.assertEqual(str(refused.exception),
                          "Neither Claude Code nor Codex can start on this machine. One of them is enough:\n"
                          "- Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, under "
-                         "Default orchestrator.\n"
+                         "Agents.\n"
                          "- Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. Sign in "
-                         "with ChatGPT in Settings, under Default orchestrator.")
+                         "with ChatGPT in Settings, under Agents.")
         self.assertEqual(refused.exception.kind, "sign-in")
 
     def test_no_node_for_either_is_one_reason_naming_both(self):
@@ -829,7 +831,7 @@ class Chosen(Scratch):
             self.choose()
         self.assertEqual(str(refused.exception),
                          "Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, "
-                         "under Default orchestrator.")
+                         "under Agents.")
         self.assertEqual(self.codex_runs(), [])
         self.assertEqual(len(self.install_calls()), 1)      # Claude Code's, none for Codex
 
@@ -1812,7 +1814,7 @@ class Operator(Scratch):
         self.assertEqual(self.install_calls()[0]["cwd"], str(self.pin_folder()))
         notes = "\n".join(self.notes)
         self.assertIn('did not start an agent (lane work): Claude Code is signed in with "api_key", not a Claude plan, '
-                      "and Facilitator never uses API keys. Sign in with a Claude plan in Settings, under Default orchestrator.",
+                      "and Facilitator never uses API keys. Sign in with a Claude plan in Settings, under Agents.",
                       notes)
         # the card it would answer is on a board that is not there here
         self.assertIn("could not answer a card with why the agent did not start (lane work)", notes)
@@ -1974,6 +1976,124 @@ class OwnServers(unittest.TestCase):
         self.settings(self.home / ".claude" / "settings.json", {"HTTPS_PROXY": "http://proxy:3128"})
         self.assertEqual(self.servers({"server": ("chatgpt.com", 443)}), (("chatgpt.com", 443),))
         self.assertEqual(self.servers({"label": "no server"}), ())
+
+
+class Reachable(unittest.TestCase):
+    """The network check (lanes.reachable): a name that is found, a connection that opens, and an answer to the
+    opening of a TLS handshake. Any answer counts, a close, a reset, a refusal to speak TLS, a handshake that is
+    done; only no answer at all, or no connection, is a link that carries nothing."""
+
+    def setUp(self):
+        quick = mock.patch.object(lanes, "ANSWER_TRY", 1)
+        quick.start()
+        self.addCleanup(quick.stop)
+
+    def listener(self, serve):
+        """A listener on a port of this machine that hands each connection it accepts to serve(conn), on a thread of
+        its own, until the test ends. serve None: it listens and never accepts. The port."""
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen(5)
+        server.settimeout(0.2)
+        done = threading.Event()
+        held = []
+
+        def run():
+            while not done.is_set():
+                if serve is None:
+                    done.wait(0.2)
+                    continue
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                held.append(conn)
+                try:
+                    serve(conn)
+                except OSError:
+                    pass
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+
+        def stop():
+            done.set()
+            thread.join(2)
+            for conn in held:
+                conn.close()
+            server.close()
+        self.addCleanup(stop)
+        return server.getsockname()[1]
+
+    def test_a_port_nothing_listens_on_is_not_reachable(self):
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        self.assertFalse(lanes.reachable(("127.0.0.1", port)))
+
+    def test_connections_that_open_but_get_no_answer_are_not_reachable(self):
+        for name, serve in (("never accepts", None), ("accepts and never answers", lambda conn: None)):
+            with self.subTest(name):
+                port = self.listener(serve)
+                began = time.monotonic()
+                self.assertFalse(lanes.reachable(("127.0.0.1", port)))
+                self.assertLess(time.monotonic() - began, lanes.ANSWER_TRY + 1.5)
+
+    def test_a_server_that_closes_each_connection_at_once_is_reachable(self):
+        port = self.listener(lambda conn: conn.close())
+        self.assertTrue(lanes.reachable(("127.0.0.1", port)))
+
+    def test_a_server_that_speaks_no_tls_is_reachable(self):
+        def answer(conn):
+            conn.settimeout(2)
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            conn.close()
+        port = self.listener(answer)
+        self.assertTrue(lanes.reachable(("127.0.0.1", port)))
+
+    def test_a_tls_server_is_reachable_with_a_certificate_this_python_does_not_know(self):
+        try:
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.x509.oid import NameOID
+            import datetime
+        except ImportError:
+            self.skipTest("cryptography is not installed")
+        folder = Path(tempfile.mkdtemp(prefix="operator-reachable-")).resolve()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=1)).sign(key, hashes.SHA256()))
+        (folder / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        (folder / "key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                                           serialization.PrivateFormat.PKCS8,
+                                                           serialization.NoEncryption()))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(folder / "cert.pem"), str(folder / "key.pem"))
+        shaken = []
+
+        def answer(conn):
+            conn.settimeout(3)
+            try:
+                context.wrap_socket(conn, server_side=True).close()
+                shaken.append(True)
+            except OSError:
+                shaken.append(False)
+        port = self.listener(answer)
+        self.assertTrue(lanes.reachable(("127.0.0.1", port)))
+        end = time.monotonic() + 3
+        while not shaken and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(shaken, [True], "the server did not finish the handshake")
 
 
 if __name__ == "__main__":

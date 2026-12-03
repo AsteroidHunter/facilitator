@@ -1,19 +1,14 @@
 // The answer on every Mac card runs on down to the fade over the bar's line, and
-// the white between the answered panel and the answer's first line is the same
-// on every card. The snap (snapCard in index.html) spends its line remainder at
-// the head of the answer's scroller, where the answered panel rides with the
-// answer, and never at its foot: a scroller lifted off the bar lifted the fade
-// with it, and on a card with the answered panel the answer dissolved up to a
-// line above the bar's line, over an empty band. An answer that ends a line or
-// two above the bar used to be pushed down off the panel by up to a line, which
-// made that card's gap visibly taller than every other card's.
-// The title is placed by the card's head alone: the snap writes nothing on the
-// head or the title, so the title stands on the same line on every page of a
-// card's history whatever panel stands under it. It used to be slid inside the
-// head to even out the air over and under it, which moved it by up to 10.5px
-// from one page to the next. The snap pulls the answer up by a quarter of a
-// line at most, so the panel never stands nearer the title than that sliding
-// ever put it.
+// the air under the card's title is the same on every card. The snap (snapCard in
+// index.html) takes the line remainder of the answer's room at the answer's foot,
+// as the scroller's own foot margin, so the answer ends on a whole line and the
+// spare white stands just above the typing box. It never writes the head: the
+// scroller's top margin, the title and the answer's own style stay as the sheet
+// has them, so the title stands on the same line on every page of a card's
+// history and the gap under it (--first-gap, card-tokens.css) is a measure of the
+// face and nothing about the card moves it. The stage is drawn smaller in a short
+// window, so the room is counted in the answer's own pixels (screen pixels divided
+// by the stage scale) and not in the screen's.
 // snapCard runs out of index.html over a small fake card whose boxes stand at
 // fixed places, so every number here is exact.
 // No browser, layout engine, server or live board is involved.
@@ -24,6 +19,8 @@ const { test }: typeof import("node:test") = require("node:test");
 const vm: typeof import("node:vm") = require("node:vm");
 
 const HTML = readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+const PHONE = readFileSync(path.join(__dirname, "..", "m.html"), "utf8");
+const TOKENS = readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
 
 function fnSource(signature: string) {
   const start = HTML.indexOf(signature);
@@ -38,8 +35,8 @@ function fnSource(signature: string) {
 
 const LINE = 27.9;          // the answer's 18px type on a 1.55 line
 const LINE_LARGE = 33.48;   // the same at the Text size stop of 1.2
-const VIEW = { top: 230, bottom: 860 };
-const BAR_TOP = 840;        // the bar's top edge, what the snap measures to
+const VIEW = { top: 230, bottom: 860 };   // in the answer's own pixels
+const BAND = 24;            // the fade band boxBand reports, in the answer's own pixels
 const CLEAR = 3.5;          // the answer's own clear air over the bar
 const PANEL_BOTTOM = 344, MARK_ROOM = 17, SEAT_STEP = 8.55;
 
@@ -53,92 +50,105 @@ function recording() {
 }
 
 // the card on one page of its history: panelBottom is where the answered panel's
-// grey ends, or null for a page with no panel over its answer
-function card(lineCount: number, line = LINE, panelBottom: number | null = PANEL_BOTTOM) {
-  const style = (): Record<string, string> => ({});
-  const rect: (r: { top: number; bottom: number }) => () => { top: number; bottom: number; height: number } = r => () => ({ ...r, height: r.bottom - r.top });
+// grey ends, or null for a page with no panel over its answer; S is the stage's
+// scale, so every box is read in screen pixels, as the browser reports them
+function card(lineCount: number, line = LINE, panelBottom: number | null = PANEL_BOTTOM, S = 1, padTop = 0) {
+  const rect = (r: { top: number; bottom: number }) => () => ({ top: r.top * S, bottom: r.bottom * S, height: (r.bottom - r.top) * S });
   const seatBottom = panelBottom == null ? VIEW.top : panelBottom + MARK_ROOM + SEAT_STEP;
-  const first = { getBoundingClientRect: () => ({ height: lineCount * line }) };
-  const reply = { style: style(), children: [first] };
-  const view = { style: style(), scrollTop: 0, getBoundingClientRect: rect(VIEW) };
+  const first = { getBoundingClientRect: () => ({ height: lineCount * line * S }) };
+  const reply = recording(), view = recording(), head = recording(), title = recording();
+  const replyEl = { style: reply.style, children: [first] };
+  const viewEl = { style: view.style, scrollTop: 0, getBoundingClientRect: rect(VIEW) };
   const answ = panelBottom == null ? null :
     { classList: { contains: () => false }, getBoundingClientRect: rect({ top: VIEW.top, bottom: panelBottom }) };
   const answwrap = { getBoundingClientRect: rect({ top: VIEW.top, bottom: seatBottom }) };
-  const pendwrap = { getBoundingClientRect: rect({ top: BAR_TOP, bottom: VIEW.bottom }) };
-  // the head the title stands in and the title itself, each keeping a record of
-  // whatever is written on its style
-  const head = recording(), title = recording();
+  const pendwrap = {};
   const box = { classList: { contains: (c: string) => c === "sel" }, querySelector: () => head };
-  const el = { box, reply, replyview: view, answ, answwrap, pendwrap, sentwrap: null, titleEl: title };
+  const el = { box, reply: replyEl, replyview: viewEl, answ, answwrap, pendwrap, sentwrap: null, titleEl: title };
   const computed = new Map<object, Record<string, string>>([
-    [reply, { lineHeight: line + "px", font: "18px sans-serif" }],
-    [view, { marginBottom: CLEAR + "px", paddingTop: "0px" }],
+    [replyEl, { lineHeight: line + "px", font: "18px sans-serif" }],
+    [viewEl, { marginBottom: CLEAR + "px", paddingTop: padTop + "px" }],
   ]);
-  if (answ) computed.set(answ, { marginBottom: MARK_ROOM + "px" });
   const context: AnswerGapSnapSandbox = {
-    FOCUS: true, selectedId: "c1", els: { c1: el },
+    FOCUS: true, selectedId: "c1", els: { c1: el }, stageScale: S,
     fitTitle() {},
-    boxBand: () => Math.round(VIEW.bottom - BAR_TOP + CLEAR),
+    boxBand: (_v: unknown, _p: unknown, _s: unknown, scale: number) => { assert.equal(scale, S, "the band was not read at the stage's scale"); return BAND; },
     getComputedStyle: node => computed.get(node),
   };
   vm.createContext(context);
   vm.runInContext(fnSource("function snapCard(){"), context);
   context.snapCard();
-  const room = (VIEW.bottom - VIEW.top) - context.boxBand() - (seatBottom - VIEW.top);
-  const remainder = room % line;
-  // the nearer whole line, and the pull up held to a quarter of a line, as the
-  // snap spends it
-  const nearer = remainder > line / 2 ? remainder - line : remainder;
-  return { reply, view, head: head.written, title: title.written, room, nearer,
-           spent: Math.max(nearer, -line / 4) };
+  // the room in the answer's own pixels, counted here from the fake card's numbers
+  const room = (VIEW.bottom - VIEW.top) - BAND - (seatBottom - VIEW.top) - padTop;
+  const rem = room % line;
+  return { reply: reply.written, view, head: head.written, title: title.written, room, rem, line };
 }
 
-test("an answer that ends a line or two above the bar is not pushed down off the panel", () => {
-  // fifteen lines: the last one's ink ends 55.6px over the bar, under two lines,
-  // where an older two-line rule still counted the white as a boundary to even out
-  const { reply, view, spent } = card(15);
-  assert.ok(!reply.style.marginTop, "the answer was pushed down off the panel");
-  assert.ok(!view.style.marginBottom, "the answer's scroller was lifted off the bar");
-  assert.equal(view.style.marginTop, spent.toFixed(2) + "px", "the remainder is not spent at the head of the scroller");
-});
-
-test("an answer that runs on past the bar keeps its fade on the bar's line at every text size", () => {
-  // twenty-five lines run past the bar. the remainder used to be shared between
-  // the white under the panel and a lift of the scroller's foot, and the lift
-  // raised the fade off the bar's line by as much as it took
+test("the remainder of the room goes to the answer's foot, so the answer ends on a whole line", () => {
   for (const line of [LINE, LINE_LARGE]) {
-    const { reply, view, spent } = card(25, line);
-    assert.ok(!reply.style.marginTop, `the answer was pushed down off the panel on a ${line}px line`);
-    assert.ok(!view.style.marginBottom, `the answer's scroller was lifted off the bar on a ${line}px line`);
-    assert.equal(view.style.marginTop, spent.toFixed(2) + "px", `the remainder is not spent at the head of the scroller on a ${line}px line`);
-  }
-});
-
-test("the title stands where its head puts it on every page of a card's history, and the air under it moves by half a line at most", () => {
-  // the pages of one card: one with no panel over its answer, and panels one to
-  // six of their 20px lines tall, each with its 18px of air over and under the
-  // words, at both text sizes. the snap writes the scroller's head margin and
-  // nothing else: not the head's padding, not the title's margin, not the answer
-  let held = 0;
-  for (const line of [LINE, LINE_LARGE]) {
-    for (const panelBottom of [null, ...[1, 2, 3, 4, 5, 6].map(n => VIEW.top + 36 + n * 20)]) {
-      const page = panelBottom == null ? "the page with no panel" : `the page with a panel ending at ${panelBottom}px`;
-      const { reply, view, head, title, room, nearer, spent } = card(12, line, panelBottom);
-      assert.deepEqual(head, [], `${page} wrote on the title's head (${head.join(", ")}) on a ${line}px line`);
-      assert.deepEqual(title, [], `${page} wrote on the title (${title.join(", ")}) on a ${line}px line`);
-      assert.deepEqual(Object.keys(reply.style), [], `${page} wrote on the answer on a ${line}px line`);
-      assert.deepEqual(Object.keys(view.style), ["marginTop"], `${page} wrote another measure on the scroller on a ${line}px line`);
-      assert.equal(view.style.marginTop, Math.abs(spent) > 0.5 ? spent.toFixed(2) + "px" : "", `${page} spent its remainder elsewhere on a ${line}px line`);
-      assert.ok(spent <= line / 2, `${page} added ${spent}px of air under the title, more than half a ${line}px line`);
-      // the pull up is a quarter of a line at most, and only where it is held
-      // there does the answer leave its grid, by less than that quarter
-      assert.ok(spent >= -line / 4, `${page} took ${-spent}px of air from under the title, more than a quarter of a ${line}px line`);
-      const phase = ((room - spent) % line + line) % line, off = Math.min(phase, line - phase);
-      if (spent > nearer) held++;
-      assert.ok(off < (spent > nearer ? line / 4 : 1e-6), `${page} stands ${off}px off its line grid on a ${line}px line`);
+    for (const count of [8, 12, 15, 25]) {
+      const { view, room, rem } = card(count, line, null);
+      if (rem > 0.5 && rem < line - 0.5) {
+        assert.equal(view.style.marginBottom, (CLEAR + rem).toFixed(2) + "px", `the remainder is not at the foot on a ${line}px line`);
+        // the cut moved up by the remainder and now stands on a whole line
+        const cut = room - (parseFloat(view.style.marginBottom) - CLEAR);
+        assert.ok(Math.abs(cut / line - Math.round(cut / line)) < 0.01, `the answer ends off its line grid on a ${line}px line`);
+      }
     }
   }
-  assert.ok(held > 0, "no page reached the quarter line the pull up is held to");
+});
+
+test("the snap writes the scroller's foot and nothing else: not its head, the title, the card's head or the answer", () => {
+  let wrote = 0;
+  for (const line of [LINE, LINE_LARGE]) {
+    for (const panelBottom of [null, ...[1, 2, 3, 4, 5, 6].map(n => VIEW.top + 36 + n * 20)]) {
+      for (const S of [1, 0.9, 0.8]) {
+        const page = `${panelBottom == null ? "the page with no panel" : `the page with a panel ending at ${panelBottom}px`} at scale ${S}, ${line}px line`;
+        const { reply, view, head, title, rem } = card(12, line, panelBottom, S);
+        assert.deepEqual(head, [], `${page} wrote on the title's head`);
+        assert.deepEqual(title, [], `${page} wrote on the title`);
+        assert.deepEqual(reply, [], `${page} wrote on the answer`);
+        assert.ok(!view.written.includes("marginTop"), `${page} wrote a margin at the head of the scroller`);
+        assert.ok(!view.written.includes("paddingTop"), `${page} wrote the scroller's own air at its head`);
+        const spent = rem > 0.5 && rem < line - 0.5;
+        assert.equal(view.style.marginBottom || "", spent ? (CLEAR + rem).toFixed(2) + "px" : "", `${page} spent its remainder elsewhere`);
+        if (spent) wrote++;
+      }
+    }
+  }
+  assert.ok(wrote > 5, "no page had a remainder to spend");
+});
+
+test("the room is counted in the answer's own pixels, so a smaller stage lands on the same line as a full one", () => {
+  // the old snap counted the room in screen pixels against a line of the answer's
+  // own size, which left the cut up to 14px off a whole line at a stage scale below 1
+  for (const S of [1, 0.95, 0.87, 0.8]) {
+    const { view, rem } = card(25, LINE, PANEL_BOTTOM, S);
+    const full = card(25, LINE, PANEL_BOTTOM, 1);
+    assert.equal(view.style.marginBottom, full.view.style.marginBottom, `scale ${S} spent a different remainder (${rem}) than the full stage`);
+  }
+});
+
+test("a room under one line is left as the sheet has it, and a remainder within half a pixel of a line or of nothing is not spent", () => {
+  assert.equal(card(3, LINE, null, 1, VIEW.bottom - VIEW.top - BAND - LINE + 1).view.style.marginBottom || "", "", "a room under a line was written on");
+  const exact = card(3, LINE, null, 1, VIEW.bottom - VIEW.top - BAND - 10 * LINE);
+  assert.equal(exact.view.style.marginBottom || "", "", "a room of whole lines was written on");
+});
+
+test("the air under the title is a token of the face on both pages, the same under every first item", () => {
+  // the card's foot (.pendwrap) reads the same measures, so an opened waiting message never stands closer to the title than the panel
+  const tag = /\.replyview, \.pendwrap\{[^}]*--answ-tag:calc\(17 \* var\(--u\)\)/.exec(TOKENS);
+  assert.ok(tag, "the scroller does not carry the answered panel's --answ-tag");
+  assert.match(TOKENS, /\.answered\{[^}]*--answ-tag:calc\(17 \* var\(--u\)\)/, "the answered panel's --answ-tag is not the scroller's");
+  assert.match(TOKENS, /--first-gap:calc\(var\(--answ-tag\) \+ var\(--sp-s\) - var\(--titleair\) - var\(--title-size\) \* \.08\)/);
+  assert.match(TOKENS, /--first-gap-panel:calc\(var\(--first-gap\) \+ var\(--reply-size\) \* \.39\)/);
+  assert.match(HTML, /--reply-size:calc\(18px \* var\(--ts\)\)/, "the board has no --reply-size");
+  assert.match(PHONE, /--reply-size:calc\(17 \* var\(--u\) \* var\(--ts\)\)/, "the phone has no --reply-size");
+  for (const [name, page] of [["board", HTML], ["phone", PHONE]] as const) {
+    assert.match(page, /padding-top:var\(--first-gap\)/, `the ${name}'s scroller does not open with the gap`);
+    assert.match(page, /:has\(> \.answwrap:not\(:empty\)\)\{padding-top:var\(--first-gap-panel\)\}/, `the ${name}'s scroller has no taller gap under a panel`);
+    assert.match(page, /font-size:var\(--reply-size\)/, `the ${name}'s answer does not read --reply-size`);
+  }
 });
 
 test("a message waiting at the foot ends the fade as far above it as the white under the panel, and nothing waiting adds nothing", () => {

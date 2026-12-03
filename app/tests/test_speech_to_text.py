@@ -61,15 +61,24 @@ services, and each key is an obviously fake one made for the run.
              without audio for 120 s, an end that waits for the pieces before it until
              none has come for 120 s (one that says skip waits for none), the
              provider's last words waited for up to 30 s, the words kept 120 s, the
-             cap counted in audio taken, a stream that holds a whole dictation, and
+             cap counted in audio taken, a stream that holds a 310 s backlog, and
              the end's log line saying hold, gap_ms and skipped; a page without it is
              handled as it always was
   failures   the provider dropping mid-session, refusing the token, and out of
              credit, each answered as its kind, and refused marked only for a
              token the provider refused, with the flag kept so the next hold
              says why
-  file       a settings.json with a malformed speech section reads as no key and
-             keeps everything else; an old one without it reads as no key
+  file       each entry of a settings.json speech section is read on its own: the
+             keys that read work beside one that does not (a service this board
+             does not list, a stray space), the service in use whose own key does
+             not read keeps speech on so a hold is told no-key, a held that is not
+             a list of listed services reads as none held, the section is held
+             as the file has it and every save writes it back as it was except
+             the entry the change set or removed, a key the app now holds for one
+             service leaves every other entry, a section that cannot hold entries
+             is carried whole until a key the app holds replaces it, and one
+             warning line at start names the services and never a key; an old
+             file without a section reads as no key
   missing    a board without wsproto starts as before, with speech to text off
              and one warning line
   opus       a phone that asks for its audio as Opus (audio=opus at the start) is
@@ -139,6 +148,7 @@ from scratch_board import NO_PROXY, ScratchBoard, WindowBoard, until  # noqa: E4
 
 KEY = "fake-cartesia-key-for-tests-" + secrets.token_hex(8)
 ASSEMBLY_KEY = "fake-assemblyai-key-for-tests-" + secrets.token_hex(8)
+THIRD_KEY = "fake-third-service-key-for-tests-" + secrets.token_hex(8)       # a service this board does not list
 PIECE = 3200            # bytes: 100 ms of 16 kHz 16-bit mono
 ROUTES = (("GET", "/speech"), ("POST", "/speech/key"), ("POST", "/speech/provider"), ("POST", "/speech/model"),
           ("POST", "/speech/start"), ("POST", "/speech/audio"), ("POST", "/speech/end"),
@@ -259,6 +269,7 @@ class Board:
                 status, said = refused.code, refused.read()
         assert KEY.encode() not in said, f"{route} answered the key"
         assert ASSEMBLY_KEY.encode() not in said, f"{route} answered the AssemblyAI key"
+        assert THIRD_KEY.encode() not in said, f"{route} answered a key it does not list"
         for fake in (self.fake, self.assembly):
             for token in list(fake.minted):
                 assert token.encode() not in said, f"{route} answered a token"
@@ -1863,11 +1874,12 @@ class Freezes(unittest.TestCase):
 
     def test_the_numbers(self):
         self.assertEqual((speech_to_text.IDLE_END, speech_to_text.GAP_WAIT, speech_to_text.END_WAIT,
-                          speech_to_text.STALL_KEEP, speech_to_text.TOTAL_END), (30.0, 8.0, 3.0, 30.0, 310.0))
+                          speech_to_text.STALL_KEEP, speech_to_text.TOTAL_END), (30.0, 8.0, 3.0, 30.0, 3610.0))
         self.assertEqual(speech_to_text.HELD_AHEAD, 30 * speech_to_text.AUDIO_RATE * 2)
         # a holding session (hold=1): two minutes for audio and to keep its words, up to 30 s for the
-        # provider's last words, and a stream that holds a whole dictation (310 s of audio)
+        # provider's last words, and a stream that holds a backlog of 310 s of audio
         self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
+        self.assertEqual(speech_to_text.BACKLOG_SECONDS, 310)
         self.assertEqual(speech_to_text.HELD_MAX, 310 * speech_to_text.AUDIO_RATE * 2)
 
     def test_the_listening_at_5_05_58_a_freeze_of_13_seconds_mid_hold_loses_no_audio(self):
@@ -2212,14 +2224,14 @@ class Holds(unittest.TestCase):
         gone, _ = self.run_hold(body, last=[("final", "The last.")], total=2.0)
         self.assertEqual((gone[0], [e["text"] for e in gone[1]["events"]]), (410, ["The last."]))
 
-    def test_a_stream_holds_a_whole_dictation_and_a_two_minute_backlog_is_not_dropped(self):
+    def test_a_stream_holds_a_310_second_backlog_and_a_two_minute_one_is_not_dropped(self):
         second = 32000
         stream = speech_to_text.Stream()
         for _ in range(120):
             stream.send(bytes(second))
         self.assertEqual((stream.dropped, stream._queued), (0, 120 * second))
         for _ in range(190):
-            stream.send(bytes(second))                      # 310 s in all: the most a session takes
+            stream.send(bytes(second))                      # 310 s in all: the most a stream holds at once
         self.assertEqual(stream.dropped, 0)
         stream.send(bytes(second))
         self.assertEqual(stream.dropped, second, "past it, as before, the excess is dropped")
@@ -2252,8 +2264,12 @@ class Holds(unittest.TestCase):
 
     def test_the_numbers_a_holding_session_waits_by(self):
         self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
-        self.assertEqual(speech_to_text.HELD_MAX, int(speech_to_text.TOTAL_END * speech_to_text.AUDIO_RATE * 2))
+        # the backlog bound has a constant of its own: it does not grow with the length of a dictation
+        self.assertEqual(speech_to_text.HELD_MAX, int(speech_to_text.BACKLOG_SECONDS * speech_to_text.AUDIO_RATE * 2))
         self.assertGreater(speech_to_text.HELD_MAX, 120 * speech_to_text.AUDIO_RATE * 2)
+        self.assertLess(speech_to_text.HELD_MAX, 400 * speech_to_text.AUDIO_RATE * 2)
+        # the pages stop a listening at an hour, so the board's own total is at least that
+        self.assertGreaterEqual(speech_to_text.TOTAL_END, 3600)
 
 
 class SessionCaps(unittest.TestCase):
@@ -2381,6 +2397,93 @@ class AssemblyAIAdapter(unittest.TestCase):
         self.assertEqual([p.title for p in speech_to_text.PROVIDERS.values()], ["Cartesia", "AssemblyAI"])
 
 
+class SettingsKeptWhole(unittest.TestCase):
+    """A settings.json with a speech entry this board cannot read, on a scratch board that starts from it: the keys
+    that read work, the saves a page and a person make leave every other entry in the file, and once the app's line
+    opens only the keys this board reads move into the app."""
+
+    MARK = "20261113T101500"
+
+    def setUp(self):
+        self.b = Board(app=False)
+        self.addCleanup(self.b.remove)
+        self.path = self.b.board.data / "settings.json"
+        self.addCleanup(self.finish)
+
+    def finish(self):
+        said = self.b.stop()
+        log = self.b.log()
+        for secret in (KEY, ASSEMBLY_KEY, THIRD_KEY):
+            assert secret.encode() not in said, "the board wrote a key to stderr"
+            assert secret not in log, "the board wrote a key to its log"
+
+    def begin(self, speech, app=False):
+        """The board started on a file whose section is speech; with app, the stand-in app's line opens too and the
+        keys the file holds that this board reads are moved into it."""
+        self.path.write_text(json.dumps({"rev": 3, "values": {"bgcolor": "#202020"}, "spotify": {}, "speech": speech}))
+        os.chmod(self.path, 0o600)
+        self.b.start()
+        if app:
+            self.moved()
+
+    def moved(self):
+        """The line opened and the move done: the one-time scan has written its line."""
+        self.b.open_the_line()
+        self.assertTrue(until(lambda: [line for line in self.b.lines("speechmove") if line.get("step") == "scanned"],
+                              30), "the move never finished")
+
+    def test_a_page_save_after_a_start_with_a_third_service_keeps_every_key(self):
+        # S1: a key for a service this board does not list, beside the keys it does
+        wide = {"provider": "cartesia", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY, "deepgram": THIRD_KEY},
+                "refused": {"deepgram": self.MARK}, "models": {"deepgram": "nova-9"}, "later": {"x": "kept"}}
+        self.begin(wide)
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia", "assemblyai")))
+        self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
+        self.assertEqual(self.b.settings()["speech"], wide)
+        self.assertEqual(self.b.call("POST", "/settings", json.dumps({"bgcolor": "#ffffff"}))[0], 200)
+        self.assertEqual(self.b.call("POST", "/spotify/session", json.dumps({"access": "a2", "refresh": "r2"}))[0], 200)
+        kept = self.b.settings()
+        self.assertEqual(kept["speech"], wide)
+        self.assertEqual((kept["values"], kept["spotify"]), ({"bgcolor": "#ffffff"}, {"access": "a2", "refresh": "r2"}))
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        # one warning line named the service and no key
+        [line] = self.b.lines("speechunread")
+        self.assertEqual(line["unlisted"], ["deepgram"])
+        # the app's line opens: the two keys this board reads move into the app, and every other entry stays
+        self.moved()
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.settings()["speech"],
+                         {**wide, "keys": {"deepgram": THIRD_KEY}, "held": ["cartesia", "assemblyai"]})
+        self.assertEqual(self.b.holders(), [])
+        self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
+
+    def test_pasting_one_key_again_replaces_only_that_service_and_leaves_the_others(self):
+        # S6: the Cartesia key was edited by hand, so it does not read; the other keys do
+        stale = {"provider": "cartesia", "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY,
+                                                 "deepgram": THIRD_KEY}, "refused": {}}
+        self.begin(stale, app=True)
+        # the AssemblyAI key moved into the app; the Cartesia key that does not read stays in the file, still in use
+        self.assertEqual(self.b.minter.keys, {"assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.settings()["speech"],
+                         {"provider": "cartesia", "keys": {"cartesia": KEY + " ", "deepgram": THIRD_KEY},
+                          "refused": {}, "held": ["assemblyai"]})
+        self.assertEqual(self.b.call("GET", "/speech")[1]["provider"], "cartesia")
+        self.assertEqual(self.b.call("GET", "/speech")[1]["providers"][0]["key"], False)
+        self.assertEqual(self.b.call("GET", "/speech")[1]["providers"][1]["key"], True)
+        # the service in use with the unread key: speech stays on, and a hold is told to add the key (no-key)
+        self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
+        self.assertEqual(self.b.call("GET", "/m/state")[1]["speech"], {"provider": "cartesia"})
+        self.assertEqual(self.b.call("POST", "/speech/start?box=m1"), (409, {"kind": "no-key"}))
+        self.assertEqual(self.b.add_key(), (200, {"ok": True}))
+        # the app holds the key pasted again, and the file keeps only the entry this board does not list
+        self.assertEqual(self.b.minter.keys, {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.b.settings()["speech"],
+                         {"provider": "cartesia", "keys": {"deepgram": THIRD_KEY}, "refused": {},
+                          "held": ["assemblyai", "cartesia"]})
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia", "assemblyai")))
+        self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
+
+
 def _load_server(logs):
     """The server as a module, its log folder logs."""
     with mock.patch.dict(os.environ, {"FACILITATOR_LOG_DIR": str(logs)}):
@@ -2419,32 +2522,56 @@ class SettingsFile(unittest.TestCase):
         with self.S._settings_lock:
             return self.S._settings_file()
 
+    def reading(self, speech):
+        """What the board reads of a section the file holds (_speech_store)."""
+        self.read(speech)
+        return self.S._speech_store()
+
     def test_an_old_file_without_the_section_reads_as_no_key(self):
         store = self.read(None, with_section=False)
         self.assertNotIn("speech", store)
         self.assertIsNone(self.S._speech_reading())
 
-    def test_a_malformed_section_reads_as_no_key_and_keeps_everything_else(self):
+    def test_a_section_with_something_unreadable_reads_what_it_can_and_keeps_the_file_whole(self):
         good = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
-        for speech in ("text", [], 5, None, {}, {**good, "provider": "nobody"}, {**good, "keys": []},
-                       {**good, "keys": {"cartesia": 5}}, {**good, "keys": {"cartesia": "has a space"}},
-                       {**good, "keys": {"cartesia": ""}}, {**good, "keys": {"nobody": KEY}},
-                       {**good, "refused": []}, {**good, "refused": {"cartesia": 1}},
-                       {**good, "refused": {"nobody": "20261113T101500"}}):
+        whole = {**good, "held": [], "models": {}}
+        nothing = None
+        # the service in use stays in use with its key unread, so a hold says to add the key rather than nothing
+        unread = {**whole, "keys": {}}
+        for speech, reads in (("text", nothing), ([], nothing), (5, nothing), ({}, nothing),
+                              ({**good, "keys": []}, nothing),
+                              ({**good, "keys": {"cartesia": 5}}, unread),
+                              ({**good, "keys": {"cartesia": "has a space"}}, unread),
+                              ({**good, "keys": {"cartesia": ""}}, unread),
+                              ({**good, "keys": {"nobody": KEY}}, nothing),
+                              # one entry that does not read costs the others nothing
+                              ({**good, "provider": "nobody"}, whole),
+                              ({**good, "refused": []}, whole),
+                              ({**good, "refused": {"cartesia": 1}}, whole),
+                              ({**good, "refused": {"nobody": "20261113T101500"}}, whole),
+                              ({**good, "keys": {"cartesia": KEY, "nobody": THIRD_KEY}}, whole),
+                              ({**good, "keys": {"cartesia": KEY, "assemblyai": "has a space"}}, whole)):
             with self.subTest(speech=speech):
                 store = self.read(speech)
-                self.assertNotIn("speech", store)
+                # the section is held exactly as the file has it, and the rest of the file is read as before
+                self.assertEqual(store["speech"], speech)
                 self.assertEqual((store["rev"], store["values"], store["spotify"]),
                                  (4, {"bgcolor": "#202020"}, {"access": "a", "refresh": "r"}))
-                self.assertTrue(self.path.exists(), "a malformed section moved the whole file aside")
-        self.assertEqual(self.read(good)["speech"], {**good, "held": []})
-        self.assertEqual(self.read({k: v for k, v in good.items() if k != "refused"})["speech"], {**good, "held": []})
+                self.assertTrue(self.path.exists(), "an unreadable entry moved the whole file aside")
+                self.assertEqual(self.S._speech_store(), reads)
+                self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"} if reads else None)
+        self.assertEqual(self.read(good)["speech"], good)
+        self.assertEqual(self.S._speech_store(), whole)
+        no_marks = {k: v for k, v in good.items() if k != "refused"}
+        self.assertEqual(self.read(no_marks)["speech"], no_marks)           # held as it is, read with no marks
+        self.assertEqual(self.S._speech_store(), whole)
         # a held that is not a list of provider names reads as none held and costs the section nothing
-        for held in ("cartesia", 5, {"cartesia": 1}, [5], ["nobody"], [None]):
+        for held in ("cartesia", 5, {"cartesia": 1}, [5], ["nobody"], [None], [[]], [{}]):
             with self.subTest(held=held):
-                self.assertEqual(self.read({**good, "held": held})["speech"], {**good, "held": []})
-        self.assertEqual(self.read({**good, "held": ["cartesia", "cartesia", "nobody", 5]})["speech"],
-                         {**good, "held": ["cartesia"]})
+                self.assertEqual(self.read({**good, "held": held})["speech"], {**good, "held": held})
+                self.assertEqual(self.S._speech_store(), whole)
+        self.assertEqual(self.reading({**good, "held": ["cartesia", "cartesia", "nobody", 5]}),
+                         {**whole, "held": ["cartesia"]})
 
     def test_the_answers_pages_get_never_hold_the_section(self):
         store = self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
@@ -2472,12 +2599,15 @@ class SettingsFile(unittest.TestCase):
 
     def test_a_file_with_only_a_cartesia_key_still_reads_as_it_always_did_beside_the_new_provider(self):
         old = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
-        self.assertEqual(self.read(old)["speech"], {**old, "held": []})
+        self.assertEqual(self.read(old)["speech"], old)
         self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
         self.assertEqual(self.S._speech_store()["keys"], {"cartesia": KEY})
         self.assertEqual(self.S._speech_store()["held"], [])
-        # a provider named in the section that this board does not know reads as no key at all
-        self.assertNotIn("speech", self.read({**old, "provider": "assemblyai2"}))
+        # a provider named in the section that this board does not know is not in use, and the key beside it is
+        named = {**old, "provider": "assemblyai2"}
+        self.assertEqual(self.read(named)["speech"], named)                 # the file keeps what it has
+        self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
+        self.assertEqual(self.S._speech_store()["keys"], {"cartesia": KEY})
 
     def test_hold_and_forget_write_the_file_owner_only_with_no_key_in_it_and_forget_takes_the_section_out(self):
         self.read(None, with_section=False)
@@ -2577,28 +2707,45 @@ class SettingsFile(unittest.TestCase):
         for models in ("text", [], 5, None, {}, {"nobody": "ink-2"}, {"cartesia": 5}, {"cartesia": None},
                        {"cartesia": "has space"}, {"cartesia": ""}, {"cartesia": "x" * 65}, {"cartesia": "ink/2"}):
             with self.subTest(models=models):
-                self.assertEqual(self.read({**good, "models": models})["speech"], good)
+                self.assertEqual(self.read({**good, "models": models})["speech"], {**good, "models": models})
+                self.assertEqual(self.S._speech_store(), {**good, "models": {}})
                 self.assertTrue(self.path.exists())
-        # an entry that is fine is kept beside one that is not
-        self.assertEqual(self.read({**good, "models": {"cartesia": "ink-preview", "nobody": "x", "assemblyai": 7}}
-                                   )["speech"], {**good, "models": {"cartesia": "ink-preview"}})
+        # an entry that is fine is kept beside one that is not, and the file keeps all three
+        mixed = {**good, "models": {"cartesia": "ink-preview", "nobody": "x", "assemblyai": 7}}
+        self.assertEqual(self.read(mixed)["speech"], mixed)
+        self.assertEqual(self.S._speech_store(), {**good, "models": {"cartesia": "ink-preview"}})
         # and a value the provider no longer lists is kept as it is, in case a later release lists it again
-        kept = self.read({**good, "models": {"cartesia": "ink-retired"}})["speech"]
-        self.assertEqual(kept["models"], {"cartesia": "ink-retired"})
+        self.read({**good, "models": {"cartesia": "ink-retired"}})
+        self.assertEqual(self.S._speech_store()["models"], {"cartesia": "ink-retired"})
         self.assertEqual(speech_to_text.model_of(speech_to_text.PROVIDERS["cartesia"], "ink-retired"), "ink-2")
 
-    def test_a_section_of_picks_alone_is_kept_with_no_provider_and_nothing_else_is_kept_without_a_key(self):
+    def test_a_section_of_picks_alone_is_kept_with_no_provider_and_nothing_else_reads_without_a_key(self):
         only = {"provider": "", "keys": {}, "refused": {}, "models": {"cartesia": "ink-preview"}}
-        self.assertEqual(self.read(only)["speech"], {**only, "held": []})
+        self.assertEqual(self.read(only)["speech"], only)
+        self.assertEqual(self.S._speech_store(), {**only, "held": []})
         self.assertIsNone(self.S._speech_reading())
+        # a section with no key and no pick that reads is read as none; the file still holds it as it is
         for speech in ({"provider": "", "keys": {}, "refused": {}},
                        {"provider": "", "keys": {}, "refused": {}, "models": {"cartesia": 5}},
                        {"provider": "", "keys": {}, "refused": {}, "models": "ink-2"},
-                       {"provider": "", "keys": {"cartesia": KEY}, "refused": {}, "models": {"cartesia": "ink-2"}},
-                       {"provider": "", "keys": {}, "refused": {}, "held": ["cartesia"], "models": {"cartesia": "ink-2"}},
-                       {"provider": "nobody", "keys": {}, "refused": {}, "models": {"cartesia": "ink-2"}}):
+                       {"provider": "", "keys": {}, "refused": {}, "held": ["nobody"]}):
             with self.subTest(speech=speech):
-                self.assertNotIn("speech", self.read(speech))
+                self.assertEqual(self.read(speech)["speech"], speech)
+                self.assertIsNone(self.S._speech_store())
+                self.assertIsNone(self.S._speech_reading())
+        # a key that reads with no service named is the service in use, as Remove picks one
+        keyed = {"provider": "", "keys": {"cartesia": KEY}, "refused": {}, "models": {"cartesia": "ink-2"}}
+        self.assertEqual(self.reading(keyed), {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {},
+                                               "held": [], "models": {"cartesia": "ink-2"}})
+        # and so is a service the app holds a key for
+        held = {"provider": "", "keys": {}, "refused": {}, "held": ["cartesia"], "models": {"cartesia": "ink-2"}}
+        self.assertEqual(self.reading(held), {"provider": "cartesia", "keys": {}, "refused": {},
+                                              "held": ["cartesia"], "models": {"cartesia": "ink-2"}})
+        self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
+        # a service named that is not listed leaves the picks that read
+        unlisted = {"provider": "nobody", "keys": {}, "refused": {}, "models": {"cartesia": "ink-2"}}
+        self.assertEqual(self.reading(unlisted), {"provider": "", "keys": {}, "refused": {},
+                                                  "held": [], "models": {"cartesia": "ink-2"}})
 
     def test_every_listed_value_is_a_word_the_route_takes(self):
         for name, provider in speech_to_text.PROVIDERS.items():
@@ -2606,6 +2753,219 @@ class SettingsFile(unittest.TestCase):
                 with self.subTest(provider=name, model=value):
                     self.assertTrue(self.S.SPEECH_MODEL.fullmatch(value))
                     self.assertTrue(label.strip())
+
+    # -- a section the board cannot fully read: every entry is read on its own, and a save writes back
+    #    only what it changed (a service this release does not list, a stray space, the module missing)
+
+    MARK = "20261113T101500"
+
+    def wide(self):
+        """A section with every kind of entry in it: keys for both listed services and for a third this board does
+        not list, a mark for a listed one and for the third, picks for a listed one and the third, and a field a
+        later release may add."""
+        return {"provider": "cartesia",
+                "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY, "deepgram": THIRD_KEY},
+                "refused": {"assemblyai": self.MARK, "deepgram": self.MARK},
+                "models": {"cartesia": "ink-preview", "deepgram": "nova-9"},
+                "later": {"cartesia": "kept-by-a-later-release"}}
+
+    def on_disk(self):
+        return json.loads(self.path.read_text())
+
+    def a_page(self, **fields):
+        """A request as a page on this Mac makes it, the way the routes read one."""
+        q = self.S.Query()
+        q.local = q.same_origin = True
+        return q
+
+    def test_a_page_save_and_a_spotify_save_write_the_section_back_as_it_was(self):
+        wide = self.wide()
+        self.read(wide)
+        status, said = self.S._post_settings(self.a_page(), json.dumps({"bgcolor": "#ffffff", "chimemuted": "1"}))
+        self.assertEqual(status, 200, said)
+        kept = self.on_disk()
+        self.assertEqual(kept["speech"], wide)
+        self.assertEqual(kept["values"], {"bgcolor": "#ffffff", "chimemuted": "1"})
+        self.assertEqual(kept["rev"], 5)
+        status, said = self.S._post_spotify_session(self.a_page(), json.dumps({"access": "a2", "refresh": "r2"}))
+        self.assertEqual(status, 200, said)
+        kept = self.on_disk()
+        self.assertEqual(kept["speech"], wide)
+        self.assertEqual(kept["spotify"], {"access": "a2", "refresh": "r2"})
+        # a page's setting taken out leaves it too, and so does a board that starts again from the file
+        status, _ = self.S._post_settings(self.a_page(), json.dumps({"bgcolor": None}))
+        self.assertEqual(status, 200)
+        self.S._settings = None
+        with self.S._settings_lock:
+            self.assertEqual(self.S._settings_file()["speech"], wide)
+        self.assertEqual(self.on_disk()["speech"], wide)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_a_model_pick_a_service_choice_remove_and_a_refused_mark_keep_every_other_entry(self):
+        wide = self.wide()
+        self.read(wide)
+        want = json.loads(json.dumps(wide))
+        # a model pick for a listed service: the other picks stay, the unlisted service's too
+        self.assertTrue(self.S._speech_pick_model("assemblyai", "assemblyai-stt-3-7-realtime"))
+        want["models"]["assemblyai"] = "assemblyai-stt-3-7-realtime"
+        self.assertEqual(self.on_disk()["speech"], want)
+        # the service in use chosen: only that field moves
+        self.assertTrue(self.S._speech_use("assemblyai"))
+        want["provider"] = "assemblyai"
+        self.assertEqual(self.on_disk()["speech"], want)
+        # a refused mark for a key that still stands: the other marks keep their values
+        self.S._speech_mark_refused("cartesia")
+        marked = self.on_disk()["speech"]
+        self.assertEqual(sorted(marked["refused"]), ["assemblyai", "cartesia", "deepgram"])
+        self.assertEqual({k: v for k, v in marked["refused"].items() if k != "cartesia"}, want["refused"])
+        want["refused"] = marked["refused"]
+        self.assertEqual(marked, want)
+        # Remove for a listed service takes its key and its mark and nothing else; the service in use moves to
+        # the first key that reads
+        self.assertTrue(self.S._speech_forget("assemblyai"))
+        del want["keys"]["assemblyai"], want["refused"]["assemblyai"]
+        want["provider"] = "cartesia"
+        self.assertEqual(self.on_disk()["speech"], want)
+        self.assertEqual(want["keys"]["deepgram"], THIRD_KEY)
+        self.assertEqual(want["later"], {"cartesia": "kept-by-a-later-release"})
+
+    def test_a_key_the_app_now_holds_for_one_service_leaves_every_other_entry_even_one_that_does_not_read(self):
+        # S6: the Cartesia key was edited by hand (a stray space) beside a good AssemblyAI key and a third service's
+        stale = {**self.wide(), "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY, "deepgram": THIRD_KEY},
+                 "refused": {"cartesia": self.MARK, "assemblyai": self.MARK}, "provider": "assemblyai"}
+        self.read(stale)
+        self.S._speech_hold("cartesia")
+        kept = self.on_disk()["speech"]
+        # the app holds the Cartesia key now, so its unread entry leaves the file; the others stay as they were
+        self.assertEqual(kept["keys"], {"assemblyai": ASSEMBLY_KEY, "deepgram": THIRD_KEY})
+        self.assertEqual(kept["held"], ["cartesia"])
+        self.assertEqual(kept["refused"], {"assemblyai": self.MARK})        # the new key's own mark is gone
+        self.assertEqual(kept["provider"], "cartesia")
+        self.assertEqual(kept["models"], stale["models"])
+        self.assertEqual(kept["later"], stale["later"])
+        self.assertNotIn(KEY, self.path.read_text())
+
+    def test_keys_that_read_work_beside_one_that_does_not(self):
+        # S1: a key under a service this board does not list
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY, "deepgram": THIRD_KEY},
+                   "refused": {}})
+        self.assertEqual(self.S._speech_store()["keys"], {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
+        # S2: a key with a stray space, the other service in use
+        self.read({"provider": "assemblyai", "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY}, "refused": {}})
+        self.assertEqual(self.S._speech_store()["keys"], {"assemblyai": ASSEMBLY_KEY})
+        self.assertEqual(self.S._speech_reading(), {"provider": "assemblyai"})
+        # and the service in use is one whose key does not read: it stays the one in use and speech stays on, so a
+        # hold says to add its key in Settings (the start answers no-key), until a person adds it or picks the other
+        # (a key that reads), which the file then holds
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY}, "refused": {}})
+        self.assertEqual(self.S._speech_store()["provider"], "cartesia")
+        self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
+        self.assertFalse(self.S._speech_use("cartesia"))                    # no key that reads for it
+        self.assertTrue(self.S._speech_use("assemblyai"))
+        self.assertEqual(self.S._speech_reading(), {"provider": "assemblyai"})
+        self.assertEqual(self.on_disk()["speech"]["keys"], {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY})
+
+    def test_the_service_in_use_the_file_names_stays_until_a_person_picks_another(self):
+        # S3: a service in use this board does not list (renamed in a later release), both keys good
+        both = {"provider": "cartesia-ink", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}, "refused": {}}
+        self.read(both)
+        self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})        # the first key that reads
+        self.S._post_settings(self.a_page(), json.dumps({"bgcolor": "#ffffff"}))
+        self.assertTrue(self.S._speech_pick_model("assemblyai", "assemblyai-stt-3-7-realtime"))
+        self.assertEqual(self.on_disk()["speech"], {**both, "models": {"assemblyai": "assemblyai-stt-3-7-realtime"}})
+        self.assertTrue(self.S._speech_use("assemblyai"))
+        self.assertEqual(self.on_disk()["speech"]["provider"], "assemblyai")
+        self.assertEqual(self.S._speech_reading(), {"provider": "assemblyai"})
+
+    def test_a_section_goes_back_unchanged_when_the_module_is_missing_and_reads_again_when_it_is_back(self):
+        # S5: speech_to_text.py missing from the program: the list of services is empty
+        wide = self.wide()
+        self.read(wide)
+        with mock.patch.object(self.S, "speech_to_text", None):
+            self.assertIsNone(self.S._speech_reading())
+            self.assertIsNone(self.S._speech_store())
+            status, _ = self.S._post_settings(self.a_page(), json.dumps({"bgcolor": "#ffffff"}))
+            self.assertEqual(status, 200)
+            self.S._post_spotify_session(self.a_page(), json.dumps({"access": "a2"}))
+            self.assertEqual(self.on_disk()["speech"], wide)
+        self.S._settings = None
+        self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
+        self.assertEqual(self.S._speech_store()["keys"], {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+
+    def test_a_service_in_use_that_is_not_text_does_not_move_the_whole_file_aside(self):
+        # S7: it used to raise inside the check and take every setting with it
+        for provider in ([], {}, 5, True):
+            with self.subTest(provider=provider):
+                self.read({"provider": provider, "keys": {"cartesia": KEY}, "refused": {}})
+                self.assertTrue(self.path.exists())
+                self.assertEqual(self.S._settings_file()["values"], {"bgcolor": "#202020"})
+                self.assertEqual(self.S._speech_reading(), {"provider": "cartesia"})
+                self.assertEqual([p.name for p in self.dir.iterdir()], ["settings.json"])
+                self.assertEqual(self.on_disk()["speech"]["provider"], provider)
+
+    def test_a_section_that_cannot_hold_entries_is_carried_whole_and_only_a_key_the_app_holds_replaces_it(self):
+        good = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
+        held = {"provider": "cartesia", "keys": {}, "refused": {}, "held": ["cartesia"]}
+        for speech in ("text", [], 5, {**good, "keys": []}, {**good, "keys": "text"}):
+            with self.subTest(speech=speech):
+                self.read(speech)
+                self.S._post_settings(self.a_page(), json.dumps({"bgcolor": "#ffffff"}))
+                self.assertEqual(self.on_disk()["speech"], speech)
+                self.assertFalse(self.S._speech_pick_model("cartesia", "ink-preview"))
+                self.assertFalse(self.S._speech_use("cartesia"))
+                self.assertFalse(self.S._speech_forget("cartesia"))
+                self.S._speech_mark_refused("cartesia")
+                self.assertEqual(self.on_disk()["speech"], speech)
+                self.S._speech_hold("cartesia")
+                self.assertEqual(self.on_disk()["speech"], held)
+
+    def test_an_empty_or_forgotten_section_still_goes_from_the_file_whole(self):
+        # Remove for the last key takes the section out, as it always did; an entry this board does not read keeps it
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {"nobody": self.MARK}})
+        self.assertTrue(self.S._speech_forget("cartesia"))
+        self.assertEqual(self.on_disk()["speech"], {"provider": "", "keys": {}, "refused": {"nobody": self.MARK}})
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
+        self.assertTrue(self.S._speech_forget("cartesia"))
+        self.assertNotIn("speech", self.on_disk())
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}, "held": {"x": "y"}})
+        self.assertTrue(self.S._speech_forget("cartesia"))
+        self.assertEqual(self.on_disk()["speech"], {"provider": "", "keys": {}, "refused": {}, "held": {"x": "y"}})
+
+    def warnings(self):
+        text = "".join(p.read_text() for p in sorted(self.logs.glob("**/*")) if p.is_file())
+        return text, [json.loads(line) for line in text.splitlines() if '"kind": "speechunread"' in line]
+
+    def test_the_warning_line_at_start_names_the_services_and_the_kind_of_fault_and_never_a_key(self):
+        _, before = self.warnings()
+        self.read({"provider": "cartesia-ink", "refused": {"nobody": self.MARK, "assemblyai": 7},
+                   "keys": {"cartesia": KEY + " ", "assemblyai": ASSEMBLY_KEY, "deepgram": THIRD_KEY,
+                            THIRD_KEY: "x", "Some Name": "y"},
+                   "models": {"nova": "n"}})
+        text, found = self.warnings()
+        self.assertEqual(len(found), len(before) + 1)
+        line = found[-1]
+        self.assertEqual((line["in_use"], line["unreadable_keys"], line["unreadable_marks"]),
+                         ("not a listed provider", ["cartesia"], ["assemblyai"]))
+        self.assertEqual(line["unlisted"], ["deepgram", "nobody", "nova", "other"])
+        for secret in (KEY, ASSEMBLY_KEY, THIRD_KEY):
+            self.assertNotIn(secret, text)
+        # a section that is not an object, and the module missing, are said too
+        self.read("text")
+        self.assertEqual(self.warnings()[1][-1]["section"], "not an object")
+        with mock.patch.object(self.S, "speech_to_text", None):
+            self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
+        self.assertEqual(self.warnings()[1][-1]["module"], "speech_to_text.py is missing")
+        # a section that reads whole says nothing, and a save writes no second line
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}, "models": {"cartesia": "ink-2"}})
+        self.assertEqual(self.read(None, with_section=False).get("speech"), None)
+        count = len(self.warnings()[1])
+        self.read({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
+        self.S._post_settings(self.a_page(), json.dumps({"bgcolor": "#ffffff"}))
+        self.S._speech_hold("assemblyai")
+        self.assertEqual(len(self.warnings()[1]), count)
+        for secret in (KEY, ASSEMBLY_KEY, THIRD_KEY):
+            self.assertNotIn(secret, self.warnings()[0])
 
 
 class ModelLists(unittest.TestCase):

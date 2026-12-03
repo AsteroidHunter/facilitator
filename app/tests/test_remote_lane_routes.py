@@ -49,7 +49,7 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
            project's cards only: a card of another project, a rule on another
            lane's card, and the second wall behind the gate are each refused and
            leave the board as it was
-  refused  /history, /delete and /discard stay refused through the door, a
+  refused  /history and /discard stay refused through the door, a
            demo card kept
   mac      the Mac's own calls to the same routes answer as they did, every
            lane's cards included
@@ -1260,7 +1260,7 @@ class Tickets(Lane):
     ]
 
     def ticket_of(self, lane, op):
-        """A hidden ticket of the lane, made by its operator the way the lane's own door lets it."""
+        """A headless ticket of the lane, made by its operator the way the lane's own door lets it."""
         door = {"lane": lane, "server": "lab", "operator": True}
         body = asyncio.run(ask(self.app, "POST", "/headless", f"project={lane}&kind=handoff&op={op}", b"",
                                {"host": "board", **CURL}, server=operator_link.SERVER_MARK, remote=door))
@@ -1330,7 +1330,6 @@ class StillRefused(Lane):
     def test_the_pages_history_and_the_card_removals_stay_refused(self):
         self.said("m105")
         self.refused("GET", "/history", "box=m105")
-        self.refused("POST", "/delete", "box=m105")
         self.refused("POST", "/discard", "box=m105")
         self.refused("GET", "/state", "")
         self.assertIsNotNone(self.card("m105"))
@@ -1359,7 +1358,7 @@ class StillRefused(Lane):
             with self.subTest(route=key):
                 self.assertEqual(operator_link.AGENT_ROUTES[key], "box")
                 self.assertIn(key[1], operator_link.KNOWN_ROUTES)
-        # a thread is read by the card, or by a hidden ticket of the lane (the "thread" rule)
+        # a thread is read by the card, or by a headless ticket of the lane (the "thread" rule)
         self.assertEqual(operator_link.AGENT_ROUTES[("GET", "/thread")], "thread")
         self.assertIn("/thread", operator_link.KNOWN_ROUTES)
 

@@ -92,9 +92,13 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
       walk(node); return out;
     };
     node.rect = { left: 20, top: 30, width: 0, height: 0 };
-    // the room is laid out by the sheet's rule, at the window's size of the moment
+    // the room is laid out by the sheet's rule, at the window's size of the moment;
+    // the layer fills the window, and its cut's boxes and the copy stand where their
+    // motions hold them (drawn)
     node.getBoundingClientRect = () => {
-      const r = classes.has('picfull-room') ? room(screen.width, screen.height, screen.phone) : node.rect;
+      const r = classes.has('picfull-room') ? room(screen.width, screen.height, screen.phone)
+        : node.id === 'picfull' ? { left: 0, top: 0, width: screen.width, height: screen.height }
+        : classes.has('picfull-cut') || classes.has('picfull-img') ? drawn(node, screen.width, screen.height) : node.rect;
       return { ...r, right: r.left + r.width, bottom: r.top + r.height };
     };
     node.offsetWidth = 160; node.offsetHeight = 100;
@@ -182,8 +186,61 @@ function fixture({ reduced = false, width = 1512, height = 982, phone = false } 
   } satisfies Record<string, unknown> & { key(key: string): PageEventModelEvent };
   return f;
 }
-const big: (f: { layer(): CardPictureElement | null }) => CardPictureElement | undefined = f => f.layer()!.children.find(n => n.className === 'picfull-img');
+const big: (f: { layer(): CardPictureElement | null }) => CardPictureElement | undefined = f => f.layer()!.querySelector('.picfull-img') ?? undefined;
 const veil: (f: { layer(): CardPictureElement | null }) => CardPictureElement | undefined = f => f.layer()!.children.find(n => n.className === 'picfull-veil');
+// the two boxes that cut the copy, the outer one first
+const cuts: (f: { layer(): CardPictureElement | null }) => CardPictureElement[] = f => f.layer()!.querySelectorAll('.picfull-cut');
+// the open's motions run out together, as a browser runs them: the copy's, its cut's and the veil's
+function landed(f: { layer(): CardPictureElement | null }) {
+  for (const n of [big(f)!, ...cuts(f), veil(f)!]) for (const a of n.animations) a.finish();
+}
+// a transform as the picture code writes one (translate, or translate and scale) or as
+// a browser reports one (a matrix), none being no move: [x, y, scale across, scale down]
+function moves(t: string | undefined) {
+  if (!t || t === 'none') return [0, 0, 1, 1];
+  const n = numbers(t);
+  if (/^matrix\(/.test(t)) return [n[4], n[5], n[0], n[3]];
+  return /scale\(/.test(t) ? n.slice(0, 4) : [n[0], n[1], 1, 1];
+}
+// the move the node's latest motion holds it at: at share p of its time, or where it
+// stands now (one running at its share of its time, the curve left out; one finished
+// at its end), and no move once it is let go. its two ends are blended number by
+// number, as a browser blends two lists of the same functions
+function heldAt(node: CardPictureElement, p?: number) {
+  const a = node.animations.filter(x => x.playState !== 'idle' && x.keyframes.some(k => k.transform != null)).at(-1);
+  if (!a) return moves('none');
+  const s = p ?? (a.playState === 'finished' || !a.timing.duration ? 1 : a.currentTime / a.timing.duration);
+  const m0 = moves(a.keyframes[0].transform), m1 = moves(a.keyframes.at(-1)!.transform);
+  return m0.map((v, i) => v + (m1[i] - v) * s);
+}
+// the copy and its cut as the screen draws them, the layer filling a window W by H:
+// the cut's top left corner where the outer box is slid to, its bottom right where the
+// inner one is slid on to, and the copy where it is placed, carried by both and by its
+// own move. at share p of every latest motion's time, or as they stand now
+function scene(layer: CardPictureElement, W: number, H: number, p?: number) {
+  const [outer, inner] = layer.querySelectorAll('.picfull-cut'), copy = layer.querySelector('.picfull-img')!;
+  const o = heldAt(outer, p), i = heldAt(inner, p), c = heldAt(copy, p);
+  const [x, y, w, h] = ['left', 'top', 'width', 'height'].map(k => parseFloat(copy.style[k]));
+  return { cut: [o[0], o[1], W + i[0], H + i[1]], copy: [x + o[0] + i[0] + c[0], y + o[1] + i[1] + c[1], w * c[2], h * c[3]] };
+}
+// a cut box or the copy where the screen draws it now (the model's getBoundingClientRect)
+function drawn(node: CardPictureElement, W: number, H: number) {
+  let layer: CardPictureElement = node;
+  while (layer.id !== 'picfull') layer = layer.parent as CardPictureElement;
+  const s = scene(layer, W, H);
+  const r = node.classList.contains('picfull-img') ? s.copy
+    : node.parent === layer ? [s.cut[0], s.cut[1], W, H] : [s.cut[0] + s.cut[2] - W, s.cut[1] + s.cut[3] - H, W, H];
+  return { left: r[0], top: r[1], width: r[2], height: r[3] };
+}
+// a place on the screen: left, top, width, height
+function rect(actual: number[], expected: number[], msg: string) {
+  actual.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-6, `${msg}: ${actual} vs ${expected}`));
+}
+// the part two places share
+const meet: (a: number[], b: number[]) => number[] = (a, b) => {
+  const l = Math.max(a[0], b[0]), t = Math.max(a[1], b[1]);
+  return [l, t, Math.min(a[0] + a[2], b[0] + b[2]) - l, Math.min(a[1] + a[3], b[1] + b[3]) - t];
+};
 // keyframes and timings are made inside the page's realm: compare them as plain data
 const same = (actual: unknown, expected: unknown, msg?: string) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected, msg);
 const close = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} vs ${b}`);
@@ -192,7 +249,7 @@ const at: (f: { layer(): CardPictureElement | null }) => number[] = f => ['left'
 function placed(f: { layer(): CardPictureElement | null }, expected: number[], msg = '') {
   at(f).forEach((v, i) => close(v, expected[i], msg + ['left', 'top', 'width', 'height'][i]));
 }
-// a transform's or a clip's numbers, in order
+// a transform's numbers, in order
 const numbers: (t: string) => number[] = t => t.match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number);
 function over(actual: string, expected: number[], msg: string) {
   const got = numbers(actual);
@@ -207,7 +264,7 @@ function opened(options?: Parameters<typeof fixture>[0]) {
   const f = fixture(options);
   const img = f.picture(f.reply, { w: 800, h: 600 });
   f.press(img);
-  big(f)!.animations[0].finish(); veil(f)!.animations[0].finish();
+  landed(f);
   return { f, img };
 }
 // the copy's last motion run out, and the landing fade after it where there is one
@@ -283,11 +340,14 @@ for (const where of ['reply', 'sent message']) {
     assert.ok(img.classList.contains('picfull-from'), 'the card keeps its picture, hidden in place');
     assert.equal(img.parent, where === 'reply' ? f.reply : f.msg, 'the card picture never leaves the card');
     const [grow] = copy.animations, [dim] = veil(f)!.animations;
-    over(grow.keyframes[0].transform!, [100 - x, 200 - y, 400 / w, 300 / h], 'grows from the card picture');
-    assert.equal(grow.keyframes[0].clipPath, 'inset(0px 0px 0px 0px)', 'a picture the card shows whole grows whole');
-    assert.equal(grow.keyframes[1].transform, 'none');
+    const from = scene(layer, 1512, 982, 0), to = scene(layer, 1512, 982, 1);
+    rect(from.copy, [100, 200, 400, 300], 'grows from the card picture');
+    rect(from.cut, [100, 200, 400, 300], 'a picture the card shows whole grows whole');
+    rect(to.copy, [x, y, w, h], 'and lands fitted');
+    rect(to.cut, [x, y, w, h], 'its cut opened out to its own edges');
     same(dim.keyframes, [{ opacity: 0 }, { opacity: 0.62 }]);
-    for (const a of [grow, dim]) same(a.timing, { duration: 300, easing: 'cubic-bezier(0.25, 1, 0.5, 1)', fill: 'both' });
+    for (const a of [grow, dim, ...cuts(f).map(box => box.animations[0])])
+      same(a.timing, { duration: 300, easing: 'cubic-bezier(0.25, 1, 0.5, 1)', fill: 'both' });
   });
 }
 
@@ -298,7 +358,7 @@ test('a click or tap at its fitted size closes it back into the card, once a sec
     f.textarea.focus();
     f.press(img);
     assert.equal(f.doc.activeElement, f.doc.body, 'the press took focus off the field');
-    big(f)!.animations[0].finish();
+    landed(f);
     veil(f)!.computed = { opacity: '0.62' };
     img.rect = { left: 100, top: 180, width: 400, height: 300 };   // the card moved under it
     const e = f.press(on === 'veil' ? veil(f)! : big(f)!);
@@ -310,9 +370,11 @@ test('a click or tap at its fitted size closes it back into the card, once a sec
     assert.ok(f.state().closing);
     assert.equal(f.doc.activeElement, f.textarea, 'focus is back as it closes');
     const shrink = big(f)!.animations.at(-1)!;
-    const [x, y, w, h] = at(f);
-    over(shrink.keyframes[1].transform!, [100 - x, 180 - y, 400 / w, 300 / h], 'lands on the card picture where it stands now');
-    assert.equal(shrink.keyframes[1].clipPath, 'inset(0px 0px 0px 0px)', 'shown whole, it lands whole');
+    const from = scene(f.layer()!, 1512, 982, 0), to = scene(f.layer()!, 1512, 982, 1);
+    rect(from.copy, FIT, 'it sets off from where it stands');
+    rect(from.cut, FIT, 'cut no larger than itself');
+    rect(to.copy, [100, 180, 400, 300], 'lands on the card picture where it stands now');
+    rect(to.cut, [100, 180, 400, 300], 'shown whole, it lands whole');
     assert.equal(shrink.keyframes[1].opacity, 1);
     assert.equal(shrink.timing.duration, 300);
     same(veil(f)!.animations.at(-1)!.keyframes, [{ opacity: '0.62' }, { opacity: 0 }]);
@@ -345,41 +407,118 @@ test('the copy covers only the part of the picture the card shows, opening and c
   f.card.rect = { left: 0, top: 0, width: 1512, height: 982 };
   const img = f.picture(f.reply);
   f.press(img);
-  const [x, y, w, h] = FIT;
-  const grow = big(f)!.animations[0];
-  // the copy's pixels are its fitted ones, h / 300 of the card picture's
-  over(grow.keyframes[0].clipPath!, [50 * h / 300, 0, 0, 0], 'it leaves the card cut where the card cuts it');
-  assert.equal(grow.keyframes[1].clipPath, 'inset(0px 0px 0px 0px)', 'and stands whole once out');
-  grow.finish();
+  // 50 of the picture's 300 are hidden under the title
+  const leave = [0, 1].map(p => scene(f.layer()!, 1512, 982, p));
+  rect(leave[0].copy, [100, 200, 400, 300], 'it leaves the whole picture\'s place');
+  rect(leave[0].cut, [100, 250, 400, 250], 'cut where the card cuts it');
+  rect(leave[1].cut, FIT, 'and stands whole once out');
+  landed(f);
   f.key('Escape');
-  const shrink = big(f)!.animations.at(-1)!;
-  over(shrink.keyframes[1].transform!, [100 - x, 200 - y, 400 / w, 300 / h], 'onto the whole picture\'s place');
-  over(shrink.keyframes[1].clipPath!, [50 * h / 300, 0, 0, 0], 'cut down to what the card shows, never over the title');
-  // zoomed, the cut is counted in the zoomed copy's own pixels
+  const back = [0, 1].map(p => scene(f.layer()!, 1512, 982, p));
+  rect(back[0].cut, FIT, 'the cut sets off from its own edges');
+  rect(back[1].copy, [100, 200, 400, 300], 'onto the whole picture\'s place');
+  rect(back[1].cut, [100, 250, 400, 250], 'cut down to what the card shows, never over the title');
+  // zoomed past the window's edges, the cut sets off from the window's
   const g = fixture();
   g.reply.computed = { overflowY: 'auto' };
   g.reply.rect = { left: 0, top: 0, width: 1512, height: 400 };   // the foot cut: 100 of 300 show
   const pic = g.picture(g.reply);
-  g.press(pic); big(g)!.animations[0].finish();
+  g.press(pic); landed(g);
   g.wheel(700, 490, 0, -60, true);
-  const zw = at(g)[2], zh = at(g)[3];
+  const zoomed = at(g);
+  assert.ok(zoomed[2] > 1512, 'wider than the window');
   g.key('Escape');
-  const back = big(g)!.animations.at(-1)!;
-  over(back.keyframes[1].clipPath!, [0, 0, 100 * zh / 300, 0], 'the foot\'s cut, at the zoom');
-  over(back.keyframes[1].transform!, [100 - at(g)[0], 200 - at(g)[1], 400 / zw, 300 / zh], 'from the zoom onto its place');
+  const home = [0, 1].map(p => scene(g.layer()!, 1512, 982, p));
+  rect(home[0].copy, zoomed, 'from the zoom');
+  rect(home[0].cut, meet(zoomed, [0, 0, 1512, 982]), 'cut to the window');
+  rect(home[1].copy, [100, 200, 400, 300], 'onto its place');
+  rect(home[1].cut, [100, 200, 400, 200], 'the foot\'s cut');
   // a picture the card has scrolled wholly out of sight has no place to come
   // to, and the copy fades where it is
   const k = fixture();
   k.reply.computed = { overflowY: 'auto' };
   k.reply.rect = { left: 0, top: 600, width: 1512, height: 300 };
   const out = k.picture(k.reply);
-  k.press(out); big(k)!.animations[0].finish();
+  k.press(out); landed(k);
   k.key('Escape');
   const fade = big(k)!.animations.at(-1)!;
   assert.equal(fade.keyframes[1].opacity, 0);
   fade.finish();
   assert.equal(big(k), undefined, 'gone, with no landing fade');
   assert.equal(k.state(), null);
+});
+
+test('the copy never covers the card\'s foot, the typing row laid over the answer', () => {
+  // the answer's scroller runs on under the card's foot: the sent panel and the typing
+  // row are laid over it, --boxband deep, where its mask ends the answer. the scroller's
+  // box ends at 530; the picture (200 to 500) is cut at 530 minus the band
+  // the cut it leaves the card with, and the one it lands with
+  const clips = (scroller: string, high: number) => {
+    const f = fixture();
+    const view = f.element('div', f.card, scroller);
+    view.computed = { overflowY: 'auto', getPropertyValue: k => k === '--boxband' ? '45px' : '' };
+    view.rect = { left: 50, top: 250, width: 600, height: 280 };
+    view.offsetHeight = high;
+    f.press(f.picture(f.element('div', view, 'reply cardmd')));
+    const from = scene(f.layer()!, 1512, 982, 0).cut;
+    landed(f);
+    f.key('Escape');
+    return [from, scene(f.layer()!, 1512, 982, 1).cut];
+  };
+  // the top 50 of 300 are under the card's title, the bottom 15 under the typing row
+  for (const clip of clips('replyview', 280)) rect(clip, [100, 250, 400, 235], 'it ends at the typing row');
+  // a stage drawn at 0.8 (offsetHeight 350 for 280 drawn): the band is 36 on the screen, the cut 494
+  for (const clip of clips('replyview', 350)) rect(clip, [100, 250, 400, 244], 'at a scaled stage');
+  // a scroller inside the answer only inherits --boxband and is not laid under anything
+  for (const clip of clips('wrap', 280)) rect(clip, [100, 250, 400, 250], 'an inner clip gets no foot cut');
+});
+
+test('the cut moves with the zoom on every frame: only transforms, on one clock, its edge always the edge shown', () => {
+  // a cut animated as the copy's clip-path waited on the page while the compositor ran the
+  // zoom, so on every open and close a frame showed the cut where the zoom had been: a strip
+  // missing as it opened, a strip over the typing row as it closed, and for as long as the
+  // page was busy. here the card's title hides the top 50 and the typing row the bottom 15
+  const f = fixture();
+  const view = f.element('div', f.card, 'replyview');
+  view.computed = { overflowY: 'auto', getPropertyValue: k => k === '--boxband' ? '45px' : '' };
+  view.rect = { left: 50, top: 250, width: 600, height: 280 };
+  view.offsetHeight = 280;
+  f.press(f.picture(f.element('div', view, 'reply cardmd')));
+  const seen = [100, 250, 400, 235];
+  const motion = (what: string, ends: number[][][]) => {
+    const parts = [big(f)!, ...cuts(f)];
+    const moving = parts.map(n => n.animations.at(-1)!);
+    // nothing the compositor cannot move by itself: no clip-path, no place or size
+    for (const a of moving) for (const k of a.keyframes)
+      assert.deepEqual(Object.keys(k).filter(p => p !== 'transform' && p !== 'opacity'), [], what + ': only transforms');
+    assert.equal(parts.length, 3, what + ': the copy and the two boxes that cut it');
+    for (const a of moving) assert.ok(a.keyframes.every(k => k.transform != null), what + ': every part moves');
+    // one clock: the copy, its cut and the veil on the same time and curve
+    for (const a of [...moving, veil(f)!.animations.at(-1)!]) same(a.timing, JSON.parse(JSON.stringify(moving[0].timing)), what + ': one timing');
+    const [a, b] = [0, 1].map(p => scene(f.layer()!, 1512, 982, p));
+    rect(a.copy, ends[0][0], what + ': the copy sets off'); rect(a.cut, ends[0][1], what + ': the cut sets off');
+    rect(b.copy, ends[1][0], what + ': the copy lands'); rect(b.cut, ends[1][1], what + ': the cut lands');
+    // on the way the cut never stands outside the copy, so its edge is the edge shown, and
+    // it runs straight between its ends at the share of the way the zoom has got to
+    for (let i = 0; i <= 100; i++) {
+      const s = scene(f.layer()!, 1512, 982, i / 100);
+      const e = (s.copy[2] - a.copy[2]) / (b.copy[2] - a.copy[2]);
+      rect(s.cut, a.cut.map((v, k) => v + (b.cut[k] - v) * e), what + ' at ' + i + '%: the cut where the zoom has got to');
+      assert.ok(s.cut[0] >= s.copy[0] - 1e-6 && s.cut[1] >= s.copy[1] - 1e-6 && s.cut[0] + s.cut[2] <= s.copy[0] + s.copy[2] + 1e-6 &&
+        s.cut[1] + s.cut[3] <= s.copy[1] + s.copy[3] + 1e-6, what + ' at ' + i + '%: the cut inside the copy');
+    }
+  };
+  motion('opening', [[[100, 200, 400, 300], seen], [FIT, FIT]]);
+  landed(f);
+  f.key('Escape');
+  motion('closing', [[FIT, FIT], [[100, 200, 400, 300], seen]]);
+  // a gesture on the open picture lets go of the cut with the motion, so a zoom is never cut
+  const g = fixture();
+  const pic = g.picture(g.reply);
+  g.press(pic);
+  g.wheel(700, 490, 0, -60, true);
+  for (const box of cuts(g)) assert.ok(box.animations.every(a => a.playState === 'idle'), 'the cut let go');
+  rect(scene(g.layer()!, 1512, 982).cut, [0, 0, 1512, 982], 'cut nowhere');
 });
 
 test('two fingers pinch it about their middle, from its fitted size to four times that', () => {
@@ -564,19 +703,27 @@ test('Escape closes it, and no key reaches the board while it is open', () => {
 });
 
 test('caught halfway out it turns round from where it is, in the time spent', () => {
+  // the title hides the picture's top 50
   const f = fixture();
+  f.reply.computed = { overflowY: 'auto' };
+  f.reply.rect = { left: 50, top: 250, width: 600, height: 500 };
   const img = f.picture(f.reply);
   f.press(img);
-  const grow = big(f)!.animations[0];
-  grow.currentTime = 150;
-  big(f)!.computed = { transform: 'matrix(0.6, 0, 0, 0.6, 50, 100)', clipPath: 'inset(10px 0px 0px 0px)' };
+  const grow = big(f)!.animations[0], slides = cuts(f).map(box => box.animations[0]);
+  for (const a of [grow, ...slides]) a.currentTime = 150;
+  const half = scene(f.layer()!, 1512, 982);
   veil(f)!.computed = { opacity: '0.4' };
   f.key('Escape');
   const shrink = big(f)!.animations.at(-1)!;
   assert.equal(grow.playState, 'idle', 'the grow is let go');
-  assert.equal(shrink.keyframes[0].transform, 'matrix(0.6, 0, 0, 0.6, 50, 100)');
-  assert.equal(shrink.keyframes[0].clipPath, 'inset(10px 0px 0px 0px)');
+  for (const slide of slides) assert.equal(slide.playState, 'idle', 'and so is its cut');
+  const from = scene(f.layer()!, 1512, 982, 0), to = scene(f.layer()!, 1512, 982, 1);
+  rect(from.copy, half.copy, 'the copy turns round from where it is');
+  rect(from.cut, half.cut, 'and its cut from where that is');
+  rect(to.copy, [100, 200, 400, 300], 'back onto the card picture');
+  rect(to.cut, [100, 250, 400, 250], 'cut to what the card shows');
   assert.equal(shrink.timing.duration, 150);
+  for (const box of cuts(f)) assert.equal(box.animations.at(-1)!.timing.duration, 150);
   same(veil(f)!.animations.at(-1)!.keyframes, [{ opacity: '0.4' }, { opacity: 0 }]);
   // a double tap's glide is not an opening: closing from it takes the whole time
   const { f: g } = opened();
@@ -593,6 +740,7 @@ test('reduced motion opens, zooms and closes at once', () => {
   f.press(img);
   assert.equal(big(f)!.animations[0].timing.duration, 0);
   assert.equal(veil(f)!.animations[0].timing.duration, 0);
+  for (const box of cuts(f)) assert.equal(box.animations[0].timing.duration, 0, 'and its cut');
   const tap = (x: number, y: number) => { f.touch('touchstart', [[x, y]]); f.touch('touchend', [], [[x, y]]); };
   tap(700, 490); f.advance(100); tap(700, 490);
   assert.equal(big(f)!.animations.at(-1)!.timing.duration, 0);
@@ -685,6 +833,8 @@ test('the sheet: the board ink veil, over the board and under the menu, the touc
   assert.match(block, /#picfull\{display:none; position:fixed; inset:0; z-index:9000/);
   assert.match(block, /\.picfull-veil\{[^}]*background:var\(--ink\); opacity:0/);
   assert.match(block, /\.picfull-from\{visibility:hidden\}/);
+  // the cut's two boxes are the layer's size and cut what they hold at their edges
+  assert.match(block, /#picfull \.picfull-cut\{position:absolute; inset:0; overflow:hidden\}/);
   // the phone's page keeps touch-action:manipulation on everything, the layer
   // included: it declares none of its own, and cancels its touches instead
   assert.doesNotMatch(block.replace(/\/\*[\s\S]*?\*\//g, ''), /touch-action/);
@@ -846,7 +996,7 @@ test('where the box cannot expand, its picture opens full screen as before, and 
       if (view) assert.equal(asked.length, 1, msg + ': the box was asked first');
       assert.ok(f.state(), msg + ': it opens');
       assert.equal(f.state().img, img, msg);
-      big(f)!.animations[0].finish(); veil(f)!.animations[0].finish();
+      landed(f);
       // a wheel with control held zooms about the pointer, up to four times the fit
       const fitted = at(f)[2];
       f.wheel(700, 490, 0, -60, true);

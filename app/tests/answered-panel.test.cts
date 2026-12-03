@@ -976,6 +976,68 @@ test("a sent bubble of one line is shown whole, with no cut, strip or fade", () 
   assert.equal(panel.classList.contains("open"), false, "one line took a press");
 }));
 
+// a code block laid out: the stand-in keeps only an element's classes, so the block's own
+// data-lines is put on it as the renderer writes it, the block is given its box, and the
+// column and the block read their words from their text nodes, as a browser's textContent does
+function codeLaidOut(panel: AnsweredPanelElement, box: { top: number; bottom: number }, lines = 1) {
+  const stack = panel.querySelector(".answstack")!, wrap = stack.querySelector(".codeblockwrap")!;
+  for (const node of [stack, wrap])
+    Object.defineProperty(node, "textContent", { get: () => textsOf(node).map(text => text.textContent).join(""), configurable: true });
+  if (lines === 1) wrap.setAttribute("data-lines", "1");   // the renderer marks a one-line block only
+  wrap.rect = box;
+}
+
+test("a sent bubble of one one-line code block stands as tall as the whole block, at any text size", () => shown(() => {
+  // the line stands 12px inside the block, which pads as much again under it: cut at the line's
+  // foot, the bubble lost the block's lower edge
+  const plain = sentShown(["```\nInvented code line;\n```"], [12]);
+  codeLaidOut(plain.panel, { top: 0, bottom: 45 });
+  plain.context.fitAnswered(plain.panel);
+  assert.equal(plain.panel.classList.contains("more"), false, "one line of code was taken for a long batch");
+  assert.equal(stopOf(plain.panel), "45px", "the bubble does not reach the block's lower edge");
+  assert.equal(plain.context.answeredShade(plain.panel), "0", "a whole block dissolves");
+  // a block with its language over the line, at a small text size: the label stands across the
+  // second line and the code line under the cut, and it was cut to the label with an arrow
+  const label = sentShown(["```js\nInvented code line;\n```"], [12, 40], { line: 17.6 });
+  codeLaidOut(label.panel, { top: 0, bottom: 67 });
+  label.context.fitAnswered(label.panel);
+  assert.equal(label.panel.classList.contains("more"), false, "a labelled line of code was taken for a long batch");
+  assert.equal(stopOf(label.panel), "67px", "the labelled block is not shown whole");
+}));
+
+test("a sent bubble of one two-line code block stands as tall as the whole block", () => shown(() => {
+  // the lines stand 9.5px inside the block, which pads as much again under them: cut at the second
+  // line's foot, the bubble lost the block's lower edge
+  const { context, panel } = sentShown(["```\nInvented code line a;\nInvented code line b;\n```"], [[9.5, 29.5]], { line: 20 });
+  codeLaidOut(panel, { top: 0, bottom: 60 }, 2);
+  context.fitAnswered(panel);
+  assert.equal(panel.classList.contains("more"), false, "two lines of code were taken for a long batch");
+  assert.equal(stopOf(panel), "60px", "the bubble does not reach the block's lower edge");
+  assert.equal(context.answeredShade(panel), "0", "a whole block dissolves");
+  panel.fire("click", { target: panel });
+  assert.equal(panel.classList.contains("open"), false, "a whole block took a press");
+}));
+
+test("a sent bubble of one code block of three lines or more folds as text of that height does", () => shown(() => {
+  // the lines run past the cut: the block is a long batch, cut with an arrow, not shown to its lower edge
+  const { context, panel } = sentShown(["```\nInvented code line a;\nInvented code line b;\nInvented code line c;\n```"], [[9.5, 29.5, 49.5]], { line: 20 });
+  codeLaidOut(panel, { top: 0, bottom: 80 }, 3);
+  context.fitAnswered(panel);
+  assert.equal(panel.classList.contains("more"), true, "three lines of code were shown whole, past the cut");
+  assert.notEqual(stopOf(panel), "80px", "the folded bubble reaches the block's lower edge");
+  panel.fire("click", { target: panel });
+  assert.equal(panel.classList.contains("open"), true, "a folded block took no press");
+}));
+
+test("a one-line code block under words keeps the bubble's own fit, in one message or two", () => shown(() => {
+  for (const texts of [["Invented words first.\n\n```\nInvented code line;\n```"], ["Invented words first.", "```\nInvented code line;\n```"]]) {
+    const { context, panel } = sentShown(texts, [0, 33]);
+    codeLaidOut(panel, { top: 21, bottom: 66 });
+    context.fitAnswered(panel);
+    assert.equal(stopOf(panel), "54px", `the block's own box moved the bubble of ${texts.length} message(s)`);
+  }
+}));
+
 test("a sent bubble of two lines is shown whole, with no fade over its second line", () => shown(() => {
   const { context, panel, clip } = sentShown(["Invented line a\nInvented line b"], [0, 21]);
   assert.equal(panel.classList.contains("more"), false, "two lines were taken for a long batch");
@@ -2239,7 +2301,11 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   const to = TOKENS.indexOf(".cardmd .attachment");
   const part = TOKENS.slice(from, to);
   assert.ok(from > 0 && to > from);
-  assert.ok(!/mask/.test(part.replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
+  // the one mask in the block is the open waiting message's scroll fades, drawn only while it stands open and
+  // is not running; no run and no turn draws one
+  const fades = rule(TOKENS, ".pendwrap .answered.sent.open:not(.motion) .answclip");
+  assert.ok(part.includes(fades), "the open bubble's fades are not in the block the run's rules are read in");
+  assert.ok(!/mask/.test(part.replace(fades, "").replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
   // the one registered property is the panel's grey, so that it can run with the words
   assert.deepEqual([...TOKENS.matchAll(/@property (--[a-z-]+)/g)].map(m => m[1]), ["--answ-fill"], "a custom property is still run");
   assert.ok(!/--answ-cut/.test(TOKENS + LOGIC), "the old run dissolve is still there");
@@ -2276,8 +2342,47 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   assert.ok(!/\n\.answstack\{[^}]*will-change/.test(part) && !/\n\.answfoot\{[^}]*will-change/.test(part),
     "a layer is held at rest");
   assert.match(DESKTOP, /#magic2 \.mbox:has\(\.answwrap \.answered\.motion\) \.mreply\{will-change:transform\}/);
-  // the sent panel opens only as far as the room its card gives it
-  assert.match(rule(TOKENS, ".answered.sent.open .answclip"), /max-height:var\(--sent-cap, none\); overflow-y:auto/);
+});
+
+test("an opened waiting message stands as tall as the room under the title, ends on a whole line and wears the board's fades", () => {
+  const fades = rule(TOKENS, ".pendwrap .answered.sent.open:not(.motion) .answclip");
+  // the sent panel opens as far as the room under the title gives it: in a large card's foot the open bubble gives
+  // way inside the seat and its cut is the one lane that scrolls, ending on the stop the script writes. every
+  // give-way rule is scoped to the seat (.pendwrap): in the small card's seat, which holds the other waiting bubble
+  // too, they shrank the open bubble to a line
+  assert.match(rule(TOKENS, ".pendwrap .answered.sent.open .answclip"),
+    /min-height:calc\(var\(--answ-line\) \* 2\);\s*max-height:var\(--sent-stop, none\); overflow-y:auto; overscroll-behavior:contain/);
+  assert.match(rule(TOKENS, ".pendwrap .answered.sent.open"), /display:flex; flex-direction:column; flex:0 1 auto;\s*min-height:calc\(var\(--answ-pad-y\) \+ var\(--answ-line\) \* 2 \+ var\(--answ-strip\)\)/);
+  assert.match(rule(TOKENS, ".pendwrap .answered.sent.open .answfoot"), /flex:none/);
+  assert.ok(!TOKENS.includes("\n.answered.sent.open .answclip{"), "an open bubble's lane rule reaches the small card's seat");
+  // the board's own ramp, from the two bands the script writes, and never on a run
+  assert.match(fades, /rgba\(0,0,0,1\) var\(--upband, 0px\)[\s\S]*rgba\(0,0,0,1\) calc\(100% - var\(--downband, 0px\)\)/);
+  assert.equal((fades.match(/mask-image:linear-gradient/g) || []).length, 2, "the fades are not written for both engines");
+  // no page keeps the old caps: the stop is the room under the title, and the lane's end is the script's
+  const ONBOARDING = readFileSync(path.join(ROOT, "onboarding.html"), "utf8");
+  for (const [where, text] of [["card-tokens.css", TOKENS], ["index.html", DESKTOP], ["m.html", PHONE], ["onboarding.html", ONBOARDING]])
+    for (const name of ["--sent-cap", "--pend-cap", "--under-bar"])
+      assert.ok(!text.includes(name), `${where} still carries ${name}`);
+  // each large card's seat may stand as tall as the room under the title, less the white the panel over the answer
+  // stands under it, and the seat's other parts keep their size
+  const capped = /max-height:calc\(100% - var\(--titleair\) - var\(--first-gap-panel, 0px\)\)/;
+  for (const [where, text, seat] of [["the desktop", DESKTOP, "  body.focus .box.sel .pendwrap"],
+      ["the phone", PHONE, "  .pendwrap"], ["onboarding", ONBOARDING, "  body.focus .box.sel .pendwrap"]]) {
+    assert.match(rule(text, seat), capped, `${where} does not cap the seat at the room under the title`);
+    assert.match(text, /\.sentwrap\{\s*display:flex; flex-direction:column; flex:0 1 auto; min-height:0;/, `${where} keeps the waiting list from giving way`);
+    assert.match(text, /\.sentwrap > :not\(\.open\)\{flex:none\}/, `${where} lets a bubble that is not open give way`);
+    assert.match(text, /\.pendwrap > :not\(\.sentwrap\)\{flex:none\}/, `${where} lets the bar or the row give way`);
+  }
+  // the seat reads the three measures of the white under the title (--answ-tag, --first-gap, --first-gap-panel) that the
+  // answer's scroller reads, so the cap above leaves the white the panel over the answer stands under the title
+  assert.match(TOKENS, /\n\.replyview, \.pendwrap\{\s*--answ-tag:calc\(17 \* var\(--u\)\);\s*--first-gap:[^;]+;\s*--first-gap-panel:/,
+    "the card's foot does not read the white under the title");
+  // the small card's two seats wear the same ramp only while a panel stands open and not running
+  assert.match(rule(DESKTOP, "  #magic2 :is(.answwrap, .sentwrap):has(.answered.open):not(:has(.answered.motion))"), /mask-image:linear-gradient/);
+  assert.match(DESKTOP, /armLaneBands\(answwrap\);\s*armLaneBands\(sentwrap\);/, "the small card's seats are not armed for their fades");
+  // the script writes the stop and the bands, and not on a run
+  assert.match(LOGIC, /function sentStop\(panel\)\{[\s\S]*?panel\.classList\.contains\("motion"\)\) return;[\s\S]*?setProperty\("--sent-stop"/);
+  assert.match(LOGIC, /if \(open\) sentStop\(panel\);/, "an opening bubble is not given its stop before the run is measured");
 });
 
 test("both pages seat the sent panel at the foot and hand the turn a pass that draws nothing first", () => {
@@ -3446,7 +3551,9 @@ test("a panel whose own lane was scrolled comes down to its head on the run, not
   mini.answwrap.className = "answwrap";
   mbox.append(mini.answwrap, mini.reply);
   context.syncAnswered(mini, context.liveAnswered({ ...liveBox(), id: "m1" }), null);
-  const miniClip = layOutLong(mini.answ!, FakeResizeObserver.made[1]);
+  // the card's own watch of its words: the sent panel above has made one of its own on the room (sentStop)
+  const miniWatch = FakeResizeObserver.made.find(w => w.targets.includes(mini.answ!.querySelector(".answstack")!))!;
+  const miniClip = layOutLong(mini.answ!, miniWatch);
   assert.equal(mini.answ!.answView, null, "a small card's panel took a scroller it does not ride in");
   mini.answ!.fire("click", { target: mini.answ });
   landRun(mini.answ!);
@@ -4658,7 +4765,7 @@ test("a note that says a failure keeps its words for its timer and carries the b
   context.reportNote(note, "Cartesia couldn't transcribe that. Hold again.", { step: "speech to text: failed" });
   assert.equal(note.dataset.said, "Cartesia couldn't transcribe that. Hold again.");
   assert.ok(note.querySelector(".rptbtn.rptnote"));
-  context.reportNote(note, "Listening stops after 5 minutes.", null);
+  context.reportNote(note, "Listening stops after an hour.", null);
   assert.equal(note.querySelector(".rptbtn"), null);
   context.reportNote(note, "", null);
   assert.equal(note.dataset.said, undefined);

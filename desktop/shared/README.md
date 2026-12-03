@@ -35,13 +35,17 @@ in `app/` (`app/server.py`, the real command `app/facilitator`) and everything t
 board writes in `data/` beside it (`state.json`, `run.config.json`, uploads, logs,
 the lock, and the board's `.venv`). The top-level `facilitator` only hands over to
 `app/facilitator`, replacing its own process, so nothing here ever loads it. The app
-runs the board in place. It learns the folder from, first match wins:
+learns the folder from, first match wins:
 
-1. `FACILITATOR_APP_CHECKOUT` (an absolute folder), which every development and
-   agent run sets;
-2. `Contents/Resources/facilitator-app.json` in the bundle, `{"checkout": <real path
-   or null>}`, plus an `env` object only if the owner gave values for
-   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`; test builds carry `{"checkout": null}`;
+1. a release or Uno build, whose `Contents/Resources/facilitator-app.json` holds
+   `{"layout": "app"}` or `{"layout": "uno"}` and no checkout: the app's own board
+   folder in the person's Library (`Application Support/Facilitator/board`, or
+   Facilitator Uno's `board`). Only a test run, which also names a profile of its own
+   (`FACILITATOR_APP_PROFILE`), may name another folder with `FACILITATOR_APP_BOARD`;
+   `FACILITATOR_APP_CHECKOUT` means nothing to these builds;
+2. `FACILITATOR_APP_CHECKOUT` (an absolute folder), which every development and
+   agent run sets; test builds carry `{"checkout": null}`, so their runs name theirs
+   this way;
 3. nothing: the app shows "No board folder is set for this app." and starts nothing.
 
 The port: `FACILITATOR_APP_PORT` when it is set (agent runs), else the `port` of the
@@ -50,30 +54,29 @@ folder's `data/run.config.json`, read the way the server reads it (a whole numbe
 board to a free pair and writes the new port there, so the app follows it.
 
 Before starting the guard the app checks `app/server.py`, `app/facilitator` and
-`data/.venv/bin/python3` in that folder. A folder whose board files are still at its
-top (a `.venv` or `state.json` there and no `data/`) shows "Run facilitator update in
-<folder> first."; any other missing one shows "The board folder <folder> has no
-<name>." The window always loads `http://127.0.0.1:<port>/`, never `localhost`.
+`data/.venv/bin/python3` in that folder; a missing one shows "The board folder <folder>
+has no <name>." The window always loads `http://127.0.0.1:<port>/`, never `localhost`.
 
 ## The board guard (root S3 to S6, S12, S13)
 
     <folder>/data/.venv/bin/python3 <bundle>/Contents/Resources/board_guard.py --checkout <folder> --port <port> --engine electron|tauri
-        [--own-board [--may-move] [--bundle <app>]]
+        [--own-board [--may-move] [--gate] [--bundle <app>]]
 
 In development the engine runs this folder's `board_guard.py` instead. The Electron
 app always passes `--own-board`, with `--may-move` exactly when its port came from the
-board's config (no `FACILITATOR_APP_PORT`) and `--bundle` when it is packaged; without
-`--own-board` the guard behaves as it always has (the Tauri app's copy).
+board's config (no `FACILITATOR_APP_PORT`), `--gate` (below) and `--bundle` when it is
+packaged; without `--own-board` the guard behaves as it always has (the Tauri app's copy).
 
 It sets `sys.dont_write_bytecode`, then loads the board's own command,
 `app/facilitator`, as a module (as `app/tests/cli-launch.test.cts` does) and uses its
 `HERE`, `CLONE`, `DATA`, `CONFIG`, `LOG_DIR`, `server_python`, `listener_pids`,
 `process_identity`, `server_identity`, `board_state`, `port_binds`, `STOP_WAIT`,
-`START_WAIT` and `POLL_EVERY`, so the app and `facilitator restart` always agree
-about which process is the board. A command missing one of them, or whose `CLONE` is
-not the folder (and `HERE` not its `app/`), is refused as `incompatible-board`. When
-the command also has `board_elsewhere`, `bridge_set_up` and `follow_bridge`, the
-guard uses them as described below. Standard output carries the events and nothing
+`START_WAIT`, `POLL_EVERY`, `new_window_pass`, `process_started`, `REFUSED`,
+`board_elsewhere`, `write_config_port`, `pick_pair`, `repoint_bridge`,
+`server_process`, `stop_server`, `start_operator`, `stop_operator`, `bridge_set_up`
+and `follow_bridge`, so the app and `facilitator restart` always agree about which
+process is the board. A command missing one of them, or whose `CLONE` is
+not the folder (and `HERE` not its `app/`), is refused as `incompatible-board`. Standard output carries the events and nothing
 else: the module's own prints go to `/dev/null`. The guard looks things up on the
 PATH it gives the server (below), so the board's command finds the same `tailscale`,
 and sets `TAILSCALE_BE_CLI=1` for itself and the server: Tailscale's Mac app is also
@@ -97,7 +100,7 @@ Serve").
 | `moved` | `from`, `to`, `why` (`elsewhere` only) | with `--may-move`: the board's pair is now `to`, written into the config |
 | `quit-asked` | | with `--own-board`: `facilitator stop` asks the app to quit (SIGUSR2) |
 | `replace-asked` | | with `--own-board`: `facilitator restart` asks the app to close and leave the board running for a new copy (SIGINFO) |
-| `stopping` | | a quit started on an owned or adopted server |
+| `stopping` | | a stop of an owned or adopted server is about to start: a quit, a restart (SIGUSR1) or a Try again that stops the server it started. With `--gate` the app answers `gated` (below) |
 | `stopped` | `ms` | that server is gone and both ports are free |
 | `stop-refused` | `text` | the server still ran after STOP_WAIT and was left alone |
 | `bye` | | the guard is exiting |
@@ -130,6 +133,13 @@ the app (below).
   A `retry` sooner than RETRY_GAP after the last start waits until then (one `retry`
   line with `held_ms`), and more while it waits join it, so a server that stops at
   once is not started over as fast as the button can be pressed.
+- `gated`: with `--gate`, the app's answer to `stopping`: its window has stopped sending
+  anything to the board's address, so nothing of the window's reaches a program that
+  takes the port while the board is down. A restart and a Try again wait up to
+  `GATE_WAIT` (0.5 s) for it after they say `stopping`, then stop the board whether it
+  came or not (one `gate` log line with `heard`); a quit waits for nothing, since the
+  app is closing. Without `--gate` the guard says `stopping` and goes on at once, so an
+  app that does not pass it (the Tauri copy, an older Electron build) loses no time.
 - `log {...}`: one of the app's own log lines. The app sends `kind` and that kind's
   fields; the guard adds `ts`, `level` (`error` when the object carries
   `"level": "error"`, otherwise `info`) and `src: "shell"`, and writes the line.
@@ -140,10 +150,11 @@ the app (below).
   `<hash>`, 64 lowercase hex characters, the SHA-256 of the cookie the app held
   before; anything else after `pass` lets nothing go. The value goes to the app in
   one `pass` event, on this pipe alone, never in the log, and no route answers with
-  it. The board reads the file again when a window cookie it does not hold arrives,
-  at most once a second, so the cookie opens a board that started before it was
-  made. A `pass` event with no `value` when the command is not loaded, is too old to
-  have `new_window_pass`, or could not write the file. The guard makes a pass only
+  it. The board lets go of every window cookie when it starts (it empties the file),
+  so the app asks for a new one at every `ready`. The board reads the file again when
+  a window cookie it does not hold arrives, at most once a second, so the cookie opens
+  a board that started before it was made. A `pass` event with no `value` when the command is not loaded or could not
+  write the file. The guard makes a pass only
   when asked.
 
 **Refusal reasons**: `incompatible-board`, `port-unreadable`, `port-foreign`,
@@ -284,7 +295,7 @@ and 30 files kept, as the server's own logs. The guard's own kinds are `probe`,
 `start`, `auto-start`, `attach`, `adopt`, `ready`, `lost` (with `stopped` for a stop
 someone asked for), `refused`, `bridge`, `moved`, `restart`, `quit-asked`,
 `replace-asked`, `detached`, `orphaned`, `record`, `quit`, `stopped`,
-`stop-refused` and `pass` (with `outcome`: `made`, `unwritten` or `unsupported`);
+`stop-refused`, `gate` (with `heard`: whether the app's `gated` came in time) and `pass` (with `outcome`: `made`, `unwritten` or `unsupported`);
 the app sends `launch`,
 `config`, `usable`, `window`, `floor`, `fullscreen`, `nav-denied`, `popup`,
 `open-outside`, `download`, `terminal`, `leave`, `board`, `login-item`, `tray`,
@@ -295,7 +306,8 @@ site someone opened: a URL appears as its scheme and a fixed word, never its hos
 **The usable clock** (S13): the app evaluates `probes/usable.js` every 50 ms from the
 main-frame commit of `/` (Electron's `did-navigate`, Tauri's `PageLoadEvent::Started`)
 until it returns true or 60 s pass, then sends one `usable` line with `trigger`
-(`launch`, `reload` or `reopen`), `ms` since the app process began and `epoch_ms`.
+(`launch`, `reload` or `reopen`), `ms` since the app process began (for a `reload`,
+since the reload's commit; for a `reopen`, since the window was shown) and `epoch_ms`.
 After a reload the clock starts at the reload's commit; after a reopen (the window
 shown again with no reload) it starts when the window is shown.
 
@@ -316,7 +328,9 @@ shown again with no reload) it starts when the window is shown.
 | `FACILITATOR_UPDATE_SOURCE` | fixtures | the board's look for a newer version reads a closed port on this Mac, never GitHub (a fixture's board is no checkout of its own, so it never looks) |
 | `FACILITATOR_FIXTURE_PORTS` | a test run that wants it | `first-last`: the range a fixture's port pair is picked from |
 
-No remote-debugging port or WebDriver endpoint is in a release or Uno build. One app instance
+No remote-debugging port or WebDriver endpoint is in a release or Uno build, and a release build
+removes a `--remote-debugging-port` or `--remote-debugging-pipe` given at launch (`debugSwitchesRemoved`
+in `pure/profile.ts`); the test build and Uno keep them. One app instance
 runs per profile: a second launch hands over to the first and exits within 2 seconds
 without starting a guard.
 

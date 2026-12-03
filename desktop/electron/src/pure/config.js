@@ -10,8 +10,6 @@ const { unoFolder } = require("./uno");
 const NO_FOLDER = "No board folder is set for this app.";
 // the board's checkout: the program in app/, everything it writes in data/ beside it
 const NEEDED = ["app/server.py", "app/facilitator", "data/.venv/bin/python3"];
-// what a checkout keeps at its top until facilitator update has moved it into data/
-const UNMOVED = [".venv", "state.json"];
 const RUN_CONFIG = path.join("data", "run.config.json");
 const DEFAULT_PORT = 8877;
 const PORT_MIN = 1024;
@@ -104,11 +102,8 @@ function resolveConfig(env, baked, realpath = fs.realpathSync, readFile = fs.rea
 }
 
 // the first of the three files the folder lacks, as the error page's sentence, or
-// null. a checkout whose board files are still at its top, with no data/ yet, is
-// told to run the update that moves them
+// null
 function checkFiles(folder, exists = fs.existsSync) {
-  if (!exists(path.join(folder, "data")) && UNMOVED.some(name => exists(path.join(folder, name))))
-    return { missing: "data", text: `Run facilitator update in ${folder} first.` };
   for (const name of NEEDED)
     if (!exists(path.join(folder, name))) return { missing: name, text: `The board folder ${folder} has no ${name}.` };
   return null;
@@ -139,9 +134,11 @@ function reloadsAtReady(event, page) {
 // starts or finds (--own-board); it may move the board to a free pair, as facilitator
 // run does, only when the port came from the board's own config, so a run that
 // names its port (FACILITATOR_APP_PORT) is refused as before; and a packaged app
-// names its bundle for the record the CLI reads (--bundle)
+// names its bundle for the record the CLI reads (--bundle). the app always asks the guard
+// to wait for its `gated` word before it stops the board (--gate): the window sends nothing
+// to the board's address from the guard's `stopping` on (pure/board-gate.js)
 function guardFlags(env, bundle) {
-  const flags = ["--own-board"];
+  const flags = ["--own-board", "--gate"];
   if (env.FACILITATOR_APP_PORT === undefined || env.FACILITATOR_APP_PORT === "") flags.push("--may-move");
   if (bundle) flags.push("--bundle", bundle);
   return flags;

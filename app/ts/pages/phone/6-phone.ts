@@ -677,6 +677,19 @@ function makeBox(b: PhoneBox){
     if (ComposeFormat.focused(ta)) e.preventDefault();
   });
   send.addEventListener("click", () => composerArrow(b.id));
+  // the bare row around the arrow keeps the caret in the box the way the arrow does.
+  // the arrow is small, and a thumb that lands a few points beside it still sends: the
+  // phone hands the mouse press and the click to the nearest button, while the pointer
+  // press lands on the row's bare frame (the row, the box's frame, or the card's foot at
+  // the row's height). nothing refused that press, so the mouse press gave the arrow the
+  // caret and the keyboard went down with the send. refused here, the mouse press never
+  // comes and the click still reaches the arrow; the words, the buttons and the card
+  // above the row keep their own presses
+  pendwrap.addEventListener("pointerdown", e => {
+    if (!ComposeFormat.focused(ta)) return;
+    const t = e.target;
+    if (t === bottombar || t === compose || (t === pendwrap && e.clientY >= bottombar.getBoundingClientRect().top)) e.preventDefault();
+  });
   // a tap that comes down while the last picker is still being taken down is
   // held whole, its click included (the file picker's session, after makeBox)
   let plusHeld = false;
@@ -847,7 +860,7 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     el.box.classList.toggle("parked", cs === "parked");
     el.box.classList.toggle("docked", cardSection(b) === "docked");
     paintSectionChips(el, b);
-    setCardSpinner(el.cardSpin, cardSpinning(b));
+    setCardSpinner(el.cardSpin, cardSpinning(b), ticketPaused(b));
     syncPhoneHistory(b);
     // a note about a send that failed or was held stays until the card can
     // take another; any other note is the poll's to clear. a held send clears
@@ -2382,59 +2395,10 @@ function deselect(){
   reachLater();
   handMadeMoved();
 }
-// ---- the card's crossfade between projects ------------------------------------
-// the card being left is copied before the switch (stillCopy, card-logic.js),
-// with no ids, so nothing on the page can find it. once the new project is
-// drawn the copy stands over the pane's inside and fades out as the pane's
-// new card, or its empty line, fades in (the stylesheet holds the fade). no
-// copy is taken while the card is not on screen (home, a lane with no card, a
-// swipe under way, a hidden page) or when the reader has asked for less
-// motion, and the switch is the cut it always was
-let paneGhost: HTMLElement | null = null;
-function paneFadeTake(){
-  if (homeOpen || document.hidden) return null;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  const pane = document.getElementById("pane")!, card = selectedId && els[selectedId]?.box;
-  if (!card || !card.classList.contains("sel") || pane.classList.contains("blank")) return null;
-  if (pane.classList.contains("cardswiping") || document.body.classList.contains("carddrag")) return null;
-  const still = stillCopy(card, { noIds: true });
-  const ghost = document.createElement("div");
-  ghost.className = "paneghost";
-  ghost.inert = true;
-  ghost.setAttribute("aria-hidden", "true");
-  ghost.appendChild(still.copy);
-  return { ...still, ghost, project: activeProject };
-}
-// the new project is drawn: the copy goes up and the two fades start together
-function paneFadeLand(fade: ReturnType<typeof paneFadeTake>){
-  if (!fade || activeProject === fade.project || homeOpen) return;
-  const cards = document.getElementById("cards")!;
-  // a switch that lands during a fade takes the copy before it down first,
-  // and the pane's fade begins again
-  paneFadeStop();
-  const ghost = paneGhost = fade.ghost;
-  cards.after(ghost);
-  void cards.offsetWidth;
-  document.body.classList.add("paneswap");
-  fade.settle();   // the copy is laid out from here, so it can take its scroll
-  const end: (e: Event) => void = e => { if (e.target === ghost && ghost === paneGhost) paneFadeStop(); };
-  ghost.addEventListener("animationend", end);
-  ghost.addEventListener("animationcancel", end);
-}
-function paneFadeStop(){
-  if (paneGhost) paneGhost.remove();
-  paneGhost = null;
-  document.body.classList.remove("paneswap");
-}
-// the copy chooseRow takes before it leaves home, so a project chosen from
-// home has none (home has no card on show). left undefined, setTab takes its own
-let paneFadeGiven: ReturnType<typeof paneFadeTake> | undefined;
 function setTab(project: string){
   if (macHost && parent.macPhoneProject && project !== parent.macPhoneProject) return;
   if (!validProjects.has(project)) return;
   if (trustHold(lastState, project, () => setTab(project), null, trustPlace())) return;
-  const fade = paneFadeGiven !== undefined ? paneFadeGiven : project !== activeProject ? paneFadeTake() : null;
-  paneFadeGiven = undefined;
   // the card on screen is the one this project comes back to. select() records
   // it, but a card can be on screen without select() (the one kept from the
   // last visit), so leaving records it too, and so does coming back from home
@@ -2453,11 +2417,10 @@ function setTab(project: string){
     endPhoneTrace(trace, { action: "project", part: "apply" });
   }
   // the shut list holds the rows of the project left, or none on a page that has not drawn it yet: it is
-  // drawn again at rest once the switch's fade is over, so a pull that follows the pick finds it ready
+  // drawn again at rest once the switch has drawn, so a pull that follows the pick finds it ready
   // (the card list drawn at rest, below). a list out was drawn by apply, and warmList leaves it
   if (project !== leaving) listWarm.due = true;
   if (listWarm.due) queueListWarm(LIST_SWITCH_WARM_MS);
-  paneFadeLand(fade);
 }
 // the board's tabs, without the ones the board has closed, in the projects'
 // one order (projectOrder in card-logic.js): the project the capsule names
@@ -2565,12 +2528,9 @@ function chooseRow(row: { dataset: DOMStringMap }){
   if (!lane) return;
   // the question first when the project's folder is not trusted yet; the list shuts as it asks
   if (trustHold(lastState, lane, () => chooseRow(row), null, trustPlace())) return;
-  // the card being left, for the crossfade, taken before home goes
-  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
   if (lane === activeProject && !homeOpen && selectedId && !browsing){ unselectShown(); return; }
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(lane);
-  paneFadeGiven = undefined;
 }
 // the list's own taps. the house's press opens home through its own listener
 // (the home page, below), the last row opens the board's folder picker, and
@@ -2652,10 +2612,8 @@ async function addFolderProject(folder: ChosenFolder){
 }
 function landOnProject(lane: string){
   if (trustHold(lastState, lane, () => landOnProject(lane), null, trustPlace())) return;
-  paneFadeGiven = lane !== activeProject ? paneFadeTake() : undefined;
   if (homeOpen) setHome(false);   // a project leaves home for its board
   setTab(lane);
-  paneFadeGiven = undefined;
 }
 document.getElementById("projshade")!.addEventListener("click", closeProjects);
 document.addEventListener("keydown", e => {
@@ -2783,13 +2741,6 @@ let homeLoad: Promise<boolean> | null = null;
 function homeBundle(){
   if (window.TokenWidgets) return Promise.resolve(true);
   if (homeLoad) return homeLoad;
-  if (!document.getElementById("homesheet")){
-    const sheet = document.createElement("link");
-    sheet.id = "homesheet";
-    sheet.rel = "stylesheet";
-    sheet.href = "/home-widgets.css";
-    document.head.append(sheet);
-  }
   homeLoad = new Promise<boolean>(res => {
     const s = document.createElement("script");
     s.src = "/home-widgets.js";
@@ -3011,6 +2962,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, touch: ()
       if (part.marks !== marks){
         touch();
         setRowMarks(r, marks);
+        phonePauseMotion(r, part.marks, marks);
         if ((part.marks ^ marks) & 1) spin = true;
         part.marks = marks;
       }
@@ -3055,11 +3007,12 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, touch: ()
   return spin;
 }
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }
-const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc"];   // one bit each, in this order
+const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc", "paused"];   // one bit each, in this order
 const ROW_FOLDED = 1 << 5;
 const ROW_SETTLED = 1 << 6;
 const ROW_PEND = 1 << 7;   // a card the board has not made yet (standIn): its ticket wears the ring and is faint
 const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks again
+const ROW_PAUSED = 1 << 9;   // a working ticket a handoff has paused: at rest, its clock standing still beside a pause mark
 function rowMarks(b: HostBox, s: string, busy: boolean){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -3069,7 +3022,14 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0) |
          (settledShown(b) ? ROW_SETTLED : 0) |   // a card its agent has settled, drawn in its warm white
-         (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0);
+         (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0) |
+         (busy && (b.greenPaused || 0) > 0 ? ROW_PAUSED : 0);   // ticketPaused: a green card the board says is paused
+}
+// a working ticket that pauses or wakes while the list is out and still fades by the paused ticket's own motion
+// (card-tokens.css); one drawn as the list comes out, at its first draw or while the list was shut changes with a cut
+function phonePauseMotion(row: Element, was: number, now: number){
+  if (!(was & now & 1) || !((was ^ now) & ROW_PAUSED) || !tickets.classList.contains("drawer-settled")) return;
+  pauseRowMotion(row, now & ROW_PAUSED ? "pausing" : "waking");
 }
 function setRowMarks(row: Element, marks: number){
   const stood = row.classList.contains("pendc") || row.classList.contains("failc");
@@ -3227,19 +3187,53 @@ function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () 
     strip.dataset.ids = ids;
     const keep = strip.scrollTop;
     strip.textContent = "";
+    // the marks the strip's rows were drawn with, to tell a row that pauses or wakes from one that is new to it
+    const stood: Record<string, number> = JSON.parse(strip.dataset.marks || "{}");
+    const drawn: Record<string, number> = {};
     for (const r of shown){
       const part = phoneRow(r.b, r.marks, r.age, r.short, !r.kid);
       strip.appendChild(questionNode(part.row, r.kid));
+      if (r.b.id in stood) phonePauseMotion(part.row, stood[r.b.id], r.marks);
+      drawn[r.b.id] = r.marks;
     }
+    strip.dataset.marks = JSON.stringify(drawn);
     strip.scrollTop = keep;
     strip.classList.toggle("on", shown.length > 0);
     list.classList.toggle("pins", shown.length > 0);
+    watchPinStrip(strip);
   }
   for (const pane of document.querySelectorAll<HTMLElement>("#tiksheet > .tikpane")){
     const all = pool.filter(b => viewFilterFor(b, pane.dataset.view!));
     pane.classList.toggle("allpinned", all.length > 0 && all.every(b => held.has(b.id)));
   }
   return { held, spin: shown.some(r => r.busy), glide };
+}
+// the strip is .fits while its rows all stand inside it, and then clips only past the open row's
+// shade (m.html): scrolling, it clips at its edge, 12 under its last row or less where its cap cuts
+// into that air (four pins on a small phone left 2), so the open last row's shade, 24 deep, ended
+// there in a straight line. the box is the same either way. it is read when the strip or a row in
+// it changes size, each row watched from when it is drawn, so it is read after layout and lays
+// nothing out. a row gliding in (glideRows, card-logic.js) slides up from where it stood in the
+// list, under the strip's edge, so while one glides the strip clips at its edge as before and is
+// read again when the glide ends
+let pinFit: ResizeObserver | null = null;
+function fitPinStrip(){
+  const strip = document.getElementById("tikpins"), last = strip?.lastElementChild as HTMLElement | null | undefined;
+  if (!strip) return;
+  let gliding = false;
+  for (const row of Array.from(strip.querySelectorAll(".trow"))){
+    const glide = rowGlides.get(row);
+    if (glide?.playState === "running"){ gliding = true; glide.finished.then(fitPinStrip, fitPinStrip); }
+  }
+  const fits = !gliding && !!last && last.offsetParent === strip && last.offsetTop + last.offsetHeight <= strip.clientHeight;
+  if (strip.classList.contains("fits") !== fits) strip.classList.toggle("fits", fits);
+}
+function watchPinStrip(strip: HTMLElement){
+  if (typeof ResizeObserver !== "function") return;
+  pinFit = pinFit || new ResizeObserver(fitPinStrip);
+  pinFit.disconnect();
+  pinFit.observe(strip);
+  for (const row of Array.from(strip.children)) pinFit.observe(row);
 }
 // ---- pinning a ticket -------------------------------------------------------------------
 // a finger held on a ticket in the list lifts it over a dim, with Pin or Unpin under it (over it
@@ -3652,6 +3646,9 @@ const LIST_KEYED = LIST_EASED && typeof cardPane.animate === "function";
 const LIST_SETUP_MS = 200;
 const LIST_CALM = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 let listRun: PhoneListRun | null = null;   // the run being played
+// the box being put away by its cross, in the drawer that is shutting: the next run out to
+// shut keeps the box where it is, to fade out in place (phoneMagicOff), not to slide away
+let boxFading = false;
 let listPlay: Animation[] = [];    // its keyframes, when it is played as keyframes: the list's own first
 const listLandings: (() => void)[] = [];   // called as keyframes land, which a transitionend says for a transition
 // a run of the fraction from `from` to `to`, leaving at `speed` (fraction per ms,
@@ -3803,8 +3800,13 @@ function playList(){
     { duration: run.ms, easing: "linear", fill: "backwards", id: "list-run" });
   // a refit comes after the run before it has played out, with no stop between: that run is let go here
   for (const a of listPlay) if (a.playState !== "running") letRunGo(a);
+  // the box put away by its cross stays where it is, whole, and fades by a fade of its own
+  // (phoneBoxFade): the drawer's own run keeps its place against the card and the window and
+  // goes nowhere across and never fades
+  run.boxFade = boxFading && !run.fit && run.to === 0 && tickets.classList.contains("boxface");
   listPlay = [
-    play(tickets, (v, drop, lift) => ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
+    play(tickets, (v, drop, lift) => run.boxFade ? { transform: `translate3d(0px, ${px(-(v * drop + lift))}, 0px)`, opacity: 1 } :
+      ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
       ...run.fit ? {} : { opacity: Math.min(v, LIST_FADE_TOP) } })),
     play(tikwin, (v, drop) => ({ transform: `translate3d(0px, ${px(v * drop)}, 0px)` })),
     play(cardPane, (v, drop) => ({ transform: `translate(0px, ${px(v * drop)})` })),
@@ -4875,7 +4877,7 @@ function apply(state: PhoneBoard){
 // nothing keeps running: one timeout, cleared as it runs. a pull or a tap that comes first draws
 // the list as it always has
 const LIST_WARM_MS = 600;   // after the last reading, the return or the curtain, so the page is still
-const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: past the switch's fade (panefadein, .18s), well before a pull that follows
+const LIST_SWITCH_WARM_MS = 200;   // after a project is picked: once the switch has drawn, well before a pull that follows
 const listWarm = { due: true, timer: 0, live: false };
 let listWarmFingers = 0;    // fingers down: a press is never kept waiting by this
 for (const type of ["touchstart", "touchend", "touchcancel"])
@@ -7705,7 +7707,7 @@ function alertWatch(state: PhoneBoardRaw){
 // choice of provider above the key's field is settingsPick's (card-logic.js), as
 // the Default orchestrator section's harness, model and effort are
 if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
-  "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  "Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia.";
 {
   const item = typeof Dictation === "object" && Dictation ? Dictation.settings({
     input: document.getElementById<HTMLInputElement>("setspeechkey")!,
@@ -7756,7 +7758,7 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   });
   const heading = document.getElementById("homeversion")!;
   const version = document.getElementById("setversion")!;
-  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = "You are on " + label; };
+  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = label; };
   new MutationObserver(youAreOn).observe(heading, { childList: true, characterData: true, subtree: true });
   youAreOn();
   const updateNow = updateCheckRow({
@@ -7802,14 +7804,12 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
 // again whenever the order it was drawn in changes
 {
   const wait = document.getElementById<HTMLInputElement>("setwait")!;
-  const note = document.getElementById("setwaitnote")!;
   let newest = false, asked = 0;
   waitNewestFirst = () => newest;
   const shown: (answer: SettingsAnswer | null) => void = answer => {
     if (!answer || !answer.values) return;
     const now = answer.values.waitnewest === "1";
     wait.checked = now;
-    note.textContent = now ? "Newest first" : "Oldest first";
     if (now === newest) return;
     newest = now;
     if (lastState) renderTickets(lastState);
@@ -7821,11 +7821,10 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   };
   wait.addEventListener("change", () => {
     const on = wait.checked, mine = ++asked;
-    note.textContent = on ? "Newest first" : "Oldest first";
     fetch("/settings", { method: "POST", body: JSON.stringify({ waitnewest: on ? "1" : null }) })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(answer => { if (mine === asked) shown(answer); },
-            () => { if (mine === asked) { wait.checked = !on; note.textContent = on ? "Oldest first" : "Newest first"; } });
+            () => { if (mine === asked) wait.checked = !on; });
   });
   document.querySelector('#setpage .sp-item[data-section="appearance"]')?.addEventListener("click", read);
   read();

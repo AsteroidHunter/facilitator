@@ -2,7 +2,7 @@
 agents already keep on this machine. Nothing here sends anything anywhere, and
 only counts leave this module: never a line, a message or a path. The daily
 usage counts (usage_counts.py) take a day's counts from here and send them,
-and only while the board's "Share daily usage counts" switch is on.
+and only while the board's "Share usage counts" switch is on.
 
 Two tools write the logs read here, one JSON object per line:
 
@@ -108,8 +108,6 @@ SHARES = ("board", "off_board", "board_unknown")
 CACHE_VERSION = 3
 TAKEN_OVER = (2,)    # older caches kept as they are, their files' board answers unknown
 HEAD_BYTES = 512     # the first bytes of a file, fingerprinted to tell a rewrite from an append
-TAIL_FILES = 6       # newest Codex files whose ends are searched for limits when none are known
-TAIL_BYTES = 1 << 20 # how much of a file's end is searched
 # the cheap test a line has to pass before it is parsed: most lines are not
 # usage at all, and the tool results in them can be large
 WANTED = {
@@ -347,7 +345,6 @@ class TokenLedger:
             self.cache_path = self.cache_path.with_suffix(".sqlite")
         self.lock = threading.Lock()
         self.limits = None
-        self.searched = False
         self.db = self._open()
         self._load()
 
@@ -488,11 +485,6 @@ class TokenLedger:
                             and rec.get("mtime") == st.st_mtime and rec.get("zone") == zone):
                         continue
                     self._read(path, tool, st, rec, zone)
-            if self.limits is None and not self.searched:
-                # a cache made before limits were kept has read every file whole and
-                # will not read them again, so the newest files' ends are searched once
-                self.searched = True
-                self._search_tails()
             self.db.executemany("UPDATE files SET rec = ? WHERE n = ?",
                                 ((json.dumps(self.files[path], separators=(",", ":")), self.number[path])
                                  for path in self.dirty))
@@ -505,28 +497,6 @@ class TokenLedger:
             self._load()
             if not isinstance(error, sqlite3.Error):
                 raise
-
-    def _search_tails(self) -> None:
-        newest = sorted(_log_files(self.roots["codex"]), key=lambda found: found[1].st_mtime)
-        for path, st in newest[-TAIL_FILES:]:
-            try:
-                with open(path, "rb") as f:
-                    start = max(st.st_size - TAIL_BYTES, 0)
-                    f.seek(start)
-                    chunk = f.read(TAIL_BYTES)
-            except OSError:
-                continue
-            lines = chunk.split(b"\n")
-            for line in lines[1:] if start else lines:
-                if b"token_count" not in line or b"rate_limits" not in line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except ValueError:
-                    continue
-                payload = obj.get("payload") if isinstance(obj, dict) else None
-                if isinstance(payload, dict) and payload.get("type") == "token_count":
-                    self._note_limits(obj, payload)
 
     def _note_limits(self, obj: dict, payload: dict) -> None:
         """Keep the plan limits of the newest token_count event: only numbers,

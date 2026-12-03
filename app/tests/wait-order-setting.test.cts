@@ -1,4 +1,4 @@
-// The Cards waiting on you option: whether the cards awaiting the reader are
+// The Newest waiting cards first option: whether the cards awaiting the reader are
 // listed oldest turn first (the default) or newest turn first, on the Mac board
 // and the phone. Only that group's order turns over: new, queued, working,
 // done, docked and deferred cards stand as they did, and the jump after a send
@@ -165,15 +165,15 @@ const ROWS = {
   phone: () => row(PHONE, '<div id="setsrc">', '<div id="setfoot">'),
 };
 for (const [name, find] of Object.entries(ROWS)) {
-  test(`the ${name} settings hold the Cards waiting on you switch, off and reading Oldest first`, () => {
+  test(`the ${name} settings hold the Newest waiting cards first switch, off, with no line under its name`, () => {
     const html = find();
-    assert.match(html, /<label class="setlabel" for="setwait"><span>Cards waiting on you<\/span>/);
+    assert.match(html, /<label class="setlabel" for="setwait"><span>Newest waiting cards first<\/span>\s*<\/label>/);
     const input = /<input\b[^>]*\bid="setwait"[^>]*>/.exec(html);
     assert.ok(input, "no switch");
     assert.match(input[0], /\btype="checkbox"/);
     assert.match(input[0], /\brole="switch"/);
     assert.doesNotMatch(input[0], /\schecked(?=[\s>])/, "newest first before anything is chosen");
-    assert.match(html, /<small id="setwaitnote" class="sethelp" role="status" aria-live="polite">Oldest first<\/small>/);
+    assert.doesNotMatch(html, /setwaitnote|Oldest first|Cards waiting on you/, "the line that named the order is gone: the switch's name says it");
     assert.match(html, /<div class="setrow">/);
   });
 }
@@ -183,7 +183,7 @@ function macPage(stored: Record<string, string> = {}) {
   const elements = new Map<string, WaitOrderMacElement>();
   const repaints: unknown[] = [];
   const element: (id: string) => WaitOrderMacElement = id => {
-    if (!elements.has(id)) elements.set(id, { id, checked: false, textContent: id === "setwaitnote" ? "Oldest first" : "", events: {},
+    if (!elements.has(id)) elements.set(id, { id, checked: false, textContent: "", events: {},
       closest: () => ({}), setAttribute() {}, addEventListener(type, fn) { this.events[type] = fn; } });
     return elements.get(id)!;
   };
@@ -212,9 +212,9 @@ function macPage(stored: Record<string, string> = {}) {
   // the page's own line that answers for the option, then its settings block
   vm.runInContext(between(MAC, "waitNewestFirst = () =>", "\n") + "\n", context);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
-  const wait = element("setwait"), note = element("setwaitnote");
+  const wait = element("setwait");
   return {
-    store, wait, note, repaints, answer: () => context.waitNewestFirst(),
+    store, wait, repaints, answer: () => context.waitNewestFirst(),
     flip(on: boolean) { wait.checked = on; wait.events.change(); },
     open() { element("setbtn").events.click(); },
   };
@@ -223,37 +223,31 @@ function macPage(stored: Record<string, string> = {}) {
 test("on the Mac page the switch is off until the board says 1, and a flip writes it and draws the list again", () => {
   const page = macPage();
   assert.equal(page.wait.checked, false);
-  assert.equal(page.note.textContent, "Oldest first");
   assert.equal(page.answer(), false);
   page.flip(true);
   assert.equal(page.store.get("waitnewest"), "1");
-  assert.equal(page.note.textContent, "Newest first");
   assert.equal(page.answer(), true);
   assert.equal(page.repaints.length, 1, "the list was not drawn again");
   page.flip(false);
   assert.equal(page.store.has("waitnewest"), false, "oldest first is not the absent default again");
-  assert.equal(page.note.textContent, "Oldest first");
   assert.equal(page.answer(), false);
   assert.equal(page.repaints.length, 2);
 
   const newest = macPage({ waitnewest: "1" });
   assert.equal(newest.wait.checked, true, "a board set to newest first shows the switch off");
-  assert.equal(newest.note.textContent, "Newest first");
   newest.store.delete("waitnewest");     // another window put it back
   newest.open();
   assert.equal(newest.wait.checked, false, "opening the page does not show the board's choice");
-  assert.equal(newest.note.textContent, "Oldest first");
 });
 
 function phonePage({ values = {}, refuse = false }: { values?: Record<string, string>; refuse?: boolean } = {}) {
   const board: { values: Record<string, unknown>; calls: [string, string, unknown][]; refuse: boolean } = { values: { ...values }, calls: [], refuse };
   const wait: WaitOrderSwitch = { checked: false, events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
-  const note = { textContent: "Oldest first" };
   const item: WaitOrderListening = { events: {}, addEventListener(type, fn) { this.events[type] = fn; } };
   const repaints: unknown[] = [];
   const context = vm.createContext({
     document: {
-      getElementById: id => (id === "setwait" ? wait : id === "setwaitnote" ? note : null),
+      getElementById: id => (id === "setwait" ? wait : null),
       querySelector: sel => (sel === '#setpage .sp-item[data-section="appearance"]' ? item : null),
     },
     lastState: { boxes: [] }, renderTickets: state => repaints.push(state),
@@ -270,7 +264,7 @@ function phonePage({ values = {}, refuse = false }: { values?: Record<string, st
   } satisfies WaitOrderPhoneSandbox);
   vm.runInContext(between(PHONE, "// the order of the cards waiting on the reader", "// the editor it is drawn with"), context);
   return {
-    board, wait, note, repaints, answer: () => context.waitNewestFirst(),
+    board, wait, repaints, answer: () => context.waitNewestFirst(),
     async flip(on: boolean) { wait.checked = on; wait.events.change(); await settle(); },
     async openSection() { item.events.click(); await settle(); },
   };
@@ -287,13 +281,11 @@ test("on the phone the switch reads the board's setting, writes it back and draw
   assert.deepEqual(page.board.calls.at(-1), ["/settings", "POST", { waitnewest: "1" }]);
   assert.equal(page.board.values.waitnewest, "1");
   assert.equal(page.answer(), true);
-  assert.equal(page.note.textContent, "Newest first");
   assert.equal(page.repaints.length, 1);
   await page.flip(false);
   assert.deepEqual(page.board.calls.at(-1), ["/settings", "POST", { waitnewest: null }]);
   assert.equal("waitnewest" in page.board.values, false);
   assert.equal(page.answer(), false);
-  assert.equal(page.note.textContent, "Oldest first");
   assert.equal(page.repaints.length, 2);
 });
 
@@ -302,7 +294,6 @@ test("on the phone a board set to newest first shows it, a change on the Mac sho
   await settle();
   assert.equal(page.wait.checked, true);
   assert.equal(page.answer(), true);
-  assert.equal(page.note.textContent, "Newest first");
   delete page.board.values.waitnewest;   // put back from the Mac
   await page.openSection();
   assert.equal(page.wait.checked, false, "opening Appearance does not read the board again");
@@ -312,6 +303,5 @@ test("on the phone a board set to newest first shows it, a change on the Mac sho
   await settle();
   await refused.flip(true);
   assert.equal(refused.wait.checked, false, "a flip the board did not keep stays shown");
-  assert.equal(refused.note.textContent, "Oldest first");
   assert.equal(refused.answer(), false);
 });

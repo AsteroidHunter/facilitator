@@ -34,13 +34,15 @@ interface PictureTap {
   timer?: number | null;
 }
 // a card's picture standing at full size over the board (openCardPicture): the
-// card's picture and its large copy, the layer and veil they stand in, where it
-// rests and where it is now, where the focus goes back to, and its animations
+// card's picture and its large copy, the layer and veil they stand in, the two
+// boxes that cut the copy (cardPictureCut), where it rests and where it is now,
+// where the focus goes back to, and its animations
 interface CardPictureView {
   img: HTMLImageElement;
   big: HTMLImageElement;
   layer: HTMLElement;
   veil: Element;
+  cut: HTMLElement[];
   to: PictureRect;
   at: PictureRect;
   back: Element | null;
@@ -54,6 +56,8 @@ interface CardPictureView {
   grow?: Animation | null;
   opening?: Animation;
   dim?: Animation;
+  // the cut's two boxes sliding with it, let go of with it (cardPictureSettle)
+  slides?: Animation[] | null;
 }
 // the parts of a magic box that are moved on their own as it glides (boxGlide, the
 // view's parts): its bar and the bar's two buttons, the picture it shows alone, and
@@ -102,9 +106,17 @@ type SettingsLight = HTMLElement & Partial<Pick<HTMLButtonElement, "type">>;
 // a card's answered panel (answeredPanel), and a sent bubble made of one (sentBubble):
 // the room it tells when its size changes and the watch that tells it, and for a sent
 // bubble the messages it holds and its way to ask for the next merge
+// a lane that scrolls and wears the board's two fades, and what it last wrote (laneBands)
+interface BandLane extends HTMLElement {
+  bandUp?: number;
+  bandDown?: number;
+  bandArmed?: boolean;
+}
 interface AnsweredPanel extends HTMLDivElement {
   answRoom?: (() => void) | null;
   answWatch?: ResizeObserver;
+  // an opened waiting message's watch on the card's foot, the room it is given (sentStop)
+  roomWatch?: ResizeObserver;
   // its runs open and cut back, numbered, the answer's scroller it rides in, and the two
   // ends of the run on its way (openAnswered)
   answRun?: number;
@@ -1000,9 +1012,6 @@ interface ColumnJoint {
   bow?: number;
   k?: number;
 }
-// an element of a card read by its tag for what an element of that tag has (stillCopy): a
-// field's words and tick, a canvas's drawing, a player's loading and sound
-type TaggedElement = HTMLElement & Partial<Pick<HTMLInputElement, "value" | "checked">> & Partial<Pick<HTMLCanvasElement, "getContext">> & Partial<Pick<HTMLMediaElement, "preload" | "muted">>;
 // a new answer's turn of the card's page (turnBegin): a print or a glide, where the sheet
 // stands and where the sent panel stood, the sheet and its page, the part of the card it is
 // laid in, and the clock that ends it

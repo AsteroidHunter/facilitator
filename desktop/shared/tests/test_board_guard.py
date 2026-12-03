@@ -1645,6 +1645,151 @@ class BoardGuardCases(Case):
         run.send("quit")
         self.expect_graceful_stop(info, run, pid)
 
+    # ---- the window's gate: stopping before a stop, and the wait for the app's word ----
+
+    def gate_lines(self, info):
+        return [line for line in self.app_log(info) if line.get("kind") == "gate"]
+
+    def test_g53_restart_says_stopping_before_the_board_ends_and_waits_for_gated(self):
+        # with --gate a restart says stopping, leaves the board running until the
+        # app's `gated` line comes, and then stops it: the app's window stops sending
+        # to the board's address in that time, so nothing of it reaches a program that
+        # takes the port once the board is down
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board", "--gate"))
+        before = len(run.names())
+        run.proc.send_signal(signal.SIGUSR1)
+        at, _ = run.wait_event("stopping", 5, after=before)
+        self.assertTrue(pid_alive(pid), "the board was stopped before the app could answer stopping")
+        self.assertEqual(self.gate_lines(info), [], "the guard did not wait")
+        run.send("gated")
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT + 2, after=at + 1, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertEqual(ready["why"], "restart")
+        self.assertNotEqual(ready["pid"], pid)
+        self.assertFalse(pid_alive(pid))
+        self.assertEqual([line.get("heard") for line in self.gate_lines(info)], [True])
+        self.assertLess(at, run.names().index("ready", at + 1), "stopping came after the board was ready again")
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g54_restart_goes_on_after_the_bound_without_the_apps_word(self):
+        # an app that never answers stopping costs a restart GATE_WAIT and no more
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board", "--gate"))
+        before = len(run.names())
+        began = time.monotonic()
+        run.proc.send_signal(signal.SIGUSR1)
+        at, _ = run.wait_event("stopping", 5, after=before)
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT + 2, after=at + 1, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertEqual(ready["why"], "restart")
+        self.assertFalse(pid_alive(pid))
+        self.assertEqual([line.get("heard") for line in self.gate_lines(info)], [False])
+        stopped_at = run.at(at)[0]
+        self.assertGreaterEqual(run.at(run.names().index("ready", at + 1))[0] - stopped_at, guard_module.GATE_WAIT,
+                                "the guard started the board again inside the bound")
+        self.assertLess(stopped_at - began, STOP_WAIT)
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g55_without_the_flag_a_restart_says_stopping_and_waits_for_nothing(self):
+        # an app that does not pass --gate (an older build, the Tauri copy) is told
+        # stopping, and its restart goes on at once; its `gated` line, if it sent
+        # one, changes nothing
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board",))
+        before = len(run.names())
+        run.proc.send_signal(signal.SIGUSR1)
+        at, _ = run.wait_event("stopping", 5, after=before)
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT + 2, after=at + 1, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertEqual(ready["why"], "restart")
+        self.assertFalse(pid_alive(pid))
+        self.assertEqual(self.gate_lines(info), [])
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g56_try_again_says_stopping_and_waits_for_gated(self):
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board", "--gate"))
+        before = len(run.names())
+        run.send("retry")
+        at, _ = run.wait_event("stopping", STOP_WAIT, after=before)
+        self.assertTrue(pid_alive(pid), "the board was stopped before the app could answer stopping")
+        run.send("gated")
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT + 2, after=at + 1, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertEqual(ready["why"], "retry")
+        self.assertNotEqual(ready["pid"], pid)
+        self.assertEqual([line.get("heard") for line in self.gate_lines(info)], [True])
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g57_restart_of_an_adopted_board_says_stopping(self):
+        info = self.fixture()
+        pid = self.cli_launch(info)
+        run = self.guard(info, flags=("--own-board", "--gate"))
+        i_ready, first = run.wait_event("ready", START_WAIT, mode="adopted")
+        self.assertEqual(first["pid"], pid)
+        run.proc.send_signal(signal.SIGUSR1)
+        at, _ = run.wait_event("stopping", 5, after=i_ready + 1)
+        self.assertTrue(pid_alive(pid), "the board was stopped before the app could answer stopping")
+        run.send("gated")
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT + 2, after=at + 1, mode="owned")
+        self.pids.append(ready["pid"])
+        self.assertNotEqual(ready["pid"], pid)
+        self.assertFalse(pid_alive(pid))
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
+    def test_g58_quit_says_stopping_and_waits_for_nothing(self):
+        # the app is closing at a quit: its `gated` is not waited for, and the stop
+        # begins at once
+        info = self.fixture()
+        run, pid = self.owned(info, flags=("--own-board", "--gate"))
+        run.send("quit")
+        self.expect_graceful_stop(info, run, pid)
+        self.assertEqual(self.gate_lines(info), [])
+
+    def test_g59_gate_goes_with_own_board(self):
+        info = self.fixture()
+        run = self.guard(info, flags=("--gate",))
+        self.assertNotEqual(run.wait_exit(10), 0)
+        self.assertIn(b"--gate", run.stderr or b"")
+
+    def test_g60_a_window_pass_does_not_outlive_a_restart(self):
+        # a pass made before a restart is let go by the board's next start, and a
+        # pass the guard makes after it opens the new board
+        info = self.fixture(lock=True)
+        run, pid = self.owned(info, flags=("--own-board", "--gate"))
+        run.send("pass")
+        at, first = run.wait_event("pass", 10)
+        url = f"http://127.0.0.1:{info['port']}/state"
+
+        def answer(value):
+            cookie = {"Cookie": f"facilitator_window_{info['port']}={value}"}
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=cookie), timeout=5) as got:
+                    return got.status
+            except urllib.error.HTTPError as refused:
+                return refused.code
+        self.assertEqual(answer(first["value"]), 200)
+        run.proc.send_signal(signal.SIGUSR1)
+        stopping, _ = run.wait_event("stopping", 5, after=at + 1)
+        run.send("gated")
+        _, ready = run.wait_event("ready", STOP_WAIT + START_WAIT + 2, after=stopping + 1, mode="owned")
+        self.pids.append(ready["pid"])
+        keys_file = Path(info["board"]) / "data" / "window-keys.json"
+        self.assertEqual(json.loads(keys_file.read_text()), {"keys": []})
+        run.send("pass " + hashlib.sha256(first["value"].encode("latin-1")).hexdigest())
+        _, second = run.wait_event("pass", 10, after=stopping + 1)
+        self.assertNotEqual(second["value"], first["value"])
+        self.assertEqual(answer(second["value"]), 200)
+        self.assertEqual(answer(first["value"]), 401, "a pass made before the restart opened the new board")
+        run.send("quit")
+        self.expect_graceful_stop(info, run, ready["pid"])
+
 
 if __name__ == "__main__":
     unittest.main()

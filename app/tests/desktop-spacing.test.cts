@@ -200,18 +200,18 @@ for (const [label, width, height] of [["desktop-1440",1440,900], ["desktop-1728"
     const page = await open(width, height);
     const measured = await geometry(page, label);
     const gaps = measured.visibleInkGaps;
-    // the line-grid remainder is spent at the head of the scroller, which the
-    // answered panel rides in, so neither share is written any more: a lifted
-    // foot lifted the fade off the waiting box and left an empty band over it
+    // the line-grid remainder is spent at the foot of the scroller, as white
+    // just above the box and under one line; nothing is written at the answer's
+    // head, so the air under the title and the panel is the sheet's own
     assert.equal(gaps.upperShare, 0, JSON.stringify(gaps));
-    assert.ok(Math.abs(gaps.lowerShare) < 0.01, JSON.stringify(gaps));
+    assert.ok(gaps.lowerShare > -0.01 && gaps.lowerShare < measured.lineHeight, JSON.stringify(gaps));
     assert.ok(gaps.top < measured.lineHeight, JSON.stringify(gaps));
     if (SHOTS) { await mkdir(SHOTS, {recursive:true}); await page.screenshot({path:path.join(SHOTS, `${label}-after.png`)}); }
     await page.close();
   });
 }
 
-test("wherever the line grid leaves the remainder, the answer's foot stays on the waiting box", async () => {
+test("wherever the line grid leaves the remainder, it goes to the foot and the white under the panel stays the panel's own", async () => {
   const page = await open(1440, 900);
   const tops: number[] = [];
   // each step of extra air under the panel moves the answer's lines to another
@@ -225,7 +225,7 @@ test("wherever the line grid leaves the remainder, the answer's foot stays on th
     await wait(100);
     const gaps = (await geometry(page, `desktop-1440-grid-${extra}`)).visibleInkGaps;
     assert.equal(gaps.upperShare, 0, JSON.stringify({ extra, gaps }));
-    assert.ok(Math.abs(gaps.lowerShare) < 0.01, JSON.stringify({ extra, gaps }));
+    assert.ok(gaps.lowerShare > -0.01 && gaps.lowerShare < 40, JSON.stringify({ extra, gaps }));
     tops.push(gaps.top - extra);
   }
   // and the white under the panel is the panel's own at every remainder

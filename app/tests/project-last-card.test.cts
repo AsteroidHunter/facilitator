@@ -44,13 +44,12 @@ function fixture() {
     wearShownEditor() {}, openAtHead() {}, syncDesktopHistoryAvailability() {}, updatePwd() {},
     scrollTo() {}, snapCard() {}, requestAnimationFrame() {}, magicSync() {},
     applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {}, apply() {},
-    boardFadeTake() { return null; }, boardFadeLand() {},
     closeProjMenu() {}, deselect() { context.selectedId = null; context.shownId = null; },
   });
   const run: (source: string) => unknown = source => vm.runInContext(source, context);
   run(logic);
   run(between("function setTab(project){", "// clear the selection entirely:"));
-  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
+  run(between("function tabClosed(lane, st){", "// ---- the project pill, its list and the faint suggestions"));
   run(between("function select(id, opts){", "// the arrow keys and a tab switch:"));
   run(between("function browse(id){", "// the browsed card on screen becomes"));
   run(between("function rowsOf(state){", "function nav("));

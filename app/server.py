@@ -560,7 +560,19 @@ Endpoints:
                                a dropped network stopped, at most 500, ids of the
                                list only; none is left off], which the board
                                keeps green with their time held (greenStop)
-                               until the operator lists them without it, and,
+                               until the operator lists them without it,
+                               "paused": [the lane's cards whose workers were
+                               stopped for a handoff, at most 500, none of them
+                               on the list (the board takes the ids not in
+                               "cards"); none is left off], which the board
+                               treats as listed for the flag, so the card stays
+                               green and no handover, push or sound follows,
+                               with their time held (greenStop) and the moment
+                               the pause began (greenPaused) for the pages, which
+                               draw them paused, until the operator lists them
+                               in "cards" (the work carried on) or leaves them
+                               off (the new conversation did not take it up: the
+                               card turns to the person), and,
                                from a server's operator through the agent door
                                alone, "green": {card id: the seconds work has
                                run on the card on the server, at most 500}, the
@@ -584,8 +596,8 @@ Endpoints:
                                there. Kept in memory only: a restart of the
                                board forgets it until the next one comes.
                                400 for no project, a project not on the
-                               board or a body of another shape (waiting or
-                               green too); 403 for a
+                               board or a body of another shape (waiting,
+                               paused or green too); 403 for a
                                page, for an agent without the operator's mark
                                once the board asks for its key, and on the
                                board's own port for a project that lives on a
@@ -594,7 +606,7 @@ Endpoints:
                                (operator_link.SEALED_ROUTES); the agent door
                                lets it through by project=
   POST /headless?project=LANE&kind=KIND&op=OP -> the lane's operator makes a
-                               hidden turn ticket (see hidden tickets) for a
+                               headless turn ticket (see headless tickets) for a
                                turn of its agent's that has no card, the moment
                                a subagent starts in it, so no subagent runs tied
                                to nothing. KIND is one lowercase word for the
@@ -625,13 +637,7 @@ Endpoints:
                                other than new or same, 403 for a page and for a
                                name other than the lane's agent's. The Omni
                                ticket's clock reads the current request's work
-                               time (see hidden tickets)
-  POST /ping?box=ID         -> kept for agents from before the lane rule: it
-                               changes nothing on the card and, like any
-                               request an agent makes on its lane's cards,
-                               keeps the lane in touch (on a lane whose
-                               operator sends /live-work that no longer
-                               matters to a card's green)
+                               time (see headless tickets)
   POST /testing?box=ID&v=1|0 -> raise or lower the ready-to-test marker: a
                                durable per-card flag the agent sets once a
                                delivered change is actually available for the
@@ -769,7 +775,11 @@ Endpoints:
                                auto-names are just the chopped first message)
   POST /create?project=P[&op=OP] -> body's first line titles a new meta box (empty =
                                "…", named later by its first message); ids m1, m2...;
-                               `project` defaults to facilitator. Answers {ok, id,
+                               `project` defaults to facilitator. An agent's lines
+                               under the first are posted as the card's first
+                               reply, the way /reply posts them (refused the way
+                               /reply refuses, with no card made; answered with
+                               replied: true). Answers {ok, id,
                                rev, card}, the card in the phone's shape. op
                                is an operation id, as on /send: the same id
                                again answers the first try's id and makes no
@@ -799,9 +809,6 @@ Endpoints:
                                30 new folders in a minute the board answers 429.
                                M is the machine, "this" (the only one) when it
                                is left out
-  POST /delete?box=ID       -> legacy empty-meta removal route. A stale caller
-                               that sends a nonempty meta card here closes it to
-                               done instead, so old tabs cannot erase a thread
   POST /discard?box=ID      -> a page's card made by hand and left with no title
                                and nothing in its box typed: removed for good, not
                                to the Bin, the way an empty card's close ends. The
@@ -839,7 +846,7 @@ Endpoints:
   POST /bin/delete?box=ID   -> delete a card in the Bin for good at once, the way
                                its 30 days end: its links to and from other
                                cards, the rules waiting on it, its reminders, its
-                               hidden tickets and its magic box go with it; its
+                               headless tickets and its magic box go with it; its
                                rows stay in the transcript. The Mac board's own
                                page alone: an agent is refused (403), and no
                                server's door or phone reaches it. A card not in
@@ -1297,8 +1304,8 @@ Endpoints:
                                page has them before its first line runs. The
                                settings are what the reader arranges on the
                                desktop pages: each lane's box places, sizes,
-                               hides and shows, the background colour, the
-                               outline's width, formatting while typing,
+                               hides and shows, the outline's width,
+                               formatting while typing,
                                whether the daily usage counts are shared
                                (usagecounts, "0" when off), whether the board
                                looks for updates (updatecheck, "0" when off),
@@ -1322,11 +1329,13 @@ Endpoints:
                                text values the browsers kept them under. They
                                live in settings.json beside state.json, so
                                every address the board is opened at shows the
-                               same board. When run.config.json names a
-                               background_default, a #rrggbb colour, it is
-                               written after them as
-                               globalThis.BOARD_BGCOLOR_DEFAULT, the colour a
-                               page uses until a bgcolor is saved. While the
+                               same board. It is written after them with
+                               globalThis.BOARD_BGCOLOR_DEFAULT, the one
+                               colour (BACKGROUND_DEFAULT) the two desktop
+                               pages use for their paper: nothing on a board
+                               chooses it, and neither a bgcolor kept in
+                               settings.json nor run.config.json is read for
+                               it. While the
                                profile is not complete (GET /profile) it ends
                                with globalThis.BOARD_ONBOARDING=true, which the
                                board reads to put the onboarding up, after
@@ -1747,9 +1756,7 @@ Endpoints:
                                most 200 characters and never empty, work 2000;
                                null or blank clears work), email an address or
                                null, emailYes true or false, timeZone an IANA
-                               name the page read off the Mac. An agent, which
-                               the profile once held, is accepted and dropped,
-                               so a page from before still saves. A yes needs
+                               name the page read off the Mac. A yes needs
                                an email, and clearing the email takes the yes
                                with it. Every field is checked before anything
                                is kept, and a refusal is a 400 naming the field
@@ -1951,8 +1958,8 @@ Endpoints:
                                transcript (read by the page view's reply
                                history and the dormant chat in magic box 3); a
                                user message an agent sent for the reader
-                               carries by and agent. With a hidden ticket's id
-                               in box (see hidden tickets) it reads the ticket:
+                               carries by and agent. With a headless ticket's id
+                               in box (see headless tickets) it reads the ticket:
                                its own rows (kind ticket, ticket.event,
                                ticket.time, ticket.merge, each with the fields
                                it has) and, for a request ticket, the host's
@@ -2843,23 +2850,6 @@ def _compose_format_default() -> bool:
     return isinstance(cfg, dict) and cfg.get("compose_format_default") is True
 
 
-def _background_default() -> str:
-    """The colour a board's pages use until a background colour has been saved
-    with the board's settings, read from run.config.json (machine-local,
-    gitignored) under `background_default`. Only a string of the form #rrggbb
-    counts, kept in lower case; a missing key, a missing file or anything else
-    is empty, which leaves the pages' own paper colour as it is. A saved
-    colour always wins over this."""
-    try:
-        cfg = json.loads((DATA / "run.config.json").read_text())
-    except Exception:
-        return ""
-    value = cfg.get("background_default") if isinstance(cfg, dict) else None
-    if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
-        return value.lower()
-    return ""
-
-
 class DatedRotatingHandler(logging.handlers.RotatingFileHandler):
     """A file per day per kind, capped by size and pruned by count.
 
@@ -2983,7 +2973,13 @@ LOG_LEVEL = _configured_level()
 IMAGE_PANEL_LANE = _image_panel_lane()
 SPOTIFY_CLIENT_ID = _spotify_client_id()
 COMPOSE_FORMAT_DEFAULT = _compose_format_default()
-BACKGROUND_DEFAULT = _background_default()
+# The colour of the board's paper, the same for every board: the two desktop pages
+# (index.html and page.html) paint it over their own paper (--paper in
+# card-tokens.css and page.html) once /board-settings.js has written it in front
+# of the store. It is set here and nowhere else: a different colour is this one
+# line. Nothing on a board chooses it, a bgcolor an earlier version kept in
+# settings.json is not read, and run.config.json has no say.
+BACKGROUND_DEFAULT = "#ffffff"
 LOGGER = logging.getLogger("facilitator")
 LOGGER.setLevel(LOG_LEVELS[LOG_LEVEL])
 LOGGER.propagate = False
@@ -3179,6 +3175,7 @@ CLIENT_KEYS_KEPT = 512        # keys the cap remembers before the stale ones are
 # what a report may carry at all; anything else a page sends is dropped here
 CLIENT_FIELDS = ("message", "file", "line", "col", "count", "late", "doing", "route")
 INCIDENT_PER_MINUTE = 4      # one key, regardless of reason, card or operation
+INCIDENTS_KEPT = 256         # incident lines the board remembers writing, so the same one sent again is not written again
 INCIDENT_EVENTS = frozenset(("create", "select", "focus", "send", "operation", "request",
                             "render", "stage", "observer", "drawer", "viewport", "lifecycle", "problem", "freeze", "mark"))
 INCIDENT_EVENTS_V3 = INCIDENT_EVENTS | frozenset(("input", "scroll", "frame", "timer", "phase", "poll"))
@@ -3718,6 +3715,7 @@ if not CLIENT_LOGGER.handlers:
 
 _client_lock = threading.Lock()
 _client_seen: dict = {}   # key -> [when its minute started, written, dropped]
+_client_incidents: dict = {}   # digest of an incident line written -> None, oldest first
 
 
 def _client_event(kind: str, box: str = "", /, **fields) -> None:
@@ -3807,11 +3805,21 @@ def _client_who(batch: dict):
     return who
 
 
+def _incident_digest(page: str, who: dict, report: dict) -> str:
+    """What an incident line would hold, as one digest. The phone keeps a report
+    it could only beacon as the app was put away, since a beacon is answered by
+    nobody, and beacons it again at every later hide; the same report is the
+    same digest each time."""
+    held = json.dumps([page, who, _client_fields(report)], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(held.encode()).hexdigest()
+
+
 def _client_batch(page: str, reports: list, who: dict) -> tuple:
     """One batch to the client file, under the per key per minute cap: how many
     were written and how many were dropped. What the cap drops is counted and
     said, so a file missing lines says how many are missing rather than quietly
-    being short."""
+    being short. An incident the file already holds is not written again, and
+    counts as written, so a page that sent it again takes it as saved."""
     now = time.time()
     written = 0
     lost = {}
@@ -3822,6 +3830,10 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 del _client_seen[stale]
         for report in reports:
             if LOG_LEVEL == "error" and report["kind"] not in CLIENT_ERROR_KINDS:
+                continue
+            digest = _incident_digest(page, who, report) if report["kind"] == "incident" else None
+            if digest in _client_incidents:
+                written += 1
                 continue
             key = _client_key(page, report)
             window = _client_seen.get(key)
@@ -3845,6 +3857,10 @@ def _client_batch(page: str, reports: list, who: dict) -> tuple:
                 _client_event(report["kind"], str(report.get("box") or "")[:64], page=page, **who, **fields)
             window[1] += 1
             written += 1
+            if digest is not None:
+                _client_incidents[digest] = None
+                if len(_client_incidents) > INCIDENTS_KEPT:
+                    del _client_incidents[next(iter(_client_incidents))]
             if _is_page_death(report):
                 deaths.append(report)
     for count, sample in lost.values():
@@ -4335,7 +4351,7 @@ _lane_start = time.monotonic()
 # it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
 LANE_ROUTES = {
     "/ack": "project", "/fresh": "project", "/unread": "project", "/create": "project",
-    "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
+    "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/title": "box",
     "/testing": "box", "/settle": "box", "/unsettle": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
     "/context": "box", "/link": "from", "/nest": "box", "/unnest": "box",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
@@ -4510,19 +4526,32 @@ def _wanted_now(server: str = "") -> list:
 # program of this account that can write the file can let a window in this
 # way; it can read the agent key there too.
 #
+# A window cookie dies at every start of the board, as the agent key does: the
+# start empties the file (under the command's lock) and holds none, and the
+# app asks its guard for a new one at every ready, which the board lets in
+# when it meets it. So a cookie caught while the board was down is useless
+# once it is back, on the same port or another. The one exception is a cloned
+# folder whose board is still to move into the Mac app (_keeps_window_keys):
+# its window is the Chrome window of before the app, which nothing gives a new
+# cookie, so its start keeps the cookies the file holds, as every start did
+# before. While the board is down the app's window sends nothing to its
+# address (the app's gate, in
+# desktop/electron/ts/pure/board-gate.ts), and a window it loads after the
+# board is back starts with no old connection and no service worker of that
+# address.
+#
 # The limit, which no secret sent over a loopback port can close: while the
 # board is down, during a restart say, a program of another account can take
-# its port and catch what the window or an agent sends it. What an agent sends
-# is a key the next start makes useless; the window's cookie is not part of
-# that, and is caught the same way. The facilitator command, this Mac's
-# operator and the app's reads send the key only after the board has shown it
-# holds it without being sent it (BoardLock: a call with a board nonce and no
-# key is answered with the key's HMAC over the board's own port and the
-# nonce), so those send such a program nothing; an agent's own curl does not
-# ask, and its key is the one the next start makes useless. A cookie also
-# belongs to the host and not the port, so a browser holding a window cookie
-# sends it to every port of 127.0.0.1, and a page another account serves on
-# one of them could catch it when opened there.
+# its port and catch what an agent sends it. What an agent sends is a key the
+# next start makes useless. The facilitator command, this Mac's operator and
+# the app's reads send the key only after the board has shown it holds it
+# without being sent it (BoardLock: a call with a board nonce and no key is
+# answered with the key's HMAC over the board's own port and the nonce), so
+# those send such a program nothing; an agent's own curl does not ask, and its
+# key is the one the next start makes useless. A cookie also belongs to the
+# host and not the port, so a browser holding a window cookie sends it to
+# every port of 127.0.0.1, and a page another account serves on one of them
+# could catch it when opened there.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
 # the key with the operator's mark that the agents the operator started were given
@@ -4592,7 +4621,13 @@ def _write_private(path: Path, text: str) -> None:
 
 
 def _agent_curl(key: str) -> str:
-    return f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n'
+    """The curl config an agent passes with -K: the key, no proxy, and every
+    call sent to this board's port, 127.0.0.1:PORT, whatever address the
+    call names. An agent that kept an earlier port in mind (a board that moved
+    to the next pair) then reaches this board and its refusal of the host,
+    never another program on that port, which would be sent the live key."""
+    return (f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n'
+            f'connect-to = "::127.0.0.1:{PORT}"\n')
 
 
 def _read_window_keys() -> list:
@@ -4607,13 +4642,64 @@ def _read_window_keys() -> list:
             and WINDOW_HASH_SHAPE.fullmatch(k["hash"])][-WINDOW_KEYS_KEPT:]
 
 
+WINDOW_KEYS_LOCK_WAIT = 2.0   # seconds the start waits for the command's lock on the data folder
+
+
+def _window_keys_emptied() -> None:
+    """data/window-keys.json written with no cookie in it, whole and moved into
+    place, for this account alone, while this process holds the exclusive lock
+    on the data folder the command takes to write the file (window_keys_locked
+    in the command), so a cookie it is making is not written over half way.
+    The lock is tried every 10 ms for WINDOW_KEYS_LOCK_WAIT seconds and the
+    file written after that anyway, since a cookie that survives the start is
+    what this closes. OSError when the file could not be written."""
+    fd = os.open(WINDOW_KEYS_PATH.parent, os.O_RDONLY)
+    try:
+        deadline = time.monotonic() + WINDOW_KEYS_LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+            except OSError:
+                break
+        _write_private(WINDOW_KEYS_PATH, json.dumps({"keys": []}, indent=1) + "\n")
+        if stat.S_IMODE(WINDOW_KEYS_PATH.stat().st_mode) != 0o600:
+            os.chmod(WINDOW_KEYS_PATH, 0o600)
+    finally:
+        os.close(fd)
+
+
+def _keeps_window_keys() -> bool:
+    """Whether this start keeps the window cookies data/window-keys.json holds,
+    as every start did before: only in a cloned folder whose board is still to
+    move into the Mac app (a move state, and app_download.may_move). Its window
+    is the Chrome window of before the app, which no helper gives a new cookie;
+    it shows the move's cover and is let in by the cookie it already holds.
+    Every board the app or Facilitator Uno runs lets them go at each start."""
+    if app_download is None:
+        return False
+    try:
+        return app_download.read_state(CLONE) is not None and app_download.may_move(CLONE)
+    except Exception:
+        return False
+
+
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
-    a new agent key for this run and its curl config, and the window cookies'
-    hashes. Both files are written anew at every start, so a key caught while
-    the board was down, or kept from an earlier run, is refused from now on. A
-    key that cannot be kept stops the start, since a board that could not be
-    asked for one would answer anybody. The key file with the operator's mark
+    a new agent key for this run and its curl config, and no window cookie.
+    The key files are written anew at every start and the window cookies'
+    file is emptied, so a key or a window cookie caught while the board was
+    down, or kept from an earlier run, is refused from now on; the app's
+    window asks for a new cookie at every ready, and the board lets in one it
+    finds in the file after this. A folder still to move into the Mac app
+    keeps the cookies the file holds (_keeps_window_keys). A key that cannot
+    be kept stops the start, since a board that could not be asked for one would answer anybody, and so
+    does a window cookie's file that cannot be emptied, since a cookie that
+    survives is what the start closes. The key file with the operator's mark
     an earlier board wrote is removed."""
     global _board_lock, _agent_key, _window_keys
     _board_lock = (not os.environ.get("FACILITATOR_TEST_PORT")
@@ -4630,7 +4716,15 @@ def _lock_up() -> None:
         raise SystemExit(f"the board could not keep its agent key in {AGENT_KEY_PATH.parent}: "
                          f"{error.strerror or error}; it stayed down") from None
     _agent_key = key
-    _window_keys = _read_window_keys()
+    if _keeps_window_keys():
+        _window_keys = _read_window_keys()
+        return
+    _window_keys = []
+    try:
+        _window_keys_emptied()
+    except OSError as error:
+        raise SystemExit(f"the board could not clear its window cookies in {WINDOW_KEYS_PATH.parent}: "
+                         f"{error.strerror or error}; it stayed down") from None
 
 
 def _keyed(scope: dict) -> bool:
@@ -5575,7 +5669,7 @@ def _migrate() -> None:
                      and isinstance(e["card"].get("id"), str)]
     binned = {id(e["card"]) for e in _state["bin"]}
     _state["boxes"].extend(e["card"] for e in _state["bin"])
-    # hidden tickets (2026-11-29, see the section of that name): a board from
+    # headless tickets (2026-11-29, see the section of that name): a board from
     # before them has none and counts from h1, and an entry that is not a ticket
     # is dropped. Unlike the Bin's cards, a ticket rides through none of the
     # upgrades below: every field one has is made by the version that made it
@@ -6432,6 +6526,7 @@ def _bin_box(box: dict) -> None:
     # total the card keeps; one restored under a live flag carries on from there
     _stretch_close(box, time.time())
     box.pop("green_held", None)
+    box.pop("green_paused", None)
     # and so does its pin: a card brought back from the Bin comes back unpinned
     box.pop("pinned_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
@@ -6461,7 +6556,7 @@ def _restore_binned(entry: dict) -> dict:
 def _bin_purge(entry: dict, kind: str = "expire") -> None:
     """Delete one card in the Bin for good: its entry, its quick note link, its
     links to and from other cards, the rules waiting on it, its reminders, the
-    hidden tickets it hosts and, once the save lands, its magic box's files.
+    headless tickets it hosts and, once the save lands, its magic box's files.
     Its rows stay in the transcript. kind is the row it leaves: expire when its
     BIN_KEEP_DAYS ran out, delete when the person's can in Settings did it.
     Caller holds _lock and saves."""
@@ -6492,7 +6587,7 @@ def _bin_expire(now: float | None = None) -> list:
 
 def _bin_clock() -> None:
     """The Bin's daily check, for a board that stays up for days; it keeps the
-    hidden tickets' list short on the same clock (_tickets_expire)."""
+    headless tickets' list short on the same clock (_tickets_expire)."""
     while not _STOPPING.wait(BIN_CHECK_EVERY):
         with _lock:
             if bool(_bin_expire()) | _tickets_expire():
@@ -6504,9 +6599,9 @@ def _section_name(card: dict) -> str:
     return _section_of(card) or "doing"
 
 
-# ---- hidden tickets -----------------------------------------------------------
+# ---- headless tickets -----------------------------------------------------------
 # A subagent never runs tied to nothing, and an Omni ticket holds many separate
-# requests: the board keeps a hidden ticket for each, beside the cards and never
+# requests: the board keeps a headless ticket for each, beside the cards and never
 # among them. _state["headless"] is the list, each ticket a card-shaped record
 # with an id of its own (h plus _state["next_hid"], so card numbers never jump and
 # the operator tells a ticket by its id alone). Every reading, list, search,
@@ -6532,7 +6627,8 @@ def _section_name(card: dict) -> str:
 # operator), agent (the code name, when one made it), green_ts (its current green
 # stretch began; none while a turn ticket is held, listed by the operator as
 # waiting for the internet, which a card records as green_held, a card field
-# only), green_sum (its earlier stretches, in seconds), ended (a
+# only, as it records green_paused, when its lane's list names it as paused for
+# a handoff), green_sum (its earlier stretches, in seconds), ended (a
 # request: when it stopped being current; a turn ticket: when its last stretch
 # closed); a request ticket also host, start, prev (the request before it on the
 # host), merged (the request it was joined into), joined (the requests joined into
@@ -6553,7 +6649,7 @@ REQUEST_WORKERS_KEPT = 50
 
 
 def _tickets() -> list:
-    """The hidden tickets, the list itself; a missing or malformed one reads
+    """The headless tickets, the list itself; a missing or malformed one reads
     empty. Callers hold _lock."""
     tickets = _state.get("headless")
     if not isinstance(tickets, list):
@@ -6592,7 +6688,7 @@ def _new_ticket(kind: str, project: str, by: str, agent: str = "", **fields) -> 
 
 
 def _stretch_close(rec: dict, end: float) -> float | None:
-    """End the green stretch of a card or a hidden ticket at end: its length
+    """End the green stretch of a card or a headless ticket at end: its length
     joins green_sum and its stamp goes. The stamp it had, or None when there
     was no stretch. Callers hold _lock and save."""
     since = rec.pop("green_ts", None)
@@ -7820,7 +7916,7 @@ def _get_titles(q: Query, _):
 # pinned it (pinnedTs, 0 when not), read from the join (_nest_parent) and from
 # pinned_ts and kept nowhere else; GET /links/all gives each of its cards the same.
 # An Omni ticket's /props also names its current request (request: the id of the
-# hidden ticket GET /thread reads, or null; see hidden tickets), read from the
+# headless ticket GET /thread reads, or null; see headless tickets), read from the
 # card's own box["request"].
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
@@ -8167,7 +8263,7 @@ def _expire_lists() -> bool:
         if b.get("flag") and b.get("project", "facilitator") in lapsed:
             b["flag"] = False
             moved = True
-    # a hidden turn ticket's flag comes down with a card's
+    # a headless turn ticket's flag comes down with a card's
     for t in _tickets():
         if t.get("flag") and _ticket_lane(t) in lapsed:
             t["flag"] = False
@@ -8242,8 +8338,11 @@ _green_clocks: tuple | None = None   # (wall clock, lane clock) at _green_track'
 
 
 def _green_held(b: dict) -> bool:
-    """Whether the card is green only for workers a dropped network stopped:
-    its lane's list names it as waiting, its flag counts (_flag_live) and no
+    """Whether the card is green with its clock standing still, for one of two
+    causes: it is green only for workers a dropped network stopped (its lane's
+    list names it as waiting), or its workers were stopped for a handoff and
+    the new conversation has not taken them up yet (the list names it as
+    paused, _green_paused). Either way its flag counts (_flag_live) and no
     confirmed claim paints it, so the agent's own turn on it counts. Before the
     lane's first list of this run, a card saved held stays held under the same
     two conditions, so a board restart does not count the outage until the
@@ -8251,11 +8350,24 @@ def _green_held(b: dict) -> bool:
     listed = _live_work.get(b.get("project", "facilitator"))
     if listed is None:
         return bool(b.get("green_held")) and _flag_live(b) and not _claim_paints(b)
-    return b["id"] in listed.get("waiting", ()) and _flag_live(b) and not _claim_paints(b)
+    return (b["id"] in listed.get("waiting", ()) or b["id"] in listed.get("paused", ())) \
+        and _flag_live(b) and not _claim_paints(b)
+
+
+def _green_paused(b: dict) -> bool:
+    """Whether the card is held for a handoff alone (_green_held's second
+    cause): its lane's list names it as paused, its flag counts and no
+    confirmed claim paints it. Before the lane's first list of this run, a
+    card saved paused (green_paused) stays so under the same two conditions.
+    Callers hold _lock."""
+    listed = _live_work.get(b.get("project", "facilitator"))
+    if listed is None:
+        return bool(b.get("green_paused")) and _flag_live(b) and not _claim_paints(b)
+    return b["id"] in listed.get("paused", ()) and _flag_live(b) and not _claim_paints(b)
 
 
 def _ticket_held(t: dict, cards: dict) -> bool:
-    """_green_held for a hidden ticket: a request ticket while its host is held,
+    """_green_held for a headless ticket: a request ticket while its host is held,
     a turn ticket while its lane's list names it as waiting. Callers hold _lock."""
     if t.get("kind") == "request":
         host = cards.get(t.get("host"))
@@ -8327,18 +8439,22 @@ def _green_track(now: float | None = None) -> bool:
     carries on from its total. A card that is green only for workers a dropped
     network stopped (_green_held) stays green with its stretch closed and
     green_held set to when, so its clock stands still until it is carried on.
+    A card held for a handoff (_green_paused) is held the same way and is
+    stamped green_paused too, when the pause began, which the pages draw it by.
     A Mac that slept moves every open stamp forward
     by the sleep first (_green_slept), so the sleep is never counted. Green is
     worked out from many facts at once (a flag, a claim, a state, the lane
     staying in touch), so it is read here, in the one place every change is
     saved (_save) and again by the sweep, which covers a change nothing saved.
-    True when a card or a hidden ticket was stamped, closed or moved. Callers
+    True when a card or a headless ticket was stamped, closed or moved. Callers
     hold _lock."""
     now = time.time() if now is None else now
     moved = _green_slept(now)
     for b in _state["boxes"]:
         if _green_shown(b) and not _green_held(b):
             if b.pop("green_held", None) is not None:
+                moved = True
+            if b.pop("green_paused", None) is not None:
                 moved = True
             if not b.get("green_ts"):
                 b["green_ts"] = now
@@ -8351,9 +8467,18 @@ def _green_track(now: float | None = None) -> bool:
             if not b.get("green_held"):
                 b["green_held"] = now
                 moved = True
-        elif b.pop("green_held", None) is not None:
-            moved = True
-    # the hidden tickets the same way (_ticket_green): a stretch that begins is
+            if _green_paused(b):
+                if not b.get("green_paused"):
+                    b["green_paused"] = now
+                    moved = True
+            elif b.pop("green_paused", None) is not None:
+                moved = True
+        else:
+            if b.pop("green_held", None) is not None:
+                moved = True
+            if b.pop("green_paused", None) is not None:
+                moved = True
+    # the headless tickets the same way (_ticket_green): a stretch that begins is
     # dated, one that ends is added to the ticket's time (_ticket_close), and the
     # ticket.time rows ride in the save this runs in. A turn ticket's last
     # stretch closing is when it ended
@@ -8374,7 +8499,7 @@ def _green_track(now: float | None = None) -> bool:
 
 
 def _ticket_green(t: dict, cards: dict | None = None) -> bool:
-    """Whether a hidden ticket is green now. A request ticket is while its host
+    """Whether a headless ticket is green now. A request ticket is while its host
     is on the board, still has an Omni title, names this ticket as its current
     request and is shown green (_green_shown), so a card in the Bin, one
     renamed away from Omni, and a request that is no longer the current one
@@ -8507,7 +8632,7 @@ def _green_move(q: Query, b: dict, to: str | None):
     """What a move of a card is answered when the agent asks it of a green
     card, or None when the route makes the move now and saves. to is the
     section the move asks for (deferred, docked or done, from /park, /dock and
-    /done with v=1; close, from /close and /delete), None for a move back to
+    /done with v=1; close, from /close), None for a move back to
     Doing, which always goes. The Bin is no move: it holds a card in no section.
 
     The person's move always goes, green or not: the card is in its new
@@ -10187,8 +10312,12 @@ def _phone_box(b: dict) -> dict:
         # shows the time worked in all (an Omni ticket's, its current request's
         # alone: _green_since). greenStop is when the card was held, 0 while it
         # is not: green only for workers a dropped network stopped, the faces
-        # count to that moment and show the same total standing still
+        # count to that moment and show the same total standing still.
+        # greenPaused is when the card was paused for a handoff (its workers
+        # stopped, the new conversation not yet on them), 0 while it is not:
+        # its green stands still too, and the pages draw it paused
         "greenTs": _green_since(b), "greenStop": b.get("green_held", 0),
+        "greenPaused": b.get("green_paused", 0),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -10568,7 +10697,6 @@ def _ui_state() -> dict:
                 # handler reads the board and names the card that turned last
                 "turnTs": b.get("turn_ts", 0),
                 **_sound_reading(b),
-                "engine": b.get("engine", "claude"),
                 "writing": _claim_paints(b),
                 # green only while the flag is up and the lane's agent is
                 # in touch: an agent that stopped cannot keep a card green
@@ -10580,8 +10708,10 @@ def _ui_state() -> dict:
                 # when the card turned green, 0 while it is not (_green_track),
                 # read earlier by the time the card has worked before, so the
                 # clock shows the time worked in all (_green_since); greenStop is
-                # the moment it was held for the internet, 0 while it is not
+                # the moment it was held for the internet or for a handoff, 0
+                # while it is not; greenPaused the moment a handoff paused it
                 "greenTs": _green_since(b), "greenStop": b.get("green_held", 0),
+                "greenPaused": b.get("green_paused", 0),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
@@ -11244,7 +11374,7 @@ def _get_fresh(q: Query, _):
                                 **({"ack": receipt} if receipt else {})})
 
 
-# the kinds of a hidden ticket's own rows (hidden tickets), which /thread reads on a
+# the kinds of a headless ticket's own rows (headless tickets), which /thread reads on a
 # ticket and no reader of a card's thread counts
 TICKET_ROWS = ("ticket", "ticket.event", "ticket.time", "ticket.merge")
 TICKET_ROW_FIELDS = ("ticket", "host", "start", "by", "agent", "what", "state", "worker", "how",
@@ -11252,7 +11382,7 @@ TICKET_ROW_FIELDS = ("ticket", "host", "start", "by", "agent", "what", "state", 
 
 
 def _ticket_scope(tid: str) -> dict:
-    """What GET /thread reads for a hidden ticket's id (hidden tickets): the ids
+    """What GET /thread reads for a headless ticket's id (headless tickets): the ids
     whose own rows it shows (the ticket and every request joined into it; a
     ticket gone from the list shows its own alone), and, for a request ticket
     still in the list, its host and its span of the host's messages, from its
@@ -11284,7 +11414,7 @@ def _ticket_scope(tid: str) -> dict:
 
 def _get_thread(q: Query, _):
     """A card's last n user, agent and note messages, oldest first (GET /thread,
-    the endpoint text at the top). Asked with a hidden ticket's id, it reads the
+    the endpoint text at the top). Asked with a headless ticket's id, it reads the
     ticket instead (_ticket_scope): the ticket's own rows (opened, a worker's or a
     turn's start and end, a green stretch, joined) and, for a request ticket,
     the host's messages inside its span, all in the order they were written, and
@@ -12374,8 +12504,7 @@ def _get_laneimg(q: Query, _):
 # the two sheets the phone page links in its head: the shared card sheet its
 # first frame is drawn with, and Home's panel sheet. /m is served with each
 # sheet's own text in place of its link, so the startup curtain is painted from
-# the page's bytes alone instead of after a second request. Home's sheet keeps
-# its id, which homeBundle looks for before it adds the link itself. the files
+# the page's bytes alone instead of after a second request. the files
 # stay the one copy: the desktop page still asks for them by name, and a sheet
 # that cannot be read leaves its link, which asks for it the way the page
 # always did. each entry is the link, the file, and the tag it goes out in
@@ -14493,7 +14622,7 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         # on an Omni ticket the message may start a new request (the board's own
-        # rule, hidden tickets), worked out while the card is as it was before it.
+        # rule, headless tickets), worked out while the card is as it was before it.
         # a button that answers a step waiting for the person's OK is no new words
         # after the answer: the turn that asked is still open, so the press stays
         # in the request it belongs to
@@ -17019,9 +17148,9 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
 # one card in one save make one event. The events other sources make (git, the
 # operator's report, the settled and done events derived from them) join the
 # same queue through _event_make, from a stretch of the board's lock that saves.
-# An operator event that names a hidden ticket is no card's: it is written on
+# An operator event that names a headless ticket is no card's: it is written on
 # the ticket as a ticket.event row and makes no event, so no rule ever sees a
-# ticket (see hidden tickets, _operator_events).
+# ticket (see headless tickets, _operator_events).
 #
 # Matching. _save, before it writes, matches the queued events with the rules
 # on every card, the Bin's too (_rules_match): each rule that fits gets a
@@ -18548,7 +18677,7 @@ def _post_reply(q: Query, text: str):
         # deferred and is handed over when that work ends.
         now = time.time()
         box["agent_ts"] = now  # when the agent last replied
-        # an Omni ticket's current request has its answer now (hidden tickets), which
+        # an Omni ticket's current request has its answer now (headless tickets), which
         # the agent's /request call reads. A request for the person's OK, the steps
         # alone with one waiting, answers nothing: the turn that asked goes on once
         # the person presses, and its call comes after it
@@ -19025,7 +19154,7 @@ def _operator_events(lane: str, events: list, picture: dict) -> bool:
     lane's run was taken already. A worker stopped or cut off keeps its card
     from settling until the agent takes a turn on it again. Events of a card
     that is not on the board, or is another lane's, are let go. An event that
-    names a hidden turn ticket of the lane is written on the ticket (a
+    names a headless turn ticket of the lane is written on the ticket (a
     ticket.event row) and makes no board event, since no rule ever sees a ticket;
     one on an Omni ticket that has a current request is also written on a
     request ticket of it (_request_event). Caller holds _lock and saves; True
@@ -19097,11 +19226,15 @@ def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> b
     if before is None:
         return False
     ended = {e["card"] for e in events if e["state"] == "ended"}
-    candidates = ((before["cards"] | before["turns"]) - (now["cards"] | now["turns"])) | ended
+    # a card paused for a handoff is not stopped: it counts as listed, and one that leaves the paused set is checked
+    # as one that leaves the list is
+    held, before_held = now.get("paused", set()), before.get("paused", set())
+    candidates = ((before["cards"] | before["turns"] | before_held) - (now["cards"] | now["turns"] | held)) | ended
     made = False
     for bid in sorted(candidates):
         card = _box(bid)
-        if card is None or card.get("project", "facilitator") != lane or bid in now["cards"] or bid in now["turns"]:
+        if card is None or card.get("project", "facilitator") != lane or bid in now["cards"] or bid in now["turns"] \
+                or bid in held:
             continue
         if not _answer_in(card) or _green_now(card) or bid in _unsettled:
             continue
@@ -19158,7 +19291,7 @@ def _post_live_work(q: Query, text: str):
     other card of the lane gets its flag lowered, and the sweep that follows
     ends the green of each, handing over the turn a reply deferred under it.
     Ids that are not on the board, are of another lane or are in the Bin are
-    left alone, except the lane's hidden turn tickets (hidden tickets): they
+    left alone, except the lane's headless turn tickets (headless tickets): they
     have their flag raised the same way, and their green is no card's, so no
     card changes for them. A ticket entering or leaving the turns writes a
     ticket.event row. The answer names the last reply of each card it took
@@ -19167,8 +19300,12 @@ def _post_live_work(q: Query, text: str):
     one of the same run with a seq no higher than the last taken is stale and
     changes nothing, so a message that arrives late or twice cannot undo a
     newer one. A list may name the cards waiting for the internet (waiting: they
-    stay green with their clock held) and, through a server's door, that
-    server's own count of each card's work (green, _green_figures). Saved once,
+    stay green with their clock held), the cards whose workers were stopped for
+    a handoff and are not on the list (paused: the ids not in cards; each counts
+    as listed for the flag, so the card stays green, nothing is handed over and
+    its clock is held, and it is recorded as paused, _green_paused) and, through
+    a server's door, that server's own count of each card's work (green,
+    _green_figures). Saved once,
     and only when something moved: the operator sends the same list again every
     30 seconds, which must not save the board. The operator's alone: its mark is the nonce this Mac's operator sends with its
     calls (Query.operator), the lane's own key at the agent door; on this
@@ -19213,6 +19350,11 @@ def _post_live_work(q: Query, text: str):
             or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in waiting):
         return 400, {"error": "waiting is the list of the lane's card ids whose only work is workers a dropped "
                               "network stopped"}
+    paused = told.get("paused", [])
+    if not isinstance(paused, list) or len(paused) > LIVE_WORK_MAX \
+            or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in paused):
+        return 400, {"error": "paused is the list of the lane's card ids whose workers were stopped for a handoff "
+                              "and are not on the list"}
     figures = told.get("green")
     if figures is not None and not (
             isinstance(figures, dict) and len(figures) <= LIVE_WORK_MAX
@@ -19230,7 +19372,7 @@ def _post_live_work(q: Query, text: str):
         # a card settles at the reply that ends its turn (_post_reply)
         _live_work[project] = {"run": run, "seq": seq, "at": _lane_now(), "cards": listed, "turns": set(turns),
                                "turnsTold": "turns" in told, "n": last["n"] if again else 0,
-                               "waiting": set(waiting) & listed}
+                               "waiting": set(waiting) & listed, "paused": set(paused) - listed}
         moved = _operator_events(project, events, _live_work[project])
         taken = []
         for b in _state["boxes"]:
@@ -19241,11 +19383,17 @@ def _post_live_work(q: Query, text: str):
                 if not b.get("flag"):
                     _raise_flag(b)
                     moved = True
+            elif b["id"] in _live_work[project]["paused"]:
+                # work paused for a handoff: the card is held as a listed one is (its flag up, no handover), but it is
+                # not one of the cards the operator tells the board have work running, so it is not taken
+                if not b.get("flag"):
+                    _raise_flag(b)
+                    moved = True
             elif b.get("flag"):
                 b["flag"] = False
                 _log("workdone", b["id"], "")
                 moved = True
-        # the lane's hidden turn tickets follow the list as the cards do, and the
+        # the lane's headless turn tickets follow the list as the cards do, and the
         # turns the list names that came or went are written on them
         turn_tickets = {t["id"]: t for t in _tickets() if t.get("kind") != "request" and _ticket_lane(t) == project}
         for t in turn_tickets.values():
@@ -19274,7 +19422,7 @@ def _post_live_work(q: Query, text: str):
 
 
 def _post_headless(q: Query, text: str):
-    """The lane's operator makes a hidden turn ticket (POST /headless, the
+    """The lane's operator makes a headless turn ticket (POST /headless, the
     endpoint text at the top): for a turn of the agent's that has no card, the
     moment a subagent starts in it, so the subagent never runs tied to nothing.
     Refused as /live-work is: no agent key (403), no operator mark while the
@@ -19289,7 +19437,7 @@ def _post_headless(q: Query, text: str):
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     if not q.operator and _board_lock:
-        return 403, {"error": "only Facilitator's operator makes a hidden ticket"}
+        return 403, {"error": "only Facilitator's operator makes a headless ticket"}
     project = q.one("project")
     if not project:
         return 400, {"error": "name your project with project=YOURLANE"}
@@ -19584,18 +19732,6 @@ def _post_worker_card_take(q: Query, text: str):
         if box is None or box.get("project", "facilitator") != project:
             bid = None
         return 200, {"ok": True, "box": bid}
-
-
-def _post_ping(q: Query, text: str):
-    # the old per-card heartbeat, kept so an agent from before the
-    # lane rule keeps working: the request is its lane's agent in
-    # touch like any other (LANE_ROUTES), and the card is left as it is
-    bid = q.one("box")
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": "bad box"}
-        return 200, {"ok": True, "bg": bool(box.get("flag"))}
 
 
 def _post_testing(q: Query, text: str):
@@ -20285,7 +20421,7 @@ def _get_props(q: Query, _):
         return 200, {"id": bid, "title": card.get("title", ""),
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
-                     # an Omni ticket's current request, the id GET /thread reads (hidden tickets)
+                     # an Omni ticket's current request, the id GET /thread reads (headless tickets)
                      "request": (_current_request(card) or {}).get("id"),
                      **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
                      **_sound_row(card), **_settled_row(card), **_nest_fields(card, _nest_kin(q))}
@@ -20616,20 +20752,53 @@ def _post_create(q: Query, text: str):
             return 400, {"error": "unknown project"}
         # born nameless; a whimsical name lands only if naming is walked
         # away from (the empty-body /title call below)
+        # An agent's lines under the first are the card's first reply, posted
+        # by the /reply code below; a page's request keeps only its title.
+        parts = (text or "").splitlines(keepends=True)
+        rest = "".join(parts[1:]).strip() if q.agent else ""
+        if rest and _CARD_REF_FORM.match(parts[0].strip()):
+            return 400, {"error": "the body's first line is the card's title: put the line "
+                                  "that starts with :: words under it"}
         title = _entered_title(project, text) if text else ""
         made = _create_box_record(project, title)
+        if rest:
+            # the checks /reply would make, on the new card, before anything
+            # is logged or saved: a refusal takes the card back, whole
+            refs = _card_refs(made, rest)
+            refused = _unsure_titles(q, refs, rest)
+            asked = _card_ref_asks(rest)
+            refused = refused or (_asks_refused(made, refs, asked) if asked else "")
+            if refused:
+                _state["boxes"].remove(made)
+                _state["next_bid"] -= 1
+                return 409, {"error": refused, "made": False}
         if not q.agent:
             made["by_hand"] = True   # a page asked, for the reader: /discard may remove it
         bid_new = made["id"]
         result = {"ok": True, "id": bid_new}
+        # the receipt holds this same dict, so it is saved with the card and
+        # its reply together and says whether the reply landed
         if op:
             _op_commit(op, fp, "create", bid_new, result)
         # the row is queued and written by the save once the card is
         # installed, so a rolled-back save leaves none
         _log("create", bid_new, title,
-             log_fields={"src": _create_source(q), **({"op": op} if INCIDENT_OP.fullmatch(op) else {})},
+             log_fields={"src": _create_source(q), **({"op": op} if INCIDENT_OP.fullmatch(op) else {}),
+                         **({"lines": 1} if rest else {})},
              **({"op": op} if op else {}))
         _connect_waiting(made)
+        if rest:
+            inner = Query(box=[bid_new])
+            inner.raw = "box=" + bid_new
+            inner.path = "/reply"
+            inner.agent, inner.operator = q.agent, q.operator
+            inner.remote_lane, inner.remote_server = q.remote_lane, q.remote_server
+            if q.get("agent"):
+                inner["agent"] = q["agent"]
+            status, said = _post_reply(inner, rest)
+            result["replied"] = status == 200
+            if status != 200:
+                result["reply_error"] = (said or {}).get("error", "")
         _save()
         # the card itself rides back, so a phone can draw it from this answer
         # instead of waiting for its next reading of the board
@@ -21393,7 +21562,7 @@ def _remote_box_lane(bid: str) -> str | None:
 
 
 def _remote_ticket_lane(bid: str) -> str | None:
-    """The lane of a hidden ticket still in the list, None for any other id: what
+    """The lane of a headless ticket still in the list, None for any other id: what
     the door asks to read a ticket's thread (GET /thread), since a ticket fails
     _remote_box_lane."""
     with _lock:
@@ -21847,22 +22016,6 @@ def _post_close(q: Query, text: str):
         held = _green_move(q, box, "close")
         if held:
             return held
-        action = _close_box(box)
-        _save()
-        return 200, {"ok": True, "action": action}
-
-
-def _post_delete(q: Query, text: str):
-    bid = q.one("box")
-    with _lock:
-        box = _box(bid)
-        if box is None or box["bucket"] != "meta":
-            return 400, {"error": "only meta boxes can be deleted"}
-        held = _green_move(q, box, "close")
-        if held:
-            return held
-        # Compatibility for already-open pages and other old clients:
-        # the current persisted record decides, never their stale copy.
         action = _close_box(box)
         _save()
         return 200, {"ok": True, "action": action}
@@ -22381,7 +22534,7 @@ def _post_draft(q: Query, text: str):
 
 # ---- the board's settings ---------------------------------------------------------
 # What the reader arranges on the desktop pages: where each box sits and how
-# big it is, which boxes are put away, the background colour, the outline's
+# big it is, which boxes are put away, the outline's
 # width, formatting while typing, the home chart, the typed page's tasks, and
 # the one-time layout passes that go with them. They lived in each browser's
 # own storage, filed under the board's address, so the board opened at another
@@ -22414,8 +22567,10 @@ _settings: dict | None = None   # the file as last written, read the first time 
 
 
 def _settings_file() -> dict:
-    """The settings as kept: {rev, values, spotify}, and speech while a
-    speech to text section is kept (_speech_kept). Callers hold
+    """The settings as kept: {rev, values, spotify}, and speech while the file
+    has a speech to text section, held exactly as the file has it, whatever it
+    holds: every save writes it back as it was, and what the board reads of it
+    is worked out entry by entry when asked (_speech_kept). Callers hold
     _settings_lock. A file that cannot be read as settings is moved aside
     under a dated name rather than written over, and the board starts with
     none beside it."""
@@ -22428,11 +22583,11 @@ def _settings_file() -> dict:
         spotify = raw.get("spotify", {})
         if not isinstance(values, dict) or not isinstance(spotify, dict):
             raise ValueError("not a settings file")
-        speech = _speech_kept(raw.get("speech"))
+        speech = raw.get("speech")
         _settings = {"rev": int(raw.get("rev", 0)),
                      "values": {k: v for k, v in values.items() if isinstance(k, str) and isinstance(v, str)},
                      "spotify": {k: v for k, v in spotify.items() if k in SPOTIFY_FIELDS and isinstance(v, str)},
-                     **({"speech": speech} if speech else {})}
+                     **({"speech": speech} if speech is not None else {})}
     except FileNotFoundError:
         _settings = {"rev": 0, "values": {}, "spotify": {}}
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -22443,6 +22598,11 @@ def _settings_file() -> dict:
         except OSError as moved:
             _error("settingsbad", error=type(e).__name__, reason=moved.strerror or type(moved).__name__)
         _settings = {"rev": 0, "values": {}, "spotify": {}}
+    else:
+        # the speech entries this board cannot read stay in the file and cost
+        # the readable ones nothing; one line says there are some (never a key)
+        if faults := _speech_faults(_settings.get("speech")):
+            _warning("speechunread", **faults)
     return _settings
 
 
@@ -22495,8 +22655,7 @@ def _get_board_settings_js(q: Query, _):
         return 404, {"error": "not found"}
     with _settings_lock:
         lead = "globalThis.BOARD_SETTINGS=" + json.dumps(_settings_answer(_settings_file())) + ";"
-    if BACKGROUND_DEFAULT:
-        lead += "globalThis.BOARD_BGCOLOR_DEFAULT=" + json.dumps(BACKGROUND_DEFAULT) + ";"
+    lead += "globalThis.BOARD_BGCOLOR_DEFAULT=" + json.dumps(BACKGROUND_DEFAULT) + ";"
     # whether the board still has to put the onboarding up, and nothing of the
     # profile itself: a board somebody has been through it on gets no word here.
     # its first run's startup sound is still to come while no note says it came
@@ -22643,8 +22802,13 @@ def _post_spotify_session(q: Query, text: str):
 # key (a pick made before the key is added stays). A file an earlier board wrote
 # still holds the keys themselves in keys: the board hands each one to the app
 # when its line first opens, and takes it out of every file only after the app
-# stored it (_speech_move). No answer, log line, error or reading carries a key or
-# a token, and nothing is started with one on a command line. The pages learn that
+# stored it (_speech_move). Each entry is read on its own (_speech_kept) and a
+# change writes back only the entries it touched (_speech_change): an entry
+# this board cannot read, a key for a provider a later or an earlier release
+# lists, say, stays in the file as it is and costs the other entries nothing,
+# and one warning line at start (speechunread) names the providers and the
+# kind of fault. No answer, log line, error or reading carries a key or a
+# token, and nothing is started with one on a command line. The pages learn that
 # speech to text is on from the speech field of /state and /m/state, there only
 # while a key is held and wsproto is installed (ws_client.py); without it the space
 # bar and the paperclip do what they always did, and a board started without
@@ -22677,43 +22841,85 @@ def _speech_models(raw, names) -> dict:
 
 
 def _speech_kept(raw) -> dict | None:
-    """The speech section of settings.json as it may be kept, or None: a
-    provider named in PROVIDERS, keys mapping provider names to keys (only a
-    file an earlier board wrote has any: see _speech_move), held listing the
-    providers the app holds a key for, refused mapping provider names to when
-    each was refused, and, once a model has been picked, models mapping
-    provider names to the model picked (_speech_models). A section with no key
-    at all is kept only for its models, and its provider is then "". A held
-    that is not a list of provider names reads as none held and costs the
-    section nothing. A section of any other shape reads as none, and the rest
-    of the file as it is."""
+    """What the board reads of the speech section as the file has it, entry by
+    entry, or None when it reads no key, none held and no model and the
+    provider in use has no key in the file: {provider, keys, refused, held,
+    models}. A key counts when its provider is one in PROVIDERS and its value
+    passes SPEECH_KEY (only a file an earlier board wrote has any: see
+    _speech_move); held lists the providers the app holds a key for, each one
+    in PROVIDERS, and a held that is not a list reads as none held; a refused
+    mark counts when its provider is listed and its value is a short text; a
+    model by _speech_models. The provider in use is the one the section names
+    when PROVIDERS lists it (a value that is not text reads as not listed),
+    otherwise the first provider held or with a key that reads, as Remove
+    picks one; one whose own key does not read stays in use (_speech_reading).
+    An entry that does not read is left out and costs the ones beside it
+    nothing; it stays in the file (_speech_change)."""
     names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
     if not isinstance(raw, dict):
         return None
-    keys, refused = raw.get("keys"), raw.get("refused", {})
-    if not isinstance(keys, dict) or not isinstance(refused, dict):
-        return None
+    in_file, refused = raw.get("keys"), raw.get("refused")
+    in_file = in_file if isinstance(in_file, dict) else {}
+    keys = {name: key for name, key in in_file.items()
+            if name in names and isinstance(key, str) and SPEECH_KEY.fullmatch(key)}
+    refused = {name: when for name, when in (refused if isinstance(refused, dict) else {}).items()
+               if name in names and isinstance(when, str) and len(when) <= SPEECH_STAMP_MAX}
     models = _speech_models(raw.get("models"), names)
-    held = [name for name in dict.fromkeys(raw.get("held") if isinstance(raw.get("held"), list) else [])
-            if isinstance(name, str) and name in names]
-    if raw.get("provider") not in names and not (raw.get("provider") == "" and not keys and not held and models):
+    listed = raw.get("held")
+    held = [name for name in dict.fromkeys(name for name in (listed if isinstance(listed, list) else [])
+                                           if isinstance(name, str)) if name in names]
+    provider = raw.get("provider")
+    if not (isinstance(provider, str) and provider in names):
+        provider = next(iter(held + list(keys)), "")
+    if not keys and not held and not models and not (provider and provider in in_file):
         return None
-    if any(name not in names or not isinstance(key, str) or not SPEECH_KEY.fullmatch(key)
-           for name, key in keys.items()):
-        return None
-    if any(name not in names or not isinstance(when, str) or len(when) > SPEECH_STAMP_MAX
-           for name, when in refused.items()):
-        return None
-    return {"provider": raw["provider"], "keys": dict(keys), "refused": dict(refused), "held": held,
-            **({"models": models} if models else {})}
+    return {"provider": provider, "keys": keys, "refused": refused, "held": held, "models": models}
+
+
+# the names the warning line may show: a provider's name is a short lowercase
+# word, so a name in the file that is anything else is shown as "other"
+SPEECH_NAME_SHOWN = re.compile(r"[a-z][a-z0-9-]{0,19}")
+
+
+def _speech_faults(raw) -> dict:
+    """What of the speech section the board cannot read, as the fields of the
+    one warning line written at start: the kind of fault, and the names of the
+    providers it concerns (a name that is not a short lowercase word shows as
+    "other"), never a key, a mark's value or a model. {} when all of it reads."""
+    names = speech_to_text.PROVIDERS if speech_to_text is not None else {}
+    faults: dict = {}
+    if speech_to_text is None:
+        faults["module"] = "speech_to_text.py is missing"
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        return {**faults, "section": "not an object"}
+    if not isinstance(raw.get("keys", {}), dict):
+        faults["section"] = "keys is not an object"
+
+    def shown(found) -> list:
+        return sorted({name if SPEECH_NAME_SHOWN.fullmatch(name) else "other" for name in found})
+
+    entries = {field: raw[field] for field in ("keys", "refused", "models") if isinstance(raw.get(field), dict)}
+    unlisted = [name for entry in entries.values() for name in entry if name not in names]
+    bad_keys = [name for name, key in entries.get("keys", {}).items()
+                if name in names and not (isinstance(key, str) and SPEECH_KEY.fullmatch(key))]
+    bad_marks = [name for name, when in entries.get("refused", {}).items()
+                 if name in names and not (isinstance(when, str) and len(when) <= SPEECH_STAMP_MAX)]
+    provider = raw.get("provider")
+    if provider not in (None, "") and not (isinstance(provider, str) and provider in names):
+        faults["in_use"] = "not a listed provider"
+    for field, found in (("unlisted", unlisted), ("unreadable_keys", bad_keys), ("unreadable_marks", bad_marks)):
+        if found:
+            faults[field] = shown(found)
+    return faults
 
 
 def _speech_store() -> dict | None:
-    """A copy of the kept speech section, or None."""
+    """What the board reads of the kept speech section (_speech_kept): a copy,
+    or None."""
     with _settings_lock:
-        kept = _settings_file().get("speech")
-        return ({**kept, "keys": dict(kept["keys"]), "refused": dict(kept["refused"]), "held": list(kept.get("held", [])),
-                 "models": dict(kept.get("models", {}))} if kept else None)
+        return _speech_kept(_settings_file().get("speech"))
 
 
 def _speech_has(kept: dict, name: str) -> bool:
@@ -22725,32 +22931,95 @@ def _speech_reading() -> dict | None:
     """What /state and /m/state say of speech to text: {provider} while a key
     for the provider in use is held and wsproto is installed, None otherwise.
     A key the provider refused still counts, so the next hold says why (GET
-    /speech has it as refused)."""
+    /speech has it as refused), and so does one an earlier board's file holds
+    for the provider in use that this board cannot read (a stray space, a
+    check a later release made stricter): the next hold says to add the key in
+    Settings (no-key), where GET /speech shows that provider with none, rather
+    than speech going off with nothing said."""
     if speech_to_text is None or not speech_to_text.ws_client.available():
         return None
     with _settings_lock:
-        kept = _settings_file().get("speech")
-        return {"provider": kept["provider"]} if kept and _speech_has(kept, kept["provider"]) else None
+        raw = _settings_file().get("speech")
+        kept = _speech_kept(raw)
+        in_file = raw.get("keys") if kept else None
+        return ({"provider": kept["provider"]}
+                if kept and kept["provider"] and (kept["provider"] in kept["held"]
+                                                  or isinstance(in_file, dict) and kept["provider"] in in_file)
+                else None)
 
 
-def _speech_change(change) -> bool:
-    """change(section) on a copy of the kept section ({provider: "", keys: {},
-    refused: {}, held: [], models: {}} when none is kept), saved when it returns
-    the section and left alone when it returns None. A section left with no key,
-    none held and no model goes from the file whole, and one with no model has no
-    models field and one with none held no held field, so the file is as an older
-    board wrote it. Whether it saved."""
+SPEECH_ENTRIES = ("keys", "refused", "models")      # the lists of entries, each a provider's name to its value
+
+
+def _speech_written(record: dict, read: dict, section: dict) -> dict | None:
+    """The section as the file has it (record) with only what a change did to
+    the reading of it (read, then section): an entry set or removed, and the
+    provider in use only when the change picked another than the reading's. A
+    key set or removed takes its refused mark with it. held, which the app's
+    report sets again each time its line opens, is written whole when the
+    change made it another list, and goes once none is held. Every other
+    entry, readable or not, and every field this board does not know, stays as
+    it was. None when nothing is left to keep: no entry and no other field."""
+    out = {"provider": "", "keys": {}, "refused": {}, **record}
+    keyed = {name for name in read["keys"].keys() | section["keys"].keys()
+             if read["keys"].get(name) != section["keys"].get(name)}
+    for field in SPEECH_ENTRIES:
+        was, now = read[field], section[field]
+        touched = {name for name in was.keys() | now.keys() if was.get(name) != now.get(name)}
+        if field == "refused":
+            touched |= keyed
+        if not touched:
+            continue
+        entries = dict(out[field]) if isinstance(out.get(field), dict) else {}
+        for name in touched:
+            if name in now:
+                entries[name] = now[name]
+            else:
+                entries.pop(name, None)
+        out[field] = entries
+    if section["provider"] != read["provider"]:
+        out["provider"] = section["provider"]
+    if section["held"] != read["held"]:
+        if section["held"]:
+            out["held"] = list(section["held"])
+        else:
+            out.pop("held", None)       # none held: no held field, as an older board wrote it
+    if out.get("models") == {}:
+        del out["models"]       # no model picked: no models field, as an older board wrote it
+    if not any(out.get(field) for field in SPEECH_ENTRIES) and not set(out) - {"provider", *SPEECH_ENTRIES}:
+        return None
+    return out
+
+
+def _speech_change(change, replaces: bool = False) -> bool:
+    """change(section) on a copy of what the board reads of the kept section
+    ({provider: "", keys: {}, refused: {}, held: [], models: {}} when it reads
+    none), saved when it returns the section and left alone when it returns
+    None. Only what the change did is written into the section as the file has
+    it (_speech_written), so the entries this board cannot read go back as they
+    were. A section left with no entry and none held goes from the file whole.
+    A section that cannot hold entries (not an object, or keys not an object)
+    is left as it is, unless replaces says the change is a key save, which
+    writes a section of its own and takes the saved provider's entry out of
+    keys, read or not, since the app holds its key now. Whether it saved."""
     with _settings_lock:
         store = _settings_file()
-        kept = store.get("speech") or {"provider": "", "keys": {}, "refused": {}, "held": []}
-        section = change({"provider": kept["provider"], "keys": dict(kept["keys"]),
-                          "refused": dict(kept["refused"]), "held": list(kept.get("held", [])),
-                          "models": dict(kept.get("models", {}))})
+        record = store.get("speech")
+        if record is not None and not (isinstance(record, dict) and isinstance(record.get("keys", {}), dict)):
+            if not replaces:
+                return False
+            record = {}
+        read = _speech_kept(record) or {"provider": "", "keys": {}, "refused": {}, "held": [], "models": {}}
+        section = change({"provider": read["provider"], "held": list(read["held"]),
+                          **{field: dict(read[field]) for field in SPEECH_ENTRIES}})
         if section is None:
             return False
+        out = _speech_written(record or {}, read, section)
+        if replaces and out is not None and section["provider"] in out.get("keys", {}):
+            out["keys"] = {name: key for name, key in out["keys"].items() if name != section["provider"]}
         new = {k: v for k, v in store.items() if k != "speech"}
-        if section["keys"] or section["held"] or section["models"]:
-            new["speech"] = {k: v for k, v in section.items() if k not in ("models", "held") or v}
+        if out is not None:
+            new["speech"] = out
         _save_settings(new)
         return True
 
@@ -22766,7 +23035,7 @@ def _speech_hold(name: str) -> None:
         section["refused"].pop(name, None)
         section["provider"] = name
         return section
-    _speech_change(hold)
+    _speech_change(hold, replaces=True)
 
 
 def _speech_moved(name: str, key: str) -> bool:
@@ -22839,7 +23108,9 @@ def _speech_adopt(report: dict) -> bool:
     exactly the ones it names (a key it no longer has, such as one it could not
     unlock, is no longer held), each refused one marked refused (the time kept
     when it already was) and each other one not. The file's own keys are left to
-    the move. Whether the file changed."""
+    the move. The provider in use stays while a key is held for it or the file
+    still names one for it, read or not (_speech_reading). Whether the file
+    changed."""
     names = speech_to_text.PROVIDERS
 
     def adopt(section):
@@ -22847,8 +23118,11 @@ def _speech_adopt(report: dict) -> bool:
         refused = {name: section["refused"].get(name) or time.strftime("%Y%m%dT%H%M%S")
                    for name in held if report[name] == "refused"}
         same = (sorted(held) == sorted(section["held"]) and refused == section["refused"])
-        use = section["provider"] if _speech_has({"held": held, "keys": section["keys"]}, section["provider"]) \
-            else next(iter(held + list(section["keys"])), "")
+        raw = _settings_file().get("speech")        # _speech_change holds _settings_lock
+        in_file = raw.get("keys") if isinstance(raw, dict) else None
+        stays = (_speech_has({"held": held, "keys": section["keys"]}, section["provider"])
+                 or isinstance(in_file, dict) and section["provider"] in in_file)
+        use = section["provider"] if stays else next(iter(held + list(section["keys"])), "")
         if same and use == section["provider"]:
             return None
         section["held"], section["refused"], section["provider"] = held, refused, use
@@ -23843,9 +24117,8 @@ def _post_profile(q: Query, text: str):
         changes = json.loads(text) if text else None
     except ValueError:
         changes = None
-    # agent is no longer part of the profile; a write that still has it is taken and the value dropped
     if not isinstance(changes, dict) or not changes or \
-            not set(changes) <= {"name", "email", "emailYes", "work", "agent", "timeZone"}:
+            not set(changes) <= {"name", "email", "emailYes", "work", "timeZone"}:
         return 400, {"error": "bad profile"}
     new = {}
     for key, cap in PROFILE_TEXT_MAX.items():
@@ -24136,9 +24409,8 @@ def _post_startup_sound(q: Query, text: str):
 # GET /update says the same word (quiet) to the app, which asks Quit's question
 # before Restart now when something runs. Nothing here restarts anything.
 UPDATE_MAIN = "https://raw.githubusercontent.com/AsteroidHunter/facilitator/main"
-# where main keeps index.html: in app/ since the program moved there, and at
-# the top before that, which is where main has it until the move is pushed
-UPDATE_PATHS = ("app/index.html", "index.html")
+# where main keeps index.html
+UPDATE_PATHS = ("app/index.html",)
 UPDATE_SETTING = "updatecheck"
 UPDATE_RECORD = DATA / "update-check.json"
 UPDATE_OUTPUT = DATA / "update-output.txt"
@@ -24373,8 +24645,7 @@ def _update_write(**changes) -> None:
 
 def _update_fetch(base: str, opener=None) -> str:
     """The version label in index.html on main, read until the label and no
-    further: the new layout's place first and, when main has nothing there,
-    the old one. Raises OSError (urllib's own errors among them) when main
+    further. Raises OSError (urllib's own errors among them) when main
     cannot be read, and ValueError when no file there holds a label."""
     for rel in UPDATE_PATHS:
         ask = urllib.request.Request(f"{base}/{rel}", headers={"User-Agent": "Facilitator"})
@@ -24855,7 +25126,8 @@ def _post_setup_again(q: Query, _):
 # board (epoch), for the cover's watch while the board is replaced by the app's.
 # A state of running or opened with no job holding the lock and no marker is a job that
 # died: at this board's start it becomes failed, closed. No change to the board's lock: the
-# window that pressed Update is let in by the cookie it already holds.
+# window that pressed Update is let in by the cookie it already holds, which a start keeps
+# while the folder may move and has a state (_keeps_window_keys).
 _app_move_lock = threading.Lock()
 _app_move_proc = None   # the job this board started
 
@@ -26280,7 +26552,6 @@ ROUTES = [
     Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
     Route("/headless", _state_endpoint(_with_op(_post_headless, "headless"), "text"), methods=["POST"]),
     Route("/request", _state_endpoint(_with_op(_post_request, "request"), "text"), methods=["POST"]),
-    Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),
     Route("/settle", _state_endpoint(_with_op(_post_settle, "settle"), "text"), methods=["POST"]),
     Route("/unsettle", _state_endpoint(_with_op(_post_unsettle, "unsettle"), "text"), methods=["POST"]),
@@ -26308,7 +26579,6 @@ ROUTES = [
     Route("/remote/update/new", _endpoint(_post_remote_update_new, "text"), methods=["POST"]),
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),
     Route("/close", _state_endpoint(_post_close, "text"), methods=["POST"]),
-    Route("/delete", _state_endpoint(_post_delete, "text"), methods=["POST"]),
     Route("/discard", _state_endpoint(_post_discard, "text"), methods=["POST"]),
     Route("/bin", _state_endpoint(_get_bin), methods=["GET"]),
     Route("/bin", _state_endpoint(_post_bin, "text"), methods=["POST"]),
@@ -26517,7 +26787,8 @@ class BoardLock(SiteGuard):
     settings asks for. /operator/poll is let through to its route, which lets
     in only this Mac's operator, by its proof (OperatorPollRoute). The
     phone's door is the bridge gate's and passes through untouched. Refusals
-    are written down as SiteGuard writes its own.
+    are written down as SiteGuard writes its own, except the 401 of a key check
+    (a GET of /state that carries a board nonce), which is a DEBUG line.
 
     A request that carries a board nonce (operator_link.BOARD_NONCE_HEADER) is
     answered with the board's proof that it holds the agent key
@@ -26540,8 +26811,15 @@ class BoardLock(SiteGuard):
         await self._refuse(scope, receive, send, "no key or window cookie")
 
     async def _refuse(self, scope, receive, send, reason: str) -> None:
-        self._note(scope, reason, code=401)
         method, path = scope.get("method", ""), scope.get("path", "")
+        if method == "GET" and path == "/state" and _proof_nonce(scope):
+            # the key check this Mac's operator and the facilitator command make
+            # before they send the key: it asks with no key and is answered, with
+            # the proof, as it expects, so it is a DEBUG line like any call the
+            # board expects, and not one of the refusals a stranger leaves
+            _debug("proofcheck", route=_route_name(path), code=401)
+        else:
+            self._note(scope, reason, code=401)
         if method in ("GET", "HEAD") and path in NAVIGATION_PAGES:
             again = (_fetch_header(scope, "site") == "cross-site"
                      and _fetch_header(scope, "mode") == "navigate")
@@ -26554,16 +26832,22 @@ class BoardLock(SiteGuard):
         await answer(scope, receive, send)
 
 
+def _proof_nonce(scope: dict) -> str:
+    """The board nonce a request asks for the board's proof under, or "" when
+    it carries none of the right shape or the board has no key to prove."""
+    if not _agent_key or operator_link is None:
+        return ""
+    nonce = operator_link.header_of(scope, operator_link.BOARD_NONCE_HEADER)
+    return nonce if operator_link.NONCE_SHAPE.fullmatch(nonce) else ""
+
+
 def _proving(scope: dict, send):
     """send, with the board's proof that it holds the agent key on the answer's
     start when the request carries a board nonce and the board has a key."""
-    key = _agent_key
-    if not key or operator_link is None:
+    nonce = _proof_nonce(scope)
+    if not nonce:
         return send
-    nonce = operator_link.header_of(scope, operator_link.BOARD_NONCE_HEADER)
-    if not operator_link.NONCE_SHAPE.fullmatch(nonce):
-        return send
-    proof = operator_link.board_proof(key, PORT, nonce).encode()
+    proof = operator_link.board_proof(_agent_key, PORT, nonce).encode()
 
     async def proven(message) -> None:
         if message.get("type") == "http.response.start":
@@ -27257,7 +27541,7 @@ def main() -> None:
                 if _waiting(b) and b["id"] not in _state["inbox"]:
                     _state["inbox"].append(b["id"])
             _bin_expire()   # cards past their 30 days in the Bin go for good
-            _tickets_expire()   # and the hidden tickets that ended a week ago
+            _tickets_expire()   # and the headless tickets that ended a week ago
             _save()
         # a folder renamed while the board was down is followed before anything
         # answers, the operator's first poll included

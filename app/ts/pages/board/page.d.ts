@@ -16,7 +16,7 @@ interface BoardRise {
 // pipe the patch of the board under it, what it dims as it comes and its own time
 interface RiseBox {
   el: HTMLElement;
-  line: HTMLElement;
+  line?: HTMLElement;
   rise: BoardRise;
   ground?: HTMLElement;
   dim?: (p?: number) => void;
@@ -64,7 +64,13 @@ interface MacMagicMeasure {
 // where the keys were before it took them, its shade, its cast and its expand button, the focus a
 // press came from, the watch on its words' size, around its expanding (the focus it goes
 // back to, whether it was held, the shade's timer), and its scroller for control+S
-interface MacMagicBox extends RiseBox {
+interface MacMagicBox {
+  el: HTMLElement;
+  // its coming in or going out (magicArrive, magicSink), whether it is to come in once it is
+  // first shown, and whether it is going out
+  fade: Animation | null;
+  arrive: boolean;
+  sinking: boolean;
   id: string | null;
   rev: number;
   asked: number;
@@ -79,7 +85,6 @@ interface MacMagicBox extends RiseBox {
   move?: Animation | null;
   // the moves of its parts beside its own, as it glides (boxGlide)
   moveParts?: Animation[];
-  lineFade?: Animation | null;
   over?: boolean;
   tabbed?: number;
   back?: MaybeElement | null;
@@ -107,6 +112,7 @@ interface PipePart {
 // words' size, its parts as a card's answer, the line drawn last, its pen for
 // measuring words, and the card's parts it stands in for while the card is typed in
 interface PipeBox extends RiseBox {
+  line: HTMLElement;
   ground: HTMLElement;
   id: string | null;
   raw: string | null;
@@ -674,7 +680,7 @@ interface BoardSizing extends ResizeStart {
 }
 // a field the block caret follows (the fat caret's trackable): a textarea, a text input
 // or an editable element, read for a field's caret and words where it is one
-type CaretField = HTMLElement & Partial<Pick<HTMLInputElement, "selectionStart" | "selectionEnd" | "value" | "type">>;
+type CaretField = HTMLElement & Partial<Pick<HTMLInputElement, "selectionStart" | "selectionEnd" | "value" | "type" | "placeholder">>;
 
 // a card's id as the page holds the one it shows (selectedId, magic box 2's miniId):
 // every string, written string & {}, which typescript does not take for one that may be

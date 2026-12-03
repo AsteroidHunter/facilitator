@@ -35,7 +35,6 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
     endDraft() { context.draft = false; calls.push("end-draft"); },
     applySavedLayout() { calls.push("layout"); }, panelPoll() { calls.push("panel"); },
     chatPoll() { calls.push("chat"); }, fileNavPoll() { calls.push("files"); },
-    boardFadeTake() { return null; }, boardFadeLand() {},
     apply() { calls.push("apply"); }, closeProjMenu() {},
     projPill: {},   // the pill the folder question goes back to (setTab's trustHold)
     ...overrides,
@@ -43,7 +42,7 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
   const run: (source: string) => any = source => vm.runInContext(source, context);
   run(logic);
   run(between("function setTab(project){", "// clear the selection entirely:"));
-  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
+  run(between("function tabClosed(lane, st){", "// ---- the project pill, its list and the faint suggestions"));
   run(between("function rowsOf(state){", "function nav("));
   run(between("function onBoardPage(state){", "async function addPage(){"));
   run(between("const boardShortcutTyping =", "// releases, other keys"));

@@ -4,6 +4,7 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const { WindowPass, cookieName, hashOf, lockRefusal, COOKIE_LIFE_SEC }: import("../../ts/window-pass").Api =
   require("../../src/window-pass");
+const { BoardGate, cleanReady }: import("../../ts/pure/board-gate").Api = require("../../src/pure/board-gate");
 
 const O1 = "http://127.0.0.1:38167";
 const O2 = "http://127.0.0.1:38169";
@@ -109,6 +110,48 @@ test("a jar that cannot be written leaves the board to load and says so", async 
   holder.current = pass;
   assert.equal(await pass.enter(O1), false);
   assert.equal(log[0].level, "error");
+});
+
+test("a new pass at every ready: each names the cookie held before, the jar holds the newest, and the gate opens after it", async () => {
+  // the board lets go of every pass at each start, so the app asks for one at each ready (a restart, a crash, a move)
+  const j = jar({ facilitator_window_38167: "BEFORE" }), lines: string[] = [], holder = { current: null as InstanceType<typeof WindowPass> | null };
+  const how = { value: "FIRST", port: 38167 };
+  const pass = new WindowPass({ cookies: j.cookies, log: () => {}, ask: guardFor(holder, how, lines) });
+  holder.current = pass;
+  const gate = new BoardGate();
+  const wasShut: boolean[] = [];
+  const steps = {
+    closeConnections: async () => {},
+    clearWorkers: async () => {},
+    enterPass: async (origin: string, from: string | null) => { wasShut.push(gate.isClosed()); return pass.enter(origin, from); },
+  };
+  const readys = [["FIRST", "BEFORE"], ["SECOND", "FIRST"], ["THIRD", "SECOND"]];
+  for (const [value, held] of readys) {
+    how.value = value;
+    gate.onGuardEvent({ event: "ready", mode: "owned", url: O1 + "/" });
+    assert.equal(await cleanReady(gate, O1, null, steps), true);
+    assert.equal(j.held.get("facilitator_window_38167"), value);
+    assert.equal(lines.at(-1), "pass " + hashOf(held));
+    assert.equal(gate.isClosed(), false);
+    gate.onGuardEvent({ event: "stopping" });
+    assert.equal(gate.isClosed(), true, "the next stop shuts it again");
+  }
+  assert.deepEqual(lines, readys.map(([, held]) => "pass " + hashOf(held)));
+  assert.deepEqual(wasShut, [true, true, true], "the pass is made with the gate shut");
+});
+
+test("a ready after a move: the pass for the new address names the old one's cookie, and the old one is removed", async () => {
+  const j = jar({ facilitator_window_38167: "OLDVALUE" }), lines: string[] = [], holder = { current: null as InstanceType<typeof WindowPass> | null };
+  const pass = new WindowPass({ cookies: j.cookies, log: () => {}, ask: guardFor(holder, { value: "NEWVALUE", port: 38169 }, lines) });
+  holder.current = pass;
+  const gate = new BoardGate();
+  gate.onGuardEvent({ event: "moved", from: 38167, to: 38169, why: "elsewhere" });
+  gate.onGuardEvent({ event: "ready", mode: "owned", url: O2 + "/" });
+  const steps = { closeConnections: async () => {}, clearWorkers: async () => {}, enterPass: (origin: string, from: string | null) => pass.enter(origin, from) };
+  assert.equal(await cleanReady(gate, O2, O1, steps), true);
+  assert.deepEqual(lines, ["pass " + hashOf("OLDVALUE")]);
+  assert.deepEqual([...j.held.keys()], ["facilitator_window_38169"]);
+  assert.equal(gate.allows(O2 + "/state", O2), true);
 });
 
 test("the lock's refusal is a 401 from the board's own address: main for the page, other for what it asks for", () => {

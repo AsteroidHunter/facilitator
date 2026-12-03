@@ -49,12 +49,10 @@ function watchBand(el: CardParts){
     el.box.style.setProperty("--boxband", band + "px");
   };
   el.bandWrite = write;
-  if (window.ResizeObserver){
-    const ro = new ResizeObserver(write);
-    ro.observe(el.pendwrap);
-    ro.observe(el.replyview);
-    if (el.replyview.parentElement) ro.observe(el.replyview.parentElement);
-  }
+  const ro = new ResizeObserver(write);
+  ro.observe(el.pendwrap);
+  ro.observe(el.replyview);
+  if (el.replyview.parentElement) ro.observe(el.replyview.parentElement);
   write();
 }
 // riseBand and watchRise: the fade at the head of a scroller, as far as it has scrolled
@@ -167,7 +165,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const read = () => tickBands(pane);
   pane.addEventListener("scroll", read, { passive: true });
   new MutationObserver(read).observe(pane, { childList: true });
-  if (window.ResizeObserver) new ResizeObserver(read).observe(pane);
+  new ResizeObserver(read).observe(pane);
   read();
 }
 
@@ -182,9 +180,6 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const HINT_SPOTS = ["reply", "title", "box", "bar"];
   const asked = new URLSearchParams(location.search).get("hint") || (/hint=(\w+)/.exec(location.hash) || [])[1];
   const HINT = HINT_SPOTS.includes(asked) ? asked : "reply";
-  // the four chips a card in Doing wears, drawn; only the last card's cross
-  // is wired, to the done it makes on the board
-  const SHOW_CHIPS = true;
   // the card from which on the board's ticket list stands beside the card
   const BOARD_FROM = "onboard";
   // the card the ticket list first fades in on, and stays from
@@ -238,16 +233,16 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // card's top bar, Doing's sun, Docked's cloud, Deferred's moon and Done's
   // cross, and the last card's three stars
   const MARK = { sun: "\uE001", dock: "\uE002", moon: "\uE003", cross: "\uE004", stars: "\uE005" };
-  // the words of the 101: Phone App card, as they were given. the picture of
-  // the phone app stands beside them, in the magic box (PHONE_IMAGE below)
+  // the words of the 101: Phone App card, as they were given, with the last line
+  // changed on Dec 2. the picture of the phone app stands beside them, in the
+  // magic box (PHONE_IMAGE below)
   const PHONE_APP =
     "The Facilitator comes with a phone companion app!\n\n" +
     "The phone app is also hotkey-enabled and works as well as the mac version with a small keyboard, " +
     "allowing you to get work done even when you don't have your laptop!\n\n" +
     "Currently, the phone app connects to your Facilitator board on the laptop via **Tailscale**.\n\n" +
     "Once Tailscale is installed on your Mac and iPhone, setting up the phone app should take <5 minutes. " +
-    "Just run the following on the terminal:\n\n" +
-    "```\nfacilitator bridge setup\n```";
+    "Just press the phone button at the right of the top bar.";
   // the cards: the Welcome, the one onboarding card, the four 101 cards and the
   // last card, You are all set up, whose done ends the run
   const CARDS: OnboardingSpec[] = [
@@ -281,6 +276,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
            "- " + key("Control + shift + ←/→") + " switches cards when your cursor is in the compose box\n" +
            "- " + key("Shift + enter") + " add a new line\n" +
            "- " + key("Command + T") + " creates a new card\n" +
+           "- " + key("Command + F") + " opens the search bar\n" +
            "- Holding " + key("control + S") + " scrolls the agent's answer down, or " + key("double tap S") +
            " and hold it to scroll up\n" +
            "- To organize cards:\n" +
@@ -515,11 +511,9 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // picture (view.want in card-logic.js), and the box takes its shape. a window
   // with too little room beside the card for the board's box does not show it
   // (MagicBox.place's shown) and shows it again once the room is back, and the
-  // photo still on its way keeps it hidden, as on the board. its line to
-  // the card is drawn each time it is placed and shown, and taken off
-  // whenever it is not, as magicPlace does
+  // photo still on its way keeps it hidden, as on the board
   const FRAME_CLEAR = 16;   // index.html's
-  const BOX: OnboardingBox = { el: document.getElementById("magicbox")!, line: document.getElementById("mbline")! };
+  const BOX: OnboardingBox = { el: document.getElementById("magicbox")! };
   BOX.bar = BOX.el.querySelector(".mbbar")!;
   BOX.body = BOX.el.querySelector(".mbbody")!;
   BOX.body.innerHTML = PHONE_IMAGE;
@@ -527,7 +521,6 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   function placeBox(){
     const on = cards[at].spec.id === PHOTO_ON;
     BOX.el.classList.toggle("on", on);
-    BOX.line.classList.remove("on");
     if (!on) return;
     const r = document.querySelector("main")!.getBoundingClientRect();
     const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
@@ -543,41 +536,14 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
                                              head: BOX.bar!.offsetHeight });
     Object.assign(BOX.el.style, { left: seat.left + "px", top: seat.top + "px", width: seat.width + "px",
                                   height: seat.height + "px", visibility: "" });
-    // shown: its line to the card
-    magicLine(rect, seat);
   }
   BOX.photo.addEventListener("load", placeBox);
   addEventListener("resize", placeBox);
-  // copied from index.html, where these live inline: the line from the card
-  // to its box, the one every box draws, as the person chose it
-  // (views.html, view 5: one middle line). one level solid line across the
-  // gap at exactly the middle of the box's height, from the card's right edge
-  // to the box's left edge and no further, 4/3 wide, with flat ends, in the
-  // card's edge colour. a gap narrower than 8 px gives null, and no line is
-  // drawn
-  const LINE = { gap: 8, width: 4 / 3 };
-  function magicMiddle(card: MagicRect, box: MagicRect){
-    const cr = card.left + card.width;
-    if (box.left - cr < LINE.gap) return null;
-    return { y: box.top + box.height / 2, from: cr, to: box.left };
-  }
-  function magicLine(card: MagicRect, box: MagicRect){
-    const mid = magicMiddle(card, box);
-    if (!mid) return;
-    // the card's own edge colour, read off the card, so the line is always it
-    const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
-    // in a group, which wears the shadow (#mbline.on > g)
-    BOX.line.innerHTML = '<g><path d="M' + mid.from.toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + mid.to.toFixed(2) + ' ' +
-      mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
-    BOX.line.classList.add("on");
-  }
-
   // ---- one card, built the way makeBox builds one (in index.html) ------
   function makeCard(spec: OnboardingSpec){
     const box = h("article", "box");
     box.id = "box-" + spec.id;   // the spinner reads its card's id after "box-"
     const topbar = h("div", "topbar");
-    if (!SHOW_CHIPS) topbar.classList.add("obbare");
     const barHint = h("span", "obbarhint");
     // the reply history (in index.html): hidden until the card has an
     // older reply to step back to
@@ -1327,8 +1293,9 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   document.getElementById("obbug")!.addEventListener("click", () => feedbackSheet.open());
   document.getElementById("obbug")!.addEventListener("mousedown", e => e.preventDefault());
 
-  // the copy button on a card's code block (the command on 101: Phone App),
-  // wired as the phone page wires it (m.html); a press keeps the focus where it was
+  // the copy button on a code block in a message the reader sends (no card's own
+  // words hold one since 101: Phone App lost its command), wired as the phone
+  // page wires it (m.html); a press keeps the focus where it was
   sections.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
     const button = e.target.closest?.(".copybtn");
     if (button) CardMarkdown.copyCodeBlock(button);
@@ -1373,16 +1340,10 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
       const wr = w.getBoundingClientRect();
       m = { asc: p.getBoundingClientRect().bottom - wr.top };
       d.remove();
-      let fbA = NaN, fbD = NaN, capH = NaN;
-      try {
-        mctx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-        const tm = mctx.measureText("H");
-        fbA = tm.fontBoundingBoxAscent; fbD = tm.fontBoundingBoxDescent;
-        capH = tm.actualBoundingBoxAscent;
-      } catch (e) {}
-      if (fbA > 0 && fbD >= 0){ m.fbA = fbA; m.fbD = fbD; }
-      else { m.fbA = m.asc; m.fbD = parseFloat(cs.fontSize) * 1.18 - m.asc; }
-      m.capH = capH > 0 ? capH : parseFloat(cs.fontSize) * 0.7;
+      mctx.font = cs.fontStyle + " " + cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+      const tm = mctx.measureText("H");
+      m.fbA = tm.fontBoundingBoxAscent; m.fbD = tm.fontBoundingBoxDescent;
+      m.capH = tm.actualBoundingBoxAscent;
       if (!document.fonts || document.fonts.status === "loaded") mcache.set(key, m);
       return m;
     }
@@ -1515,4 +1476,31 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   addEventListener("resize", refit);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
   show(0);
+})();
+
+// ---- the "make this window bigger" overlay ----------------------------------
+// the cards stand where the board's 1440 by 900 design puts them and do not shrink. from a window under SMALL_W
+// wide the card's right side runs off the window (a card's right edge is at 979.2 px under 1440 wide), and from
+// one under SMALL_H high the last line of the tallest card (the keyboard one) falls under the compose row
+// (it clears the row from 944 px). both numbers were measured on every card
+(() => {
+  const SMALL_W = 980, SMALL_H = 944;
+  // whether a bigger window could reach the number: the screen's usable size, less the window's own frame, is
+  // at least it. a zero or missing size counts as room, since the overlay is then only a request
+  const roomFor = (usable: number, frame: number, need: number) => !(usable > 0) || usable - Math.max(0, frame) >= need;
+  // the overlay shows when a side is under its number and a window could be that big, each side on its own: a
+  // narrow window on a screen too short for the height number still shows it, since a wider window brings the
+  // card's right side back. a window that already fills a screen too small for the number gets no overlay for
+  // that side: asking for more could not help
+  const smallWindow = () =>
+    (innerWidth < SMALL_W && roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) ||
+    (innerHeight < SMALL_H && roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H));
+  const el = document.getElementById("obsmall")!;
+  const set = () => {
+    const on = smallWindow();
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-hidden", on ? "false" : "true");
+  };
+  set();
+  addEventListener("resize", set);
 })();

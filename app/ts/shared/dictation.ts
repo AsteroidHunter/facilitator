@@ -10,7 +10,9 @@
  * stand faint at the caret (ComposeFormat.listening), and each phrase the
  * provider finishes goes into the box as ordinary text
  * (ComposeFormat.insertWords), so it is undone, kept as a draft and holds the
- * card back from the agents exactly as typed words are. Letting go stops it.
+ * card back from the agents exactly as typed words are. Letting go stops it,
+ * and so do two minutes with no sound as loud as a voice and no new words
+ * (SILENT_MS, VOICE_LEVEL), and an hour of listening at most (CAP_MS).
  * Nothing is ever sent by itself. While the microphone is open the box's
  * paperclip is the record button, a microphone that fills with red as loud as
  * the voice is (FILL_BASE), and a tap on it stops the listening (record).
@@ -108,9 +110,18 @@
   // after a hold on the reply box ends, the mouse events the phone makes for
   // the press come this soon after it, and are kept from the box until then
   const TAIL_MS = 350;
-  // a listening ends by itself after five minutes, so a key whose release never
-  // arrives cannot keep the provider's meter running
-  const CAP_MS = 5 * 60 * 1000;
+  // a listening ends by itself after an hour, so a key whose release never arrives, in a
+  // room that never falls quiet (SILENT_MS ends it in a quiet one), cannot keep the
+  // provider's meter running
+  const CAP_MS = 60 * 60 * 1000;
+  // a listening ends by itself when, for this long, no piece of audio was as loud as a voice
+  // (VOICE_LEVEL) and the provider heard no new words. The loudness is the page's own number
+  // for each piece of about 100 ms (loudness, the one that fills the record button), compared
+  // here and nothing more: no audio is kept for it, and nothing about it is sent or written
+  const SILENT_MS = 2 * 60 * 1000;
+  // a piece of audio at this loudness or over (0 to 1, loudness), about -44 dB, counts as a
+  // voice, and so does any new word the provider heard, however soft
+  const VOICE_LEVEL = 0.3;
   // once a hold ends, with a board that does not hold (an older one), the board's
   // answer to the end, which carries the last words, is waited for this long. That
   // board itself waits up to 8 seconds for the pieces before the end and then up to
@@ -211,7 +222,7 @@
   // the kinds that name the provider; the lines without one are Cartesia's.
   // The page's own kinds beside the board's: offline (the board could not be
   // reached: from the phone, the Mac; on the Mac, the board itself), dropped (a
-  // listening the board ended with no kind of its own), blocked and cap.
+  // listening the board ended with no kind of its own), blocked, cap and silence.
   const LINES: Record<string, string> = {
     "blocked-phone": "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
     "blocked-mac": "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
@@ -232,7 +243,8 @@
     // (the app is not open): the same words on the Mac and on the phone
     "no-app": "Open Facilitator on your Mac to use speech to text.",
     dropped: "Stopped listening: the connection dropped.",
-    cap: "Listening stops after 5 minutes.",
+    cap: "Listening stops after an hour.",
+    silence: "Stopped listening after 2 minutes of silence.",
     allowed: "Microphone allowed. Hold again to talk.",
   };
   // The words of the Speech to text item in Settings that change as it is used;
@@ -249,10 +261,10 @@
     // cannot do either, and the item says so
     noApp: "Open Facilitator on your Mac to add a key.",
     noAppRemove: "Open Facilitator on your Mac to remove the key.",
-    // the sentence of the item's help that names where the voice goes, which
-    // is swapped for the one of the provider in use
-    sentTo: "Your voice goes through your Mac to Cartesia.",
-    "sentTo-assemblyai": "Your voice goes through your Mac to AssemblyAI.",
+    // the provider's name in the item's help, which is swapped for the name of
+    // the provider in use
+    service: "Cartesia",
+    "service-assemblyai": "AssemblyAI",
     "placeholder-assemblyai": "AssemblyAI API key",
     "noCredit-assemblyai": "Key added, but your AssemblyAI credits have run out.",
     "refused-assemblyai": "AssemblyAI did not accept this key.",
@@ -825,6 +837,8 @@
     // one of the words the board heard, applied: an update stands faint, a
     // final goes into the box
     function put(r: DictationRun, event: SpeechEvent) {
+      // any new words are a voice heard, so the silence end (SILENT_MS) starts again
+      if ((event.kind === "update" || event.kind === "final") && String(event.text || "").trim()) r.voiceAt = o.clock.now();
       if (event.kind === "update") {
         r.words = String(event.text || "");
         show(r);
@@ -1002,7 +1016,7 @@
         state: "opening", why: "", target: to, id: "", mic: null, micReady: false, waits: false,
         shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
-        words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
+        words: "", level: 0, voiceAt: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
         hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
         opus: false, enc: null, packets: [], flushing: false,
@@ -1116,6 +1130,7 @@
       clear(r);
       r.state = "listening";
       r.spoke = true;
+      r.voiceAt = o.clock.now();
       // the first phrase goes in where the caret stands as the listening begins, and so
       // does every one after it, each after the one before: typing after the hold ends
       // does not send the last words behind what was typed
@@ -1127,6 +1142,7 @@
       heard!.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
+        if (loudness(loud) >= VOICE_LEVEL) r.voiceAt = o.clock.now();
         if (o.sound) o.sound(loud);
         if (r.enc) { r.encIn++; r.enc.encode(pcm); return; }
         r.queue.push(pcm);
@@ -1141,6 +1157,8 @@
       if (cur !== r || r.state !== "listening") return;
       // another card opened: the hold was for the card that was on screen
       if (o.shown && o.shown(r.target) !== r.shownAt) { finish(r, "card"); return; }
+      // no voice and no new words for SILENT_MS: the hold is over, as the hour's cap would end it
+      if (o.clock.now() - r.voiceAt >= SILENT_MS) { finish(r, "silence"); return; }
       send(r);
       stuck(r);
       r.pump = o.clock.wait(PIECE_MS, () => tick(r));
@@ -1296,8 +1314,8 @@
     }
 
     // the hold is over, or a stop that keeps what has landed: the microphone
-    // closes now, the board's answer to the end is waited for, and the five
-    // minute cap says so
+    // closes now, the board's answer to the end is waited for, and the hour's cap
+    // and the two minutes of silence say so
     function finish(r: DictationRun, why: string) {
       if (cur !== r || r.state !== "listening") return;
       r.state = "ending";
@@ -1309,7 +1327,7 @@
       look(r, "coming");
       // a board that holds is waited for until it answers the end or the give-up clock runs out
       if (!r.hold) r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
-      if (why === "cap") o.note(r.target, line("cap", o.platform)!);
+      if (why === "cap" || why === "silence") o.note(r.target, line(why, o.platform)!);
       // an Opus listening's last packets come from the encoder, which is flushed before the
       // end is posted (send holds it back until then): the end must carry them
       if (r.enc) {
@@ -2355,7 +2373,7 @@
     // Mac's question about the microphone takes the focus as it comes up), or when
     // the question's answer did on the phone (mic, above): its repeats come back until it
     // is let go, and type nothing; a new press clears it
-    let stopper = false;
+    let stopper = false, lateTimer = 0;
     const keydown = (event: KeyboardEvent) => {
       // the Space key's trail: only Space, before anything below can return
       if (isSpace(event)) keys.down(event.repeat === true, space.state() === "idle" && plainSpace(event) && !event.repeat);
@@ -2366,6 +2384,22 @@
       if (space.state() === "idle" && talk.state() !== "idle") {
         // a hold of the paperclip or the reply box is on: another key typed stops it
         if (!MODIFIERS.has(event.key)) stopAll("key");
+        // a plain Space pressed into a reply box while a listening is still on or ending cannot start
+        // a hold, and its repeats would type a space each: they type nothing until it is let go, and
+        // the press's own first space is taken back once it is held past HOLD_MS, as a hold does. a
+        // quick tap keeps its one space
+        if (plainSpace(event) && !event.repeat) {
+          const to = page.focusedBox();
+          const field = to ? to.ta as HTMLTextAreaElement : null;
+          if (to && field && field.selectionStart === field.selectionEnd) {
+            stopper = true;
+            if (lateTimer) clock.cancel(lateTimer);
+            lateTimer = clock.wait(HOLD_MS, () => {
+              lateTimer = 0;
+              if (stopper) compose().unType(to.ta, " ");
+            });
+          }
+        }
         return;
       }
       // a held space's repeat is a fresh press, where the audio can be started
@@ -2374,7 +2408,7 @@
       space.keydown(event);
     };
     const keyup = (event: KeyboardEvent) => {
-      if (isSpace(event)) { keys.up(); stopper = false; }
+      if (isSpace(event)) { keys.up(); stopper = false; if (lateTimer) clock.cancel(lateTimer); lateTimer = 0; }
       space.keyup(event);
     };
     const clipOf = (event: Event) => {
@@ -2572,7 +2606,7 @@
       parts.input.hidden = parts.add.hidden = kept && !refused;
       parts.remove.hidden = !kept;
       parts.note.textContent = said || (kept ? (refused ? word("refusedLater") : W.added) : "");
-      if (parts.help) parts.help.textContent = helpBase.replace(W.sentTo, word("sentTo"));
+      if (parts.help) parts.help.textContent = helpBase.replace(W.service, word("service"));
       parts.input.placeholder = W["placeholder-" + provider] || fieldBase;
     };
     // the models of the provider shown, with the one picked, in the choice under the provider's
@@ -2678,7 +2712,7 @@
   }
 
   return {
-    HOLD_MS, KEYS_TAIL_MS, KEYS_RUNS, KEYS_GAP_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, ASK_MS, IDLE_MS, PIECE_MS, PIECE_MAX,
+    HOLD_MS, KEYS_TAIL_MS, KEYS_RUNS, KEYS_GAP_MS, MOVE_PX, TAIL_MS, CAP_MS, SILENT_MS, VOICE_LEVEL, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, ASK_MS, IDLE_MS, PIECE_MS, PIECE_MAX,
     holdReportUrl, WAKE_MS, CARET_FADE_MS, CARET_BACK_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
     line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, spaceKeys, pressHold, opusEncoder, session, wire, settings,
   };

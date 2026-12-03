@@ -537,10 +537,12 @@ class Handoff(unittest.TestCase):
     def first_prompt(self, lane, folder, card, title="Second", text=HANDOFF, previous="haiku-default-irm-06-1"):
         """The first prompt of a conversation started from text, up to the card's words: what it is (named as the
         record says it was told, with the date code of the day it was handed the card), the line naming the
-        conversation it continues (previous), the text."""
+        conversation it continues (previous), the text, and the line saying the project has no lessons file yet
+        (these tests write none), which is given after the text and before the card."""
         told = self.told_of(lane)
+        none = lanes.cards.lessons_standing(str(self.handoffs_of(lane) / lanes.LESSONS), None, 0)
         return (lanes.intro_text(folder.name, lane, told["name"], told["day"]) + "\n\n" + lanes.previous_line(previous)
-                + "\n\n" + text.strip() + "\n\nCard %s: %s\n\n" % (card, title))
+                + "\n\n" + text.strip() + "\n\n" + none + "\n\nCard %s: %s\n\n" % (card, title))
 
     def doc_of(self, handoffs, lane, name="haiku-default-irm-06-1", at=LATER):
         """The handoff doc's path the operator names at the epoch seconds at,
@@ -1472,7 +1474,8 @@ class Handoff(unittest.TestCase):
         # person's frontmatter linking the folder's list of docs
         asked = self.handoff_prompts()
         self.assertEqual(asked, [lanes.cards.handoff_text(75, agent_names.HANDOFF_DEFAULT, str(self.skill), str(doc),
-                                                          time.strftime("%Y%m%d", at), name=name)])
+                                                          time.strftime("%Y%m%d", at), name=name,
+                                                          lessons=(str(handoffs / lanes.LESSONS), None, 0))])
         # the writer is told its code name, and to name itself as the doc's author and others by theirs
         self.assertIn("Your code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc's description, "
                       "and name earlier conversations and workers by their code names", asked[0])
@@ -1483,7 +1486,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts(), {**before, card: 1})
         self.assertEqual(self.said(mine, "asked the agent of lane %s to write its handoff doc by Facilitator's handoff "
                                          "instructions (try 1)" % lane), 1)
-        self.assertEqual(self.said(mine, "the agent of lane %s wrote its handoff doc (%s, %d bytes)"
+        self.assertEqual(self.said(mine, "the agent of lane %s wrote its handoff doc (%s, %d bytes; no lessons file yet)"
                                    % (lane, doc.name, len(DOC.encode()))), 1)
         self.assertEqual(self.said(mine, "auto mode blocked 1 step(s) in the handoff turn of lane %s" % lane), 1)
         self.assertEqual(len(self.handoff_prompts()), 1)
@@ -1850,6 +1853,106 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
         self.assertEqual(self.posts(), {**posts, later: 1})
 
+    def test_the_wake_turn_counts_as_a_turn_in_the_middle_so_a_newer_operator_waits_for_it_and_then_goes_ahead(self):
+        # the first message has no card, so no card's working list holds its turn: the record counts it itself
+        # (no_card_turns), or a waiting replacement saw nothing at work and ended the conversation, message lost
+        mine, lane, folder, handoffs = self.writes("wake-waits", FAKE_ACP_TAKES="4")
+        card, note = self.keep_doc(mine, lane, handoffs, name="take your time")
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: any("not from a card" in p for p in self.prompts_sent()), 20), mine.notes)
+        rec = {"home": str(self.folder), "mac": True}
+        self.assertEqual(self.entry(lane)["working"], [])       # no card's turn is open
+        self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        self.assertEqual(agent_operator.in_a_turn(rec), [lane])
+        self.assertEqual(agent_operator.at_work(rec, os.getpid()), [lane])      # what a waiting replacement reads
+        self.assertEqual(self.entry(lane)["no_card_turns"], 1)
+        self.assertFalse(mine.nothing_running())
+        # the turn ends: the count goes, and the replacement goes ahead
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 30), mine.notes)
+        self.assertTrue(until(lambda: lanes.mid_turn(self.folder) == [], 10), self.entry(lane))
+        self.assertEqual(agent_operator.in_a_turn(rec), [])
+        self.assertNotIn("no_card_turns", self.entry(lane))
+        self.assertEqual(self.entry(lane)["working"], [])
+
+    def watch_pauses(self, lane):
+        """Record, for the lane, each list the operator tells the board (its cards and its paused set) and the record's
+        paused field at each call of _pause_over, then run the real ones. The two lists."""
+        sent, over = [], []
+        real, original = lanes.cards.send_live_work, lanes.Orchestrator._pause_over
+
+        def spy(board, which, run, seq, ids, timeout=10, **more):
+            if which == lane:
+                sent.append((sorted(ids), sorted(more.get("paused") or [])))
+            return real(board, which, run, seq, ids, timeout, **more)
+
+        def pause_over(one):
+            over.append((one.owner.record.get(lane) or {}).get("paused"))
+            return original(one)
+
+        for patch in (mock.patch.object(lanes.cards, "send_live_work", spy),
+                      mock.patch.object(lanes.Orchestrator, "_pause_over", pause_over)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return sent, over
+
+    def test_the_cards_of_the_notes_stay_paused_from_the_kept_doc_until_the_wake_turn_ends_and_then_go_to_the_person(self):
+        mine, lane, folder, handoffs = self.writes("paused-wake")
+        sent, over = self.watch_pauses(lane)
+        card, note = self.keep_doc(mine, lane, handoffs)
+        mine.live_changed(lane)         # the worker's stop wakes the sender, as its end does
+        self.assertTrue(until(lambda: (sent or [([], [])])[-1][1] == [card], 20), sent)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 30), mine.notes)
+        self.assertTrue(until(lambda: over, 20), mine.notes)
+        # the wake turn's end wrote the field from the notes and cleared it: no message tied a worker to the card
+        self.assertEqual(over, [[card]])
+        self.assertTrue(until(lambda: self.entry(lane).get("paused") is None and sent and sent[-1][1] == [], 20),
+                        (self.entry(lane), sent))
+        # the card was never on the list, and never missing from both while the doc was kept and the lane ended
+        self.assertEqual({tuple(cards_) for cards_, _ in sent if card in cards_}, set())
+        first = next(n for n, one in enumerate(sent) if card in one[1])
+        gaps = [one for one in sent[first:-1] if card not in one[1]]
+        self.assertEqual(gaps, [], "a list between the stop and the wake's end left the card out of paused")
+        self.assertTrue(any("no longer paused" in n for n in mine.notes), mine.notes)
+
+    def test_a_lane_that_waits_for_the_new_conversation_keeps_telling_the_cards_paused_and_the_next_card_ends_it(self):
+        mine, lane, folder, handoffs = self.writes("paused-held")
+        sent, over = self.watch_pauses(lane)
+        card, note = self.keep_doc(mine, lane, handoffs, held=True)     # a failed start holds the wake off
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
+        self.assertEqual(self.entry(lane)["handoff"]["stage"], "fresh due")
+        mine.live_changed(lane)
+        self.assertTrue(until(lambda: sent and sent[-1] == ([], [card]), 20), sent)
+        # nothing runs, and the rounds tell it again
+        mine.live_resend()
+        before = len(sent)
+        self.assertTrue(until(lambda: len(sent) > before, 20), sent)
+        self.assertEqual(sent[-1], ([], [card]))
+        self.assertEqual(over, [])
+        # the lane's next card starts the new conversation, whose first message carries the notes: its end clears it
+        self.use(20000)
+        nxt = self.next_card(mine, lane, folder, "words after the wait")
+        self.assertEqual(self.reply_of(nxt), "ECHO: words after the wait")
+        self.assertTrue(until(lambda: over, 20), mine.notes)
+        self.assertEqual(over, [[card]])
+        self.assertTrue(until(lambda: self.entry(lane).get("paused") is None and sent[-1][1] == [], 20),
+                        (self.entry(lane), sent[-3:]))
+
+    def test_a_new_conversation_that_failed_to_start_leaves_the_cards_paused_for_the_old_one_picked_up_again(self):
+        mine, lane, folder, handoffs = self.writes("paused-fails")
+        sent, over = self.watch_pauses(lane)
+        mine.table["fake"]["env"]["FAKE_ACP_NEW_SESSION"] = "fail"
+        card, note = self.keep_doc(mine, lane, handoffs)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: self.picked_up() == [("resume", "fake-session-1")], 30), mine.notes)
+        self.assertTrue(until(lambda: mine.running() == [lane], 15), mine.notes)
+        self.assertEqual(self.entry(lane)["handoff"]["stage"], "fresh due")
+        mine.live_changed(lane)
+        self.assertTrue(until(lambda: sent and sent[-1] == ([], [card]), 20), sent)
+        self.assertEqual(over, [])
+        self.assertIsNone(self.entry(lane).get("paused"))
+
     def test_a_card_that_comes_while_the_woken_conversation_starts_goes_to_that_one_conversation(self):
         mine, lane, folder, handoffs = self.writes("wake-race")
         real, seen = mine._bring_up, {}
@@ -1910,7 +2013,8 @@ class Handoff(unittest.TestCase):
         # and between them the notes of the workers stopped for the handoff, which no wake told of
         self.assertIn(note.name, first)
         listed = lanes.cards.card_notes_text([("worker-demo-1", worker_card, str(note))], "fake")
-        self.assertIn(DOC.strip().split("\n")[-1] + "\n\n" + listed + "\n\nCard %s:" % nxt, first)
+        none = lanes.cards.lessons_standing(str(handoffs / lanes.LESSONS), None, 0)     # after the notes, before the card
+        self.assertIn(DOC.strip().split("\n")[-1] + "\n\n" + listed + "\n\n" + none + "\n\nCard %s:" % nxt, first)
 
     def test_a_claude_lane_at_the_plans_limit_mark_is_not_woken(self):
         mine, lane, folder, handoffs, limits = self.claude("wake-limit")
@@ -3085,7 +3189,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.moc(lane), ["- [[%s]]" % doc.stem])
         day = time.strftime("%Y%m%d", time.localtime(LATER))
         asked = self.handoff_prompts()
-        self.assertEqual(asked, [lanes.cards.switch_text(self.LABELS[old], str(self.skill), str(doc), day, name=name)])
+        none = (str(handoffs / lanes.LESSONS), None, 0)         # no lessons file yet: the request says so
+        self.assertEqual(asked, [lanes.cards.switch_text(self.LABELS[old], str(self.skill), str(doc), day, name=name,
+                                                         lessons=none)])
         self.assertIn("The person switched this project's agent to %s in Facilitator's Settings"
                       % self.LABELS[old], asked[0])
         self.assertEqual((self.entry(lane)["state"], self.entry(lane)["session"]), ("off", self.SESSIONS[old]))
@@ -3682,7 +3788,8 @@ class Handoff(unittest.TestCase):
         asked = self.handoff_prompts()
         self.assertEqual(asked[1], lanes.cards.separate_text(
             self.OLD_LABELS[old], self.LABELS[old], self.PLANS[old], self.OUT_WORDS[old], name, transcript,
-            seen[0]["bytes"], seen[0]["lines"], None, str(self.skill), str(doc), day))
+            seen[0]["bytes"], seen[0]["lines"], None, str(self.skill), str(doc), day,
+            lessons=(str(handoffs / lanes.LESSONS), None, 0)))       # no lessons file yet: the request says so
         self.assertIn("The person switched this project's agent from %s to %s" % (self.OLD_LABELS[old],
                                                                                   self.LABELS[old]), asked[1])
         self.assertIn(self.OUT_WORDS[old], asked[1])

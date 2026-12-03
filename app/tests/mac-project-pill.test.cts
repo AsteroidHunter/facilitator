@@ -145,7 +145,6 @@ function fixture(over: MacProjectPillOptions = {}) {
     deselect() { context.selectedId = null; },
     unselectShown() { calls.push("unselect"); context.browsing = true; },
     applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {},
-    boardFadeTake() { return null; }, boardFadeLand() {},
     apply(st) { context.renderTabs(st); },
     setHome(on) { context.homeOpen = !!on; context.renderTabs(state); },
     endDraft() { context.draft = null; },
@@ -157,7 +156,7 @@ function fixture(over: MacProjectPillOptions = {}) {
   run(logic);
   context.folderPickerBundle = async () => true;   // the picker and its sheet, as if fetched
   run(between("function setTab(project){", "// clear the selection entirely:"));
-  run(between("function tabClosed(lane, st){", "// ---- the one-time carry-over"));
+  run(between("function tabClosed(lane, st){", "// ---- the project pill, its list and the faint suggestions"));
   run(between("function rowsOf(state){", "function nav("));
   run(between("// ---- the project pill, its list and the faint suggestions", "// ---- the press on the bar's glass"));
   run(between("// closing a project works exactly", "// the new project tab:"));
@@ -297,7 +296,7 @@ test("on Home the project you came from is the pill's name, not a faint name; th
   assert.deepEqual(g.suggestions(), ["facilitator", "marlow", "moonbase", "alder-workshop"]);
   g.context.setHome(true); assert.deepEqual(g.suggestions(), ["facilitator", "marlow", "moonbase", "alder-workshop"]); assert.equal(g.pill(), "wayside");
   // a faint name on Home leaves it for that project, and the project came from takes its place by its newest message
-  g.ids.tabbar.children[0].fire("click");
+  g.ids.tabbar.children[0].fire("pointerdown");
   assert.equal(g.context.homeOpen, false); assert.equal(g.pill(), "facilitator");
   assert.deepEqual(g.suggestions(), ["marlow", "moonbase", "wayside", "alder-workshop"]);
 });
@@ -309,7 +308,7 @@ test("leaving Home by the name, a faint name, a list row or Command + 1 to 9 tak
   // the name
   let f = home(); f.ids.projname.fire("click"); gone(f); assert.equal(f.pill(), "wayside");
   // a faint name
-  f = home(); f.ids.tabbar.children[0].fire("click"); gone(f); assert.equal(f.pill(), "facilitator"); assert.deepEqual(f.checked(), ["facilitator"]);
+  f = home(); f.ids.tabbar.children[0].fire("pointerdown"); gone(f); assert.equal(f.pill(), "facilitator"); assert.deepEqual(f.checked(), ["facilitator"]);
   // a row of the list
   f = home(); f.ids.projchev.fire("click"); f.row("moonbase")!.fire("click");
   gone(f); assert.equal(f.pill(), "moonbase"); assert.equal(f.isOpen(), false);
@@ -430,17 +429,58 @@ test("the order counts the reader's messages and the agents' replies alike, unre
   assert.deepEqual(f.homeNames(), f.names()); assert.deepEqual(f.suggestions(), f.names().slice(1));
 });
 
-test("a click on a faint name switches to it: it moves into the pill and the project left takes its place by its newest message", () => {
+test("a press on a faint name switches to it: it moves into the pill and the project left takes its place by its newest message", () => {
   const f = fixture();
   assert.deepEqual(f.suggestions(), ["facilitator", "moonbase", "wayside", "alder-workshop"]);
-  f.ids.tabbar.children[1].fire("click");
+  f.ids.tabbar.children[1].fire("pointerdown");
   assert.equal(f.context.activeProject, "moonbase"); assert.equal(f.pill(), "moonbase");
   assert.deepEqual(f.suggestions(), ["facilitator", "marlow", "wayside", "alder-workshop"]);
   assert.deepEqual(f.checked(), ["moonbase"]);
   assert.deepEqual(f.names(), ["moonbase", "facilitator", "marlow", "wayside", "alder-workshop"]);
   // and back again
-  f.ids.tabbar.children[1].fire("click");
+  f.ids.tabbar.children[1].fire("pointerdown");
   assert.equal(f.pill(), "marlow"); assert.deepEqual(f.suggestions(), ["facilitator", "moonbase", "wayside", "alder-workshop"]);
+});
+
+test("a faint name switches when it is pressed, before any release: the click after the press, a right press and a control press switch nothing more", () => {
+  const f = fixture();
+  const moon = f.ids.tabbar.children[1];
+  assert.equal(moon.dataset.project, "moonbase");
+  moon.fire("pointerdown");   // the press alone
+  assert.equal(f.context.activeProject, "moonbase", "the project is open before the button comes up");
+  assert.equal(f.pill(), "moonbase");
+  // the click the release makes (a real one carries detail 1) is the press answered: no second switch, whichever name stands under it
+  const names = f.suggestions();
+  for (const b of [moon, ...f.ids.tabbar.children]) b.fire("click", { detail: 1 });
+  assert.equal(f.context.activeProject, "moonbase"); assert.deepEqual(f.suggestions(), names);
+  // a key's click and one made by code carry no detail and still switch
+  f.ids.tabbar.children[0].click();
+  assert.equal(f.context.activeProject, names[0], "Enter or Space on a focused name switches");
+  // a press with the right button, the middle one or the control key is not a choice (control-click opens the menu)
+  const g = fixture();
+  const first = g.ids.tabbar.children[0];
+  first.fire("pointerdown", { button: 2 }); first.fire("pointerdown", { button: 1 }); first.fire("pointerdown", { ctrlKey: true });
+  assert.equal(g.context.activeProject, "marlow");
+  first.fire("pointerdown", { button: 0, ctrlKey: false });
+  assert.equal(g.context.activeProject, first.dataset.project);
+});
+
+test("a project switch has no fade: no copy of the old board, no crossfade styles, and the faint names it draws stand at once", () => {
+  const phone = readFileSync(path.join(root, "m.html"), "utf8");
+  for (const [name, text] of [["index.html", html], ["m.html", phone], ["card-logic.js", logic]] as const)
+    assert.doesNotMatch(text, /boardFade|boardGhost|boardghost|boardswap|paneFade|paneGhost|paneghost|paneswap|stillCopy|panefade|boardfadeout/, name + " still holds the switch's fade");
+  assert.match(sheet, /body\.focus #tabbar \.psug\.cut\{animation:none\}/, "the names a switch draws take no fade");
+  const f = fixture();
+  assert.ok(f.ids.tabbar.children.length > 0);
+  for (const b of f.ids.tabbar.children) assert.equal(b.classes.has("cut"), false, "the first draw fades in as before");
+  f.ids.tabbar.children[1].fire("pointerdown");
+  assert.ok(f.ids.tabbar.children.length > 0);
+  for (const b of f.ids.tabbar.children) assert.equal(b.classes.has("cut"), true, "a switch draws the names at once");
+  // a message that reorders the names without a switch fades them in as it did
+  f.state.boxes.push({ id: "w2", project: "wayside", ball: "me", replies: 0, agentTs: 0, ts: Date.now() / 1000, pending: 1 });
+  f.context.renderTabs(f.state);
+  assert.equal(f.suggestions()[0], "wayside");
+  for (const b of f.ids.tabbar.children) assert.equal(b.classes.has("cut"), false, "a reorder from a new message keeps its fade");
 });
 
 test("switching projects moves only the two projects involved; every other row and faint name keeps its place by its newest message", () => {
@@ -1054,7 +1094,7 @@ test("unread names are Plex's 600 and the rest its 400, in the pill, the faint n
   const f = fixture();
   assert.equal(f.ids.projpill.classes.has("unread"), true, "marlow holds an unread reply");
   assert.equal(f.ids.projname.dataset.label, "marlow");
-  f.ids.tabbar.children[1].fire("click");   // to moonbase, which is unread too
+  f.ids.tabbar.children[1].fire("pointerdown");   // to moonbase, which is unread too
   assert.equal(f.ids.projpill.classes.has("unread"), true);
   f.context.setTab("facilitator"); f.context.renderTabs(f.state);
   assert.equal(f.ids.projpill.classes.has("unread"), false, "facilitator has nothing unread");

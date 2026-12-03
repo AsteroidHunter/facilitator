@@ -133,7 +133,8 @@ class Facts(unittest.TestCase):
 
     def orchestrator(self):
         record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None,
-                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None)
+                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None,
+                                 start_no_card_turn=lambda lane: None, end_no_card_turn=lambda lane: None)
         owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None,
                                 notes=[], record=record, told=[])
         owner.note = owner.notes.append

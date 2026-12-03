@@ -686,10 +686,10 @@ test("the two cards are stated once, the phone's narrower, and both pages draw t
   assert.equal(SHEETS.mac.width, cards[0].room);
   assert.equal(SHEETS.phone.width, cards[1].room);
   // both sheets: weight 625 in the shared Inter, the phone breaking a long word anywhere
-  assert.match(between(phone, ".title{", "}"), /font:625 [^;]*var\(--inter\)/);
+  assert.match(between(phone, ".title{", "}"), /font:700 [^;]*var\(--inter\)/);
   assert.match(between(phone, ".title{", "}"), /overflow-wrap:anywhere/);
   const macTitle = between(mac, "body.focus .box.sel .title{", "}");
-  assert.match(macTitle, /font:625 calc\(27px \* var\(--ts\)\)\/1\.25 var\(--inter\)/);
+  assert.match(macTitle, /font:700 calc\(27px \* var\(--ts\)\)\/1\.25 var\(--inter\)/);
   assert.doesNotMatch(macTitle, /overflow-wrap/);
   // the Mac card's room holds in every window: the stage is a fixed 1440 wide and scales
   assert.match(mac, /--cw:1440px; --ch:900px;/);
@@ -826,7 +826,7 @@ test("a key in a card's name puts copies on the body and takes them off, so no p
   }
 });
 
-test("both pages fit the title where its words or its card change, and the RUNBOOK asks for two lines", () => {
+test("both pages fit the title where its words or its card change, and the RUNBOOK says the list shows one line", () => {
   // the Mac: the snap fits the title before it measures the head; a reading that
   // renames the card fits it; every card is watched as it is made
   const snap = between(mac, "function snapCard(){", "\n}\n");
@@ -850,7 +850,9 @@ test("both pages fit the title where its words or its card change, and the RUNBO
   // the floor and the two lines
   assert.match(logic, /const TITLE_LINES = 2, TITLE_MIN = 20, TITLE_STEP = 0\.05;/);
   const titles = between(runbook, "## Titles", "\n## ");
-  assert.match(titles, /Past two lines the title shrinks/);
+  // the runbook says what the list does today: one line, cut with an ellipsis (no two-line or 60-character fact)
+  assert.match(titles, /The ticket list shows each title on one line and cuts a longer one with an ellipsis/);
+  assert.doesNotMatch(titles, /Past two lines the title shrinks|60 characters/);
 });
 
 // ---- renaming a title that is past two lines, on the phone ---------------------------

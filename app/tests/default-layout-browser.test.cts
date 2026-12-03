@@ -1,6 +1,6 @@
 // A clean browser sees the ticket list and the card at the places and sizes the
-// board's default layout names (the list's top and height are the script's: 73.4
-// percent of the window's height, centred on the card), a newly opened project
+// board's default layout names (the list's top and height are the script's: from 17 to
+// 83 percent of the window's height), a newly opened project
 // starts the same way, and an older browser keeps the visibility and the layout it already had.
 // The layout is the board's (settings.json, through board-settings.js): each
 // case starts the board's settings empty and plants what an older browser had
@@ -113,15 +113,15 @@ function assertRects(actual: Record<string, Record<string, number>>, expected: R
       assert.ok(Math.abs(actual[id][k] - expected[id][k]) < 0.1,
         `${label}: ${id}.${k} is ${actual[id][k]}, expected ${expected[id][k]}`);
 }
-// the ticket list as the script seats it (seatTicketBox): 73.4 percent of the window's height, its
-// middle on the card's middle (the window's own pixels, so the stage's scale does not matter)
+// the ticket list as the script seats it (seatTicketBox): its top 17 percent and its bottom 83 percent of
+// the window's height (the window's own pixels, so the stage's scale does not matter)
 async function assertListSeated(page: import("puppeteer-core").Page, label: string){
   const seat = await page.evaluate(() => {
-    const list = document.getElementById("tickets")!.getBoundingClientRect(), card = document.querySelector("main")!.getBoundingClientRect();
-    return { share:list.height / innerHeight, apart:(list.top + list.bottom) / 2 - (card.top + card.bottom) / 2 };
+    const list = document.getElementById("tickets")!.getBoundingClientRect();
+    return { top:list.top / innerHeight, bottom:list.bottom / innerHeight };
   });
-  assert.ok(Math.abs(seat.share - 0.734) < 0.001, `${label}: the list is ${seat.share} of the window's height, expected 0.734`);
-  assert.ok(Math.abs(seat.apart) < 0.05, `${label}: the list's middle is ${seat.apart}px from the card's`);
+  assert.ok(Math.abs(seat.top - 0.17) < 0.001, `${label}: the list's top is ${seat.top} of the window's height, expected 0.17`);
+  assert.ok(Math.abs(seat.bottom - 0.83) < 0.001, `${label}: the list's bottom is ${seat.bottom} of the window's height, expected 0.83`);
 }
 async function assertVisible(page: import("puppeteer-core").Page, expected: string[]){
   const actual = await visibleRegions(page);

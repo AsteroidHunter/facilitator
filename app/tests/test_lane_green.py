@@ -2,7 +2,7 @@
 board (server.py: LANE_QUIET, _lane_in_touch, _heard, _sweep), driven through
 the board's own application with the lane's clock in the test's hands.
 
-  silence   a card with its flag up and no /ping stays green while its lane's
+  silence   a card with its flag up stays green while its lane's
             agent asks other things, each of the lane's routes on its own,
             and goes yellow LANE_QUIET after the lane's last request, its
             deferred turn handed over and its flag taken down with it
@@ -14,8 +14,6 @@ the board's own application with the lane's clock in the test's hands.
   lanes     two lanes keep their own clocks
   door      a server's agent asking through the agent door keeps its lane in
             touch
-  ping      /ping is still answered, counts as a request and changes nothing
-            on the card; a late one does not bring a lapsed card back
   restart   a flag saved under the old heartbeat comes back on when its last
             ping was within 75 seconds and off when not, and a lane counts
             from the board's start
@@ -80,7 +78,6 @@ LANE_ASKS = [
     ("POST", "/magic/close", "box=m1", b""),
     ("POST", "/magic/reopen", "box=m1", b""),
     ("POST", "/working", "box=m1&v=1", b""),
-    ("POST", "/ping", "box=m1", b""),
     ("POST", "/reply", "box=m1", b"Still at it, here is where it stands"),
 ]
 
@@ -228,7 +225,7 @@ class Lane(unittest.TestCase):
     def test_green_lasts_while_the_lane_asks_other_things_and_ends_ten_minutes_after_its_last(self):
         self.assertEqual(S.LANE_QUIET, 600.0)
         self.working_with_reply()
-        # nine minutes, a request a minute and never a /ping
+        # nine minutes, a request a minute
         for minute, (method, path, query, body) in enumerate(LANE_ASKS[:9], 1):
             self.later(MINUTE)
             self.agent(method, path, query, body)
@@ -331,7 +328,6 @@ class Lane(unittest.TestCase):
         self.later(9 * MINUTE)
         # the routes an agent uses, asked with a browser's marks
         self.page("GET", "/unread", "project=facilitator")
-        self.page("POST", "/ping", "box=m1")
         self.page("POST", "/props", "box=m1&status=x")
         self.later(MINUTE)
         self.assertEqual(self.colour()[0], "yours")
@@ -384,25 +380,6 @@ class Lane(unittest.TestCase):
         self.assertEqual(self.colour("m3")[0], "yours")
         # the facilitator lane on the Mac was never heard from the door
         self.assertEqual(S._lane_heard.get("facilitator"), None)
-
-    # -- ping
-    def test_ping_is_still_answered_and_only_counts_as_a_request(self):
-        self.working_with_reply()
-        rev = json.loads(S.STATE_PATH.read_text())["rev"]
-        for _ in range(15):
-            self.later(MINUTE)
-            self.assertEqual(self.agent("POST", "/ping", "box=m1"), (200, {"ok": True, "bg": True}))
-        self.assertEqual(json.loads(S.STATE_PATH.read_text())["rev"], rev, "a ping saved the board")
-        self.assertEqual(self.colour(), ("working", True), "pings no longer keep an old agent's card green")
-        self.later(10 * MINUTE)
-        self.assertEqual(self.colour()[0], "yours")
-        # a late ping is a request like any other: it finds the flag gone
-        self.assertEqual(self.agent("POST", "/ping", "box=m1"), (200, {"ok": True, "bg": False}))
-        self.assertEqual(self.colour(), ("yours", False))
-        self.assertEqual(self.agent("POST", "/ping", "box=nope")[0], 400)
-        # raising the flag again is what turns it green
-        self.agent("POST", "/working", "box=m1&v=1")
-        self.assertEqual(self.colour(), ("working", True))
 
     # -- restart
     def test_a_flag_saved_under_the_old_heartbeat_and_a_lane_counted_from_the_start(self):

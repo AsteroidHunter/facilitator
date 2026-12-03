@@ -93,7 +93,7 @@ import agents  # noqa: E402
 import cards  # noqa: E402
 import explain  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, operator_log, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
@@ -213,11 +213,19 @@ class Permissions(unittest.TestCase):
         return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
 
     def prompts_seen(self):
-        """Each prompt the agent was sent, without what it is, which rides on top of the first card."""
+        """Each prompt the agent was sent, without what it is and the project's lessons file, which ride on top of the
+        first card."""
         if not self.prompts.exists():
             return []
-        return [untimed(json.loads(line)["prompt"].partition("Answer it by these rules.\n\n")[2]
-                        or json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
+        seen = []
+        for line in self.prompts.read_text().splitlines():
+            prompt = json.loads(line)["prompt"]
+            rest = prompt.partition("Answer it by these rules.\n\n")[2]
+            if rest.startswith(("This project has no lessons file yet.", "These are this project's standing lessons")):
+                card = rest.partition("\n\nCard ")[2]
+                rest = "Card " + card if card else ""
+            seen.append(untimed(rest or prompt))
+        return seen
 
     def logged(self):
         if not self.log.exists():
@@ -623,11 +631,10 @@ class Permissions(unittest.TestCase):
         self.press(card, "allow")
         self.reply_is(card, "Picked allow. ECHO: run something private")
         self.assertIsNone(self.entry(lane)["asking"])
-        log = (self.folder / "operator.log")
         notes = "\n".join(mine.notes)
         for words in ("secret-pkg", "private", "build folder", self.board.key(), self.board.base):
             self.assertNotIn(words, notes)
-        self.assertFalse(log.exists() and "secret-pkg" in log.read_text())
+        self.assertNotIn("secret-pkg", operator_log(self.folder))
 
     # -- a restart
     def test_a_request_lost_to_a_restart_hands_the_answer_over_with_a_line(self):

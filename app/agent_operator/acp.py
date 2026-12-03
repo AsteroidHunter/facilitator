@@ -290,6 +290,17 @@ COMMANDS_KEPT = 5000    # commands whose times are kept, the newest
 # auto mode begins (its session-mode.js, written as an agent message when the client
 # does not take notices, as a blockquote paragraph: session-notices.js, transcriptBlock)
 AUTO_UNAVAILABLE = "> **Auto mode unavailable:**"
+# the whole last message an agent writes to post nothing: a turn whose last message is only this has no message
+# (Turn.last_message), whichever card turn, reminder or message about work that ended it answers, for the Claude agent
+# and for Codex. A turn with no text at all is a poorer way to say it: Claude Code (not the operator, the adapter or
+# the board) answers a model call that wrote no text with a line of its own in the conversation, "[Your previous
+# response had no visible output. Please continue and produce a user-visible response.]", and calls the model
+# again, so what the agent writes after it is the turn's last message
+NOTHING_TO_POST = "Nothing to post"
+# that message as says_nothing reads it: the phrase and no other word, in any case; the marks an agent may wrap it in
+# (the runbook shows it as `Nothing to post`; bold or quoted is the same) and a full stop after it add nothing
+NOTHING_SAID = re.compile(r'[\s`*_"]*' + r"\s+".join(map(re.escape, NOTHING_TO_POST.split())) + r'[\s`*_".]*',
+                          re.IGNORECASE)
 # the Claude agent sends the plan limit its Claude Code reports as a usage_update's _meta
 # "_claude/rateLimit" (the SDK's SDKRateLimitInfo). An ordinary event holds the windows under
 # unifiedWindows: five_hour, seven_day and seven_day_overage_included (the one Claude Code
@@ -860,7 +871,7 @@ MASKS = (
 def masked(text, most):
     """text on one line with what looks like a key, a token, a password, a web
     address or an IP address hidden, then cut to most characters with the cut
-    marked: a command or title that goes to the log (operator.log never holds a
+    marked: a command or title that goes to the log (the operator's log never holds a
     key or an address)."""
     plain = " ".join(str(text or "").split())
     for pattern, hidden in MASKS:
@@ -1282,6 +1293,12 @@ def write_limit(path, update):
     return True
 
 
+def says_nothing(text):
+    """Whether text is NOTHING_TO_POST and no other word (NOTHING_SAID): trimmed, in any case, with the marks it may
+    be wrapped in or a full stop after it."""
+    return NOTHING_SAID.fullmatch(text) is not None
+
+
 class Turn:
     """What one prompt gave back: the messages the agent wrote, in order, the
     last usage report, the steps auto mode blocked, and why the turn stopped.
@@ -1382,10 +1399,12 @@ class Turn:
                         said=words)
 
     def last_message(self):
-        """The text of the last message that says anything, or ''."""
+        """The text of the last message that says anything, or '' when there is none or that message is only
+        NOTHING_TO_POST and no other word (says_nothing): the turn then has no message, and an earlier
+        message of it is no answer."""
         for message in reversed(self.messages):
             if message["text"].strip():
-                return message["text"]
+                return "" if says_nothing(message["text"]) else message["text"]
         return ""
 
     def unshown(self):

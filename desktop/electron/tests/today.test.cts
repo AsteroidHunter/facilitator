@@ -321,29 +321,6 @@ test("with no FACILITATOR_APP_PORT the app takes the board's port from data/run.
     }
   });
 
-test("a checkout whose files have not moved into data/ is told to run facilitator update", { timeout: 120000 },
-  async () => {
-    const info = makeFixture();
-    let app;
-    const out: any = (found.unmoved = {});
-    try {
-      fs.renameSync(path.join(info.board, "data"), path.join(info.fixture, "data-aside"));
-      fs.writeFileSync(path.join(info.board, "state.json"), "{}\n");
-      app = await h.launchApp(info);
-      out.view = await h.waitFor(() => h.statusView(app), v => v.state === "error" && !!v.text, 20000);
-      out.guardPid = await h.within(app.evaluate(() => globalThis.facilitatorTest.guardPid()), 5000);
-      assert.equal(out.view.text, `Run facilitator update in ${info.board} first.`);
-      assert.equal(out.guardPid, null);
-      assert.deepEqual(h.listenerPids(info.port), []);
-      await h.capture(app, path.join(h.evidenceDir("today"), "unmoved.png"), true);
-    } finally {
-      await h.closeApp(app, info);
-      // the fixture's own data/ back, so it can be removed
-      fs.renameSync(path.join(info.fixture, "data-aside"), path.join(info.board, "data"));
-      removeFixture(info);
-    }
-  });
-
 test("a board half moved into data/ stays down, and the server's own sentence is what the app shows", { timeout: 120000 },
   async () => {
     const info = makeFixture();

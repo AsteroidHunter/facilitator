@@ -9,7 +9,7 @@ const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { app }: typeof import("electron") = require("electron");
-const { chooseProfile, layoutOf }: import("./pure/profile").Api = require("./pure/profile");
+const { chooseProfile, layoutOf, debugSwitchesRemoved }: import("./pure/profile").Api = require("./pure/profile");
 const { startSteps, releaseBlocked, unoFolder, appDataFor, STEP_ASIDE, NOT_SET_UP }: import("./pure/uno").Api = require("./pure/uno");
 
 // a test run never puts electron's error box up for an uncaught error: it says it
@@ -27,6 +27,9 @@ function readOr(file: string): string | null {
 
 const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
 const layout = layoutOf(bakedText);
+// the downloaded build takes a debugging port or pipe off its command line before ready: electron
+// honours them in every build, and a page on that port is readable and changeable, the terminal's too
+for (const name of debugSwitchesRemoved(layout)) app.commandLine.removeSwitch(name);
 const steps = startSteps(layout);
 const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged, layout });
 
@@ -99,6 +102,7 @@ function run() {
   const { trayTemplate, boardStateAfter }: import("./pure/tray-menu").Api = require("./pure/tray-menu");
   const { refusalWords }: import("./pure/refusal").Api = require("./pure/refusal");
   const { ProvenBoard, readState }: import("./pure/agent-key").Api = require("./pure/agent-key");
+  const { BoardGate, cleanReady }: import("./pure/board-gate").Api = require("./pure/board-gate");
   const { WindowPass, lockRefusal, MISS_WINDOW_MS }: import("./window-pass").Api = require("./window-pass");
   const { UpdateRestart }: import("./update-restart").Api = require("./update-restart");
   const { CHECK_LINES }: import("./pure/app-update").Api = require("./pure/app-update");
@@ -137,6 +141,9 @@ function run() {
   // the board the guard last said is ready, which the agent key may go to (pure/agent-key.js)
   const provenBoard = new ProvenBoard();
   const keyFor = () => provenBoard.headers(origin, config.folder!);
+  // the window's gate on the board's address (pure/board-gate.js): shut from the guard's first word that
+  // the board is going or gone, and opened by the work a ready does (atReady)
+  const gate = new BoardGate();
   const runConfig = config.error ? null : readRunConfig(config.folder!);
   // the bundle a packaged app runs from, which the guard writes into the record the
   // CLI reads (data/desktop-app.json)
@@ -303,7 +310,6 @@ function run() {
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow!.alive()) load(origin + "/"); },
         pageView: () => { if (origin && boardWindow!.alive()) load(origin + "/page"); },
-        devTools: () => { if (boardWindow!.alive()) win()!.webContents.toggleDevTools(); },
       },
     })));
   }
@@ -320,11 +326,11 @@ function run() {
   // was at, for a board that moved. a load that was asked for again while the pass was
   // being got is the later one's to make; the board is loaded even when no pass was
   // made, since a board without the lock opens and a locked one is dealt with by
-  // onLockRefused
-  async function loadBoard(from?: string | null) {
+  // onLockRefused. a ready has made its pass already (atReady), and asks no second
+  async function loadBoard(from?: string | null, passMade = false) {
     boardRequested = true;
     const seq = ++loadSeq;
-    if (windowPass && origin) await windowPass.enter(origin, from).catch(() => false);
+    if (!passMade && windowPass && origin) await windowPass.enter(origin, from).catch(() => false);
     if (seq !== loadSeq || quitState !== "running" || !origin || !boardWindow || !boardWindow.alive()) return;
     load(boardPage());
   }
@@ -382,15 +388,20 @@ function run() {
   // another address than the page's (the board moved) loads the board there, where
   // the page's own question about unsaved file work is asked as for any load.
   // quit-asked is facilitator stop asking the app to quit. a refusal says its text
-  // once, and when it comes back the same, when it was tried (pure/refusal.js)
+  // once, and when it comes back the same, when it was tried (pure/refusal.js).
+  // the window's gate (pure/board-gate.js) shuts at every word about the board but
+  // the pass and the asks to quit, and the guard's `stopping` is answered once it is
+  // shut, so the guard stops the board only when nothing of the window is going to it
   function onGuardEvent(event: GuardEvent) {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
     provenBoard.onGuardEvent(event);
+    gate.onGuardEvent(event);
     if (speechLine) speechLine.onGuardEvent(event);
     if (event.event === "pass") {
       if (windowPass) windowPass.onGuardEvent(event);
       return;
     }
+    if (event.event === "stopping" && gate.isClosed() && guard) guard.say("gated");
     const before = boardState;
     boardState = boardStateAfter(boardState, event);
     if (boardState !== before) updateTray();
@@ -404,21 +415,13 @@ function run() {
         origin = now;
         log({ kind: "window", event: "address", port: Number(now.split(":").pop()) });
       }
-      if (!boardRequested) {
+      // the status view answers at once; the page's load waits for the work atReady does
+      if (!boardRequested || !boardCommitted || moved) {
         if (status!.state === "error") status!.show("starting", "Starting the board");
-        loadBoard().catch(() => {});
-      } else if (!boardCommitted || moved) {
-        if (status!.state === "error") status!.show("starting", "Starting the board");
-        loadBoard(moved ? wasAt : null).catch(() => {});
-      } else {
-        if (status!.state !== "none") status!.hide();
-        // a restart through the app: the page was loaded from the board that stopped,
-        // so it loads again, through its own "Leave site?" question for unsaved work
-        if (reloadsAtReady(event, { committed: boardCommitted, moved }) && boardWindow!.alive()) {
-          log({ kind: "window", event: "reload", why: "restart" });
-          load(origin! + "/");
-        }
+      } else if (status!.state !== "none") {
+        status!.hide();
       }
+      atReady(event, moved, wasAt).catch(() => {});
     } else if (event.event === "moved") {
       log({ kind: "board", event: "moved", from: event.from, to: event.to, why: event.why });
     } else if (event.event === "quit-asked") {
@@ -437,6 +440,38 @@ function run() {
       const report = event.reason === "board-stopped" ? null
         : { step: `app start: the board could not start (${event.reason || "unknown"})`, reason: words, error: event.text || "" };
       status!.show("error", words, () => guard!.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again", "", report);
+    }
+  }
+
+  // what a ready does: the window's connections to the board's address closed, its service
+  // workers there cleared, a new pass made, and then the gate opened (cleanReady), before the
+  // page loads or goes on. a board that came back is thus loaded by a window that holds
+  // nothing from the stop: no connection, no worker and no pass of a program that held the
+  // port, and the board has let go of every pass it held (it empties its list at each start).
+  // a word about the board that comes while this runs leaves the gate shut and the work to
+  // that word's own ready. the first load, a load after a move and a load of a page that
+  // never committed make the page; the ready that ends a restart loads it again, through
+  // its own "Leave site?" question; any other ready leaves the page alone, and its next
+  // requests carry the new pass
+  async function atReady(event: GuardEvent, moved: boolean, wasAt: string | null) {
+    const here = origin;
+    if (!here) return;
+    const ses = session.defaultSession;
+    const opened = await cleanReady(gate, here, moved ? wasAt : null, {
+      closeConnections: () => ses.closeAllConnections(),
+      clearWorkers: address => ses.clearStorageData({ origin: address, storages: ["serviceworkers"] }),
+      enterPass: (address, from) => (windowPass ? windowPass.enter(address, from) : Promise.resolve(false)),
+    });
+    if (!opened || quitState !== "running" || origin !== here) return;
+    if (!boardRequested) {
+      loadBoard(null, true).catch(() => {});
+    } else if (!boardCommitted || moved) {
+      loadBoard(moved ? wasAt : null, true).catch(() => {});
+    } else if (reloadsAtReady(event, { committed: boardCommitted, moved }) && boardWindow!.alive()) {
+      // a restart through the app: the page was loaded from the board that stopped,
+      // so it loads again, through its own "Leave site?" question for unsaved work
+      log({ kind: "window", event: "reload", why: "restart" });
+      load(here + "/");
     }
   }
 
@@ -1036,6 +1071,10 @@ function run() {
     windowPass = new WindowPass({ cookies: session.defaultSession.cookies, ask: line => !!guard && guard.say(line), log });
     startSpeechKeys();
     if (origin) {
+      // nothing of the window goes to the board's address while the gate is shut (pure/board-gate.js)
+      session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+        callback(gate.allows(details.url, origin) ? {} : { cancel: true });
+      });
       session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
         const refusal = lockRefusal(details, origin);
         if (refusal === "main") {

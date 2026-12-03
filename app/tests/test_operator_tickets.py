@@ -1,6 +1,6 @@
-"""Hidden tickets, the operator's half (lanes.py "Hidden tickets", cards.py): a subagent
+"""Headless tickets, the operator's half (lanes.py "Headless tickets", cards.py): a subagent
 started in a message of the operator's own with no card attached, or in a turn Claude Code runs
-by itself that answers no card, is tied to a hidden ticket the board makes for that message,
+by itself that answers no card, is tied to a headless ticket the board makes for that message,
 so it never runs tied to nothing. The orchestrator is driven with no program, against a board
 that is a script, the way test_operator_live_tasks.py drives it.
 
@@ -98,7 +98,8 @@ class Operator(unittest.TestCase):
         self.owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None,
                                      notes=[], records=[], events=[])
         self.owner.record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: self.owner.records.append(fields),
-                                            start_turn=lambda lane, card: None, end_turn=lambda lane, card: None)
+                                            start_turn=lambda lane, card: None, end_turn=lambda lane, card: None,
+                                            start_no_card_turn=lambda lane: None, end_no_card_turn=lambda lane: None)
         self.owner.note = self.owner.notes.append
         self.owner.work_event = lambda lane, event: self.owner.events.append(event)
         self.mine = lanes.Orchestrator(self.owner, "demo", "claude", "opus-test-1", "Opus 5.5", "/", "demo")
@@ -203,7 +204,7 @@ class Operator(unittest.TestCase):
         # the board's rules hear it started on its ticket, once its card is known
         self.assertEqual([e for e in self.owner.events if e["what"] == "worker"],
                          [{"card": "h1", "what": "worker", "state": "started", "id": "task-alpha", "how": None}])
-        self.assertTrue(self.said("tied a subagent started in a message with no card to that message's hidden ticket"))
+        self.assertTrue(self.said("tied a subagent started in a message with no card to that message's headless ticket"))
 
     def test_a_codex_subagent_started_in_the_first_message_after_a_handoff_is_tied_to_a_ticket(self):
         hand = self.hand(None)
@@ -241,7 +242,7 @@ class Operator(unittest.TestCase):
         self.board.fail = 2
         self.start("t4", info("delta", lanes._HandoffTurn("switch")))
         self.assertIsNone(self.card_of("t4"))
-        self.assertTrue(self.said("could not ask the board for a hidden ticket"))
+        self.assertTrue(self.said("could not ask the board for a headless ticket"))
 
     def test_a_worker_with_a_named_card_a_notes_card_or_a_cards_turn_gets_no_ticket(self):
         tag = lanes._HandoffTurn("handoff")
@@ -273,7 +274,7 @@ class Operator(unittest.TestCase):
         self.assertEqual(self.mine.live_cards(), set())
         self.start("t2", info("beta", lanes._HandoffTurn("switch")))
         self.assertEqual(len(self.board.routes("/headless")), 1, "a board that does not know the ask is not asked again")
-        self.assertTrue(self.said("the board keeps no hidden tickets"))
+        self.assertTrue(self.said("the board keeps no headless tickets"))
         # an older board's unsealed 404 is the same
         again = lanes.Orchestrator(self.owner, "demo", "claude", "opus-test-2", "Opus 5.5", "/", "demo")
         again.api = old = FakeBoard()

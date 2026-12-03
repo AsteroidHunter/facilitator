@@ -77,8 +77,10 @@ APP = HERE.parent
 CLONE = APP.parent
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 sys.path.insert(0, str(APP / "agent_operator"))
+sys.path.insert(0, str(HERE))
 import cards  # noqa: E402
 import door as lane_door  # noqa: E402
+from scratch_board import operator_log  # noqa: E402
 
 
 def free_pair():
@@ -338,7 +340,7 @@ class ServerEndToEnd(unittest.TestCase):
             rel = str(path.relative_to(top))
             if path.is_file() and rel not in ("operator.state", "operator.log", "operator.log.1", "update.log", "update.lock",
                                               "operator.lock", "agents.json") and "__pycache__" not in rel \
-                    and not rel.startswith("operator/lanes"):
+                    and not re.fullmatch(r"operator-\d{8}(\.\d+)?\.log", rel) and not rel.startswith("operator/lanes"):
                 found[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
         return found
 
@@ -670,7 +672,8 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertIn("remotelink", text)
         for secret in (server_key, operator_key, agent_key, code, code.replace("-", "")):
             self.assertNotIn(secret, text)
-        link_log = (top / "operator.log").read_text()
+        link_log = operator_log(top)
+        self.assertTrue(link_log, "the operator wrote no line in its log")
         for secret in (server_key, operator_key, agent_key, str(self.relay.port)):
             self.assertNotIn(secret, link_log)
         update_log = (top / "update.log").read_text()

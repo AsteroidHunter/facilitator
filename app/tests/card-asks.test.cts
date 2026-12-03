@@ -224,7 +224,7 @@ test("a working card in the Bin hides the question, a restore brings it back, a 
   const quick = await make("A question about the empty card");
   assert.equal((await ask(quick, "Empty card to delete")).status, 200);
   assert.equal((await asksOf(quick))!.to, empty);
-  assert.equal((await mustPage(`/delete?box=${empty}`)).action, "deleted");
+  assert.equal((await mustPage(`/close?box=${empty}`)).action, "deleted");
   assert.ok(!("asks" in (await cardOf(quick))!));
   assert.deepEqual(await storedLinks(quick), [], "the link went with the card");
 });

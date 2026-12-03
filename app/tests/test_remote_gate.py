@@ -278,7 +278,7 @@ class Gate(unittest.TestCase):
         # them in words that say to send progress as a normal /reply under /working
         # /doing keeps a card of the lane in Doing that the person put away; /done, /dock and /close
         # file it away as on the Mac, /props sets its branch and status, and /thread, /props read
-        for method, path in (("POST", "/reply"), ("POST", "/note"), ("POST", "/working"), ("POST", "/ping"),
+        for method, path in (("POST", "/reply"), ("POST", "/note"), ("POST", "/working"),
                              ("POST", "/title"), ("POST", "/testing"), ("POST", "/park"), ("POST", "/progress"),
                              ("POST", "/context"), ("POST", "/doing"), ("POST", "/tag"), ("POST", "/untag"),
                              ("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("POST", "/bin"),
@@ -717,7 +717,7 @@ class Gate(unittest.TestCase):
                              ("GET", "/magic/img"), ("POST", "/magic/body"),
                              ("GET", "/dirs"), ("GET", "/machines"), ("POST", "/mkdir"), ("POST", "/project"),
                              ("POST", "/remote/pair/new"), ("POST", "/remote/forget"), ("GET", "/remote/servers"),
-                             ("POST", "/send"), ("POST", "/typing"), ("POST", "/delete"), ("POST", "/discard"),
+                             ("POST", "/send"), ("POST", "/typing"), ("POST", "/discard"),
                              ("GET", "/history"), ("GET", "/limits"), ("GET", "/search/status"),
                              ("GET", "/"), ("GET", "/m"), ("POST", "/settings"), ("GET", "/log"),
                              ("GET", "/remote/pair"), ("POST", "/remote/setup"),

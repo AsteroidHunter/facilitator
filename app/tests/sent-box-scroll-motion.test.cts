@@ -1,7 +1,7 @@
 // The panel of waiting messages at a card's foot, when it folds open or shut, must
 // never draw a scrollbar for the length of the motion, and its messages must not
-// slide sideways. Open, a long batch stops at the card's cap and scrolls inside the
-// cut; at every frame of either run that lane hides its bar and holds no gutter,
+// slide sideways. Open, a long batch stands as tall as the room under the title allows, ends on a
+// whole line and scrolls inside the cut; at every frame of either run that lane hides its bar and holds no gutter,
 // so the column of messages keeps one x with no bar ever drawn. Every frame of
 // each run is read from inside the page, so a slow machine cannot miss the motion.
 // Every card, message and answer below is invented.

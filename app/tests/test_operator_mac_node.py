@@ -59,7 +59,7 @@ import agents  # noqa: E402
 import cards  # noqa: E402
 import fetch  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import WindowBoard, operator_log, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 STANDIN = str(HERE / "fixtures" / "node_standin_adapter.cts")
@@ -535,7 +535,7 @@ time.sleep(300)
         self.assertTrue(until(lambda: gone(pid), 10), "the recorded agent's program was left running")
         for sleeper in sleepers:
             self.assertTrue(until(lambda sleeper=sleeper: gone(sleeper), 10))
-        log = (self.folder / "operator.log").read_text()
+        log = operator_log(self.folder)
         self.assertIn("did not end within 1 seconds, so it is killed and its agents are ended", log)
         self.assertIn("ended the program of an agent the operator left running (lane busy)", log)
 
@@ -572,7 +572,7 @@ time.sleep(300)
         self.assertEqual(proc.wait(10), -signal.SIGKILL)
         for pid in (first, other, *first_below, *other_below):
             self.assertTrue(until(lambda pid=pid: gone(pid), 10), "pid %d was left running" % pid)
-        log = (self.folder / "operator.log").read_text()
+        log = operator_log(self.folder)
         self.assertIn("did not end within 1 seconds, so it is killed", log)
         self.assertNotIn(acp.KILLED_FIRST % acp.PROGRAM_FIRST_GRACE, log, "TERM was enough, so nothing was logged")
 

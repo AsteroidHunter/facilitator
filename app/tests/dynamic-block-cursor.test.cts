@@ -254,7 +254,7 @@ const boardCard = (id: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0,
   ball: "me", parked: false, ts: 1, context: "", project: "facilitator",
   pending: 0, pendingTexts: [], pendingStamps: [], ws: null, task: null,
-  worktree: "", agentTs: 0, engine: "claude", writing: false, bg: false,
+  worktree: "", agentTs: 0, writing: false, bg: false,
   state: "new", queuePos: 0,
 });
 
@@ -526,12 +526,12 @@ test("a new card's empty title matches the placeholder's first letter", async ()
       await document.fonts.ready;
       // seed the active lane and read/tab marks the way the poll does before its
       // first build, or the created card never becomes the selected one
-      validateActiveProject(first); seedTabsOnce(first); seedSeenOnce(first);
+      validateActiveProject(first);
       build(first); apply(first); lastState = first;
       // the create flow: the server grows a nameless box, focusbox remembers
       // it, and the next poll's apply() lands the cursor in its title
       localStorage.setItem("focusbox", "m2");
-      validateActiveProject(both); seedTabsOnce(both); seedSeenOnce(both);
+      validateActiveProject(both);
       apply(both); lastState = both;
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const t = els.m2.titleEl;
@@ -602,6 +602,45 @@ test("a new card's empty title matches the placeholder's first letter", async ()
   }
 });
 
+test("an empty field's block is as wide as its placeholder's first letter", async () => {
+  // the search bar's block stood a half-em cell wide on its "S" placeholder
+  // while the letter is wider: an input or textarea with nothing typed lends
+  // its ::placeholder's first grapheme to the block, as an empty title does
+  const page = await fixture("index.html");
+  try {
+    const read = await page.evaluate(async () => {
+      const out: Record<string, { caret: number; letter: number; half: number }> = {};
+      for (const [id, text] of [["cursor-test-input", "Search cards"], ["cursor-test-textarea", "Write"],
+                                ["cursor-test-input", "Wide"], ["cursor-test-input", "mile"]] as const) {
+        const el = document.getElementById(id) as HTMLInputElement;
+        el.value = "";
+        el.placeholder = text;
+        el.focus();
+        el.setSelectionRange(0, 0);
+        document.dispatchEvent(new Event("selectionchange"));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const probe = document.createElement("span");
+        const cs = getComputedStyle(el, "::placeholder");
+        probe.style.cssText = `position:fixed;left:-8000px;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+        probe.textContent = text[0];
+        document.body.appendChild(probe);
+        const letter = probe.getBoundingClientRect().width;
+        probe.remove();
+        out[id + ":" + text] = { caret: document.getElementById("fatcaret")!.getBoundingClientRect().width,
+                                 letter, half: parseFloat(getComputedStyle(el).fontSize) * 0.5 };
+      }
+      return out;
+    });
+    for (const [key, r] of Object.entries(read)) {
+      assert.ok(Math.abs(r.caret - r.letter) < 0.6, `${key}: block ${r.caret} but the placeholder letter is ${r.letter}`);
+    }
+    assert.ok(Math.abs(read["cursor-test-input:Wide"].caret - read["cursor-test-input:Wide"].half) > 2,
+      "a wide placeholder letter still got the fixed half-em cell");
+  } finally {
+    await page.close();
+  }
+});
+
 // The plain composer, which is what this measures: the drawn block is placed
 // from a mirror of the field's own text layout, and the mirror has to keep the
 // field's fractional width or the wrap it lays out is not the wrap on screen.
@@ -621,7 +660,7 @@ test("focus composer keeps fractional wrap geometry", async () => {
       // the board's poll seeds the active lane and the read/tab marks before it
       // builds or applies; a static-file fixture must do the same or the card
       // never lays out and its composer never takes focus.
-      validateActiveProject(state); seedTabsOnce(state); seedSeenOnce(state);
+      validateActiveProject(state);
       build(state); apply(state); lastState = state; select("m1");
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, boardState([boardCard("m1", "fixture")]));
@@ -725,7 +764,7 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
       // the board's poll seeds the active lane and the read/tab marks before it
       // builds or applies; a static-file fixture must do the same or the card
       // never lays out and its composer never takes focus.
-      validateActiveProject(state); seedTabsOnce(state); seedSeenOnce(state);
+      validateActiveProject(state);
       build(state); apply(state); lastState = state; select("m1");
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }, boardState([boardCard("m1", "fixture")]));
@@ -769,6 +808,76 @@ test("the formatted composer keeps the block cursor on its caret", async () => {
       "the block left the caret at the wrap edge");
     assert.ok(edge.caret.top >= edge.field.top - 1 && edge.caret.bottom <= edge.field.bottom + 1,
       "the drawn cursor escaped the unscrolled row");
+  } finally {
+    await page.close();
+  }
+});
+
+test("an empty formatted composer's block is as wide as its placeholder's first letter", async () => {
+  // the card's typing box with the editor on stood a half-em cell wide on a
+  // placeholder whose first letter is wider or narrower: the empty editor
+  // lends the block the first grapheme of the placeholder row it shows
+  const page = await browser.newPage();
+  await page.evaluateOnNewDocument(() => {
+    try { localStorage.setItem("composeformat", "1"); } catch (error) {}
+  });
+  await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 });
+  await page.goto(`${origin}/index.html`, { waitUntil: "domcontentloaded" });
+  try {
+    await page.evaluate(async state => {
+      await document.fonts.ready;
+      validateActiveProject(state);
+      build(state); apply(state); lastState = state; select("m1");
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, boardState([boardCard("m1", "fixture")]));
+    await page.waitForFunction(() => !!document.querySelector("#box-m1 .cffield"), { timeout: 25000 });
+
+    // the placeholder is the page's line, set here through the field's own
+    // refresh so each case has a first letter far from the half-em cell
+    const read: (line: string, value: string) => Promise<{ shown: boolean; letter: number | null; caret: number; half: number; text: string }> =
+      (line, value) => page.evaluate(async (line, value) => {
+        const ta = els.m1.ta, field = ComposeFormat.fieldOf(ta);
+        field.placeholder = () => line;
+        ta.value = value;
+        els.m1.tick();
+        ta.focus();
+        ta.setSelectionRange(value.length, value.length);
+        field.refreshPlaceholder();
+        document.dispatchEvent(new Event("selectionchange"));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const view = field.view;
+        const holder = view.contentDOM.querySelector(".cm-placeholder");
+        const node = holder && document.createTreeWalker(holder, NodeFilter.SHOW_TEXT).nextNode() as Text | null;
+        let letter = null;
+        if (node && node.data) {
+          const rg = document.createRange();
+          rg.setStart(node, 0);
+          rg.setEnd(node, 1);
+          letter = rg.getBoundingClientRect().width;
+        }
+        return { shown: !!holder, letter,
+                 caret: document.getElementById("fatcaret")!.getBoundingClientRect().width,
+                 half: parseFloat(getComputedStyle(view.contentDOM).fontSize) * 0.5,
+                 text: view.state.doc.toString() };
+      }, line, value);
+
+    for (const line of ["Wide open", "is it"]) {
+      const r = await read(line, "");
+      assert.equal(r.shown, true, `${line}: the empty editor showed no placeholder`);
+      assert.ok(Math.abs(r.caret - r.letter!) < 0.6,
+        `${line}: block ${r.caret} but the placeholder letter is ${r.letter}`);
+      assert.ok(Math.abs(r.caret - r.half) > 2,
+        `${line}: the block kept the half-em cell ${r.half}`);
+    }
+    // typed text goes back to the letter under the caret or the half-em cell at the end
+    const typed = await read("Wide open", "x");
+    assert.equal(typed.shown, false, "the placeholder stayed once a letter was typed");
+    assert.ok(Math.abs(typed.caret - typed.half) < 0.8,
+      `the block at the end of typed text was ${typed.caret}, not the half-em cell ${typed.half}`);
+    // and deleting back to empty lends the placeholder's letter again
+    const again = await read("Wide open", "");
+    assert.ok(Math.abs(again.caret - again.letter!) < 0.6,
+      `after deleting back to empty the block was ${again.caret}, the placeholder letter ${again.letter}`);
   } finally {
     await page.close();
   }

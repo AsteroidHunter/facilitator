@@ -109,7 +109,9 @@ class Tie(unittest.TestCase):
     def orchestrator(self, board, notes=None):
         self.recorded = []
         owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
-                                record=SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None))
+                                record=SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None,
+                                                      start_no_card_turn=lambda lane: None,
+                                                      end_no_card_turn=lambda lane: None))
         owner.note = owner.notes.append
         mine = lanes.Orchestrator(owner, "demo", "claude", NAME, "Opus 5.5", "/", "demo")
         mine.api = board

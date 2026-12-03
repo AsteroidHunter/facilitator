@@ -16,6 +16,8 @@ that took its port while the board was down.
             that relays the question to the board gets a proof that does not
             match the port it was asked on
   same      operator/board.py makes the same proof as operator_link.py
+  logged    the key check (a GET of /state with a nonce and no key) is a DEBUG
+            line of its own, not a refusal; every other refusal stays one
 
 The board's application is driven in-process with its lock on, every file it
 writes moved into a temporary folder; nothing listens on a port.
@@ -170,6 +172,56 @@ class Proof(Base):
         _, head, _ = self.ask(headers={NONCE_HEADER: NONCE, "host": "127.0.0.1:1"})
         self.assertEqual(head[HEADER], self.proof(port=S.PORT))
         self.assertNotEqual(head[HEADER], self.proof(port=1))
+
+
+def server_lines(kind):
+    found = []
+    for path in sorted(LOGS.glob("server-*.log")):
+        found += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    return [line for line in found if line.get("kind") == kind]
+
+
+class Logged(Base):
+    def setUp(self):
+        super().setUp()
+        self.was = S.LOGGER.level
+        S.LOGGER.setLevel(S.logging.DEBUG)
+        self.before = (len(server_lines("refusal")), len(server_lines("proofcheck")))
+
+    def tearDown(self):
+        S.LOGGER.setLevel(self.was)
+        super().tearDown()
+
+    def written(self):
+        return (len(server_lines("refusal")) - self.before[0], len(server_lines("proofcheck")) - self.before[1])
+
+    def test_the_key_check_is_not_logged_as_a_refusal(self):
+        for _ in range(3):
+            status, head, _ = self.ask(headers={NONCE_HEADER: NONCE})
+            self.assertEqual((status, head[HEADER]), (401, self.proof()))
+        self.assertEqual(self.written(), (0, 3))
+
+    def test_the_key_check_writes_nothing_at_the_usual_level(self):
+        S.LOGGER.setLevel(S.logging.INFO)
+        self.ask(headers={NONCE_HEADER: NONCE})
+        self.assertEqual(self.written(), (0, 0))
+
+    def test_a_stranger_with_no_key_is_still_logged(self):
+        self.assertEqual(self.ask()[0], 401)
+        self.assertEqual(self.written(), (1, 0))
+        line = server_lines("refusal")[-1]
+        self.assertEqual((line["route"], line["code"], line["reason"]), ("/state", 401, "no key or window cookie"))
+
+    def test_a_nonce_on_another_route_or_of_the_wrong_shape_is_still_logged(self):
+        self.ask("GET", "/thread", headers={NONCE_HEADER: NONCE})
+        self.ask("GET", "/state", headers={NONCE_HEADER: "short"})
+        self.ask("POST", "/send", headers={NONCE_HEADER: NONCE})
+        self.assertEqual(self.written(), (3, 0))
+
+    def test_a_board_with_no_key_logs_the_check_as_a_refusal(self):
+        with mock.patch.object(S, "_agent_key", None):
+            self.ask(headers={NONCE_HEADER: NONCE})
+        self.assertEqual(self.written(), (1, 0))
 
 
 class No(Base):

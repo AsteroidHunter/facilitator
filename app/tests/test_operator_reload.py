@@ -80,7 +80,7 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, free_pair, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, free_pair, operator_log, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 INTRO_WORDS = "You are the Facilitator orchestrator"
@@ -1158,7 +1158,7 @@ class Version(unittest.TestCase):
         self.assertEqual(agent_operator.read_state(self.rec).get("pid"), now)
         self.assertFalse(agent_operator.outdated(self.rec, now))
         self.assertTrue(until(lambda: not agent_operator.holder(self.rec, "successor"), 10))
-        log = (self.folder / "operator.log").read_text()
+        log = operator_log(self.folder)
         self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) at work" % old, log)
         self.assertIn("replacing outdated operator (pid %d): none of its agents is at work" % old, log)
 
@@ -1182,7 +1182,7 @@ class Version(unittest.TestCase):
                               agent_operator.read_state(self.rec).get("version") == agent_operator.VERSION, 40),
                         "the operator that took over is not of the current version")
         self.assertTrue(until(lambda: _gone(old), 10))
-        self.assertIn("ending a waiting replacement (pid %d)" % stale, (self.folder / "operator.log").read_text())
+        self.assertIn("ending a waiting replacement (pid %d)" % stale, operator_log(self.folder))
 
     def test_it_waits_while_an_agent_writes_its_handoff_note_and_replaces_it_after(self):
         old = self.old_operator()
@@ -1199,7 +1199,7 @@ class Version(unittest.TestCase):
                         "the operator of the earlier version was not replaced")
         self.assertTrue(until(lambda: _gone(old), 10))
         self.assertTrue(until(lambda: not agent_operator.holder(self.rec, "successor"), 10))
-        log = (self.folder / "operator.log").read_text()
+        log = operator_log(self.folder)
         self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) at work" % old, log)
         self.assertIn("replacing outdated operator (pid %d): none of its agents is at work" % old, log)
 
@@ -1222,7 +1222,7 @@ class Version(unittest.TestCase):
         self.assertTrue(until(lambda: _gone(old), 10))
         self.assertFalse(agent_operator.holder(self.rec, "successor"))
         self.assertTrue(until(lambda: agent_operator.read_state(self.rec).get("version") == agent_operator.VERSION, 10))
-        self.assertNotIn("deferring", (self.folder / "operator.log").read_text())
+        self.assertNotIn("deferring", operator_log(self.folder))
 
     def test_it_waits_for_the_operators_own_fresh_word_that_something_runs_and_goes_by_the_record_otherwise(self):
         old = self.old_operator()

@@ -174,7 +174,7 @@ test("the card's magic box is the set size and stands where it was set, in the l
 const SOURCE = [
   line("const GRID = "), line("const onStar = "), line("const REGION_SEL = "),
   between("const DEFAULT_HIDDEN_REGIONS = new Set([", "]);"),
-  fnSource("function regionId(el)"), fnSource("function layoutSource()"),
+  fnSource("function regionId(el)"), line("let regionMain = "), fnSource("function regionEls()"), fnSource("function layoutSource()"),
   fnSource("function regionHidden(project, id)"), fnSource("function applySavedLayout()"),
   "this.apply = project => { activeProject = project; applySavedLayout(); };",
 ].join("\n");
@@ -185,13 +185,17 @@ function board(values: Record<string, string>): DefaultLayoutPage {
     fetch: () => new Promise(() => {}), later: () => {} });
   const off: Record<string, boolean> = {};
   const els = IDS.map(id => ({
-    id: id === "main" ? "" : id, tagName: id === "main" ? "MAIN" : "DIV",
+    id: id === "main" ? "" : id, tagName: id === "main" ? "MAIN" : "DIV", isConnected: true,
     style: { left: "", top: "", width: "", height: "", setProperty() {} },
     classList: { toggle: (name: string, on: boolean) => { if (name === "region-off") off[id] = !!on; }, add() {} },
   }));
+  // the boxes are looked up by id, as a switch does; a search of the whole page is refused
   const sandbox: any = {
-    document: { body: { dataset: {}, classList: { add() {} } }, querySelectorAll: () => els },
-    settingsStore: store, FILENAV_MOUNTS: {}, fileNavBoxes: () => false, buildHandles() {}, seatPagePill() {},
+    document: { body: { dataset: {}, classList: { add() {} } },
+      querySelector: (sel: string) => (sel === "main" ? els[0] : null),
+      getElementById: (id: string) => els.find(el => el.id === id) || null,
+      querySelectorAll: () => { throw new Error("a project switch searched the whole page for the boxes"); } },
+    settingsStore: store, FILENAV_MOUNTS: {}, fileNavBoxes: () => false, buildHandles() {}, fitStage() {}, seatPagePill() {},
   };
   vm.createContext(sandbox);
   vm.runInContext("let projectReady = true, editMode = false, dragEnabled = true, activeProject = '';\n" + SOURCE, sandbox);
@@ -214,6 +218,17 @@ test("a new project with nothing saved starts the same way", () => {
   b.sandbox.apply("a-brand-new-project");
   assert.deepEqual(shownIds(b.off).sort(), [...SHOWN].sort());
   for (const el of b.els) assert.equal(el.style.left + el.style.top + el.style.width + el.style.height, "");
+});
+
+test("a project switch finds the boxes by id, never by a search of the page, and leaves out a box the page does not hold", () => {
+  const b = board({});
+  // the page's querySelectorAll throws if the layout asks it for the boxes
+  b.els.splice(IDS.indexOf("magic4"), 1);
+  b.sandbox.apply("facilitator");
+  assert.deepEqual(Object.keys(b.off).sort(), IDS.filter(id => id !== "magic4").sort(), "every box the page holds is laid out, and only those");
+  assert.match(HTML, /let regionMain = null;\nfunction regionEls\(\)\{/, "one lookup by id serves layoutSource and applySavedLayout");
+  const switchPath = fnSource("function layoutSource()") + fnSource("function applySavedLayout()");
+  assert.ok(!switchPath.includes("REGION_SEL"), "neither walks the page by the selector");
 });
 
 test("the settings change for the facilitator project is valid and what a new project inherits", () => {

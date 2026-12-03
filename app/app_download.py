@@ -36,6 +36,7 @@ board folder and the note), FACILITATOR_APP_OPEN (a program that opens a bundle,
 in place of /usr/bin/open). With the stand-in the two spctl assessments are not
 asked, since an ad hoc fixture is not notarized.
 """
+import ctypes
 import errno
 import fcntl
 import json
@@ -85,7 +86,6 @@ CODESIGN = "/usr/bin/codesign"
 SPCTL = "/usr/sbin/spctl"
 HDIUTIL = "/usr/bin/hdiutil"
 DITTO = "/usr/bin/ditto"
-SYSCTL = "/usr/sbin/sysctl"
 PS = "/bin/ps"
 WHYS = ("network", "server", "checksum", "disk", "signature", "install", "other-app", "holds-board",
         "open", "closed", "move", "other")
@@ -136,13 +136,40 @@ def may_move(folder):
 
 # ---- this Mac, and the release feed -------------------------------------------------
 
-def chip():
-    """arm64 on Apple silicon (also under Rosetta, where sysctl still says 1), else x64."""
+def _sysctl_int(name):
+    """The whole number the system holds under name, read by sysctlbyname(3) inside this process:
+    no program is started, so nothing about how busy the Mac is can stop the reading from
+    happening. Raises OSError with the system's errno when it says no (ENOENT: this Mac has no
+    such name), and with ENOSYS where there is no sysctlbyname at all."""
     try:
-        done = subprocess.run([SYSCTL, "-n", "hw.optional.arm64"], capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return "x64"
-    return "arm64" if done.stdout.strip() == "1" else "x64"
+        read = ctypes.CDLL(None, use_errno=True).sysctlbyname
+    except (OSError, AttributeError):
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    read.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+    read.restype = ctypes.c_int
+    value = ctypes.c_int(0)
+    size = ctypes.c_size_t(ctypes.sizeof(value))
+    if read(name.encode("ascii"), ctypes.byref(value), ctypes.byref(size), None, 0) != 0:
+        number = ctypes.get_errno()
+        raise OSError(number, os.strerror(number))
+    if size.value != ctypes.sizeof(value):
+        raise OSError(errno.EINVAL, os.strerror(errno.EINVAL))
+    return value.value
+
+
+def chip():
+    """arm64 on Apple silicon (also under Rosetta, where hw.optional.arm64 still says 1), x64 on
+    an Intel Mac, which has no such name (ENOENT) or says 0. Any other answer is never a guess:
+    the move stops, nothing is downloaded, and the board tries again by itself (why other)."""
+    try:
+        arm = _sysctl_int("hw.optional.arm64")
+    except OSError as problem:
+        if problem.errno == errno.ENOENT:
+            return "x64"
+        raise AppMoveError("this Mac's chip could not be read (%s)" % (problem.strerror or "error"), "other")
+    if arm not in (0, 1):
+        raise AppMoveError("this Mac's chip could not be read (hw.optional.arm64 is %d)" % arm, "other")
+    return "arm64" if arm == 1 else "x64"
 
 
 def feed():

@@ -760,8 +760,8 @@ function cardPictureRect(img: HTMLImageElement){
 // the part of the card's picture the card shows: its box cut by every box
 // around it that clips (the answer's scroller, a folded bubble, the card) and by
 // the window, or null where none of it shows. it is all the copy may cover as
-// it leaves the card and comes back: past it stand the card's title, its head
-// and its bubbles, drawn over the picture's hidden part
+// it leaves the card and comes back: past it stand the card's title, its head,
+// its bubbles and its foot, drawn over the picture's hidden part
 function cardPictureSeen(img: HTMLImageElement){
   const home = cardPictureRect(img);
   if (!home) return null;
@@ -771,19 +771,61 @@ function cardPictureSeen(img: HTMLImageElement){
     const cs = win.getComputedStyle(n);
     if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
     const c = n.getBoundingClientRect();
-    l = Math.max(l, c.left); t = Math.max(t, c.top); r = Math.min(r, c.right); b = Math.min(b, c.bottom);
+    // the answer's scroller runs on under the card's foot: the sent panel and the
+    // typing row are laid over it, their depth written as --boxband (index.html,
+    // m.html), where its mask ends the answer; the copy ends there too
+    const foot = n.classList.contains("replyview") ? (parseFloat(cs.getPropertyValue("--boxband")) || 0) *
+      (n.offsetHeight ? c.height / n.offsetHeight : 1) : 0;
+    l = Math.max(l, c.left); t = Math.max(t, c.top); r = Math.min(r, c.right); b = Math.min(b, c.bottom - foot);
   }
   l = Math.max(l, 0); t = Math.max(t, 0); r = Math.min(r, win.innerWidth); b = Math.min(b, win.innerHeight);
   return r - l > 0.5 && b - t > 0.5 ? { x: l, y: t, w: r - l, h: b - t } : null;
 }
-// the clip that, on the copy placed at `at` and laid over `home`, leaves only
-// `seen` showing, in the copy's own pixels before its transform
-function cardPictureClip(seen: PictureRect, home: PictureRect, at: PictureRect){
-  const sx = at.w / home.w, sy = at.h / home.h;
-  return "inset(" + [(seen.y - home.y) * sy, (home.x + home.w - seen.x - seen.w) * sx,
-    (home.y + home.h - seen.y - seen.h) * sy, (seen.x - home.x) * sx].map(v => Math.max(0, v) + "px").join(" ") + ")";
+// the copy's cut, which keeps it to the part of the card's picture the card
+// shows (cardPictureSeen) as it leaves the card and comes back: two boxes round
+// it, each the layer's size, that cut off what they hold past their edges
+// (#picfull .picfull-cut). the cut's top left corner is the outer box's and its
+// bottom right corner the inner box's, and the copy stands in the inner one.
+// the boxes are only ever slid, and the copy slid and scaled, all three on one
+// time and curve, so the compositor moves the cut on the same frame as the
+// copy's zoom, the page busy or not. a cut animated as the copy's clip-path
+// waited on the page: a frame behind the zoom on every open and close, and for
+// as long as the page was busy, so a strip of the picture went missing as it
+// opened and one landed over the typing row as it closed
+function cardPictureCut(doc: Document){
+  const outer = doc.createElement("div"), inner = doc.createElement("div");
+  outer.className = inner.className = "picfull-cut";
+  outer.appendChild(inner);
+  return [outer, inner];
 }
-const CARD_PICTURE_WHOLE = "inset(0px 0px 0px 0px)";
+// where the layer stands. the cut's boxes stand there where they are not slid,
+// and a cut of the whole layer cuts nothing
+function cardPictureFrame(layer: HTMLElement){
+  const r = layer.getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+// the part two places share, or null where they share none
+function cardPictureMeet(a: PictureRect, b: PictureRect){
+  const l = Math.max(a.x, b.x), t = Math.max(a.y, b.y), r = Math.min(a.x + a.w, b.x + b.w), btm = Math.min(a.y + a.h, b.y + b.h);
+  return r > l && btm > t ? { x: l, y: t, w: r - l, h: btm - t } : null;
+}
+// the transforms that show the copy at `pic` cut to `cut`, a part of the layer
+// at `frame`: the outer box slid to the cut's top left corner, the inner one on
+// to its bottom right, and the copy, placed at `at` in the inner one, slid back
+// by what the two moved it and laid over `pic`. each is a straight blend of its
+// two ends on the way, as the cut and the copy are, so on every frame the cut
+// stands where the copy's zoom has got to
+function cardPictureCutAt(pic: PictureRect, cut: PictureRect, frame: PictureRect, at: PictureRect){
+  const dx = cut.x + cut.w - frame.x - frame.w, dy = cut.y + cut.h - frame.y - frame.h;
+  return ["translate(" + (cut.x - frame.x) + "px, " + (cut.y - frame.y) + "px)",
+    "translate(" + (cut.w - frame.w) + "px, " + (cut.h - frame.h) + "px)",
+    cardPictureOver({ x: pic.x - dx, y: pic.y - dy, w: pic.w, h: pic.h }, at)];
+}
+// the cut's boxes carried from one end to the other on `timing`, with the copy
+// (whose own motion the caller makes on the same timing)
+function cardPictureSlide(z: CardPictureView, ends: string[][], timing: KeyframeAnimationOptions){
+  z.slides = z.cut.map((box, i) => box.animate(ends.map(end => ({ transform: end[i] })), timing));
+}
 // the transform that lays the copy, placed at `to`, over `from`
 function cardPictureOver(from: PictureRect, to: PictureRect){
   return "translate(" + (from.x - to.x) + "px, " + (from.y - to.y) + "px) scale(" +
@@ -987,10 +1029,12 @@ function cardPictureHeld(z: CardPictureView, r: PictureRect){
   return { x: axis(r.x, r.w, box.x, box.w), y: axis(r.y, r.h, box.y, box.h), w: r.w, h: r.h };
 }
 // the motion of the moment run out at once, so a gesture starts from where the
-// copy stands
+// copy stands, and the cut let go, so the copy is cut nowhere
 function cardPictureSettle(z: CardPictureView){
   if (!z.grow) return;
   z.grow.finish(); z.grow.cancel(); z.grow = null;
+  for (const slide of z.slides || []) slide.cancel();
+  z.slides = null;
   z.dim!.finish();
 }
 // the copy at r, there at once or, with `glide`, carried there from where it was
@@ -1156,21 +1200,25 @@ function openCardPicture(img: HTMLImageElement, back: Element | null){
   big.src = img.currentSrc || img.src; big.alt = img.alt; big.draggable = false;
   big.style.borderRadius = win.getComputedStyle(img).borderRadius;
   const from = cardPictureRect(img), seen = from && cardPictureSeen(img);
-  layer.appendChild(big);
+  const cut = cardPictureCut(doc);
+  cut[1].appendChild(big);
+  layer.appendChild(cut[0]);
   layer.classList.add("on");
   cardTopLayer(layer, img);
   const to = cardPictureFit(img.naturalWidth, img.naturalHeight, cardPictureBox(layer));
   cardPicturePlace(big, to);
   img.classList.add("picfull-from");
-  const z: CardPictureView = cardPictureShown = { img, big, layer, veil, to, at: to, back, closing: false,
+  const z: CardPictureView = cardPictureShown = { img, big, layer, veil, cut, to, at: to, back, closing: false,
     touch: null, drag: null, tapped: null };
-  // it stands at full size now; the transform carries it back over the card's
-  // picture, cut to the part of it the card shows, and lets go, which is what
-  // lands it exactly
+  // it stands at full size now; the transforms carry it back over the card's
+  // picture, cut to the part of it the card shows, and let go, which is what
+  // lands it exactly. on the way the cut opens out to the copy's own edges,
+  // which it meets as it lands. a picture the card shows none of is not cut
+  const frame = cardPictureFrame(layer);
+  const ends = [cardPictureCutAt(from || to, seen || frame, frame, to), cardPictureCutAt(to, seen ? to : frame, frame, to)];
   const timing: KeyframeAnimationOptions = { duration: cardPictureStill(win) ? 0 : CARD_PICTURE_MS, easing: CARD_PICTURE_EASE, fill: "both" };
-  z.grow = z.opening = big.animate([
-    { transform: cardPictureOver(from || to, to), clipPath: seen ? cardPictureClip(seen, from, to) : CARD_PICTURE_WHOLE },
-    { transform: "none", clipPath: CARD_PICTURE_WHOLE }], timing);
+  cardPictureSlide(z, ends, timing);
+  z.grow = z.opening = big.animate(ends.map(end => ({ transform: end[2] })), timing);
   z.dim = veil.animate([{ opacity: 0 }, { opacity: CARD_PICTURE_VEIL }], timing);
   win.addEventListener("resize", refitCardPicture);
   return true;
@@ -1201,21 +1249,29 @@ function closeCardPicture(){
   // rest. a picture the card has drawn again since, or keeps out of sight, has
   // no place to come to, and the copy only fades where it is
   const home = cardPictureRect(z.img), seen = home && cardPictureSeen(z.img);
-  // the starting values are read above the cancels, which drop them to the
-  // sheet's. caught halfway out it turns round from where it is, and takes only
-  // the time it has spent getting there
-  const cs = win.getComputedStyle(z.big);
-  const start = { transform: cs.transform, clipPath: cs.clipPath && cs.clipPath !== "none" ? cs.clipPath : CARD_PICTURE_WHOLE, opacity: cs.opacity };
+  // the copy and its cut where the screen shows them now, read above the
+  // cancels, which drop them to where the sheet places them. caught halfway out
+  // it turns round from where it is, and takes only the time it has spent
+  // getting there. the cut sets off from no larger than the copy, so its edge is
+  // the copy's edge all the way back
+  const frame = cardPictureFrame(z.layer);
+  const shown = z.big.getBoundingClientRect(), tl = z.cut[0].getBoundingClientRect(), br = z.cut[1].getBoundingClientRect();
+  const pic = { x: shown.left, y: shown.top, w: shown.width, h: shown.height };
+  const cut = cardPictureMeet({ x: tl.left, y: tl.top, w: br.right - tl.left, h: br.bottom - tl.top }, frame);
+  const start = cardPictureCutAt(pic, cut && cardPictureMeet(cut, pic) || frame, frame, z.at);
+  const opacity = win.getComputedStyle(z.big).opacity;
   const dim = win.getComputedStyle(z.veil).opacity;
   const part = cardPictureTurn(z.grow === z.opening ? z.grow! : null);
   const still = cardPictureStill(win);
   const timing: KeyframeAnimationOptions = { duration: still ? 0 : CARD_PICTURE_MS * part, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow?.cancel(); z.dim!.cancel();
-  z.grow = z.big.animate([start, seen ? { transform: cardPictureOver(home, z.at), clipPath: cardPictureClip(seen, home, z.at), opacity: 1 }
-    : { transform: start.transform, clipPath: start.clipPath, opacity: 0 }], timing);
+  for (const slide of z.slides || []) slide.cancel();
+  const end = seen ? cardPictureCutAt(home, seen, frame, z.at) : start;
+  cardPictureSlide(z, [start, end], timing);
+  z.grow = z.big.animate([{ transform: start[2], opacity }, { transform: end[2], opacity: seen ? 1 : 0 }], timing);
   z.dim = z.veil.animate([{ opacity: dim }, { opacity: 0 }], timing);
   const done = () => {
-    z.big.remove(); z.dim!.cancel();
+    z.cut[0].remove(); z.dim!.cancel();
     z.img.classList.remove("picfull-from");
     z.layer.classList.remove("on");
     cardTopLayerOff(z.layer);
@@ -1842,6 +1898,13 @@ function ticketGreen(b: HostBox){
   if (frozen) greenKept.set(b, on);
   return on;
 }
+
+// a paused ticket: a handoff stopped the card's workers to write what carries their work to a new
+// conversation, which takes the work up by itself. the card stays green, the board holds its work clock
+// still (greenStop) and says since when it is paused (greenPaused), and the pages draw it as a ticket at
+// rest: the working green gone to fine stripes, a softer title, its clock standing beside a pause mark
+// (card-tokens.css). it is a green ticket in every other way, so every working rule stays for it
+function ticketPaused(b: HostBox){ return ticketGreen(b) && (b.greenPaused || 0) > 0; }
 
 // a grey ticket: a message is waiting for the agent to pick it up
 function ticketQueued(b: HostBox){ return queueState(b) === "queued"; }
@@ -3998,7 +4061,7 @@ function projectOrder(state: HostState, projects: string[], lead: string | null)
 // projects. the record still holds the order rows were once dragged into, which
 // the server asks for with every write, but no list reads it: they stand in
 // projectOrder's order. an empty order is a board that has never had a record
-// written, which the board's one-time carry-over (seedTabsOnce) looks for.
+// written.
 const TAB_HOLD = 3000;   // ms a page's own write outranks a poll already in flight
 let tabsHeld: { rec: BoardTabs; until: number } | null = null;     // {rec, until}: this page's write, until a poll carries it back
 function tabRecord(state: HostState | null){
@@ -4068,20 +4131,11 @@ function folderPickerBundle(){
   return folderPickerLoad;
 }
 // the words a refused project is named with, the same on the board and the
-// phone: the server states its refusal and these repeat it in plain words. a
-// duplicate answer with no visible tab of that name means the id collides with
-// a reserved internal lane: older servers refuse those, so the words must not
-// claim the folder is already open
-function projectRefusal(pr: ProjectAnswer | null, st: HostState | null, name: string){
-  let msg = { "body must be a folder under home": "that folder is outside your home folder",
-              "empty name": "that folder has no usable name" }[pr?.error as string]
-          || "could not create that project";
-  if (pr?.error === "duplicate project"){
-    const named = st && allRowsOf(st).some(lane => labelOf(st, lane) === name);
-    msg = named ? "a project named " + name + " is already open"
-                : "that name is reserved right now, the folder can be added after the next server restart";
-  }
-  return msg;
+// phone: the server states its refusal and these repeat it in plain words
+function projectRefusal(pr: ProjectAnswer | null){
+  return { "body must be a folder under home": "that folder is outside your home folder",
+           "empty name": "that folder has no usable name" }[pr?.error as string]
+      || "could not create that project";
 }
 
 // which replies the person has laid eyes on: box id -> how many replies the
@@ -5550,9 +5604,12 @@ function answeredPanel(room: (() => void) | null){
   if (typeof ResizeObserver !== "undefined"){
     panel.answWatch = new ResizeObserver(() => {
       if (fitAnswered(panel) && panel.answRoom) panel.answRoom();
+      sentStop(panel);
     });
     panel.answWatch.observe(panel.querySelector(".answstack")!);
   }
+  // an opened sent bubble's cut is the lane that scrolls, and wears the board's fades
+  panel.querySelector(".answclip")?.addEventListener("scroll", () => sentBands(panel), { passive: true });
   return panel;
 }
 
@@ -5639,7 +5696,10 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   // where the run starts: whatever the cut and its dissolve stand at now, mid
   // run included
   const from = clip.getBoundingClientRect().height;
-  const shadeFrom = answeredShade(panel);
+  let shadeFrom = answeredShade(panel);
+  // an open bubble that showed more below wears its dissolve from the first frame of the cut, so
+  // the last line never flashes to full ink when the mask comes off for the run
+  if (!open && sentLane(panel) && (parseFloat(clip.style.getPropertyValue("--downband")) || 0) > 0) shadeFrom = "1";
   // cutting back: how far the batch's own lane is scrolled, read before
   // anything is laid out again
   const lane = open ? null : answeredLane(panel);
@@ -5665,6 +5725,9 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   panel.classList.toggle("open", open);
   // the column may have been resized while it stood open
   if (!open) fitAnswered(panel);
+  // an opening sent bubble in a large card's foot ends on a whole line of the room it is given,
+  // read before the run is measured so the run lands exactly there
+  if (open) sentStop(panel);
   const still = typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
   const to = clip.getBoundingClientRect().height;
@@ -5680,18 +5743,26 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
     panel.answCut = false;
+    sentBands(panel);
     return;
   }
-  const shadeTo = panel.classList.contains("more") && !open ? "1" : "0";
+  // an opening sent bubble that is still cut (more is past the room) holds its dissolve through
+  // the run, and the mask's foot fade takes over at the landing
+  // the two ends are read on screen and written as the cut's own height, in the sheet's pixels: the Mac
+  // board draws its stage smaller in a short window (1280 by 800 included), and ends written in the
+  // screen's pixels left the run short, so the bubble jumped the rest at its landing
+  const k = sheetScale(clip);
+  const shadeTo = panel.classList.contains("more") && !open ||
+    open && sentLane(panel) && clip.scrollHeight > to / k + 1 ? "1" : "0";
   // the words the lane had scrolled up, held where the reader saw them
   const words = lane === clip ? panel.querySelector(".answstack") : lane ? panel : null;
-  clip.style.height = from + "px";
+  clip.style.height = from / k + "px";
   clip.style.setProperty("--answ-shade", shadeFrom);
   if (words && off) words.style.transform = "translate3d(0, " + (-off) + "px, 0)";
   void clip.offsetWidth;   // the start values land untimed
   panel.answSpan = { from, to, band: null };
   panel.classList.add("motion");
-  clip.style.height = to + "px";
+  clip.style.height = to / k + "px";
   clip.style.setProperty("--answ-shade", shadeTo);
   if (words && off) words.style.transform = "";   // and down to the batch's head on the run
   // the room this run needs in place of what the measuring held, with the
@@ -5713,6 +5784,7 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
     if (seat) trimSlack(seat);
     if (panel.answRoom) panel.answRoom();
     panel.answCut = false;
+    sentBands(panel);
   };
   clip.addEventListener("transitionend", done);
   const timer = setTimeout(done, FOLD_TIMER_MS);
@@ -5775,6 +5847,90 @@ function answeredLane(panel: AnsweredPanel){
   const seat = panel.parentNode as HTMLElement;
   if (seat && seat !== panel.answView && seat.scrollTop > 0) return seat;
   return null;
+}
+
+// whether a panel is a waiting message in a large card's foot, where an opened one gives way
+// inside the seat and its cut is the lane (card-tokens.css, .pendwrap). the small card's seat is
+// the lane there, and has none of this
+function sentLane(panel: AnsweredPanel){
+  return panel.classList.contains("sent") && !!panel.closest && !!panel.closest(".pendwrap");
+}
+
+// where an opened waiting message in a large card's foot ends. the seat may stand as tall as the
+// room under the title, so a message that fits shows whole; a longer one is cut at the foot of the
+// last line that stands whole in the room the seat gives it, written as --sent-stop, so no line is
+// ever sliced, and the lane's fades (sentBands) say there is more. a picture or a row of upload
+// squares counts as one box, and if none fits whole (a picture taller than the room) no stop is
+// written and the fade marks the cut. the room is read again when the card's foot changes size
+// (the seat's own watch, below) and when the column of messages does (answWatch), never on a
+// frame of a run: the stop is the height the run lands on
+function sentStop(panel: AnsweredPanel){
+  const clip = panel.querySelector<HTMLElement>(".answclip");
+  if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
+  const seat = panel.closest<HTMLElement>(".pendwrap")!;
+  if (!panel.roomWatch && typeof ResizeObserver === "function"){
+    // the room: the seat, and the lane itself, since the room it is given moves with what stands
+    // beside it (the agent's sign leaving) while the seat is held at its cap and does not change
+    // size. writing the stop settles in one more read (the same room gives the same stop)
+    panel.roomWatch = new ResizeObserver(() => sentStop(panel));
+    panel.roomWatch.observe(seat);
+    panel.roomWatch.observe(clip);
+  }
+  const had = clip.style.getPropertyValue("--sent-stop");
+  const keep = clip.scrollTop;   // the reader's place, held through the read below
+  clip.style.removeProperty("--sent-stop");   // the room the seat gives it
+  const room = clip.clientHeight;
+  let stop = 0;
+  if (room && clip.scrollHeight > room + 1){
+    const down = clip.scrollTop;
+    const line = parseFloat(getComputedStyle(clip).lineHeight) || 0;
+    for (const box of answeredInk(clip.querySelector(".answstack")!)){
+      if (box.edge) continue;
+      const foot = box.bottom + down;
+      if (foot <= room + .5 && foot > stop) stop = foot;
+    }
+    if (stop < line * 2 - .5 || stop >= room - .5) stop = 0;
+  }
+  const write = stop ? Math.round(stop * 100) / 100 + "px" : "";
+  if (write) clip.style.setProperty("--sent-stop", write);
+  else if (had) clip.style.removeProperty("--sent-stop");
+  if (clip.scrollTop !== keep) clip.scrollTop = keep;
+  sentBands(panel);
+}
+// the fades of an opened sent bubble's lane, the board's own pair
+function sentBands(panel: AnsweredPanel){
+  const clip = panel.querySelector<HTMLElement>(".answclip");
+  if (!clip || !sentLane(panel) || !panel.classList.contains("open") || panel.classList.contains("motion")) return;
+  laneBands(clip);
+}
+
+// the ticket list's two bands for any lane that scrolls (tickBands): --upband is how far it has
+// scrolled and --downband how far it still can, each in whole pixels and capped at one line of the
+// panel's type (--answ-line), written on the lane itself, only when it changes. a remainder of a
+// pixel or less is none: the phone's heights are fractional, and a 1px fold between the lane and
+// its words is not more below. this feeds a mask and nothing else
+function laneBands(lane: BandLane){
+  // one line of the panel's type in pixels: the cut's own line height (--answ-line is a calc
+  // the browser leaves as text), read off the first cut a seat holds
+  const probe = lane.classList.contains("answclip") ? lane : lane.querySelector(".answclip") || lane;
+  const fade = parseFloat(getComputedStyle(probe).lineHeight) || 0;
+  const rest = lane.scrollHeight - lane.clientHeight - lane.scrollTop;
+  const up = lane.scrollTop > 1 ? Math.min(Math.round(lane.scrollTop), fade) : 0;
+  const down = rest > 1 ? Math.min(Math.round(rest), fade) : 0;
+  if (up !== lane.bandUp){ lane.bandUp = up; lane.style.setProperty("--upband", up + "px"); }
+  if (down !== lane.bandDown){ lane.bandDown = down; lane.style.setProperty("--downband", down + "px"); }
+}
+// a seat that is itself the lane (the small card's two seats): its bands are read on its scroll,
+// when it changes size and when what it holds changes (a panel opening or being cut back)
+function armLaneBands(lane: BandLane){
+  if (lane.bandArmed) return;
+  lane.bandArmed = true;
+  const read = () => laneBands(lane);
+  lane.addEventListener("scroll", read, { passive: true });
+  if (typeof ResizeObserver === "function") new ResizeObserver(read).observe(lane);
+  if (typeof MutationObserver === "function")
+    new MutationObserver(read).observe(lane, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  read();
 }
 
 // the room held under the answer while a panel over it is cut back, written on
@@ -5848,6 +6004,14 @@ function answeredText(m: PanelMessage | null, put?: { at: number; sign: string }
   return m && m.pend ? pendText(m.pend, words) : words;
 }
 
+// how many of the screen's pixels one of the sheet's own is drawn as: the Mac board scales its whole
+// stage to the window, so a size read on screen is that scale of the one the sheet lays out. 1 where
+// the two agree within half a pixel across the element's width
+function sheetScale(el: Element, frame: DOMRect = el.getBoundingClientRect()){
+  const sheet = parseFloat(getComputedStyle(el).width);
+  return sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
+}
+
 // where the batch has ink: one box per line of text that has something on it,
 // and one per picture, player or rule, each measured down from the top of the
 // column of messages and stood on the whole line it sits in rather than on its
@@ -5857,19 +6021,25 @@ function answeredText(m: PanelMessage | null, put?: { at: number; sign: string }
 // picture's own, so the letters of a square's label are never read as the
 // bubble's words. the row at the head of the bubble's first message is marked,
 // and its box runs on over the space under it: everything under the row starts
-// where that box ends, and the preview is counted from there (fitAnswered)
+// where that box ends, and the preview is counted from there (fitAnswered).
+// a code block that is all the bubble holds is one box, its whole
+// own, marked as its edge: it says only how far down the bubble stands,
+// padding, label and all, so such a block whose words fit the cut is always shown
+// whole. a one-line block's words are no ink at all (a label over the line would
+// take it for a long batch); a longer block's words are ink as any text's are, so
+// a block that runs past the cut folds like any text of that height
 function answeredInk(stack: Element){
   // measured from the cut's own top, not the stack's: a space above the first line (an attachment's
   // margin, which runs out through the stack) is inside the cut and takes its share of its height
   const cut = stack.closest(".answclip") || stack;
   const frame = cut.getBoundingClientRect();
   const top = frame.top;
-  // and in the sheet's own pixels, the ones its cut and its lines are counted in: the Mac board scales
-  // its whole stage to the window, and the screen's pixels are that scale of the sheet's
-  const sheet = parseFloat(getComputedStyle(cut).width);
-  const scale = sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
+  // and in the sheet's own pixels, the ones its cut and its lines are counted in
+  const scale = sheetScale(cut, frame);
   const range = document.createRange();
-  const boxes: { top: number; bottom: number; text?: boolean; head?: boolean }[] = [];
+  const boxes: { top: number; bottom: number; text?: boolean; head?: boolean; edge?: boolean }[] = [];
+  const wraps = stack.querySelectorAll(".codeblockwrap");
+  const soleBlock = wraps.length === 1 && (stack.textContent || "").trim() === (wraps[0].textContent || "").trim();
   const walk: (node: Node) => void = node => {
     for (const child of node.childNodes as NodeListOf<ChildNode & MaybeElement>){
       if (child.nodeType === 3){
@@ -5887,6 +6057,15 @@ function answeredInk(stack: Element){
           const head = !!stack.firstElementChild && stack.firstElementChild.firstElementChild === child;
           const air = head ? parseFloat(getComputedStyle(child as Element).marginBottom) || 0 : 0;
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale + air, head });
+        } else if (child.classList!.contains("codeblockwrap") && soleBlock){
+          // a bubble of nothing but one code block stands as tall as the block, its own padding and all, when
+          // its words fit the cut: the words alone would leave the bubble cut at the last line, short of the
+          // block's lower edge, and a label over a one-line block, at a small text size, would take it for a
+          // long batch. a block of more lines gives its words as ink too, so one whose words run past the cut
+          // is a long batch and folds like any text of that height
+          const r = child.getBoundingClientRect!();
+          if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale, edge: true });
+          if (child.getAttribute!("data-lines") !== "1") walk(child);
         } else if (ANSWERED_SEEN.has(child.tagName!.toUpperCase())){
           const r = child.getBoundingClientRect!();
           if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale });
@@ -5941,7 +6120,11 @@ function fitAnswered(panel: AnsweredPanel){
   // and the sheet's cut, which knows nothing of the row, is read off its own height and moved down by it
   const head = whole.find(box => box.head);
   const base = head ? head.bottom : 0;
-  const ink = head ? whole.filter(box => !box.head).map(box => ({ ...box, top: box.top - base, bottom: box.bottom - base })) : whole;
+  const laid = head ? whole.filter(box => !box.head).map(box => ({ ...box, top: box.top - base, bottom: box.bottom - base })) : whole;
+  // a lone code block's edge (answeredInk) is no ink: it only stands the bubble down to the block's
+  // lower edge
+  const ink = laid.filter(box => !box.edge);
+  const edge = laid.reduce((low, box) => box.edge ? Math.max(low, box.bottom) : low, 0);
   const sheetCut = () => base ? Math.round(parseFloat(getComputedStyle(clip).maxHeight)) || cut : clip.clientHeight;
   if (base) cut = sheetCut();
   // the second line is blank when no ink stands across the middle of it and
@@ -5976,12 +6159,14 @@ function fitAnswered(panel: AnsweredPanel){
     if (!through) stop = above;
     else if (sliced.length)
       stop = sliced.some(box => box.top > cut - line / 2 + 1) ? above : Math.max(...sliced.map(box => box.bottom));
-  } else if (end && Math.abs(end - cut) > 1) stop = end;
+  }
+  const foot = Math.max(end, edge);
+  if (!more && foot && Math.abs(foot - cut) > 1) stop = foot;
   // under a row of squares the sheet's cut cannot stand where it is, so the stop is always written, in
   // the bubble's own pixels, with the row's foot in --answ-head for the rings of a picture drawn under it
   // (card-tokens.css). a bubble that fits is shown to the foot of its words, and a row of squares with no
   // words under it is shown whole
-  if (base) stop = more ? base + (stop || cut) : end ? base + end : 0;
+  if (base) stop = more ? base + (stop || cut) : foot ? base + foot : 0;
   if (base && !stop) clip.style.setProperty("--answ-stop", "none");
   else if (stop) clip.style.setProperty("--answ-stop", Math.round(stop * 100) / 100 + "px");
   if (base) clip.style.setProperty("--answ-head", Math.round(base * 100) / 100 + "px");
@@ -6536,6 +6721,7 @@ function dropAnswered(el: Partial<CardParts>, room: (() => void) | null){
   if (!el || !el.answ) return;
   el.answ.answRun = (el.answ.answRun || 0) + 1;   // a run still going lands on nothing
   if (el.answ.answWatch) el.answ.answWatch.disconnect();
+  if (el.answ.roomWatch) el.answ.roomWatch.disconnect();
   el.answ.remove();
   el.answ = null;
   el.answId = null;
@@ -6972,6 +7158,11 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     if (going !== was) Object.assign(going.style, { height:tall(was) + "px", overflow:"hidden" });
     go(stackOf(was), [{ transform:"translateY(0px)" }, { transform:"translateY(" + -way + "px)" }]);
     go(stackOf(now), [{ transform:"translateY(" + way + "px)" }, { transform:"translateY(0px)" }]);
+    // the arrow stays out of the roll: the bubble has one, and it is now's, as in the roll word by
+    // word below, where was is hidden whole. was kept its own, so a bubble cut on both sides of a
+    // change in width (a picture, then its words) showed two arrows side by side
+    const foot = was.querySelector<HTMLElement>(".answfoot");
+    if (foot) foot.style.visibility = "hidden";
     return { runs, total:length };
   }
   const pin = (copy: HTMLElement, words: SentRollWord[]) => {
@@ -8432,6 +8623,7 @@ function sentBubble(el: Partial<CardParts>, room: (() => void) | null){
 function sentDropPanel(panel: AnsweredPanel){
   panel.answRun = (panel.answRun || 0) + 1;   // a run still going lands on nothing
   if (panel.answWatch) panel.answWatch.disconnect();
+  if (panel.roomWatch) panel.roomWatch.disconnect();
   panel.remove();
 }
 
@@ -8610,14 +8802,18 @@ function sentReword(el: Partial<CardParts>, panel: SentBubble, was: SentRewordFr
       else sentCoalesce(el);
     }
   };
-  // the bubble is itself again the frame after the run's last one is drawn
+  // the bubble is itself again the frame after the run's last one is drawn.
+  // WebKit gives a run's time rounded to the microsecond, so a run whose length
+  // has more places than that can stop a hair short of it: there the time
+  // alone never reached the end, and the layer stood over the bubble for good.
+  // a run that has finished has ended
   const clock = runs[0];
   const step = () => {
     raf = 0;
     if (over) return;
     if (!panel.isConnected || stillMotion()){ land(); return; }
     const t = typeof clock.currentTime === "number" ? clock.currentTime : 0;
-    raf = requestAnimationFrame(t >= ink.total ? land : step);
+    raf = requestAnimationFrame(t >= ink.total || clock.playState === "finished" ? land : step);
   };
   raf = requestAnimationFrame(step);
 }
@@ -9871,72 +10067,6 @@ const CARD_MOTION = ".answered:is(.motion, .sentflight, .coalesce, .markin, .mar
 function cardsMoving(){
   return typeof document !== "undefined" && typeof document.querySelector === "function" &&
     !!(document.querySelector(CARD_MOTION) || document.querySelector(".turnsheet"));
-}
-
-// ---- a still copy, for the fade between projects ---------------------------------------
-// both pages fade the project being left out over the one arriving, and the
-// one being left is the same set of boxes the new one is drawn into, so what
-// fades out is a copy of it taken just before the switch. a copy keeps the
-// markup and none of what lives beside it, so the typed text and a drawing are
-// carried over by hand, and the scroll is carried once the copy is on the
-// page (settle). a framed page is left out, since a copy would load and run
-// it a second time, and a player is told not to fetch or play anything. the
-// copy takes no click, no key and no focus. noIds takes every id off it, for
-// a copy that stands somewhere the page's own ids could find it.
-// leave names elements inside it that are not drawn, which the copy leaves
-// out with all they hold. the board passes its hidden cards: on a board of a
-// thousand cards they are nearly every element of the stage, and copying them
-// and reading each one's scroll was most of a switch's time. only the boxes on
-// the way down to a left-out element are copied one level at a time; every
-// other part is copied whole in one call, as before
-function stillCopy(el: TaggedElement, { noIds = false, leave = null }: { noIds?: boolean; leave?: Iterable<Node> | null } = {}){
-  const out = new Set(leave || []), open = new Set();
-  for (const n of out){
-    const way = [];
-    let p = n.parentNode;
-    while (p && p !== el && !open.has(p)){ way.push(p); p = p.parentNode; }
-    if (!p) continue;   // not inside el: nothing of it is in the copy anyway
-    open.add(el);
-    for (const w of way) open.add(w);
-  }
-  // live and dup are the copied elements and their copies, in the same order
-  const live: TaggedElement[] = [], dup: TaggedElement[] = [], scrolls: [TaggedElement, number, number][] = [];
-  const copyOf: (node: TaggedElement) => TaggedElement = node => {
-    if (!open.has(node)){
-      const b = node.cloneNode(true) as TaggedElement;
-      if (node.nodeType === 1){
-        live.push(node); dup.push(b);
-        for (const x of node.querySelectorAll<TaggedElement>("*")) live.push(x);
-        for (const x of b.querySelectorAll<TaggedElement>("*")) dup.push(x);
-      }
-      return b;
-    }
-    const b = node.cloneNode(false) as TaggedElement;
-    live.push(node); dup.push(b);
-    for (let c = node.firstChild; c; c = c.nextSibling) if (!out.has(c)) b.appendChild(copyOf(c as TaggedElement));
-    return b;
-  };
-  const copy = copyOf(el) as TaggedElement;
-  copy.inert = true;
-  copy.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < live.length; i++){
-    const a = live[i], b = dup[i];
-    if (a.scrollTop || a.scrollLeft) scrolls.push([b, a.scrollTop, a.scrollLeft]);
-    if (noIds) b.removeAttribute("id");
-    if (a.tagName === "TEXTAREA" || a.tagName === "INPUT"){ b.value = a.value; b.checked = a.checked; }
-    else if (a.tagName === "CANVAS"){ try { b.getContext!("2d")!.drawImage(a as HTMLCanvasElement, 0, 0); } catch (err) {} }
-    else if (a.tagName === "IFRAME"){
-      const stub = document.createElement("div");
-      stub.className = b.className;
-      stub.style.cssText = b.style.cssText;
-      b.replaceWith(stub);
-    } else if (a.tagName === "VIDEO" || a.tagName === "AUDIO"){
-      b.removeAttribute("autoplay");
-      b.preload = "none";
-      b.muted = true;
-    }
-  }
-  return { copy, settle(){ for (const [n, top, left] of scrolls){ n.scrollTop = top; n.scrollLeft = left; } } };
 }
 
 // ---- the page turn -----------------------------------------------------------------------
@@ -12291,17 +12421,46 @@ function makeCardSpinner(){
   spin.dataset.f = SPIN_FRAMES[0];
   return spin;
 }
-function setCardSpinner(spin: HTMLElement | null, on: boolean){
-  if (!spin || spin.classList.contains("on") === on) return;
-  if (on){
-    const id = spinCardId(spin);
-    if (id) cardPaint(spin, spinGlyph(id));
-    spinCards.add(spin);
-  } else spinCards.delete(spin);
+// the class a paused ticket's fades run by (.pausing, .waking), taken off again once they have run
+const pauseTimers = new WeakMap<Element, number>();
+function pauseMotion(el: Element, kind: "pausing" | "waking", ms: number){
+  const running = pauseTimers.get(el);
+  if (running) clearTimeout(running);
+  el.classList.remove("pausing", "waking");
+  el.classList.add(kind);
+  pauseTimers.set(el, setTimeout(() => {
+    pauseTimers.delete(el);
+    el.classList.remove(kind);
+  }, ms));
+}
+// a paused ticket's fades take longest on the title and the clock, which turn to the softer ink over 780 ms
+// after 273 ms, so the class stays a little longer than that
+const PAUSE_ROW_MS = 1200;
+function pauseRowMotion(row: Element, kind: "pausing" | "waking"){
+  if (!stillMotion()) pauseMotion(row, kind, PAUSE_ROW_MS);
+}
+// a paused card's clock stands still in a pale green (card-tokens.css, .paused), with no mark beside it: the
+// pale digits alone show the pause, and a pause or a wake is a cut of colour, so nothing in the bar moves or
+// changes width. a clock that goes out keeps its pale as it fades. the screen reader says "Paused" where the
+// clock said "working"
+function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
+  if (!spin) return;
+  const wasOn = spin.classList.contains("on"), wasPaused = spin.classList.contains("paused");
+  const pause = on ? paused : wasOn && wasPaused;
+  if (wasOn === on && wasPaused === pause) return;
+  if (wasOn !== on){
+    if (on){
+      const id = spinCardId(spin);
+      if (id) cardPaint(spin, spinGlyph(id));
+      spinCards.add(spin);
+    } else spinCards.delete(spin);
+  }
   // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
   const turn = () => {
     spin.classList.toggle("on", on);
     spin.setAttribute("aria-hidden", on ? "false" : "true");
+    spin.classList.toggle("paused", pause);
+    spin.setAttribute("aria-label", pause ? "Paused" : "working");
   };
   if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
 }
@@ -12954,7 +13113,7 @@ const AGENT_SIGN_IN_WORDS = {
   signIn: "Sign in",                                       // drafts: the button, the states, the line
   turnOn: "Turn on",                                       // the button of an agent that is signed in but not used by the board
   notSignedIn: "Not signed in",                            // for a page with no app
-  signedIn: { claude: "Signed in with your Claude account", codex: "Signed in with your ChatGPT account" } as Record<string, string>,
+  signedIn: "Signed in",                                   // the same line for every agent: the row names it
   noApp: "Sign in from Settings in the Facilitator app on your Mac.",
   // setup's approved lines (SIGN_IN_WORDS in the app's pure/setup.js; a test keeps these equal)
   codexApiKey: "Codex is signed in with an API key. Facilitator needs your ChatGPT account.",
@@ -12969,7 +13128,7 @@ const AGENT_SIGN_IN_WORDS = {
 // the line a row shows for an agent's state, and whether it starts with the tick (signed in)
 function agentSignInLine(name: string, state: string){
   const w = AGENT_SIGN_IN_WORDS;
-  if (state === "ok") return { tick: true, text: w.signedIn[name] || w.signedIn.claude };
+  if (state === "ok") return { tick: true, text: w.signedIn };
   if (state === "api-key" && name === "codex") return { tick: false, text: w.codexApiKey };
   if (state === "other-way") return { tick: false, text: name === "codex" ? w.codexOtherWay : w.claudeOtherWay };
   if (state === "unread") return { tick: false, text: w.unread };
@@ -13951,7 +14110,7 @@ function feedbackOverlay(host: HTMLElement, row: Element, opts: OverlayHooks){
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
   const title = row.querySelector(".setlabel span");
-  sheet.setAttribute("aria-label", title ? title.textContent : "Share Feedback");
+  sheet.setAttribute("aria-label", title ? title.textContent : "Send feedback");
   // a press on bare glass leaves focus on the sheet, so Escape still reaches the veil
   sheet.tabIndex = -1;
   const pane = h("div", "sp-pane on");
@@ -15805,8 +15964,8 @@ function projectRoute(folder: ChosenFolder){
 // a refused folder in plain words: a server answers in plain words already
 // (its link down, its folder outside its home), this Mac's by projectRefusal
 function folderRefusal(pr: ProjectAnswer | null, state: HostState | null, folder: ChosenFolder){
-  if (folder.machine && folder.machine !== "this" && pr && pr.error && pr.error !== "duplicate project") return pr.error;
-  return projectRefusal(pr, state, folder.name);
+  if (folder.machine && folder.machine !== "this" && pr && pr.error) return pr.error;
+  return projectRefusal(pr);
 }
 // the folder a project row shows: a server's project as the server's name and
 // its path there, name:/path
@@ -16887,7 +17046,6 @@ function updateLookLine(answer: UpdateLookAnswer | null | undefined): string{
 // way to a button that opens the Login Items pane, as the menus' item does; a copy that never registers
 // (a test or scratch run) shows the switch greyed out. the row is there only where the app's bridge
 // has the call: a browser has no app to log in. a late answer never puts back what a later one has shown
-const LOGIN_HELP = "Starts Facilitator when you log in to your Mac.";
 const LOGIN_WAITING = "macOS is waiting for you to allow Facilitator.";
 function loginRow(opts: LoginRowOptions): LoginRowApi{
   const { row, input, allow, note, login } = opts;
@@ -16901,7 +17059,7 @@ function loginRow(opts: LoginRowOptions): LoginRowApi{
     input.disabled = item.action === "skip";
     input.hidden = waiting;
     allow.hidden = !waiting;
-    note.textContent = waiting ? LOGIN_WAITING : LOGIN_HELP;
+    note.textContent = waiting ? LOGIN_WAITING : "";
   }
   async function ask(call: (bridge: AppLoginBridge) => Promise<AppLoginItem | null>){
     if (!login) return;

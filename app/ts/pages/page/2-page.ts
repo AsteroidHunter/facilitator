@@ -1,6 +1,6 @@
 
 // the board's own settings, shared with the board page: box places and sizes,
-// the background colour, the outline's width and the task headings below,
+// the outline's width and the task headings below,
 // kept beside the board by board-settings.js. It reads and writes the way
 // localStorage does; a page served without that file uses this browser's own
 const settingsStore: SettingsStore = globalThis.boardSettings || localStorage;
@@ -373,19 +373,10 @@ document.getElementById("npstart")!.addEventListener("click", async () => {
     // a server answers its refusal in plain words already
     if (server && !px?.ok && pr?.error){ projNote(pr.error); return; }
     if (!px?.ok || !pr?.id){
-      // the server states its refusal; the note repeats it in plain words.
-      // a duplicate answer with no visible tab of that name means the id
-      // collides with a reserved internal lane: older servers refuse those,
-      // so the note must not claim the folder is already open
-      let msg = { "body must be a folder under home": "that folder is outside your home folder",
-                  "empty name": "that folder has no usable name" }[pr?.error as string]
-              || "could not create that project";
-      if (pr?.error === "duplicate project"){
-        const named = lastState && rowsOf(lastState).some(lane => labelOf(lastState!, lane) === name);
-        msg = named ? "a project named " + name + " is already open"
-                    : "that name is reserved right now, the folder can be added after the next server restart";
-      }
-      projNote(msg);
+      // the server states its refusal; the note repeats it in plain words
+      projNote({ "body must be a folder under home": "that folder is outside your home folder",
+                 "empty name": "that folder has no usable name" }[pr?.error as string]
+             || "could not create that project");
       return;
     }
     endDraft();
@@ -1146,9 +1137,6 @@ function tickClock(){
     document.getElementById("dn-time")!.textContent = time;
     document.getElementById("dn-date")!.textContent = date;
   }
-  // the document view's bar clock; the element is hidden in the board view
-  const dc = document.getElementById("docclock");
-  if (dc) dc.textContent = hr + ":" + String(n.getMinutes()).padStart(2, "0") + " " + ap;
 }
 
 // ---- workspaces and the trio (rail / goal box / task box) -----------------
@@ -1916,15 +1904,9 @@ document.getElementById("nright")!.addEventListener("click", () => nav(1, 0));
 document.getElementById("nup")!.addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown")!.addEventListener("click", () => nav(0, 1));
 
-{
-  const pick = document.getElementById<HTMLInputElement>("bgpick")!;
-  const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
-  if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
-  pick.addEventListener("input", () => {
-    document.body.style.setProperty("--paper", pick.value);
-    settingsStore.setItem("bgcolor", pick.value);
-  });
-}
+// the page's paper is one colour for every board, BACKGROUND_DEFAULT in server.py, which
+// /board-settings.js writes in front of the store. nothing on a board chooses it any more
+if (globalThis.BOARD_BGCOLOR_DEFAULT) document.body.style.setProperty("--paper", globalThis.BOARD_BGCOLOR_DEFAULT);
 
 // resizable outline: drag the grip, clamped, remembered
 {

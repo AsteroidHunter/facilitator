@@ -183,7 +183,7 @@ test("a card deleted for good takes its links both ways with it", async () => {
   await post(`/link?from=${a}&to=${gone}&agent=claude`);
   await post(`/link?from=${a}&to=${b}&agent=claude`);
   await post(`/link?from=${gone}&to=${b}&agent=claude`);
-  assert.equal((await post(`/delete?box=${gone}`)).action, "deleted");
+  assert.equal((await post(`/close?box=${gone}`)).action, "deleted");
   assert.deepEqual(ids((await links(a)).links), [b]);
   assert.deepEqual(ids((await links(b)).backlinks), [a]);
   assert.deepEqual((await card(a)).links!.map(l => l.to), [b], "the link to it is gone from the saved card");

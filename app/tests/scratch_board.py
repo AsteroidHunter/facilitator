@@ -26,6 +26,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -81,6 +82,54 @@ def free_pair():
             except OSError:
                 continue
         return port
+
+
+def answering(port=0):
+    """Something on port of this machine (0: a free one) that answers each connection by closing it, as an agent's
+    own server answers: the operator's network check (lanes.reachable) counts an answer, not an open connection
+    alone. (the port, a function that stops it)."""
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("127.0.0.1", port))
+    server.listen(5)
+    server.settimeout(0.2)
+    done = threading.Event()
+
+    def serve():
+        while not done.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            conn.close()
+        server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+
+    def stop():
+        done.set()
+        thread.join(2)
+    return server.getsockname()[1], stop
+
+
+def operator_log_files(folder):
+    """The files of an operator's log in its folder, oldest first: a file for each day,
+    operator-YYYYMMDD.log, and operator-YYYYMMDD.1.log and on for a second the same day."""
+    found = [(m.group(1), int(m.group(2) or 0), name) for name, m in
+             ((name, re.fullmatch(r"operator-(\d{8})(?:\.(\d+))?\.log", name)) for name in os.listdir(str(folder))) if m]
+    return [Path(folder) / name for _, _, name in sorted(found)]
+
+
+def operator_log(folder):
+    """What the operator wrote in its log, all its files in order as one text; empty when it wrote none or
+    the folder is not there. The operator.log an operator of before the files of days wrote is not read."""
+    try:
+        return "".join(p.read_text() for p in operator_log_files(folder))
+    except OSError:
+        return ""
 
 
 def until(check, seconds=20.0):
@@ -246,17 +295,27 @@ class ScratchBoard:
 class WindowBoard(ScratchBoard):
     """The scratch board with its lock on. A page (page=True) is the board's
     window: the window cookie and its own origin; anything else is an agent
-    with the board's key. The cookie's hash is put in the window keys file before
-    the board starts, as the app's board guard does."""
+    with the board's key. The cookie's hash is put in the window keys file once
+    the board is up, as the app's board guard does at each ready: the board lets
+    go of every cookie it held when it starts, and reads the file again for one
+    it does not hold."""
 
     def __init__(self, root):
         super().__init__(root)
         self.value = secrets.token_urlsafe(32)
 
     def start(self):
-        (self.data / "window-keys.json").write_text(json.dumps({"keys": [
-            {"hash": hashlib.sha256(self.value.encode("latin-1")).hexdigest(), "made": int(time.time())}]}))
         super().start()
+        self.let_window_in()
+
+    def let_window_in(self):
+        """The window's cookie's hash written whole into the keys file, as the
+        board's command writes it."""
+        keys = self.data / "window-keys.json"
+        tmp = keys.with_name(keys.name + ".tmp")
+        tmp.write_text(json.dumps({"keys": [
+            {"hash": hashlib.sha256(self.value.encode("latin-1")).hexdigest(), "made": int(time.time())}]}))
+        os.replace(tmp, keys)
 
     def key(self):
         try:
