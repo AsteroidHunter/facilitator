@@ -1472,7 +1472,8 @@ class Handoff(unittest.TestCase):
         # person's frontmatter linking the folder's list of docs
         asked = self.handoff_prompts()
         self.assertEqual(asked, [lanes.cards.handoff_text(75, agent_names.HANDOFF_DEFAULT, str(self.skill), str(doc),
-                                                          time.strftime("%Y%m%d", at), name=name)])
+                                                          time.strftime("%Y%m%d", at), name=name,
+                                                          lessons=(str(handoffs / lanes.LESSONS), None, 0))])
         # the writer is told its code name, and to name itself as the doc's author and others by theirs
         self.assertIn("Your code name is haiku-default-irm-06-1. Name yourself by it as the author in the doc's description, "
                       "and name earlier conversations and workers by their code names", asked[0])
@@ -1483,7 +1484,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts(), {**before, card: 1})
         self.assertEqual(self.said(mine, "asked the agent of lane %s to write its handoff doc by Facilitator's handoff "
                                          "instructions (try 1)" % lane), 1)
-        self.assertEqual(self.said(mine, "the agent of lane %s wrote its handoff doc (%s, %d bytes)"
+        self.assertEqual(self.said(mine, "the agent of lane %s wrote its handoff doc (%s, %d bytes; no lessons file yet)"
                                    % (lane, doc.name, len(DOC.encode()))), 1)
         self.assertEqual(self.said(mine, "auto mode blocked 1 step(s) in the handoff turn of lane %s" % lane), 1)
         self.assertEqual(len(self.handoff_prompts()), 1)

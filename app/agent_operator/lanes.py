@@ -328,7 +328,8 @@ it (moved_off). One that is off gets the mark alone. The lane's next card or
 reminder then starts a new conversation, on the agent the record names unless
 the agent model setting asks for the other one, model, mode and effort set up
 as for any new one, and its first message is what the agent is (INTRO),
-PREVIOUS_LINE, the text, then the card. After a restart the text is read from doc; with neither, the mark is
+PREVIOUS_LINE, the text, the project's lessons file (the folder's lessons.md: its text with its word count and
+path, or a line saying there is none yet and where to make it; Orchestrator._lead), then the card. After a restart the text is read from doc; with neither, the mark is
 cleared, with a line in the log, and the lane goes on with its conversation. The
 record stays on the previous conversation (its session, name, model, effort and
 past_sessions as they were) until a turn of the new one ends well, with
@@ -538,7 +539,12 @@ turn tells the conversation its code name, that the new conversation is given
 only the doc it writes and none of the project's earlier ones, which stay in the
 folder (cards.HANDOFF_EARLIER), asks for exactly that file and for
 the person's frontmatter with [[handover]] in its links (cards.handoff_text),
-and only that file counts. No handoff starts, with a line in the log once each
+and only that file counts. The folder also holds the project's lessons file (lessons.md, LESSONS, 0600):
+the person's complaints about how the agent works, understood with their intent and not in their words, which
+the agent revises each time the person corrects it, and at most cards.LESSONS_WORDS words. The handoff message
+gives its text and word count (_lessons_file; the operator never cuts or refuses it, and a file it cannot read
+is none), the instructions have the writer bring it up to date first and end the doc with a "## Lessons"
+section copying it, and the log line of a kept doc says its word count. No handoff starts, with a line in the log once each
 time the conversation becomes due, and with one line the project's next reply
 ends with, once (cards.NO_HANDOFF_LINE, through the agent's Notice), when the
 agent was not given the folder (one that
@@ -1442,6 +1448,9 @@ HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn u
 HANDOFF_INSTRUCTIONS = "handoff-instructions.md"   # Facilitator's own handoff instructions, in the operator's folder
 HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane for its project's handoff docs
                                 # (handoff_folder), which can hold more of the project's files later
+LESSONS = "lessons.md"          # in each lane's handoffs folder: the project's lessons file, the person's complaints about how
+                                # the agent works understood with their intent, which the agent keeps up to date each
+                                # time (cards.LESSONS_WORDS words at most); no handoff, list or note name is it
 HANDOFF_MOC = "handover.md"     # in each lane's handoffs folder: the list of its handoff docs (handoff_folder,
                                 # list_doc), the map of content each doc's frontmatter links as [[handover]]
 HANDOFF_MOC_MOST = 1024 * 1024  # bytes of the largest handover.md a line is added to
@@ -3507,7 +3516,8 @@ class Orchestrator:
     def _lead(self, intro):
         """(the lines to put above the next card, what to record as told): what
         the agent is, with its code name, when intro says it is not told yet
-        (intro_text, then the handoff's line and text); else, from the record's
+        (intro_text, then the handoff's line and text, then the project's lessons
+        file, when the agent was given the handoffs folder); else, from the record's
         told ({name, day}), the code names given in a line, a rename, or a new
         day's date code, each only once (TOLD_NAMES, TOLD_RENAMED, TOLD_DAY).
         (None, None) when it was told it all."""
@@ -3518,6 +3528,8 @@ class Orchestrator:
             text = intro_text(self.project, self.lane, name, day)
             if previous is not None:
                 text += "\n\n" + previous_line(was) + "\n\n" + previous.strip()
+            if self.handoffs is not None:
+                text += "\n\n" + cards.lessons_standing(*_lessons_file(self.handoffs))
             return text, told
         known = self._own().get("told")
         if not (isinstance(known, dict) and isinstance(known.get("name"), str) and isinstance(known.get("day"), str)):
@@ -6277,7 +6289,8 @@ class Orchestrator:
         tag = _HandoffTurn("handoff")
         try:
             turn = self.client.start_prompt(cards.handoff_text(filled, percent, instructions, path, _day(now()), left,
-                                                               name=self.name), tag=tag)
+                                                               name=self.name, lessons=_lessons_file(handoffs)),
+                                           tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, tries, "the turn could not be sent (%s)" % _short(problem))
             self._fail(str(problem))
@@ -6313,9 +6326,10 @@ class Orchestrator:
         with self._handoff_lock:
             self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": tries,
                                       **({"notes": notes} if notes else {})})     # the notes wake the new conversation
-        self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes) in the project's handoffs folder"
-                        % (self.lane, os.path.basename(path), len(text.encode("utf-8"))))
+        self.owner.note("the agent of lane %s wrote its handoff doc (%s, %d bytes; %s) in the project's handoffs folder"
+                        % (self.lane, os.path.basename(path), len(text.encode("utf-8")), _words_note(handoffs)))
         _owner_only(path)
+        _owner_only(os.path.join(handoffs, LESSONS))     # the lessons file is this account's alone too
         for one in notes:
             _owner_only(one["path"])        # the notes it names are this account's alone too
         self.owner.list_doc(self.lane, path)
@@ -6359,7 +6373,8 @@ class Orchestrator:
         tag = _HandoffTurn("switch")
         try:
             turn = self.client.start_prompt(cards.switch_text(label, instructions, path, _day(now()), left,
-                                                              name=self.name), tag=tag)
+                                                              name=self.name, lessons=_lessons_file(handoffs)),
+                                          tag=tag)
         except acp.AcpError as problem:
             self._handoff_cut(since, 1, "the turn could not be sent (%s)" % _short(problem))
             self._fail(str(problem))
@@ -6395,10 +6410,11 @@ class Orchestrator:
         with self._handoff_lock:
             self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": 1,
                                       "switch": agent})
-        self.owner.note("the agent of lane %s wrote its handoff doc for the switch to %s (%s, %d bytes) in the "
+        self.owner.note("the agent of lane %s wrote its handoff doc for the switch to %s (%s, %d bytes; %s) in the "
                         "project's handoffs folder" % (self.lane, label, os.path.basename(path),
-                                                       len(text.encode("utf-8"))))
+                                                       len(text.encode("utf-8")), _words_note(handoffs)))
         _owner_only(path)
+        _owner_only(os.path.join(handoffs, LESSONS))     # the lessons file is this account's alone too
         for one in notes:
             _owner_only(one["path"])        # the notes it names are this account's alone too
         self.owner.list_doc(self.lane, path)
@@ -7610,7 +7626,7 @@ class _Helper(Orchestrator):
         old_label = old_entry.get("label") or old.get("agent")
         text = cards.separate_text(old_label, entry.get("label") or self.agent, old_entry.get("plan") or old_label,
                                    words, old.get("name"), transcript, size, lines, partial, instructions, path,
-                                   _day(now()))
+                                   _day(now()), lessons=_lessons_file(handoffs))
         self.owner.note("asked a separate %s agent to write the handoff doc of lane %s from its saved conversation, "
                         "by Facilitator's handoff instructions" % (self._label(table), self.lane))
         tag = _HandoffTurn("helper")
@@ -8192,6 +8208,22 @@ def _handoff_doc(path):
     if not text.strip():
         return None, "its file is empty"
     return text, None
+
+
+def _lessons_file(folder):
+    """(the path of the project's lessons file in the handoffs folder folder, its text, its word count): the text
+    and count are None and 0 when there is no file there, or it is a link, not a file, over HANDOFF_DOC_MOST bytes,
+    not UTF-8 or empty (the checks of a handoff doc, _handoff_doc). Nothing is made or cut: a read that fails is
+    a file that is not there."""
+    path = os.path.join(folder, LESSONS)
+    text, _ = _handoff_doc(path)
+    return (path, None, 0) if text is None else (path, text, len(text.split()))
+
+
+def _words_note(folder):
+    """What a log line says of the lessons file in folder: its word count, or that there is none."""
+    count = _lessons_file(folder)[2]
+    return "its lessons file is %d words" % count if count else "no lessons file yet"
 
 
 def _answer_texts(reply, steps):
@@ -9424,11 +9456,12 @@ class Lanes:
             self._loading.pop(lane, None)
         if kept:
             _owner_only(outcome[1])
+            _owner_only(os.path.join(os.path.dirname(outcome[1]), LESSONS))
             self.list_doc(lane, outcome[1], mine.project)
-            self.note("a separate %s agent wrote the handoff doc of lane %s (%s, %d bytes) from the saved "
+            self.note("a separate %s agent wrote the handoff doc of lane %s (%s, %d bytes; %s) from the saved "
                       "conversation, since the %s plan's usage limit is reached; the next card starts %s from it"
-                      % (new_label, lane, os.path.basename(outcome[1]), len(outcome[2].encode("utf-8")), old_plan,
-                         new_label))
+                      % (new_label, lane, os.path.basename(outcome[1]), len(outcome[2].encode("utf-8")),
+                         _words_note(os.path.dirname(outcome[1])), old_plan, new_label))
         elif outcome is None or ending:
             self.note("the operator ended while a separate agent wrote the switch doc of lane %s; the switch is "
                       "tried again when the conversation is next picked up" % lane)
