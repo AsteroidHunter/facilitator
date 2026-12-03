@@ -2373,6 +2373,10 @@ test("an opened waiting message stands as tall as the room under the title, ends
     assert.match(text, /\.sentwrap > :not\(\.open\)\{flex:none\}/, `${where} lets a bubble that is not open give way`);
     assert.match(text, /\.pendwrap > :not\(\.sentwrap\)\{flex:none\}/, `${where} lets the bar or the row give way`);
   }
+  // the seat reads the three measures of the white under the title (--answ-tag, --first-gap, --first-gap-panel) that the
+  // answer's scroller reads, so the cap above leaves the white the panel over the answer stands under the title
+  assert.match(TOKENS, /\n\.replyview, \.pendwrap\{\s*--answ-tag:calc\(17 \* var\(--u\)\);\s*--first-gap:[^;]+;\s*--first-gap-panel:/,
+    "the card's foot does not read the white under the title");
   // the small card's two seats wear the same ramp only while a panel stands open and not running
   assert.match(rule(DESKTOP, "  #magic2 :is(.answwrap, .sentwrap):has(.answered.open):not(:has(.answered.motion))"), /mask-image:linear-gradient/);
   assert.match(DESKTOP, /armLaneBands\(answwrap\);\s*armLaneBands\(sentwrap\);/, "the small card's seats are not armed for their fades");

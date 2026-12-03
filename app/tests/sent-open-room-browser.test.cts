@@ -161,6 +161,19 @@ function probe(page: any, id: string): Promise<any> {
     const first = [...reply.children].find(n => n.getBoundingClientRect().height > 2);
     const title = box.querySelector(".title") as HTMLElement;
     const grey = panel.getBoundingClientRect();
+    const pend = box.querySelector(".pendwrap") as HTMLElement;
+    // the room the card's foot leaves under the title: a seat of the same kind, taller than any card, is let stand
+    // beside it for a moment, hidden, and held at its cap
+    const air = () => {
+      const probe = document.createElement("div");
+      probe.className = pend.className;
+      probe.style.cssText = "height:9999px; visibility:hidden; pointer-events:none";
+      pend.parentElement!.appendChild(probe);
+      const cap = probe.offsetHeight;
+      const room = (probe.offsetParent as HTMLElement).clientHeight;
+      probe.remove();
+      return room - cap;
+    };
     const mask = getComputedStyle(clip).maskImage;
     const after = getComputedStyle(clip, "::after");
     return {
@@ -173,6 +186,10 @@ function probe(page: any, id: string): Promise<any> {
       titleBox: JSON.stringify(title.getBoundingClientRect()), firstLine: first ? first.getBoundingClientRect().top : null,
       viewTop: view.scrollTop, viewMargin: view.style.marginTop + "|" + view.style.marginBottom,
       gap: grey.top - title.getBoundingClientRect().bottom,
+      // the room the seat leaves under the title (the card's body less the seat's cap: the title's air and the white the
+      // panel over the answer stands under it), in the page's own pixels, and the screen's pixels to those
+      air: air(),
+      scale: panel.getBoundingClientRect().width / panel.offsetWidth,
     };
   }, id);
 }
@@ -290,6 +307,10 @@ test("a 45-line message opened stands under the title, ends on a whole line, scr
       // standing from under the title down to the bar: far taller than the preview and than half the card
       assert.ok(at.client > 220, `${s.name}: the opened message stands only ${at.client}px tall`);
       assert.ok(at.gap > 0, s.name + ": the opened message covers the title");
+      // never closer to the title than the panel over the answer stands: the seat's cap leaves that white (--first-gap-panel)
+      // on top of the title's air, and the grey stands at or below the cap
+      assert.ok(at.air > 20, `${s.name}: the seat leaves only ${at.air}px under the title`);
+      assert.ok(at.gap / at.scale >= at.air - 1, `${s.name}: the opened message stands ${at.gap / at.scale}px under the title, closer than ${at.air}`);
       assert.deepEqual(at.cuts, [], s.name + ": a line is sliced at rest");
       assert.ok(at.down > 0 && at.up === 0, `${s.name}: the fades at rest are ${at.up} and ${at.down}`);
       assert.ok(at.arrow && at.word, s.name + ": its arrow or its word is out of the window");

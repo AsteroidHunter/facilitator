@@ -136,7 +136,8 @@ test("a room under one line is left as the sheet has it, and a remainder within 
 });
 
 test("the air under the title is a token of the face on both pages, the same under every first item", () => {
-  const tag = /\.replyview\{[^}]*--answ-tag:calc\(17 \* var\(--u\)\)/.exec(TOKENS);
+  // the card's foot (.pendwrap) reads the same measures, so an opened waiting message never stands closer to the title than the panel
+  const tag = /\.replyview, \.pendwrap\{[^}]*--answ-tag:calc\(17 \* var\(--u\)\)/.exec(TOKENS);
   assert.ok(tag, "the scroller does not carry the answered panel's --answ-tag");
   assert.match(TOKENS, /\.answered\{[^}]*--answ-tag:calc\(17 \* var\(--u\)\)/, "the answered panel's --answ-tag is not the scroller's");
   assert.match(TOKENS, /--first-gap:calc\(var\(--answ-tag\) \+ var\(--sp-s\) - var\(--titleair\) - var\(--title-size\) \* \.08\)/);

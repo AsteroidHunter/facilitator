@@ -841,8 +841,10 @@
    the face at its size, so the white is the same on every card, at every window
    height and text size, and nothing about the card moves it. each page puts the
    gap on its scroller as the scroller's own padding, where the answer's snap
-   counts it */
-.replyview{
+   counts it. the card's foot reads the same three measures, so an opened
+   waiting message, which may stand as tall as the room under the title, never
+   stands closer to it than the panel over the answer does */
+.replyview, .pendwrap{
   --answ-tag:calc(17 * var(--u));
   --first-gap:calc(var(--answ-tag) + var(--sp-s) - var(--titleair) - var(--title-size) * .08);
   --first-gap-panel:calc(var(--first-gap) + var(--reply-size) * .39);
