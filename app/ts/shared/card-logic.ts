@@ -12311,21 +12311,16 @@ function makeCardSpinner(){
   spin.dataset.f = SPIN_FRAMES[0];
   return spin;
 }
-// a paused card's clock stands still beside a pause mark after its minutes (card-tokens.css, .paused). the mark
-// fades in as the card pauses (.pausing) and out as its work carries on (.waking, which keeps the mark's room
-// until it has gone), by the same fades as the paused ticket's, and not at all on a clock's first draw, for a
-// card that was not on show, or with reduced motion on, where every change is a cut. a clock that goes out
-// keeps its mark while it fades. the screen reader says "Paused" where the clock said "working"
-const PAUSE_MARK_MS = 450;   // longer than the mark's fade (300 ms after a 150 ms start is the longest), so a missed animationend still ends it
+// the class a paused ticket's fades run by (.pausing, .waking), taken off again once they have run
 const pauseTimers = new WeakMap<Element, number>();
-function pauseMotion(el: Element, kind: "pausing" | "waking", ms = PAUSE_MARK_MS, done?: () => void){
+function pauseMotion(el: Element, kind: "pausing" | "waking", ms: number){
   const running = pauseTimers.get(el);
   if (running) clearTimeout(running);
   el.classList.remove("pausing", "waking");
   el.classList.add(kind);
   pauseTimers.set(el, setTimeout(() => {
     pauseTimers.delete(el);
-    if (done) done(); else el.classList.remove(kind);
+    el.classList.remove(kind);
   }, ms));
 }
 // a paused ticket's fades take longest on the title and the clock, which turn to the softer ink over 780 ms
@@ -12334,6 +12329,10 @@ const PAUSE_ROW_MS = 1200;
 function pauseRowMotion(row: Element, kind: "pausing" | "waking"){
   if (!stillMotion()) pauseMotion(row, kind, PAUSE_ROW_MS);
 }
+// a paused card's clock stands still in a pale green (card-tokens.css, .paused), with no mark beside it: the
+// pale digits alone show the pause, and a pause or a wake is a cut of colour, so nothing in the bar moves or
+// changes width. a clock that goes out keeps its pale as it fades. the screen reader says "Paused" where the
+// clock said "working"
 function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
   if (!spin) return;
   const wasOn = spin.classList.contains("on"), wasPaused = spin.classList.contains("paused");
@@ -12346,21 +12345,14 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
       spinCards.add(spin);
     } else spinCards.delete(spin);
   }
-  const motion = wasOn && on && !stillMotion();
-  const waking = motion && wasPaused && !pause;
   // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
   const turn = () => {
     spin.classList.toggle("on", on);
     spin.setAttribute("aria-hidden", on ? "false" : "true");
     spin.classList.toggle("paused", pause);
     spin.setAttribute("aria-label", pause ? "Paused" : "working");
-    if (waking) spin.classList.add("waking");
-    else if (!pause || !motion) spin.classList.remove("waking", "pausing");
   };
   if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
-  if (motion && pause && !wasPaused) pauseMotion(spin, "pausing");
-  // the mark has faded out: the room it held goes, and the marks on the clock's right slide to where it leaves them
-  if (waking) pauseMotion(spin, "waking", PAUSE_MARK_MS, () => slideTopMarks(spin, () => spin.classList.remove("waking")));
 }
 
 // ---- quick notes ------------------------------------------------------------------

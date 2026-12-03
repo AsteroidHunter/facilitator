@@ -56,6 +56,7 @@ type PhoneDrawerReal = {
   tikArrows: typeof tikArrows;
   listPlay: typeof listPlay;
   listRun: typeof listRun;
+  boxFading: typeof boxFading;
   apply: typeof apply;
   select: typeof select;
   deselect: typeof deselect;

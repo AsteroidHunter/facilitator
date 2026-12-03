@@ -282,6 +282,7 @@ interface PhoneListRun {
   fit?: [number, number];
   lift?: [number, number];
   played?: boolean;
+  boxFade?: boolean;
 }
 // one keyframe of the card list's run for one of its parts (playList): made from the
 // fraction, the card's drop and the drawer's lift at that point
