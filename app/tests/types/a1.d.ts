@@ -687,6 +687,7 @@ interface DefaultLayoutBox extends DefaultLayoutRect {
 interface DefaultLayoutElement {
   id: string;
   tagName: string;
+  isConnected: boolean;
   style: { left: string; top: string; width: string; height: string; setProperty(name: string, value: string): void };
   classList: { toggle(name: string, on: boolean): void; add(name: string): void };
 }

@@ -475,62 +475,11 @@ document.addEventListener("click", () => {
     if (els[k].wtmenu) shutWtMenu(els[k].wtpick!, els[k].wtmenu);
 });
 
-// ---- the board's crossfade between projects ---------------------------------
-// the stage is one set of boxes that every project draws into, so a switch has
-// no old board left to fade out. a still copy of it (stillCopy, card-logic.js)
-// is taken before the switch, kept off the page while the new project draws
-// into the live stage, and then stood just after the live one, where it covers
-// it and fades out as the live stage fades in (the stylesheet holds the fade,
-// beside home's). it stands after on purpose: an id looked up on the page
-// finds the live box first, never the copy's. no copy is taken while the
-// board is not on screen (home, a new tab, a blank page, a hidden window) or
-// when the reader has asked for less motion, and the switch is the cut it
-// always was
-let boardGhost: HTMLElement | null = null;
-function boardFadeTake(){
-  if (!FOCUS || homeOpen || draft || document.hidden) return null;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  const body = document.body, stage = document.getElementById("stage");
-  if (!stage || body.classList.contains("pageblank") || !body.classList.contains("layout-ready")) return null;
-  // the copy holds only what is drawn. on the board every card but the one on
-  // show (.sel) is display:none, so the others are left out of it: they are
-  // nearly all of the stage, and copying them made a switch late
-  const hidden = [];
-  for (const k of Object.keys(els)) if (!els[k].box.classList.contains("sel")) hidden.push(els[k].box);
-  const still = stillCopy(stage, { leave: hidden });
-  still.copy.classList.add("boardghost");
-  return { ...still, project: activeProject };
-}
-// the new project is drawn: the copy goes up and the two fades start together
-function boardFadeLand(fade: ReturnType<typeof boardFadeTake>){
-  if (!fade || activeProject === fade.project || homeOpen || draft) return;
-  const body = document.body, stage = document.getElementById("stage");
-  if (!stage || body.classList.contains("pageblank")) return;   // a blank page fades on its own
-  // a switch that lands during a fade takes the copy before it down first,
-  // and the live stage's fade begins again
-  boardFadeStop();
-  const ghost = boardGhost = fade.copy;
-  stage.after(ghost);
-  void stage.offsetWidth;
-  body.classList.add("boardswap");
-  fade.settle();   // the copy is laid out from here, so it can take its scroll
-  const end: (e: AnimationEvent) => void = e => { if (e.target === ghost && ghost === boardGhost) boardFadeStop(); };
-  ghost.addEventListener("animationend", end);
-  ghost.addEventListener("animationcancel", end);
-}
-function boardFadeStop(){
-  if (boardGhost) boardGhost.remove();
-  boardGhost = null;
-  document.body.classList.remove("boardswap");
-}
-
 function setTab(project: string){
   if (!projectReady || !validActiveProjectIds.has(project)) return;
   // a project whose folder the board does not trust yet asks the trust question
   // first; on no the board stays where it was, home included
   if (trustHold(lastState, project, () => setTab(project), null, { kind: "panel", back: projPill })) return;
-  // the board being left, for the crossfade; none when it is not on screen
-  const fade = project !== activeProject ? boardFadeTake() : null;
   if (LOCKED && project !== LOCKED) return;
   // a project chosen leaves home for its board. a step off the open project
   // because it was just closed (closeTab, or renderTabs when another window
@@ -567,7 +516,6 @@ function setTab(project: string){
   // the stub line back
   fileNavPoll();
   if (lastState) apply(lastState);   // refilter the bar, outline and counters now
-  boardFadeLand(fade);
 }
 
 // clear the selection entirely: without this, a lane with no cards kept
@@ -767,6 +715,8 @@ const SUGGEST_MAX = 4;
 function suggestedProjects(st: BoardReading, active: string | null){
   return rowsOf(st).filter(lane => lane !== active).slice(0, SUGGEST_MAX);
 }
+// the project the faint names were last drawn for
+let suggestedFor: string | null = null;
 function renderSuggestions(st: BoardReading){
   const bar = document.getElementById("tabbar")!;
   // on Home the project the reader came from (still the active one) is named in
@@ -776,16 +726,26 @@ function renderSuggestions(st: BoardReading){
   if (bar.dataset.sig !== sig){
     bar.dataset.sig = sig;
     bar.textContent = "";
+    // the names a switch draws stand at once, like the board beside them; the
+    // ones a new message or a first draw makes come in on their fade (see .psug)
+    const switched = suggestedFor !== null && suggestedFor !== activeProject;
     for (const lane of projects){
       const b = h("button", "psug");
       b.type = "button";
       b.dataset.project = lane;
+      if (switched) b.classList.add("cut");
       // no data-label: a faint name holds no room for its bold self (see .psug)
       b.appendChild(h("span", "plabel", labelOf(st, lane)));
-      b.addEventListener("click", () => chooseProject(lane));
+      // a name switches on the press, not on the release. the click that follows
+      // a press has been answered; a key's click (Enter or Space) and a click made
+      // by code carry no detail and switch here. a name takes no drag, so nothing
+      // is lost by going early; the control-click that opens a menu is no press
+      b.addEventListener("pointerdown", e => { if (e.button === 0 && !e.ctrlKey) chooseProject(lane); });
+      b.addEventListener("click", e => { if (!e.detail) chooseProject(lane); });
       bar.appendChild(b);
     }
   }
+  suggestedFor = activeProject;
   for (const b of bar.querySelectorAll(".psug")) b.classList.toggle("unread", laneUnread(st, b.dataset.project!));
 }
 // a project chosen by a click on its row or its faint name. the open project's
@@ -1141,12 +1101,10 @@ async function pickFolder(slot: { picking: boolean } | null){
         return;
       }
       veil.step(1);
-      const fade = boardFadeTake();   // the board being left, as in setTab; none from home or a new tab
       endDraft();
       trustedProjects.add(pr.id);
       activeProject = pr.id; localStorage.setItem("activeproj", pr.id);
       await poll();   // the new lane arrives with its tab label and directory
-      boardFadeLand(fade);
       // home stays up until the lane is drawn, so the old board never shows
       if ((slot === homePick || slot === menuPick) && homeOpen) setHome(false);
       veil.ready();
@@ -1548,7 +1506,6 @@ window.addEventListener("online", homeWake);
 window.addEventListener("pageshow", homeWake);
 document.addEventListener("visibilitychange", homeWake);
 function setHome(on: boolean){
-  boardFadeStop();   // home has its own fade, and a board crossing to another project gives way to it
   homeOpen = !!on;
   if (!homeOpen) squidAway();   // the Settings gear's ten seconds start on leaving home (squidAway, card-logic.js)
   try {
@@ -8265,9 +8222,7 @@ async function fileNavPoll(){
   // the teardown below has let go of it. a box put on the page here takes this
   // tab's layout at once, since only applySavedLayout puts a box away or in its
   // saved place: built bare, it stood at its starting place even on a tab that
-  // had put it away. a tab switch made while the board's crossfade still
-  // stands leaves the box for this poll, because the fading copy carries a
-  // magic box 4 of its own and fileNavBoxes takes that for the tab's box
+  // had put it away
   if (fileNavBoxes()) applySavedLayout();
   // the panel is taken down when its box is not this tab's box, and also when
   // the box is the same but the tab is not the one it was drawn for: lanes past
@@ -11152,6 +11107,21 @@ const GRID = 1440 * 0.008 / 2;     // one step on the stage, half the star pitch
 const onStar: (v: number) => number = v => Math.round((v - GRID) / GRID) * GRID + GRID;   // nearest star line
 const REGION_SEL = "main, #rail, #tickets, #magic1, #magic2, #magic3, #magic4, #goalbox";
 function regionId(el: Element){ return el.tagName === "MAIN" ? "main" : el.id; }
+// the regions on the page now, the same boxes REGION_SEL names, found by id. a
+// search by that selector visits every element of a page that holds a thousand
+// cards, about 22 ms of every project switch, and a box the file navigator has
+// taken off a tab is simply not found. main is the one element of its tag, kept
+// once it is found
+let regionMain: HTMLElement | null = null;
+function regionEls(){
+  if (!regionMain?.isConnected) regionMain = document.querySelector<HTMLElement>("main");
+  const found: HTMLElement[] = regionMain ? [regionMain] : [];
+  for (const id of ["rail", "tickets", "magic1", "magic2", "magic3", "magic4", "goalbox"]){
+    const el = document.getElementById(id);
+    if (el) found.push(el);
+  }
+  return found;
+}
 // each tab keeps its own layout, and a tab that has never been arranged at all
 // starts from the facilitator tab's; the first drag or resize inside a tab
 // writes that tab's own key and it stops inheriting, so tabs stay independent.
@@ -11159,7 +11129,7 @@ function regionId(el: Element){ return el.tagName === "MAIN" ? "main" : el.id; }
 // another tab's saved position puts boxes on top of each other
 function layoutSource(){
   if (!dragEnabled) return null;
-  for (const el of document.querySelectorAll(REGION_SEL)){
+  for (const el of regionEls()){
     const id = regionId(el);
     if (settingsStore.getItem("pos." + activeProject + "." + id) ||
         settingsStore.getItem("size." + activeProject + "." + id)) return activeProject;
@@ -11319,7 +11289,7 @@ function applySavedLayout(){
   // which tab is open, for the stylesheet: a tab can drop boxes it has no use
   // for without touching any other tab
   document.body.dataset.lane = activeProject!;
-  for (const el of document.querySelectorAll(REGION_SEL)){
+  for (const el of regionEls()){
     // Visibility belongs to this tab, unlike inherited position and size.
     el.classList.toggle("region-off", regionHidden(activeProject!, regionId(el)));
     const saved = src ? settingsStore.getItem("pos." + src + "." + regionId(el)) : null;

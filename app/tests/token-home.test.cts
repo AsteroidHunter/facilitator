@@ -1059,7 +1059,6 @@ function homeBlock({ serve = true, stored = {} }: { serve?: boolean; stored?: Re
     squidHome: () => {},   // the Settings squid's turn on going home, which this test does not look at
     squidAway: () => {},   // and the gear's ten seconds that start on leaving home (squid-gear.test.cts covers it)
     magicSync: () => {},   // the card's magic box goes with the board and comes back with it
-    boardFadeStop: () => {},   // a crossfade between projects gives way to home
     handMadeMoved: () => {},   // a new card left empty is judged when the card on screen changes (card-logic.js)
     cardTrailSaw: () => {},   // the card the board comes back to is a step of the trail of cards shown; home is none (card-logic.js)
 
