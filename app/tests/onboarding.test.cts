@@ -659,6 +659,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
     "- **" + nb("Control + shift + ←/→") + "** switches cards when your cursor is in the compose box\n" +
     "- **" + nb("Shift + enter") + "** add a new line\n" +
     "- **" + nb("Command + T") + "** creates a new card\n" +
+    "- **" + nb("Command + F") + "** opens the search bar\n" +
     "- Holding **" + nb("control + S") + "** scrolls the agent's answer down, or **" + nb("double tap S") +
     "** and hold it to scroll up\n" +
     "- To organize cards:\n" +
@@ -937,6 +938,7 @@ test("a key's name on a card reads as the keys the keyboard lights", () => {
   };
   const nb: (s: string) => string = s => s.replace(/ /g, " ");
   assert.deepEqual(keysOf(b(nb("Command + T"))), ["cmd", "t"]);
+  assert.deepEqual(keysOf(b(nb("Command + F"))), ["cmd", "f"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Backspace"))), ["ctrl", "shift", "delete"]);
   assert.deepEqual(keysOf(b(nb("Control + Shift + Enter"))), ["ctrl", "shift", "return"]);
   assert.deepEqual(keysOf(b("Tab")), ["tab"]);
