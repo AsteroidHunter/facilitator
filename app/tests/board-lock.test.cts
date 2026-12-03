@@ -16,6 +16,7 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
+const net: typeof import("node:net") = require("node:net");
 const { request }: typeof import("node:http") = require("node:http");
 const { chmod, copyFile, readFile, readdir, stat, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const path: typeof import("node:path") = require("node:path");
@@ -68,7 +69,7 @@ test("the key files are for this account alone and carry the key for curl", asyn
   const keyText = await readFile(path.join(board.data, "agent.key"), "utf8");
   assert.match(keyText, /^[A-Za-z0-9_-]{43}\n$/);
   const curl = await readFile(path.join(board.data, "agent.curl"), "utf8");
-  assert.equal(curl, `header = "Authorization: Bearer ${keyText.trim()}"\nnoproxy = "*"\n`);
+  assert.equal(curl, `header = "Authorization: Bearer ${keyText.trim()}"\nnoproxy = "*"\nconnect-to = "::127.0.0.1:${board.port}"\n`);
   for (const name of ["agent.key", "agent.curl"])
     assert.equal((await stat(path.join(board.data, name))).mode & 0o777, 0o600, name);
   assert.equal((await stat(board.data)).mode & 0o777, 0o700);
@@ -250,7 +251,7 @@ test("a restart makes a new key, refuses the old one and lets go of the window's
   for (const name of ["agent.key", "agent.curl"])
     assert.equal((await stat(path.join(board.data, name))).mode & 0o777, 0o600, name);
   assert.equal(await readFile(path.join(board.data, "agent.curl"), "utf8"),
-               `header = "Authorization: Bearer ${after}"\nnoproxy = "*"\n`);
+               `header = "Authorization: Bearer ${after}"\nnoproxy = "*"\nconnect-to = "::127.0.0.1:${board.port}"\n`);
   // the window's pass of the run before is let go, and so is its hash in the file
   assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: cookie } })).status, 401);
   assert.equal((await raw("GET", "/", { headers: { ...OPEN, Cookie: cookie } })).status, 401);
@@ -307,6 +308,36 @@ function cli(code: string) {
   ].join("\n")], { cwd: board.app, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(board.outer, "cli-logs") },
                    timeout: 60000 });
 }
+
+test("an agent's curl reaches this board's own port whatever port it names, and no other program", async () => {
+  // a program of the machine's that listens on another port and counts who connects to it
+  let connections = 0;
+  const other = net.createServer(socket => { connections += 1; socket.destroy(); });
+  other.listen(0, "127.0.0.1");
+  await once(other, "listening");
+  const elsewhere = (other.address() as import("node:net").AddressInfo).port;
+  try {
+    const file = path.join(board.data, "agent.curl");
+    const call = async (port: number) => {
+      const { stdout } = await execFileAsync("curl", ["-sS", "-K", file, "-w", "\n%{http_code}", `http://127.0.0.1:${port}/state`],
+        { timeout: 30000 });
+      const at = stdout.lastIndexOf("\n");
+      return { status: Number(stdout.slice(at + 1)), body: stdout.slice(0, at) };
+    };
+    // the port the board is on: the key opens it, as before
+    const own = await call(board.port);
+    assert.equal(own.status, 200);
+    assert.equal(JSON.parse(own.body).title, "fixture board");
+    // another port named: the call still goes to the board, whose refusal of a host
+    // that is not its own answers, and the other program on that port is never reached
+    const stale = await call(elsewhere);
+    assert.equal(stale.status, 403);
+    assert.equal(JSON.parse(stale.body).error, "request from another site refused");
+    assert.equal(connections, 0);
+  } finally {
+    other.close();
+  }
+});
 
 test("the command's calls carry the key", async () => {
   const { stdout } = await cli([
