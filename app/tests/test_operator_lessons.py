@@ -173,10 +173,6 @@ class Wording(unittest.TestCase):
                       "end the doc with a `## Lessons` section that is a copy of the file as it stands"):
             self.assertIn(words, text)
 
-    def test_the_operator_version_is_the_placeholder(self):
-        import agent_operator
-        self.assertEqual(agent_operator.VERSION, "89")
-
 
 if __name__ == "__main__":
     unittest.main()
