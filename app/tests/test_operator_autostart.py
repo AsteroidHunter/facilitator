@@ -110,7 +110,7 @@ import board as wire  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
 import operator_link  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, answering, until, untimed  # noqa: E402
 
 LOGS = Path(tempfile.mkdtemp(prefix="autostart-logs-"))
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
@@ -1143,15 +1143,16 @@ class Autostart(unittest.TestCase):
         self.addCleanup(quick.stop)
 
     def local_port(self, listening):
-        """A port of this machine, with something listening on it when listening, else one nothing listens on."""
+        """A port of this machine, with something answering on it when listening (scratch_board.answering), else one
+        nothing listens on."""
+        if listening:
+            port, stop = answering()
+            self.addCleanup(stop)
+            return port
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-        if listening:
-            sock.listen(5)
-            self.addCleanup(sock.close)
-        else:
-            sock.close()
+        sock.close()
         return port
 
     def test_a_turn_cut_off_by_a_network_drop_is_sent_again_when_the_connection_is_back(self):
@@ -1166,16 +1167,46 @@ class Autostart(unittest.TestCase):
         self.assertEqual(len(self.prompts_seen()), 2)
         self.assertEqual(self.entry(lane)["state"], "running")
         self.assertTrue(self.board.holds_claim(lane), "the claim was let go while the network was down")
-        up = socket.socket()
-        up.bind(("127.0.0.1", port))
-        up.listen(5)
-        self.addCleanup(up.close)       # the network is back
+        self.addCleanup(answering(port)[1])       # the network is back
         reply = self.reply_of(card, 30)
         self.assertTrue(reply and reply.startswith("ECHO: "), reply)
         sent = self.prompts_seen()
         self.assertEqual(len(sent), 3)
         self.assertEqual(sent[2], cards.network_text(sent[1]))
         self.assertIn("cut off because the network dropped, and the connection is back", sent[2])
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry.get("failures")), ("running", None), "it counted as a failure")
+        self.assertEqual(self.crashes(card), [])
+        self.assertTrue([n for n in self.notes if "cut off by a network drop" in n])
+
+    def test_a_turn_cut_off_while_connections_open_but_get_no_answer_waits_and_is_sent_again_once_its_server_answers(self):
+        quick = mock.patch.object(lanes, "ANSWER_TRY", 0.5)
+        quick.start()
+        self.addCleanup(quick.stop)
+        stalled = socket.socket()       # connections open, nothing comes back: a link that carries no answer
+        stalled.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        stalled.bind(("127.0.0.1", 0))
+        stalled.listen(5)
+        self.addCleanup(stalled.close)
+        port = stalled.getsockname()[1]
+        self.failing_turn("network", 1, ("127.0.0.1", port))
+        lane = self.lane("net-stall")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        card = self.say(lane, "Cut off", "please fail here")
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 2, 20), self.prompts_seen())
+        time.sleep(2.5)     # connections open but no answer: the turn waits, the agent is not ended, nothing is sent
+        self.assertEqual(len(self.prompts_seen()), 2)
+        self.assertEqual(self.entry(lane)["state"], "running")
+        self.assertTrue(self.board.holds_claim(lane), "the claim was let go while the link carried no answer")
+        self.assertFalse([n for n in self.notes if "an agent failed (lane %s)" % lane in n])
+        stalled.close()
+        self.addCleanup(answering(port)[1])       # the server answers again
+        reply = self.reply_of(card, 30)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        sent = self.prompts_seen()
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(sent[2], cards.network_text(sent[1]))
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry.get("failures")), ("running", None), "it counted as a failure")
         self.assertEqual(self.crashes(card), [])
@@ -1278,7 +1309,8 @@ class Autostart(unittest.TestCase):
         # the board keeps no key file with the operator's mark for its agents
         self.assertFalse((self.board.data / "operator-agent.curl").exists())
         keyed = self.board.data / "agent.curl"
-        self.assertEqual(keyed.read_text(), 'header = "Authorization: Bearer %s"\nnoproxy = "*"\n' % self.board.key())
+        self.assertEqual(keyed.read_text(), 'header = "Authorization: Bearer %s"\nnoproxy = "*"\nconnect-to = "::127.0.0.1:%d"\n'
+                         % (self.board.key(), self.board.port))
         # the operator starts its agent's program with the variable that names it
         lane = self.lane("marked")
         seen = self.root / ("env-%s.json" % secrets.token_hex(3))

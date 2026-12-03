@@ -94,7 +94,7 @@ const makePass = async (drop?: string): Promise<string> =>
 const FILE_SHAPE = /^\{\n "keys": \[\n(?: {2}\{\n {3}"hash": "[0-9a-f]{64}",\n {3}"made": \d+\n {2}\},\n)* {2}\{\n {3}"hash": "[0-9a-f]{64}",\n {3}"made": \d+\n {2}\}\n \]\n\}\n$/;
 
 test("a pass made after the board started opens it, and a made-up cookie or a pass under another port's name does not", async () => {
-  await assert.rejects(stat(keysFile()), "the board kept a window cookie before any window was let in");
+  assert.deepEqual(JSON.parse(await readFile(keysFile(), "utf8")), { keys: [] }, "the board kept a window cookie before any window was let in");
   const pass = await makePass();
   assert.match(pass, /^[A-Za-z0-9_-]{43}$/);
   const opened = await raw("GET", "/", { headers: { ...OPEN, ...cookie(pass) } });
@@ -204,8 +204,11 @@ test("no route answers with a pass or makes one: the command makes it, for the b
   }
   const logged = (await Promise.all((await readdir(board.logs)).map(n => readFile(path.join(board.logs, n), "utf8")))).join("");
   assert.equal(logged.includes(pass), false, "the pass was written to the board's log");
-  // the board makes no window cookie and never writes the file: it names it once, and reads it in one place
-  assert.equal([...source.matchAll(/WINDOW_KEYS_PATH\b/g)].length, 2, "the board writes the window cookies' file somewhere");
+  // the board makes no window cookie: it writes the file in one place, empty, as it starts, and reads it in one place
+  assert.deepEqual([...source.matchAll(/_write_private\(WINDOW_KEYS_PATH, (.*)\)$/gm)].map(m => m[1]),
+                   ['json.dumps({"keys": []}, indent=1) + "\\n"'], "the board writes the window cookies' file other than empty, or in other than one place");
+  // (its folder is opened, read only, for the lock the command takes, and that is all)
+  assert.equal([...source.matchAll(/WINDOW_KEYS_PATH\.write_text|open\(WINDOW_KEYS_PATH(?!\.parent, os\.O_RDONLY\))/g)].length, 0);
   assert.match(source, /raw = json\.loads\(WINDOW_KEYS_PATH\.read_text\(\)\)/);
   // the command defines the pass and never calls it; the guard calls it in one place
   const cli = await readFile(path.join(ROOT, "facilitator"), "utf8");

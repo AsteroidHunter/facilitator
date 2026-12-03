@@ -157,6 +157,10 @@
       "output": "desktop/electron/src/pure/board-folder.js"
     },
     {
+      "source": "desktop/electron/ts/pure/board-gate.ts",
+      "output": "desktop/electron/src/pure/board-gate.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/clock.ts",
       "output": "desktop/electron/src/pure/clock.js"
     },

@@ -73,6 +73,8 @@ import json
 import os
 import plistlib
 import shutil
+import socket
+import ssl
 import stat
 import sys
 import tempfile
@@ -1974,6 +1976,124 @@ class OwnServers(unittest.TestCase):
         self.settings(self.home / ".claude" / "settings.json", {"HTTPS_PROXY": "http://proxy:3128"})
         self.assertEqual(self.servers({"server": ("chatgpt.com", 443)}), (("chatgpt.com", 443),))
         self.assertEqual(self.servers({"label": "no server"}), ())
+
+
+class Reachable(unittest.TestCase):
+    """The network check (lanes.reachable): a name that is found, a connection that opens, and an answer to the
+    opening of a TLS handshake. Any answer counts, a close, a reset, a refusal to speak TLS, a handshake that is
+    done; only no answer at all, or no connection, is a link that carries nothing."""
+
+    def setUp(self):
+        quick = mock.patch.object(lanes, "ANSWER_TRY", 1)
+        quick.start()
+        self.addCleanup(quick.stop)
+
+    def listener(self, serve):
+        """A listener on a port of this machine that hands each connection it accepts to serve(conn), on a thread of
+        its own, until the test ends. serve None: it listens and never accepts. The port."""
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen(5)
+        server.settimeout(0.2)
+        done = threading.Event()
+        held = []
+
+        def run():
+            while not done.is_set():
+                if serve is None:
+                    done.wait(0.2)
+                    continue
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                held.append(conn)
+                try:
+                    serve(conn)
+                except OSError:
+                    pass
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+
+        def stop():
+            done.set()
+            thread.join(2)
+            for conn in held:
+                conn.close()
+            server.close()
+        self.addCleanup(stop)
+        return server.getsockname()[1]
+
+    def test_a_port_nothing_listens_on_is_not_reachable(self):
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        self.assertFalse(lanes.reachable(("127.0.0.1", port)))
+
+    def test_connections_that_open_but_get_no_answer_are_not_reachable(self):
+        for name, serve in (("never accepts", None), ("accepts and never answers", lambda conn: None)):
+            with self.subTest(name):
+                port = self.listener(serve)
+                began = time.monotonic()
+                self.assertFalse(lanes.reachable(("127.0.0.1", port)))
+                self.assertLess(time.monotonic() - began, lanes.ANSWER_TRY + 1.5)
+
+    def test_a_server_that_closes_each_connection_at_once_is_reachable(self):
+        port = self.listener(lambda conn: conn.close())
+        self.assertTrue(lanes.reachable(("127.0.0.1", port)))
+
+    def test_a_server_that_speaks_no_tls_is_reachable(self):
+        def answer(conn):
+            conn.settimeout(2)
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            conn.close()
+        port = self.listener(answer)
+        self.assertTrue(lanes.reachable(("127.0.0.1", port)))
+
+    def test_a_tls_server_is_reachable_with_a_certificate_this_python_does_not_know(self):
+        try:
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.x509.oid import NameOID
+            import datetime
+        except ImportError:
+            self.skipTest("cryptography is not installed")
+        folder = Path(tempfile.mkdtemp(prefix="operator-reachable-")).resolve()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=1)).sign(key, hashes.SHA256()))
+        (folder / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        (folder / "key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                                           serialization.PrivateFormat.PKCS8,
+                                                           serialization.NoEncryption()))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(folder / "cert.pem"), str(folder / "key.pem"))
+        shaken = []
+
+        def answer(conn):
+            conn.settimeout(3)
+            try:
+                context.wrap_socket(conn, server_side=True).close()
+                shaken.append(True)
+            except OSError:
+                shaken.append(False)
+        port = self.listener(answer)
+        self.assertTrue(lanes.reachable(("127.0.0.1", port)))
+        end = time.monotonic() + 3
+        while not shaken and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(shaken, [True], "the server did not finish the handshake")
 
 
 if __name__ == "__main__":
