@@ -1146,14 +1146,14 @@ def sign_in_state(why):
 
 
 # the sign-in refusals' fixes. On the Mac the person signs in from the app: Settings, under
-# Default orchestrator, has a Sign in button on each agent's row. The _TERMINAL words are the
+# Agents, has a Sign in button on each agent's row. The _TERMINAL words are the
 # same fix for setup run in Terminal (agent_operator.unsigned), where there is no Settings.
 # A paired server's operator words them again for a card (server_words): the person signs in
 # on that server, not on the Mac the card is read on, with no Settings there, and with
 # Facilitator's own copy, named by its path, since that copy is on no PATH there and the person
 # may have no claude or codex of their own on it
-CLAUDE_FIX = "Sign in with a Claude plan in Settings, under Default orchestrator."
-CODEX_FIX = "Sign in with ChatGPT in Settings, under Default orchestrator."
+CLAUDE_FIX = "Sign in with a Claude plan in Settings, under Agents."
+CODEX_FIX = "Sign in with ChatGPT in Settings, under Agents."
 CLAUDE_FIX_TERMINAL = "Sign in with a Claude plan: run claude auth login."
 CODEX_FIX_TERMINAL = "Sign in with ChatGPT: run codex login."
 CLAUDE_FIX_ON = "Log in to %s and sign in there with a Claude plan: run %s auth login."

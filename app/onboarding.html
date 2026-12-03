@@ -44,7 +44,7 @@
      no dot after it. The cards after the onboarding card open only once every
      question is answered: a move there before that stays on the onboarding
      card and asks for the answer missing. What leaves the Mac is the board's to say,
-     behind the "Share daily usage counts" switch in Settings (docs/privacy.md,
+     behind the "Share usage counts" switch in Settings (docs/privacy.md,
      Usage counts). -->
 <script src="/card-markdown.js"></script>
 <script src="/card-logic.js"></script>
@@ -167,8 +167,8 @@
     position:relative;
     width:min(var(--frame-w), calc(100vw - 32px));
     height:min(calc(var(--ch)*var(--frame-h)), calc(100vh - 32px));
-    border:var(--edge) solid var(--line); background:#fff; border-radius:7px;
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-round);
+    box-shadow:var(--sheet);
     transition:box-shadow .2s;
     padding:calc(var(--ch)*0.022) var(--pad-x);
     display:flex; flex-direction:column; align-items:stretch;
@@ -204,7 +204,6 @@
            calc(var(--ch)*0.022 + var(--pathline-h) - var(--cardbar-h));
     padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
     background:var(--card);
-    box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
   }
 
   /* the reply history's two arrows and its count */
@@ -223,11 +222,11 @@
   }
   body.focus .box.sel .histbtn{
     flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--ink); display:grid; place-items:center; cursor:pointer;
+    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
   body.focus .box.sel .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  body.focus .box.sel .histbtn:disabled{opacity:.28; cursor:default}
+  body.focus .box.sel .histbtn:disabled{opacity:.4; cursor:default}
   body.focus .box.sel .histbtn.older .histchev{transform:rotate(0deg)}
   body.focus .box.sel .histbtn.newer .histchev{transform:rotate(180deg)}
   body.focus .box.sel .histchev{display:block; flex:none; width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
@@ -242,7 +241,7 @@
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:#1e1e1e; border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
   }
   body.focus .box.sel .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   body.focus .box.sel .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -250,7 +249,7 @@
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
     width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
-    background:var(--card); color:#000; border:none; padding:0;
+    background:var(--card); color:var(--sub); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
   body.focus .box.sel .sunbtn{grid-area:sun}
@@ -268,7 +267,7 @@
   :root{--title-size:30px; --md-h1:.8; --md-h2:.7; --md-h3:.6}
   body.focus .box.sel .title{
     order:10; flex:0 0 100%; min-width:0; white-space:normal;
-    font:625 30px/1.25 var(--inter); margin-top:0;
+    font:700 30px/1.25 var(--inter); letter-spacing:-.01em; margin-top:0;
     padding-left:calc(var(--pad-x)*2/3); padding-right:calc(var(--pad-x)*2/3);
   }
   body.focus .box.sel .wstat{display:none}
@@ -524,20 +523,19 @@
   /* the ticket, its title and its age, and the fills of its states */
   .trow{
     position:relative; flex:none; height:calc(var(--ch)*0.072);
-    border:var(--edge) solid var(--line); border-radius:5px; background:#fff;
-    box-shadow:0 1px 4px rgba(60,45,20,.05);
+    border:var(--edge) solid transparent; border-radius:8px; background:#fff;
     display:flex; flex-direction:column;
     cursor:pointer; overflow:hidden;
-    transition:border-color .3s, background-color .3s;
+    transition:background-color .3s;
   }
-  .trow:hover{border-color:var(--line)}
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
   .trow.seen .ttl{color:#847A6B}
-  .ttl{flex:1; min-width:0; font:500 17px/1.3 var(--sans); color:var(--ink);
+  .ttl{flex:1; min-width:0; font:400 15px/1.3 var(--sans); color:var(--ink);
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+  .trow.on .ttl{font-weight:600}
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:2px}
-  .tmeta .tage{font:600 12.5px var(--mono); color:var(--sub); font-variant-numeric:tabular-nums;
+  .tmeta .tage{font:400 12px var(--sans); color:var(--sub); font-variant-numeric:tabular-nums;
     min-height:16px}
   /* an agent's name past 16 characters is cut with an ellipsis, and the whole
      name shows on hover (the span's title), so a long one never crowds the title.
@@ -546,15 +544,14 @@
   .tmeta .teng{font:400 10.5px var(--mono); color:#B4AA99;
     max-width:calc(16ch + 1px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   .tempty{font:12.5px var(--sans); color:#B4AA99; padding:8px 12px}
-  .trow.working{background:#F3FFF0; border-color:var(--line)}
-  .trow.yours{background:#FFFBEB; border-color:var(--line)}
-  .trow.queuedc{background:#F7F7F7; border-color:var(--line)}
+  .trow.working{background:#F3FFF0}
+  .trow.yours{background:#FFFBEB}
+  .trow.queuedc{background:#F7F7F7}
   .trow.donec{opacity:.55}
   /* the ticket of the card on show rises off the list */
   .trow.on{
-    border-color:var(--line);
     transform:translateY(-1px); z-index:1;
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    box-shadow:var(--lift);
   }
 </style>
 <link rel="stylesheet" href="/card-tokens.css">
@@ -643,42 +640,24 @@
      card-tokens.css) and where it stands is magic-box.js's, both loaded from
      the board. the board's face and shadow live only in index.html's inline
      style, so they are copied here rule for rule under the names they have
-     there: the card's white face and edge line, corners twice the card's 7px,
-     and a white bar at its top with the card bar's line under it. it is
+     there: the card's white face with no edge line, the card's own corner,
+     and a white bar at its top with no line under it. it is
      drawn at full strength in the shadow a box wears while it is held (.held
      there), the card's own: nothing here can hold the box, and the faint look
      a box wears beside the card being worked in, its lighter shadow at 60%,
-     would only wash the photo out. its line to the card is the board's
-     too (#mbline below).
+     would only wash the photo out.
      left out: the bar's two buttons (nothing here expands or closes the
      box), the rise (a box already open on a card is simply there when the
-     card is shown), the line's fade as the box moves (it never moves here),
+     card is shown), the box's move (it never moves here),
      the expanded box and its shade, the lowered card, home and edit mode */
-  body.focus{--shade-raised:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10)}
+  body.focus{--shade-raised:var(--sheet)}
   #magicbox{display:none}
   body.focus #magicbox.on{display:flex; position:fixed; z-index:1}
-  #magicbox{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);
+  #magicbox{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
     box-shadow:var(--shade-raised); opacity:1}
-  /* the line under its bar is the card bar's own (.topbar, above): an inset
-     shadow of the edge's drawn width in --line along the bar's foot, inside
-     the bar, so it takes nothing from the bar's height and never lies over
-     the photo. the sheet's line, which hangs under the bar, stays off */
-  #magicbox .mbbar{background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)}
-  #magicbox .mbbar::after{display:none}
+  /* no line under its bar, as the card's has none (.topbar, above) */
+  #magicbox .mbbar{background:var(--card)}
   #magicbox .mbbody{overflow:hidden}
-  /* the one line that ties the box to its card, as the person chose it
-     (magicLine): the card's own edge colour, solid, 4/3 px, straight
-     across the gap at the middle of the box's height, from the card's right
-     edge to the box's left edge, and no further. it lies beneath the card and
-     the box (#mbline, before the card, under the box's z-index), and wears
-     the card's own shadow, its two layers at the strength a filter gives them
-     (a filter's blur is the spread of the blur a box-shadow asks for, so half
-     of it). the shadow is on the group inside the svg, not on the svg, so it
-     is painted once with the line (m1216). it comes and goes with the box */
-  #mbline{display:none}
-  body.focus #mbline.on{display:block; position:fixed; left:0; top:0; width:1px; height:1px;
-    overflow:visible; pointer-events:none; z-index:0}
-  body.focus #mbline.on > g{filter:drop-shadow(0 2px 9px rgba(60,45,20,.18)) drop-shadow(0 1px 1.5px rgba(60,45,20,.10))}
   /* a click on the photo opens nothing here, so it keeps the plain pointer */
   #magicbox .mbimg{cursor:default}
 
@@ -687,11 +666,11 @@
      the way the top bar draws its own, two bars --bar-mark long and --cross-t
      thick. each stands on the line's baseline in a box the mark's size, which
      puts its middle at the middle of the capitals */
-  .reply .obmark{position:relative; display:inline-block; vertical-align:baseline; color:#000;
+  .reply .obmark{position:relative; display:inline-block; vertical-align:baseline; color:var(--sub);
     width:calc(var(--bar-mark) * var(--chip-scale)); height:calc(var(--bar-mark) * var(--chip-scale))}
   .reply .obmark svg{display:block; width:100%; height:100%}
   .reply .obcross::before, .reply .obcross::after{content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:#1e1e1e; border-radius:var(--cross-t)}
+    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t)}
   .reply .obcross::before{transform:translate(-50%,-50%) rotate(45deg)}
   .reply .obcross::after{transform:translate(-50%,-50%) rotate(-45deg)}
   /* the three stars on the last card, a divider centred in the card's words */
@@ -808,23 +787,20 @@
   <div class="mbbar"></div>
   <div class="mbbody" data-kind="image"></div>
 </section>
-<!-- the line from the card to its magic box, one solid line beneath the
-     card and the box: before the card on the page, so it is drawn over it -->
-<svg id="mbline" aria-hidden="true"></svg>
 <div id="obstage"><main><div id="sections"></div></main></div>
 <!-- the ticket list, as index.html has it -->
 <div id="tickets"><div id="tikhead"><div id="tiknames"><div id="tiklabels"><div class="tikpair"><button id="tv-todo" class="ptab tvb on">Doing</button><button id="tv-docked" class="ptab tvb" type="button">Docked</button></div><div class="tikpair"><button id="tv-deferred" inert aria-hidden="true" class="ptab tvb">Deferred</button><button id="tv-done" inert aria-hidden="true" class="ptab tvb">Done</button></div></div></div><button id="tik-page-back" class="qn-glass tik-page back" type="button" aria-label="show Doing and Docked" data-tip="Doing And Docked" aria-disabled="true" tabindex="-1"></button><button id="tik-page" class="qn-glass tik-page" type="button" aria-label="show Deferred and Done" data-tip="Deferred And Done"></button></div><div id="tiklist"><div id="tiksheet"><div class="tikpane" data-view="todo"></div><div class="tikpane" data-view="docked"></div><div class="tikpane" data-view="deferred"></div><div class="tikpane" data-view="done"></div></div></div></div>
 <!-- the board's three top-right buttons, as its bar has them (index.html .bar), for the
-     last card. the speaker and the squid are greyed. the bug opens the Share Feedback
+     last card. the speaker and the squid are greyed. the bug opens the feedback
      sheet (feedbackOverlay below), which works because the profile is saved once the
      summary card is passed: until it is saved the board's feedback box is greyed and
      POST /feedback refuses -->
 <div id="obbar"><button id="obchime" class="qn-glass" type="button" disabled aria-label="Reply chime"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><mask id="chimegap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff" stroke="none"/><path class="chime-gap" d="M3 3 21 21" stroke="#000" stroke-width="5"/></mask></defs><g mask="url(#chimegap)"><path d="M12 3.5 6.5 8.5H2.5v7h4l5.5 5z"/><g class="chime-waves"><path d="M16 8.5a5 5 0 0 1 0 7"/><path d="M19.2 5.2a9.6 9.6 0 0 1 0 13.6"/></g></g><path class="chime-slash" d="M3 3 21 21"/></svg></button><button id="obbug" class="qn-glass" type="button" tabindex="-1" aria-label="Share feedback" data-tip="Share Feedback"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/></svg></button><button id="obset" class="qn-glass" type="button" disabled aria-label="settings"><span class="squidmark" aria-hidden="true"><img src="/m-splash-squid.png" alt="" draggable="false"></span></button></div>
-<!-- the Share Feedback row, as the board's Settings has it (index.html .fbrow). feedbackOverlay
+<!-- the Send feedback row, as the board's Settings has it (index.html .fbrow). feedbackOverlay
      lifts it into its sheet while the bug's sheet is open and sets it back after -->
 <div id="obfb" hidden><div class="sp-pane"><div class="setrow fbrow">
-  <label class="setlabel" for="fbta"><span>Share Feedback</span>
-    <small class="sethelp">Encountered bugs? Have feature requests or questions? Please tell us how we can improve.</small></label>
+  <label class="setlabel" for="fbta"><span>Send feedback</span>
+    <small class="sethelp">Bugs, ideas or questions.</small></label>
   <div class="fbbox" id="fbbox" data-state="locked">
     <textarea id="fbta" class="fbta" maxlength="5000" autocomplete="off" aria-describedby="fbnote" disabled></textarea>
     <button id="fbsend" class="fbsend" type="button" aria-label="Send feedback" disabled>
@@ -1347,11 +1323,9 @@ for (const pane of document.querySelectorAll(".tikpane")){
   // picture (view.want in card-logic.js), and the box takes its shape. a window
   // with too little room beside the card for the board's box does not show it
   // (MagicBox.place's shown) and shows it again once the room is back, and the
-  // photo still on its way keeps it hidden, as on the board. its line to
-  // the card is drawn each time it is placed and shown, and taken off
-  // whenever it is not, as magicPlace does
+  // photo still on its way keeps it hidden, as on the board
   const FRAME_CLEAR = 16;   // index.html's
-  const BOX = { el: document.getElementById("magicbox"), line: document.getElementById("mbline") };
+  const BOX = { el: document.getElementById("magicbox") };
   BOX.bar = BOX.el.querySelector(".mbbar");
   BOX.body = BOX.el.querySelector(".mbbody");
   BOX.body.innerHTML = PHONE_IMAGE;
@@ -1359,7 +1333,6 @@ for (const pane of document.querySelectorAll(".tikpane")){
   function placeBox(){
     const on = cards[at].spec.id === PHOTO_ON;
     BOX.el.classList.toggle("on", on);
-    BOX.line.classList.remove("on");
     if (!on) return;
     const r = document.querySelector("main").getBoundingClientRect();
     const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
@@ -1375,35 +1348,9 @@ for (const pane of document.querySelectorAll(".tikpane")){
                                              head: BOX.bar.offsetHeight });
     Object.assign(BOX.el.style, { left: seat.left + "px", top: seat.top + "px", width: seat.width + "px",
                                   height: seat.height + "px", visibility: "" });
-    // shown: its line to the card
-    magicLine(rect, seat);
   }
   BOX.photo.addEventListener("load", placeBox);
   addEventListener("resize", placeBox);
-  // copied from index.html, where these live inline: the line from the card
-  // to its box, the one every box draws, as the person chose it
-  // (views.html, view 5: one middle line). one level solid line across the
-  // gap at exactly the middle of the box's height, from the card's right edge
-  // to the box's left edge and no further, 4/3 wide, with flat ends, in the
-  // card's edge colour. a gap narrower than 8 px gives null, and no line is
-  // drawn
-  const LINE = { gap: 8, width: 4 / 3 };
-  function magicMiddle(card, box){
-    const cr = card.left + card.width;
-    if (box.left - cr < LINE.gap) return null;
-    return { y: box.top + box.height / 2, from: cr, to: box.left };
-  }
-  function magicLine(card, box){
-    const mid = magicMiddle(card, box);
-    if (!mid) return;
-    // the card's own edge colour, read off the card, so the line is always it
-    const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
-    // in a group, which wears the shadow (#mbline.on > g)
-    BOX.line.innerHTML = '<g><path d="M' + mid.from.toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + mid.to.toFixed(2) + ' ' +
-      mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
-    BOX.line.classList.add("on");
-  }
-
   // ---- one card, built the way makeBox builds one (in index.html) ------
   function makeCard(spec){
     const box = h("article", "box");

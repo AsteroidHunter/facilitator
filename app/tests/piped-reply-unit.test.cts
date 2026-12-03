@@ -598,17 +598,18 @@ test("the brace is a { to a response on the card's right and a } to one on its l
   const least = 2 * (CLEAR + STROKE / 2 + BRACE.dash);
   assert.equal(brace.pipeBrace(card, { left: 973 + least - 1, top: 90, width: 400, height: 300 }, "right", most, opts), null);
   assert.ok(brace.pipeBrace(card, { left: 973 + least + 1, top: 90, width: 400, height: 300 }, "right", most, opts));
-  // it is drawn in the card's edge colour as the box's line is, dashed 6 long with gaps of 4 as the
+  // it is drawn in the board's hairline ink (--line), the colour the card's edge was before the card
+  // became a clean sheet (its edge is clear now, so its colour would draw nothing), dashed 6 long with gaps of 4 as the
   // box's two lines were, at half the box's line's width, from the response's own first line and
   // line of words, clear of both boxes
   const draw = fn("pipeLine");
-  assert.match(draw, /borderTopColor/);
+  assert.match(draw, /getComputedStyle\(document\.querySelector\("main"\)\)\.getPropertyValue\("--line"\)\.trim\(\)/);
+  assert.doesNotMatch(draw, /borderTopColor/, "the brace reads the card's clear edge");
   assert.match(draw, /stroke-dasharray="' \+ BRACE\.dash \+ ' ' \+ BRACE\.space/);
   assert.equal(JSON.stringify(BRACE), JSON.stringify({ share: 52 / 488, dash: 6, space: 4 }), "the brace's own numbers moved");
   assert.match(draw, /stroke-width="' \+\s*PIPE_STROKE \+/);
   assert.equal(STROKE, LINE.width / 2, "half the box's line");
   assert.equal(STROKE, 2 / 3);
-  assert.match(fn("magicLine"), /stroke-width="' \+ LINE\.width \+/, "the box's own line keeps its width");
   assert.ok(!/accent|purple|#[0-9a-f]{3,6}/i.test(draw), "no colour of its own");
   // its top arm at the top of the response's first line, as the place reads it (pipeLevel),
   // with the words' scroll taken back, and in by the corner with no words
@@ -1163,7 +1164,7 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   // every rule that places and dresses the box is the pipe's too, word for word
   const both = ":is(#magicbox, #pipebox)";
   for (const sel of [both, "body.focus " + both + ".on", both + ".held", "body.lowered " + both + ".on"]) rule(sel);
-  assert.ok(style.includes("\n  :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);"));
+  assert.ok(style.includes("\n  :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);"));
   assert.match(rule(both + ".held"), /opacity:1/);
   // the box's look as it rises is the box's alone
   for (const sel of ["#magicbox.rising", "#magicbox.rising.held", "#magicbox.rising > *"]) rule(sel);
@@ -1177,7 +1178,7 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   assert.match(rule("#pipebox"), /^opacity:1;/, "never faded as the box is while the card holds the keys");
   // and no edge on its sides: its face the board's own paper, whatever colour the board is
   assert.match(rule("#pipebox"), /^opacity:1; background:var\(--paper\);/);
-  assert.match(HTML, /document\.body\.style\.setProperty\("--paper", pick\.value\);/, "the board's colour is the paper's");
+  assert.match(HTML, /document\.body\.style\.setProperty\("--paper", globalThis\.BOARD_BGCOLOR_DEFAULT\);/, "the board's colour is the paper's");
   assert.equal(rule("#pipebox.rising"), "--rise:0; transition:none; opacity:var(--rise)", "it comes and goes as a whole on the box's --rise");
   assert.ok(!own.join("").match(/transform|--shade-unselected/), "no motion or fade of its own");
   // its shadow: the box's own two, each layer pulled in at the sides by half again its blur,
@@ -1187,10 +1188,12 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
     assert.ok(n, "a layer " + l);
     return { y: +n[1], blur: +n[2], spread: +(n[3] || 0), a: n[4] };
   });
-  const vars = style.match(/\n  body\.focus\{--shade-raised:([^;]*);\s*--shade-lighter:([^;]*);/);
+  const sheetShadow = (name: string) => read("card-tokens.css").match(new RegExp("\n  " + name + ":([^;]*);"))![1].trim();
+  const named = style.match(/\n  body\.focus\{--shade-raised:var\((--sheet)\);\s*--shade-lighter:var\((--sheet-quiet)\);/);
+  const vars = ["", sheetShadow(named![1]), sheetShadow(named![2])];
   const reach: (ls: PipedReplyShadow[]) => { top: number; foot: number; side: number } = ls => ({ top: Math.max(...ls.map(l => l.blur + l.spread - l.y)), foot: Math.max(...ls.map(l => l.blur + l.spread + l.y)),
     side: Math.max(...ls.map(l => l.blur + l.spread)) });
-  for (const [mine, box] of [[rule("#pipebox"), vars![2]], [rule("#pipebox.held"), vars![1]]]) {
+  for (const [mine, box] of [[rule("#pipebox"), vars[2]], [rule("#pipebox.held"), vars[1]]]) {
     const ls = layers(mine.match(/box-shadow:([^;]*)$/)![1]), theirs = layers(box);
     assert.equal(ls.length, 4, "a layer for the top and one for the foot, for each of the box's two");
     assert.ok(reach(ls).side <= 0 && ls.every(l => l.blur + l.spread <= -l.blur / 2), "nothing past the sides");

@@ -240,10 +240,10 @@
     refused: "Cartesia did not accept this key.",
     unreachable: "Could not reach Cartesia to check the key. Try again.",
     refusedLater: "Cartesia no longer accepts this key. Add a new one.",
-    // the sentence of the item's help that names where the voice goes, which
-    // is swapped for the one of the provider in use
-    sentTo: "Your voice goes through your Mac to Cartesia.",
-    "sentTo-assemblyai": "Your voice goes through your Mac to AssemblyAI.",
+    // the provider's name in the item's help, which is swapped for the name of
+    // the provider in use
+    service: "Cartesia",
+    "service-assemblyai": "AssemblyAI",
     "placeholder-assemblyai": "AssemblyAI API key",
     "noCredit-assemblyai": "Key added, but your AssemblyAI credits have run out.",
     "refused-assemblyai": "AssemblyAI did not accept this key.",
@@ -2577,7 +2577,7 @@
       parts.input.hidden = parts.add.hidden = kept && !refused;
       parts.remove.hidden = !kept;
       parts.note.textContent = said || (kept ? (refused ? word("refusedLater") : W.added) : "");
-      if (parts.help) parts.help.textContent = helpBase.replace(W.sentTo, word("sentTo"));
+      if (parts.help) parts.help.textContent = helpBase.replace(W.service, word("service"));
       parts.input.placeholder = W["placeholder-" + provider] || fieldBase;
     };
     // the models of the provider shown, with the one picked, in the choice under the provider's

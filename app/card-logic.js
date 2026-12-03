@@ -760,8 +760,8 @@ function cardPictureRect(img){
 // the part of the card's picture the card shows: its box cut by every box
 // around it that clips (the answer's scroller, a folded bubble, the card) and by
 // the window, or null where none of it shows. it is all the copy may cover as
-// it leaves the card and comes back: past it stand the card's title, its head
-// and its bubbles, drawn over the picture's hidden part
+// it leaves the card and comes back: past it stand the card's title, its head,
+// its bubbles and its foot, drawn over the picture's hidden part
 function cardPictureSeen(img){
   const home = cardPictureRect(img);
   if (!home) return null;
@@ -771,19 +771,25 @@ function cardPictureSeen(img){
     const cs = win.getComputedStyle(n);
     if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
     const c = n.getBoundingClientRect();
-    l = Math.max(l, c.left); t = Math.max(t, c.top); r = Math.min(r, c.right); b = Math.min(b, c.bottom);
+    // the answer's scroller runs on under the card's foot: the sent panel and the
+    // typing row are laid over it, their depth written as --boxband (index.html,
+    // m.html), where its mask ends the answer; the copy ends there too
+    const foot = n.classList.contains("replyview") ? (parseFloat(cs.getPropertyValue("--boxband")) || 0) *
+      (n.offsetHeight ? c.height / n.offsetHeight : 1) : 0;
+    l = Math.max(l, c.left); t = Math.max(t, c.top); r = Math.min(r, c.right); b = Math.min(b, c.bottom - foot);
   }
   l = Math.max(l, 0); t = Math.max(t, 0); r = Math.min(r, win.innerWidth); b = Math.min(b, win.innerHeight);
   return r - l > 0.5 && b - t > 0.5 ? { x: l, y: t, w: r - l, h: b - t } : null;
 }
-// the clip that, on the copy placed at `at` and laid over `home`, leaves only
-// `seen` showing, in the copy's own pixels before its transform
-function cardPictureClip(seen, home, at){
-  const sx = at.w / home.w, sy = at.h / home.h;
-  return "inset(" + [(seen.y - home.y) * sy, (home.x + home.w - seen.x - seen.w) * sx,
-    (home.y + home.h - seen.y - seen.h) * sy, (seen.x - home.x) * sx].map(v => Math.max(0, v) + "px").join(" ") + ")";
+// the clip that, on the copy laid over `home`, leaves only `seen` showing, as
+// shares of the copy's own box: the same at any size or zoom, and drawn alike by
+// every engine (Chromium 152 drew an animated clip's px at a Retina Mac's half)
+function cardPictureClip(seen, home){
+  return "inset(" + [(seen.y - home.y) / home.h, (home.x + home.w - seen.x - seen.w) / home.w,
+    (home.y + home.h - seen.y - seen.h) / home.h, (seen.x - home.x) / home.w]
+    .map(v => Math.round(Math.max(0, v) * 1e6) / 1e4 + "%").join(" ") + ")";
 }
-const CARD_PICTURE_WHOLE = "inset(0px 0px 0px 0px)";
+const CARD_PICTURE_WHOLE = "inset(0% 0% 0% 0%)";
 // the transform that lays the copy, placed at `to`, over `from`
 function cardPictureOver(from, to){
   return "translate(" + (from.x - to.x) + "px, " + (from.y - to.y) + "px) scale(" +
@@ -1169,7 +1175,7 @@ function openCardPicture(img, back){
   // lands it exactly
   const timing = { duration: cardPictureStill(win) ? 0 : CARD_PICTURE_MS, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow = z.opening = big.animate([
-    { transform: cardPictureOver(from || to, to), clipPath: seen ? cardPictureClip(seen, from, to) : CARD_PICTURE_WHOLE },
+    { transform: cardPictureOver(from || to, to), clipPath: seen ? cardPictureClip(seen, from) : CARD_PICTURE_WHOLE },
     { transform: "none", clipPath: CARD_PICTURE_WHOLE }], timing);
   z.dim = veil.animate([{ opacity: 0 }, { opacity: CARD_PICTURE_VEIL }], timing);
   win.addEventListener("resize", refitCardPicture);
@@ -1211,7 +1217,7 @@ function closeCardPicture(){
   const still = cardPictureStill(win);
   const timing = { duration: still ? 0 : CARD_PICTURE_MS * part, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow?.cancel(); z.dim.cancel();
-  z.grow = z.big.animate([start, seen ? { transform: cardPictureOver(home, z.at), clipPath: cardPictureClip(seen, home, z.at), opacity: 1 }
+  z.grow = z.big.animate([start, seen ? { transform: cardPictureOver(home, z.at), clipPath: cardPictureClip(seen, home), opacity: 1 }
     : { transform: start.transform, clipPath: start.clipPath, opacity: 0 }], timing);
   z.dim = z.veil.animate([{ opacity: dim }, { opacity: 0 }], timing);
   const done = () => {
@@ -12968,7 +12974,7 @@ const AGENT_SIGN_IN_WORDS = {
   signIn: "Sign in",                                       // drafts: the button, the states, the line
   turnOn: "Turn on",                                       // the button of an agent that is signed in but not used by the board
   notSignedIn: "Not signed in",                            // for a page with no app
-  signedIn: { claude: "Signed in with your Claude account", codex: "Signed in with your ChatGPT account" },
+  signedIn: "Signed in",                                   // the same line for every agent: the row names it
   noApp: "Sign in from Settings in the Facilitator app on your Mac.",
   // setup's approved lines (SIGN_IN_WORDS in the app's pure/setup.js; a test keeps these equal)
   codexApiKey: "Codex is signed in with an API key. Facilitator needs your ChatGPT account.",
@@ -12983,7 +12989,7 @@ const AGENT_SIGN_IN_WORDS = {
 // the line a row shows for an agent's state, and whether it starts with the tick (signed in)
 function agentSignInLine(name, state){
   const w = AGENT_SIGN_IN_WORDS;
-  if (state === "ok") return { tick: true, text: w.signedIn[name] || w.signedIn.claude };
+  if (state === "ok") return { tick: true, text: w.signedIn };
   if (state === "api-key" && name === "codex") return { tick: false, text: w.codexApiKey };
   if (state === "other-way") return { tick: false, text: name === "codex" ? w.codexOtherWay : w.claudeOtherWay };
   if (state === "unread") return { tick: false, text: w.unread };
@@ -13965,7 +13971,7 @@ function feedbackOverlay(host, row, opts){
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
   const title = row.querySelector(".setlabel span");
-  sheet.setAttribute("aria-label", title ? title.textContent : "Share Feedback");
+  sheet.setAttribute("aria-label", title ? title.textContent : "Send feedback");
   // a press on bare glass leaves focus on the sheet, so Escape still reaches the veil
   sheet.tabIndex = -1;
   const pane = h("div", "sp-pane on");
@@ -16901,7 +16907,6 @@ function updateLookLine(answer){
 // way to a button that opens the Login Items pane, as the menus' item does; a copy that never registers
 // (a test or scratch run) shows the switch greyed out. the row is there only where the app's bridge
 // has the call: a browser has no app to log in. a late answer never puts back what a later one has shown
-const LOGIN_HELP = "Starts Facilitator when you log in to your Mac.";
 const LOGIN_WAITING = "macOS is waiting for you to allow Facilitator.";
 function loginRow(opts){
   const { row, input, allow, note, login } = opts;
@@ -16915,7 +16920,7 @@ function loginRow(opts){
     input.disabled = item.action === "skip";
     input.hidden = waiting;
     allow.hidden = !waiting;
-    note.textContent = waiting ? LOGIN_WAITING : LOGIN_HELP;
+    note.textContent = waiting ? LOGIN_WAITING : "";
   }
   async function ask(call){
     if (!login) return;

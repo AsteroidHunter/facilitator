@@ -2,7 +2,7 @@
 agents already keep on this machine. Nothing here sends anything anywhere, and
 only counts leave this module: never a line, a message or a path. The daily
 usage counts (usage_counts.py) take a day's counts from here and send them,
-and only while the board's "Share daily usage counts" switch is on.
+and only while the board's "Share usage counts" switch is on.
 
 Two tools write the logs read here, one JSON object per line:
 

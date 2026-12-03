@@ -311,20 +311,27 @@ test("the shared logic: the double tap window and the one lowered state live in 
 });
 
 test("the sheets: the card is raised unless lowered, on both pages, in the app's own shadow and no new colour", () => {
-  const raised = /box-shadow:0 2px 18px rgba\(60,45,20,\.18\), 0 1px 3px rgba\(60,45,20,\.10\)/;
+  // the sheet's one soft lifted shadow (--sheet, card-tokens.css), the same on both pages
+  const raised = /box-shadow:var\(--sheet\)/;
+  assert.match(read("card-tokens.css"), /--sheet:0 1px 2px rgba\(60,45,20,\.06\), 0 14px 40px rgba\(60,45,20,\.13\);/);
   // the phone's pane carries the raised shadow in its base rule and the lowered rule is the only one that takes it away
   assert.match(rule(PHONE, "  main"), raised);
   assert.equal(rule(PHONE, "  body.lowered main"), "  body.lowered main{box-shadow:none}");
+  // and lowered, with no shadow, it has the hairline edge the clean sheet leaves off, at main's
+  // own weight, so a swipe and the home page still clear it
+  assert.equal(rule(PHONE, "  :where(body.lowered) main"), "  :where(body.lowered) main{border-color:var(--line)}");
+  assert.ok(PHONE.indexOf("  :where(body.lowered) main{") > PHONE.indexOf("\n  main{"), "the lowered edge comes after main's own rule, which it weighs the same as");
+  assert.ok(PHONE.indexOf("  :where(body.lowered) main{") < PHONE.indexOf("  main.cardswiping{"));
   assert.deepEqual(PHONE.match(/^[^\n{]*body\.browsing[^\n{]*\{/gm) || [], [], "a rule still draws a browsed phone card differently");
   assert.equal(rule(PHONE, "  body.lowered .box.cardswipe:not(.cardswipe-in)"),
-    "  body.lowered .box.cardswipe:not(.cardswipe-in){box-shadow:none}");
+    "  body.lowered .box.cardswipe:not(.cardswipe-in){box-shadow:none; border-color:var(--line)}");
   assert.doesNotMatch(PHONE, /\.box\.cardswipe-in, body/, "the card swiped to lands flat again");
   // the board's frame likewise: it wears --shade-raised, which the board sets to the same shadow
   assert.match(rule(DESKTOP, "  body.focus main"), /box-shadow:var\(--shade-raised\);/);
   const shade = DESKTOP.match(/^  body\.focus\{--shade-raised:([^;]*);/m);
   assert.ok(shade, "the board does not set --shade-raised");
   assert.match("box-shadow:" + shade[1], raised);
-  assert.equal(rule(DESKTOP, "  body.focus.lowered main"), "  body.focus.lowered main{box-shadow:none}");
+  assert.equal(rule(DESKTOP, "  body.focus.lowered main"), "  body.focus.lowered main{box-shadow:none; border-color:var(--line)}");
   // nothing here is coloured: no purple, never the accent
   for (const text of [rule(PHONE, "  body.lowered main"), rule(DESKTOP, "  body.focus.lowered main")])
     assert.doesNotMatch(text, /accent|purple|#[0-9a-f]{3,8}\b|rgb/i);

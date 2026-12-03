@@ -14,7 +14,8 @@
    panel taller or shorter */
 :root{
   --paper:#F5F4F1; --ink:#211D17; --sub:#75695A; --line:#CACACA;
-  --sans:"IBM Plex Sans", -apple-system, sans-serif;
+  --sf:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --sans:var(--sf);
   --press:10%; --bar-mark:10px; --gentle:cubic-bezier(.42,.06,.38,1);
   --round:7px;
   --mb-x:17px; --mb-green:#8AD6A0; --mb-pink:#FF7A72;

@@ -17,7 +17,7 @@ const ROOT = path.resolve(__dirname, "..");
 const MAC = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); };
-const CAPTION = "Curse words in the messages you send are saved as [expletive], so the board, its history and agents only see the tag. Messages sent before stay as they are.";
+const CAPTION = "Saved as [expletive] in new messages.";
 
 function between(source: string, from: string, to: string) {
   const start = source.indexOf(from);
