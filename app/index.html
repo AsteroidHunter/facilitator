@@ -590,7 +590,9 @@
     max-width:none; margin:0; overflow:hidden;
     position:fixed; left:var(--frame-x); width:var(--frame-w);
     top:calc(var(--oy) + var(--ch)*var(--frame-y)); height:calc(var(--ch)*var(--frame-h));
-    border:var(--edge) solid var(--line); background:#fff; border-radius:7px;
+    /* a clean sheet (20261202): no edge line, the border's width kept so nothing
+       inside moves, one soft lifted shadow and the sheet's corner */
+    border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-round);
     /* raised while it holds the keys, the same lift the small card gets. it
        settles back the moment magic box 2 is clicked into, so exactly one of
        the two is ever standing up */
@@ -603,11 +605,10 @@
      one not. the one being worked in wears the shadow a card with no box wears
      (--shade-raised, the card's own above), whole. the other wears the faint
      soft shadow, a small spread over a hairline, and is shown at 60%
-     (--shade-unselected), the card as well as the box. a card with no box has
-     only the first, always */
-  body.focus{--shade-raised:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
-    --shade-lighter:0 3px 14px rgba(60,45,20,.10), 0 1px 2px rgba(60,45,20,.06);
-    --shade-unselected:.6}
+     (--shade-unselected), the card as well as the box. both are the sheet's
+     shadow, whole and softer (--sheet and --sheet-quiet, card-tokens.css). a
+     card with no box has only the first, always */
+  body.focus{--shade-raised:var(--sheet); --shade-lighter:var(--sheet-quiet); --shade-unselected:.6}
   /* it settles while the composer in magic box 2 holds the keys */
   body.focus.minifocus main{box-shadow:0 2px 18px rgba(60,45,20,.06)}
   /* and the faint one, faded, while its magic box is held (magicHold), but not
@@ -698,14 +699,10 @@
            calc(var(--ch)*0.022 + var(--pathline-h) - var(--cardbar-h));
     padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
     background:var(--card);
-    /* the divider where the bar meets the card body: the board's own hairline
-       ink, the same --line the composer draws its top edge in. an inset shadow
-       and not a border-bottom on purpose, since a border would take a pixel out
-       of the bar's content box and lift every control off its seat. a white
-       bar over a white card needs the line most of all. a shadow is not
-       snapped the way a border is, so it is given the edge's drawn width and
-       not the asked-for one, to be as thick as the card's border around it */
-    box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
+    /* no line where the bar meets the card body (20261202: the card is a clean
+       sheet): the bar and the card are one white face. the line was an inset
+       shadow of the edge's drawn width in --line, not a border-bottom, so the
+       bar's height and every control's seat are as they were without it */
   }
   /* the reply-history control keeps its own width whether its marks are
      showing or not, and the four chips' columns take only their seats (or a
@@ -731,11 +728,11 @@
   }
   body.focus .box.sel .histbtn{
     flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--ink); display:grid; place-items:center; cursor:pointer;
+    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
   body.focus .box.sel .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  body.focus .box.sel .histbtn:disabled{opacity:.28; cursor:default}
+  body.focus .box.sel .histbtn:disabled{opacity:.4; cursor:default}
   body.focus .box.sel .histbtn.older .histchev{transform:rotate(0deg)}
   body.focus .box.sel .histbtn.newer .histchev{transform:rotate(180deg)}
   body.focus .box.sel .histchev{display:block; flex:none; width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
@@ -811,7 +808,7 @@
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:#1e1e1e; border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
   }
   body.focus .box.sel .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   body.focus .box.sel .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -825,7 +822,7 @@
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
     width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
-    background:var(--card); color:#000; border:none; padding:0;
+    background:var(--card); color:var(--sub); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
   body.focus .box.sel .sunbtn{grid-area:sun}

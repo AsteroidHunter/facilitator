@@ -53,6 +53,19 @@
 @media (min-resolution:2dppx){:root{--edge-drawn:.5px}}
 @media (min-resolution:3dppx){:root{--edge-drawn:calc(2px / 3)}}
 
+/* ---- the card as a clean sheet (the pick of 20261202) ------------------------ */
+/* the card stands on the page by a shadow and not by an edge: no border line
+   (the border keeps its width and goes clear, so nothing inside moves) and no line
+   under its top bar, the sheet's own corner, --card-round, and one soft lifted
+   shadow, --sheet. --sheet-quiet is the same shadow smaller and fainter, which the
+   card and its box wear while the other holds the keys. the bar's marks are all
+   one grey, --sub */
+:root{
+  --card-round:12px;
+  --sheet:0 1px 2px rgba(60,45,20,.06), 0 14px 40px rgba(60,45,20,.13);
+  --sheet-quiet:0 1px 2px rgba(60,45,20,.04), 0 8px 24px rgba(60,45,20,.07);
+}
+
 /* ---- the unit ------------------------------------------------------------ */
 /* --u is one pixel. a length that has to follow its page's scale is written as
    a multiple of it, and a page that lays itself out smaller than the screen

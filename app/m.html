@@ -1078,8 +1078,8 @@
      status bar, and ends on the row's band */
   main{
     flex:1 1 auto; min-height:0;
-    background:var(--card); border:var(--edge) solid var(--line); border-radius:calc(7 * var(--u));
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    box-shadow:var(--sheet);
     display:flex; flex-direction:column; overflow:hidden; position:relative;
     /* over the card list's window (#tikwin, z-index 0), which comes after it in
        the page, and under the row's bed (#dockbed, z-index 1), which comes after
@@ -1189,8 +1189,8 @@
   main.cardswiping{background:transparent; border-color:transparent; box-shadow:none; overflow:visible}
   .box.cardswipe{
     display:flex; position:absolute; inset:calc(-1 * var(--edge-drawn)); z-index:2;
-    background:var(--card); border:var(--edge) solid var(--line); border-radius:calc(7 * var(--u));
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    box-shadow:var(--sheet);
     overflow:hidden; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3);
     transform:translate3d(var(--card-swipe-x, 0px), 0, 0) scale(var(--card-swipe-z, 1));
     transform-origin:50% 50%; transition:transform .24s cubic-bezier(.22,.72,.2,1);
@@ -1300,7 +1300,8 @@
     --gap-ink:calc(var(--bar-sq) + var(--bar-gap) + var(--clock-k) * var(--mark-u));
     height:var(--cardbar-h);
     padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
-    background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
+    background:var(--card);
+    /* no line under the bar (20261202: the card is a clean sheet) */
   }
   /* the history control keeps its own width on a card with nothing older, and
      only its marks go. the seats and the chevrons are sized by --hist-cell,
@@ -1310,9 +1311,9 @@
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
   .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--ink); display:grid; place-items:center; cursor:pointer}
+    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer}
   .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  .histbtn:disabled{opacity:.28}
+  .histbtn:disabled{opacity:.4}
   .histbtn.older svg{transform:rotate(0deg)}
   .histbtn.newer svg{transform:rotate(180deg)}
   .histpos{margin-right:calc(4 * var(--u))}
@@ -1326,7 +1327,7 @@
      and the moon's are not written at all */
   .sunbtn, .dockbtn, .arcbtn, .xbtn{
     width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:#000; position:relative; cursor:pointer;
+    background:var(--card); color:var(--sub); position:relative; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center;
   }
   .sunbtn{grid-area:sun}
@@ -1346,7 +1347,7 @@
   .box :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]:active{background:var(--card)}
   .xbtn::before, .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:#1e1e1e; border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
   }
   .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
