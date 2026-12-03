@@ -76,12 +76,14 @@ except ImportError:
     opus_audio = None
 
 AUDIO_RATE = 16000                  # samples a second, 16-bit, one channel
-TOTAL_END = 310.0                   # seconds of a session: the pages stop at five minutes (the sessions, below)
+TOTAL_END = 3610.0                  # seconds of a session: the pages stop at an hour (the sessions, below)
 HELD_AHEAD = 30 * AUDIO_RATE * 2    # bytes of audio a session holds ahead of a piece still on its way (the sessions, below)
-HELD_MAX = int(TOTAL_END * AUDIO_RATE * 2)      # bytes a stream holds before the provider takes them: a whole
-                                    # dictation, so that a backlog that comes faster than this Mac's own upload
-                                    # can pass it on (a phone that kept its pieces through a bad link, and sends
-                                    # them all at once) is never dropped; about 9.9 MB, two sessions at most
+BACKLOG_SECONDS = 310               # seconds of audio a stream holds before the provider takes them; its own number, not
+                                    # tied to TOTAL_END, which is the length of a whole dictation
+HELD_MAX = BACKLOG_SECONDS * AUDIO_RATE * 2     # bytes a stream holds before the provider takes them: a backlog
+                                    # that comes faster than this Mac's own upload can pass it on (a phone that kept
+                                    # its pieces through a bad link, and sends them all at once) is never dropped; about
+                                    # 9.9 MB, two sessions at most
 CONNECT_TIMEOUT = 10.0              # seconds to open the provider's connection
 CHECK_TIMEOUT = 10.0                # seconds to check a key
 ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")

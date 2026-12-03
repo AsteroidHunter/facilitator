@@ -33,7 +33,8 @@ const DRAFTS = {
   failed: "Cartesia couldn't transcribe that. Hold again.",
   busy: "Already listening on another screen.",
   dropped: "Stopped listening: the connection dropped.",
-  cap: "Listening stops after 5 minutes.",
+  cap: "Listening stops after an hour.",
+  silence: "Stopped listening after 2 minutes of silence.",
   allowed: "Microphone allowed. Hold again to talk.",
 };
 // the kinds that name the provider, in AssemblyAI's words: the same lines with the name swapped
@@ -254,7 +255,8 @@ function cueKind(sound: any[]) {
 function fakeMic() {
   let take: ((pcm: Int16Array, level: number) => void) | null = null;
   const mic = { closed: 0, frames(fn: any) { take = fn; }, close() { mic.closed++; } };
-  return { mic, push: (samples: number) => take && take(new Int16Array(samples), 0.2) };
+  // level is the frame's root mean square: 0.2 is a voice (loudness 1), 0.001 is a quiet room (loudness 0)
+  return { mic, push: (samples: number, level = 0.2) => take && take(new Int16Array(samples), level) };
 }
 
 // one listening without a page, on the stand-ins
@@ -771,25 +773,180 @@ test("a held space takes back its space and listens; the words land; letting go 
   assert.deepEqual(page.notes, []);
 });
 
-test("blur, a hidden page, another card, another key and the five minute cap each stop a listening", async () => {
-  const stops: [string, (page: any) => void][] = [
+// a page's microphone fed a frame as loud as a voice (loudness 1) or a quiet room (loudness 0), the way the
+// worklet hands them: 100 ms of the microphone's own rate
+const voiceFrame = () => new Float32Array(4800).fill(0.2);
+const roomFrame = () => new Float32Array(4800).fill(0.001);
+// a page's listening run for ms with a frame handed to it every step (a voice unless level says a quiet room)
+async function runPage(page: any, ms: number, level: "voice" | "room" = "voice", step = 10000) {
+  for (let left = ms; left > 0; left -= step) {
+    for (const node of page.audio.nodes)
+      if (node.port.onmessage && node.context.draws()) node.port.onmessage({ data: level === "voice" ? voiceFrame() : roomFrame() });
+    page.clock.advance(Math.min(step, left));
+    await settle();
+  }
+}
+
+test("blur, a hidden page, another card, another key, two minutes of silence and the hour's cap each stop a listening", async () => {
+  const stops: [string, (page: any) => Promise<void> | void][] = [
     ["blur", page => page.win.fire("blur", {})],
     ["hidden", page => { page.doc.hidden = true; page.doc.fire("visibilitychange", {}); }],
     ["pagehide", page => page.win.fire("pagehide", {})],
     ["card", page => { page.state.shown = "b2"; page.clock.advance(D.PIECE_MS); }],
     ["key", page => page.keydown(key("x"))],
-    ["cap", page => page.clock.advance(D.CAP_MS)],
+    ["silence", page => page.clock.advance(D.SILENT_MS)],
+    ["cap", page => runPage(page, D.CAP_MS)],
   ];
   for (const [name, stop] of stops) {
     const page = await listeningPage();
     assert.ok(page.compose.faint().length, name + ": listening");
-    stop(page);
+    await stop(page);
     await settle();
     assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": the microphone is closed");
     assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), name + ": the board is told");
     assert.equal(page.compose.faint().at(-1), null, name + ": the box stops listening");
-    assert.deepEqual(page.notes, name === "cap" ? [DRAFTS.cap] : [], name);
+    assert.deepEqual(page.notes, name === "cap" ? [DRAFTS.cap] : name === "silence" ? [DRAFTS.silence] : [], name);
   }
+});
+
+// ---- the silence end and the hour's cap ----------------------------------------------------
+
+// a listening on the stand-ins run for ms, a frame at the given root mean square handed to the microphone at
+// every step: 0.2 is a voice (loudness 1), QUIET a quiet room (loudness 0)
+const QUIET = 0.001;
+async function runSession(s: any, ms: number, level = 0.2, step = 10000) {
+  for (let left = ms; left > 0; left -= step) {
+    s.push(3200, level);
+    s.clock.advance(Math.min(step, left));
+    await settle();
+  }
+}
+// the board answering each audio post with the words a test has put in the list, once each
+function wordsFrom(list: any[]) {
+  return (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: list.splice(0) } } : undefined);
+}
+const endsPosted = (s: any) => s.board.urls().filter((u: string) => u.startsWith("/speech/end")).length;
+
+test("the cap is an hour and the silence end two minutes at a loudness of 0.3: no five minute cap is left", () => {
+  assert.equal(D.CAP_MS, 60 * 60 * 1000);
+  assert.equal(D.SILENT_MS, 2 * 60 * 1000);
+  assert.equal(D.VOICE_LEVEL, 0.3);
+  // the page's own scale, 0 at -55 dB to 1 at -20 dB: 0.3 is about -44 dB, a soft voice
+  assert.ok(Math.abs(20 * Math.log10(Math.pow(10, (D.QUIET_DB + D.VOICE_LEVEL * (D.LOUD_DB - D.QUIET_DB)) / 20)) - -44.5) < 0.01);
+  assert.ok(D.loudness(0.0065) >= D.VOICE_LEVEL, "a frame just over the level is a voice");
+  assert.ok(D.loudness(0.0055) < D.VOICE_LEVEL, "one just under is not");
+  assert.ok(D.loudness(0.001) < D.VOICE_LEVEL, "a quiet room is not");
+  assert.ok(D.loudness(0.2) >= D.VOICE_LEVEL, "a voice is");
+});
+
+test("a listening fed voice-level frames runs past five minutes and past thirty, with nothing ended and no line", async () => {
+  const s: any = oneSession();
+  s.start();
+  await settle();
+  await runSession(s, 5 * 60 * 1000 + 10000);
+  assert.equal(s.talk.state(), "listening", "past five minutes");
+  assert.deepEqual(s.notes, []);
+  await runSession(s, 26 * 60 * 1000);
+  assert.equal(s.talk.state(), "listening", "past thirty minutes");
+  assert.ok(s.clock.now() > 31 * 60 * 1000);
+  assert.deepEqual(s.notes, []);
+  assert.equal(s.mic.closed, 0, "the microphone is still open");
+  assert.equal(endsPosted(s), 0, "the board was not told it ended");
+});
+
+test("frames under VOICE_LEVEL and no new words end a listening SILENT_MS after the last of either: what was heard lands, the silence line shows once, the report says silence", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const list: any[] = [];
+    const s: any = reporting({ platform, reply: wordsFrom(list) });
+    s.start();
+    await settle();
+    // a voice and some words, then a quiet room
+    list.push({ kind: "final", text: "So the build." }, { kind: "update", text: "Ship it" });
+    await runSession(s, 10000);
+    const quietFrom = s.clock.now();
+    await runSession(s, D.SILENT_MS - 10000, QUIET);
+    assert.equal(s.talk.state(), "listening", platform + ": a minute and fifty seconds of quiet is not an end");
+    assert.deepEqual(s.notes, [], platform);
+    await runSession(s, 10000, QUIET);
+    await settle();
+    assert.ok(s.clock.now() - quietFrom >= D.SILENT_MS - 1000, platform + ": it took the two minutes");
+    assert.equal(s.talk.state(), "idle", platform + ": the listening is over");
+    assert.equal(s.mic.closed, 1, platform + ": the microphone is closed once");
+    assert.equal(endsPosted(s), 1, platform + ": the board is told once");
+    assert.deepEqual(s.compose.words(), ["So the build.", "Ship it"], platform + ": the words heard land, the faint ones too");
+    assert.deepEqual(s.notes, [DRAFTS.silence], platform + ": the silence line is shown once");
+    assert.deepEqual(s.cues, ["on", "off"], platform);
+    assert.equal(s.reports.length, 1, platform);
+    assert.equal(s.reports[0].by, "silence", platform);
+  }
+});
+
+test("quiet frames with new words arriving keep a listening going, and it ends SILENT_MS after the last words; blank words count for nothing", async () => {
+  const list: any[] = [];
+  const s: any = oneSession({ reply: wordsFrom(list) });
+  s.start();
+  await settle();
+  for (let i = 0; i < 9; i++) {
+    list.push({ kind: "final", text: "Word " + i + "." });
+    await runSession(s, 60000, QUIET);
+  }
+  // the last words come in the first step, so the time they came is the end of it
+  list.push({ kind: "final", text: "Word 9." });
+  await runSession(s, 10000, QUIET);
+  assert.equal(s.talk.state(), "listening", "ten minutes of quiet frames, each minute with words");
+  assert.deepEqual(s.notes, []);
+  // an update with nothing in it is no voice
+  list.push({ kind: "update", text: "   " });
+  await runSession(s, D.SILENT_MS - 20000, QUIET);
+  assert.equal(s.talk.state(), "listening", "a minute and forty seconds after the last words");
+  await runSession(s, 30000, QUIET);
+  await settle();
+  assert.equal(s.talk.state(), "idle", "two minutes after the last words, the blank ones not counted");
+  assert.deepEqual(s.notes, [DRAFTS.silence]);
+  assert.deepEqual(s.compose.words().filter((words: string) => words.trim()), Array.from({ length: 10 }, (_, i) => "Word " + i + "."));
+});
+
+test("one frame as loud as a voice a second before the two minutes are up starts them again", async () => {
+  const s: any = oneSession();
+  s.start();
+  await settle();
+  await runSession(s, D.SILENT_MS - 1000, QUIET, 1000);
+  assert.equal(s.talk.state(), "listening", "one second short of the end");
+  s.push(3200, 0.2);
+  await runSession(s, D.SILENT_MS - 2000, QUIET, 1000);
+  assert.equal(s.talk.state(), "listening", "the clock began again at the loud frame");
+  assert.deepEqual(s.notes, []);
+  await runSession(s, 3000, QUIET, 1000);
+  await settle();
+  assert.equal(s.talk.state(), "idle", "and runs out SILENT_MS after it");
+  assert.deepEqual(s.notes, [DRAFTS.silence]);
+});
+
+test("a frame just over VOICE_LEVEL is a voice and one just under is not", async () => {
+  const over: any = oneSession(), under: any = oneSession();
+  for (const s of [over, under]) { s.start(); await settle(); }
+  await runSession(over, D.SILENT_MS * 3, 0.0065, 5000);
+  assert.equal(over.talk.state(), "listening", "frames over the level keep it going");
+  await runSession(under, D.SILENT_MS + 10000, 0.0055, 5000);
+  await settle();
+  assert.equal(under.talk.state(), "idle", "frames under it do not");
+  assert.deepEqual(under.notes, [DRAFTS.silence]);
+});
+
+test("voice-level frames end a listening at CAP_MS with the hour's line, not the silence line", async () => {
+  const s: any = reporting();
+  s.start();
+  await settle();
+  await runSession(s, D.CAP_MS - 10000);
+  assert.equal(s.talk.state(), "listening", "ten seconds before the hour");
+  assert.deepEqual(s.notes, []);
+  await runSession(s, 10000);
+  await settle();
+  assert.equal(s.talk.state(), "idle");
+  assert.deepEqual(s.notes, [DRAFTS.cap]);
+  assert.equal(s.mic.closed, 1);
+  assert.equal(endsPosted(s), 1);
+  assert.equal(s.reports[0].by, "cap");
 });
 
 test("a cover that holds the page stops a listening as letting go does (stop with its reason): what was heard lands, nothing more is heard, no line is shown", async () => {
@@ -3425,6 +3582,7 @@ test("each kind gives its drafted line, on each page", () => {
   assert.deepEqual(both("ended"), [DRAFTS.dropped, DRAFTS.dropped]);
   assert.deepEqual(both("a-kind-from-later"), [DRAFTS.dropped, DRAFTS.dropped]);
   assert.deepEqual(both("cap"), [DRAFTS.cap, DRAFTS.cap]);
+  assert.deepEqual(both("silence"), [DRAFTS.silence, DRAFTS.silence]);
   assert.deepEqual(both("quiet"), [null, null], "a missing or busy microphone says nothing, as before");
   assert.deepEqual(both(""), [null, null]);
   // every line in the table is one of the drafts, character for character, and none is missing
@@ -3440,7 +3598,7 @@ test("with AssemblyAI the provider, the kinds that name it have its own lines an
   for (const [kind, want] of own) {
     for (const platform of ["mac", "phone"] as const) assert.equal(D.line(kind, platform, "assemblyai"), want, kind + " on " + platform);
   }
-  for (const kind of ["blocked", "offline", "busy", "ended", "cap", "a-kind-from-later"]) {
+  for (const kind of ["blocked", "offline", "busy", "ended", "cap", "silence", "a-kind-from-later"]) {
     assert.deepEqual([D.line(kind, "mac", "assemblyai"), D.line(kind, "phone", "assemblyai")],
       [D.line(kind, "mac"), D.line(kind, "phone")], kind + " does not name the provider");
   }
@@ -5844,7 +6002,7 @@ test("off plays the moment the microphone closes, once, before the board has ans
 
 test("off plays exactly once however a listening ends", async () => {
   const stalled = { status: 410, data: { kind: "ended" } };
-  const ways: [string, (s: any) => void, any?][] = [
+  const ways: [string, (s: any) => void | Promise<void>, any?][] = [
     ["letting go", s => s.talk.end("release")],
     ["another key", s => s.talk.end("key")],
     ["a tap on the record button", s => s.talk.end("stop")],
@@ -5853,7 +6011,8 @@ test("off plays exactly once however a listening ends", async () => {
     ["the page turned off", s => s.talk.end("off")],
     ["the network dropping", s => s.talk.end("offline")],
     ["another card shown", s => { s.show("b2"); s.clock.advance(D.PIECE_MS); }],
-    ["the five minute cap", s => s.clock.advance(D.CAP_MS)],
+    ["two minutes of silence", s => s.clock.advance(D.SILENT_MS)],
+    ["the hour's cap", async s => { for (let at = 0; at < D.CAP_MS; at += 10000) { s.push(3200); s.clock.advance(10000); await settle(); } }],
     ["the board ending a stalled session", s => s.clock.advance(D.PIECE_MS), stalled],
     ["the provider's error", s => s.clock.advance(D.PIECE_MS), { status: 200, data: { events: [], error: "failed" } }],
     ["the board saying it is done", s => s.clock.advance(D.PIECE_MS), { status: 200, data: { events: [], done: true } }],
@@ -5865,7 +6024,7 @@ test("off plays exactly once however a listening ends", async () => {
     await settle();
     s.push(3200);
     assert.deepEqual(s.cues, ["on"], name + ": listening");
-    stop(s);
+    await stop(s);
     await settle();
     s.clock.advance(D.END_MS * 2);
     await settle();
@@ -7356,6 +7515,30 @@ test("the start asks for Opus only on a page whose encoder passed its self-test,
   assert.equal(probe.ok(), false);
   assert.equal(await probe.check(), true);
   assert.equal(probe.ok(), true);
+});
+
+test("an Opus listening ends on silence and keeps going on a voice as a 16-bit one does: the level is read before the encoder", async () => {
+  const fake = fakeOpus();
+  const quiet: any = reporting({ opus: fake, reply: opusStart });
+  assert.equal(await quiet.opus.check(), true);
+  quiet.start();
+  await settle();
+  assert.equal(quiet.board.urls()[0], "/speech/start?box=b1&hold=1&audio=opus");
+  await runSession(quiet, D.SILENT_MS - 10000, QUIET);
+  assert.equal(quiet.talk.state(), "listening", "not yet");
+  await runSession(quiet, 10000, QUIET);
+  await settle();
+  assert.equal(quiet.talk.state(), "idle");
+  assert.deepEqual(quiet.notes, [DRAFTS.silence]);
+  assert.equal(quiet.reports[0].by, "silence");
+  assert.equal(quiet.mic.closed, 1);
+  const voiced: any = oneSession({ opus: fake, reply: opusStart });
+  assert.equal(await voiced.opus.check(), true);
+  voiced.start();
+  await settle();
+  await runSession(voiced, 6 * 60 * 1000);
+  assert.equal(voiced.talk.state(), "listening", "a voice runs past five minutes on Opus");
+  assert.deepEqual(voiced.notes, []);
 });
 
 test("a board that answers audio: opus is sent length-led packets, oldest first, at most PIECE_MAX of audio a piece, from the encoder fed the 16 kHz audio", async () => {

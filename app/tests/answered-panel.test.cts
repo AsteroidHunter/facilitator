@@ -4765,7 +4765,7 @@ test("a note that says a failure keeps its words for its timer and carries the b
   context.reportNote(note, "Cartesia couldn't transcribe that. Hold again.", { step: "speech to text: failed" });
   assert.equal(note.dataset.said, "Cartesia couldn't transcribe that. Hold again.");
   assert.ok(note.querySelector(".rptbtn.rptnote"));
-  context.reportNote(note, "Listening stops after 5 minutes.", null);
+  context.reportNote(note, "Listening stops after an hour.", null);
   assert.equal(note.querySelector(".rptbtn"), null);
   context.reportNote(note, "", null);
   assert.equal(note.dataset.said, undefined);
