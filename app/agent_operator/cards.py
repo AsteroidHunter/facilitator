@@ -613,8 +613,9 @@ HANDOFF_TAIL = ("- In this turn, post nothing on any card, start no worker or ba
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
 HANDOFF_BODY = HANDOFF_RUN + HANDOFF_FILE + HANDOFF_TAIL
 # a conversation due for a handoff is asked: its opening, the line that gives it its code name (%s, empty when
-# it has none), then the body
-HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_BODY
+# it has none), the body's first part, the lessons file's part (%s, empty when none is given: _lessons_part), then the
+# rest of the body
+HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_RUN + "%s" + HANDOFF_FILE + HANDOFF_TAIL
 
 # the project's lessons file (lessons.md in its handoffs folder, which the agent keeps up to date each time the person
 # corrects it or complains about how it works): a lesson is the person's complaint understood with its intent, not
@@ -1683,7 +1684,7 @@ def _lessons_part(lessons, separate=False):
 
 
 def _handoff_body(instructions, path, day, lessons):
-    """HANDOFF_BODY filled in, with the lessons file's part (lessons_part) between its two halves."""
+    """HANDOFF_BODY filled in for a switch (switch_text), with the lessons file's part (_lessons_part) between its two halves."""
     return (HANDOFF_RUN % (instructions, path) + _lessons_part(lessons) + HANDOFF_FILE % (day, day) + HANDOFF_TAIL)
 
 
@@ -1699,8 +1700,8 @@ def handoff_text(filled, threshold, instructions, path, day, notes=(), name=None
     and workers by (HANDOFF_NAME); none when it has none. lessons is the
     project's lessons file as (path, text, words), text None when it does not
     exist yet; none adds nothing. Nothing the turn writes is posted."""
-    text = HANDOFF_OPENING % (filled, threshold) + (HANDOFF_NAME % name + "\n\n" if name else "") \
-        + _handoff_body(instructions, path, day, lessons)
+    text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", instructions, path,
+                           _lessons_part(lessons), day, day)
     if notes:
         text += _notes_text(notes)
     return text

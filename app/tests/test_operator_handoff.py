@@ -537,10 +537,12 @@ class Handoff(unittest.TestCase):
     def first_prompt(self, lane, folder, card, title="Second", text=HANDOFF, previous="haiku-default-irm-06-1"):
         """The first prompt of a conversation started from text, up to the card's words: what it is (named as the
         record says it was told, with the date code of the day it was handed the card), the line naming the
-        conversation it continues (previous), the text."""
+        conversation it continues (previous), the text, and the line saying the project has no lessons file yet
+        (these tests write none), which is given after the text and before the card."""
         told = self.told_of(lane)
+        none = lanes.cards.lessons_standing(str(self.handoffs_of(lane) / lanes.LESSONS), None, 0)
         return (lanes.intro_text(folder.name, lane, told["name"], told["day"]) + "\n\n" + lanes.previous_line(previous)
-                + "\n\n" + text.strip() + "\n\nCard %s: %s\n\n" % (card, title))
+                + "\n\n" + text.strip() + "\n\n" + none + "\n\nCard %s: %s\n\n" % (card, title))
 
     def doc_of(self, handoffs, lane, name="haiku-default-irm-06-1", at=LATER):
         """The handoff doc's path the operator names at the epoch seconds at,
@@ -2011,7 +2013,8 @@ class Handoff(unittest.TestCase):
         # and between them the notes of the workers stopped for the handoff, which no wake told of
         self.assertIn(note.name, first)
         listed = lanes.cards.card_notes_text([("worker-demo-1", worker_card, str(note))], "fake")
-        self.assertIn(DOC.strip().split("\n")[-1] + "\n\n" + listed + "\n\nCard %s:" % nxt, first)
+        none = lanes.cards.lessons_standing(str(handoffs / lanes.LESSONS), None, 0)     # after the notes, before the card
+        self.assertIn(DOC.strip().split("\n")[-1] + "\n\n" + listed + "\n\n" + none + "\n\nCard %s:" % nxt, first)
 
     def test_a_claude_lane_at_the_plans_limit_mark_is_not_woken(self):
         mine, lane, folder, handoffs, limits = self.claude("wake-limit")
@@ -3186,7 +3189,9 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.moc(lane), ["- [[%s]]" % doc.stem])
         day = time.strftime("%Y%m%d", time.localtime(LATER))
         asked = self.handoff_prompts()
-        self.assertEqual(asked, [lanes.cards.switch_text(self.LABELS[old], str(self.skill), str(doc), day, name=name)])
+        none = (str(handoffs / lanes.LESSONS), None, 0)         # no lessons file yet: the request says so
+        self.assertEqual(asked, [lanes.cards.switch_text(self.LABELS[old], str(self.skill), str(doc), day, name=name,
+                                                         lessons=none)])
         self.assertIn("The person switched this project's agent to %s in Facilitator's Settings"
                       % self.LABELS[old], asked[0])
         self.assertEqual((self.entry(lane)["state"], self.entry(lane)["session"]), ("off", self.SESSIONS[old]))
@@ -3783,7 +3788,8 @@ class Handoff(unittest.TestCase):
         asked = self.handoff_prompts()
         self.assertEqual(asked[1], lanes.cards.separate_text(
             self.OLD_LABELS[old], self.LABELS[old], self.PLANS[old], self.OUT_WORDS[old], name, transcript,
-            seen[0]["bytes"], seen[0]["lines"], None, str(self.skill), str(doc), day))
+            seen[0]["bytes"], seen[0]["lines"], None, str(self.skill), str(doc), day,
+            lessons=(str(handoffs / lanes.LESSONS), None, 0)))       # no lessons file yet: the request says so
         self.assertIn("The person switched this project's agent from %s to %s" % (self.OLD_LABELS[old],
                                                                                   self.LABELS[old]), asked[1])
         self.assertIn(self.OUT_WORDS[old], asked[1])
