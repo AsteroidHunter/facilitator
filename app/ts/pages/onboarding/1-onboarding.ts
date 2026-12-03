@@ -1487,15 +1487,13 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // whether a bigger window could reach the number: the screen's usable size, less the window's own frame, is
   // at least it. a zero or missing size counts as room, since the overlay is then only a request
   const roomFor = (usable: number, frame: number, need: number) => !(usable > 0) || usable - Math.max(0, frame) >= need;
-  // the overlay shows when a side is under its number and a window could be that big. a window that already
-  // fills a screen too small for the number gets no overlay: asking for more could not help
-  const smallWindow = () => {
-    const shortW = innerWidth < SMALL_W, shortH = innerHeight < SMALL_H;
-    if (!shortW && !shortH) return false;
-    if (shortW && !roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) return false;
-    if (shortH && !roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H)) return false;
-    return true;
-  };
+  // the overlay shows when a side is under its number and a window could be that big, each side on its own: a
+  // narrow window on a screen too short for the height number still shows it, since a wider window brings the
+  // card's right side back. a window that already fills a screen too small for the number gets no overlay for
+  // that side: asking for more could not help
+  const smallWindow = () =>
+    (innerWidth < SMALL_W && roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) ||
+    (innerHeight < SMALL_H && roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H));
   const el = document.getElementById("obsmall")!;
   const set = () => {
     const on = smallWindow();

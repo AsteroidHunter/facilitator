@@ -1150,6 +1150,13 @@ test("a window that already fills a screen too small for a whole card gets no ov
   assert.equal(overlayOn({ w: 1100, h: 700 }, { w: 1280, h: 800 }).el.on, false, "short, and the screen is shorter than the number");
   // a small screen in width: 800 wide cannot reach 980
   assert.equal(overlayOn({ w: 800, h: 949 }, { w: 800, h: 982 }).el.on, false);
+  // each side on its own: a narrow window on a screen too short for 944 still asks, since a wider window brings
+  // the card's right side back, and once wide enough it asks no more for the height it cannot get
+  const narrow = overlayOn({ w: 900, h: 772 }, { w: 1280, h: 800 });
+  assert.equal(narrow.el.on, true, "900 by 772 on a 1280 by 800 screen");
+  narrow.resize(1280, 772);
+  assert.equal(narrow.el.on, false, "1280 by 772 fills that screen");
+  assert.equal(overlayOn({ w: 1470, h: 891 }, { w: 1470, h: 923 }).el.on, false, "a 13-inch MacBook Air's window that fills the screen");
   // a big screen with a small window: the window can be made bigger
   assert.equal(overlayOn({ w: 800, h: 600 }, { w: 1512, h: 982 }).el.on, true);
   assert.equal(overlayOn({ w: 1512, h: 900 }, { w: 1512, h: 982 }).el.on, true);

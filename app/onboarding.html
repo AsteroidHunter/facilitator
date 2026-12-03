@@ -133,7 +133,7 @@
   .sendbtn:disabled{opacity:.35; cursor:default; transform:none}
 
   /* the "make this window bigger" overlay: over the whole page, only while the window is too small to show
-     the whole card (setSmallWindow in the script below). hidden, it is out of the way of clicks, keys and tabbing */
+     the whole card (the last block of the script below). hidden, it is out of the way of clicks, keys and tabbing */
   #obsmall{position:fixed; inset:0; z-index:100000; display:flex; flex-direction:column; align-items:center;
     justify-content:center; gap:18px; padding:24px; text-align:center;
     background:color-mix(in srgb, var(--paper) 92%, transparent);
@@ -823,7 +823,7 @@
   </div>
   <small id="fbnote" class="sethelp" role="status" aria-live="polite"></small>
 </div></div></div>
-<!-- the overlay that asks for a bigger window (setSmallWindow); its arrow is the page's own icon style -->
+<!-- the overlay that asks for a bigger window (the last block of the script); its arrow is the page's own icon style -->
 <div id="obsmall" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg><p>Make this window bigger to see the whole card.</p></div>
 <script>
 // ---- what card-logic.js reads off the page it runs in -----------------------
@@ -2314,15 +2314,13 @@ for (const pane of document.querySelectorAll(".tikpane")){
   // whether a bigger window could reach the number: the screen's usable size, less the window's own frame, is
   // at least it. a zero or missing size counts as room, since the overlay is then only a request
   const roomFor = (usable, frame, need) => !(usable > 0) || usable - Math.max(0, frame) >= need;
-  // the overlay shows when a side is under its number and a window could be that big. a window that already
-  // fills a screen too small for the number gets no overlay: asking for more could not help
-  const smallWindow = () => {
-    const shortW = innerWidth < SMALL_W, shortH = innerHeight < SMALL_H;
-    if (!shortW && !shortH) return false;
-    if (shortW && !roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) return false;
-    if (shortH && !roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H)) return false;
-    return true;
-  };
+  // the overlay shows when a side is under its number and a window could be that big, each side on its own: a
+  // narrow window on a screen too short for the height number still shows it, since a wider window brings the
+  // card's right side back. a window that already fills a screen too small for the number gets no overlay for
+  // that side: asking for more could not help
+  const smallWindow = () =>
+    (innerWidth < SMALL_W && roomFor(screen.availWidth, outerWidth - innerWidth, SMALL_W)) ||
+    (innerHeight < SMALL_H && roomFor(screen.availHeight, outerHeight - innerHeight, SMALL_H));
   const el = document.getElementById("obsmall");
   const set = () => {
     const on = smallWindow();
