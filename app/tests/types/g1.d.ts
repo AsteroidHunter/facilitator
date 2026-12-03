@@ -387,7 +387,8 @@ interface CardPictureElement extends Omit<CardPictureModelNode, "parent" | "matc
   getBoundingClientRect(): CardPictureRect;
   offsetWidth: number;
   offsetHeight: number;
-  computed: Record<string, string>;
+  // the computed values it reports, and getPropertyValue where a test reads a custom property
+  computed: Record<string, string | ((name: string) => string)>;
   animate(keyframes: CardPictureKeyframe[], timing: CardPictureTiming): CardPictureAnimation;
   click(): void;
   // a test's or the page's own: its id, a picture's words and size and whether it has
@@ -449,7 +450,7 @@ interface CardPictureWindow extends CardPictureModelNode {
   innerWidth: number;
   innerHeight: number;
   matchMedia(q: string): { matches: boolean };
-  getComputedStyle(el: CardPictureElement): Record<string, string>;
+  getComputedStyle(el: CardPictureElement): Record<string, string | ((name: string) => string)>;
   addEventListener(type: string, fn: (e: CardPictureEvent) => void, options?: any): void;
 }
 // any node of the model a walk up the parents passes: an element, the document or the

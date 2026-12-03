@@ -199,6 +199,13 @@ function over(actual: string, expected: number[], msg: string) {
   assert.equal(got.length, expected.length, msg);
   got.forEach((v, i) => close(v, expected[i], msg));
 }
+// a clip written as shares of the copy's own box, rounded to four decimals
+function share(actual: string, expected: number[], msg: string) {
+  assert.match(actual, /^inset\([\d.]+% [\d.]+% [\d.]+% [\d.]+%\)$/, msg + ': written as shares');
+  const got = numbers(actual);
+  assert.equal(got.length, expected.length, msg);
+  got.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-4, `${msg}: ${actual} vs ${expected}`));
+}
 // 800x600 in the settings window's place at 1512x982, 1058.4 by 687.4 from
 // (226.8, 147.3), is bound by its height
 const FIT = (() => { const h = 687.4, w = h * 4 / 3; return [226.8 + (1058.4 - w) / 2, 147.3, w, h]; })();
@@ -284,7 +291,7 @@ for (const where of ['reply', 'sent message']) {
     assert.equal(img.parent, where === 'reply' ? f.reply : f.msg, 'the card picture never leaves the card');
     const [grow] = copy.animations, [dim] = veil(f)!.animations;
     over(grow.keyframes[0].transform!, [100 - x, 200 - y, 400 / w, 300 / h], 'grows from the card picture');
-    assert.equal(grow.keyframes[0].clipPath, 'inset(0px 0px 0px 0px)', 'a picture the card shows whole grows whole');
+    assert.equal(grow.keyframes[0].clipPath, 'inset(0% 0% 0% 0%)', 'a picture the card shows whole grows whole');
     assert.equal(grow.keyframes[1].transform, 'none');
     same(dim.keyframes, [{ opacity: 0 }, { opacity: 0.62 }]);
     for (const a of [grow, dim]) same(a.timing, { duration: 300, easing: 'cubic-bezier(0.25, 1, 0.5, 1)', fill: 'both' });
@@ -312,7 +319,7 @@ test('a click or tap at its fitted size closes it back into the card, once a sec
     const shrink = big(f)!.animations.at(-1)!;
     const [x, y, w, h] = at(f);
     over(shrink.keyframes[1].transform!, [100 - x, 180 - y, 400 / w, 300 / h], 'lands on the card picture where it stands now');
-    assert.equal(shrink.keyframes[1].clipPath, 'inset(0px 0px 0px 0px)', 'shown whole, it lands whole');
+    assert.equal(shrink.keyframes[1].clipPath, 'inset(0% 0% 0% 0%)', 'shown whole, it lands whole');
     assert.equal(shrink.keyframes[1].opacity, 1);
     assert.equal(shrink.timing.duration, 300);
     same(veil(f)!.animations.at(-1)!.keyframes, [{ opacity: '0.62' }, { opacity: 0 }]);
@@ -347,15 +354,18 @@ test('the copy covers only the part of the picture the card shows, opening and c
   f.press(img);
   const [x, y, w, h] = FIT;
   const grow = big(f)!.animations[0];
-  // the copy's pixels are its fitted ones, h / 300 of the card picture's
-  over(grow.keyframes[0].clipPath!, [50 * h / 300, 0, 0, 0], 'it leaves the card cut where the card cuts it');
-  assert.equal(grow.keyframes[1].clipPath, 'inset(0px 0px 0px 0px)', 'and stands whole once out');
+  // the cut is a share of the copy's own box: 50 of the picture's 300 are hidden
+  share(grow.keyframes[0].clipPath!, [50 / 300 * 100, 0, 0, 0], 'it leaves the card cut where the card cuts it');
+  assert.equal(grow.keyframes[1].clipPath, 'inset(0% 0% 0% 0%)', 'and stands whole once out');
   grow.finish();
   f.key('Escape');
   const shrink = big(f)!.animations.at(-1)!;
   over(shrink.keyframes[1].transform!, [100 - x, 200 - y, 400 / w, 300 / h], 'onto the whole picture\'s place');
-  over(shrink.keyframes[1].clipPath!, [50 * h / 300, 0, 0, 0], 'cut down to what the card shows, never over the title');
-  // zoomed, the cut is counted in the zoomed copy's own pixels
+  share(shrink.keyframes[1].clipPath!, [50 / 300 * 100, 0, 0, 0], 'cut down to what the card shows, never over the title');
+  // no length in px: an engine that draws an animated clip's px without the screen's zoom (Chromium 152
+  // on a Retina Mac, at half) cuts the copy short; shares are drawn alike everywhere
+  for (const k of [...grow.keyframes, shrink.keyframes[1]]) assert.doesNotMatch(k.clipPath!, /px/, 'the clip is never in px');
+  // zoomed, the same share of the zoomed copy
   const g = fixture();
   g.reply.computed = { overflowY: 'auto' };
   g.reply.rect = { left: 0, top: 0, width: 1512, height: 400 };   // the foot cut: 100 of 300 show
@@ -365,7 +375,7 @@ test('the copy covers only the part of the picture the card shows, opening and c
   const zw = at(g)[2], zh = at(g)[3];
   g.key('Escape');
   const back = big(g)!.animations.at(-1)!;
-  over(back.keyframes[1].clipPath!, [0, 0, 100 * zh / 300, 0], 'the foot\'s cut, at the zoom');
+  share(back.keyframes[1].clipPath!, [0, 0, 100 / 300 * 100, 0], 'the foot\'s cut, the same share at the zoom');
   over(back.keyframes[1].transform!, [100 - at(g)[0], 200 - at(g)[1], 400 / zw, 300 / zh], 'from the zoom onto its place');
   // a picture the card has scrolled wholly out of sight has no place to come
   // to, and the copy fades where it is
@@ -380,6 +390,30 @@ test('the copy covers only the part of the picture the card shows, opening and c
   fade.finish();
   assert.equal(big(k), undefined, 'gone, with no landing fade');
   assert.equal(k.state(), null);
+});
+
+test('the copy never covers the card\'s foot, the typing row laid over the answer', () => {
+  // the answer's scroller runs on under the card's foot: the sent panel and the typing
+  // row are laid over it, --boxband deep, where its mask ends the answer. the scroller's
+  // box ends at 530; the picture (200 to 500) is cut at 530 minus the band
+  const clips = (scroller: string, high: number) => {
+    const f = fixture();
+    const view = f.element('div', f.card, scroller);
+    view.computed = { overflowY: 'auto', getPropertyValue: k => k === '--boxband' ? '45px' : '' };
+    view.rect = { left: 50, top: 250, width: 600, height: 280 };
+    view.offsetHeight = high;
+    f.press(f.picture(f.element('div', view, 'reply cardmd')));
+    const grow = big(f)!.animations[0];
+    grow.finish();
+    f.key('Escape');
+    return [grow.keyframes[0].clipPath!, big(f)!.animations.at(-1)!.keyframes[1].clipPath!];
+  };
+  // the top 50 of 300 are under the card's title, the bottom 15 under the typing row
+  for (const clip of clips('replyview', 280)) share(clip, [50 / 300 * 100, 0, 15 / 300 * 100, 0], 'it ends at the typing row');
+  // a stage drawn at 0.8 (offsetHeight 350 for 280 drawn): the band is 36 on the screen, the cut 494
+  for (const clip of clips('replyview', 350)) share(clip, [50 / 300 * 100, 0, 6 / 300 * 100, 0], 'at a scaled stage');
+  // a scroller inside the answer only inherits --boxband and is not laid under anything
+  for (const clip of clips('wrap', 280)) share(clip, [50 / 300 * 100, 0, 0, 0], 'an inner clip gets no foot cut');
 });
 
 test('two fingers pinch it about their middle, from its fitted size to four times that', () => {

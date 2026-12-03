@@ -52,11 +52,11 @@ const SETTINGS_DRAFTS = {
   refused: "Cartesia did not accept this key.",
   unreachable: "Could not reach Cartesia to check the key. Try again.",
   refusedLater: "Cartesia no longer accepts this key. Add a new one.",
-  sentTo: "Your voice goes through your Mac to Cartesia.",
+  service: "Cartesia",   // the name the help line carries, swapped for the provider in use
 };
 // and the same lines for AssemblyAI, which take the place of Cartesia's while it is the provider
 const ASSEMBLYAI_SETTINGS_DRAFTS = {
-  "sentTo-assemblyai": "Your voice goes through your Mac to AssemblyAI.",
+  "service-assemblyai": "AssemblyAI",
   "placeholder-assemblyai": "AssemblyAI API key",
   "noCredit-assemblyai": "Key added, but your AssemblyAI credits have run out.",
   "refused-assemblyai": "AssemblyAI did not accept this key.",
@@ -1233,7 +1233,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   assert.ok(run.clip.classList.contains("rec"), "and is the record button");
   // the Settings line is the Mac page's own words
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
-  const macLine = "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  const macLine = "Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia.";
   assert.ok(mac.includes('<small class="sethelp">' + macLine + "</small>"));
   assert.ok(phone.includes('if (macHost) document.querySelector(".setspeech .sethelp").textContent =\n  "' + macLine + '";'));
 });
@@ -4362,7 +4362,7 @@ function pickingParts(helpText: string) {
 }
 
 test("the Settings item chooses the provider, keeps each provider's key apart and shows each its own words", async () => {
-  const MAC = "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  const MAC = "Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia.";
   const kept: Record<string, boolean> = { cartesia: true, assemblyai: false };
   let using = "cartesia", verdict: any = { status: 200, data: { ok: true } };
   const asked: any[] = [];
@@ -4478,7 +4478,7 @@ function modelBoard(options: { models?: boolean } = {}) {
 
 test("the Settings item lists the model choice from the board's own list for the provider shown, and the list changes with the provider", async () => {
   const { board, fetch, posts } = modelBoard();
-  const { parts, shown, choose, shownModels } = pickingParts("Your voice goes through your Mac to Cartesia.");
+  const { parts, shown, choose, shownModels } = pickingParts("Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia.");
   const item = D.settings(parts, { fetch });
   await item.read();
   // Cartesia in use: its two models, the first picked, and the row there
@@ -4573,6 +4573,27 @@ test("a board that lists no models for the provider shown has the model row put 
   assert.deepEqual(bare.shownModels, []);
 });
 
+test("the speech help line names the provider once, in the one word the swap changes, on each page", () => {
+  const word = D.SETTINGS_WORDS.service, other = D.SETTINGS_WORDS["service-assemblyai"];
+  assert.deepEqual([word, other], ["Cartesia", "AssemblyAI"]);
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const lines: [string, string][] = [
+    ["Mac", /<small class="sethelp">(Hold Space[^<]*)<\/small>/.exec(mac)![1]],
+    ["phone", /<small class="sethelp">(Hold a reply box to talk[^<]*)<\/small>/.exec(phone)![1]],
+  ];
+  for (const [name, line] of lines) {
+    assert.equal(line.split(word).length, 2, name + ": the line does not name " + word + " exactly once");
+    assert.equal(line.replace(word, other).split(other).length, 2, name + ": the swap does not leave " + other + " once");
+    assert.ok(line.endsWith(word + "."), name + ": the provider is not the end of the line");
+  }
+  // the Mac says where the voice leaves from, the phone where it goes through
+  assert.match(lines[0][1], /Audio goes from your Mac to /);
+  assert.match(lines[1][1], /Audio goes through your Mac to /);
+  // the old sentence is gone from the words the item swaps
+  assert.equal(D.SETTINGS_WORDS.sentTo, undefined);
+});
+
 // ---- the pages ------------------------------------------------------------------------
 
 test("both pages arm the holds from the board's reading alone, and lay out the same Settings item", () => {
@@ -4582,8 +4603,8 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
   assert.match(phone, /phoneDictation\.setOn\(!!data\.speech\)/);
   // the help under the item's name: the phone's names its own hold
   const help = new Map([
-    [mac, "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia."],
-    [phone, "Hold a reply box while the keyboard is down, or hold the space bar, to talk into it. Your voice goes through your Mac to Cartesia."],
+    [mac, "Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia."],
+    [phone, "Hold a reply box to talk. Audio goes through your Mac to Cartesia."],
   ]);
   for (const page of [mac, phone]) {
     assert.equal((page.match(/\.setOn\(/g) || []).length, 1, "nothing else turns them on");
@@ -4594,7 +4615,7 @@ test("both pages arm the holds from the board's reading alone, and lay out the s
     assert.match(item, /placeholder="Cartesia API key"/);
     // the key is hidden as it is typed, and kept from the password managers
     assert.match(item, /<input type="password" id="setspeechkey" [^>]*autocomplete="off"[^>]*data-1p-ignore/);
-    assert.match(item, />Add key<\/button>/);
+    assert.match(item, />Add Key<\/button>/);
     assert.match(page, /id="setspeechremove" class="sp-btn" hidden>Remove<\/button>/);
     // the item sits in the Editor section
     const editor = page.indexOf('data-section="editor"'), agents = page.indexOf('data-section="agents"');
@@ -4611,7 +4632,7 @@ test("both pages lay the choice of provider above the key's field and hand the r
       ["phone", phone, /phoneDictation\.use\(data\.speech \? data\.speech\.provider : ""\);\n\s*phoneDictation\.setOn\(!!data\.speech\);/]] as const) {
     assert.match(page, watch, name + ": the reading's provider goes to the lines before the holds are armed");
     const row = page.slice(page.indexOf('<div class="setrow setpickrow">\n', page.indexOf('id="setcurses"')), page.indexOf('<div class="setrow setspeech">'));
-    assert.match(row, /<span>Speech to text service<\/span>/, name);
+    assert.match(row, /<span>Speech service<\/span>/, name);
     assert.match(row, /<button type="button" id="setspeechprov" class="setfield setpick" aria-labelledby="setspeechprovlabel setspeechprovname"><\/button>/, name);
     // it is in the Editor section, directly above the Speech to text item, which is as it was
     const editor = page.indexOf('data-section="editor"'), agents = page.indexOf('data-section="agents"');
@@ -4631,9 +4652,9 @@ test("both pages lay the choice of model directly under the choice of provider, 
     const key = page.indexOf('<div class="setrow setspeech">');
     assert.ok(service > 0 && service < model && model < key, name + ": the model row is between the service row and the key's");
     // nothing sits between the two rows
-    assert.match(page.slice(service, model), /^<div class="setrow setpickrow">\n\s*<div class="setlabel" id="setspeechprovlabel"><span>Speech to text service<\/span><\/div>\n\s*<button [^>]*><\/button>\n\s*<\/div>\n\s*$/, name);
+    assert.match(page.slice(service, model), /^<div class="setrow setpickrow">\n\s*<div class="setlabel" id="setspeechprovlabel"><span>Speech service<\/span><\/div>\n\s*<button [^>]*><\/button>\n\s*<\/div>\n\s*$/, name);
     const row = page.slice(model, key);
-    assert.match(row, /^<div class="setrow setpickrow" id="setspeechmodelrow">\n\s*<div class="setlabel" id="setspeechmodellabel"><span>Speech to text model<\/span><\/div>\n\s*<button type="button" id="setspeechmodel" class="setfield setpick" aria-labelledby="setspeechmodellabel setspeechmodelname"><\/button>\n\s*<\/div>\n\s*$/, name);
+    assert.match(row, /^<div class="setrow setpickrow" id="setspeechmodelrow">\n\s*<div class="setlabel" id="setspeechmodellabel"><span>Speech model<\/span><\/div>\n\s*<button type="button" id="setspeechmodel" class="setfield setpick" aria-labelledby="setspeechmodellabel setspeechmodelname"><\/button>\n\s*<\/div>\n\s*$/, name);
     // the same classes as the service's row and button, so the two are the same size, alignment and style
     const classes = (html: string) => [...html.matchAll(/class="([^"]+)"/g)].map(m => m[1]).filter(c => /^set(row|field)/.test(c));
     assert.deepEqual(classes(row), classes(page.slice(service, model)), name + ": the classes are the service row's");

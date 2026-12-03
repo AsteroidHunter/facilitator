@@ -2,7 +2,7 @@
 // that is already running (the harness is tests/compose-cdp-fixture.cts: a copy board of its own on a free port,
 // every tab made in the background and silenced before the page loads, nothing launched, activated or closed).
 // The markup, the Mac's words and the lines are in phone-general-section.test.cts.
-//  - General is the first section of the drawer's list, and opens on its two rows, with no Open at Login;
+//  - General is the first section of the drawer's list, and opens on its two rows, with no Open at login;
 //  - the version line is the page's own version, in the Mac's words;
 //  - the rows look like the phone's others: the switch is the size of the Appearance switch, and a row's
 //    padding, label, help and the line between rows are the Appearance row's;
@@ -87,7 +87,7 @@ function readRow(id: string, firstOfSection = false) {
   };
 }
 
-test("General is the first section of the drawer's list, named General, and opens on the Mac's two rows with no Open at Login", async () => {
+test("General is the first section of the drawer's list, named General, and opens on the Mac's two rows with no Open at login", async () => {
   const { page, problems } = await fresh();
   try {
     await drawerOut(page);
@@ -101,17 +101,17 @@ test("General is the first section of the drawer's list, named General, and open
       return {
         rows: [...pane.querySelectorAll<HTMLElement>(".setrow")].filter(row => row.offsetParent !== null)
           .map(row => (row.querySelector(".setlabel > span") as HTMLElement).textContent),
-        login: !!document.getElementById("setlogin") || /Open at Login/.test(document.body.textContent || ""),
+        login: !!document.getElementById("setlogin") || /Open at login/i.test(document.body.innerText || ""),
         button: document.getElementById("setcheck")!.textContent,
         switchOn: document.getElementById<HTMLInputElement>("setupdates")!.checked,
         help: document.querySelector("#settings-general .sethelp")!.textContent,
       };
     });
-    assert.deepEqual(rows.rows, ["Check for updates", "Updates"]);
-    assert.equal(rows.login, false, "Open at Login is on the phone");
-    assert.equal(rows.button, "Check for Updates");
+    assert.deepEqual(rows.rows, ["Check for updates automatically", "Version"]);
+    assert.equal(rows.login, false, "Open at login is on the phone");
+    assert.equal(rows.button, "Check Now");
     assert.equal(rows.switchOn, true, "the switch is off on a board that has not turned the check off");
-    assert.equal(rows.help, "When the board starts and once a day, it looks on GitHub for a newer version of Facilitator and asks before updating.");
+    assert.equal(rows.help, "Once a day. Facilitator asks before it updates.");
     await shot(page, "phone-settings-general");
     assert.deepEqual(problemsIn(problems), [], "the page reported errors");
   } finally {
@@ -119,7 +119,7 @@ test("General is the first section of the drawer's list, named General, and open
   }
 });
 
-test("the version line says which version the phone's page is, in the Mac's words", async () => {
+test("the version line is the phone's page's own version, as the Mac's is", async () => {
   const { page } = await fresh();
   try {
     await drawerOut(page);
@@ -130,11 +130,11 @@ test("the version line says which version the phone's page is, in the Mac's word
       board: /id="npversion">(v[0-9.]+)</.exec(document.documentElement.outerHTML)?.[1] || null,
     }));
     assert.match(said.heading!, /^v\d+\.\d+\.\d+$/);
-    assert.equal(said.line, "You are on " + said.heading);
+    assert.equal(said.line, said.heading);
     // a version the heading takes later, as the page's day-old copy is replaced, follows it
     await page.evaluate(() => { document.getElementById("homeversion")!.textContent = "v9.8.7"; });
     await settle(100);
-    assert.equal(await page.evaluate(() => document.getElementById("setversion")!.textContent), "You are on v9.8.7");
+    assert.equal(await page.evaluate(() => document.getElementById("setversion")!.textContent), "v9.8.7");
   } finally {
     await page.close();
   }
@@ -150,11 +150,12 @@ test("the rows look like the phone's others: the Appearance switch row's size, p
     await backToList(page);
     await sectionOpen(page, "general");
     const general = await page.evaluate(readRow, "setupdates", true);
-    for (const key of ["left", "right", "padTop", "padBottom", "padLeft", "padRight", "gap", "rest", "width", "height", "label", "help"] as const) {
+    // the Appearance row has no line under its name any more, so the help line is compared with the Editor's, below
+    for (const key of ["left", "right", "padTop", "padBottom", "padLeft", "padRight", "gap", "rest", "width", "height", "label"] as const) {
       assert.equal(general[key], appearance[key], `the switch row's ${key}: General ${general[key]}, Appearance ${appearance[key]}`);
     }
     assert.ok(appearanceHeader.title);
-    // the Updates row: the same padding and words, and its button the size of the Editor's Add key button
+    // the Version row: the same padding and words, and its button the size of the Editor's Add Key button
     const updates = await page.evaluate(() => {
       const row = document.getElementById("setcheckrow")!;
       const style = getComputedStyle(row);
@@ -181,12 +182,14 @@ test("the rows look like the phone's others: the Appearance switch row's size, p
       return { button: [button.fontSize, button.fontWeight, button.borderTopWidth, button.borderRadius, button.paddingLeft, button.height].join(" "),
                pad: [row.paddingTop, row.paddingBottom, row.paddingLeft, row.paddingRight].join(" ") };
     });
-    assert.equal(updates.button, add.button, "the Check for Updates button is not the Add key button's size");
-    assert.equal(updates.pad, add.pad, "the Updates row's padding is not an Editor row's");
-    assert.equal(updates.label, general.label.split(" ").slice(0, 2).join(" "), "the Updates label is not the Check for updates label");
+    const editorRow = await page.evaluate(readRow, "setformat");
+    assert.equal(general.help, editorRow.help, `the switch row's help line: General ${general.help}, Editor ${editorRow.help}`);
+    assert.equal(updates.button, add.button, "the Check Now button is not the Add Key button's size");
+    assert.equal(updates.pad, add.pad, "the Version row's padding is not an Editor row's");
+    assert.equal(updates.label, general.label.split(" ").slice(0, 2).join(" "), "the Version label is not the Check for updates automatically label");
     assert.equal(updates.help, general.help.split(" ").slice(0, 2).join(" "));
     assert.equal(updates.versionLines, 1, "the version line wraps in the drawer's width");
-    assert.ok(updates.labelWidth >= 150, `the Updates words are squeezed into ${updates.labelWidth}px beside the button`);
+    assert.ok(updates.labelWidth >= 150, `the Version words are squeezed into ${updates.labelWidth}px beside the button`);
     assert.equal(updates.buttonBelow, true, "the button does not drop under the words where there is no room beside them");
     assert.equal(updates.fits, true, "the button leaves its row");
     assert.equal(updates.wraps, true, "the button's words wrap");
