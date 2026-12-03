@@ -1278,7 +1278,8 @@ class Autostart(unittest.TestCase):
         # the board keeps no key file with the operator's mark for its agents
         self.assertFalse((self.board.data / "operator-agent.curl").exists())
         keyed = self.board.data / "agent.curl"
-        self.assertEqual(keyed.read_text(), 'header = "Authorization: Bearer %s"\nnoproxy = "*"\n' % self.board.key())
+        self.assertEqual(keyed.read_text(), 'header = "Authorization: Bearer %s"\nnoproxy = "*"\nconnect-to = "::127.0.0.1:%d"\n'
+                         % (self.board.key(), self.board.port))
         # the operator starts its agent's program with the variable that names it
         lane = self.lane("marked")
         seen = self.root / ("env-%s.json" % secrets.token_hex(3))

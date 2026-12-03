@@ -7,8 +7,8 @@ settings, profile, run.config.json, seed.json, attachments, logs, magic boxes,
 the push key, the phone's sign-in, caches, records, the server's lock and its
 .venv, and the three files of the board's own-port lock: agent.key (the
 agents' key, made anew at every start), agent.curl (a curl config that
-sends it) and window-keys.json (the hashes of the window cookies). git
-ignores the folder.
+sends it, and sends every call to the board's own port) and window-keys.json
+(the hashes of the window cookies). git ignores the folder.
 
 A checkout from before this kept those files at its own top, with attachments
 and logs in facilitator-internal/ beside it. `facilitator update` moves them

@@ -4580,7 +4580,13 @@ def _write_private(path: Path, text: str) -> None:
 
 
 def _agent_curl(key: str) -> str:
-    return f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n'
+    """The curl config an agent passes with -K: the key, no proxy, and every
+    call sent to this board's port, 127.0.0.1:PORT, whatever address the
+    call names. An agent that kept an earlier port in mind (a board that moved
+    to the next pair) then reaches this board and its refusal of the host,
+    never another program on that port, which would be sent the live key."""
+    return (f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n'
+            f'connect-to = "::127.0.0.1:{PORT}"\n')
 
 
 def _read_window_keys() -> list:
