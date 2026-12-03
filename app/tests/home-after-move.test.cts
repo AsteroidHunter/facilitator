@@ -56,10 +56,10 @@ function load(store: Map<string, string>, address: string) {
     projectReady: false, sampleLeft: false, knownProjectIds: new Set(), validActiveProjectIds: new Set(), projPill: node,
     // the folder trust question a project asks as it opens, noted and answered later
     trustHold(state: unknown, project: string) { asked.push(project); return false; },
-    homeMake() {}, homeWarm() {}, homeShow() {}, homePause() {}, boardFadeStop() {}, renderTabs() {},
+    homeMake() {}, homeWarm() {}, homeShow() {}, homePause() {}, renderTabs() {},
     magicSync() {}, handMadeMoved() {}, cardTrailSaw() {}, showProjectRefusal() {}, clearProjectRefusal() {},
     migrateLegacyVisibility() {}, migratePlayerVisibility() {}, applySavedLayout() {},
-    boardFadeTake() { return null; }, boardFadeLand() {}, endDraft() {}, browse() {}, deselect() {},
+    endDraft() {}, browse() {}, deselect() {},
     panelPoll() {}, chatPoll() {}, fileNavPoll() {}, apply() {},
   });
   // the page's lines in the order it runs them: the open project from the store, home's
