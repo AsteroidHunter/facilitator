@@ -760,8 +760,8 @@ function cardPictureRect(img: HTMLImageElement){
 // the part of the card's picture the card shows: its box cut by every box
 // around it that clips (the answer's scroller, a folded bubble, the card) and by
 // the window, or null where none of it shows. it is all the copy may cover as
-// it leaves the card and comes back: past it stand the card's title, its head
-// and its bubbles, drawn over the picture's hidden part
+// it leaves the card and comes back: past it stand the card's title, its head,
+// its bubbles and its foot, drawn over the picture's hidden part
 function cardPictureSeen(img: HTMLImageElement){
   const home = cardPictureRect(img);
   if (!home) return null;
@@ -771,19 +771,25 @@ function cardPictureSeen(img: HTMLImageElement){
     const cs = win.getComputedStyle(n);
     if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
     const c = n.getBoundingClientRect();
-    l = Math.max(l, c.left); t = Math.max(t, c.top); r = Math.min(r, c.right); b = Math.min(b, c.bottom);
+    // the answer's scroller runs on under the card's foot: the sent panel and the
+    // typing row are laid over it, their depth written as --boxband (index.html,
+    // m.html), where its mask ends the answer; the copy ends there too
+    const foot = n.classList.contains("replyview") ? (parseFloat(cs.getPropertyValue("--boxband")) || 0) *
+      (n.offsetHeight ? c.height / n.offsetHeight : 1) : 0;
+    l = Math.max(l, c.left); t = Math.max(t, c.top); r = Math.min(r, c.right); b = Math.min(b, c.bottom - foot);
   }
   l = Math.max(l, 0); t = Math.max(t, 0); r = Math.min(r, win.innerWidth); b = Math.min(b, win.innerHeight);
   return r - l > 0.5 && b - t > 0.5 ? { x: l, y: t, w: r - l, h: b - t } : null;
 }
-// the clip that, on the copy placed at `at` and laid over `home`, leaves only
-// `seen` showing, in the copy's own pixels before its transform
-function cardPictureClip(seen: PictureRect, home: PictureRect, at: PictureRect){
-  const sx = at.w / home.w, sy = at.h / home.h;
-  return "inset(" + [(seen.y - home.y) * sy, (home.x + home.w - seen.x - seen.w) * sx,
-    (home.y + home.h - seen.y - seen.h) * sy, (seen.x - home.x) * sx].map(v => Math.max(0, v) + "px").join(" ") + ")";
+// the clip that, on the copy laid over `home`, leaves only `seen` showing, as
+// shares of the copy's own box: the same at any size or zoom, and drawn alike by
+// every engine (Chromium 152 drew an animated clip's px at a Retina Mac's half)
+function cardPictureClip(seen: PictureRect, home: PictureRect){
+  return "inset(" + [(seen.y - home.y) / home.h, (home.x + home.w - seen.x - seen.w) / home.w,
+    (home.y + home.h - seen.y - seen.h) / home.h, (seen.x - home.x) / home.w]
+    .map(v => Math.round(Math.max(0, v) * 1e6) / 1e4 + "%").join(" ") + ")";
 }
-const CARD_PICTURE_WHOLE = "inset(0px 0px 0px 0px)";
+const CARD_PICTURE_WHOLE = "inset(0% 0% 0% 0%)";
 // the transform that lays the copy, placed at `to`, over `from`
 function cardPictureOver(from: PictureRect, to: PictureRect){
   return "translate(" + (from.x - to.x) + "px, " + (from.y - to.y) + "px) scale(" +
@@ -1169,7 +1175,7 @@ function openCardPicture(img: HTMLImageElement, back: Element | null){
   // lands it exactly
   const timing: KeyframeAnimationOptions = { duration: cardPictureStill(win) ? 0 : CARD_PICTURE_MS, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow = z.opening = big.animate([
-    { transform: cardPictureOver(from || to, to), clipPath: seen ? cardPictureClip(seen, from, to) : CARD_PICTURE_WHOLE },
+    { transform: cardPictureOver(from || to, to), clipPath: seen ? cardPictureClip(seen, from) : CARD_PICTURE_WHOLE },
     { transform: "none", clipPath: CARD_PICTURE_WHOLE }], timing);
   z.dim = veil.animate([{ opacity: 0 }, { opacity: CARD_PICTURE_VEIL }], timing);
   win.addEventListener("resize", refitCardPicture);
@@ -1211,7 +1217,7 @@ function closeCardPicture(){
   const still = cardPictureStill(win);
   const timing: KeyframeAnimationOptions = { duration: still ? 0 : CARD_PICTURE_MS * part, easing: CARD_PICTURE_EASE, fill: "both" };
   z.grow?.cancel(); z.dim!.cancel();
-  z.grow = z.big.animate([start, seen ? { transform: cardPictureOver(home, z.at), clipPath: cardPictureClip(seen, home, z.at), opacity: 1 }
+  z.grow = z.big.animate([start, seen ? { transform: cardPictureOver(home, z.at), clipPath: cardPictureClip(seen, home), opacity: 1 }
     : { transform: start.transform, clipPath: start.clipPath, opacity: 0 }], timing);
   z.dim = z.veil.animate([{ opacity: dim }, { opacity: 0 }], timing);
   const done = () => {
