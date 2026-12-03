@@ -133,16 +133,25 @@
   .sendbtn:disabled{opacity:.35; cursor:default; transform:none}
 
   /* the "make this window bigger" overlay: over the whole page, only while the window is too small to show
-     the whole card (the last block of the script below). hidden, it is out of the way of clicks, keys and tabbing */
+     the whole card (the last block of the script below). hidden, it is out of the way of clicks, keys and tabbing.
+     its one line is dressed as the board's own covers are (the restart cover and the server-down screen,
+     #restarting in card-tokens.css): the board's mono, 400, 17px on a 1.4 line, in the ink, with the line
+     drawing a 1em square on the same line, right before the words. the drawing sits .55em from the words (about
+     12.5px of clear space between its ink and the "P", .74 of the text size) and is seated so the middle of its
+     ink is the middle of the capitals: its foot 2.5px under the baseline. the drawing's box and the words each
+     snap to whole pixels, so the box is set a whole 3px under the baseline (it then snaps with the words, at
+     any window height) and raised the last half pixel by the transform, which does not snap; an em or
+     half-pixel seat stands a pixel high in a window an odd number of pixels tall. the sides keep 16px so the
+     line, now 393.5px wide (it was 391px), is still one line in a window 440px wide */
   #obsmall{position:fixed; inset:0; z-index:100000; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; gap:18px; padding:24px; text-align:center;
+    justify-content:center; padding:24px 16px; text-align:center;
     background:color-mix(in srgb, var(--paper) 92%, transparent);
     -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px);
-    color:var(--ink); font:600 20px/1.35 var(--inter);
+    color:var(--ink); font:400 17px/1.4 var(--mono);
     opacity:0; visibility:hidden; pointer-events:none; transition:opacity .15s ease, visibility 0s .15s}
   #obsmall.on{opacity:1; visibility:visible; pointer-events:auto; transition:opacity .15s ease, visibility 0s}
-  #obsmall svg{width:56px; height:56px; flex:none}
-  #obsmall p{margin:0; max-width:22em}
+  #obsmall p{margin:0}
+  #obsmall svg{display:inline-block; width:1em; height:1em; margin-right:.55em; vertical-align:-3px; transform:translateY(-.5px)}
 
   /* the board's corners, motion and scroll rules */
   @media (prefers-reduced-motion: reduce){ *{animation:none !important; transition:none !important} }
@@ -823,8 +832,8 @@
   </div>
   <small id="fbnote" class="sethelp" role="status" aria-live="polite"></small>
 </div></div></div>
-<!-- the overlay that asks for a bigger window (the last block of the script); its arrow is the page's own icon style -->
-<div id="obsmall" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg><p>Please expand the window to continue</p></div>
+<!-- the overlay that asks for a bigger window (the last block of the script); its arrow stands in front of the words on their line, drawn in the page's own icon style -->
+<div id="obsmall" aria-hidden="true"><p><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>Please expand the window to continue</p></div>
 <script>
 // ---- what card-logic.js reads off the page it runs in -----------------------
 // the board's names for its state, its selected card and its cards, as
@@ -1103,6 +1112,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
            "- " + key("Control + shift + ←/→") + " switches cards when your cursor is in the compose box\n" +
            "- " + key("Shift + enter") + " add a new line\n" +
            "- " + key("Command + T") + " creates a new card\n" +
+           "- " + key("Command + F") + " opens the search bar\n" +
            "- Holding " + key("control + S") + " scrolls the agent's answer down, or " + key("double tap S") +
            " and hold it to scroll up\n" +
            "- To organize cards:\n" +

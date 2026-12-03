@@ -2507,12 +2507,15 @@ if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObser
 // first line down to the 3.5px of clear air above the box's top edge, and that
 // 3.5 is the answer's own margin-bottom read off the sheet rather than typed in
 // here, so the two feet are one measure by construction.
-// the remainder is spent as a margin at the head of the answer's scroller, the
-// one measure this writes. it stands under the head, so it changes the air
-// under the title and never the title's own place, which is the head's padding
-// alone. the answer's own foot is no help: the cut is the box's top edge less
-// the clear air, the box is pinned to the card's floor, and the answer scrolls
-// from its own first line, so a margin at the foot moves neither of those.
+// the remainder is spent as a margin at the foot of the answer's scroller, the
+// one measure this writes. it lifts the scroller's foot, and the fade with it,
+// so the room ends on a whole line and the spare space stands as white just
+// above the box. nothing above the scroller is touched: the title stands where
+// the head's padding puts it, and the air under it is the sheet's own (--first-gap),
+// the same on every card at every window height. the band is no part of it:
+// boxBand reads the margin as the clear air, so lifting the foot by the remainder
+// moves the line the ramp is cut on by that much and leaves the band itself as
+// it was
 //
 // two differences from the mock, and both are the real board being variable
 // where the sheet was fixed.
@@ -2559,7 +2562,7 @@ function snapCard(){
   const view = el.replyview;     // the scroller that owns the scroll and the fades
   // the last run's margin is taken off before a single measurement is taken, so
   // every run reads the sheet's own column and not the one the last run left
-  view.style.marginTop = "";
+  view.style.marginBottom = "";
   const cs = getComputedStyle(r);
   const vcs = getComputedStyle(view);
   const line = parseFloat(cs.lineHeight);
@@ -2570,27 +2573,27 @@ function snapCard(){
   if (![...r.children].some(n => n.getBoundingClientRect().height > 2)) return;
   // the room is the answer's first line down to the cut. the panel above the answer
   // rides inside this same scroller, so the height it holds is room the prose
-  // does not have; the run-out at the foot is the scroll's own and no part
-  // of it either. subtracting both leaves the whole number of lines the ramp needs
-  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height : 0;
-  const room = rect.height - boxBand(view, el.pendwrap, seat) - answH - parseFloat(vcs.paddingTop || 0);
+  // does not have, and so is the scroller's own air at its head (--first-gap,
+  // which keeps the title's gap); the run-out at the foot is the scroll's own and no
+  // part of it either. subtracting them leaves the whole number of lines the ramp
+  // needs. the screen's pixels are turned into the answer's own, as the band is
+  // (watchBand): the stage is drawn smaller in a short window, and a room read
+  // on screen was counted in lines of the answer's own size, which left the cut
+  // anywhere between two lines
+  const S = stageScale || 1;
+  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height / S : 0;
+  const room = rect.height / S - boxBand(view, el.pendwrap, seat, S) - answH - parseFloat(vcs.paddingTop || 0);
+  // less than a line of room has no whole line to end on, and the answer stands
+  // as the sheet puts it
+  if (room < line) return;
   const rem = room % line;
-  // the remainder goes to the NEARER whole line, so the air under the title is
-  // the sheet's own, up to half a line more or a quarter of a line less, and it
-  // changes from page to page only with the height of the panel over the answer.
-  // it is never spent at the foot: a scroller lifted off the bar lifts the fade
-  // with it, and the answer then dissolves up to a line above the bar's line
-  // with empty white under it. the answered panel rides at the head of this
-  // same scroller, so it moves with the answer, and the white between the two
-  // is the same on every card.
-  // the pull up is held to a quarter of a line, the nearest the panel ever came
-  // to the title when the title slid to even out its two gaps: a full half line
-  // stood the panel's grey a few pixels under a title's descenders. a remainder
-  // past that quarter leaves the line grid by a quarter of a line at most, and
-  // the answer's last line runs that far under the cut, at the foot of the ramp
-  // where its ink has already faded to nothing
-  const s = Math.max(rem > line / 2 ? rem - line : rem, -line / 4);
-  if (Math.abs(s) > 0.5) view.style.marginTop = s.toFixed(2) + "px";
+  // the remainder is always spent at the foot: the scroller's own foot margin
+  // grows by it, so the answer ends on a whole line and the white it leaves goes
+  // just above the box, a little less than a line at the most and different from
+  // one card to the next. it is never spent at the head, since that is the air
+  // under the title, which is the same on every card. a remainder within half a
+  // pixel of nothing or of a whole line is left alone, as it was
+  if (rem > 0.5 && rem < line - 0.5) view.style.marginBottom = (parseFloat(vcs.marginBottom) + rem).toFixed(2) + "px";
 }
 
 // fmt and replyFull are shared with the phone page in card-logic.js; the short
@@ -4962,7 +4965,7 @@ function magicHeightsSave(){
   try { localStorage.setItem(MAGIC_HEIGHTS, JSON.stringify(kept)); } catch (_) {}
 }
 const MB: MacMagicBox = { el: document.getElementById("magicbox")!, id: null, rev: 0, asked: 0,
-  rise: { t: 1, dir: 0, fast: 1, raf: 0, last: 0, then: null }, known: null,
+  fade: null, arrive: false, sinking: false, known: null,
   bodies: new Map(), pictures: new Map(), heights: magicHeightsStored(), measuring: null };
 if (MB.el){
   // what it holds is drawn by the view both pages share (card-logic.js), and
@@ -5007,10 +5010,11 @@ if (MB.el){
   MB.grow.addEventListener("click", e => {
     const from = e.detail && MB.pressFrom ? MB.pressFrom : document.activeElement;
     MB.pressFrom = null;
+    if (MB.sinking) return;
     if (MB.view!.big) magicSmall();
     else magicBig(from);
   });
-  MB.shade.addEventListener("click", () => magicSmall());
+  MB.shade.addEventListener("click", () => { if (!MB.sinking) magicSmall(); });
   // a press on the cross or the green button leaves the focus where it is: a
   // button the mouse goes down on takes the focus, which would hand the box
   // the keys (focusin, below) as it is put away or expanded. so does one on
@@ -5032,7 +5036,7 @@ function magicSync(){
   if (!MB.el) return;
   // which cards' boxes are open, at this reading of the board and the one
   // before it. a box that opened between the two on the card on screen is
-  // new, and rises in; one that was open already (the person coming back to
+  // new, and comes in; one that was open already (the person coming back to
   // its card, or to the board) is simply there. what every open box holds is
   // fetched now, whichever card is on screen
   const was = MB.known;
@@ -5051,8 +5055,8 @@ function magicSync(){
   }
   if (MB.id !== b.id || MB.rev !== b.magic!.rev) magicLoad(b.id, b.magic!.rev, !!was && !was.has(b.id));
   else {
-    // opened again while it was sinking: it rises back from where it is
-    boxBack(MB);
+    // opened again while it was going: it comes straight back from where it is
+    magicBackIn();
     magicPlace();
   }
   // and a widget's page hears what its agent answered since, a page kept
@@ -5062,16 +5066,15 @@ function magicSync(){
 // the box off the page with everything in it, so nothing of it shows once its
 // card is not the one on screen: an agent's page is kept loaded and hidden
 // (magicView's keep), and anything else goes. it is left
-// risen: whether the next one rises in is magicLoad's to say. an expanded box
+// settled: whether the next one comes in is magicLoad's to say. an expanded box
 // is put back first, unless keep: the same card's next revision, which
 // stays expanded and carries on any move it is making (magicMove)
 function magicOff(keep?: boolean){
   if (!MB.el) return;
   if (!keep) magicSmall();
-  MB.el.classList.remove("on", "held", "over", "rising");
+  MB.el.classList.remove("on", "held", "over");
   MB.over = false;   // a box taken away is left by the pointer without a word
-  magicRiseStop();
-  magicRiseSet(1);
+  if (!keep){ MB.arrive = false; magicFadeStop(); }
   if (!keep) magicMoveStop();
   MB.keep = 0;
   if (MB.id === null) return;
@@ -5082,11 +5085,11 @@ function magicOff(keep?: boolean){
 // fresh: the box has just opened on the card on screen (magicSync)
 function magicLoad(id: string, rev: number, fresh: boolean){
   // the agent's next revision keeps the box held; another card's comes
-  // settled. a box new on the card on screen rises in from flat, and one
-  // still rising or sinking carries on from where it is; any other is shown
-  // risen at once
+  // settled. a box new on the card on screen comes in (magicArrive), and one
+  // still coming in carries on from where it is; any other is shown at once.
+  // one that was going out when its card's box opened again comes straight back
   const held = id === MB.id && MB.el.classList.contains("held");
-  const t = id === MB.id && MB.rise.raf ? MB.rise.t : fresh ? 0 : 1;
+  if (id === MB.id) magicBackIn();
   // the agent's next page stands at the height its last page had beside the
   // card until it says its own (magicPlace). at the whole room's, a short
   // page's box stood tall for the moment its page took, then shrank
@@ -5094,7 +5097,7 @@ function magicLoad(id: string, rev: number, fresh: boolean){
   magicOff(id === MB.id);
   MB.keep = keep;
   MB.el.classList.toggle("held", held);
-  boxCome(MB, t);
+  MB.arrive = fresh && !(id === MB.id && MB.fade);
   const asked = ++MB.asked;
   MB.id = id; MB.rev = rev;
   // already here, as it is once the board has read it: drawn now, in the
@@ -5321,20 +5324,20 @@ function magicClose(){
   magicSink();
   fetch("/magic/close?box=" + encodeURIComponent(id), { method: "POST" }).then(() => poll(), () => {});
 }
-// the box rising out of the page as it first comes on a card, and sinking back
-// into it as it is put away. t runs from 0,
-// flat, to 1, risen, over RISE_MS, and --rise, which the box's shadow and what
-// it holds follow (#magicbox.rising), and the strength of a line it has (the
+// the response piped out beside a long reply rising out of the page as it first
+// comes, and sinking back into it as it goes. t runs from 0,
+// flat, to 1, risen, over RISE_MS, and --rise, which its shadow and what
+// it holds follow (#pipebox.rising), and the strength of the line it has (the
 // pipe's brace) are t eased in and out, so it starts and settles calmly. a
-// click, a key or a scroll in the box while it rises plays the rest RISE_FAST
+// click, a key or a scroll in it while it rises plays the rest RISE_FAST
 // times as fast. then: what to do once it is flat again, which is to take it
-// off the page. box: what rises, the magic box (MB) or the response piped out
-// beside the card (PIPE), each with its own el and rise, the pipe its line,
-// and a time of its own (ms) where it has one
+// off the page. box: what rises, the piped response (PIPE), with its own el and
+// rise, its line, and a time of its own (ms). the magic box comes and goes by
+// the popover's motions instead (magicArrive, magicSink, below)
 const RISE_MS = 1000, RISE_FAST = 3;
 // the rise's curve, eased in and out: the typing row's box rises on it too (rowRise)
 function riseEase(t: number){ return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t); }
-function magicRiseSet(t: number, box: RiseBox = MB){
+function magicRiseSet(t: number, box: RiseBox){
   box.rise.t = t;
   const p = riseEase(t);
   box.el.style.setProperty("--rise", p.toFixed(4));
@@ -5344,13 +5347,13 @@ function magicRiseSet(t: number, box: RiseBox = MB){
   if (box.ground) box.ground.style.opacity = p.toFixed(4);
   if (box.dim) box.dim(p);
 }
-function magicRise(dir: number, then: (() => void) | null = null, box: RiseBox = MB){
+function magicRise(dir: number, then: (() => void) | null, box: RiseBox){
   const r = box.rise;
   r.dir = dir; r.fast = 1; r.then = then;
   box.el.classList.add("rising");
   if (!r.raf){ r.last = performance.now(); r.raf = requestAnimationFrame(now => magicRiseStep(now, box)); }
 }
-function magicRiseStep(now: number, box: RiseBox = MB){
+function magicRiseStep(now: number, box: RiseBox){
   const r = box.rise;
   const t = Math.min(1, Math.max(0, r.t + r.dir * r.fast * (now - r.last) / (box.ms || RISE_MS)));
   r.last = now;
@@ -5361,28 +5364,96 @@ function magicRiseStep(now: number, box: RiseBox = MB){
   if (t >= 1) box.el.classList.remove("rising");
   if (then) then();
 }
-function magicRiseStop(box: RiseBox = MB){
+function magicRiseStop(box: RiseBox){
   const r = box.rise;
   cancelAnimationFrame(r.raf);
   r.raf = 0; r.dir = 0; r.then = null;
 }
-// the person at the box while it rises: the rest plays out faster
-function magicHurry(e: Targeted<PointerEvent | KeyboardEvent | WheelEvent, Node>){
-  if (MB.el && MB.rise.dir > 0 && MB.el.contains(e.target)) MB.rise.fast = RISE_FAST;
+// the magic box's own motions, the popover's: it comes in (magicArrive) as it
+// first opens on the card on screen, and goes out (magicSink) by the cross or
+// the card's agent, each one Web Animation on its strength and size, which the
+// graphics system runs, so a busy board cannot make it step. coming in it takes
+// BOX_OPEN_MS, quick to start and soft to land (BOX_OPEN_EASE), growing from
+// BOX_SCALE of its size out of the card's side (its left edge); going out it
+// takes BOX_CLOSE_MS from the first frame (BOX_CLOSE_EASE), shrinking to
+// BOX_SCALE as it fades, while the card it dimmed comes back to full at the
+// same time (body.mbsink, #magicbox.sinking). expanded it fades where it
+// stands, about its middle, as the shade over the board lifts, and goes back to
+// its place beside the card only for the green button. with reduced motion it
+// just comes and goes
+const BOX_OPEN_MS = 250, BOX_CLOSE_MS = 180, BOX_SCALE = .97;
+const BOX_OPEN_EASE = "cubic-bezier(0.25, 1, 0.5, 1)", BOX_CLOSE_EASE = "cubic-bezier(0, 0, 0.58, 1)";
+// the strength the box rests at: whole when held or expanded, the unselected
+// share (the sheet's, above) when the card is the one being worked in
+function magicRest(){
+  if (MB.el.classList.contains("held") || MB.el.classList.contains("big")) return 1;
+  return parseFloat(getComputedStyle(document.body).getPropertyValue("--shade-unselected")) || .6;
 }
-for (const type of ["pointerdown", "keydown", "wheel"] as const) addEventListener(type, magicHurry, { capture: true, passive: true });
-// closed, by the cross or the card's agent: the rise played backwards, from
-// wherever it has got to, and then off the page. a box that is not on screen
+// how the box is drawn now: its strength and size, which a motion going on
+// leaves from
+function magicSeen(){
+  const cs = getComputedStyle(MB.el);
+  return { opacity: cs.opacity, scale: cs.scale === "none" ? "1" : cs.scale };
+}
+// the box's motion let go, whichever way it was going: it stands as the sheet
+// has it, and the card's fade and the shade's are the sheet's own again
+function magicFadeStop(){
+  if (MB.fade){ MB.fade.cancel(); MB.fade = null; }
+  MB.sinking = false;
+  MB.el.classList.remove("sinking");
+  document.body.classList.remove("mbsink");
+}
+// in from `from` (its strength and size now, for a box coming back from going
+// out) or from nothing, to where it rests
+function magicComeIn(from: { opacity: string | number; scale: string }, origin: string){
+  magicFadeStop();
+  if (!gentleMotion()) return;
+  const fade = MB.el.animate([{ ...from, transformOrigin: origin },
+    { opacity: magicRest(), scale: "1", transformOrigin: origin }], { duration: BOX_OPEN_MS, easing: BOX_OPEN_EASE });
+  MB.fade = fade;
+  fade.onfinish = () => { if (MB.fade === fade) magicFadeStop(); };
+}
+// a box that is new on the card on screen, once it is first placed and shown
+function magicArrive(){
+  MB.arrive = false;
+  magicComeIn({ opacity: 0, scale: String(BOX_SCALE) }, "0 50%");
+}
+// wanted again while it goes out: it comes straight back from where it is
+function magicBackIn(){
+  if (!MB.sinking) return;
+  const from = magicSeen(), big = !!MB.view!.big;
+  if (big) document.body.classList.add("mbbig");
+  magicComeIn(from, big ? "50% 50%" : "0 50%");
+}
+// closed, by the cross or the card's agent: it fades and shrinks a little from
+// where it stands, and then goes off the page. a box that is not on screen
 // just goes
 function magicSink(){
-  magicSmall();
-  boxSink(MB, magicOff);
+  if (!MB.el || MB.sinking) return;
+  if (!MB.el.classList.contains("on") || MB.el.style.visibility === "hidden" || !gentleMotion()){ magicOff(); return; }
+  // a glide between its places stops where it is laid out, and what it was
+  // drawn at is read before the motion it was in is let go
+  if (MB.move) magicMoveOff();
+  const from = magicSeen(), big = !!MB.view!.big, origin = big ? "50% 50%" : "0 50%";
+  magicFadeStop();
+  MB.sinking = true;
+  MB.el.classList.add("sinking");
+  document.body.classList.add("mbsink");
+  if (big) document.body.classList.remove("mbbig");
+  const fade = MB.el.animate([{ ...from, transformOrigin: origin },
+    { opacity: 0, scale: String(BOX_SCALE), transformOrigin: origin }],
+    { duration: BOX_CLOSE_MS, easing: BOX_CLOSE_EASE, fill: "forwards" });
+  MB.fade = fade;
+  fade.onfinish = () => {
+    if (MB.fade !== fade) return;
+    MB.sinking = false;
+    magicOff();
+  };
 }
-// the steps every box beside the card takes, the magic box (MB) and the
-// response piped out beside a long reply (PIPE) alike: it comes flat (t 0) or
-// risen (t 1), rises once it is first placed and shown, rises back from where
-// it is when it is wanted again while it sinks, and sinks from wherever it has
-// got to before it goes (off). one not on screen just goes
+// the steps the response piped out beside a long reply (PIPE) takes: it comes
+// flat (t 0) or risen (t 1), rises once it is first placed and shown, rises back
+// from where it is when it is wanted again while it sinks, and sinks from
+// wherever it has got to before it goes (off). one not on screen just goes
 function boxCome(box: RiseBox, t: number){
   magicRiseSet(t, box);
   box.el.classList.toggle("rising", t < 1);
@@ -5424,8 +5495,8 @@ function magicPlace(){
   Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
     height: at.height + "px", visibility: MB.view!.waiting() ? "hidden" : "" });
   if (MB.el.style.visibility === "hidden") return;
-  // shown: and the rise if it is new on the card
-  boxRise(MB);
+  // shown: and it comes in if it is new on the card
+  if (MB.arrive) magicArrive();
 }
 // the box expanded by its green button, over the dimmed board: nine tenths of
 // the window's width and height in its middle (MagicBox.grow), a site that
@@ -5554,17 +5625,16 @@ function magicFrameHold(on: boolean){
 }
 // the green button: the box expanded, nine tenths of the window, as the
 // person works in it. it grows out of its place beside the card (magicMove)
-// as the shade fades in, risen and in its held look, and the stage stands
+// as the shade fades in, whole and in its held look, and the stage stands
 // over the bar until the shade has faded out again (body.mbup). from: what
 // held the focus as it was asked for, which has it again as the box goes back,
 // and whether the box held the keys then (bigHeld), which it does again
 function magicBig(from: Element | null | undefined){
-  if (!MB.el || !MB.el.classList.contains("on") || MB.view!.big) return;
+  if (!MB.el || !MB.el.classList.contains("on") || MB.view!.big || MB.sinking) return;
   MB.bigFrom = from && from !== document.body ? from : null;
   MB.bigHeld = MB.el.classList.contains("held");
   const was = magicMoveStop();
-  magicRiseStop(); magicRiseSet(1);
-  MB.el.classList.remove("rising");
+  magicFadeStop();
   clearTimeout(MB.bigDown);
   MB.view!.expand(true);
   document.body.classList.add("mbbig", "mbup");
@@ -5623,7 +5693,7 @@ function magicFocusBack(){
 // shuts first. heard after anything on the board that answers Escape, and
 // ahead of the board's own Escape, which would unselect the card
 function magicEscape(){
-  if (!MB.el || !MB.view!.big || !boardKeysLive() || projOpen() || searchOpen || p3Zoom || cardPictureShown) return false;
+  if (!MB.el || !MB.view!.big || MB.sinking || !boardKeysLive() || projOpen() || searchOpen || p3Zoom || cardPictureShown) return false;
   magicSmall();
   return true;
 }
@@ -5656,9 +5726,10 @@ if (MB.el){
   if (window.ResizeObserver) MB.words = new ResizeObserver(() => magicPlace());
 }
 // the body says when the box is on and held (body.mbheld), for the card's
-// faint shadow and fade, read off the box's own classes whatever changes them
+// faint shadow and fade, read off the box's own classes whatever changes them.
+// a box going out is no longer held, so the card's dim lifts as it goes
 if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbheld",
-  MB.el.classList.contains("on") && MB.el.classList.contains("held"))).observe(MB.el, { attributeFilter: ["class"] });
+  MB.el.classList.contains("on") && MB.el.classList.contains("held") && !MB.el.classList.contains("sinking"))).observe(MB.el, { attributeFilter: ["class"] });
 // and when it stands beside the card (body.mbon), so the card is faded for it
 // only while it is there to be: on, and not hidden for want of room or a picture (magicPlace), which a
 // window too narrow for it leaves the card as if it had none
@@ -6317,7 +6388,7 @@ if (PIPE.el){
     if (PIPE.el.contains(e.target)) pipeHold(true);
     else if (e.target.closest?.("main")) pipeHold(false);
   }, true);
-  // the person at it while it rises: the rest plays out faster (magicHurry)
+  // the person at it while it rises: the rest plays out RISE_FAST times as fast
   for (const type of ["pointerdown", "keydown", "wheel"] as const) addEventListener<typeof type, Targeted<WindowEventMap[typeof type], MaybeElement>>(type, e => {
     if (PIPE.rise.dir > 0 && PIPE.el.contains(e.target)) PIPE.rise.fast = RISE_FAST;
   }, { capture: true, passive: true });
@@ -12199,9 +12270,11 @@ if (graphBtn){
 // card-logic.js), a group for each project, the first card picked. the arrows
 // move the pick, and Enter or a click opens that card the way a click on its
 // ticket does, in its own project. Escape, a press outside or the search bar
-// again shuts it. while it is open the keys are its own and the board's wait,
-// as they do for the folder picker. what was typed stays, so opened again it
-// searches the same words, picked whole so that typing replaces them
+// again shuts it. Command + F opens it as a press on the search bar does (the
+// key beside the shut handler below). while it is open the keys are its own and
+// the board's wait, as they do for the folder picker. what was typed stays, so
+// opened again it searches the same words, picked whole so that typing
+// replaces them
 const searchBtn = document.getElementById("searchbtn")!;
 const searchPanel = document.getElementById("searchpanel")!;
 const searchField = document.getElementById<HTMLInputElement>("searchq")!;
@@ -12276,9 +12349,12 @@ function drawSearch(){
 drawSearch();
 function openSearch(){
   if (searchOpen || !FOCUS) return;
-  // whatever else had the keys lets them go: the pill's list, a page's menu and the small card
+  // whatever else had the keys lets them go: the pill's list, a page's menu, a
+  // ticket's pin menu and the small card. a press on the search bar shuts the
+  // pin menu by itself (its own press outside); Command + F presses nothing
   closeProjMenu();
   if (pageMenu) shutPageMenu();
+  if (pinMenuId != null) shutPinMenu();
   miniHold(false);
   searchBack = searchPress && Date.now() - searchPress.at < 1000 ? searchPress.el : document.activeElement;
   searchPress = null;
@@ -12343,11 +12419,37 @@ document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("
 addEventListener("resize", () => { if (searchOpen && document.body.classList.contains("phoneview-active")) closeSearch(false); });
 // the block caret is placed once more when the panel has finished coming in
 searchPanel.addEventListener("transitionend", e => { if (e.target === searchPanel && e.propertyName === "transform") queueFatCaret(); });
+// Command + F, the Mac's Find, opens this search as a press on the search bar
+// does: the field takes the keys, ready to type, and Escape gives them back to
+// where they were. it works from a typing box, a card, the home page and with a
+// box beside the card, and it is left to the browser or the app wherever the
+// bar itself cannot be pressed: under the settings page, the folder picker, a
+// picture opened full size or the confirmation window (body.overlayup,
+// pageWarn), the expanded box (body.mbbig) and the Mac's phone view. Command
+// alone, read as the board reads its other command keys (cardCommandKey).
+// Control + F is the Mac's own, a caret one letter on in every text box, and
+// Control + Command + F is full screen: neither is this key
+function searchFindKey(e: KeyboardEvent){
+  return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing && e.keyCode !== 229 &&
+    cardCommandKey(e) === "f";
+}
+function searchBarFree(){
+  const cls = document.body.classList;
+  return !pageWarn && !setOpen && !cls.contains("overlayup") && !cls.contains("mbbig") && !cls.contains("phoneview-active");
+}
+addEventListener("keydown", e => {
+  if (searchOpen || e.defaultPrevented || !searchFindKey(e) || !searchBarFree()) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  openSearch();
+}, true);
 // every key while it is open, before the board hears it: Escape shuts it, the
 // up and down arrows move the pick, Enter opens the picked card, and the rest
-// are the field's own. Enter pressed before the words on show have been
-// searched waits for that search and opens its first card. the Chrome
-// shortcuts the board blocks stay blocked, since its guard never hears them
+// are the field's own. Command + F again keeps it open, with the keys back in
+// the field and its words picked whole, and the browser's find shut. Enter
+// pressed before the words on show have been searched waits for that search
+// and opens its first card. the Chrome shortcuts the board blocks stay
+// blocked, since its guard never hears them
 addEventListener("keydown", e => {
   if (!searchOpen) return;
   e.stopImmediatePropagation();
@@ -12355,7 +12457,8 @@ addEventListener("keydown", e => {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.target !== searchField) searchField.focus({ preventScroll: true });
   const bare = !e.metaKey && !e.ctrlKey && !e.altKey;
-  if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
+  if (searchFindKey(e)){ e.preventDefault(); searchField.select(); }
+  else if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
   else if (bare && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")){
     e.preventDefault();
     boardSearch.move!(e.key === "ArrowDown" ? 1 : -1);
@@ -12630,9 +12733,11 @@ addEventListener("keydown", e => {
   // range cannot lend editableAdvance its first character. Lay out that one
   // generated grapheme with the pseudo-element's own computed font and use the
   // same rendered advance a real first character would provide.
-  function generatedFirstAdvance(el: Element, scaleX: number){
-    const pcs = getComputedStyle(el, "::before");
-    const grapheme = firstGrapheme(generatedText(pcs.content));
+  function generatedFirstAdvance(el: CaretField, scaleX: number, placeholder?: boolean){
+    // an input's or textarea's placeholder is the field's own ::placeholder, a
+    // generated title's is its ::before content; either lends its first grapheme
+    const pcs = getComputedStyle(el, placeholder ? "::placeholder" : "::before");
+    const grapheme = firstGrapheme(placeholder ? (el.placeholder || "") : generatedText(pcs.content));
     if (!grapheme) return null;
     const probe = document.createElement("span");
     for (const p of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch",
@@ -12735,6 +12840,10 @@ addEventListener("keydown", e => {
       if (rest) width = textAdvance(mark.firstChild!, 0,
                                     graphemeAt(el.value!, el.selectionStart));
     }
+    // an empty field shows its placeholder, and the block stands on that
+    // placeholder's first letter at the letter's own width, as an empty
+    // generated title does
+    if (!width && !el.value && el.placeholder) width = generatedFirstAdvance(el, 1, true);
     if (width) width *= rangeScaleX;
     const m = fmetrics(cs);
     // the baseline is the marker's inline box top plus the font's ascent. the
@@ -12904,6 +13013,24 @@ addEventListener("keydown", e => {
     return (field && field.view) || null;
   }
 
+  // An empty formatted composer shows codemirror's placeholder row, real text
+  // standing where the first letter would, so the block takes that text's
+  // first grapheme at the width it is drawn at. The range is laid out in
+  // viewport pixels already, so no stage scale is added. A hidden placeholder
+  // has no rectangle and keeps the half-em cell.
+  function cmPlaceholderAdvance(view: import("@codemirror/view").EditorView){
+    if (view.state.doc.length) return null;
+    const holder = view.contentDOM.querySelector(".cm-placeholder");
+    if (!holder) return null;
+    const walk = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT) as TextWalker;
+    let node;
+    while ((node = walk.nextNode())){
+      const grapheme = firstGrapheme(node.data);
+      if (grapheme) return textAdvance(node, 0, grapheme);
+    }
+    return null;
+  }
+
   // codemirror owns the mapping from document positions to the decorated dom.
   // ask the view in its own editor rather than reading the browser selection: a
   // collapsed range inside a zero-size markdown marker has no height even though
@@ -12943,7 +13070,7 @@ addEventListener("keydown", e => {
     const top = cmInlineBodyTop(view, pos, selected, m.boxH * scaleX);
     return { x: glyph ? glyph.left : selected.left, base: top + m.asc * scaleX,
              fs, fbA: m.fbA, fbD: m.fbD,
-             capH: m.capH, width: glyph && glyph.width, scaleX, clip };
+             capH: m.capH, width: glyph ? glyph.width : cmPlaceholderAdvance(view), scaleX, clip };
   }
 
   // contenteditable path: codemirror maps its own decorated document first;
@@ -13272,7 +13399,7 @@ if ("serviceWorker" in navigator){
 }
 
 // ---- the Mac page's browser shortcuts ------------------------------------------
-// Find and reload stay the browser's (the Mac app has no Find, so Command+F does nothing there). The card/editor commands and native window/OS
+// Reload stays the browser's; Command+F is the board's own search key (searchFindKey, the search section). The card/editor commands and native window/OS
 // controls keep their existing paths; only the listed page defaults are held.
 function chromeShortcutBlocked(e: KeyboardEvent){
   if (e.isComposing) return false;

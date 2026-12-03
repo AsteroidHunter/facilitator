@@ -59,6 +59,7 @@ interface PhoneDrawerHost {
   tikArrows: HTMLElement[];
   listPlay: Animation[];
   listRun: PhoneListRun | null;
+  boxFading: boolean;
   apply: (state: PhoneBoard) => void;
   select: (id: string, opts?: { browse?: boolean | undefined; hop?: boolean | undefined; } | null | undefined) => void;
   deselect: () => void;

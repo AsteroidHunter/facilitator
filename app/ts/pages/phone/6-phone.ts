@@ -3660,6 +3660,9 @@ const LIST_KEYED = LIST_EASED && typeof cardPane.animate === "function";
 const LIST_SETUP_MS = 200;
 const LIST_CALM = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 let listRun: PhoneListRun | null = null;   // the run being played
+// the box being put away by its cross, in the drawer that is shutting: the next run out to
+// shut keeps the box where it is, to fade out in place (phoneMagicOff), not to slide away
+let boxFading = false;
 let listPlay: Animation[] = [];    // its keyframes, when it is played as keyframes: the list's own first
 const listLandings: (() => void)[] = [];   // called as keyframes land, which a transitionend says for a transition
 // a run of the fraction from `from` to `to`, leaving at `speed` (fraction per ms,
@@ -3811,8 +3814,13 @@ function playList(){
     { duration: run.ms, easing: "linear", fill: "backwards", id: "list-run" });
   // a refit comes after the run before it has played out, with no stop between: that run is let go here
   for (const a of listPlay) if (a.playState !== "running") letRunGo(a);
+  // the box put away by its cross stays where it is, whole, and fades by a fade of its own
+  // (phoneBoxFade): the drawer's own run keeps its place against the card and the window and
+  // goes nowhere across and never fades
+  run.boxFade = boxFading && !run.fit && run.to === 0 && tickets.classList.contains("boxface");
   listPlay = [
-    play(tickets, (v, drop, lift) => ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
+    play(tickets, (v, drop, lift) => run.boxFade ? { transform: `translate3d(0px, ${px(-(v * drop + lift))}, 0px)`, opacity: 1 } :
+      ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
       ...run.fit ? {} : { opacity: Math.min(v, LIST_FADE_TOP) } })),
     play(tikwin, (v, drop) => ({ transform: `translate3d(0px, ${px(v * drop)}, 0px)` })),
     play(cardPane, (v, drop) => ({ transform: `translate(0px, ${px(v * drop)})` })),
