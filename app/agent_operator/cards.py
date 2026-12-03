@@ -399,10 +399,10 @@ CUT_OFF_GONE_FOR = ("This message is from Facilitator's operator, not from a car
                 "answer to this message is posted.")
 CUT_OFF_GONE = _say(CUT_OFF_GONE_FOR)
 
-# the same three for workers whose card is a hidden ticket (the board's list of tickets no card shows, one
+# the same three for workers whose card is a headless ticket (the board's list of tickets no card shows, one
 # for each message of the operator's own with no card attached that a worker started in), which the agent was
 # not told a number for: they say it was a message with no card attached, and that nothing is posted when a
-# worker ends, since a ticket has no card to post on (lanes.py, "Hidden tickets"). The first two are for
+# worker ends, since a ticket has no card to post on (lanes.py, "Headless tickets"). The first two are for
 # workers a quit cut off, the third for a conversation that cannot be picked up again
 CUT_OFF_OPEN_NO_CARD_FOR = ("This message is from Facilitator's operator, not from a card. {Cause} while workers "
                             "you started in a message from Facilitator's operator with no card attached were "
@@ -1182,7 +1182,7 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
     lines = _worker_lines(workers, agent)
     listed = "\n".join(lines) if lines else CUT_OFF_UNNAMED[_kind(agent)]
     if ticket:
-        # a hidden ticket is no card: the words name none, and a turn of the agent's the ticket holds open
+        # a headless ticket is no card: the words name none, and a turn of the agent's the ticket holds open
         # is never a card's (held_open does not apply)
         return "\n\n".join([_say(CUT_OFF_OPEN_NO_CARD_FOR, cause), listed, _worker_rules(agent, cause, handoff),
                              CUT_OFF_HANDOFF_END if handoff is not None else CUT_OFF_END_NO_CARD])
@@ -2118,20 +2118,20 @@ def take_worker_card(board, lane, agent, worker=None, timeout=WORKER_CARD_TIMEOU
     return (box if isinstance(box, str) and box else None), True
 
 
-# a hidden ticket's id (the board's list of tickets no card shows, one for each message of the operator's own with
+# a headless ticket's id (the board's list of tickets no card shows, one for each message of the operator's own with
 # no card attached that a subagent started in, and one for each request on an Omni ticket): h and a number, which a
-# card's id never is (lanes.py, "Hidden tickets")
+# card's id never is (lanes.py, "Headless tickets")
 TICKET_ID = re.compile(r"h[1-9][0-9]*")
 
 
 def is_ticket(card):
-    """Whether a card id is a hidden ticket's: the operator ties a subagent started with no card to one, and the
+    """Whether a card id is a headless ticket's: the operator ties a subagent started with no card to one, and the
     board shows the person no card of that id."""
     return isinstance(card, str) and TICKET_ID.fullmatch(card) is not None
 
 
 def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
-    """Ask the board to make a hidden ticket for a turn of the agent's that has no card (POST /headless), once for
+    """Ask the board to make a headless ticket for a turn of the agent's that has no card (POST /headless), once for
     the operation id op however often it is sent: kind names the turn (handoff, wake, ...). (id, known): id is the
     ticket's when the board answered 200, ok, with one; known is False, with no id, for a 404 or a 403, sealed or
     not (an Unsealed with that status too): a board older than this operator, or a door that does not let the route
@@ -2148,7 +2148,7 @@ def new_ticket(board, lane, kind, op, timeout=WORKER_CARD_TIMEOUT):
         return None, False
     ticket = said.get("id") if status == 200 and _ok(said) else None
     if not is_ticket(ticket):
-        raise BoardError("the board answered %s to the request for a hidden ticket" % status)
+        raise BoardError("the board answered %s to the request for a headless ticket" % status)
     return ticket, True
 
 
