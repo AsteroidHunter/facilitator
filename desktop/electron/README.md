@@ -521,10 +521,16 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
   shells, the board). The question is a sheet that holds the app until it is
   answered. Closing the window (Command+W) only hides it and keeps the page, so it
   asks nothing; a SIGTERM or SIGINT leaves without asking.
-- The app has no Find of its own: the Edit menu has no Find item, and Command+F does
-  nothing in the app (Electron draws no find bar by itself). The board's own card
-  search has no key (the search bar in the top bar opens it); the search panel and
-  the folder picker leave Command+F and J to the app.
+- The app has no Find of its own: the Edit menu has no Find item and no key is registered
+  for Command+F (Electron draws no find bar by itself), so the key reaches the board
+  page. The page takes it for the board's own card search, the one the search bar in
+  the top bar opens, with the cursor in its field; with the search already open it
+  keeps it open and picks its words. Where the search bar cannot be pressed (the
+  settings page, the folder picker, a picture shown large, the expanded box, the
+  narrow phone view) the page leaves Command+F alone and it does nothing, as before.
+  Command+J (the terminal) is left to the app by the search panel and by the folder
+  picker. Control+F is not the search's key (it moves the cursor one letter on in a
+  text box) and Control+Command+F stays View > Enter Full Screen.
 - A download the board makes itself (the token chart's picture, a `blob:` address)
   is saved into the Downloads folder under the name the board gives it, with Chrome's
   " (1)" added when that name is taken; a web download goes to the default browser.
@@ -577,8 +583,8 @@ windowless, as at login. It builds Uno four times, so it needs uv and this folde
 pinch on a picture in the magic box its green button expanded, and on an open
 picture in a card),
 `keys` (with the board's newer keys: Control+Shift+W and S, the typing row's Tab,
-Option+Up and Down and Command+Delete, Command+F and J left to the app while the
-search panel and the folder picker are open, and Command+A keeping
+Option+Up and Down and Command+Delete, Command+F taken by the search panel and left to
+the app by the folder picker, J left to the app by both, and Command+A keeping
 to the answer's words, read by a recorder put in before the page's own scripts),
 `routing`, `uploads`, `clipboard`, `tour` (with card search, the
 bubble keys, the response piped out beside a long reply and the board's own folder
