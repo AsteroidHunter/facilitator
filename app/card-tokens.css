@@ -33,9 +33,15 @@
      caret" below) */
   --read-caret:#A8A8A8; --read-select:#DCDCDC;
   --serif:"Newsreader", Georgia, serif;
-  --sans:"IBM Plex Sans", -apple-system, sans-serif;
+  /* one typeface (the pick of 20261202): San Francisco, the Mac's own, for every
+     word on the board and the phone, on the system stack where there is no
+     San Francisco. --inter is the name the card titles, headings and the
+     new-project landing have always read, and it keeps its name, now the same
+     face as --sans. --mono is for code alone */
+  --sf:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --sans:var(--sf);
   --mono:"IBM Plex Mono", ui-monospace, monospace;
-  --inter:"Inter", -apple-system, sans-serif;   /* card titles and the new-project landing */
+  --inter:var(--sf);
 }
 
 /* ---- the edge's width ------------------------------------------------------ */
@@ -52,6 +58,22 @@
 :root{--edge:.8px; --edge-drawn:1px}
 @media (min-resolution:2dppx){:root{--edge-drawn:.5px}}
 @media (min-resolution:3dppx){:root{--edge-drawn:calc(2px / 3)}}
+
+/* ---- the card as a clean sheet (the pick of 20261202) ------------------------ */
+/* the card stands on the page by a shadow and not by an edge: no border line
+   (the border keeps its width and goes clear, so nothing inside moves) and no line
+   under its top bar, the sheet's own corner, --card-round, and one soft lifted
+   shadow, --sheet. --sheet-quiet is the same shadow smaller and fainter, which the
+   card and its box wear while the other holds the keys. the bar's marks are all
+   one grey, --sub */
+:root{
+  --card-round:12px;
+  --sheet:0 1px 2px rgba(60,45,20,.06), 0 14px 40px rgba(60,45,20,.13);
+  --sheet-quiet:0 1px 2px rgba(60,45,20,.04), 0 8px 24px rgba(60,45,20,.07);
+  /* a ticket stands as a soft tile with no edge and no shadow of its own; the open one
+     lifts, by --lift, a smaller shadow than the sheet's */
+  --lift:0 1px 2px rgba(60,45,20,.07), 0 6px 18px rgba(60,45,20,.14);
+}
 
 /* ---- the unit ------------------------------------------------------------ */
 /* --u is one pixel. a length that has to follow its page's scale is written as
@@ -183,7 +205,7 @@
    differ by about half a pixel at most, which is the pixel the page is drawn on.
    a clock takes its seat's whole column and the marks stand one gap from it, as from
    each other (the margins are set below, with the gap) */
-.cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--mono);
+.cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--sans);
   font-variant-numeric:tabular-nums; white-space:nowrap; text-align:center}
 .cardspin.timed::before{display:none}
 /* the colon of a clock, on the card's top and on its ticket alike (card-logic.js
@@ -396,7 +418,7 @@
 /* ---- the ready-to-test fold ---------------------------------------------- */
 /* a ticket whose card holds a delivered change for the reader to try folds its
    top right corner over, and the fold is the whole marker: the ticket keeps its
-   own fill, edge and shade, so it reads as the ticket it is with one corner
+   own fill, so it reads as the ticket it is with one corner
    turned down. the page's renderer puts testc on the row; nothing here decides
    when. the fold is the approved stack B corner, with a white underside.
    the corner is cut off along the crease, --fold in along the top edge and
@@ -405,7 +427,7 @@
    everything is placed on the row's border box, so the flap's edges start
    exactly where the ticket's top and right edges stop.
    the row's shade has to follow the cut round the crease: cut off along a
-   straight line instead, the selected row's deep lift shade shows a hard slice
+   straight line instead, the selected row's lift shade shows a hard slice
    where the corner went. a filter runs before a clip on the same element, so
    the row cannot cut itself and then shade what is left. so the row stops
    painting itself: its edge goes clear, its box-shadow becomes the same shade
@@ -413,7 +435,9 @@
    to shade. the row keeps its fill but paints it only under its own glyphs
    (background-clip:text), where ::before already covers it, so ::before can
    inherit whatever fill the row's state gives it. overflow is visible because
-   ::before and the flap sit over the row's edge, outside its padding box.
+   ::before and the flap sit over the row's edge, outside its padding box. the row
+   is its own stacking context (isolation), as its lift's filter makes it once
+   it is open, so the face under its words never falls behind the list.
    --fold is the flap's side: 16px on the desktop row, where it clears the age
    in the row's top right. the phone's shorter row sets its own beside its rows.
    the flap's two free edges are the ticket edge folded over, so they are
@@ -435,10 +459,10 @@
 .trow.testc{
   -webkit-background-clip:text; background-clip:text;
   border-color:transparent; box-shadow:none; overflow:visible;
-  filter:drop-shadow(0 1px 4px rgba(60,45,20,.05));
+  isolation:isolate;
 }
 .trow.testc.on{box-shadow:none;
-  filter:drop-shadow(0 1px 3px rgba(60,45,20,.10)) drop-shadow(0 2px 18px rgba(60,45,20,.18))}
+  filter:drop-shadow(0 1px 2px rgba(60,45,20,.07)) drop-shadow(0 6px 18px rgba(60,45,20,.14))}
 .trow.testc::before, .trow.testc::after, .trow.testc > .trowin::before{
   content:""; position:absolute; box-sizing:border-box; pointer-events:none;
 }
@@ -446,7 +470,7 @@
    drawn --edge-drawn wide, so that far out from the padding box */
 .trow.testc::before{
   z-index:-1; inset:calc(-1 * var(--edge-drawn));
-  background-color:inherit; border:var(--edge) solid var(--line); border-radius:inherit;
+  background-color:inherit; border:var(--edge) solid transparent; border-radius:inherit;
   clip-path:polygon(0 0, calc(100% - var(--fold)) 0, 100% var(--fold), 100% 100%, 0 100%);
 }
 /* the flap and the hole: the border box's top right --fold square, the flap
@@ -508,20 +532,19 @@
    opens the card, then the relaxed one (.trow.seen, each page's own rule, which the page writes
    on a settled row too). the fill is on the row, inside the wrapper, and the joining line is the
    wrapper's own drawing outside the row's box, so no fill ever lies over it */
-.trow.queuedc.settled{background:#FFFEF5; border-color:var(--line)}
+.trow.queuedc.settled{background:#FFFEF5}
 
 /* a card the board has not made yet (.pendc) and one that did not get through (.failc): the
    ticket is the grey of a queued card, faint, and carries the mark a message bubble carries while it
    is not sent, in the corner where the age shows (the age is empty for it): the turning ring while it
    is on its way, the red arrow once it did not get through (the arrow asks again). faint is not Done's
-   55 percent of the whole ticket: the ring stays crisp, so only the fill and the edge (80 percent) and the
+   55 percent of the whole ticket: the ring stays crisp, so only the fill (80 percent) and the
    words and agent tag (50 percent) fade. the open card's ticket keeps its lift (.trow.on), so it
    does not rise only when the board has the card.
    the mark is the bubble's own, drawn by standMark (card-logic.js) */
 .tmeta{position:relative}
 .trow.pendc, .trow.failc, .trow.queuedc.pendc, .trow.queuedc.failc{
-  background:rgba(247,247,247,.8); border-color:rgba(33,29,23,.08)}
-.trow.pendc:not(.on), .trow.failc:not(.on){box-shadow:none}
+  background:rgba(247,247,247,.8)}
 .trow.pendc .ttl, .trow.pendc .teng, .trow.failc .ttl, .trow.failc .teng{opacity:.5}
 .tmeta > .answmark{position:absolute; right:0; top:calc(-1 * var(--u)); transform:none}
 .tmeta > .answmark[data-kind=ring] .tsqring{position:static; width:calc(16 * var(--u)); height:calc(16 * var(--u)); margin:0; opacity:1;
@@ -2087,11 +2110,11 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .magicbox{display:flex; flex-direction:column; overflow:hidden; position:relative;
   /* its own lengths, in the board's pixels; the phone gives them in its own
      (m.html). --mb-x is the cross's seat and --mb-gap the space round it: the
-     bar, --mb-bar, is the seat and that gap over and under it, still shorter
-     than the card's own bar. the line takes --edge-drawn of that height, so
-     the white about the seat is --mb-gap less half the line on every side
-     (the bar's padding, below), the same at the box's edge, at the line and
-     at the box's side.
+     bar, --mb-bar, is the seat and that gap over and under it, the card's own
+     bar's height (--cardbar-h, 34px), so the seat stands as far in from the
+     box's side as from its edge (the bar's padding, below). the box matches
+     the card (20261202): no edge line, no line under its bar, the card's corner
+     and its shadow.
      --mb-air is the space the box keeps between what it holds and its far
      edge, and --mb-fade the depth of the fuzz, the ticket list's own 22px.
      --mb-lead is the space over the words' first line, from the bar's foot
@@ -2100,35 +2123,25 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
      the 12px a card keeps over its own first line (.head's top padding). it
      is also how far the words scroll before any has gone under the bar, so
      the fuzz (below) counts from there */
-  --mb-x:17px; --mb-gap:6.5px; --mb-bar:calc(var(--mb-x) + 2 * var(--mb-gap)); --mb-air:8px; --mb-fade:22px; --mb-lead:6px;
-  /* --mb-round is the corner the page gives the box, twice the card's 7px: the
-     bar and what the box holds are rounded to it too, inside the edge line, so
+  --mb-x:17px; --mb-gap:8.5px; --mb-bar:calc(var(--mb-x) + 2 * var(--mb-gap)); --mb-air:8px; --mb-fade:22px; --mb-lead:6px;
+  /* --mb-round is the corner the page gives the box, the card's own (--card-round):
+     the bar and what the box holds are rounded to it too, inside the edge, so
      nothing of theirs pokes out of a corner. --mb-green is the expand button's
      circle, a soft green beside the cross's soft red, --mb-pink */
-  --mb-round:14px; --mb-green:#8AD6A0; --mb-pink:#FF7A72}
-/* its bar: nothing of its own but the line along its foot, the edge it
-   shares with what the box holds, which dissolves as it goes under it (the
-   fuzz, below).
-   the line is the ticket list's under its section names (#tikhead::after
-   in each page): the card's hairline, --edge of --line, drawn as a top edge
-   of no height so it takes nothing from the bar, across the whole width of
-   what the box holds, as that one runs across the tickets' own sides. at
-   the bar's left, where the card bar's cross stands, one cross puts the box
+  --mb-round:var(--card-round); --mb-green:#8AD6A0; --mb-pink:#FF7A72}
+/* its bar: nothing of its own, no line along its foot, so what the box holds
+   runs on from it, dissolving as it goes under it (the fuzz, below). at the
+   bar's left, where the card bar's cross stands, one cross puts the box
    away: the card bar's own kind of mark (MAGIC_CROSS, card-logic.js) at the
    card bar's mark size, in a round seat. it comes first in the markup too,
-   so the keyboard reaches it first, as the eye does. the bar pads out the
-   line's own width on the line's side, so the seat is centred in the white
-   the line leaves, and pads its sides by the white over and under the seat,
-   so the seat stands as far in from the box's side as from the box's edge
-   and from the line. the seat is a small circle of soft red with the mark
-   at its middle, the ink it always had; the pointer over it, and a press,
-   shade it with the one press shade. a finger's tap reaches past it */
+   so the keyboard reaches it first, as the eye does. the bar pads its sides
+   by the white over and under the seat, so the seat stands as far in from the
+   box's side as from the box's edge. the seat is a small circle of soft red
+   with the mark at its middle, the ink it always had; the pointer over it, and
+   a press, shade it with the one press shade. a finger's tap reaches past it */
 .magicbox .mbbar{flex:none; position:relative; display:flex; align-items:center; justify-content:flex-start;
-  height:var(--mb-bar); padding:0 calc(var(--mb-gap) - var(--edge-drawn) / 2) var(--edge-drawn);
+  height:var(--mb-bar); padding:0 var(--mb-gap);
   border-radius:calc(var(--mb-round) - var(--edge)) calc(var(--mb-round) - var(--edge)) 0 0}
-.magicbox .mbbar::after{content:""; position:absolute; pointer-events:none;
-  left:0; right:0; bottom:0; height:0;
-  border-top:var(--edge) solid var(--line)}
 .magicbox .mbclose{position:relative; flex:none; display:grid; place-items:center;
   width:var(--mb-x); height:var(--mb-x); padding:0; border:none; border-radius:50%;
   background:var(--mb-pink); color:#1e1e1e; cursor:pointer}

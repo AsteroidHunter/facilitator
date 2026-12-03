@@ -1,15 +1,17 @@
 // The settings half of a move, end to end in a browser. A sandbox board is
 // arranged on one port: some of it by an older browser whose own storage held
-// a layout, a background, an outline width, typed page tasks and a Spotify
-// sign-in before this code (handed to the board by the one-time copy on its
-// first load), and the rest live, through the page's own controls: a box
-// dragged with Option, a box put away with the pencil's cross, the background
-// picked, formatting while typing turned on, a task heading typed on the typed
-// page. Then something else takes the port, `facilitator run` moves the board,
-// and the board is opened at the new address from a browser profile with
-// nothing in it. Every box's place, size and visibility, the background, the
-// outline width, the format setting, the typed page's tasks and the Spotify
-// sign-in are the same, and nothing of it came from that browser's storage.
+// a layout, a background colour it no longer uses, an outline width, typed page
+// tasks and a Spotify sign-in before this code (handed to the board by the
+// one-time copy on its first load), and the rest live, through the page's own
+// controls: a box dragged with Option, a box put away with the pencil's cross,
+// formatting while typing turned on, a task heading typed on the typed page.
+// Then something else takes the port, `facilitator run` moves the board, and
+// the board is opened at the new address from a browser profile with nothing
+// in it. Every box's place, size and visibility, the board's paper (the one
+// colour of every board, which the colour the older browser kept does not
+// change), the outline width, the format setting, the typed page's tasks and
+// the Spotify sign-in are the same, and nothing of it came from that browser's
+// storage.
 // Screenshots of both go to FACILITATOR_MOVE_SHOTS (a temporary folder when
 // unset).
 //
@@ -44,6 +46,7 @@ const OLD: Record<string, string> = {
   "show.facilitator.magic1": "1",
   "show.facilitator.magic2": "1",
   "tocw": "300",
+  "bgcolor": "#e9efe4",
   "doc.tasks.facilitator": JSON.stringify([{ id: "k1", title: "task Plan the move", boxes: ["0"] }]),
   "spot.access": "AT-old-browser", "spot.refresh": "RT-old-browser",
   "spot.expires": String(Date.now() + 3600e3), "spot.scopes": SCOPES,
@@ -105,7 +108,6 @@ async function boardFacts(page: import("puppeteer-core").Page) {
     }
     return { regions,
              paper: document.body.style.getPropertyValue("--paper"),
-             picker: document.getElementById<HTMLInputElement>("bgpick")!.value,
              tocw: document.documentElement.style.getPropertyValue("--tocw"),
              format: ComposeFormat.enabled(),
              formatSwitch: document.getElementById<HTMLInputElement>("setformat")!.checked };
@@ -194,7 +196,6 @@ test("a board arranged on one port shows the same at the port it moved to, from 
   await page.waitForSelector('.rkill[data-region="magic1"]', { visible: true });
   await page.click('.rkill[data-region="magic1"]');
   await page.evaluate(() => setEditMode(false));
-  await page.$eval("#bgpick", el => { el.value = "#e9efe4"; el.dispatchEvent(new Event("input", { bubbles: true })); });
   await page.click("#setbtn");
   await page.waitForSelector(".sp-veil.open");
   await page.click('.sp-item[data-section="editor"]');
@@ -205,7 +206,7 @@ test("a board arranged on one port shows the same at the port it moved to, from 
   const before = await boardFacts(page);
   assert.equal(before.regions.magic1.hidden, true, "the cross did not put magic box 1 away");
   assert.equal(before.regions.magic2.hidden, false);
-  assert.equal(before.paper, "#e9efe4");
+  assert.equal(before.paper, "#ffffff", "the colour an older browser kept reached the board's paper");
   assert.equal(before.format, true);
   const dragged = JSON.parse((await (await fetch(oldOrigin + "/settings")).json()).values["pos.facilitator.tickets"]);
   assert.ok(dragged.x > 100, "the drag did not reach the board: " + JSON.stringify(dragged));

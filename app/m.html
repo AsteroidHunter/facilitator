@@ -1078,8 +1078,8 @@
      status bar, and ends on the row's band */
   main{
     flex:1 1 auto; min-height:0;
-    background:var(--card); border:var(--edge) solid var(--line); border-radius:calc(7 * var(--u));
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    box-shadow:var(--sheet);
     display:flex; flex-direction:column; overflow:hidden; position:relative;
     /* over the card list's window (#tikwin, z-index 0), which comes after it in
        the page, and under the row's bed (#dockbed, z-index 1), which comes after
@@ -1119,9 +1119,12 @@
   body.listout #page{touch-action:none}
   /* a card sits level with the page once it is lowered, by a double tap on the
      empty page and nothing else. browsed to or selected, it stands up either
-     way, and the hairline edge stays. its magic box, brought out in the drawer,
-     sits level with it (body.lowered .magicbox, card-tokens.css) */
+     way. with no shadow it takes back the hairline edge the clean sheet leaves
+     off (20261202), at the weight of main's own rule, so a swipe and the home
+     page still clear it (main.cardswiping, body.home main). its magic box,
+     brought out in the drawer, sits level with it (body.lowered #mbface) */
   body.lowered main{box-shadow:none}
+  :where(body.lowered) main{border-color:var(--line)}
   /* a key the card has nothing for, control+shift+period on a card with no
      magic box: the whole card dips a little and springs back up, a touch past
      where it stood and home, the way words pulled past their end spring back,
@@ -1189,8 +1192,8 @@
   main.cardswiping{background:transparent; border-color:transparent; box-shadow:none; overflow:visible}
   .box.cardswipe{
     display:flex; position:absolute; inset:calc(-1 * var(--edge-drawn)); z-index:2;
-    background:var(--card); border:var(--edge) solid var(--line); border-radius:calc(7 * var(--u));
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    box-shadow:var(--sheet);
     overflow:hidden; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3);
     transform:translate3d(var(--card-swipe-x, 0px), 0, 0) scale(var(--card-swipe-z, 1));
     transform-origin:50% 50%; transition:transform .24s cubic-bezier(.22,.72,.2,1);
@@ -1198,9 +1201,10 @@
   }
   .box.cardswipe-in{z-index:3}
   /* the card swiped to lands raised, and the one swiped away keeps the shadow
-     unless it was lowered, so the pane's own shadow never has to change when
-     the faces are taken off */
-  body.lowered .box.cardswipe:not(.cardswipe-in){box-shadow:none}
+     unless it was lowered, when it keeps the lowered card's hairline edge
+     instead, so the pane's own look never has to change when the faces are
+     taken off */
+  body.lowered .box.cardswipe:not(.cardswipe-in){box-shadow:none; border-color:var(--line)}
   body.carddrag .box.cardswipe{transition:none}
 
   /* ---- the home page ------------------------------------------------------ */
@@ -1300,7 +1304,8 @@
     --gap-ink:calc(var(--bar-sq) + var(--bar-gap) + var(--clock-k) * var(--mark-u));
     height:var(--cardbar-h);
     padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
-    background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
+    background:var(--card);
+    /* no line under the bar (20261202: the card is a clean sheet) */
   }
   /* the history control keeps its own width on a card with nothing older, and
      only its marks go. the seats and the chevrons are sized by --hist-cell,
@@ -1310,9 +1315,9 @@
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
   .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--ink); display:grid; place-items:center; cursor:pointer}
+    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer}
   .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  .histbtn:disabled{opacity:.28}
+  .histbtn:disabled{opacity:.4}
   .histbtn.older svg{transform:rotate(0deg)}
   .histbtn.newer svg{transform:rotate(180deg)}
   .histpos{margin-right:calc(4 * var(--u))}
@@ -1326,7 +1331,7 @@
      and the moon's are not written at all */
   .sunbtn, .dockbtn, .arcbtn, .xbtn{
     width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:#000; position:relative; cursor:pointer;
+    background:var(--card); color:var(--sub); position:relative; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center;
   }
   .sunbtn{grid-area:sun}
@@ -1346,7 +1351,7 @@
   .box :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]:active{background:var(--card)}
   .xbtn::before, .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:#1e1e1e; border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
   }
   .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -1361,7 +1366,7 @@
   :root, #page, #projmenu{--title-size:calc(21.6 * var(--u) * var(--ts)); --md-h1:.85; --md-h2:.8; --md-h3:.7}
   .title{
     display:block; min-width:0; white-space:normal; overflow-wrap:anywhere;
-    font:625 calc(21.6 * var(--u) * var(--ts))/calc(1.25 * 21.6px * var(--ts)) var(--inter); color:var(--ink);
+    font:700 calc(21.6 * var(--u) * var(--ts))/calc(1.25 * 21.6px * var(--ts)) var(--inter); letter-spacing:-.01em; color:var(--ink);
     padding:0 calc(var(--pad-x)*2/3); min-height:1.25em; outline:none;
   }
   .title[contenteditable]:empty::before{content:"Card Name"; color:var(--bubble-fill, #F3F3F3)}
@@ -1859,32 +1864,24 @@
      that counts only words gone under the bar is at the foot, and the top
      has the ticket list's plain one */
   #mbface{display:none; --mb-inset:calc(16 * var(--u));
-    --mb-x:calc(17 * var(--u)); --mb-gap:calc(6.5 * var(--u)); --mb-air:calc(8 * var(--u)); --mb-fade:calc(22 * var(--u));
-    --mb-lead:calc(6 * var(--u)); --mb-round:calc(14 * var(--u))}
+    --mb-x:calc(17 * var(--u)); --mb-gap:calc(8.5 * var(--u)); --mb-air:calc(8 * var(--u)); --mb-fade:calc(22 * var(--u));
+    --mb-lead:calc(6 * var(--u)); --mb-round:calc(12 * var(--u))}
   /* the box is dressed as the board's is (#magicbox, index.html): the card's
-     white face, its edge line and corners twice the card's 7px (--mb-round), and its shadow, here the faint
+     white face, no edge line, the card's corners (--mb-round) and its shadow, here the faint
      one the board's box wears while its card is the one being worked in, which
      on the phone is always (the phone has no raised box), so the board's
      deeper one, and the card's own deeper one beside a box, are never worn here.
-     its bar is white with the card bar's line over it, and its words keep the card answer's
+     its bar is white, as tall as the card's, with no line over it, and its words keep the card answer's
      inset off its sides. a lowered card (body.lowered main) leaves its box level
-     too. no line runs between the box and the card */
-  #mbface{background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--mb-round);
-    box-shadow:0 3px 14px rgba(60,45,20,.10), 0 1px 2px rgba(60,45,20,.06)}
-  body.lowered #mbface{box-shadow:none}
-  #mbface .mbbar::after{display:none}
+     too, with the card's hairline edge in place of its shadow, as the card has.
+     no line runs between the box and the card */
+  #mbface{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
+    box-shadow:var(--sheet-quiet)}
+  body.lowered #mbface{box-shadow:none; border-color:var(--line)}
   #mbface .mbbar{border-radius:0 0 calc(var(--mb-round) - var(--edge)) calc(var(--mb-round) - var(--edge))}
-  /* the line between its bar and what it holds is the card bar's own (.topbar,
-     above), as on the board: an inset shadow of the edge's drawn width in
-     --line inside the bar, along its top since the bar is at the box's foot,
-     taking nothing from the bar's height and never over what the box holds */
-  #mbface .mbbar{box-shadow:inset 0 var(--edge-drawn) 0 var(--line)}
-  /* with the line along its top, the bar pads out the line's width there in
-     place of the sheet's at its foot, so the cross is centred in the white
-     under the line and stands as far from it as from the box's foot and side
-     (the sheet's side padding). the green button that expands the box is its
-     mirror at the bottom right corner */
-  #mbface .mbbar{padding:var(--edge-drawn) calc(var(--mb-gap) - var(--edge-drawn) / 2) 0}
+  /* the bar is at the box's foot, and the sheet's padding stands the cross as far
+     from the box's foot as from its side. the green button that expands the box
+     is its mirror at the bottom right corner */
   /* expanded (phoneMagicBig), the box stands in the browser's top layer, over
      everything on the page whatever moves or clips the drawer it lives in,
      with nothing of it moved, so a page in it keeps running as it was:
@@ -1921,8 +1918,7 @@
      box to its top. the move's last frame is drawn the same (phoneMagicTravel) */
   #mbface.full{--mb-round:0px; border-width:0; box-shadow:none}
   #mbface.full .mbbar{height:calc(var(--mb-bar) + var(--mb-big-b, 0px));
-    padding:var(--edge-drawn) calc(var(--mb-gap) - var(--edge-drawn) / 2 + var(--mb-big-r, 0px))
-      var(--mb-big-b, 0px) calc(var(--mb-gap) - var(--edge-drawn) / 2 + var(--mb-big-l, 0px))}
+    padding:0 calc(var(--mb-gap) + var(--mb-big-r, 0px)) var(--mb-big-b, 0px) calc(var(--mb-gap) + var(--mb-big-l, 0px))}
   #mbface.full .mbbody{margin-top:calc(var(--mb-air) + env(safe-area-inset-top, 0px))}
   #mbface.full .mbbody:is([data-kind="html"], [data-kind="url"]):has(> .mbframe){margin-top:env(safe-area-inset-top, 0px)}
   #mbface.full .mbbody:is([data-kind="image"], .alone){margin-top:0}
@@ -2149,10 +2145,9 @@
   .trow{
     position:relative; flex:none; height:calc(52 * var(--u)); contain:size layout;
     touch-action:manipulation;
-    border:var(--edge) solid var(--line); border-radius:calc(5 * var(--u)); background:#fff;
-    box-shadow:0 1px 4px rgba(60,45,20,.05);
+    border:var(--edge) solid transparent; border-radius:calc(8 * var(--u)); background:#fff;
     display:flex; flex-direction:column; cursor:pointer;
-    transition:border-color .3s, background-color .3s;
+    transition:background-color .3s;
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%; padding:0 var(--sp-x)}
   /* the pinned strip (20261119), as the board draws it: the cards the reader has
@@ -2243,7 +2238,7 @@
   @property --drawer-pick-scale{syntax:"<number>"; inherits:true; initial-value:1}
   #tickets .trow{
     --drawer-pick-scale:1; transform:scale(var(--drawer-pick-scale)); transform-origin:center;
-    transition:border-color .3s, background-color .3s, --drawer-pick-scale .14s ease-out;
+    transition:background-color .3s, --drawer-pick-scale .14s ease-out;
   }
   #tickets .trow.on{transform:translateY(-1px) scale(var(--drawer-pick-scale))}
   #tickets .trow.drawer-pick{--drawer-pick-scale:1.03; overflow:visible; z-index:0}
@@ -2251,7 +2246,7 @@
     /* 1.5% per side reserves the full 3% growth; the extra 5px remains clear
        of the enlarged border box at every density and ticket width. */
     content:""; position:absolute; inset:calc(-1.5% - 1.03 * var(--edge-drawn) - 5px);
-    border-radius:calc(5 * var(--u) * 1.03 + 5px);
+    border-radius:calc(8 * var(--u) * 1.03 + 5px);
     pointer-events:none; z-index:0;
     background:none; border:1px solid var(--card);
     box-shadow:0 1px 3px color-mix(in srgb, var(--ink) 8%, transparent);
@@ -2265,22 +2260,22 @@
   #tickets .trow.drawer-pick.testc > .trowin::before{z-index:2}
   #tickets .trow.drawer-pick > .omni-sweep{border-radius:inherit; overflow:hidden}
   @media (prefers-reduced-motion: reduce){
-    #tickets .trow{transition:border-color .3s, background-color .3s}
+    #tickets .trow{transition:background-color .3s}
   }
   .trow.seen .ttl{color:#847A6B}
-  .ttl{flex:1; min-width:0; font:500 calc(15 * var(--u) * var(--ts))/calc(1.3 * var(--ln)) var(--sans); color:var(--ink);
+  /* quieter ticket text (20261202): a title regular, the open one semibold, the time small and grey */
+  .ttl{flex:1; min-width:0; font:400 calc(15 * var(--u) * var(--ts))/calc(1.3 * var(--ln)) var(--sans); color:var(--ink);
     display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}   /* every title is one line, cut with an ellipsis (20261130) */
-  .ttl{font-family:-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif}   /* ticket titles in San Francisco, like card text */
+  .trow.on .ttl{font-weight:600}
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:calc(2 * var(--u))}
-  .tmeta .tage{font:600 calc(12.5 * var(--u) * var(--ts)) var(--mono); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
+  .tmeta .tage{font:400 calc(12 * var(--u) * var(--ts)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums; min-height:calc(16 * var(--u))}
   .tnum{font:inherit; font-weight:400; color:#C1C1C1; margin-right:.45em}
   .tempty{font:calc(12.5 * var(--u) * var(--ts)) var(--sans); color:#B4AA99; padding:calc(8 * var(--u)) calc(12 * var(--u))}
-  .trow.working{background:#F3FFF0; border-color:var(--line)}
-  .trow.yours{background:#FFFBEB; border-color:var(--line)}
-  .trow.queuedc{background:#F7F7F7; border-color:var(--line)}
+  .trow.working{background:#F3FFF0}
+  .trow.yours{background:#FFFBEB}
+  .trow.queuedc{background:#F7F7F7}
   .trow.donec{opacity:.55}
-  .trow.on{border-color:var(--line); transform:translateY(-1px); z-index:1;
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10)}
+  .trow.on{transform:translateY(-1px); z-index:1; box-shadow:var(--lift)}
   /* a ready-to-test row wears no fill or edge of its own: its whole marker is
      the folded top right corner, drawn for this page and the desktop alike in
      card-tokens.css. this row is 52 to the desktop's 64.8, and a 16 flap
