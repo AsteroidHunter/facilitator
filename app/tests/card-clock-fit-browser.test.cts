@@ -272,6 +272,9 @@ const live = (body: object) => api("/live-work?project=facilitator", JSON.string
 
 async function pausedCard(title: string) {
   const id = await answeredCard(title);
+  // the agent takes the messages the card holds and answers them, so none is left for another check's /wait to claim
+  await turnGreen(id);
+  assert.equal((await api(`/reply?box=${id}`, "Done.")).status, 200);
   assert.equal((await live({ cards: [id] })).status, 200);
   assert.equal((await live({ cards: [], paused: [id] })).status, 200);
   return id;

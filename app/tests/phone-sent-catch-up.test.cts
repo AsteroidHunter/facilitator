@@ -118,7 +118,7 @@ function page(): PhoneSentCatchUpPage{
     TURN_WAIT: "wait", turnBegin: () => null, turnGo(){}, fmt: s => s, replyDraw(el: { reply: { innerHTML: string } }, _b: unknown, text: string){ el.reply.innerHTML = text; }, replyRefsFollow(){}, headOnSwap(){}, histExit(){},
     readOnArrival(){}, drawerOpen: () => false, omniCardTitle: t => t, fitTitle(){}, syncOmniCard(){},
     syncAnswered(){}, liveAnswered(){}, cardState: () => "yours", cardSection: () => "",
-    paintSectionChips(){}, setCardSpinner(){}, cardSpinning: () => false, syncPhoneHistory(){},
+    paintSectionChips(){}, setCardSpinner(){}, cardSpinning: () => false, ticketPaused: () => false, syncPhoneHistory(){},
     // and of a send landing
     sentCursesRead(){}, undone(){}, schedulePhoneAdvance(){}, phoneEnterAgain: null, clearPhoneEnterAgain(){},
     pendText: (_rec: unknown, words: string) => words,   // the words of a send still waiting on its files: none here
