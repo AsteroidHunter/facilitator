@@ -1117,12 +1117,13 @@ function overlayOn(win: { w: number, h: number, ow?: number, oh?: number }, scr:
   return { el, resize, listeners };
 }
 
-test("a window too small for a whole card gets one overlay with a diagonal arrow and one sentence, faded in and out in 150 ms", () => {
+test("a window too small for a whole card gets one overlay with a diagonal arrow in front of one sentence, on one line, faded in and out in 150 ms", () => {
   const html = ONBOARDING.slice(ONBOARDING.indexOf('<div id="obsmall"'), ONBOARDING.indexOf("</div>", ONBOARDING.indexOf('<div id="obsmall"')) + 6);
   assert.match(html, /aria-hidden="true"/, "hidden it is out of the reading order");
   assert.equal((html.match(/<svg/g) || []).length, 1);
+  assert.equal((html.match(/<p>/g) || []).length, 1, "one line of words");
   for (const d of ['d="M15 3h6v6"', 'd="m21 3-7 7"', 'd="m3 21 7-7"', 'd="M9 21H3v-6"']) assert.ok(html.includes(d), "the arrow's " + d);
-  assert.ok(html.includes("<p>Please expand the window to continue</p>"));
+  assert.match(html, /<p><svg [^>]*>(?:<path [^>]*\/>){4}<\/svg>Please expand the window to continue<\/p>/, "the arrow stands right before the words, in the same paragraph, with no full stop");
   assert.doesNotMatch(html, /—|#432BFF/i);
   const css = ONBOARDING.slice(ONBOARDING.indexOf("#obsmall{"), ONBOARDING.indexOf("#obsmall p{"));
   assert.match(css, /opacity:0; visibility:hidden; pointer-events:none; transition:opacity \.15s ease, visibility 0s \.15s/);
@@ -1131,6 +1132,21 @@ test("a window too small for a whole card gets one overlay with a diagonal arrow
   assert.doesNotMatch(css, /#432BFF/i);
   assert.match(ONBOARDING, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/, "reduced motion drops the fade");
   assert.doesNotMatch(css, /tabindex|<button|<a /);
+});
+
+test("the overlay's line is dressed as the board's covers are: the board's mono, 400, 17px on a 1.4 line, the ink, the drawing a 1em square before the words", () => {
+  const TOKENS = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
+  const rule = (sel: string) => { const at = ONBOARDING.indexOf(sel + "{"); return ONBOARDING.slice(at, ONBOARDING.indexOf("}", at) + 1); };
+  assert.match(rule("#obsmall"), /color:var\(--ink\); font:400 17px\/1\.4 var\(--mono\);/);
+  assert.doesNotMatch(rule("#obsmall"), /var\(--inter\)|var\(--sans\)|gap:/, "no other face and no gap between lines: there is one line");
+  // the cover the Mac board and the phone put up (#restarting, and m-sw.js's server-down screen) has the same face, size, weight and ink
+  assert.match(TOKENS, /#restarting\{[^}]*color:var\(--ink\); font:400 17px\/1\.4 var\(--sans\)/);
+  assert.match(TOKENS, /#restarting\.mono\{font-family:var\(--mono\)\}/);
+  const icon = rule("#obsmall svg");
+  assert.match(icon, /display:inline-block; width:1em; height:1em; margin-right:\.4em; vertical-align:-\.225em/, "the cover's drawing: 1em square, a .4em gap, its top .225em under the line's top");
+  assert.doesNotMatch(icon, /56px|display:block/, "no big icon above the words");
+  assert.match(rule("#obsmall p"), /margin:0/);
+  assert.doesNotMatch(rule("#obsmall p"), /max-width/, "the line is as wide as its words");
 });
 
 test("the overlay comes on under 980 wide or 944 high, goes off from there, and follows every resize", () => {
