@@ -1288,8 +1288,8 @@ Endpoints:
                                page has them before its first line runs. The
                                settings are what the reader arranges on the
                                desktop pages: each lane's box places, sizes,
-                               hides and shows, the background colour, the
-                               outline's width, formatting while typing,
+                               hides and shows, the outline's width,
+                               formatting while typing,
                                whether the daily usage counts are shared
                                (usagecounts, "0" when off), whether the board
                                looks for updates (updatecheck, "0" when off),
@@ -1313,11 +1313,13 @@ Endpoints:
                                text values the browsers kept them under. They
                                live in settings.json beside state.json, so
                                every address the board is opened at shows the
-                               same board. When run.config.json names a
-                               background_default, a #rrggbb colour, it is
-                               written after them as
-                               globalThis.BOARD_BGCOLOR_DEFAULT, the colour a
-                               page uses until a bgcolor is saved. While the
+                               same board. It is written after them with
+                               globalThis.BOARD_BGCOLOR_DEFAULT, the one
+                               colour (BACKGROUND_DEFAULT) the two desktop
+                               pages use for their paper: nothing on a board
+                               chooses it, and neither a bgcolor kept in
+                               settings.json nor run.config.json is read for
+                               it. While the
                                profile is not complete (GET /profile) it ends
                                with globalThis.BOARD_ONBOARDING=true, which the
                                board reads to put the onboarding up, after
@@ -2802,23 +2804,6 @@ def _compose_format_default() -> bool:
     return isinstance(cfg, dict) and cfg.get("compose_format_default") is True
 
 
-def _background_default() -> str:
-    """The colour a board's pages use until a background colour has been saved
-    with the board's settings, read from run.config.json (machine-local,
-    gitignored) under `background_default`. Only a string of the form #rrggbb
-    counts, kept in lower case; a missing key, a missing file or anything else
-    is empty, which leaves the pages' own paper colour as it is. A saved
-    colour always wins over this."""
-    try:
-        cfg = json.loads((DATA / "run.config.json").read_text())
-    except Exception:
-        return ""
-    value = cfg.get("background_default") if isinstance(cfg, dict) else None
-    if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
-        return value.lower()
-    return ""
-
-
 class DatedRotatingHandler(logging.handlers.RotatingFileHandler):
     """A file per day per kind, capped by size and pruned by count.
 
@@ -2942,7 +2927,13 @@ LOG_LEVEL = _configured_level()
 IMAGE_PANEL_LANE = _image_panel_lane()
 SPOTIFY_CLIENT_ID = _spotify_client_id()
 COMPOSE_FORMAT_DEFAULT = _compose_format_default()
-BACKGROUND_DEFAULT = _background_default()
+# The colour of the board's paper, the same for every board: the two desktop pages
+# (index.html and page.html) paint it over their own paper (--paper in
+# card-tokens.css and page.html) once /board-settings.js has written it in front
+# of the store. It is set here and nowhere else: a different colour is this one
+# line. Nothing on a board chooses it, a bgcolor an earlier version kept in
+# settings.json is not read, and run.config.json has no say.
+BACKGROUND_DEFAULT = "#ffffff"
 LOGGER = logging.getLogger("facilitator")
 LOGGER.setLevel(LOG_LEVELS[LOG_LEVEL])
 LOGGER.propagate = False
@@ -4493,8 +4484,12 @@ def _wanted_now(server: str = "") -> list:
 # start empties the file (under the command's lock) and holds none, and the
 # app asks its guard for a new one at every ready, which the board lets in
 # when it meets it. So a cookie caught while the board was down is useless
-# once it is back, on the same port or another. While the board is down the
-# app's window sends nothing to its address (the app's gate, in
+# once it is back, on the same port or another. The one exception is a cloned
+# folder whose board is still to move into the Mac app (_keeps_window_keys):
+# its window is the Chrome window of before the app, which nothing gives a new
+# cookie, so its start keeps the cookies the file holds, as every start did
+# before. While the board is down the app's window sends nothing to its
+# address (the app's gate, in
 # desktop/electron/ts/pure/board-gate.ts), and a window it loads after the
 # board is back starts with no old connection and no service worker of that
 # address.
@@ -4632,6 +4627,21 @@ def _window_keys_emptied() -> None:
         os.close(fd)
 
 
+def _keeps_window_keys() -> bool:
+    """Whether this start keeps the window cookies data/window-keys.json holds,
+    as every start did before: only in a cloned folder whose board is still to
+    move into the Mac app (a move state, and app_download.may_move). Its window
+    is the Chrome window of before the app, which no helper gives a new cookie;
+    it shows the move's cover and is let in by the cookie it already holds.
+    Every board the app or Facilitator Uno runs lets them go at each start."""
+    if app_download is None:
+        return False
+    try:
+        return app_download.read_state(CLONE) is not None and app_download.may_move(CLONE)
+    except Exception:
+        return False
+
+
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
     a new agent key for this run and its curl config, and no window cookie.
@@ -4639,8 +4649,9 @@ def _lock_up() -> None:
     file is emptied, so a key or a window cookie caught while the board was
     down, or kept from an earlier run, is refused from now on; the app's
     window asks for a new cookie at every ready, and the board lets in one it
-    finds in the file after this. A key that cannot be kept stops the start,
-    since a board that could not be asked for one would answer anybody, and so
+    finds in the file after this. A folder still to move into the Mac app
+    keeps the cookies the file holds (_keeps_window_keys). A key that cannot
+    be kept stops the start, since a board that could not be asked for one would answer anybody, and so
     does a window cookie's file that cannot be emptied, since a cookie that
     survives is what the start closes. The key file with the operator's mark
     an earlier board wrote is removed."""
@@ -4659,6 +4670,9 @@ def _lock_up() -> None:
         raise SystemExit(f"the board could not keep its agent key in {AGENT_KEY_PATH.parent}: "
                          f"{error.strerror or error}; it stayed down") from None
     _agent_key = key
+    if _keeps_window_keys():
+        _window_keys = _read_window_keys()
+        return
     _window_keys = []
     try:
         _window_keys_emptied()
@@ -22385,7 +22399,7 @@ def _post_draft(q: Query, text: str):
 
 # ---- the board's settings ---------------------------------------------------------
 # What the reader arranges on the desktop pages: where each box sits and how
-# big it is, which boxes are put away, the background colour, the outline's
+# big it is, which boxes are put away, the outline's
 # width, formatting while typing, the home chart, the typed page's tasks, and
 # the one-time layout passes that go with them. They lived in each browser's
 # own storage, filed under the board's address, so the board opened at another
@@ -22506,8 +22520,7 @@ def _get_board_settings_js(q: Query, _):
         return 404, {"error": "not found"}
     with _settings_lock:
         lead = "globalThis.BOARD_SETTINGS=" + json.dumps(_settings_answer(_settings_file())) + ";"
-    if BACKGROUND_DEFAULT:
-        lead += "globalThis.BOARD_BGCOLOR_DEFAULT=" + json.dumps(BACKGROUND_DEFAULT) + ";"
+    lead += "globalThis.BOARD_BGCOLOR_DEFAULT=" + json.dumps(BACKGROUND_DEFAULT) + ";"
     # whether the board still has to put the onboarding up, and nothing of the
     # profile itself: a board somebody has been through it on gets no word here.
     # its first run's startup sound is still to come while no note says it came
@@ -24625,7 +24638,8 @@ def _post_setup_again(q: Query, _):
 # board (epoch), for the cover's watch while the board is replaced by the app's.
 # A state of running or opened with no job holding the lock and no marker is a job that
 # died: at this board's start it becomes failed, closed. No change to the board's lock: the
-# window that pressed Update is let in by the cookie it already holds.
+# window that pressed Update is let in by the cookie it already holds, which a start keeps
+# while the folder may move and has a state (_keeps_window_keys).
 _app_move_lock = threading.Lock()
 _app_move_proc = None   # the job this board started
 

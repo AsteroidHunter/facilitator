@@ -16,7 +16,7 @@ interface BoardRise {
 // pipe the patch of the board under it, what it dims as it comes and its own time
 interface RiseBox {
   el: HTMLElement;
-  line: HTMLElement;
+  line?: HTMLElement;
   rise: BoardRise;
   ground?: HTMLElement;
   dim?: (p?: number) => void;
@@ -79,7 +79,6 @@ interface MacMagicBox extends RiseBox {
   move?: Animation | null;
   // the moves of its parts beside its own, as it glides (boxGlide)
   moveParts?: Animation[];
-  lineFade?: Animation | null;
   over?: boolean;
   tabbed?: number;
   back?: MaybeElement | null;
@@ -107,6 +106,7 @@ interface PipePart {
 // words' size, its parts as a card's answer, the line drawn last, its pen for
 // measuring words, and the card's parts it stands in for while the card is typed in
 interface PipeBox extends RiseBox {
+  line: HTMLElement;
   ground: HTMLElement;
   id: string | null;
   raw: string | null;

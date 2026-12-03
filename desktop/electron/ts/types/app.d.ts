@@ -272,7 +272,6 @@ interface MenuHandlers {
   zoom: (direction: number) => void;
   board: () => void;
   pageView: () => void;
-  devTools: () => void;
 }
 interface TrayHandlers {
   open: () => void;

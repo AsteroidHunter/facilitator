@@ -4,10 +4,13 @@
   hand-over  a board started on this branch's code lets in a window cookie whose
              hash is in a window-keys.json written the way v0.3.72 writes it, once
              the file holds it (the board reads the file again for a cookie it does
-             not hold), and nothing without it; a board lets go of every cookie it
-             was started over, as it makes a new agent key at each start, so a
-             Chrome window that held a cookie of the board before gets a new one
-             from the app's guard, and the lock's page until then
+             not hold), and nothing without it. A board whose folder is still to
+             move into the app (a move state, and the folder may move) keeps every
+             cookie it was started over: the Chrome window that pressed Update
+             reloads onto this board and is let in by the cookie it already has,
+             which the whole move rests on. Any other board lets go of them, as it
+             makes a new agent key at each start, so the app's window gets a new
+             one from its guard, and the lock's page until then
   readings   every reading carries appMove, {run, state, stage, done, total, why},
              only where the folder may move and the job has a state file;
              GET /app-move answers the same, with the board's run
@@ -109,6 +112,37 @@ class HandOverRestart(unittest.TestCase):
             time.sleep(1.2)                # the board reads the file again for a cookie it lacks once a second
             board.let_window_in()
             self.assertEqual(board.call("GET", "/state", page=True)[0], 200)
+        finally:
+            board.stop()
+            shutil.rmtree(root, ignore_errors=True)
+
+
+class HandOverMoving(unittest.TestCase):
+    """A folder still to move into the app keeps the cookies the file held: its window is
+    the Chrome window of before the app, which no guard gives a new one."""
+
+    def test_a_cookie_the_file_held_before_the_start_is_kept_while_the_folder_is_to_move(self):
+        self.assertIsNotNone(app_download, "app/app_download.py does not exist yet")
+        root = Path(tempfile.mkdtemp(prefix="app-move-board-")).resolve()
+        board = WindowBoard(root)
+        try:
+            with mock.patch.dict(os.environ, {"FACILITATOR_TEST_LOCK": "1"}):
+                board.start()
+                self.assertEqual(board.call("GET", "/state", page=True)[0], 200)
+                board.stop()
+                # the board's clone folder (board.outer) holds no program.json and no install
+                # record, so it may move on this Mac. A failed move only the person can try
+                # again: the board starts no job and asks GitHub nothing for it, as it would
+                # for wanted
+                self.assertTrue(app_download.may_move(board.outer))
+                app_download.write_state(board.outer, run=1, state="failed", why="closed")
+                board.let_window_in()      # the file as the first run left it
+                held = json.loads((board.data / "window-keys.json").read_text())
+                ScratchBoard.start(board)  # the same board again, the file as the first run left it
+            self.assertEqual(json.loads((board.data / "window-keys.json").read_text()), held)
+            self.assertEqual(board.call("GET", "/state", page=True)[0], 200,
+                             "the window of a folder still moving lost its cookie at the start")
+            self.assertEqual(board.call("GET", "/state", headers={})[0], 401)
         finally:
             board.stop()
             shutil.rmtree(root, ignore_errors=True)

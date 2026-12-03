@@ -45,14 +45,14 @@ for (const [name, size, open] of [["index.html", "17.5px", ["body.focus .box.sel
     // (and the text size scales both, the art and the title, by the same --ts)
     const sized = name === "m.html" ? `calc\\(${plain.replace("px", "")} \\* var\\(--u\\) \\* var\\(--ts\\)\\)` : plain;
     const line = name === "m.html" ? `calc\\(1\\.25 \\* ${plain} \\* var\\(--ts\\)\\)` : "1\\.25";
-    assert.match(html, new RegExp(`\\.title\\{[^}]*font:625 ${sized}/${line}`));
+    assert.match(html, new RegExp(`\\.title\\{[^}]*font:${name === "m.html" ? 700 : 625} ${sized}/${line}`));
     const art = /\.omni-card-art\{([^}]*)\}/.exec(html)![1];
     assert.match(art, new RegExp(`font-size:${sized}`));
     assert.match(art, /width:auto; height:1em/);
     assert.doesNotMatch(art, /height:(44|66)px/);
     if (open){
       const [prefix, px] = open;
-      assert.ok(html.includes(`${prefix} .title{`) && new RegExp(`${prefix.replace(/\./g, "\\.")} \\.title\\{[^}]*font:625 ${px}/1\\.25`).test(html));
+      assert.ok(html.includes(`${prefix} .title{`) && new RegExp(`${prefix.replace(/\./g, "\\.")} \\.title\\{[^}]*font:700 ${px}/1\\.25`).test(html));
       assert.match(html, new RegExp(`${prefix.replace(/\./g, "\\.")}\\.omni-card \\.omni-card-art\\{order:10; font-size:${px};`));
     }
     // the light: a container with no z-index of its own, so its two layers blend

@@ -23,6 +23,7 @@ after(() => {
 // Shell menu's keys are shown, not registered (the terminal takes them itself)
 const E8 = [
   ["Facilitator", "about", null],
+  ["Facilitator", "Check for Updates…", null],
   ["Facilitator", "Open at Login", null],
   ["Facilitator", "services", null],
   ["Facilitator", "hide", "Command+H"],
@@ -49,7 +50,6 @@ const E8 = [
   ["View", "Board", null],
   ["View", "Page view", null],
   ["View", "Show Terminal", "Command+J"],
-  ["View", "Developer Tools", null],
   ["Window", "minimize", "CommandOrControl+M"],
   ["Window", "zoom", null],
   ["Window", "close", "CommandOrControl+W"],

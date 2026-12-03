@@ -207,7 +207,8 @@ test("no route answers with a pass or makes one: the command makes it, for the b
   // the board makes no window cookie: it writes the file in one place, empty, as it starts, and reads it in one place
   assert.deepEqual([...source.matchAll(/_write_private\(WINDOW_KEYS_PATH, (.*)\)$/gm)].map(m => m[1]),
                    ['json.dumps({"keys": []}, indent=1) + "\\n"'], "the board writes the window cookies' file other than empty, or in other than one place");
-  assert.equal([...source.matchAll(/WINDOW_KEYS_PATH\.write_text|open\(WINDOW_KEYS_PATH/g)].length, 0);
+  // (its folder is opened, read only, for the lock the command takes, and that is all)
+  assert.equal([...source.matchAll(/WINDOW_KEYS_PATH\.write_text|open\(WINDOW_KEYS_PATH(?!\.parent, os\.O_RDONLY\))/g)].length, 0);
   assert.match(source, /raw = json\.loads\(WINDOW_KEYS_PATH\.read_text\(\)\)/);
   // the command defines the pass and never calls it; the guard calls it in one place
   const cli = await readFile(path.join(ROOT, "facilitator"), "utf8");

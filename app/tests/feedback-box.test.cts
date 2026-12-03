@@ -1,4 +1,4 @@
-// The feedback box in Settings, Improvements, on the Mac board and the phone:
+// The feedback box in Settings, Feedback, on the Mac board and the phone:
 // where it stands, how it behaves (locked, the arrow, the three seconds to
 // cancel, a send that went and one that did not), and how each page wires it
 // (its gate from the profile, its Enter rule, POST /feedback). The shared logic
@@ -291,7 +291,7 @@ const VIEWS = {
 for (const [name, html] of Object.entries(VIEWS)) {
   test(`the ${name} settings put the feedback box above the usage switch, tall, with no send button of its own`, () => {
     const box = html.indexOf('id="fbbox"'), usage = html.indexOf('id="setusage"');
-    assert.ok(box > 0 && usage > box, "the box is not above Share daily usage counts");
+    assert.ok(box > 0 && usage > box, "the box is not above Share usage counts");
     assert.match(html, /<textarea id="fbta" class="fbta" maxlength="5000"/);
     assert.match(html, /<button id="fbsend" class="fbsend"[^>]*\bdisabled>/, "the arrow is not greyed before the profile is read");
     assert.match(html, /<textarea[^>]*\bdisabled>/, "the box is not greyed before the profile is read");
@@ -474,12 +474,10 @@ test("on the phone Enter sends only while the on-screen keyboard is down, as a c
 // ---- the wording ------------------------------------------------------------------------
 
 for (const [name, html] of Object.entries(VIEWS)) {
-  test(`the ${name} header reads Share Feedback, with the new grey line under it`, () => {
-    assert.match(html, /<label class="setlabel" for="fbta"><span>Share Feedback<\/span>/);
-    assert.ok(html.includes('<small class="sethelp">Encountered bugs? Have feature requests or questions? ' +
-      'Please tell us how we can improve.</small>'), "the grey line is not the new one");
-    assert.doesNotMatch(html, /Tell us what to improve/);
-    assert.doesNotMatch(html, /<span>Send feedback<\/span>/);
+  test(`the ${name} header reads Send feedback, with the shorter grey line under it`, () => {
+    assert.match(html, /<label class="setlabel" for="fbta"><span>Send feedback<\/span>/);
+    assert.ok(html.includes('<small class="sethelp">Bugs, ideas or questions.</small>'), "the grey line is not the shorter one");
+    assert.doesNotMatch(html, /Tell us what to improve|Encountered bugs|Share Feedback/);
   });
 }
 
@@ -549,7 +547,7 @@ function sheetDom() {
 function feedbackSheet({ disabled = false } = {}) {
   const d = sheetDom();
   const host = d.make("body"), settingsBox = d.make("div", "sp-box");
-  const row = d.make("div", "setrow fbrow"), title = d.make("span", "", "Share Feedback"), ta = d.make("textarea");
+  const row = d.make("div", "setrow fbrow"), title = d.make("span", "", "Send feedback"), ta = d.make("textarea");
   ta.disabled = disabled;
   row.querySelector = sel => (sel === ".setlabel span" ? title : sel === "textarea" ? ta : null);
   settingsBox.appendChild(row);
@@ -575,7 +573,7 @@ test("the sheet holds the box's row and nothing else, on the settings page's vei
   assert.ok(f.dialog.cls.has("sp-page") && f.dialog.cls.has("sp-mac"), "not the settings page's look");
   assert.equal(f.dialog.attrs.role, "dialog");
   assert.equal(f.dialog.attrs["aria-modal"], "true");
-  assert.equal(f.dialog.attrs["aria-label"], "Share Feedback");
+  assert.equal(f.dialog.attrs["aria-label"], "Send feedback");
   assert.equal(f.sheet.isOpen(), false);
   assert.equal(f.row.parent, f.settingsBox, "the row left Settings before the sheet opened");
   f.sheet.open();

@@ -273,9 +273,9 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   // or asked of what it shows, and nothing else is done with it
   assert.match(fn, /const room = magicRoom\(\);\n  if \(!room\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n  const \{ S, rect, fit, most \} = room;\n  if \(!most\.shown\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n/);
   assert.match(fn, /const want = MB\.view\.want\(most, S\) \|\| \(MB\.keep && MB\.body\.dataset\.kind === "html" \? \{ height: MB\.keep \} : null\);\n  const at = MagicBox\.place\(rect, fit, want\);/);
-  // shown, it draws the line to the card from the card's and the box's own
-  // rectangles, with no workspace edge to keep it under
-  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);/);
+  // shown, it rises if it is new on the card, and draws no line to the card
+  assert.match(fn, /\/\/ shown: and the rise if it is new on the card\n  boxRise\(MB\);/);
+  assert.ok(!/magicLine|MB\.line/.test(fn), "the box draws a line to the card");
   assert.match(fn, /visibility: MB\.view\.waiting\(\) \? "hidden" : ""/);
   assert.ok(!/floating|--cardbar-h/.test(fn), "a float is left in the placing");
   // still open: hiding it closes nothing and takes nothing off the page, and
@@ -382,16 +382,15 @@ test("the shared sheet's box has no frame, face or shadow: a short bar parted fr
   const on = html.slice(html.indexOf("  body.focus :is(#magicbox, #pipebox).on{"), html.indexOf("}", html.indexOf("  body.focus :is(#magicbox, #pipebox).on{")));
   assert.match(on, /display:flex; position:fixed; z-index:1; --mb-inset:calc\(var\(--pad-x\)\*2\/3\)/);
   assert.ok(!/#magicbox[^{]*\.floating|\.magicbox[^{]*\.floating/.test(html), "a floating box is left");
-  // the bar: nothing of its own, the cross's seat centred in the white the
-  // line leaves, the line's width padded out on the line's side, and the
-  // sides padded by the white over and under the seat, so the seat stands as
-  // far from the box's side as from its edge and from the line
+  // the bar: nothing of its own, no line under it (the box matches the card, 20261202), the
+  // cross's seat centred in the bar and the sides padded by the white over and under the
+  // seat, so the seat stands as far from the box's side as from its edge
   const bar = sheet.match(/\.magicbox \.mbbar\{([^}]*)\}/)![1];
   assert.match(bar, /position:relative/);
   assert.match(bar, /justify-content:flex-start/);
   assert.match(bar, /align-items:center/);
   assert.match(bar, /height:var\(--mb-bar\)/);
-  assert.match(bar, /padding:0 calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2\) var\(--edge-drawn\);/);
+  assert.match(bar, /padding:0 var\(--mb-gap\);/);
   assert.ok(!/background|box-shadow|border(?!-radius)/.test(bar), "the bar paints something of its own");
   assert.match(bar, /border-radius:calc\(var\(--mb-round\) - var\(--edge\)\) calc\(var\(--mb-round\) - var\(--edge\)\) 0 0/, "the bar keeps inside the box's rounder top corners");
   assert.match(box, /--mb-bar:calc\(var\(--mb-x\) \+ 2 \* var\(--mb-gap\)\);/);
@@ -401,35 +400,21 @@ test("the shared sheet's box has no frame, face or shadow: a short bar parted fr
   for (const [where, seat, gap] of [["board", box.match(/--mb-x:(\d+)px;/), box.match(/--mb-gap:([\d.]+)px;/)],
                                     ["phone", own.match(/--mb-x:calc\((\d+) \* var\(--u\)\);/), own.match(/--mb-gap:calc\(([\d.]+) \* var\(--u\)\);/)]]) {
     const x = +seat![1], g = +gap![1], height = x + 2 * g;
-    assert.equal(height, 30, where + ": the bar keeps its height, so the circle stays centred where it was");
+    assert.equal(height, 34, where + ": the bar is the card bar's height (--cardbar-h), so the circle stands where the card's cross does");
     assert.equal(g + x / 2, (height - x) / 2 + x / 2, where + ": the cross's middle is not as far from the edge as from the side");
     assert.ok(g >= 5, where + ": the seat stands closer than 5px to the box's edges and the line");
-    assert.ok(height < 34, where + ": the box's bar is no shorter than the card's");
+    assert.ok(height === 34, where + ": the box's bar is not as tall as the card's");
     assert.ok(x >= 10 + 2 * 3, where + ": the seat leaves under 3px about the 10px mark");
-    // at each drawn width of the line, the white beside the seat (the side
-    // padding) is the white over and under it (the bar less the line and the seat, halved)
-    for (const line of [1, 0.5, 2 / 3])
-      assert.ok(Math.abs((g - line / 2) - (height - line - x) / 2) < 1e-9, where + ": the seat is not as far from the side as from the edge and the line");
+    // the white beside the seat (the side padding) is the white over and under it (the bar less the seat, halved)
+    assert.ok(Math.abs(g - (height - x) / 2) < 1e-9, where + ": the seat is not as far from the side as from the edge");
   }
-  // the phone's line runs along the bar's top, so the bar pads out its width
-  // there in place of the foot, with the sheet's sides; nothing moves the
-  // seat off the middle of that white, on either page
-  assert.match(phone, /#mbface \.mbbar\{padding:var\(--edge-drawn\) calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2\) 0\}/);
+  // no line runs along the bar on either page, and nothing moves the seat off the middle of the bar
+  assert.doesNotMatch(phone, /#mbface \.mbbar\{padding:var\(--edge-drawn\)/);
   assert.ok(!/--mb-seat/.test(sheet + html + phone), "a seat of the phone's own is left");
   assert.ok(!/\.mb(close|grow)\)?\{[^}]*\btop:/.test(sheet + html + phone), "a seat is moved off the middle of the bar");
-  // the line: the ticket list's under its section names, word for word, in
-  // each page (#tikhead::after): the card's hairline as a top edge of no
-  // height, across the whole width, taking no touch
-  const line = sheet.match(/\.magicbox \.mbbar::after\{([^}]*)\}/)![1].replace(/\s+/g, " ");
-  assert.match(line, /content:""; position:absolute; pointer-events:none;/);
-  assert.match(line, /left:0; right:0; bottom:0; height:0;/);
-  assert.match(line, /border-top:var\(--edge\) solid var\(--line\)$/);
-  for (const page of [html, phone]) {
-    const list = page.match(/  #tikhead::after\{([^}]*)\}/)![1].replace(/\s+/g, " ");
-    assert.match(list, /content:""; position:absolute; pointer-events:none;/);
-    assert.match(list, /left:0; right:0; height:0;/);
-    assert.match(list, /border-top:var\(--edge\) solid var\(--line\);/);
-  }
+  // no line: the bar's foot line is gone from the shared sheet (the ticket list's own stays under its names)
+  assert.doesNotMatch(sheet, /\.magicbox \.mbbar::after/);
+  for (const page of [html, phone]) assert.match(page.match(/  #tikhead::after\{([^}]*)\}/)![1], /border-top:var\(--edge\) solid var\(--line\);/);
   // the bar stands at the box's top on the board, in a portrait window too,
   // and at its foot on the phone, where the markup puts it after what the box
   // holds: nothing in the sheet or either page turns the box over in its
@@ -477,7 +462,7 @@ test("the shared sheet's box has no frame, face or shadow: a short bar parted fr
   assert.match(logic, /const cross = el\.querySelector\("\.mbclose"\);\s*if \(cross\) cross\.innerHTML = MAGIC_CROSS;/);
   assert.match(sheet, /\n\.magicbox :is\(\.mbclose, \.mbgrow\) svg\{position:absolute; inset:0; box-sizing:border-box; width:100%; height:100%;\s+padding:calc\(\(var\(--mb-x\) - var\(--bar-mark\)\) \/ 2\); transform:translate\(0\)\}/);
   assert.ok(!/\.magicbox \.mb(close|grow) svg\{/.test(sheet), "a mark keeps an svg of --bar-mark inside its seat");
-  for (const page of [html, phone]) assert.match(page, /width:var\(--bar-mark\); height:var\(--cross-t\); background:#1e1e1e;/);
+  for (const page of [html, phone]) assert.match(page, /width:var\(--bar-mark\); height:var\(--cross-t\); background:var\(--sub\);/);
   const seat = sheet.match(/\.magicbox \.mbclose\{([^}]*)\}/)![1];
   assert.match(seat, /width:var\(--mb-x\); height:var\(--mb-x\); padding:0; border:none; border-radius:50%;/);
   assert.match(seat, /background:var\(--mb-pink\); color:#1e1e1e;/);
@@ -641,34 +626,34 @@ test("the cross puts the box away as the agent's close does, and the board keeps
   assert.match(html, /const shut = magicCard\(true\);\s*if \(shut && shut\.id === MB\.id\) magicSink\(\);\s*else magicOff\(\);/);
 });
 
-test("the box's edge line fades in and out on the rise with everything else on the box, and is plain once risen", () => {
+test("the box's shadow fades in and out on the rise with everything else on the box, and is plain once risen", () => {
   const html = read("index.html"), phone = read("m.html");
   // the box's own rules, with comments left out: its own and those it shares
   // with the response piped out beside a long reply (#pipebox)
   const rules = html.slice(0, html.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "").match(/\n  (?::is\(#magicbox, #pipebox\)|#magicbox)[^{\n]*\{[^}]*\}/g);
   const rising = rules!.find(r => /^\s*#magicbox\.rising\{/.test(r));
-  const edge = rising!.match(/border-color:color-mix\(in srgb, var\(--line\) calc\(var\(--rise\) \* 100%\), transparent\)/);
-  assert.ok(edge, "the edge line does not follow --rise");
+  // the box has no edge line to fade (it matches the card, 20261202): nothing recolours a border
+  assert.ok(!/border-color/.test(rules!.join("")), "a rule recolours the edge");
   // it is the same --rise the contents and the shadow follow, so the same time and curve
   assert.match(html, /\n  #magicbox\.rising > \*\{opacity:var\(--rise\)\}/);
   assert.match(rising!, /\{--rise:0; transition:none;/, "the rise starts flat and the box does not ease on its own");
-  // a share of 0% is no line and 100% the line's own colour, as the shadow's alpha is
-  assert.match(rising!, /box-shadow:0 calc\(3px \* var\(--rise\)\) calc\(14px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.10 \* var\(--rise\)\)\),\s*0 calc\(1px \* var\(--rise\)\) calc\(2px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.06 \* var\(--rise\)\)\)/);
-  // nothing else colours the edge, and the shadow's own layers are untouched
-  assert.ok(!/border-color/.test(rules!.filter(r => r !== rising).join("")), "another rule recolours the edge");
-  // the box held after the rise is the rule without the class, the line unscaled
-  assert.match(html, /\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); border:var\(--edge\) solid var\(--line\);/);
+  // a share of 0% is no shadow and 100% the sheet's own, as the shadow's alpha is
+  assert.match(rising!, /box-shadow:0 calc\(1px \* var\(--rise\)\) calc\(2px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.04 \* var\(--rise\)\)\),\s*0 calc\(8px \* var\(--rise\)\) calc\(24px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.07 \* var\(--rise\)\)\)/);
+  const held = rules!.find(r => /^\s*#magicbox\.rising\.held\{/.test(r));
+  assert.match(held!, /box-shadow:0 calc\(1px \* var\(--rise\)\) calc\(2px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.06 \* var\(--rise\)\)\),\s*0 calc\(14px \* var\(--rise\)\) calc\(40px \* var\(--rise\)\) rgba\(60,45,20,calc\(\.13 \* var\(--rise\)\)\)/);
+  // the box held after the rise is the rule without the class, the shadow unscaled
+  assert.match(html, /\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); border:var\(--edge\) solid transparent;/);
   // the phone's box fades inside the drawer, edge included, and has no rise of its own
   assert.match(phone, /#tickets\{\s*\/\*[^*]*\*\/\s*opacity:var\(--list-v\);/);
   assert.ok(!/#mbface[^{]*\.rising|#mbface[^{]*\{[^}]*--rise/.test(phone), "the phone's box has a rise of its own");
 });
 
-test("the box rises out of the page as it first comes, its line with it, and faster once the person is at it", () => {
+test("the box rises out of the page as it first comes, its shadow with it, and faster once the person is at it", () => {
   const html = read("index.html");
   assert.match(html, /const RISE_MS = 1000, RISE_FAST = 3;/);
-  // what it holds follows the rise, and the line's strength too, shadow and all
+  // what it holds follows the rise, and the shadow's strength too
   assert.match(html, /\n  #magicbox\.rising > \*\{opacity:var\(--rise\)\}/);
-  assert.match(html, /function magicRiseSet\(t, box = MB\)\{[\s\S]*?box\.el\.style\.setProperty\("--rise", p\.toFixed\(4\)\);\s*box\.line\.style\.opacity = p\.toFixed\(4\);/);
+  assert.match(html, /function magicRiseSet\(t, box = MB\)\{[\s\S]*?box\.el\.style\.setProperty\("--rise", p\.toFixed\(4\)\);\s*if \(box\.line\) box\.line\.style\.opacity = p\.toFixed\(4\);/);
   // a click, a key or a scroll in the box while it rises hurries the rest
   assert.match(html, /if \(MB\.el && MB\.rise\.dir > 0 && MB\.el\.contains\(e\.target\)\) MB\.rise\.fast = RISE_FAST;/);
   assert.match(html, /for \(const type of \["pointerdown", "keydown", "wheel"\]\) addEventListener\(type, magicHurry/);
@@ -678,25 +663,9 @@ test("the box rises out of the page as it first comes, its line with it, and fas
   assert.match(html, /magicLoad\(b\.id, b\.magic\.rev, !!was && !was\.has\(b\.id\)\)/);
   assert.match(html, /const t = id === MB\.id && MB\.rise\.raf \? MB\.rise\.t : fresh \? 0 : 1;/);
   assert.match(html, /function magicOff\(keep\)\{[\s\S]*?magicRiseStop\(\);\s*magicRiseSet\(1\);/);
-  // the lines lie beneath the card and the box: before the card on the page,
-  // at the card's level, and under the box's; the card's own edge colour,
-  // never the accent
-  assert.ok(html.indexOf('<svg id="mbline"') < html.indexOf("<main>"));
-  const rule = html.slice(0, html.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "").match(/\n  body\.focus #mbline\.on\{[^}]*\}/)![0];
-  assert.match(rule, /z-index:0/);
-  assert.match(html, /body\.focus :is\(#magicbox, #pipebox\)\.on\{display:flex; position:fixed; z-index:1;/, "the box's own level, over the lines'");
-  // it wears the card's own shadow, both layers, at the strength a filter gives
-  // them (half the blur), and none when the card is lowered, as the box has none.
-  // the shadow is on the group inside the svg and never on the svg, a layer of
-  // its own whose filter is blurred again on every frame of a scroll
-  assert.ok(!/filter/.test(rule), "the svg's own layer wears the filter: " + rule);
-  assert.match(html, /\n  body\.focus #mbline\.on > g\{filter:drop-shadow\(0 2px 9px rgba\(60,45,20,\.18\)\) drop-shadow\(0 1px 1\.5px rgba\(60,45,20,\.10\)\)\}/);
-  assert.match(html, /\n  body\.lowered #mbline\.on > g\{filter:none\}/);
-  assert.match(linesCode(), /MB\.line\.innerHTML = '<g><path d="M' \+ [^;]*stroke-linecap="butt"\/><\/g>';/);
-  assert.match(html, /\n  body\.focus:is\(\.home, \.editmode\) #mbline\.on\{display:none\}/);
-  const lines = linesCode();
-  assert.match(lines, /const ink = getComputedStyle\(document\.querySelector\("main"\)\)\.borderTopColor/);
-  assert.ok(!/--accent|#432BFF|#D9D1BE/i.test(lines));
+  // no line is drawn between the card and the box: the svg, its rules and the code that drew it are gone
+  assert.ok(!/mbline|magicLine|magicMiddle|lineFade/.test(html), "the line to the card is still in the page");
+  assert.match(html, /body\.focus :is\(#magicbox, #pipebox\)\.on\{display:flex; position:fixed; z-index:1;/, "the box's own level");
 });
 
 test("flipping to a card shows its box and lines in the same frame: what it holds is already on the page", () => {
@@ -985,102 +954,10 @@ test("the window hidden lets go of the kept pages and writes the heights, and sh
   assert.match(phone, /keep: 3, keepLoaded: true,/);
 });
 
-// the one line, run outside the page on stand-ins
-const linesCode = () => {
-  const html = read("index.html");
-  return html.slice(html.indexOf("const LINE = {"), html.indexOf("if (MB.el){", html.indexOf("function magicLine(")));
-};
-// the card and the box as the connector mock has them (
-// mock-box-connector-20261013.html), in stage pixels: the card at its saved
-// place and size, the box's left edge at 1055.38 and its top at 89.86, 488 high
-const PICK = { card: { left: 466.56, top: 51.84, width: 506.88, height: 760.32 }, box: { left: 1055.38, top: 89.86, width: 344.47, height: 488 } };
-// the line's level is read off the box's own rectangle, so the stand-in needs
-// no element to read: only the svg the line is drawn into
-const lined = (scale = 1) => {
-  const svg = () => { const s = { innerHTML: "", ons: 0, classList: { add() { s.ons++; } } }; return s; };
-  const MB = { line: svg(), el: {} };
-  const ctx = vm.createContext({ MB, stageScale: scale, getComputedStyle: () => ({ borderTopColor: "rgb(202, 202, 202)" }),
-    document: { querySelector: () => ({}) } });
-  vm.runInContext(linesCode(), ctx);
-  return { ctx, MB };
-};
-// every path drawn: [start x, start y, end x, end y]
-const PATH = /<path d="M([-\d.]+) ([-\d.]+)L([-\d.]+) ([-\d.]+)" fill="none" stroke="rgb\(202, 202, 202\)" stroke-width="1\.3333333333333333" stroke-linecap="butt"\/>/g;
-const paths: (svg: { innerHTML: string }) => number[][] = svg => [...svg.innerHTML.matchAll(PATH)].map(m => m.slice(1, 5).map(Number));
-
-test("the line is the pick from views.html (view 5): one solid line at exactly the middle of the box's height, from the card's edge to the box's and no further", () => {
-  const { ctx, MB } = lined();
-  const near = (a: number, b: number, d = .01) => Math.abs(a - b) <= d;
-  const { card, box } = PICK;
-  const mid = ctx.magicMiddle(card, box);
-  assert.equal(mid.y, box.top + box.height / 2);
-  // it starts exactly at the card's right edge and stops at the box's left
-  // edge: nothing of it is under either, which shows through whichever is faded
-  assert.equal(mid.from, card.left + card.width);
-  assert.equal(mid.to, box.left);
-  ctx.magicLine(card, box);
-  assert.equal(MB.line.ons, 1);
-  // one level path, solid, 4/3 wide (two thirds of the 2 the connector mock
-  // drew), flat ends, in the card's edge colour, and nothing else in the group
-  assert.match(MB.line.innerHTML, /^<g><path [^>]*\/><\/g>$/);
-  const got = paths(MB.line);
-  assert.equal(got.length, 1, MB.line.innerHTML);
-  const [[x1, y1, x2, y2]] = got;
-  assert.ok(near(y1, mid.y) && near(y2, mid.y), "the line is not level at the box's middle: " + [y1, y2]);
-  assert.ok(near(x1, card.left + card.width) && near(x2, box.left), "the line runs elsewhere: " + [x1, x2]);
-  assert.ok(!/dasharray/.test(MB.line.innerHTML), "the line is dashed");
-  // the same box, the same line, however often it is drawn
-  const first = MB.line.innerHTML;
-  ctx.magicLine(card, box);
-  assert.equal(MB.line.innerHTML, first);
-});
-
-test("the line sits at the middle of the box's height on a box of any size, at any scale, and that middle is always beside the card", () => {
-  assert.equal(vm.runInContext("JSON.stringify(LINE)", lined().ctx), JSON.stringify({ gap: 8, width: 4 / 3 }));
-  const { card, box } = PICK;
-  const y = (b: MagicRect, scale = 1) => lined(scale).ctx.magicMiddle(card, b).y;
-  // the rectangles are in the stage's own pixels: another scale reads the same
-  assert.equal(y(box, .5), y(box));
-  assert.equal(y(box, 2), y(box));
-  for (const height of [40, 90, 110, 200, 488, 600, 900]) {
-    const at = y({ ...box, height });
-    assert.ok(close(at - box.top, height / 2, 1e-9), `a box ${height} high: ${at}`);
-    const { ctx, MB } = lined();
-    ctx.magicLine(card, { ...box, height });
-    assert.equal(paths(MB.line).length, 1, MB.line.innerHTML);
-  }
-  // the box stands within the card's height wherever MagicBox.place stands it,
-  // words or a picture of any height, so a level line at its middle always
-  // starts on the card's edge
-  for (const w of [1100, 1280, 1512, 1800, 2400])
-    for (const want of [undefined, { height: 60 }, { height: 300 }, { height: 5000 }, { width: 2000, height: 400 }, { width: 300, height: 1200 }]) {
-      const at = place(CARD, fitAt(w), want);
-      if (!at.shown) continue;
-      const m = MIDDLE(at);
-      assert.ok(m > CARD.top && m < CARD.top + CARD.height, `a window ${w} wide: the box's middle ${m} off the card`);
-    }
-});
-
-test("with no room for it no line is drawn: a gap narrower than 8 px", () => {
-  const { ctx, MB } = lined();
-  const { card, box } = PICK;
-  const edge = card.left + card.width;
-  assert.equal(ctx.magicMiddle(card, { ...box, left: edge }), null, "no gap");
-  assert.equal(ctx.magicMiddle(card, { ...box, left: edge + 7.9 }), null);
-  assert.ok(ctx.magicMiddle(card, { ...box, left: edge + 8 }));
-  ctx.magicLine(card, { ...box, left: edge });
-  assert.equal(MB.line.innerHTML, "", "a line was drawn with no gap");
-  assert.equal(MB.line.ons, 0);
-});
-
-test("every box draws this same line: nothing is picked, kept or read from the box, and the old layouts are gone", () => {
+test("no box draws a line to its card: nothing is picked, kept or read from the box, and the old layouts are gone", () => {
   const html = read("index.html"), server = read("server.py");
-  const code = linesCode();
-  assert.ok(!/Math\.random/.test(code), "the page picks the line itself");
-  assert.ok(!/magic\.lines|lastState/.test(code), "the page reads a stored style");
   for (const gone of ["magicRoute", "magicLines", "magicChosen", "MAGIC_NEAR", "mblines", "mbtabs"])
     assert.ok(!html.includes(gone), gone + " is still in the page");
-  assert.ok(!/\.2205|\.0601|\.436|\.0413|\.887|\.0959/.test(code), "an old layout's numbers are in the line's code");
   for (const gone of ["MAGIC_LINES", "_magic_lines", "magic_lines_last"])
     assert.ok(!server.includes(gone), gone + " is still in the server");
   // what a box record keeps is no longer a style: a widget's name and record
@@ -1096,15 +973,6 @@ test("the line is plain and single: no second line, dashes, barbell, tabs, dots,
   for (const page of [html, onboarding])
     for (const gone of ["magicTwo", "const TWO = {", "TWO.", "two dashed lines"])
       assert.ok(!page.includes(gone), gone + " is still in a page");
-  assert.ok(!/\.083\b|share|dash|\.ys\b/.test(linesCode()), "the old lines' numbers are in the line's code");
-  const { ctx, MB } = lined();
-  ctx.magicLine(PICK.card, PICK.box);
-  // one straight path of two points, nothing else
-  const parts = MB.line.innerHTML.match(/<(path|rect|circle|ellipse)\b/g);
-  assert.deepEqual(parts, ["<path"], MB.line.innerHTML);
-  for (const [, d] of MB.line.innerHTML.matchAll(/<path d="([^"]*)"/g))
-    assert.ok(!/[aAcCqQ]/.test(d), "the line's path is not straight: " + d);
-  assert.ok(!/stroke-linecap="round"|stroke-dasharray/.test(MB.line.innerHTML), "the line is dashed or dotted");
 });
 
 test("a site that will not be framed comes square, with its name and a new-page mark in a box in the middle", () => {
@@ -1138,17 +1006,21 @@ test("whichever of the card and the box is held stands up and the other settles,
   // paper but far below it in blur and strength in each layer, at 60%
   assert.ok(!/shade-deeper/.test(html), "the heavier shadow is still in the page");
   const vars = html.match(/\n  body\.focus\{--shade-raised:([^;]*);\s*--shade-lighter:([^;]*);\s*--shade-unselected:([^}]*)\}/);
-  const raised = vars![1], lighter = vars![2], fade = vars![3];
+  // the page names the sheet's two shadows (--sheet and --sheet-quiet, card-tokens.css, 20261202)
+  const tokenCss = read("card-tokens.css"), sheetOf = (name: string) => tokenCss.match(new RegExp("\n  " + name + ":([^;]*);"))![1].trim();
+  assert.equal(vars![1], "var(--sheet)");
+  assert.equal(vars![2], "var(--sheet-quiet)");
+  const raised = sheetOf("--sheet"), lighter = sheetOf("--sheet-quiet"), fade = vars![3];
   const layers: (s: string) => number[][] = s => [...s.matchAll(/(\d+)px (\d+)px rgba\(60,45,20,([.\d]+)\)/g)].map(m => [+m[1], +m[2], +m[3]]);
   const raisedLayers = layers(raised), lighterLayers = layers(lighter);
-  assert.deepEqual(raisedLayers, [[2, 18, .18], [1, 3, .10]], "the card with no box keeps the plain raised shadow");
-  assert.equal(raised, "0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10)", "the shadow it has always worn");
-  assert.equal(lighterLayers.length, 2, "a small soft spread and a hairline");
-  const [soft, hair] = lighterLayers;
-  assert.ok(soft[1] >= 8 && soft[1] <= 16 && soft[2] >= .06 && soft[2] <= .12, "the soft layer is a small, faint spread that is there");
+  assert.deepEqual(raisedLayers, [[1, 2, .06], [14, 40, .13]], "the card with no box keeps the sheet's lifted shadow");
+  assert.equal(raised, "0 1px 2px rgba(60,45,20,.06), 0 14px 40px rgba(60,45,20,.13)", "the sheet's shadow");
+  assert.equal(lighterLayers.length, 2, "a hairline and a small soft spread");
+  const [hair, soft] = lighterLayers;
+  assert.ok(soft[0] >= 6 && soft[0] <= 16 && soft[2] >= .05 && soft[2] <= .12, "the soft layer is a small, faint spread that is there");
   assert.ok(hair[1] <= 3 && hair[2] > 0 && hair[2] <= .08, "the hairline under it is tight and faint");
   lighterLayers.forEach(([dy, blur, alpha], i) => {
-    assert.ok(dy >= raisedLayers[i][0] && blur <= raisedLayers[i][1] && alpha <= raisedLayers[i][2], `layer ${i} of the lighter shadow is above the raised one`);
+    assert.ok(dy <= raisedLayers[i][0] && blur <= raisedLayers[i][1] && alpha <= raisedLayers[i][2], `layer ${i} of the lighter shadow is not under the raised one`);
   });
   assert.ok(!/rgba?\((?!60,45,20)|#[0-9a-f]/i.test(raised + lighter), "no colour but the card's shadow brown");
   assert.equal(fade, ".6", "the one not selected is shown at 60%");
@@ -1166,9 +1038,9 @@ test("whichever of the card and the box is held stands up and the other settles,
   const rule = "  body.focus:not(.home, .editmode):where(.mbon.mbheld) main{box-shadow:var(--shade-lighter); opacity:var(--shade-unselected)}";
   assert.ok(html.includes(rule));
   assert.ok(!html.includes(":where(.mbon) main"), "the card has a look of its own while the box stands beside it");
-  assert.ok(html.indexOf(rule) < html.indexOf("  body.focus.lowered main{box-shadow:none}"));
+  assert.ok(html.indexOf(rule) < html.indexOf("  body.focus.lowered main{box-shadow:none; border-color:var(--line)}"));
   assert.ok(html.indexOf("  body.focus.minifocus main{") < html.indexOf(rule), "after the settled rule, which it weighs the same as");
-  assert.match(html, /\n  body\.focus\.lowered main\{box-shadow:none\}/, "the lowered card keeps today's rule: no shadow, and no say over the fade");
+  assert.match(html, /\n  body\.focus\.lowered main\{box-shadow:none; border-color:var\(--line\)\}/, "the lowered card keeps today's rule: no shadow, its hairline edge, and no say over the fade");
   // each :has() and the compound it hangs off, read back over any brackets
   const sheet = code(html.slice(0, html.indexOf("</style>")));
   const anchors = [...sheet.matchAll(/:has\(/g)].map(m => {
@@ -1186,7 +1058,7 @@ test("whichever of the card and the box is held stands up and the other settles,
   // both ease over the card's own timing, and the shadow is all they change
   assert.match(card, /transition:box-shadow \.2s, opacity \.2s;/);
   // the box's rules are the response's piped out beside a long reply too (#pipebox)
-  assert.match(html, /\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); border:var\(--edge\) solid var\(--line\); border-radius:var\(--mb-round\);\s*box-shadow:var\(--shade-lighter\); opacity:var\(--shade-unselected\); transition:box-shadow \.2s, opacity \.2s\}/);
+  assert.match(html, /\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); border:var\(--edge\) solid transparent; border-radius:var\(--mb-round\);\s*box-shadow:var\(--shade-lighter\); opacity:var\(--shade-unselected\); transition:box-shadow \.2s, opacity \.2s\}/);
   const style = html.slice(0, html.indexOf("</style>"));
   const rules = [...style.matchAll(/\n  ([^\n{]*\.held[^\n{]*)\{([^}]*)\}/g)];
   assert.deepEqual(rules.map(r => r[1].trim()), [":is(#magicbox, #pipebox).held", "#magicbox.rising.held", "#pipebox.held"],
@@ -1255,28 +1127,25 @@ const weight: (sel: string) => number[] = sel => {
 };
 const heavier = (a: number[], b: number[]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
-test("the Mac's box has the card's face, edge and shadow; the phone's has no box; a lowered card's box sits level, held or not", () => {
+test("the Mac's box has the card's face, corner and shadow; the phone's has no box; a lowered card's box sits level, held or not", () => {
   const html = read("index.html"), phone = read("m.html"), style = code(html.slice(0, html.indexOf("</style>")));
-  // the board's box: the card's white, edge line and shadow, with corners twice the card's 7px
+  // the board's box: the card's white, corner and shadow, with no edge line (the card is a clean sheet, 20261202)
   // its rules, shared with the response piped out beside a long reply (#pipebox)
   const face = style.match(/\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); [^}]*\}/)![0];
   const card = html.slice(html.indexOf("  body.focus main{"), html.indexOf("}", html.indexOf("  body.focus main{")));
-  assert.match(card, /border:var\(--edge\) solid var\(--line\); background:#fff; border-radius:7px;/);
-  assert.match(face, /border:var\(--edge\) solid var\(--line\); border-radius:var\(--mb-round\);/, "the card's own edge");
-  assert.equal(read("card-tokens.css").match(/\.magicbox\{[^}]*--mb-round:(\d+)px;/)![1], "14", "twice the card's 7px");
+  assert.match(card, /border:var\(--edge\) solid transparent; background:#fff; border-radius:var\(--card-round\);/);
+  assert.match(face, /border:var\(--edge\) solid transparent; border-radius:var\(--mb-round\);/, "the card's own clear edge");
+  assert.match(read("card-tokens.css"), /\.magicbox\{[^}]*--mb-round:var\(--card-round\);/, "the card's own corner");
+  assert.match(read("card-tokens.css"), /--card-round:12px;/);
   assert.ok(!/outline/.test(face));
-  // and that is the only edge any of the board's box rules draws, its colour
-  // alone scaled by the rise while the box comes and goes
+  // and that is the only border any of the board's box rules draws, clear
   const borders = style.match(/\n  (?::is\(#magicbox, #pipebox\)|#magicbox)[^{]*\{[^}]*\}/g)!.join("").match(/border(?!-radius)[\w-]*:[^;}]*/g);
-  assert.deepEqual(borders, ["border:var(--edge) solid var(--line)",
-    "border-color:color-mix(in srgb, var(--line) calc(var(--rise) * 100%), transparent)"]);
-  // the bar is the card's white, the cross's seat its white, with the card bar's
-  // own line along its foot (.topbar's inset shadow, word for word), and the
-  // sheet's line, which hangs under the bar, left off
-  const cardLine = style.match(/\n  body\.focus \.box\.sel \.topbar\{[^}]*?(box-shadow:[^;}]*)/)![1];
-  assert.equal(cardLine, "box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line)");
-  assert.match(style, new RegExp("\\n  #magicbox \\.mbbar\\{background:var\\(--card\\); " + cardLine.replace(/[()*-]/g, "\\$&") + "\\}"));
-  assert.match(style, /\n  #magicbox \.mbbar::after\{display:none\}/);
+  assert.deepEqual(borders, ["border:var(--edge) solid transparent"]);
+  // the bar is the card's white, the cross's seat its white, with no line along its foot,
+  // as the card bar has none (.topbar), and the sheet has none under it either
+  assert.doesNotMatch(style.match(/\n  body\.focus \.box\.sel \.topbar\{[^}]*\}/)![0], /box-shadow/);
+  assert.match(style, /\n  #magicbox \.mbbar\{background:var\(--card\)\}/);
+  assert.doesNotMatch(style, /#magicbox \.mbbar::after/);
   assert.ok(!/#magicbox \.mbclose/.test(style), "the board leaves the cross's red circle to the sheet");
   // its words keep the card answer's inset off the sides, and --mb-lead under the bar
   assert.match(style, /\n  #magicbox \.mbtext\{padding:var\(--mb-lead\) var\(--mb-inset, 16px\) var\(--mb-inset, 16px\)\}/);
@@ -1288,14 +1157,18 @@ test("the Mac's box has the card's face, edge and shadow; the phone's has no box
   const both = ":is(#magicbox, #pipebox)";
   assert.deepEqual(shading, [both, both + ".held", "#magicbox.rising", "#magicbox.rising.held"], "the box's shadows");
   for (const s of shading) assert.ok(heavier(weight(level[1]), weight(s)) > 0, level[1] + " does not outweigh " + s);
-  assert.ok(html.includes("  body.focus.lowered main{box-shadow:none}"));
+  assert.ok(html.includes("  body.focus.lowered main{box-shadow:none; border-color:var(--line)}"));
+  // and level, the box takes back the card's hairline edge as the card does, faded in on the rise
+  // (1 once risen); the piped response keeps its clear edge (#pipebox, #pipebox.rising)
+  assert.match(style, /\n  body\.lowered #magicbox\.on\{border-color:color-mix\(in srgb, var\(--line\) calc\(var\(--rise, 1\) \* 100%\), transparent\)\}/, "a lowered card's box has no edge");
+  assert.ok(heavier(weight("body.lowered #magicbox.on"), weight("#magicbox.rising")) > 0);
   // the shared sheet dresses no box: each page does its own
   const sheet = code(boxBlock());
   assert.ok(!/box-shadow|\.held/.test(sheet), "the shared sheet shades the box");
   assert.ok(!/\.magicbox\{[^}]*(background|border)/.test(sheet.replace(/\s+/g, " ")), "the shared sheet dresses the box");
-  // the phone gives the same corners in its own units: twice the card's calc(7 * var(--u))
-  assert.match(phone, /#mbface\{display:none;[^}]*--mb-round:calc\(14 \* var\(--u\)\)/);
-  assert.match(phone, /\n  main\{[^}]*border-radius:calc\(7 \* var\(--u\)\)/);
+  // the phone gives the same corner in its own units: the card's calc(12 * var(--u))
+  assert.match(phone, /#mbface\{display:none;[^}]*--mb-round:calc\(12 \* var\(--u\)\)/);
+  assert.match(phone, /\n  main\{[^}]*border-radius:calc\(12 \* var\(--u\)\)/);
   // the phone's box is dressed as the board's: the card's white face, edge line and
   // corners (in the phone's units, as its card is), and the faint shadow the board's
   // box wears while its card is the one worked in (--shade-lighter), which on the
@@ -1304,7 +1177,7 @@ test("the Mac's box has the card's face, edge and shadow; the phone's has no box
   const sty = code(phone.slice(phone.lastIndexOf("<style>"), phone.lastIndexOf("</style>")));
   const dress = sty.match(/\n  #mbface\{background:var\(--card\); ([^}]*)\}/);
   assert.ok(dress, "the phone's box has no face");
-  assert.match(dress[1], /^border:var\(--edge\) solid var\(--line\); border-radius:var\(--mb-round\);\s*box-shadow:0 3px 14px rgba\(60,45,20,\.10\), 0 1px 2px rgba\(60,45,20,\.06\)$/);
+  assert.match(dress[1], /^border:var\(--edge\) solid transparent; border-radius:var\(--mb-round\);\s*box-shadow:var\(--sheet-quiet\)$/);
   const faint = style.match(/--shade-lighter:([^;}]*)/)![1].trim();
   assert.equal(dress[1].match(/box-shadow:([^;}]*)$/)![1].trim(), faint, "the phone's box does not wear the board's faint shadow");
   assert.ok(!/shade-deeper|mbon|mbheld/.test(phone), "the phone raises the card or the box");
@@ -1314,12 +1187,10 @@ test("the Mac's box has the card's face, edge and shadow; the phone's has no box
   const own = [...sty.matchAll(/([^{}]*)\{([^}]*)\}/g)].filter(m => /box-shadow|border|background/.test(m[2]) && /^\s*(body\.lowered )?#mbface\s*$/.test(m[1]));
   assert.deepEqual(own.map(m => m[1].trim()), ["#mbface", "body.lowered #mbface"], "the phone dresses its box in these two rules");
   assert.ok((own[0][2].match(/border(?!-radius)[\w-]*:/g) || []).length === 1, "one edge");
-  // its bar wears the phone card bar's own line, turned to the bar's top since
-  // the bar is at the box's foot, and the sheet's line stays off
-  const phoneLine = sty.match(/\n  \.topbar\{[^}]*?box-shadow:inset 0 calc\(-1 \* (var\(--edge-drawn\))\) 0 (var\(--line\))/);
-  assert.ok(phoneLine, "the phone card bar's line is not where it was");
-  assert.ok(sty.includes("\n  #mbface .mbbar{box-shadow:inset 0 " + phoneLine[1] + " 0 " + phoneLine[2] + "}"), "the bar has not the card bar's line along its top");
-  assert.match(sty, /\n  #mbface \.mbbar::after\{display:none\}/, "the sheet's line is back under the bar");
+  // its bar has no line, as the phone card bar has none
+  assert.doesNotMatch(sty.match(/\n  \.topbar\{[^}]*\}/)![0], /box-shadow:inset/, "the phone card bar draws a line");
+  assert.doesNotMatch(sty, /#mbface \.mbbar\{box-shadow/, "the box's bar draws a line");
+  assert.doesNotMatch(sty, /#mbface \.mbbar::after/);
   // its words keep the card answer's inset off its sides, as the board's do. its bar
   // is at its foot, so the box is the board's turned over and its words are not: the
   // far edge's white (the air and the inset) is over them, the lead under them, and
@@ -1329,7 +1200,7 @@ test("the Mac's box has the card's face, edge and shadow; the phone's has no box
   assert.match(sty, /\n  #mbface \.mbbody:is\(\[data-kind="image"\], \.alone\)\{margin:0\}/, "a picture still fills its box to the edge, and one from the words shown alone");
   assert.match(sty, /\n  #mbface \.mbbar\{border-radius:0 0 calc\(var\(--mb-round\) - var\(--edge\)\) calc\(var\(--mb-round\) - var\(--edge\)\)\}/);
   // a lowered card's box sits level on the phone too, and outweighs the shadow it takes off
-  assert.match(sty, /\n  body\.lowered #mbface\{box-shadow:none\}/);
+  assert.match(sty, /\n  body\.lowered #mbface\{box-shadow:none; border-color:var\(--line\)\}/);
   assert.ok(heavier(weight("body.lowered #mbface"), weight("#mbface")) > 0);
   assert.ok(sty.includes("  body.lowered main{box-shadow:none}"));
   // no line is drawn between the card and the box on the phone
@@ -3293,13 +3164,13 @@ test("expanded on the phone, the box is the whole screen: square corners, no edg
   // landed (.full), square, no edge, no shadow
   assert.match(sty, /\n  #mbface\.full\{--mb-round:0px; border-width:0; box-shadow:none\}/);
   // the drawer's own corner is the one it comes back to
-  assert.match(sty, /#mbface\{display:none;[^}]*--mb-round:calc\(14 \* var\(--u\)\)/);
+  assert.match(sty, /#mbface\{display:none;[^}]*--mb-round:calc\(12 \* var\(--u\)\)/);
   // the bar pads out from the screen's sides and foot to where its buttons stood, and grows by the foot's share
   const bar = sty.match(/\n  #mbface\.full \.mbbar\{([^}]*)\}/);
   assert.ok(bar, "the landed bar has no rule of its own");
   const decl = bar[1].replace(/\s+/g, " ");
   assert.match(decl, /^height:calc\(var\(--mb-bar\) \+ var\(--mb-big-b, 0px\)\);/);
-  assert.match(decl, /padding:var\(--edge-drawn\) calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2 \+ var\(--mb-big-r, 0px\)\) var\(--mb-big-b, 0px\) calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2 \+ var\(--mb-big-l, 0px\)\)$/);
+  assert.match(decl, /padding:0 calc\(var\(--mb-gap\) \+ var\(--mb-big-r, 0px\)\) var\(--mb-big-b, 0px\) calc\(var\(--mb-gap\) \+ var\(--mb-big-l, 0px\)\)$/);
   // words, a page and a site start under the status bar; a picture fills to the top
   assert.match(sty, /\n  #mbface\.full \.mbbody\{margin-top:calc\(var\(--mb-air\) \+ env\(safe-area-inset-top, 0px\)\)\}/);
   assert.match(sty, /\n  #mbface\.full \.mbbody:is\(\[data-kind="html"\], \[data-kind="url"\]\):has\(> \.mbframe\)\{margin-top:env\(safe-area-inset-top, 0px\)\}/);
@@ -3348,7 +3219,7 @@ test("the green button mirrors the cross at the bar's other end: its seat, ink, 
   // on the phone it is the cross's mirror at the bottom right corner, the
   // bar's sides padded alike and nothing moving either seat on its own
   const phone = read("m.html");
-  assert.match(phone, /#mbface \.mbbar\{padding:var\(--edge-drawn\) calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2\) 0\}/);
+  assert.doesNotMatch(phone, /#mbface \.mbbar\{padding:/, "the phone's bar pads itself apart from the sheet's sides");
   assert.ok(!/#mbface[^{]*\.mb(close|grow)[^{]*\{/.test(phone), "the phone moves a seat of its own");
 });
 
@@ -4011,14 +3882,13 @@ test("both pages hand the view their expand, say when the box is moving, and sho
 function boardBig() {
   const html = read("index.html");
   const src = html.slice(html.indexOf("function magicPlaceBig(){"), html.indexOf("// the card's rectangle on the stage, the fit's edges"));
-  const calls: string[] = [], boxClasses = new Set(["on"]), bodyClasses = new Set<string>(), lines = new Set<string>(), inBox = new Set(), timers: (() => void)[] = [], listeners: Record<string, (e: object) => void> = {};
+  const calls: string[] = [], boxClasses = new Set(["on"]), bodyClasses = new Set<string>(), inBox = new Set(), timers: (() => void)[] = [], listeners: Record<string, (e: object) => void> = {};
   const set: (s: Set<string>) => MagicBoxUnitBoardBigClasses = s => ({ add: (...c) => c.forEach(x => s.add(x)), remove: (...c) => c.forEach(x => s.delete(x)), contains: c => s.has(c) });
   const doc: MagicBoxUnitBoardBigDoc = { activeElement: null, body: { classList: set(bodyClasses) },
     getElementById: () => ({ getBoundingClientRect: () => ({ x: 20, y: 41 }) }) };
   doc.activeElement = doc.body;
   const field: (name: string) => MagicBoxUnitBoardBigField = name => ({ name, isConnected: true, focus() { doc.activeElement = this; calls.push("focus " + name); } });
   const MB: MagicBoxUnitBoardBigMB = { el: { classList: set(boxClasses), style: {}, contains: x => inBox.has(x), animate() { calls.push("fade"); } },
-    line: { classList: set(lines), animate: () => ({ cancel() {} }) },
     body: { style: {}, querySelector: () => null }, shade: { style: {} }, came: null,
     view: { big: false, waiting: () => false, expand(on) { this.big = on; calls.push("expand " + on); }, solo() {},
       parts: () => ({ moves: [], picture: null, rides: [] }) } };
@@ -4032,7 +3902,7 @@ function boardBig() {
   const escape = (more = {}) => { const e = { key: "Escape", repeat: false, defaultPrevented: false, taken: false,
     preventDefault() { e.defaultPrevented = true; }, stopImmediatePropagation() { e.taken = true; }, ...more };
     listeners.keydown(e); return e; };
-  return { ctx, MB, doc, calls, bodyClasses, lines, inBox, timers, field, escape };
+  return { ctx, MB, doc, calls, bodyClasses, inBox, timers, field, escape };
 }
 
 test("on the Mac the expanded box and its shade are written in the stage's pixels: the box nine tenths of the window, the shade all of it", () => {
@@ -4099,7 +3969,7 @@ test("on the Mac the button expands the box and Escape puts it back, the focus b
   assert.match(html, /MB\.grow\.addEventListener\("click", e => \{[\s\S]*?if \(MB\.view\.big\) magicSmall\(\);\s*else magicBig\(from\);/);
   assert.match(html, /MB\.shade\.addEventListener\("click", \(\) => magicSmall\(\)\);/);
   assert.match(html, /escape: \(\) => magicEscape\(\),/);
-  assert.match(html, /if \(MB\.view\.big\)\{ if \(!MB\.lineFade\) MB\.line\.classList\.remove\("on"\); magicPlaceBig\(\); return; \}/);
+  assert.match(html, /if \(MB\.view\.big\)\{ magicPlaceBig\(\); return; \}/);
 });
 
 test("on the Mac a box that held the keys as it was expanded still holds them as it goes back, and one that did not lets them go", () => {
@@ -4342,7 +4212,7 @@ test("on the Mac the card's next page stands at the height its last page had unt
     bodies: new Map([["c", { rev: 2, box: { kind: "html" } }], ["d", { rev: 1, box: { kind: "html" } }], ["e", { rev: 1, box: { kind: "text" } }]]),
     view: { big: false, want: () => want, waiting: () => false, clear() {} } };
   const ctx = vm.createContext({ MB, MagicBox: api(), magicRoom: () => ({ S: 1, rect: CARD, fit, most }),
-    magicSmall() {}, magicRiseStop() {}, magicRiseSet() {}, magicMoveStop() {}, magicLineStop() {}, boxCome() {}, magicLine() {}, boxRise() {}, magicPlaceBig() {},
+    magicSmall() {}, magicRiseStop() {}, magicRiseSet() {}, magicMoveStop() {}, boxCome() {}, boxRise() {}, magicPlaceBig() {},
     // drawn: what it holds is shown, and placed
     magicDraw: (box: { kind: string }) => { MB.body.dataset.kind = box.kind; classes.add("on"); vm.runInContext("magicPlace()", ctx); } });
   vm.runInContext(fn("magicOff") + fn("magicLoad") + fn("magicPlace"), ctx);
@@ -4444,77 +4314,25 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   assert.match(read("card-tokens.css"), /\.magicbox:is\(\.big, \.moving\) \.mbimg\{object-fit:scale-down\}/);
 });
 
-test("on the Mac the lines to the card fade out as the box expands and back in as it is reduced, on its move's own time and curve", () => {
-  const { ctx, MB, lines } = boardBig();
+test("on the Mac the box's move draws no line to the card: it expands and comes back on its own time and curve alone", () => {
+  const { ctx, MB } = boardBig();
   const html = read("index.html");
-  const moves: MagicBoxUnitBoardBigAnim[] = [], fades: MagicBoxUnitBoardBigAnim[] = [];
+  const moves: MagicBoxUnitBoardBigAnim[] = [];
   MB.el.animate = (keys, opts) => { const a = { keys: flat(keys), opts: flat(opts), playState: "running", currentTime: 0,
     cancel() { a.playState = "idle"; } }; moves.push(a); return a; };
-  MB.line.animate = (keys, opts) => { const a = { keys: flat(keys), opts: flat(opts), cancelled: false,
-    cancel() { a.cancelled = true; } }; fades.push(a); return a; };
-  // how strongly the lines are drawn: as far as a fade has got, or the rise's own
-  let strength = "1";
   const small = { left: "700px", top: "120px", width: "400px", height: "600px" };
-  // the page's placing: beside the card it draws the lines afresh at their place, and expanded it takes
-  // them off unless they are fading out
-  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: el => el === MB.line ? { opacity: strength } : MB.el.style,
-    magicPlace: () => { if (MB.view.big){ if (!MB.lineFade) lines.delete("on"); ctx.magicPlaceBig(); }
-      else { Object.assign(MB.el.style, small); lines.add("on"); } } } satisfies MagicBoxUnitSandbox);
-  assert.match(html, /if \(MB\.view\.big\)\{ if \(!MB\.lineFade\) MB\.line\.classList\.remove\("on"\); magicPlaceBig\(\); return; \}\n  MB\.line\.classList\.remove\("on"\);/);
+  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => MB.el.style,
+    magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, small); } } satisfies MagicBoxUnitSandbox);
   const move = { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" };
   Object.assign(MB.el.style, small, { opacity: "0.6" });
-  lines.add("on");
-  // expanded: the lines it had stay where they were drawn and fade out from their full strength on the
-  // box's own time and curve, held at nothing until they are taken off
   ctx.magicBig(null);
-  assert.ok(lines.has("on"));
-  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 0 }]);
-  assert.deepEqual(fades[0].opts, { ...move, fill: "forwards" });
   assert.deepEqual(moves[0].opts, move);
-  fades[0].onfinish!();
   moves[0].onfinish!();
-  assert.ok(!lines.has("on") && fades[0].cancelled && !MB.lineFade, "expanded, the lines are off");
-  // reduced: they are drawn at once at the box's place beside the card and fade in from nothing on the
-  // box's own time and curve, to the strength the rise gives them, so they are whole the frame it lands
   ctx.magicSmall();
-  assert.ok(lines.has("on") && MB.el.classList.contains("moving"));
-  assert.deepEqual(fades[1].keys, [{ opacity: 0 }, {}]);
-  assert.deepEqual(fades[1].opts, move);
   assert.deepEqual(moves[1].opts, move);
-  // turned round, they go back from the strength they had got to, in the time the box had spent
-  strength = "0.7";
-  moves[1].currentTime = 150;
-  ctx.magicBig(null);
-  assert.ok(fades[1].cancelled && lines.has("on"));
-  assert.deepEqual(fades[2].keys, [{ opacity: 0.7 }, { opacity: 0 }]);
-  assert.equal(fades[2].opts.duration, 150);
-  assert.equal(moves[2].opts.duration, 150);
-  strength = "0.2";
-  moves[2].currentTime = 30;
-  ctx.magicSmall();
-  assert.ok(fades[2].cancelled && lines.has("on"));
-  assert.deepEqual(fades[3].keys, [{ opacity: 0.2 }, {}]);
-  assert.equal(fades[3].opts.duration, moves[3].opts.duration);
-  moves[3].onfinish!();
-  fades[3].onfinish!();
-  assert.ok(lines.has("on") && !fades[3].cancelled && !MB.lineFade, "landed, they are whole with no fade left on them");
-  // with reduced motion the box does not travel and the lines fade as it does, quickly; the box placed
-  // again while they fade out leaves them be
-  ctx.cardPictureStill = () => true;
-  strength = "1";
-  ctx.magicBig(null);
-  assert.deepEqual(fades[4].keys, [{ opacity: 1 }, { opacity: 0 }]);
-  assert.deepEqual(fades[4].opts, { duration: 160, easing: "ease", fill: "forwards" });
-  ctx.magicPlace();
-  assert.ok(lines.has("on"));
-  fades[4].onfinish!();
-  assert.ok(!lines.has("on"));
-  ctx.magicSmall();
-  assert.ok(lines.has("on"));
-  assert.deepEqual(fades[5].keys, [{ opacity: 0 }, {}]);
-  assert.deepEqual(fades[5].opts, { duration: 160, easing: "ease" });
-  // the box going stops any fade and takes the lines off
-  assert.match(html, /if \(!keep\) magicMoveStop\(\);\s*magicLineStop\(\);\s*MB\.line\.classList\.remove\("on"\);/);
+  // the page keeps no line, its fade or its stop
+  assert.ok(!/magicLineFade|magicLineStop|lineFade|MB\.line/.test(html), "a line to the card is still in the page");
+  assert.match(html, /if \(!keep\) magicMoveStop\(\);\s*MB\.keep = 0;/);
 });
 
 test("on the Mac the keys moving while the box is on its way take it to its new strength from where it is, over the box's own .2s", () => {

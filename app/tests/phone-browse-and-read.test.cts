@@ -28,7 +28,7 @@ const CARDS = [
   ["1.3", "facilitator", "now"], ["1.4", "facilitator", "now"], ["1.5", "facilitator", "now"],
   ["1.6", "facilitator", "now"], ["1.7", "facilitator", "meta"], ["1.8", "facilitator", "meta"], ["2.1", "pastureland", "now"], ["2.2", "pastureland", "now"],
 ];
-const SELECTED_SHADOW = "rgba(60, 45, 20, 0.18) 0px 2px 18px 0px, rgba(60, 45, 20, 0.1) 0px 1px 3px 0px";
+const SELECTED_SHADOW = "rgba(60, 45, 20, 0.06) 0px 1px 2px 0px, rgba(60, 45, 20, 0.13) 0px 14px 40px 0px";
 
 let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixture: string, origin: string;
 
@@ -459,9 +459,8 @@ test("the card swiped away and the card swiped to both carry the drop shadow, br
 test("the selected shadow is the board's own, and the page adds no ring", async () => {
   const board = await readFile(path.join(ROOT, "index.html"), "utf8");
   const phone = await readFile(path.join(ROOT, "m.html"), "utf8");
-  const values = "box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10)";
-  assert.ok(board.includes(values), "the board's selected shadow moved");
-  assert.ok(phone.includes(values), "the phone's selected shadow differs from the board's");
+  assert.ok(board.includes("--shade-raised:var(--sheet)"), "the board's selected shadow moved");
+  assert.ok(phone.includes("box-shadow:var(--sheet);"), "the phone's selected shadow differs from the board's");
   assert.match(phone, /body\.lowered main\{box-shadow:none\}/);
   assert.doesNotMatch(phone, /body\.browsing[^{]*\{[^}]*box-shadow/, "a rule still takes the shadow off a browsed card");
   const rules = phone.match(/body\.lowered[^{]*\{[^}]*\}/g) || [];
