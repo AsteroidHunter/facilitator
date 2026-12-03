@@ -35,7 +35,7 @@ real services, and each key is an obviously fake one made for the run.
              without audio for 120 s, an end that waits for the pieces before it until
              none has come for 120 s (one that says skip waits for none), the
              provider's last words waited for up to 30 s, the words kept 120 s, the
-             cap counted in audio taken, a stream that holds a whole dictation, and
+             cap counted in audio taken, a stream that holds a 310 s backlog, and
              the end's log line saying hold, gap_ms and skipped; a page without it is
              handled as it always was
   failures   the provider dropping mid-session, refusing the key, and out of
@@ -1747,11 +1747,12 @@ class Freezes(unittest.TestCase):
 
     def test_the_numbers(self):
         self.assertEqual((speech_to_text.IDLE_END, speech_to_text.GAP_WAIT, speech_to_text.END_WAIT,
-                          speech_to_text.STALL_KEEP, speech_to_text.TOTAL_END), (30.0, 8.0, 3.0, 30.0, 310.0))
+                          speech_to_text.STALL_KEEP, speech_to_text.TOTAL_END), (30.0, 8.0, 3.0, 30.0, 3610.0))
         self.assertEqual(speech_to_text.HELD_AHEAD, 30 * speech_to_text.AUDIO_RATE * 2)
         # a holding session (hold=1): two minutes for audio and to keep its words, up to 30 s for the
-        # provider's last words, and a stream that holds a whole dictation (310 s of audio)
+        # provider's last words, and a stream that holds a backlog of 310 s of audio
         self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
+        self.assertEqual(speech_to_text.BACKLOG_SECONDS, 310)
         self.assertEqual(speech_to_text.HELD_MAX, 310 * speech_to_text.AUDIO_RATE * 2)
 
     def test_the_listening_at_5_05_58_a_freeze_of_13_seconds_mid_hold_loses_no_audio(self):
@@ -2096,14 +2097,14 @@ class Holds(unittest.TestCase):
         gone, _ = self.run_hold(body, last=[("final", "The last.")], total=2.0)
         self.assertEqual((gone[0], [e["text"] for e in gone[1]["events"]]), (410, ["The last."]))
 
-    def test_a_stream_holds_a_whole_dictation_and_a_two_minute_backlog_is_not_dropped(self):
+    def test_a_stream_holds_a_310_second_backlog_and_a_two_minute_one_is_not_dropped(self):
         second = 32000
         stream = speech_to_text.Stream()
         for _ in range(120):
             stream.send(bytes(second))
         self.assertEqual((stream.dropped, stream._queued), (0, 120 * second))
         for _ in range(190):
-            stream.send(bytes(second))                      # 310 s in all: the most a session takes
+            stream.send(bytes(second))                      # 310 s in all: the most a stream holds at once
         self.assertEqual(stream.dropped, 0)
         stream.send(bytes(second))
         self.assertEqual(stream.dropped, second, "past it, as before, the excess is dropped")
@@ -2136,8 +2137,12 @@ class Holds(unittest.TestCase):
 
     def test_the_numbers_a_holding_session_waits_by(self):
         self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
-        self.assertEqual(speech_to_text.HELD_MAX, int(speech_to_text.TOTAL_END * speech_to_text.AUDIO_RATE * 2))
+        # the backlog bound has a constant of its own: it does not grow with the length of a dictation
+        self.assertEqual(speech_to_text.HELD_MAX, int(speech_to_text.BACKLOG_SECONDS * speech_to_text.AUDIO_RATE * 2))
         self.assertGreater(speech_to_text.HELD_MAX, 120 * speech_to_text.AUDIO_RATE * 2)
+        self.assertLess(speech_to_text.HELD_MAX, 400 * speech_to_text.AUDIO_RATE * 2)
+        # the pages stop a listening at an hour, so the board's own total is at least that
+        self.assertGreaterEqual(speech_to_text.TOTAL_END, 3600)
 
 
 class SessionCaps(unittest.TestCase):

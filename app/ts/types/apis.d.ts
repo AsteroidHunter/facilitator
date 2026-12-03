@@ -911,7 +911,7 @@ interface DictationSessionOptions {
 // having taken ASK_MS or more, so the browser's question was on screen), denied (the
 // microphone was refused), error (the microphone failed, or the board ended the listening, the
 // name in err and kind), opened (it listened and sent no sound), sent (it sent sound).
-// by is what ended the hold (release, blur, hidden, cap and so on, empty when nothing did),
+// by is what ended the hold (release, blur, hidden, cap, silence and so on, empty when nothing did),
 // held the ms it lasted, mic the ms the microphone took to open (-1 when it never did),
 // idle whether the page had been idle IDLE_MS or more before it, pieces the pieces of audio sent.
 // After those, each optional and left out when unknown (holdReportUrl writes them in this order):
@@ -1058,6 +1058,8 @@ interface DictationRun {
   over: string | null;
   words: string;
   level: number;
+  // when a piece as loud as a voice, or new words, last came (SILENT_MS counts from it)
+  voiceAt: number;
   pump: number;
   cap: number;
   tail: number;
@@ -1212,6 +1214,8 @@ interface DictationApi {
   MOVE_PX: number;
   TAIL_MS: number;
   CAP_MS: number;
+  SILENT_MS: number;
+  VOICE_LEVEL: number;
   END_MS: number;
   KEEP_MS: number;
   RETRY_MS: number;
