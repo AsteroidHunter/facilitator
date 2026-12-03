@@ -5036,7 +5036,7 @@ function magicSync(){
   if (!MB.el) return;
   // which cards' boxes are open, at this reading of the board and the one
   // before it. a box that opened between the two on the card on screen is
-  // new, and rises in; one that was open already (the person coming back to
+  // new, and comes in; one that was open already (the person coming back to
   // its card, or to the board) is simply there. what every open box holds is
   // fetched now, whichever card is on screen
   const was = MB.known;
@@ -5625,7 +5625,7 @@ function magicFrameHold(on: boolean){
 }
 // the green button: the box expanded, nine tenths of the window, as the
 // person works in it. it grows out of its place beside the card (magicMove)
-// as the shade fades in, risen and in its held look, and the stage stands
+// as the shade fades in, whole and in its held look, and the stage stands
 // over the bar until the shade has faded out again (body.mbup). from: what
 // held the focus as it was asked for, which has it again as the box goes back,
 // and whether the box held the keys then (bigHeld), which it does again
@@ -6388,7 +6388,7 @@ if (PIPE.el){
     if (PIPE.el.contains(e.target)) pipeHold(true);
     else if (e.target.closest?.("main")) pipeHold(false);
   }, true);
-  // the person at it while it rises: the rest plays out faster (magicHurry)
+  // the person at it while it rises: the rest plays out RISE_FAST times as fast
   for (const type of ["pointerdown", "keydown", "wheel"] as const) addEventListener<typeof type, Targeted<WindowEventMap[typeof type], MaybeElement>>(type, e => {
     if (PIPE.rise.dir > 0 && PIPE.el.contains(e.target)) PIPE.rise.fast = RISE_FAST;
   }, { capture: true, passive: true });
