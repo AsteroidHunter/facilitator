@@ -3467,11 +3467,12 @@ function makeBox(b){
   send.addEventListener("click", () => composerArrow(b.id));
   // the bare row around the arrow keeps the caret in the box the way the arrow does.
   // the arrow is small, and a thumb that lands a few points beside it still sends: the
-  // phone hands the press and the click to the nearest button. the press itself lands
-  // on the row's bare frame (the row, the box's frame, or the card's foot at the row's
-  // height), where nothing refused it, so the arrow took the caret and the keyboard
-  // went down with the send. refused here, the click still reaches the arrow; the
-  // words, the buttons and the card above the row keep their own presses
+  // phone hands the mouse press and the click to the nearest button, while the pointer
+  // press lands on the row's bare frame (the row, the box's frame, or the card's foot at
+  // the row's height). nothing refused that press, so the mouse press gave the arrow the
+  // caret and the keyboard went down with the send. refused here, the mouse press never
+  // comes and the click still reaches the arrow; the words, the buttons and the card
+  // above the row keep their own presses
   pendwrap.addEventListener("pointerdown", e => {
     if (!ComposeFormat.focused(ta)) return;
     const t = e.target;
