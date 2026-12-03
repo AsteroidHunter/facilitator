@@ -510,11 +510,9 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // picture (view.want in card-logic.js), and the box takes its shape. a window
   // with too little room beside the card for the board's box does not show it
   // (MagicBox.place's shown) and shows it again once the room is back, and the
-  // photo still on its way keeps it hidden, as on the board. its line to
-  // the card is drawn each time it is placed and shown, and taken off
-  // whenever it is not, as magicPlace does
+  // photo still on its way keeps it hidden, as on the board
   const FRAME_CLEAR = 16;   // index.html's
-  const BOX: OnboardingBox = { el: document.getElementById("magicbox")!, line: document.getElementById("mbline")! };
+  const BOX: OnboardingBox = { el: document.getElementById("magicbox")! };
   BOX.bar = BOX.el.querySelector(".mbbar")!;
   BOX.body = BOX.el.querySelector(".mbbody")!;
   BOX.body.innerHTML = PHONE_IMAGE;
@@ -522,7 +520,6 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   function placeBox(){
     const on = cards[at].spec.id === PHOTO_ON;
     BOX.el.classList.toggle("on", on);
-    BOX.line.classList.remove("on");
     if (!on) return;
     const r = document.querySelector("main")!.getBoundingClientRect();
     const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
@@ -538,35 +535,9 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
                                              head: BOX.bar!.offsetHeight });
     Object.assign(BOX.el.style, { left: seat.left + "px", top: seat.top + "px", width: seat.width + "px",
                                   height: seat.height + "px", visibility: "" });
-    // shown: its line to the card
-    magicLine(rect, seat);
   }
   BOX.photo.addEventListener("load", placeBox);
   addEventListener("resize", placeBox);
-  // copied from index.html, where these live inline: the line from the card
-  // to its box, the one every box draws, as the person chose it
-  // (views.html, view 5: one middle line). one level solid line across the
-  // gap at exactly the middle of the box's height, from the card's right edge
-  // to the box's left edge and no further, 4/3 wide, with flat ends, in the
-  // card's edge colour. a gap narrower than 8 px gives null, and no line is
-  // drawn
-  const LINE = { gap: 8, width: 4 / 3 };
-  function magicMiddle(card: MagicRect, box: MagicRect){
-    const cr = card.left + card.width;
-    if (box.left - cr < LINE.gap) return null;
-    return { y: box.top + box.height / 2, from: cr, to: box.left };
-  }
-  function magicLine(card: MagicRect, box: MagicRect){
-    const mid = magicMiddle(card, box);
-    if (!mid) return;
-    // the card's own edge colour, read off the card, so the line is always it
-    const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
-    // in a group, which wears the shadow (#mbline.on > g)
-    BOX.line.innerHTML = '<g><path d="M' + mid.from.toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + mid.to.toFixed(2) + ' ' +
-      mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
-    BOX.line.classList.add("on");
-  }
-
   // ---- one card, built the way makeBox builds one (in index.html) ------
   function makeCard(spec: OnboardingSpec){
     const box = h("article", "box");
