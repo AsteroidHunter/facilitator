@@ -2597,15 +2597,15 @@ for (const type of ["gesturestart", "gesturechange"])
     <div id="setsrc">
       <div data-section="general" data-label="General">
         <div class="setrow">
-          <label class="setlabel" for="setupdates"><span>Check for updates</span>
-            <small class="sethelp">When the board starts and once a day, it looks on GitHub for a newer version of Facilitator and asks before updating.</small></label>
+          <label class="setlabel" for="setupdates"><span>Check for updates automatically</span>
+            <small class="sethelp">Once a day. Facilitator asks before it updates.</small></label>
           <input type="checkbox" role="switch" id="setupdates" checked>
         </div>
         <div class="setrow setcheckrow" id="setcheckrow">
-          <div class="setlabel"><span>Updates</span>
+          <div class="setlabel"><span>Version</span>
             <small id="setversion" class="sethelp"></small>
             <small id="setchecknote" class="sethelp" role="status" aria-live="polite"></small></div>
-          <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check for Updates</button>
+          <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check Now</button>
         </div>
       </div>
       <div data-section="profile" data-label="Profile">
@@ -2625,42 +2625,41 @@ for (const type of ["gesturestart", "gesturechange"])
           <div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"></div>
         </div>
         <div class="setrow">
-          <label class="setlabel" for="setwait"><span>Cards waiting on you</span>
-            <small id="setwaitnote" class="sethelp" role="status" aria-live="polite">Oldest first</small></label>
-          <input type="checkbox" role="switch" id="setwait" aria-describedby="setwaitnote">
+          <label class="setlabel" for="setwait"><span>Newest waiting cards first</span></label>
+          <input type="checkbox" role="switch" id="setwait">
         </div>
       </div>
       <div data-section="editor" data-label="Editor">
         <div class="setrow">
-          <label class="setlabel" for="setformat"><span>Format text while typing</span>
-            <small class="sethelp">Bold, italic, strikethrough, quotes and bullets are drawn in the composer as you type.</small></label>
+          <label class="setlabel" for="setformat"><span>Format as you type</span>
+            <small class="sethelp">Shows bold, italics, quotes and lists while you write.</small></label>
           <input type="checkbox" role="switch" id="setformat">
         </div>
         <div class="setrow">
           <label class="setlabel" for="setcurses"><span>Replace curse words</span>
-            <small class="sethelp">Curse words in the messages you send are saved as [expletive], so the board, its history and agents only see the tag. Messages sent before stay as they are.</small></label>
+            <small class="sethelp">Saved as [expletive] in new messages.</small></label>
           <input type="checkbox" role="switch" id="setcurses">
         </div>
         <div class="setrow setpickrow">
-          <div class="setlabel" id="setspeechprovlabel"><span>Speech to text service</span></div>
+          <div class="setlabel" id="setspeechprovlabel"><span>Speech service</span></div>
           <button type="button" id="setspeechprov" class="setfield setpick" aria-labelledby="setspeechprovlabel setspeechprovname"></button>
         </div>
         <div class="setrow setpickrow" id="setspeechmodelrow">
-          <div class="setlabel" id="setspeechmodellabel"><span>Speech to text model</span></div>
+          <div class="setlabel" id="setspeechmodellabel"><span>Speech model</span></div>
           <button type="button" id="setspeechmodel" class="setfield setpick" aria-labelledby="setspeechmodellabel setspeechmodelname"></button>
         </div>
         <div class="setrow setspeech">
           <label class="setlabel" for="setspeechkey"><span>Speech to text</span>
-            <small class="sethelp">Hold a reply box while the keyboard is down, or hold the space bar, to talk into it. Your voice goes through your Mac to Cartesia.</small>
+            <small class="sethelp">Hold a reply box to talk. Audio goes through your Mac to Cartesia.</small>
             <small id="setspeechnote" class="sethelp" role="status" aria-live="polite"></small></label>
           <div class="setspeechkey">
             <input type="password" id="setspeechkey" class="setfield" placeholder="Cartesia API key" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-            <button type="button" id="setspeechadd" class="sp-btn">Add key</button>
+            <button type="button" id="setspeechadd" class="sp-btn">Add Key</button>
             <button type="button" id="setspeechremove" class="sp-btn" hidden>Remove</button>
           </div>
         </div>
       </div>
-      <div data-section="agents" data-label="Default orchestrator">
+      <div data-section="agents" data-label="Agents">
         <div class="setrow agentrow" id="setagent-claude" data-agent="claude">
           <div class="agenttop">
             <div class="setlabel"><span>Claude Code</span>
@@ -2689,7 +2688,7 @@ for (const type of ["gesturestart", "gesturechange"])
           <div class="agentslot" hidden><div class="agentslotin"></div></div>
         </div>
         <div class="setrow setpickrow">
-          <div class="setlabel" id="setharnesslabel"><span>Harness</span></div>
+          <div class="setlabel" id="setharnesslabel"><span>Agent</span></div>
           <button type="button" id="setharness" class="setfield setpick" aria-labelledby="setharnesslabel setharnessname"></button>
         </div>
         <div class="setrow setpickrow">
@@ -2707,15 +2706,15 @@ for (const type of ["gesturestart", "gesturechange"])
       </div>
       <div data-section="notifications" data-label="Notifications">
         <div class="setrow">
-          <label class="setlabel" for="notify"><span>Notifications</span>
+          <label class="setlabel" for="notify"><span>Allow notifications</span>
             <small id="notifynote" class="sethelp" role="status" aria-live="polite"></small></label>
           <input type="checkbox" role="switch" id="notify" aria-describedby="notifynote">
         </div>
       </div>
-      <div data-section="improvements" data-label="Improvements">
+      <div data-section="improvements" data-label="Feedback">
         <div class="setrow fbrow">
-          <label class="setlabel" for="fbta"><span>Share Feedback</span>
-            <small class="sethelp">Encountered bugs? Have feature requests or questions? Please tell us how we can improve.</small></label>
+          <label class="setlabel" for="fbta"><span>Send feedback</span>
+            <small class="sethelp">Bugs, ideas or questions.</small></label>
           <div class="fbbox" id="fbbox" data-state="locked">
             <textarea id="fbta" class="fbta" maxlength="5000" autocomplete="off" aria-describedby="fbnote" disabled></textarea>
             <button id="fbsend" class="fbsend" type="button" aria-label="Send feedback" disabled>
@@ -2727,15 +2726,15 @@ for (const type of ["gesturestart", "gesturechange"])
           <small id="fbnote" class="sethelp" role="status" aria-live="polite"></small>
         </div>
         <div class="setrow">
-          <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
-            <small class="sethelp">Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
+          <label class="setlabel" for="setusage"><span>Share usage counts</span>
+            <small class="sethelp">A few daily counts, like tokens used and typing or talking time. Never your words, cards or project names.</small></label>
           <input type="checkbox" role="switch" id="setusage" checked>
         </div>
       </div>
       <div data-section="experimental" data-label="Experimental">
         <div class="setrow setspeech setapproved">
           <label class="setlabel" for="setapprovedin"><span>Approved addresses</span>
-            <small class="sethelp">Websites the magic box may show even when they are on your tailnet or home network. Only https addresses.</small>
+            <small class="sethelp">Private https sites the box may show, like ones on your tailnet.</small>
             <small id="setapprovednote" class="sethelp" role="status" aria-live="polite"></small></label>
           <ul id="setapprovedlist" class="setapprovedlist" hidden></ul>
           <div class="setspeechkey">
@@ -10500,7 +10499,7 @@ function alertWatch(state){
 // choice of provider above the key's field is settingsPick's (card-logic.js), as
 // the Default orchestrator section's harness, model and effort are
 if (macHost) document.querySelector(".setspeech .sethelp").textContent =
-  "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  "Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia.";
 {
   const item = typeof Dictation === "object" && Dictation ? Dictation.settings({
     input: document.getElementById("setspeechkey"),
@@ -10551,7 +10550,7 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
   });
   const heading = document.getElementById("homeversion");
   const version = document.getElementById("setversion");
-  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = "You are on " + label; };
+  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = label; };
   new MutationObserver(youAreOn).observe(heading, { childList: true, characterData: true, subtree: true });
   youAreOn();
   const updateNow = updateCheckRow({
@@ -10597,14 +10596,12 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
 // again whenever the order it was drawn in changes
 {
   const wait = document.getElementById("setwait");
-  const note = document.getElementById("setwaitnote");
   let newest = false, asked = 0;
   waitNewestFirst = () => newest;
   const shown = answer => {
     if (!answer || !answer.values) return;
     const now = answer.values.waitnewest === "1";
     wait.checked = now;
-    note.textContent = now ? "Newest first" : "Oldest first";
     if (now === newest) return;
     newest = now;
     if (lastState) renderTickets(lastState);
@@ -10616,11 +10613,10 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
   };
   wait.addEventListener("change", () => {
     const on = wait.checked, mine = ++asked;
-    note.textContent = on ? "Newest first" : "Oldest first";
     fetch("/settings", { method: "POST", body: JSON.stringify({ waitnewest: on ? "1" : null }) })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(answer => { if (mine === asked) shown(answer); },
-            () => { if (mine === asked) { wait.checked = !on; note.textContent = on ? "Oldest first" : "Newest first"; } });
+            () => { if (mine === asked) wait.checked = !on; });
   });
   document.querySelector('#setpage .sp-item[data-section="appearance"]')?.addEventListener("click", read);
   read();

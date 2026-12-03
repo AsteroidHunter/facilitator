@@ -1,6 +1,6 @@
 // The phone's Settings has the Mac board's General section, first in its list, with the two of the Mac's three
-// rows that mean something on a phone: the automatic "Check for updates" switch and the "Updates" row (the
-// version and a "Check for Updates" button). Open at Login starts the app on the Mac and is left off the phone.
+// rows that mean something on a phone: the automatic "Check for updates automatically" switch and the "Version" row (the
+// version and a "Check Now" button). Open at login starts the app on the Mac and is left off the phone.
 //
 // What is checked here, with nothing started and no browser (the page itself is in
 // phone-general-section-browser.test.cts):
@@ -66,20 +66,20 @@ test("General is the first section of the phone's settings, named General", () =
   assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  general: '/, "General has no icon for the section list");
 });
 
-test("General holds the Mac's two rows in the Mac's order and nothing else: Check for updates, then Updates", () => {
+test("General holds the Mac's two rows in the Mac's order and nothing else: Check for updates automatically, then Version", () => {
   const rows = [...PHONE_GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)];
   assert.equal(rows.length, 2, "General holds something besides the two rows");
   const at = (needle: string) => { const i = PHONE_GENERAL.html.indexOf(needle); assert.ok(i >= 0, "missing " + needle); return i; };
-  assert.ok(at('id="setupdates"') < at('id="setcheckrow"'), "Updates is not after Check for updates");
+  assert.ok(at('id="setupdates"') < at('id="setcheckrow"'), "Version is not after Check for updates automatically");
   assert.ok(at('id="setversion"') < at('id="setchecknote"') && at('id="setchecknote"') < at('id="setcheck"'));
-  assert.match(PHONE_GENERAL.html, /<span>Check for updates<\/span>/);
-  assert.match(PHONE_GENERAL.html, /<span>Updates<\/span>/);
-  assert.match(PHONE_GENERAL.html, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check for Updates<\/button>/);
+  assert.match(PHONE_GENERAL.html, /<span>Check for updates automatically<\/span>/);
+  assert.match(PHONE_GENERAL.html, /<span>Version<\/span>/);
+  assert.match(PHONE_GENERAL.html, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check Now<\/button>/);
 });
 
-test("Open at Login is left off the phone, whatever the Mac's rows are", () => {
-  assert.doesNotMatch(PHONE, /setlogin|Open at Login|Allow Facilitator in System Settings|facilitator-login/);
-  assert.match(MAC_GENERAL.html, /id="setloginrow"/, "the Mac's General lost its Open at Login row");
+test("Open at login is left off the phone, whatever the Mac's rows are", () => {
+  assert.doesNotMatch(PHONE, /setlogin|Open at login|Allow Facilitator in System Settings|facilitator-login/);
+  assert.match(MAC_GENERAL.html, /id="setloginrow"/, "the Mac's General lost its Open at login row");
 });
 
 test("each of the phone's two rows is the Mac's row, with the same words", () => {
@@ -190,9 +190,9 @@ test("the button's row is the Mac's (updateCheckRow), asking the board's door fo
 });
 
 test("the version line reads the phone's own heading, which the board's page names, as the Mac reads its own", () => {
-  assert.match(PHONE, /version\.textContent = "You are on " \+ label/);
+  assert.match(PHONE, /version\.textContent = label;/);
   assert.match(PHONE, /const heading = document\.getElementById\("homeversion"\);/);
-  assert.match(BOARD, /document\.getElementById\("setversion"\)\.textContent = "You are on " \+ versionLabel;/);
+  assert.match(BOARD, /document\.getElementById\("setversion"\)\.textContent = versionLabel;/);
   assert.match(PHONE, /new MutationObserver\(youAreOn\)\.observe\(heading,/, "a version that arrives after the page starts is not shown");
 });
 

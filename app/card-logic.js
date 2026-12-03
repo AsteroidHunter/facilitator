@@ -12974,7 +12974,7 @@ const AGENT_SIGN_IN_WORDS = {
   signIn: "Sign in",                                       // drafts: the button, the states, the line
   turnOn: "Turn on",                                       // the button of an agent that is signed in but not used by the board
   notSignedIn: "Not signed in",                            // for a page with no app
-  signedIn: { claude: "Signed in with your Claude account", codex: "Signed in with your ChatGPT account" },
+  signedIn: "Signed in",                                   // the same line for every agent: the row names it
   noApp: "Sign in from Settings in the Facilitator app on your Mac.",
   // setup's approved lines (SIGN_IN_WORDS in the app's pure/setup.js; a test keeps these equal)
   codexApiKey: "Codex is signed in with an API key. Facilitator needs your ChatGPT account.",
@@ -12989,7 +12989,7 @@ const AGENT_SIGN_IN_WORDS = {
 // the line a row shows for an agent's state, and whether it starts with the tick (signed in)
 function agentSignInLine(name, state){
   const w = AGENT_SIGN_IN_WORDS;
-  if (state === "ok") return { tick: true, text: w.signedIn[name] || w.signedIn.claude };
+  if (state === "ok") return { tick: true, text: w.signedIn };
   if (state === "api-key" && name === "codex") return { tick: false, text: w.codexApiKey };
   if (state === "other-way") return { tick: false, text: name === "codex" ? w.codexOtherWay : w.claudeOtherWay };
   if (state === "unread") return { tick: false, text: w.unread };
@@ -13971,7 +13971,7 @@ function feedbackOverlay(host, row, opts){
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
   const title = row.querySelector(".setlabel span");
-  sheet.setAttribute("aria-label", title ? title.textContent : "Share Feedback");
+  sheet.setAttribute("aria-label", title ? title.textContent : "Send feedback");
   // a press on bare glass leaves focus on the sheet, so Escape still reaches the veil
   sheet.tabIndex = -1;
   const pane = h("div", "sp-pane on");
@@ -16907,7 +16907,6 @@ function updateLookLine(answer){
 // way to a button that opens the Login Items pane, as the menus' item does; a copy that never registers
 // (a test or scratch run) shows the switch greyed out. the row is there only where the app's bridge
 // has the call: a browser has no app to log in. a late answer never puts back what a later one has shown
-const LOGIN_HELP = "Starts Facilitator when you log in to your Mac.";
 const LOGIN_WAITING = "macOS is waiting for you to allow Facilitator.";
 function loginRow(opts){
   const { row, input, allow, note, login } = opts;
@@ -16921,7 +16920,7 @@ function loginRow(opts){
     input.disabled = item.action === "skip";
     input.hidden = waiting;
     allow.hidden = !waiting;
-    note.textContent = waiting ? LOGIN_WAITING : LOGIN_HELP;
+    note.textContent = waiting ? LOGIN_WAITING : "";
   }
   async function ask(call){
     if (!login) return;

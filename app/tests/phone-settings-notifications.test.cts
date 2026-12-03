@@ -271,7 +271,7 @@ test('the Notifications section is its title, its one line and the switch, with 
   const from = source.indexOf('<div data-section="notifications"');
   const section = source.slice(from, source.indexOf('<div data-section="improvements"', from));
   assert.ok(from > 0 && section.length > 0);
-  assert.match(section, /<span>Notifications<\/span>/);
+  assert.match(section, /<span>Allow notifications<\/span>/);
   assert.match(section, /<input type="checkbox" role="switch" id="notify" aria-describedby="notifynote">/);
   assert.match(section, /<small id="notifynote" class="sethelp" role="status" aria-live="polite"><\/small>/);
   assert.doesNotMatch(section, /<button|<p[ >]/);

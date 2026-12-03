@@ -1,6 +1,6 @@
 """The daily usage counts: once a day the board sends one small message of
 counts about the day before to the Facilitator project in PostHog, unless the
-board's "Share daily usage counts" setting (Settings, Improvements) is off.
+board's "Share usage counts" setting (Settings, Feedback) is off.
 
 What is counted comes out of these files beside state.json and the board's
 token counter, and nothing else:

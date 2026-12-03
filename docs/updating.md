@@ -8,7 +8,7 @@ The Facilitator app updates itself. You do not download anything or run anything
 2. When there is a newer version, the app downloads it in the background. It asks nothing first. Before it uses the download, it checks that the update is signed the same way as the app you have.
 3. When the download is ready, the board tells you with an "Update ready" box.
 
-These looks happen only while "Check for updates" in Settings, General, is on (see [The settings page](settings.md#the-settings-page)).
+These looks happen only while "Check for updates automatically" in Settings, General, is on (see [The settings page](settings.md#the-settings-page)).
 
 ## The "Update ready" box
 
@@ -29,7 +29,7 @@ If the download fails, a box titled "The update failed" says that the version co
 
 ## Looking right now
 
-To look at once, choose Check for Updates… in the Facilitator menu, under About Facilitator, or press Check for Updates in Settings, General, in the row called "Updates", on the Mac or on the phone. All of them do the same thing: they ask the board to look at once, even when "Check for updates" is off, and they show one line. The menu item shows it in a box with an OK button, and reads "Checking for Updates…" until the look is done. The button shows it in its row, under the line that says which version you are on, where "Checking for updates" stands while the look runs. The line says one of these:
+To look at once, choose Check for Updates… in the Facilitator menu, under About Facilitator, or press Check Now in Settings, General, in the row called "Version", on the Mac or on the phone. All of them do the same thing: they ask the board to look at once, even when "Check for updates automatically" is off, and they show one line. The menu item shows it in a box with an OK button, and reads "Checking for Updates…" until the look is done. The button shows it in its row, under the version number, where "Checking for updates" stands while the look runs. The line says one of these:
 
 - Facilitator is up to date, with your version;
 - a newer version was found and is downloading now (the "Update ready" box comes up once it is downloaded);
@@ -43,7 +43,7 @@ In Terminal, `facilitator update` does the same look while Facilitator is open a
 
 ## Turning checks off
 
-Turn off "Check for updates" in Settings, General, to stop the daily look. With it off, the board never looks for a newer version and never shows the "Update ready" box. Check for Updates still looks when you ask, and the app downloads what it finds.
+Turn off "Check for updates automatically" in Settings, General, to stop the daily look. With it off, the board never looks for a newer version and never shows the "Update ready" box. Check Now and the menu's Check for Updates still look when you ask, and the app downloads what it finds.
 
 ## What an update changes
 

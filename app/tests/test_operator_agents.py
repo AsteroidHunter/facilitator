@@ -511,12 +511,12 @@ class SignIn(Scratch):
     def test_an_api_key_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(API_KEY), self.env),
                          'Claude Code is signed in with "api_key", not a Claude plan, and Facilitator never uses '
-                         "API keys. Sign in with a Claude plan in Settings, under Default orchestrator.")
+                         "API keys. Sign in with a Claude plan in Settings, under Agents.")
 
     def test_signed_out_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(SIGNED_OUT), self.env),
                          "Claude Code is not signed in on this machine. Sign in with a Claude plan "
-                         "in Settings, under Default orchestrator.")
+                         "in Settings, under Agents.")
         # exit 1 is signed out, whatever it printed
         self.assertTrue(agents.read_sign_in(self.claude({"out": "", "code": 1}), self.env)
                         .startswith("Claude Code is not signed in on this machine."))
@@ -607,16 +607,16 @@ class CodexSignIn(Scratch):
     def test_an_api_key_is_refused_though_it_exits_0(self):
         self.assertEqual(self.read(CODEX_API_KEY), "Codex is signed in with an API key, not ChatGPT, and Facilitator "
                                                    "never uses API keys. Sign in with ChatGPT in Settings, under "
-                                                   "Default orchestrator.")
+                                                   "Agents.")
 
     def test_another_way_of_signing_in_is_refused(self):
         self.assertEqual(self.read({"err": "Logged in using access token\n", "code": 0}),
                          'Codex is signed in another way ("access token"), not with ChatGPT. Sign in with ChatGPT '
-                         "in Settings, under Default orchestrator.")
+                         "in Settings, under Agents.")
 
     def test_signed_out_and_a_chatgpt_line_with_a_failing_exit_are_refused(self):
         signed_out = ("Codex is not signed in on this machine. Sign in with ChatGPT in Settings, under "
-                      "Default orchestrator.")
+                      "Agents.")
         self.assertEqual(self.read(CODEX_SIGNED_OUT), signed_out)
         self.assertEqual(self.read({"err": "Logged in using ChatGPT\n", "code": 1}), signed_out)
         self.assertEqual(self.read({"err": "", "code": 1}), signed_out)
@@ -749,9 +749,9 @@ class Choice(Scratch):
         self.assertEqual(str(refused.exception),
                          "Neither Claude Code nor Codex can start on this machine. One of them is enough:\n"
                          "- Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, under "
-                         "Default orchestrator.\n"
+                         "Agents.\n"
                          "- Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. Sign in "
-                         "with ChatGPT in Settings, under Default orchestrator.")
+                         "with ChatGPT in Settings, under Agents.")
         self.assertEqual(refused.exception.kind, "sign-in")
 
     def test_no_node_for_either_is_one_reason_naming_both(self):
@@ -829,7 +829,7 @@ class Chosen(Scratch):
             self.choose()
         self.assertEqual(str(refused.exception),
                          "Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, "
-                         "under Default orchestrator.")
+                         "under Agents.")
         self.assertEqual(self.codex_runs(), [])
         self.assertEqual(len(self.install_calls()), 1)      # Claude Code's, none for Codex
 
@@ -1812,7 +1812,7 @@ class Operator(Scratch):
         self.assertEqual(self.install_calls()[0]["cwd"], str(self.pin_folder()))
         notes = "\n".join(self.notes)
         self.assertIn('did not start an agent (lane work): Claude Code is signed in with "api_key", not a Claude plan, '
-                      "and Facilitator never uses API keys. Sign in with a Claude plan in Settings, under Default orchestrator.",
+                      "and Facilitator never uses API keys. Sign in with a Claude plan in Settings, under Agents.",
                       notes)
         # the card it would answer is on a board that is not there here
         self.assertIn("could not answer a card with why the agent did not start (lane work)", notes)
