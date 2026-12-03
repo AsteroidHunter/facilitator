@@ -204,7 +204,12 @@
    the moon's in deferred and the cross's in done. its first digit's room, --clock-lsb,
    and its last digit's, --clock-rsb, are .08em for all ten, set by measuring the drawn
    gap at every first and last digit and window size, so a clock's gap and the marks'
-   differ by about half a pixel at most, which is the pixel the page is drawn on.
+   differ by about half a pixel, which is the pixel the page is drawn on. two things
+   no margin takes out: a mark is drawn on a whole pixel, so two gaps in the row can
+   differ by up to a pixel (the marks' own gaps too), and a clock that starts with a
+   1 stands further from the mark before it (.88 on the Mac, 1.19 on the phone), as
+   San Francisco's tabular 1 stands in the middle of a figure's width; the picked
+   mock draws both the same way, so the margin is not cut for a 1.
    a clock takes its seat's whole column and the marks stand one gap from it, as from
    each other (the margins are set below, with the gap) */
 .cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--sans);
