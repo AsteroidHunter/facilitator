@@ -1119,9 +1119,12 @@
   body.listout #page{touch-action:none}
   /* a card sits level with the page once it is lowered, by a double tap on the
      empty page and nothing else. browsed to or selected, it stands up either
-     way, and the hairline edge stays. its magic box, brought out in the drawer,
-     sits level with it (body.lowered .magicbox, card-tokens.css) */
+     way. with no shadow it takes back the hairline edge the clean sheet leaves
+     off (20261202), at the weight of main's own rule, so a swipe and the home
+     page still clear it (main.cardswiping, body.home main). its magic box,
+     brought out in the drawer, sits level with it (body.lowered #mbface) */
   body.lowered main{box-shadow:none}
+  :where(body.lowered) main{border-color:var(--line)}
   /* a key the card has nothing for, control+shift+period on a card with no
      magic box: the whole card dips a little and springs back up, a touch past
      where it stood and home, the way words pulled past their end spring back,
@@ -1198,9 +1201,10 @@
   }
   .box.cardswipe-in{z-index:3}
   /* the card swiped to lands raised, and the one swiped away keeps the shadow
-     unless it was lowered, so the pane's own shadow never has to change when
-     the faces are taken off */
-  body.lowered .box.cardswipe:not(.cardswipe-in){box-shadow:none}
+     unless it was lowered, when it keeps the lowered card's hairline edge
+     instead, so the pane's own look never has to change when the faces are
+     taken off */
+  body.lowered .box.cardswipe:not(.cardswipe-in){box-shadow:none; border-color:var(--line)}
   body.carddrag .box.cardswipe{transition:none}
 
   /* ---- the home page ------------------------------------------------------ */
@@ -1869,10 +1873,11 @@
      deeper one, and the card's own deeper one beside a box, are never worn here.
      its bar is white, as tall as the card's, with no line over it, and its words keep the card answer's
      inset off its sides. a lowered card (body.lowered main) leaves its box level
-     too. no line runs between the box and the card */
+     too, with the card's hairline edge in place of its shadow, as the card has.
+     no line runs between the box and the card */
   #mbface{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
     box-shadow:var(--sheet-quiet)}
-  body.lowered #mbface{box-shadow:none}
+  body.lowered #mbface{box-shadow:none; border-color:var(--line)}
   #mbface .mbbar{border-radius:0 0 calc(var(--mb-round) - var(--edge)) calc(var(--mb-round) - var(--edge))}
   /* the bar is at the box's foot, and the sheet's padding stands the cross as far
      from the box's foot as from its side. the green button that expands the box

@@ -1038,9 +1038,9 @@ test("whichever of the card and the box is held stands up and the other settles,
   const rule = "  body.focus:not(.home, .editmode):where(.mbon.mbheld) main{box-shadow:var(--shade-lighter); opacity:var(--shade-unselected)}";
   assert.ok(html.includes(rule));
   assert.ok(!html.includes(":where(.mbon) main"), "the card has a look of its own while the box stands beside it");
-  assert.ok(html.indexOf(rule) < html.indexOf("  body.focus.lowered main{box-shadow:none}"));
+  assert.ok(html.indexOf(rule) < html.indexOf("  body.focus.lowered main{box-shadow:none; border-color:var(--line)}"));
   assert.ok(html.indexOf("  body.focus.minifocus main{") < html.indexOf(rule), "after the settled rule, which it weighs the same as");
-  assert.match(html, /\n  body\.focus\.lowered main\{box-shadow:none\}/, "the lowered card keeps today's rule: no shadow, and no say over the fade");
+  assert.match(html, /\n  body\.focus\.lowered main\{box-shadow:none; border-color:var\(--line\)\}/, "the lowered card keeps today's rule: no shadow, its hairline edge, and no say over the fade");
   // each :has() and the compound it hangs off, read back over any brackets
   const sheet = code(html.slice(0, html.indexOf("</style>")));
   const anchors = [...sheet.matchAll(/:has\(/g)].map(m => {
@@ -1157,7 +1157,11 @@ test("the Mac's box has the card's face, corner and shadow; the phone's has no b
   const both = ":is(#magicbox, #pipebox)";
   assert.deepEqual(shading, [both, both + ".held", "#magicbox.rising", "#magicbox.rising.held"], "the box's shadows");
   for (const s of shading) assert.ok(heavier(weight(level[1]), weight(s)) > 0, level[1] + " does not outweigh " + s);
-  assert.ok(html.includes("  body.focus.lowered main{box-shadow:none}"));
+  assert.ok(html.includes("  body.focus.lowered main{box-shadow:none; border-color:var(--line)}"));
+  // and level, the box takes back the card's hairline edge as the card does, faded in on the rise
+  // (1 once risen); the piped response keeps its clear edge (#pipebox, #pipebox.rising)
+  assert.match(style, /\n  body\.lowered #magicbox\.on\{border-color:color-mix\(in srgb, var\(--line\) calc\(var\(--rise, 1\) \* 100%\), transparent\)\}/, "a lowered card's box has no edge");
+  assert.ok(heavier(weight("body.lowered #magicbox.on"), weight("#magicbox.rising")) > 0);
   // the shared sheet dresses no box: each page does its own
   const sheet = code(boxBlock());
   assert.ok(!/box-shadow|\.held/.test(sheet), "the shared sheet shades the box");
@@ -1196,7 +1200,7 @@ test("the Mac's box has the card's face, corner and shadow; the phone's has no b
   assert.match(sty, /\n  #mbface \.mbbody:is\(\[data-kind="image"\], \.alone\)\{margin:0\}/, "a picture still fills its box to the edge, and one from the words shown alone");
   assert.match(sty, /\n  #mbface \.mbbar\{border-radius:0 0 calc\(var\(--mb-round\) - var\(--edge\)\) calc\(var\(--mb-round\) - var\(--edge\)\)\}/);
   // a lowered card's box sits level on the phone too, and outweighs the shadow it takes off
-  assert.match(sty, /\n  body\.lowered #mbface\{box-shadow:none\}/);
+  assert.match(sty, /\n  body\.lowered #mbface\{box-shadow:none; border-color:var\(--line\)\}/);
   assert.ok(heavier(weight("body.lowered #mbface"), weight("#mbface")) > 0);
   assert.ok(sty.includes("  body.lowered main{box-shadow:none}"));
   // no line is drawn between the card and the box on the phone

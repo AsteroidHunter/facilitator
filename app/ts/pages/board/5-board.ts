@@ -5324,12 +5324,13 @@ function magicClose(){
 // the box rising out of the page as it first comes on a card, and sinking back
 // into it as it is put away. t runs from 0,
 // flat, to 1, risen, over RISE_MS, and --rise, which the box's shadow and what
-// it holds follow (#magicbox.rising), and the line's strength are t eased in
-// and out, so it starts and settles calmly. a click, a key or a scroll in the
-// box while it rises plays the rest RISE_FAST times as fast. then: what to do
-// once it is flat again, which is to take it off the page. box: what rises,
-// the magic box (MB) or the response piped out beside the card (PIPE), each
-// with its own el, line and rise, and a time of its own (ms) where it has one
+// it holds follow (#magicbox.rising), and the strength of a line it has (the
+// pipe's brace) are t eased in and out, so it starts and settles calmly. a
+// click, a key or a scroll in the box while it rises plays the rest RISE_FAST
+// times as fast. then: what to do once it is flat again, which is to take it
+// off the page. box: what rises, the magic box (MB) or the response piped out
+// beside the card (PIPE), each with its own el and rise, the pipe its line,
+// and a time of its own (ms) where it has one
 const RISE_MS = 1000, RISE_FAST = 3;
 // the rise's curve, eased in and out: the typing row's box rises on it too (rowRise)
 function riseEase(t: number){ return t < .5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t); }
@@ -5470,10 +5471,8 @@ function magicPlaceBig(){
 // stays full. the keys moving while it is on its way take it to its new
 // strength from where it has got to (magicHold). once it lands it is placed
 // as it always is, a picture from its words shown alone (view.solo) giving
-// way to the words as it lands beside the card. its line to the card fades
-// on the same time and curve, from how strongly it was drawn as it set
-// off. with reduced motion it does not travel: it fades in where it now
-// stands, quickly (BIG_FADE_MS)
+// way to the words as it lands beside the card. with reduced motion it does
+// not travel: it fades in where it now stands, quickly (BIG_FADE_MS)
 const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
 function magicMove(from: ReturnType<typeof magicMoveStop>, to?: BoxSeen | null){
   const s = MB.el.style;
@@ -5831,8 +5830,8 @@ if (MB.el) addEventListener("keydown", e => {
 // step. it rises and sinks quicker than the box, over PIPE_MS on the box's
 // curve, and dims what it stands for and over to PIPE_DIM (pipeDim). its brace
 // stops PIPE_CLEAR short of the card and of it (pipeBrace), its lines
-// PIPE_STROKE wide, half the box's line (LINE.width), dashed 6 long with
-// gaps of 4 (BRACE), as the box's two lines were before its one middle line
+// PIPE_STROKE wide, half LINE.width, dashed 6 long with gaps of 4 (BRACE),
+// as the box's two lines to its card were before they were one, then none
 const PIPE_MS = 600, PIPE_DIM = .1, PIPE_CLEAR = 8;
 const PIPE_STROKE = LINE.width / 2;
 const BRACE = { share: 52 / 488, dash: 6, space: 4 };
@@ -6239,9 +6238,10 @@ function pipeLine(card: MagicRect, box: MagicRect, side: string, most: MagicRect
   const apart = words ? parseFloat(getComputedStyle(words).lineHeight) || 0 : 0;
   const brace = pipeBrace(card, box, side, most, { round, lead: lead == null ? round : lead, apart, clear: PIPE_CLEAR });
   if (!brace) return;
-  // the card's own edge colour, read off the card, as the box's line is. it is
+  // the board's hairline ink (--line), read off the card: the colour its edge was drawn
+  // in before the card became a clean sheet (20261202), whose edge is clear. it is
   // drawn again only when it has moved: each key typed at the second step places it
-  const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
+  const ink = getComputedStyle(document.querySelector("main")!).getPropertyValue("--line").trim();
   const drawn = '<g>' + brace.segments.map(([x1, y1, x2, y2]) => '<path d="M' + x1.toFixed(2) + ' ' +
     y1.toFixed(2) + 'L' + x2.toFixed(2) + ' ' + y2.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' +
     PIPE_STROKE + '" stroke-linecap="butt" stroke-dasharray="' + BRACE.dash + ' ' + BRACE.space + '"/>').join("") + '</g>';

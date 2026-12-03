@@ -345,7 +345,7 @@ test("the big card is flat only once lowered; the ticket on screen is lifted eit
   // the raised shadow is the board's --shade-raised, the one its magic box wears too
   assert.match(rule("body.focus main"), /box-shadow:var\(--shade-raised\);/);
   assert.match(css, /body\.focus\{--shade-raised:var\(--sheet\);/);
-  assert.match(rule("body.focus.lowered main"), /box-shadow:none/);
+  assert.match(rule("body.focus.lowered main"), /box-shadow:none; border-color:var\(--line\)/);
   assert.doesNotMatch(css, /\.browsing[^{\n]*\{[^}\n]*box-shadow/, "a rule still takes the shadow off a browsed card");
   assert.match(css, /body\.focus\.minifocus main\{box-shadow:var\(--shade-lighter\)\}/);
 });
@@ -796,7 +796,7 @@ test("the lowered look is drawn only on the board, which the home page hides", (
   assert.deepEqual((css.match(/^[^\n{]*\.browsing[^\n{]*\{/gm) || []).map(r => r.trim()), []);
   const rules = css.match(/^[^\n{]*\.lowered[^\n{]*\{/gm) || [];
   assert.deepEqual(rules.map(r => r.trim()),
-    ["body.focus.lowered main{", "body.lowered :is(#magicbox, #pipebox).on{",
+    ["body.focus.lowered main{", "body.lowered :is(#magicbox, #pipebox).on{", "body.lowered #magicbox.on{",
      "body.lowered #pipeline.on > g{"]);
   // all of it stands on the stage, and home hides the stage
   const at: (marker: string) => number = marker => { const i = css.indexOf(marker); assert.ok(i >= 0, marker); return i; };

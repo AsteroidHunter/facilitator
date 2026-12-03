@@ -598,11 +598,13 @@ test("the brace is a { to a response on the card's right and a } to one on its l
   const least = 2 * (CLEAR + STROKE / 2 + BRACE.dash);
   assert.equal(brace.pipeBrace(card, { left: 973 + least - 1, top: 90, width: 400, height: 300 }, "right", most, opts), null);
   assert.ok(brace.pipeBrace(card, { left: 973 + least + 1, top: 90, width: 400, height: 300 }, "right", most, opts));
-  // it is drawn in the card's edge colour as the box's line is, dashed 6 long with gaps of 4 as the
+  // it is drawn in the board's hairline ink (--line), the colour the card's edge was before the card
+  // became a clean sheet (its edge is clear now, so its colour would draw nothing), dashed 6 long with gaps of 4 as the
   // box's two lines were, at half the box's line's width, from the response's own first line and
   // line of words, clear of both boxes
   const draw = fn("pipeLine");
-  assert.match(draw, /borderTopColor/);
+  assert.match(draw, /getComputedStyle\(document\.querySelector\("main"\)\)\.getPropertyValue\("--line"\)\.trim\(\)/);
+  assert.doesNotMatch(draw, /borderTopColor/, "the brace reads the card's clear edge");
   assert.match(draw, /stroke-dasharray="' \+ BRACE\.dash \+ ' ' \+ BRACE\.space/);
   assert.equal(JSON.stringify(BRACE), JSON.stringify({ share: 52 / 488, dash: 6, space: 4 }), "the brace's own numbers moved");
   assert.match(draw, /stroke-width="' \+\s*PIPE_STROKE \+/);
@@ -1176,7 +1178,7 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   assert.match(rule("#pipebox"), /^opacity:1;/, "never faded as the box is while the card holds the keys");
   // and no edge on its sides: its face the board's own paper, whatever colour the board is
   assert.match(rule("#pipebox"), /^opacity:1; background:var\(--paper\);/);
-  assert.match(HTML, /document\.body\.style\.setProperty\("--paper", pick\.value\);/, "the board's colour is the paper's");
+  assert.match(HTML, /document\.body\.style\.setProperty\("--paper", globalThis\.BOARD_BGCOLOR_DEFAULT\);/, "the board's colour is the paper's");
   assert.equal(rule("#pipebox.rising"), "--rise:0; transition:none; opacity:var(--rise)", "it comes and goes as a whole on the box's --rise");
   assert.ok(!own.join("").match(/transform|--shade-unselected/), "no motion or fade of its own");
   // its shadow: the box's own two, each layer pulled in at the sides by half again its blur,
