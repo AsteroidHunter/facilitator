@@ -1,4 +1,4 @@
-// The Share daily usage counts switch: an Improvements section on the Mac's
+// The Share usage counts switch: a Feedback section on the Mac's
 // settings page and in the phone's settings drawer, a switch that is on by
 // default, and its wiring. The Mac page keeps it with the board's settings
 // (usagecounts, "0" when off); the phone reads and writes the same setting on
@@ -47,13 +47,13 @@ const VIEWS = {
 };
 
 for (const [name, view] of Object.entries(VIEWS)) {
-  test(`the ${name} settings have an Improvements section holding the switch, on by default`, () => {
+  test(`the ${name} settings have a Feedback section holding the switch, on by default`, () => {
     const all = groups(view.setsrc());
     assert.deepEqual(all.map(g => g.section), view.sections);
     const improvements = all.find(g => g.section === "improvements")!;
-    assert.equal(improvements.label, "Improvements");
+    assert.equal(improvements.label, "Feedback");
     const { tag, label } = theSwitch(improvements.html);
-    assert.equal(label, "Share daily usage counts");
+    assert.equal(label, "Share usage counts");
     assert.match(tag, /\btype="checkbox"/);
     assert.match(tag, /\brole="switch"/, "not the settings' switch look");
     assert.match(tag, /\schecked(?=[\s>])/, "the switch is not on before anything is read");
@@ -61,7 +61,7 @@ for (const [name, view] of Object.entries(VIEWS)) {
     assert.ok(improvements.html.indexOf('id="fbbox"') >= 0 && improvements.html.indexOf('id="fbbox"') < improvements.html.indexOf('id="setusage"'),
       "the feedback box is not above the switch");
     // the same words on both pages
-    assert.match(improvements.html, /Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used\. What you type or say, and personal data such as the contents of a card or project names, are <em>never<\/em> collected\./);
+    assert.match(improvements.html, /A few daily counts, like tokens used and typing or talking time\. Never your words, cards or project names\./);
     assert.doesNotMatch(improvements.html, /README/, "the old caption is still there");
   });
 }
@@ -179,7 +179,7 @@ test("on the phone a board switched off shows off, a change on the Mac shows whe
   assert.equal(page.usage.checked, false);
   delete page.board.values.usagecounts;  // turned back on from the Mac
   await page.openSection();
-  assert.equal(page.usage.checked, true, "opening Improvements does not read the board again");
+  assert.equal(page.usage.checked, true, "opening Feedback does not read the board again");
 
   const refused = phonePage({ refuse: true });
   await settle();

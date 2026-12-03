@@ -77,10 +77,6 @@
   .bar .name{font:600 15px var(--serif); letter-spacing:.01em}
   .bar .name em{font-style:italic; font-weight:400; color:var(--sub)}
   @keyframes pulse{50%{opacity:.35}}
-  #bgpick{width:24px; height:20px; padding:0; border:var(--edge) solid var(--line);
-    border-radius:4px; background:none; cursor:pointer; flex:none}
-  #bgpick::-webkit-color-swatch-wrapper{padding:2px}
-  #bgpick::-webkit-color-swatch{border:none; border-radius:2px}
   /* the speaker is a mark like the house at the other end of the bar: 15px, the
      same reach across its box and the same line, the sub ink, the full ink
      under a pointer, in a glass circle of its own (the bar's glass, below). a
@@ -94,8 +90,7 @@
   #chimebtn[aria-pressed="false"] :is(.chime-slash, .chime-gap){display:inline}
   /* ---- settings ----------------------------------------------------------
      the board's own choices, opened off the bar by one mark onto a page that
-     covers the whole window (the settings page in card-tokens.css). the swatch
-     is the background colour's control, which sits on that page */
+     covers the whole window (the settings page in card-tokens.css) */
   /* the settings mark is the logo itself, the squid png the phone's launch image
      uses, cut to the squid's own bounds (588 by 572 of its 640 by 640, from
      26 across and 34 down) so no empty margin shows; the percentages are of the
@@ -4724,25 +4719,25 @@
 <div id="setsrc" hidden>
   <div data-section="general" data-label="General">
     <div class="setrow setloginrow" id="setloginrow" hidden>
-      <label class="setlabel" for="setlogin"><span>Open at Login</span>
+      <label class="setlabel" for="setlogin"><span>Open at login</span>
         <small id="setloginnote" class="sethelp" role="status" aria-live="polite"></small></label>
       <input type="checkbox" role="switch" id="setlogin" aria-describedby="setloginnote">
       <button type="button" id="setloginallow" class="sp-btn" hidden>Allow Facilitator in System Settings</button>
     </div>
     <div class="setrow">
-      <label class="setlabel" for="setupdates"><span>Check for updates</span>
-        <small class="sethelp">When the board starts and once a day, it looks on GitHub for a newer version of Facilitator and asks before updating.</small></label>
+      <label class="setlabel" for="setupdates"><span>Check for updates automatically</span>
+        <small class="sethelp">Once a day. Facilitator asks before it updates.</small></label>
       <input type="checkbox" role="switch" id="setupdates" checked>
     </div>
     <div class="setrow setcheckrow" id="setcheckrow" hidden>
-      <div class="setlabel"><span>Updates</span>
+      <div class="setlabel"><span>Version</span>
         <small id="setversion" class="sethelp"></small>
         <small id="setchecknote" class="sethelp" role="status" aria-live="polite"></small></div>
-      <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check for Updates</button>
+      <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check Now</button>
     </div>
     <div class="setrow setphonerow" id="setphonerow" hidden>
       <div class="setlabel"><span>Phone app</span></div>
-      <button type="button" id="setphone" class="sp-btn">Set up your phone</button>
+      <button type="button" id="setphone" class="sp-btn">Set Up</button>
     </div>
   </div>
   <div data-section="profile" data-label="Profile">
@@ -4769,51 +4764,46 @@
     </div>
   </div>
   <div data-section="appearance" data-label="Appearance">
-    <div class="setrow">
-      <label class="setlabel" for="bgpick"><span>Background colour</span></label>
-      <input type="color" id="bgpick" value="#F5F4F1">
-    </div>
     <div class="setrow setsize">
       <div class="setlabel" id="settextsizelabel"><span>Text size</span></div>
       <div class="textsize" id="settextsize" role="radiogroup" aria-labelledby="settextsizelabel"></div>
     </div>
     <div class="setrow">
-      <label class="setlabel" for="setwait"><span>Cards waiting on you</span>
-        <small id="setwaitnote" class="sethelp" role="status" aria-live="polite">Oldest first</small></label>
-      <input type="checkbox" role="switch" id="setwait" aria-describedby="setwaitnote">
+      <label class="setlabel" for="setwait"><span>Newest waiting cards first</span></label>
+      <input type="checkbox" role="switch" id="setwait">
     </div>
   </div>
   <div data-section="editor" data-label="Editor">
     <div class="setrow">
-      <label class="setlabel" for="setformat"><span>Format text while typing</span>
-        <small class="sethelp">Bold, italic, strikethrough, quotes and bullets are drawn in the composer as you type.</small></label>
+      <label class="setlabel" for="setformat"><span>Format as you type</span>
+        <small class="sethelp">Shows bold, italics, quotes and lists while you write.</small></label>
       <input type="checkbox" role="switch" id="setformat">
     </div>
     <div class="setrow">
       <label class="setlabel" for="setcurses"><span>Replace curse words</span>
-        <small class="sethelp">Curse words in the messages you send are saved as [expletive], so the board, its history and agents only see the tag. Messages sent before stay as they are.</small></label>
+        <small class="sethelp">Saved as [expletive] in new messages.</small></label>
       <input type="checkbox" role="switch" id="setcurses">
     </div>
     <div class="setrow setpickrow">
-      <div class="setlabel" id="setspeechprovlabel"><span>Speech to text service</span></div>
+      <div class="setlabel" id="setspeechprovlabel"><span>Speech service</span></div>
       <button type="button" id="setspeechprov" class="setfield setpick" aria-labelledby="setspeechprovlabel setspeechprovname"></button>
     </div>
     <div class="setrow setpickrow" id="setspeechmodelrow">
-      <div class="setlabel" id="setspeechmodellabel"><span>Speech to text model</span></div>
+      <div class="setlabel" id="setspeechmodellabel"><span>Speech model</span></div>
       <button type="button" id="setspeechmodel" class="setfield setpick" aria-labelledby="setspeechmodellabel setspeechmodelname"></button>
     </div>
     <div class="setrow setspeech">
       <label class="setlabel" for="setspeechkey"><span>Speech to text</span>
-        <small class="sethelp">Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.</small>
+        <small class="sethelp">Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia.</small>
         <small id="setspeechnote" class="sethelp" role="status" aria-live="polite"></small></label>
       <div class="setspeechkey">
         <input type="password" id="setspeechkey" class="setfield" placeholder="Cartesia API key" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-        <button type="button" id="setspeechadd" class="sp-btn">Add key</button>
+        <button type="button" id="setspeechadd" class="sp-btn">Add Key</button>
         <button type="button" id="setspeechremove" class="sp-btn" hidden>Remove</button>
       </div>
     </div>
   </div>
-  <div data-section="agents" data-label="Default orchestrator">
+  <div data-section="agents" data-label="Agents">
     <div class="setrow agentrow" id="setagent-claude" data-agent="claude">
       <div class="agenttop">
         <div class="setlabel"><span>Claude Code</span>
@@ -4842,7 +4832,7 @@
       <div class="agentslot" hidden><div class="agentslotin"></div></div>
     </div>
     <div class="setrow setpickrow">
-      <div class="setlabel" id="setharnesslabel"><span>Harness</span></div>
+      <div class="setlabel" id="setharnesslabel"><span>Agent</span></div>
       <button type="button" id="setharness" class="setfield setpick" aria-labelledby="setharnesslabel setharnessname"></button>
     </div>
     <div class="setrow setpickrow">
@@ -4858,10 +4848,10 @@
       <span class="setnum"><input type="text" id="sethandoff" class="setfield" inputmode="numeric" enterkeyhint="done" maxlength="2" autocomplete="off" spellcheck="false"><span class="setnumunit" aria-hidden="true">%</span></span>
     </div>
   </div>
-  <div data-section="improvements" data-label="Improvements">
+  <div data-section="improvements" data-label="Feedback">
     <div class="setrow fbrow">
-      <label class="setlabel" for="fbta"><span>Share Feedback</span>
-        <small class="sethelp">Encountered bugs? Have feature requests or questions? Please tell us how we can improve.</small></label>
+      <label class="setlabel" for="fbta"><span>Send feedback</span>
+        <small class="sethelp">Bugs, ideas or questions.</small></label>
       <div class="fbbox" id="fbbox" data-state="locked">
         <textarea id="fbta" class="fbta" maxlength="5000" autocomplete="off" aria-describedby="fbnote" disabled></textarea>
         <button id="fbsend" class="fbsend" type="button" aria-label="Send feedback" disabled>
@@ -4873,15 +4863,15 @@
       <small id="fbnote" class="sethelp" role="status" aria-live="polite"></small>
     </div>
     <div class="setrow">
-      <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
-        <small class="sethelp">Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
+      <label class="setlabel" for="setusage"><span>Share usage counts</span>
+        <small class="sethelp">A few daily counts, like tokens used and typing or talking time. Never your words, cards or project names.</small></label>
       <input type="checkbox" role="switch" id="setusage" checked>
     </div>
   </div>
   <div data-section="experimental" data-label="Experimental">
     <div class="setrow setspeech setapproved">
       <label class="setlabel" for="setapprovedin"><span>Approved addresses</span>
-        <small class="sethelp">Websites the magic box may show even when they are on your tailnet or home network. Only https addresses.</small>
+        <small class="sethelp">Private https sites the box may show, like ones on your tailnet.</small>
         <small id="setapprovednote" class="sethelp" role="status" aria-live="polite"></small></label>
       <ul id="setapprovedlist" class="setapprovedlist" hidden></ul>
       <div class="setspeechkey">
@@ -4891,7 +4881,7 @@
     </div>
   </div>
   <div data-section="bin" data-label="Bin">
-    <p class="setnote binnote">Deleted cards stay here for 30 days, then they are deleted for good.</p>
+    <p class="setnote binnote">Deleted cards stay here for 30 days.</p>
     <div id="binlist"></div>
   </div>
 </div>
@@ -4984,7 +4974,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.238</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.245</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -14511,7 +14501,7 @@ function ord(n){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].inc
 // window behind or hidden every project does. Chrome plays sound only after a
 // click or key press, and a chime that cannot play is dropped, never held for
 // later. The speaker on the bar mutes it. The choice is one of the board's
-// settings, kept in settings.json like the background colour.
+// settings, kept in settings.json like the outline's width.
 //
 // A sound the person asked for on a card (alertRings, card-logic.js) rings in place
 // of the chime for its reading: whatever window is in front and whichever project
@@ -15746,15 +15736,9 @@ document.getElementById("nright").addEventListener("click", () => nav(1, 0));
 document.getElementById("nup").addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown").addEventListener("click", () => nav(0, 1));
 
-{
-  const pick = document.getElementById("bgpick");
-  const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
-  if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
-  pick.addEventListener("input", () => {
-    document.body.style.setProperty("--paper", pick.value);
-    settingsStore.setItem("bgcolor", pick.value);
-  });
-}
+// the board's paper is one colour for every board, BACKGROUND_DEFAULT in server.py, which
+// /board-settings.js writes in front of the store. nothing on a board chooses it any more
+if (globalThis.BOARD_BGCOLOR_DEFAULT) document.body.style.setProperty("--paper", globalThis.BOARD_BGCOLOR_DEFAULT);
 // resizable outline: drag the grip, clamped, remembered
 {
   const clamp = w => Math.max(170, Math.min(420, w));
@@ -16646,7 +16630,7 @@ activityStart();
   // label has it, and the Check for Updates button, the app's own check, the one its menu's Check for Updates…
   // runs, with its line shown under the version (updateCheckRow in card-logic.js)
   const versionLabel = String(document.getElementById("npversion").textContent || "").trim();
-  if (versionLabel) document.getElementById("setversion").textContent = "You are on " + versionLabel;
+  if (versionLabel) document.getElementById("setversion").textContent = versionLabel;
   const updateNow = updateCheckRow({
     row: document.getElementById("setcheckrow"),
     button: document.getElementById("setcheck"),
@@ -16681,12 +16665,10 @@ activityStart();
   appLogin.read();
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
-  // for newest first, and the line under the name says which is chosen
+  // for newest first, and its name says so
   const wait = document.getElementById("setwait");
-  const waitNote = document.getElementById("setwaitnote");
   const showWait = () => {
     wait.checked = waitNewestFirst();
-    waitNote.textContent = wait.checked ? "Newest first" : "Oldest first";
   };
   // whether the reader's curse words are saved as [expletive] (_curse_free in
   // server.py): the board's expletives setting, "1" for on and absent for
@@ -16890,7 +16872,7 @@ activityStart();
       row.dataset.id = c.id;
       const words = h("div", "setlabel");
       words.append(h("span", "bintitle", c.title || "Untitled"),
-        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", deleted " + binAgo(c.ts)));
+        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", " + binAgo(c.ts)));
       const restore = binButton("binrestore", "Restore", "Restore", BIN_RESTORE_ICON);
       const gone = binButton("bindelete", "Delete for good", "Delete For Good", BIN_ICON);
       const act = (route) => async () => {

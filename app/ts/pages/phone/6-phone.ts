@@ -7698,7 +7698,7 @@ function alertWatch(state: PhoneBoardRaw){
 // choice of provider above the key's field is settingsPick's (card-logic.js), as
 // the Default orchestrator section's harness, model and effort are
 if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
-  "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
+  "Hold Space or the paperclip to talk. Audio goes from your Mac to Cartesia.";
 {
   const item = typeof Dictation === "object" && Dictation ? Dictation.settings({
     input: document.getElementById<HTMLInputElement>("setspeechkey")!,
@@ -7749,7 +7749,7 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   });
   const heading = document.getElementById("homeversion")!;
   const version = document.getElementById("setversion")!;
-  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = "You are on " + label; };
+  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = label; };
   new MutationObserver(youAreOn).observe(heading, { childList: true, characterData: true, subtree: true });
   youAreOn();
   const updateNow = updateCheckRow({
@@ -7795,14 +7795,12 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
 // again whenever the order it was drawn in changes
 {
   const wait = document.getElementById<HTMLInputElement>("setwait")!;
-  const note = document.getElementById("setwaitnote")!;
   let newest = false, asked = 0;
   waitNewestFirst = () => newest;
   const shown: (answer: SettingsAnswer | null) => void = answer => {
     if (!answer || !answer.values) return;
     const now = answer.values.waitnewest === "1";
     wait.checked = now;
-    note.textContent = now ? "Newest first" : "Oldest first";
     if (now === newest) return;
     newest = now;
     if (lastState) renderTickets(lastState);
@@ -7814,11 +7812,10 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   };
   wait.addEventListener("change", () => {
     const on = wait.checked, mine = ++asked;
-    note.textContent = on ? "Newest first" : "Oldest first";
     fetch("/settings", { method: "POST", body: JSON.stringify({ waitnewest: on ? "1" : null }) })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(answer => { if (mine === asked) shown(answer); },
-            () => { if (mine === asked) { wait.checked = !on; note.textContent = on ? "Oldest first" : "Newest first"; } });
+            () => { if (mine === asked) wait.checked = !on; });
   });
   document.querySelector('#setpage .sp-item[data-section="appearance"]')?.addEventListener("click", read);
   read();

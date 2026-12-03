@@ -739,7 +739,7 @@ test("the board's settings page opens as an overlay over the board, works and cl
     assert.equal(out.shown, "block");
     assert.equal(out.onTop, true, "the page was drawn under the board it opens over");
     assert.equal(out.centredAtSeventhTenths, true, "the page is not a centred overlay at about 70% of the window");
-    assert.equal(out.label, "Format text while typing");
+    assert.equal(out.label, "Format as you type");
     assert.equal(out.checked, true);
     assert.equal(out.expanded, "true");
     await shot(page, "desktop-settings");

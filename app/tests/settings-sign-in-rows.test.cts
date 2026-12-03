@@ -1,4 +1,4 @@
-// Settings, Default orchestrator: the rows that say whether Claude Code and Codex are signed in and, in the Mac app, open the
+// Settings, Agents: the rows that say whether Claude Code and Codex are signed in and, in the Mac app, open the
 // app's sign-in box in the row (agentSignInRows, card-logic.js). the function is card-logic.js's own, run in a vm
 // over stand-ins for the page's rows, the app's bridge and the shared box, and a clock the test moves; the pages'
 // own wiring is checked in their sources. no browser, no app, no server, no sign-in
@@ -146,7 +146,7 @@ test("each state's words, on the Mac app and on a page with no app: a signed-in 
   assert.equal(app.parts("claude")[".agentsignin"].hidden, false);
   assert.equal(app.parts("claude")[".agentsignin"].textContent, "Sign in");
   assert.equal(app.parts("claude")[".agentnote"].hidden, true, "the app has the sign-in, so no line saying to use the app");
-  assert.equal(app.parts("codex")[".agentstate"].text(), "✓ Signed in with your ChatGPT account");
+  assert.equal(app.parts("codex")[".agentstate"].text(), "✓ Signed in");
   assert.equal(app.parts("codex")[".agentstate"].children[0].className, "tick");
   assert.equal(app.parts("codex")[".agentsignin"].hidden, true, "no Sign in on a signed-in row");
   // a browser or the phone: the state alone, and the one line under a row that is not signed in
@@ -159,7 +159,7 @@ test("each state's words, on the Mac app and on a page with no app: a signed-in 
   assert.equal(page.parts("codex")[".agentnote"].hidden, true, "a signed-in row has no line under it");
   page.setBoard([{ name: "claude", state: "ok", used: true }, { name: "codex", state: "signed-out", used: true }]);
   await page.api.read();
-  assert.equal(page.parts("claude")[".agentstate"].text(), "✓ Signed in with your Claude account");
+  assert.equal(page.parts("claude")[".agentstate"].text(), "✓ Signed in");
   assert.equal(page.parts("claude")[".agentnote"].hidden, true);
   assert.equal(page.parts("codex")[".agentnote"].hidden, false);
 });
@@ -190,8 +190,8 @@ test("the row's four reused lines equal setup's approved words, and the new ones
   assert.equal(words.codexOtherWay, SIGN_IN_WORDS.failure.codexOtherWay);
   assert.equal(words.unread, SIGN_IN_WORDS.failure.unread);
   assert.equal(words.notStarted, SIGN_IN_WORDS.failure.notStarted);
-  assert.deepEqual({ signIn: words.signIn, notSignedIn: words.notSignedIn, claude: words.signedIn.claude, codex: words.signedIn.codex, noApp: words.noApp },
-    { signIn: "Sign in", notSignedIn: "Not signed in", claude: "Signed in with your Claude account", codex: "Signed in with your ChatGPT account",
+  assert.deepEqual({ signIn: words.signIn, notSignedIn: words.notSignedIn, signedIn: words.signedIn, noApp: words.noApp },
+    { signIn: "Sign in", notSignedIn: "Not signed in", signedIn: "Signed in",
       noApp: "Sign in from Settings in the Facilitator app on your Mac." });
   assert.equal(SIGN_IN_WORDS.close, "Close the sign-in");
 });
@@ -199,7 +199,7 @@ test("the row's four reused lines equal setup's approved words, and the new ones
 test("an agent the board does not use gets its row, and Sign in even when it is signed in already, which turns it on; a used one signed in has none", async () => {
   const s = stand({ entries: [{ name: "claude", state: "ok", used: false }, { name: "codex", state: "ok", used: true }] });
   await s.api.read();
-  assert.equal(s.parts("claude")[".agentstate"].text(), "✓ Signed in with your Claude account");
+  assert.equal(s.parts("claude")[".agentstate"].text(), "✓ Signed in");
   assert.equal(s.parts("claude")[".agentsignin"].hidden, false);
   assert.equal(s.parts("codex")[".agentsignin"].hidden, true);
   // pressed: the app says it is signed in already (and has turned it on): the row is signed in, the button goes, and the board is read again
@@ -397,7 +397,7 @@ test("signed in: the row says so at that moment, the done line shows, then the r
   const scrolled = s.panes.scrollTop;
   const reads = s.reads();
   s.send({ type: "signin-end", ok: true, line: "✓ Signed in to Claude Code." });
-  assert.equal(s.parts("claude")[".agentstate"].text(), "✓ Signed in with your Claude account");
+  assert.equal(s.parts("claude")[".agentstate"].text(), "✓ Signed in");
   assert.equal(s.parts("claude")[".agentsignin"].hidden, true);
   assert.equal(s.said("closed").length, 0);
   s.send({ type: "signin-close" });
@@ -564,7 +564,7 @@ test("a message when no sign-in is open is dropped, and the test channel's hooks
   assert.equal(s.said("stop").length, 1);
 });
 
-test("the pages are wired: Mac reads on opening on Default orchestrator and on a press on it, ends a sign-in as Settings closes, and takes the bridge only where the app has one; the phone has no bridge", () => {
+test("the pages are wired: Mac reads on opening on Agents and on a press on it, ends a sign-in as Settings closes, and takes the bridge only where the app has one; the phone has no bridge", () => {
   const mac = readFileSync(path.join(ROOT, "ts", "pages", "board", "5-board.ts"), "utf8");
   assert.match(mac, /const signIns = agentSignInRows\(\{\s*read: \(\) => fetch\("\/agent-sign-ins"\)/);
   assert.match(mac, /bridge: \(window\.facilitatorApp && window\.facilitatorApp\.signIn\) \|\| null/);
@@ -579,7 +579,7 @@ test("the pages are wired: Mac reads on opening on Default orchestrator and on a
   assert.ok(MAC.includes('fetch("/agent-sign-ins")') && PHONE.includes('fetch("/agent-sign-ins")'));
 });
 
-test("both pages hold the two agents' rows above Harness in Default orchestrator, with the parts the rows' code finds, and the sheet gives them their look and the black outline", () => {
+test("both pages hold the two agents' rows above Agent in Agents, with the parts the rows' code finds, and the sheet gives them their look and the black outline", () => {
   for (const [page, name] of [[MAC, "Mac"], [PHONE, "phone"]] as const) {
     const from = page.indexOf('<div data-section="agents"');
     const section = page.slice(from, page.indexOf('<div data-section="', from + 10));
@@ -592,6 +592,9 @@ test("both pages hold the two agents' rows above Harness in Default orchestrator
   assert.match(CSS, /\.agentsignin:focus-visible\{outline:2px solid var\(--ink\); outline-offset:2px\}/);
   assert.match(CSS, /\.agentsignin\{[^}]*outline:none/);
   assert.match(CSS, /\.agentstate \.tick\{color:var\(--green\)\}/);
+  // the slot clips only while the row grows or shrinks (the row's code sets that), so the open box's shadow shows on the white page
+  assert.match(CSS, /\.agentslot\{height:0\}/);
+  assert.doesNotMatch(CSS, /\.agentslot\{[^}]*overflow/);
   assert.doesNotMatch(CSS.slice(CSS.indexOf(".sp-pane .setrow.agentrow"), CSS.indexOf(".sp-btn:disabled{opacity:.6")), /#432BFF/i);
   // the row's words live in card-logic.js, none in the pages' markup
   assert.doesNotMatch(MAC.slice(MAC.indexOf('id="setagent-claude"'), MAC.indexOf('id="setharness"')), />Sign in<|Not signed in|Signed in/);
@@ -619,7 +622,7 @@ test("the Gemini row is optional: hidden until the board's answer lists it, then
     assert.equal(row.hidden, true, "hidden before any answer");
     await s.api.read();
     assert.equal(row.hidden, true, "an answer that does not list it leaves it hidden");
-    assert.equal(s.parts("claude")[".agentstate"].text(), "✓ Signed in with your Claude account");
+    assert.equal(s.parts("claude")[".agentstate"].text(), "✓ Signed in");
     assert.equal(s.parts("codex")[".agentstate"].text(), "Not signed in");
     assert.equal(s.parts("codex")[".agentsignin"].hidden, !bridge, "Claude Code's and Codex's rows are as they were");
     const words: Record<string, string> = { missing: "Not installed", old: "Needs an update: run agy update in Terminal",

@@ -4,7 +4,7 @@
 // project names exactly the modules the page loads. pages only, global, types only
 
 // written in front of board-settings.js (_get_board_settings_js): the board's
-// settings, the background colour the board starts from and, while no profile is
+// settings, the one background colour the board uses and, while no profile is
 // kept, that the onboarding is up
 declare var BOARD_SETTINGS: SettingsAnswer | undefined;
 declare var BOARD_BGCOLOR_DEFAULT: string | undefined;

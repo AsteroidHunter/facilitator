@@ -9462,7 +9462,7 @@ function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12
 // window behind or hidden every project does. Chrome plays sound only after a
 // click or key press, and a chime that cannot play is dropped, never held for
 // later. The speaker on the bar mutes it. The choice is one of the board's
-// settings, kept in settings.json like the background colour.
+// settings, kept in settings.json like the outline's width.
 //
 // A sound the person asked for on a card (alertRings, card-logic.js) rings in place
 // of the chime for its reading: whatever window is in front and whichever project
@@ -10697,15 +10697,9 @@ document.getElementById("nright")!.addEventListener("click", () => nav(1, 0));
 document.getElementById("nup")!.addEventListener("click", () => nav(0, -1));
 document.getElementById("ndown")!.addEventListener("click", () => nav(0, 1));
 
-{
-  const pick = document.getElementById<HTMLInputElement>("bgpick")!;
-  const saved = settingsStore.getItem("bgcolor") || globalThis.BOARD_BGCOLOR_DEFAULT;
-  if (saved){ document.body.style.setProperty("--paper", saved); pick.value = saved; }
-  pick.addEventListener("input", () => {
-    document.body.style.setProperty("--paper", pick.value);
-    settingsStore.setItem("bgcolor", pick.value);
-  });
-}
+// the board's paper is one colour for every board, BACKGROUND_DEFAULT in server.py, which
+// /board-settings.js writes in front of the store. nothing on a board chooses it any more
+if (globalThis.BOARD_BGCOLOR_DEFAULT) document.body.style.setProperty("--paper", globalThis.BOARD_BGCOLOR_DEFAULT);
 // resizable outline: drag the grip, clamped, remembered
 {
   const clamp: (w: number) => number = w => Math.max(170, Math.min(420, w));
@@ -11597,7 +11591,7 @@ activityStart();
   // label has it, and the Check for Updates button, the app's own check, the one its menu's Check for Updates…
   // runs, with its line shown under the version (updateCheckRow in card-logic.js)
   const versionLabel = String(document.getElementById("npversion")!.textContent || "").trim();
-  if (versionLabel) document.getElementById("setversion")!.textContent = "You are on " + versionLabel;
+  if (versionLabel) document.getElementById("setversion")!.textContent = versionLabel;
   const updateNow = updateCheckRow({
     row: document.getElementById("setcheckrow")!,
     button: document.getElementById<HTMLButtonElement>("setcheck")!,
@@ -11632,12 +11626,10 @@ activityStart();
   appLogin.read();
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
-  // for newest first, and the line under the name says which is chosen
+  // for newest first, and its name says so
   const wait = document.getElementById<HTMLInputElement>("setwait")!;
-  const waitNote = document.getElementById("setwaitnote")!;
   const showWait = () => {
     wait.checked = waitNewestFirst();
-    waitNote.textContent = wait.checked ? "Newest first" : "Oldest first";
   };
   // whether the reader's curse words are saved as [expletive] (_curse_free in
   // server.py): the board's expletives setting, "1" for on and absent for
@@ -11841,7 +11833,7 @@ activityStart();
       row.dataset.id = c.id;
       const words = h("div", "setlabel");
       words.append(h("span", "bintitle", c.title || "Untitled"),
-        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", deleted " + binAgo(c.ts)));
+        h("small", "sethelp", (lastState ? labelOf(lastState, c.project) : c.project) + ", " + binAgo(c.ts)));
       const restore = binButton("binrestore", "Restore", "Restore", BIN_RESTORE_ICON);
       const gone = binButton("bindelete", "Delete for good", "Delete For Good", BIN_ICON);
       const act = (route: string) => async () => {

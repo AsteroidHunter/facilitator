@@ -162,17 +162,17 @@ test("the bar's hover label and its words are the others' kind: capitalised, wit
   assert.doesNotMatch(BAR, /id="phonebtn"[^>]*title=/, "a title would show the browser's label under ours");
 });
 
-test("Settings, General holds the Phone app row after Updates, hidden until the page finds the app, with the button's words", () => {
+test("Settings, General holds the Phone app row after Version, hidden until the page finds the app, with the button's words", () => {
   const general = BOARD.slice(BOARD.indexOf('<div data-section="general"'), BOARD.indexOf('<div data-section="profile"'));
-  assert.ok(general.indexOf('id="setcheckrow"') < general.indexOf('id="setphonerow"'), "the row is not after Updates");
+  assert.ok(general.indexOf('id="setcheckrow"') < general.indexOf('id="setphonerow"'), "the row is not after Version");
   assert.match(general, /<div class="setrow setphonerow" id="setphonerow" hidden>/);
   assert.match(general, /<span>Phone app<\/span>/);
-  assert.match(general, /<button type="button" id="setphone" class="sp-btn">Set up your phone<\/button>/);
+  assert.match(general, /<button type="button" id="setphone" class="sp-btn">Set Up<\/button>/);
   const phoneDrawer = PHONE.slice(PHONE.indexOf('<div id="setsrc">'), PHONE.indexOf('<div id="setfoot">'));
   assert.doesNotMatch(phoneDrawer, /setphone|Set up your phone/, "the phone's drawer has the row");
   const tokens = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
   assert.match(tokens, /\.sp-pane \.setrow\.setphonerow\[hidden\]\{display:none\}/, "the row's flex would keep the hidden attribute from hiding it");
-  assert.match(tokens, /\.setphonerow \.sp-btn\{flex:none; border:var\(--edge\) solid var\(--line\)\}/);
+  assert.match(tokens, /\.setphonerow \.sp-btn\{flex:none; border:var\(--edge\) solid transparent\}/);
   assert.ok(!/432bff/i.test(general), "purple in the row");
 });
 

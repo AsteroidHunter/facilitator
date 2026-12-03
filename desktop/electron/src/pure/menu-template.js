@@ -78,8 +78,6 @@ function buildMenuTemplate({ appName, fullScreen, terminalShown = false, updateC
         { type: "separator" },
         { id: "terminal", label: terminalShown ? "Hide Terminal" : "Show Terminal", accelerator: "Command+J",
           click: () => on.terminal("toggle") },
-        { type: "separator" },
-        { id: "devtools", label: "Developer Tools", click: () => on.devTools() },
       ],
     },
     {
