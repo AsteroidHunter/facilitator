@@ -542,6 +542,210 @@ class BoardSide(unittest.TestCase):
         self.assertEqual(self.card("m3")["greenStop"], 0)
         self.assertEqual(told("demo", ["m3"], "m3", headers=L.CURL, remote=door)[0], 400)
 
+    # -- paused: cards whose workers were stopped for a handoff, off the list and still the agent's
+    def told(self, cards_, paused=None, project="facilitator", headers=None, remote=None, **more):
+        """The operator's next list for a lane with the cards paused for a handoff beside it."""
+        self.seqs[project] = self.seqs.get(project, 0) + 1
+        body = {"run": RUN, "seq": self.seqs[project], "cards": cards_, **more}
+        if paused is not None:
+            body["paused"] = paused
+        return self.agent("POST", "/live-work", "project=" + project, json.dumps(body).encode(), headers or OPERATOR,
+                          remote)
+
+    def deferred_under_work(self, bid="m1"):
+        """A reply landed under the green of the card's work: deferred, the turn not handed over; with a sound
+        waiting for the person's turn."""
+        self.live([bid])
+        self.reply(bid, b"A subagent is on it")
+        with S._lock:
+            S._box(bid)["sound_due"] = "attention"
+        self.assertEqual(S._box(bid)["state"], "deferred")
+        self.assertFalse(S._box(bid).get("turn_ts"))
+        self.pushed.clear()
+
+    def test_a_card_moving_from_the_list_to_paused_keeps_its_flag_and_state_with_no_handover_push_or_sound(self):
+        self.deferred_under_work()
+        self.assertEqual(self.card("m1")["greenPaused"], 0)
+        shown = self.card("m1")
+        status, said = self.told([], ["m1"])
+        # the card is held as a listed one, though the operator does not tell the board it has work running
+        self.assertEqual((status, said), (200, {"ok": True, "cards": [], "replies": {}}))
+        box = S._box("m1")
+        self.assertTrue(box["flag"])
+        self.assertEqual((box["state"], box.get("turn_ts")), ("deferred", None))
+        self.assertNotIn("rang", box)
+        self.assertEqual(box["sound_due"], "attention")
+        self.assertEqual(self.pushes(), [])
+        kept = self.card("m1")
+        self.assertEqual((kept["state"], kept["bg"], kept["ball"]), (shown["state"], True, shown["ball"]))
+        self.assertGreater(kept["greenPaused"], 0)
+        self.assertEqual(kept["greenStop"], kept["greenPaused"])
+        # the lane's sweep does not hand it over, and each list that names it again renews the lane's ten minutes
+        for _ in range(3):
+            self.later(9 * MINUTE)
+            self.assertEqual(self.told([], ["m1"])[0], 200)
+            self.assertEqual(self.colour("m1"), ("working", True))
+        self.assertEqual(self.pushes(), [])
+        self.assertFalse(S._box("m1").get("turn_ts"))
+
+    def test_a_paused_card_that_leaves_the_list_altogether_is_the_persons_turn_with_the_push_and_the_sound(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        self.later(60)
+        # the new conversation did not take the work up: the next list leaves the card off both sets
+        self.assertEqual(self.told([]), (200, {"ok": True, "cards": [], "replies": {}}))
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["ball"], b["greenPaused"], b["greenStop"]), ("yours", False, "you", 0, 0))
+        self.assertGreater(b["turnTs"], 0)
+        self.assertEqual(self.pushes(), ["m1"])
+        self.assertEqual(S._box("m1")["rang"]["level"], "attention")
+        self.assertNotIn("green_paused", S._box("m1"))
+
+    def test_the_card_is_the_persons_turn_when_the_list_that_holds_it_lapses(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        self.later(9 * MINUTE + 59)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.later(1)
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["greenPaused"]), ("yours", False, 0))
+        self.assertEqual(self.pushes(), ["m1"])
+
+    def test_the_clock_of_a_paused_card_stands_still_and_counts_on_when_the_work_carries_on(self):
+        self.live(["m1"])
+        self.later(10 * MINUTE)
+        self.live(["m1"])
+        self.later(4 * MINUTE)
+        counting = self.card("m1")
+        self.assertEqual(counting["greenStop"], 0)
+        self.told([], ["m1"])
+        held = self.card("m1")
+        self.assertGreater(held["greenStop"], 0)
+        self.assertEqual((held["greenPaused"], held["greenTs"]), (held["greenStop"], counting["greenTs"]))
+        for _ in range(4):
+            self.later(9 * MINUTE)      # the operator tells the list again at every round: the lane stays in touch
+            self.told([], ["m1"])
+        again = self.card("m1")
+        self.assertEqual((again["greenStop"], again["greenPaused"], again["greenTs"]),
+                         (held["greenStop"], held["greenPaused"], held["greenTs"]), "the clock moved while paused")
+        for reading in (again, self.phone_card("m1")):
+            self.assertEqual((reading["greenStop"], reading["greenPaused"]), (held["greenStop"], held["greenPaused"]))
+        # a worker of the new conversation on it: listed again, the clock counts on from the time it had
+        self.assertEqual(self.told(["m1"], [])[0], 200)
+        live = self.card("m1")
+        self.assertEqual((live["greenStop"], live["greenPaused"]), (0, 0))
+        self.assertAlmostEqual(live["greenTs"], held["greenTs"], delta=5)     # the minutes in all stay in the total
+        self.assertEqual(self.card("m1")["state"], "working")
+
+    def test_a_card_named_in_both_cards_and_paused_counts_as_a_card_and_is_not_paused(self):
+        status, said = self.told(["m1"], ["m1", "m2"])
+        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m1"], "replies": {"m1": ""}}))
+        self.assertEqual(S._live_work["facilitator"]["paused"], {"m2"})
+        self.assertEqual((self.card("m1")["greenPaused"], self.card("m1")["greenStop"]), (0, 0))
+        self.assertGreater(self.card("m2")["greenPaused"], 0)
+        self.assertEqual(self.colour("m2"), ("working", True), "a paused card that was not green is raised")
+        self.assertTrue(self.flag("m2"))
+
+    def test_paused_ids_that_are_not_cards_of_the_lane_or_are_binned_are_left_alone(self):
+        self.assertEqual(self.page("POST", "/bin", "box=m5")[0], 200)
+        status, said = self.told([], ["m404", "m3", "m4", "m5"])
+        self.assertEqual((status, said), (200, {"ok": True, "cards": [], "replies": {}}))
+        for bid in ("m3", "m4"):
+            self.assertFalse(self.flag(bid), bid)
+        self.assertIsNone(S._box("m5"))
+
+    def test_a_list_with_no_paused_field_behaves_as_it_did_and_a_paused_field_of_another_shape_is_refused(self):
+        self.assertEqual(self.told(["m1"])[0], 200)
+        self.assertEqual(S._live_work["facilitator"]["paused"], set())
+        self.assertEqual((self.card("m1")["greenPaused"], self.card("m2")["greenPaused"]), (0, 0))
+        for bad in ("m1", [1], [""], ["x" * (S.LIVE_ID_MAX + 1)], ["m1"] * (S.LIVE_WORK_MAX + 1), {"m1": 1}, None):
+            with self.subTest(paused=str(bad)[:30]):
+                self.seqs["facilitator"] += 1
+                body = json.dumps({"run": RUN, "seq": self.seqs["facilitator"], "cards": [], "paused": bad}).encode()
+                status, said = self.agent("POST", "/live-work", "project=facilitator", body, OPERATOR)
+                self.assertEqual(status, 400, said)
+                self.assertIn("paused", said["error"])
+        self.assertTrue(self.flag("m1"), "a refused list changed a card")
+        # through a server's door the field is taken for its own lane
+        door = {"lane": "demo", "server": "lab", "operator": True}
+        self.assertEqual(self.told([], ["m3"], project="demo", headers=L.CURL, remote=door)[0], 200)
+        self.assertGreater(self.card("m3")["greenPaused"], 0)
+
+    def test_the_persons_message_on_a_paused_card_keeps_it_paused_and_a_claim_on_it_paints_it_green_for_the_time(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"A message for the agent")[0], 200)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.assertGreater(self.card("m1")["greenPaused"], 0, "the message from the page ended the pause")
+        # the agent takes the message: the claim paints the card, and the pause is not drawn while it holds
+        status, got = self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
+        self.assertEqual((status, got.get("box")), (200, "m1"))
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")[0], 200)
+        self.assertEqual(self.card("m1")["greenPaused"], 0)
+        self.assertEqual(self.card("m1")["greenStop"], 0)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        # its reply lands under the flag, deferred and paused again, and nothing is handed over
+        self.later(60)
+        self.reply("m1", b"Noted")
+        b = self.card("m1")
+        self.assertEqual((S._box("m1")["state"], b["bg"]), ("deferred", True))
+        self.assertGreater(b["greenPaused"], 0)
+        self.assertFalse(S._box("m1").get("turn_ts"))
+        self.assertEqual(self.pushes(), [])
+
+    def test_a_board_restart_keeps_a_saved_pause_until_the_operators_first_list(self):
+        self.deferred_under_work()
+        self.later(5 * MINUTE)
+        self.told([], ["m1"])
+        saved = self.card("m1")["greenPaused"]
+        self.assertGreater(saved, 0)
+        self.restart()
+        self.assertEqual(S._live_work, {})
+        self.later(120)
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["greenPaused"]), ("working", True, saved))
+        self.assertEqual(self.pushes(), [])
+        # the first list: it names the card paused again, or it does not and the card is the person's turn
+        self.seqs["facilitator"] = 0
+        self.assertEqual(self.told([], ["m1"])[0], 200)
+        self.assertEqual((self.card("m1")["greenPaused"], self.card("m1")["state"]), (saved, "working"))
+        self.restart()
+        self.seqs["facilitator"] = 0
+        self.assertEqual(self.told([])[0], 200)
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["greenPaused"]), ("yours", False, 0))
+        self.assertEqual(self.pushes(), ["m1"])
+
+    def test_the_agents_bin_of_a_paused_card_is_refused_and_the_persons_bin_clears_the_stamps(self):
+        self.deferred_under_work()
+        self.told([], ["m1"])
+        status, said = self.agent("POST", "/bin", "box=m1")
+        self.assertEqual((status, said["error"], said["green"]), (409, S.GREEN_BIN_STAYS, True))
+        self.assertEqual(self.page("POST", "/bin", "box=m1")[0], 200)
+        entry = next(e for e in json.loads(S.STATE_PATH.read_text())["bin"] if e["card"]["id"] == "m1")
+        for key in ("green_paused", "green_held", "green_ts"):
+            self.assertNotIn(key, entry["card"])
+        self.assertEqual(self.pushes(), [])
+
+    def test_the_agents_held_move_of_a_paused_card_waits_while_it_is_paused_and_is_made_when_it_leaves(self):
+        self.live(["m1"])
+        status, said = self.agent("POST", "/park", "box=m1&v=1")
+        self.assertEqual(status, 200, said)
+        self.assertIn("pending", said)
+        self.told([], ["m1"])
+        self.assertFalse(S._box("m1").get("parked"), "the card moved while its work was only paused")
+        self.told([])
+        self.assertTrue(S._box("m1").get("parked"), "the held move was not made when the pause ended")
+
+    def test_a_paused_card_stays_in_the_section_the_person_put_it_in_and_keeps_its_place_among_the_green_ones(self):
+        self.deferred_under_work()
+        self.assertEqual(self.page("POST", "/dock", "box=m1&v=1")[0], 200)
+        self.told([], ["m1"])
+        b = self.card("m1")
+        self.assertEqual((b["docked"], b["state"], b["greenPaused"] > 0), (True, "working", True))
+        self.assertEqual(self.page("POST", "/dock", "box=m1&v=0")[0], 200)
+        self.assertEqual(self.card("m1")["state"], "working")
+
     def test_a_server_lanes_agent_moves_a_worker_through_the_door_and_the_board_asks_that_servers_operator(self):
         door = {"lane": "demo", "server": "lab", "operator": True}
         asked = []
