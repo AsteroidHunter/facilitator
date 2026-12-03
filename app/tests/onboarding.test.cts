@@ -1120,7 +1120,7 @@ test("a window too small for a whole card gets one overlay with a diagonal arrow
   assert.match(html, /aria-hidden="true"/, "hidden it is out of the reading order");
   assert.equal((html.match(/<svg/g) || []).length, 1);
   for (const d of ['d="M15 3h6v6"', 'd="m21 3-7 7"', 'd="m3 21 7-7"', 'd="M9 21H3v-6"']) assert.ok(html.includes(d), "the arrow's " + d);
-  assert.ok(html.includes("<p>Make this window bigger to see the whole card.</p>"));
+  assert.ok(html.includes("<p>Please expand the window to continue</p>"));
   assert.doesNotMatch(html, /—|#432BFF/i);
   const css = ONBOARDING.slice(ONBOARDING.indexOf("#obsmall{"), ONBOARDING.indexOf("#obsmall p{"));
   assert.match(css, /opacity:0; visibility:hidden; pointer-events:none; transition:opacity \.15s ease, visibility 0s \.15s/);
