@@ -62,7 +62,7 @@ An entry says:
   limit_error  which agent's usage-limit error says its plan has run out, "claude"
                or "codex" (acp.plan_used_up); an agent with none never says so
   server       (host, port) of the agent's own server: when a turn fails because the network dropped, the operator
-               waits until a connection to it works and sends the turn again (lanes.py, Lanes._wait_turn); an
+               waits until it answers again (lanes.reachable) and sends the turn again (Orchestrator._wait_turn); an
                agent with none treats such a failure as any other
   server_settings  "claude" for Claude Code, whose own settings files can send its requests to another server,
                through a proxy or to another provider (own_servers); "codex" for Codex, whose own config.toml

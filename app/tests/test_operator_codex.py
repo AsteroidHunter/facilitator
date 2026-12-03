@@ -59,7 +59,7 @@ import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, poll_as_operator, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, answering, poll_as_operator, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_codex_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
@@ -209,10 +209,7 @@ class Codex(unittest.TestCase):
         time.sleep(1.5)
         self.assertEqual(len(self.prompts_seen()), 1)
         self.assertEqual(self.entry(lane)["state"], "running")
-        up = socket.socket()
-        up.bind(("127.0.0.1", port))
-        up.listen(5)
-        self.addCleanup(up.close)
+        self.addCleanup(answering(port)[1])
         self.assertTrue(until(lambda: self.board.card(card).get("reply"), 30), mine.notes)
         sent = self.prompts_seen()
         self.assertEqual(len(sent), 2)
@@ -226,12 +223,10 @@ class Codex(unittest.TestCase):
     def test_a_codex_turn_cut_off_while_its_server_answers_takes_the_ordinary_failure_path(self):
         trouble = self.root / ("turn-error-%d.json" % self.n)
         trouble.write_text(json.dumps({"left": 1, "kind": "network"}))
-        up = socket.socket()
-        up.bind(("127.0.0.1", 0))
-        up.listen(5)
-        self.addCleanup(up.close)
+        port, stop = answering()
+        self.addCleanup(stop)
         lane, mine = self.running("net-up", FAKE_CODEX_TURN_ERROR=str(trouble))
-        mine.table["codex"]["server"] = ("127.0.0.1", up.getsockname()[1])
+        mine.table["codex"]["server"] = ("127.0.0.1", port)
         card = self.say(lane, "Cut off", "please fail here")
         self.assertTrue(until(lambda: self.board.card(card).get("reply"), 40), mine.notes)
         told = self.prompts_seen()[-1]
