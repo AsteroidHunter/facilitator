@@ -775,7 +775,11 @@ Endpoints:
                                auto-names are just the chopped first message)
   POST /create?project=P[&op=OP] -> body's first line titles a new meta box (empty =
                                "…", named later by its first message); ids m1, m2...;
-                               `project` defaults to facilitator. Answers {ok, id,
+                               `project` defaults to facilitator. An agent's lines
+                               under the first are posted as the card's first
+                               reply, the way /reply posts them (refused the way
+                               /reply refuses, with no card made; answered with
+                               replied: true). Answers {ok, id,
                                rev, card}, the card in the phone's shape. op
                                is an operation id, as on /send: the same id
                                again answers the first try's id and makes no
@@ -20718,20 +20722,53 @@ def _post_create(q: Query, text: str):
             return 400, {"error": "unknown project"}
         # born nameless; a whimsical name lands only if naming is walked
         # away from (the empty-body /title call below)
+        # An agent's lines under the first are the card's first reply, posted
+        # by the /reply code below; a page's request keeps only its title.
+        parts = (text or "").splitlines(keepends=True)
+        rest = "".join(parts[1:]).strip() if q.agent else ""
+        if rest and _CARD_REF_FORM.match(parts[0].strip()):
+            return 400, {"error": "the body's first line is the card's title: put the line "
+                                  "that starts with :: words under it"}
         title = _entered_title(project, text) if text else ""
         made = _create_box_record(project, title)
+        if rest:
+            # the checks /reply would make, on the new card, before anything
+            # is logged or saved: a refusal takes the card back, whole
+            refs = _card_refs(made, rest)
+            refused = _unsure_titles(q, refs, rest)
+            asked = _card_ref_asks(rest)
+            refused = refused or (_asks_refused(made, refs, asked) if asked else "")
+            if refused:
+                _state["boxes"].remove(made)
+                _state["next_bid"] -= 1
+                return 409, {"error": refused, "made": False}
         if not q.agent:
             made["by_hand"] = True   # a page asked, for the reader: /discard may remove it
         bid_new = made["id"]
         result = {"ok": True, "id": bid_new}
+        # the receipt holds this same dict, so it is saved with the card and
+        # its reply together and says whether the reply landed
         if op:
             _op_commit(op, fp, "create", bid_new, result)
         # the row is queued and written by the save once the card is
         # installed, so a rolled-back save leaves none
         _log("create", bid_new, title,
-             log_fields={"src": _create_source(q), **({"op": op} if INCIDENT_OP.fullmatch(op) else {})},
+             log_fields={"src": _create_source(q), **({"op": op} if INCIDENT_OP.fullmatch(op) else {}),
+                         **({"lines": 1} if rest else {})},
              **({"op": op} if op else {}))
         _connect_waiting(made)
+        if rest:
+            inner = Query(box=[bid_new])
+            inner.raw = "box=" + bid_new
+            inner.path = "/reply"
+            inner.agent, inner.operator = q.agent, q.operator
+            inner.remote_lane, inner.remote_server = q.remote_lane, q.remote_server
+            if q.get("agent"):
+                inner["agent"] = q["agent"]
+            status, said = _post_reply(inner, rest)
+            result["replied"] = status == 200
+            if status != 200:
+                result["reply_error"] = (said or {}).get("error", "")
         _save()
         # the card itself rides back, so a phone can draw it from this answer
         # instead of waiting for its next reading of the board

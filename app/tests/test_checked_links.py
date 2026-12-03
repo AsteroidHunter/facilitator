@@ -445,6 +445,15 @@ class Lanes(Door):
         self.assertEqual(status, 200, said)
         self.assertEqual(S._box("m105")["reply_refs"], {"Mic chek": ""})
 
+    def test_a_create_with_content_through_the_door_lands_its_reply_and_counts_only_the_lanes_titles(self):
+        status, said = self.door("POST", "/create", "project=demo&agent=claude", "Fresh plan\n[[Sensor wirng]] and [[Mic chek]]")
+        self.assertEqual((status, said["error"], said["made"]),
+                         (409, "[[Sensor wirng]] names no card; close: [[Sensor wiring]]. Fix it, or " + HINT, False))
+        status, said = self.door("POST", "/create", "project=demo&agent=claude", "Fresh plan\n[[Mic chek]]")
+        self.assertEqual(status, 200, said)
+        self.assertTrue(said["replied"])
+        self.assertEqual(S._box(said["id"])["reply_refs"], {"Mic chek": ""})
+
 
 class Machines(Door):
     NEW = "Probe plan"
