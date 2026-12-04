@@ -15,7 +15,7 @@ function between(start: string, end: string, optional = false) {
   return html.slice(a, b);
 }
 
-function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot = 17 } = {}) {
+function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot = 17, pinned = false } = {}) {
   const mutations: PhoneDrawerGlassMutation[] = [], observers: PhoneDrawerGlassObserver[] = [], resize: PhoneDrawerGlassResizer[] = [], keys: PhoneDrawerGlassKeyListener[] = [], microtasks: (() => void)[] = [], windowEvents: Record<string, PhoneDrawerGlassKeyListener[]> = {};
   function node(classes: string[] = []) {
     const set = new Set(classes), styles = new Map<string, string>(), events: Record<string, PhoneDrawerGlassNodeListener[]> = {};
@@ -76,12 +76,16 @@ function fixture({ selected = "r14", count = 20, height = 300, head = 10, foot =
     return r;
   }
   pane.rows = Array.from({ length: count }, (_, i) => row(`r${i}`, pane));
+  // a pinned open card stands in the strip over the list, not among the list's rows
+  const strip = node(), pinnedRow = node(["trow", "on"]);
+  pinnedRow.dataset.id = selected;
+  if (pinned) { pane.rows = pane.rows.filter(r => r.dataset.id !== selected); strip.rows = [pinnedRow]; }
   tickets.querySelector = () => allRows().find(r => r.classList.contains("on"));
   const allRows = () => Object.values(panes).flatMap(p => p.rows);
   const read: string[] = [], store = new Map<string, string>(), els = Object.fromEntries(pane.rows.map(r => [r.dataset.id, { box: node() }]));
   const document = { body, activeElement: body,
     addEventListener(type: string, fn: PhoneDrawerGlassKeyListener) { if (type === "keydown") keys.push(fn); },
-    querySelector: () => panes[view], querySelectorAll: allRows, getElementById: () => node(),
+    querySelector: () => panes[view], querySelectorAll: allRows, getElementById: (id: string) => id === "tikpins" ? strip : node(),
   };
   const context: PhoneDrawerGlassSandbox = vm.createContext({ document, window: { ResizeObserver: true }, tickets, phoneDeveloperMode: false,
     getComputedStyle: p => ({ paddingTop: padding(p, "head") + "px",
@@ -556,4 +560,17 @@ test("the Mac material remains byte-for-byte identical after removing the phone 
   // the Mac's bar pieces and the pill's list still wear that one material
   for (const id of ["homeico", "projpill", "chimebtn", "setbtn"]) assert.match(mac, new RegExp(`<button id="${id}" class="qn-glass"`));
   assert.match(mac, /<div id="projmenu" class="qn-glass"/);
+});
+
+test("a pinned open card brings the glass once the list scrolls, and Enter opens the ticket under it", () => {
+  const f = fixture({ selected: "r14", pinned: true });
+  f.key(); assert.deepEqual(f.picks(), [], "the list has not scrolled: no glass");
+  f.aim(5); assert.deepEqual(f.picks(), ["r5"]);
+  f.scroll(f.pane.scrollHeight); assert.deepEqual(f.picks(), ["r19"]);
+  f.scroll(0); assert.deepEqual(f.picks(), []);
+  f.aim(5);
+  const enter = f.key("Enter");
+  assert.equal(enter.defaultPrevented, true);
+  assert.equal(f.context.selectedId, "r5");
+  assert.equal(f.closes(), 1);
 });

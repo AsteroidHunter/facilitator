@@ -7090,11 +7090,16 @@ function syncDrawerPick(now){
     if (drawerKeyboardUsed && drawerOpen() && !homeOpen){
       const pane = drawerPane(), rows = drawerRows();
       const open = rows.find(row => row.dataset.id === selectedId);
-      if (pane && open && pane.clientHeight > 0){
+      // A pinned open card stands in the strip over the list, not in the list's
+      // own rows, so its ticket never scrolls away. It counts as away once the
+      // list has scrolled.
+      const pinned = !open && [...(document.getElementById("tikpins")?.querySelectorAll(".trow") || [])]
+        .some(row => row.dataset.id === selectedId);
+      if (pane && (open || pinned) && pane.clientHeight > 0){
         const top = pane.getBoundingClientRect().top + pane.clientTop;
         const bottom = top + pane.clientHeight;
-        const shown = drawerRowBounds(open);
-        if (shown.bottom <= top || shown.top >= bottom){
+        const shown = open ? drawerRowBounds(open) : null;
+        if (shown ? shown.bottom <= top || shown.top >= bottom : pane.scrollTop > 0){
           const line = drawerPickLine(pane, top);
           let nearest = Infinity;
           for (const row of rows){
