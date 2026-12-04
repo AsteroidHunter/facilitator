@@ -40,6 +40,10 @@ if (stepAsideForUno()) {
   app.exit(2);
 } else {
   if (profile.kind === "test" || profile.kind === "scratch") {
+    // a test run, and a test build started without its variables, never touch the Mac's own store of keys or
+    // ask the person's password for it: electron's safeStorage, which holds the speech keys (speech-keys.js),
+    // is given chromium's mock keychain in its place, before anything uses it
+    app.commandLine.appendSwitch("use-mock-keychain");
     const dir = profile.kind === "test"
       ? profile.dir!
       : fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-electron-scratch-"));
@@ -184,6 +188,8 @@ function run() {
   let updateCheck: Promise<CheckResult> | null = null;   // the person's Check for Updates, while one runs (checkForUpdates)
   let settingsSignIn: InstanceType<typeof SettingsSignIn> | null = null; // the person's Sign in on an agent's row in Settings (settings-sign-in.js)
   let windowPass: InstanceType<typeof WindowPass> | null = null;   // the app's way through the board's lock (window-pass.js)
+  let speechKeys: InstanceType<import("./speech-keys").Api["SpeechKeys"]> | null = null;   // the speech to text keys, kept in the app (speech-keys.js)
+  let speechLine: InstanceType<import("./speech-line").Api["SpeechLine"]> | null = null;   // its line to the board, which asks for each dictation's token (speech-line.js)
   let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
   let lockRetries = 0;              // new passes tried since the board last loaded
   let lockEntering = false;         // a new pass is being got after the board refused the window
@@ -390,6 +396,7 @@ function run() {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
     provenBoard.onGuardEvent(event);
     gate.onGuardEvent(event);
+    if (speechLine) speechLine.onGuardEvent(event);
     if (event.event === "pass") {
       if (windowPass) windowPass.onGuardEvent(event);
       return;
@@ -916,11 +923,36 @@ function run() {
   // hang up and its menu bar item goes
   app.on("will-quit", () => {
     if (appUpdate) appUpdate.stop();
+    if (speechLine) speechLine.stop();
     if (terminal) terminal.endAllNow();
     if (setup) setup.endAllNow();
     if (settingsSignIn) settingsSignIn.endAllNow();
     if (tray) tray.destroy();
   });
+
+  // the speech to text keys are kept in the app and in no file of the board's: the store is opened once, now (the
+  // Mac may ask the person's password for it on a build signed afresh each time, as Facilitator Uno is), and the
+  // line to the board is opened whenever the guard has shown the board to be this folder's own and answers each
+  // dictation's request for a token (speech-keys.js, speech-line.js, pure/speech-mint.js)
+  function startSpeechKeys() {
+    const { SpeechKeys }: import("./speech-keys").Api = require("./speech-keys");
+    const { SpeechLine }: import("./speech-line").Api = require("./speech-line");
+    const { hostsFor }: import("./pure/speech-mint").Api = require("./pure/speech-mint");
+    const { cookieName }: import("./window-pass").Api = require("./window-pass");
+    speechKeys = new SpeechKeys({ file: path.join(app.getPath("userData"), "speech-keys.json"), crypto: require("electron").safeStorage, log });
+    speechLine = new SpeechLine({
+      origin: boardOrigin,
+      proves: boardOrigin => provenBoard.proves(boardOrigin),
+      cookie: async at => {
+        const held = windowPass ? await windowPass.held(at) : null;
+        return held ? cookieName(at) + "=" + held : "";
+      },
+      keys: speechKeys,
+      hosts: hostsFor(process.env, testRun),
+      log,
+    });
+    speechKeys.unlock().then(() => speechLine!.start(), () => {});
+  }
 
   // a signal is someone's own word to end the app, so neither the terminal nor the
   // page asks, as a Mac app sent one does not; the quit sequence is the same.
@@ -1037,6 +1069,7 @@ function run() {
     startedHidden = startedHidden || !!(replaced && replaced.hidden);
     if (origin) installPermissions(session.defaultSession, boardOrigin);
     windowPass = new WindowPass({ cookies: session.defaultSession.cookies, ask: line => !!guard && guard.say(line), log });
+    startSpeechKeys();
     if (origin) {
       // nothing of the window goes to the board's address while the gate is shut (pure/board-gate.js)
       session.defaultSession.webRequest.onBeforeRequest((details, callback) => {

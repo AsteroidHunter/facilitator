@@ -1,21 +1,25 @@
 """A stand-in for AssemblyAI on 127.0.0.1, for the speech to text tests. The
 board is pointed at it with FACILITATOR_SPEECH_ASSEMBLYAI_URL; the real
 AssemblyAI is never asked anything and no real key is ever used. It serves the
-two things the board asks of AssemblyAI (speech_to_text.AssemblyAI), as
-AssemblyAI's documentation describes them:
+two things the app (fake_minter.py here, the Facilitator app in life) and the board
+ask of AssemblyAI (speech_to_text.AssemblyAI), as AssemblyAI's documentation
+describes them:
 
-  POST /v1/token    the key check, the temporary streaming token. 200 with a
-                    token for the key it was made with (Authorization: the key
-                    itself, no Bearer), and otherwise 401. check_answer, when
-                    set, is the status answered to every check.
-  /v3/ws            the streaming socket, written with wsproto. It checks the
-                    Authorization header and the query (speech_model, which must
-                    be one of MODELS, AssemblyAI's own list, encoding,
-                    sample_rate). A wrong key is accepted and then answered as
-                    AssemblyAI answers it: an Error message and a close with
-                    code 1008. It sends Begin, checks every piece of audio is
-                    between 20 and 1000 ms (an Error and a close with 3007
-                    otherwise, as AssemblyAI does), and answers from a script.
+  POST /v1/token    the temporary streaming token. 200 with a token it
+                    remembers, for the life the body asks (expires_in_seconds),
+                    when the key (Authorization: the key itself, no Bearer) is
+                    the one it takes, and otherwise 401. check_answer, when set,
+                    is the status answered to every call.
+  /v3/ws            the streaming socket, written with wsproto. It takes a token
+                    it made and has not expired, as token in the query, and no
+                    key header of any kind, and checks the rest of the query
+                    (speech_model, which must be one of MODELS, AssemblyAI's own
+                    list, encoding, sample_rate). A token it does not take is
+                    accepted and then answered as AssemblyAI answers a key it
+                    does not take: an Error message and a close with code 1008.
+                    It sends Begin, checks every piece of audio is between 20
+                    and 1000 ms (an Error and a close with 3007 otherwise, as
+                    AssemblyAI does), and answers from a script.
 
 What it does on the socket, each set by a test before it connects:
 
@@ -33,10 +37,11 @@ What it does on the socket, each set by a test before it connects:
   down(), up()    stop listening (the board's connection is refused) and
                   listen again on the same port
 
-What it saw is in checks (one dict per key check) and sessions (one dict per
-socket: key_ok, query, audio as received, chunks (each piece's length in
-bytes), texts (the JSON messages sent as text, parsed), closed_by_client,
-ended).
+What it saw is in checks (one dict per token call: key_ok, asked) and sessions
+(one dict per socket: token_ok, key_header, query without the token, audio as
+received, chunks (each piece's length in bytes), texts (the JSON messages sent
+as text, parsed), closed_by_client, ended); minted is every token it made,
+{token: {made, life}}, and expire_tokens() ends them all at once.
 
     fake = FakeAssemblyAI("test-key-...")
     fake.start()            # fake.url is http://127.0.0.1:<port>
@@ -48,8 +53,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import socket
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from wsproto import ConnectionType, WSConnection
@@ -62,6 +69,7 @@ from wsproto.events import (AcceptConnection, BytesMessage, CloseConnection, Pin
 # not read from the board, so a model the board sends that AssemblyAI does not list is refused
 MODELS = ("assemblyai-stt-3-7-realtime-agent", "assemblyai-stt-3-7-realtime", "universal-3-6-pro")
 QUERY = {"speech_model": ["universal-3-6-pro"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"]}
+TOKEN_QUERY = "token"
 BYTES_PER_MS = 32           # 16 kHz, 16-bit, one channel
 LEAST_MS, MOST_MS = 20, 1000
 
@@ -75,6 +83,7 @@ class FakeAssemblyAI:
         self.server: asyncio.AbstractServer | None = None
         self.checks: list[dict] = []
         self.sessions: list[dict] = []
+        self.minted: dict[str, dict] = {}
         self.reset()
 
     def reset(self) -> None:
@@ -90,11 +99,21 @@ class FakeAssemblyAI:
         self.error_after: tuple[int, int, str] | None = None
         self.checks.clear()
         self.sessions.clear()
+        self.minted.clear()
         self.elsewhere: list[str] = []
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+    def expire_tokens(self) -> None:
+        """Every token made so far is past its life."""
+        for made in self.minted.values():
+            made["life"] = -1
+
+    def _alive(self, token: str | None) -> bool:
+        made = self.minted.get(token or "")
+        return made is not None and time.monotonic() - made["made"] <= made["life"]
 
     # -- running -------------------------------------------------------------
 
@@ -176,7 +195,11 @@ class FakeAssemblyAI:
         if self.check_answer is not None:
             status, answer = self.check_answer, {"detail": "Refused."}
         elif right:
-            status, answer = 200, {"token": "fake-temporary-token", "expires_in_seconds": 10}
+            token = "fake-assemblyai-token-" + secrets.token_hex(12)
+            life = asked.get("expires_in_seconds") if isinstance(asked, dict) else None
+            life = life if isinstance(life, (int, float)) else 60
+            self.minted[token] = {"made": time.monotonic(), "life": life}
+            status, answer = 200, {"token": token, "expires_in_seconds": life}
         else:
             status, answer = 401, {"detail": "Invalid API key."}
         payload = json.dumps(answer).encode()
@@ -194,8 +217,10 @@ class FakeAssemblyAI:
         ws.receive_data(head)
         request = next(e for e in ws.events() if isinstance(e, Request))
         headers = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in request.extra_headers}
-        record = {"key_ok": headers.get("authorization") == self.key, "query": parse_qs(urlsplit(target).query),
-                  "headers": sorted(headers), "audio": bytearray(), "chunks": [], "texts": [],
+        query = parse_qs(urlsplit(target).query)
+        token = query.pop(TOKEN_QUERY, [None])[0]
+        record = {"token_ok": self._alive(token), "key_header": "authorization" in headers or "x-api-key" in headers,
+                  "query": query, "headers": sorted(headers), "audio": bytearray(), "chunks": [], "texts": [],
                   "closed_by_client": False, "ended": False}
         self.sessions.append(record)
         if self.accept_delay:
@@ -214,9 +239,10 @@ class FakeAssemblyAI:
             {"type": "Begin", "id": "00000000-0000-0000-0000-000000000000", "expires_at": 0,
              "configuration": {"model": asked}}))))
         await writer.drain()
-        if not record["key_ok"] or asked not in MODELS or record["query"] != {**QUERY, "speech_model": [asked]}:
-            # as AssemblyAI answers a key it does not take: accepted, then an Error and a close with 1008
-            code, text = (1008, "Unauthorized Connection: Invalid API key") if not record["key_ok"] \
+        if (not record["token_ok"] or record["key_header"] or asked not in MODELS
+                or record["query"] != {**QUERY, "speech_model": [asked]}):
+            # as AssemblyAI answers a token it does not take: accepted, then an Error and a close with 1008
+            code, text = (1008, "Unauthorized Connection: Invalid API key") if not record["token_ok"] \
                 else (3006, "Invalid Message: bad query")
             writer.write(ws.send(TextMessage(data=self._error(code, text).decode())))
             writer.write(ws.send(CloseConnection(code=code, reason="See Error message for details")))

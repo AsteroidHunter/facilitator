@@ -444,6 +444,105 @@ def move_from(old, clone, say=lambda kind, *words: None, statusline=None, restar
     return record
 
 
+# ---- speech keys left in the old folder ----------------------------------------
+# The speech to text keys moved into the app (speech_line.py), so the board takes them out of every copy of its
+# settings file it can find, and the old folder that was moved in is one of those places: its data/settings.json
+# held the keys as the old board kept them. The record above holds the SHA-256 of every file copied, and the
+# 7-day check (find_problems) fails an old folder whose file no longer matches, so a file cleaned here has its
+# new hash written into the record in the same step, and the old folder still goes to the Trash.
+
+def settings_copy(rel):
+    """Whether a path under a board's data/ (relative, with /) is a copy of the settings file: settings.json
+    itself, its temporary file, a copy moved aside as unreadable, or the one in a backup of the whole folder."""
+    parts = rel.split("/")
+    name = parts[-1]
+    if len(parts) == 1:
+        return name == "settings.json" or name == "settings.json.tmp" or name.startswith("settings.json.bad-")
+    return parts[0] == "backups" and name == "settings.json"
+
+
+def scrub_keys(path, keys):
+    """The keys (a list of key texts) taken out of the settings copy at path, written whole beside itself and
+    moved into place with the file's own mode. A copy that reads as settings loses the entries of its speech keys
+    that are one of these keys; whatever else still holds a key as text, such as a copy that is not whole JSON, has
+    the key's text taken out of it. Returns True when the file changed. Never reads a key out: only whether it is
+    there."""
+    keys = [key for key in keys if isinstance(key, str) and key]
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return False
+    needles = []
+    for key in keys:
+        needles += [key.encode(), json.dumps(key)[1:-1].encode()]
+    if not any(needle in raw for needle in needles):
+        return False
+    new = raw
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        doc = None
+    speech = doc.get("speech") if isinstance(doc, dict) else None
+    if isinstance(speech, dict) and isinstance(speech.get("keys"), dict):
+        speech["keys"] = {name: held for name, held in speech["keys"].items() if held not in keys}
+        new = json.dumps(doc, indent=1).encode()
+    for needle in needles:
+        new = new.replace(needle, b"")
+    mode = os.stat(path).st_mode & 0o777
+    temporary = Path(str(path) + ".scrub")
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode | 0o600)
+        with os.fdopen(descriptor, "wb") as f:
+            f.write(new)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+    return True
+
+
+def scrub_old_folder(clone, keys):
+    """The keys taken out of the copies of the settings file in the old folder the record in clone's data/ names,
+    and each cleaned file's new hash written into that record when the file was still the one the record names.
+    A file that had changed since the move, which the check already fails, is cleaned all the same, but its hash
+    in the record is left as it was, so the cleaning never turns a check that fails into one that passes. Returns
+    the relative paths cleaned (empty when there is no record, no old folder any longer, or no key in any copy).
+    A file that cannot be written is left as it was and its hash in the record is not touched."""
+    record_path = Path(clone) / data_folder.DATA_NAME / RECORD
+    record = _json(record_path)
+    if not isinstance(record, dict) or not isinstance(record.get("old"), str) or not isinstance(record.get("files"), dict):
+        return []
+    base = Path(record["old"]) / data_folder.DATA_NAME
+    if not base.is_dir():
+        return []
+    cleaned, rehashed = [], False
+    for rel in sorted(record["files"]):
+        if not settings_copy(rel):
+            continue
+        path = base / rel
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            unchanged = data_folder.file_hash(path) == record["files"][rel]
+            changed = scrub_keys(path, keys)
+        except OSError:
+            continue
+        if changed:
+            cleaned.append(rel)
+            if unchanged:
+                record["files"][rel] = data_folder.file_hash(path)
+                rehashed = True
+    if rehashed:
+        _write_json(record_path, record)
+    return cleaned
+
+
 # ---- the check ----------------------------------------------------------------
 
 def decide(record, problems, now):
