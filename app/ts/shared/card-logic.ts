@@ -5697,6 +5697,8 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   // where the run starts: whatever the cut and its dissolve stand at now, mid
   // run included
   const from = clip.getBoundingClientRect().height;
+  // the foot's own measures for a run, read here, before anything below lays the panel out again
+  const foot = footStart(panel);
   let shadeFrom = answeredShade(panel);
   // an open bubble that showed more below wears its dissolve from the first frame of the cut, so
   // the last line never flashes to full ink when the mask comes off for the run
@@ -5732,6 +5734,10 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   const still = typeof matchMedia === "function" &&
     matchMedia("(prefers-reduced-motion: reduce)").matches;
   const to = clip.getBoundingClientRect().height;
+  // a foot that stands where it stood, within a pixel (a seat at its cap, scrolling inside itself),
+  // moves the band a pixel at most, and the run goes as it always went: read here, where the panel
+  // is laid out at its end
+  if (foot) foot.moves = Math.abs(panel.closest(".pendwrap")!.getBoundingClientRect().top - foot.top) > 1;
   // the room the answer needs under it so the view is never stood past its end,
   // at any frame, most of all at the foot of the run. the view can grow while the
   // run is on, as tall as the window under its top: a press on the phone puts the
@@ -5762,6 +5768,7 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
   if (words && off) words.style.transform = "translate3d(0, " + (-off) + "px, 0)";
   void clip.offsetWidth;   // the start values land untimed
   panel.answSpan = { from, to, band: null };
+  footRun(panel, true, from, to, k, foot);
   panel.classList.add("motion");
   clip.style.height = to / k + "px";
   clip.style.setProperty("--answ-shade", shadeTo);
@@ -5783,6 +5790,7 @@ function openAnswered(panel: AnsweredPanel, open: boolean){
     settleAnswered(panel);
     if (!open) fitAnswered(panel);
     if (seat) trimSlack(seat);
+    footRun(panel, false);
     if (panel.answRoom) panel.answRoom();
     panel.answCut = false;
     sentBands(panel);
@@ -10148,14 +10156,11 @@ function sentGooPath(U: EdgeBox, L: EdgeBox, r: number, k: number, bow: number, 
 }
 
 // the band the answer is cut to at the sent bubbles' top edge: what the page
-// measured, on every frame a bubble opens or is cut back on too. it used to be
-// held at the lower of a run's two ends, so the answer's fade was not drawn
-// again on every frame of the run; but then the fade stood under the seat for
-// the whole of an opening and went up in one frame once the bubble stood open,
-// the white over it growing upward all at once, and came down in one frame as
-// a cut back set off (seen on a recording).
-// following the bubble, the fade rides its top edge the whole way
-// and nothing changes once it has stopped. band is what the page measured;
+// measured, written when it changes. while a bubble opens or is cut back in a
+// large card's foot it is held where the run found it (footRun), and the fade
+// still rides the bubble's top edge the whole way, drawn by the foot itself, so
+// the answer is neither restyled nor drawn again on a frame of the run; the
+// band is written once at the landing. band is what the page measured;
 // what comes back is what it should write. while one bubble falls into the
 // next the seat already stands at its joined height, and the band is held
 // down by the room the falling bubble's head has still to come down (the
@@ -10164,8 +10169,82 @@ function sentGooPath(U: EdgeBox, L: EdgeBox, r: number, k: number, bow: number, 
 function sentBand(el: Partial<CardParts>, band: number){
   const run = el.sentMerge;
   if (run && run.stage === "merge" && run.held) band = Math.round(band + run.held);
+  const foot = el.box && (el.box as FootBox).footRun;
+  // a run whose panel left the foot before it landed (taken off the page mid-run) ends here
+  if (foot && !(el.pendwrap && el.pendwrap.querySelector(".answered.motion"))) footEnd(el.box as FootBox);
+  else if (foot){ footRead(el, foot, band); return foot.band; }
   sentKeepScroll(el, band);
   return band;
+}
+// a waiting bubble opening or cut back in a large card's foot. the answer's fade over the foot is
+// drawn for the run by the foot itself, a strip of the card's colour on its top edge (card-tokens.css,
+// .footrun), so it rides the bubble's top edge with nothing written on any frame. the answer wears
+// only its head fade and a hard cut under the foot, at the lower of the run's two ends (--foot-cut).
+// at the landing the band is written once and the answer's own ramp comes back
+// the band as the card stands before a run, the foot's top edge, the clear air between the band's
+// end and that edge, and the answer's scroll end. read at the head of openAnswered, before the panel
+// is settled or toggled: a cut back's sheet cap applies with the toggle, and the foot read after it
+// stands folded already. none for a card already in a run, which keeps the measures it started with
+function footStart(panel: AnsweredPanel): FootStart | null {
+  if (!sentLane(panel)) return null;
+  const wrap = panel.closest<HTMLElement>(".pendwrap"), box = wrap && (wrap.closest(".box") as FootBox | null);
+  const view = box && box.querySelector<HTMLElement>(".replyview");
+  if (!wrap || !box || !view || box.footRun) return null;
+  const band = parseFloat(box.style.getPropertyValue("--boxband"));
+  if (!(band >= 0)) return null;
+  const top = wrap.getBoundingClientRect().top;
+  return { band, top, moves: false,
+    air: Math.max(0, band - (view.getBoundingClientRect().bottom - top) / sheetScale(view)),
+    end: view.scrollHeight - view.clientHeight };
+}
+function footRun(panel: AnsweredPanel, on: boolean, from?: number, to?: number, k?: number, m?: FootStart | null){
+  if (!on){
+    const box = panel.footBox;
+    if (box && box.footRun && !box.querySelector(".pendwrap .answered.motion")) footEnd(box);
+    return;
+  }
+  if (!sentLane(panel)) return;
+  const wrap = panel.closest<HTMLElement>(".pendwrap"), box = wrap && (wrap.closest(".box") as FootBox | null);
+  const view = box && box.querySelector<HTMLElement>(".replyview");
+  if (!wrap || !box || !view) return;
+  // a bubble whose run starts while another bubble's run goes on (two pressed in turn, a send cutting
+  // back two open ones): the cut was set for the first run alone, and this one can take the foot
+  // below it, so the cut goes down by as much as this run takes the foot down. a run turned back on
+  // its own bubble stays inside the two ends the cut was set for, and leaves it alone
+  if (box.footRun){
+    const drop = (from! - to!) / k!;
+    if (drop > 0 && wrap.querySelector(".answered.motion")){
+      const cut = parseFloat(view.style.getPropertyValue("--foot-cut")) || 0;
+      view.style.setProperty("--foot-cut", Math.max(0, Math.floor(cut - drop)) + "px");
+    }
+    panel.footBox = box;
+    return;
+  }
+  if (!m || !m.moves) return;
+  const band = m.band;
+  const low = Math.floor(Math.min(band, band + (to! - from!) / k!));
+  wrap.style.setProperty("--foot-air", m.air.toFixed(2) + "px");
+  view.style.setProperty("--foot-cut", Math.max(0, low) + "px");
+  box.footRun = { band, end: m.end };
+  panel.footBox = box;
+  box.classList.add("footrun");
+}
+// the run's dress taken off the card: the strip, the cut and the held band, which the next write lets go
+function footEnd(box: FootBox){
+  box.footRun = null;
+  box.classList.remove("footrun");
+  const wrap = box.querySelector<HTMLElement>(".pendwrap"), view = box.querySelector<HTMLElement>(".replyview");
+  if (wrap) wrap.style.removeProperty("--foot-air");
+  if (view) view.style.removeProperty("--foot-cut");
+}
+// a reader at the very end of the answer comes down with a bubble being cut back, as the browser
+// pulled them when the band followed the bubble: the scroll's end is where it would stand with the
+// band at the bubble's top edge on this frame
+function footRead(el: Partial<CardParts>, foot: FootHeld, band: number){
+  const view = el.replyview;
+  if (!view || !sentPanels(el).some(panel => panel.answCut)) return;
+  const end = foot.end - Math.max(0, foot.band - band);
+  if (view.scrollTop > end + .5) view.scrollTop = Math.max(0, end);
 }
 // the answer stands still under the bubbles, whatever they do: it is a thing
 // of its own, and nothing the bubbles do is a reason for it to move (the
