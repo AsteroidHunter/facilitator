@@ -3851,8 +3851,11 @@ function sortedPool(state, held = null){
   const found = sorted.findIndex(b => part(b) !== 0);
   const end = found < 0 ? sorted.length : found;
   const doing = sorted.slice(0, end);
+  // a card with its cluster in Docked, Deferred or Done is one group too, the top card first and
+  // the cards that went with it after it, in the section's own order
+  const rest = sectionGroups(sorted.slice(end), part);
   const kids = questionKids(doing);
-  if (!kids.size) return sorted;
+  if (!kids.size) return rest === null ? sorted : [...doing, ...rest];
   const under = new Map();
   for (const b of doing){
     const parent = kids.get(b.id);
@@ -3886,7 +3889,23 @@ function sortedPool(state, held = null){
   // turns grey. this changes no group's place: that was decided above, from the order as it was
   const green = (k) => queueState(k) === "working" || queueState(sortAs(k)) === "working";
   const lowered = (g) => [g[0], ...g.slice(1).filter(k => !green(k)), ...g.slice(1).filter(green)];
-  return [...groups.sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest)).flatMap(lowered), ...sorted.slice(end)];
+  return [...groups.sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest)).flatMap(lowered), ...(rest ?? sorted.slice(end))];
+}
+// the cards after Doing, each section with its clusters gathered: the top card, then the cards that
+// went with it (questionKids of the section). null when no section has a cluster, so a list with
+// none is returned as it was sorted
+function sectionGroups(after, part){
+  let any = false;
+  const out = [];
+  for (const [n, view] of [[1, "docked"], [2, "deferred"], [3, "done"]]){
+    const pool = after.filter(b => part(b) === n);
+    const kids = questionKids(pool, view);
+    if (!kids.size){ out.push(...pool); continue; }
+    any = true;
+    for (const b of pool)
+      if (!kids.has(b.id)) out.push(b, ...pool.filter(k => kids.get(k.id) === b.id));
+  }
+  return any ? out : null;
 }
 
 // ---- question cards ------------------------------------------------------------
@@ -3908,15 +3927,27 @@ function askedFor(b){
 // on (heldCards) included: the copy kept for a held card feeds the order alone, so a card taken
 // out from under its card stands on its own at once and goes back under at once. the question
 // stays after the reader answers it. Map of the question card's id to the id of the card it hangs under
-function questionKids(doing){
+//
+// view names the section the cards are in. In Doing ("todo") every card hung under a card in the
+// section is part of its cluster; in Docked, Deferred and Done only the cards that went there with
+// the top card are: the section's own time stamp is the mark, which a card moved with its cluster
+// has exactly as the top card has it, and any move of its own makes different (standsTogether,
+// which server.py's _stands_together mirrors line for line, so the pop-up's count is what moves)
+const SECTION_STAMP_OF = { docked: "dockedTs", deferred: "parkedTs", done: "doneTs" };
+function standsTogether(a, b, view){
+  const field = SECTION_STAMP_OF[view];
+  return !field || (!!a[field] && a[field] === b[field]);
+}
+function questionKids(doing, view = "todo"){
   const byId = new Map(doing.map(b => [b.id, b]));
   const kids = new Map();
   for (const b of doing){
     const asks = askedFor(b);
     const parent = asks && asks.to !== b.id ? byId.get(asks.to) : undefined;
-    if (!parent) continue;
+    if (!parent || !standsTogether(b, parent, view)) continue;
     const above = askedFor(parent);
-    if (above && above.to !== parent.id && byId.has(above.to)) continue;
+    const grand = above && above.to !== parent.id ? byId.get(above.to) : undefined;
+    if (grand && standsTogether(parent, grand, view)) continue;
     kids.set(b.id, parent.id);
   }
   return kids;
@@ -3924,8 +3955,8 @@ function questionKids(doing){
 // the rows of a drawn section of Doing that hang under the card above them: the
 // card's id to whether it is the last question under that card and whether it shows
 // as a short row (answered, and not yet taken up by the agent)
-function questionRows(pool){
-  const kids = questionKids(pool);
+function questionRows(pool, view = "todo"){
+  const kids = questionKids(pool, view);
   const rows = new Map();
   pool.forEach((b, i) => {
     const parent = kids.get(b.id);
@@ -3938,6 +3969,19 @@ function questionRows(pool){
       rows.set(b.id, { last: !next || kids.get(next.id) !== parent, short: state === "queued" });
   });
   return rows;
+}
+// the cards that go with a card when it is moved to another section: the cards drawn under it in its own
+// section as the page shows it this moment (holds applied), in the board's order. server.py's
+// _cluster_riders is the same rule, so the pop-up's count is what moves
+function clusterRiders(id){
+  const state = typeof lastState === "undefined" ? null : lastState;
+  const b = state && state.boxes.find(x => x.id === id);
+  if (!state || !b || b.id === "q") return [];
+  const view = cardSection(b);
+  const pool = state.boxes.filter(x => x.project === b.project && x.id !== "q" && viewFilterFor(x, view));
+  const out = [];
+  for (const [kid, parent] of questionKids(pool, view)) if (parent === id) out.push(kid);
+  return out;
 }
 // the node a ticket row stands in the list as: the row itself, or for a question card
 // a .qkid holding it (card-tokens.css draws the step-in and the line). node is the
@@ -10783,7 +10827,13 @@ function flagShown(id, kind){
   return !!(b && b[spec.field]);
 }
 
-function toggleFlag(id, kind){ return setFlag(id, kind, !flagShown(id, kind)); }
+function toggleFlag(id, kind){
+  const want = !flagShown(id, kind);
+  // a card with cards under it asks first before it is put away with them (askClusterMove)
+  const to = want ? FLAG_SECTION_WORDS[kind] : undefined;
+  return to ? askClusterMove(id, to, () => setFlag(id, kind, want)) : setFlag(id, kind, want);
+}
+const FLAG_SECTION_WORDS = { dock: "Docked", park: "Deferred", done: "Done" };
 
 // the section the person has put a card in, as the page shows it this moment: a tap
 // still travelling counts, since flagShown reads it before the board has answered.
@@ -10799,9 +10849,9 @@ function sectionShown(id){
 // already shows, then use the same ordered flag requests as a tap.
 function setCardDestination(id, destination){
   if (destination === "docked"){
-    if (!flagShown(id, "dock")) return setFlag(id, "dock", true);
+    if (!flagShown(id, "dock")) return askClusterMove(id, "Docked", () => setFlag(id, "dock", true));
   } else if (destination === "deferred"){
-    if (!flagShown(id, "park")) return setFlag(id, "park", true);
+    if (!flagShown(id, "park")) return askClusterMove(id, "Deferred", () => setFlag(id, "park", true));
   } else if (destination === "doing"){
     const docked = flagShown(id, "dock"), parked = flagShown(id, "park"), done = flagShown(id, "done");
     if (docked) setFlag(id, "dock", false);
@@ -10984,6 +11034,7 @@ function setFlag(id, kind, want){
   const spec = flagSpec(kind);
   const key = flagKey(id, kind);
   const hold = flagHolds[key] || (flagHolds[key] = { id, kind, truth: null, boxRef: null, sending: 0 });
+  holdRiders(hold);
   hold.want = want;
   hold.owed = true;           // said on screen, not yet said to the board
   hold.until = Date.now() + FLAG_HOLD_MS;
@@ -11180,6 +11231,23 @@ function dropFlag(key){
     hold.boxRef.parked = hold.truth.parked;
     hold.boxRef.done = hold.truth.done;
     hold.boxRef.state = hold.truth.state;
+    if (hold.riders?.length){
+      hold.boxRef.dockedTs = hold.truth.dockedTs;
+      hold.boxRef.parkedTs = hold.truth.parkedTs;
+      hold.boxRef.doneTs = hold.truth.doneTs;
+    }
+  }
+  // the cards that went with it go back as it does: to what the board last said of each
+  for (const r of hold.riders || []){
+    if (!r.boxRef || !r.truth) continue;
+    cardsWritten++;
+    r.boxRef.docked = r.truth.docked;
+    r.boxRef.parked = r.truth.parked;
+    r.boxRef.done = r.truth.done;
+    r.boxRef.state = r.truth.state;
+    r.boxRef.dockedTs = r.truth.dockedTs;
+    r.boxRef.parkedTs = r.truth.parkedTs;
+    r.boxRef.doneTs = r.truth.doneTs;
   }
   delete flagHolds[key];
   const el = els[hold.id];
@@ -11214,7 +11282,13 @@ function holdFlagsPass(state, asked){
     // carries no word about this card at all, and a hold may never be judged
     // by a word its reading did not bring
     const fresh = hold.boxRef !== seen;
-    if (fresh) hold.truth = { docked: seen.docked, parked: seen.parked, done: seen.done, state: seen.state };
+    const rs = hold.riders || [];
+    if (fresh) hold.truth = rs.length ? { ...flagTruthOf(seen), ...stampsOf(seen) } : flagTruthOf(seen);
+    // the cards that went with it: each read as the board has it, once, as the card is
+    for (const r of rs){
+      const rseen = state.boxes.find(x => x.id === r.id);
+      if (rseen && r.boxRef !== rseen) r.truth = { ...flagTruthOf(rseen), ...stampsOf(rseen) };
+    }
     if (fresh && !flagBusy(hold) && asked >= hold.guard){
       if (hold.truth[spec.field] === hold.want){ dropFlag(key); continue; }   // the board agrees
       // the board had this tap and something newer has changed the card since:
@@ -11233,8 +11307,36 @@ function holdFlagsPass(state, asked){
     // mask; painting an unmasked card must not invent a different work state.
     const live = hold.truth && !["done", "parked"].includes(hold.truth.state) ? hold.truth.state : null;
     b.state = cardState({ ...b, state: !b.done && !b.parked ? live : null });
+    // a cluster is drawn together in its section by one shared stamp (standsTogether): the tap's own
+    // moment stands in for the one the board will write, on the card and the cards that go with it
+    const stamp = FLAG_STAMPS[hold.kind];
+    if (rs.length && hold.want && stamp) b[stamp] = hold.at;
     hold.boxRef = b;
+    for (const r of rs){
+      const rseen = state.boxes.find(x => x.id === r.id);
+      if (!rseen) continue;
+      const rb = cardWrite(state, rseen);
+      rb[spec.field] = hold.want;
+      if (hold.want) for (const other of Object.values(FLAG_KINDS)){
+        if (other !== spec) rb[other.field] = false;
+      }
+      const rlive = r.truth && !["done", "parked"].includes(r.truth.state) ? r.truth.state : null;
+      rb.state = cardState({ ...rb, state: !rb.done && !rb.parked ? rlive : null });
+      if (hold.want && stamp) rb[stamp] = hold.at;
+      r.boxRef = rb;
+    }
   }
+}
+function flagTruthOf(b){ return { docked: b.docked, parked: b.parked, done: b.done, state: b.state }; }
+function stampsOf(b){ return { dockedTs: b.dockedTs, parkedTs: b.parkedTs, doneTs: b.doneTs }; }
+const FLAG_STAMPS = { dock: "dockedTs", park: "parkedTs", done: "doneTs" };
+// the cards drawn under a card that is being moved, as the page shows it now (clusterRiders), kept on
+// its hold so the press paints them with it and a move the board refuses gives them back with it
+function holdRiders(hold){
+  const had = hold.riders || [];
+  const fresh = clusterRiders(hold.id).filter(r => !had.some(x => x.id === r)).map(r => ({ id: r, truth: null, boxRef: null }));
+  hold.riders = [...had, ...fresh];
+  if (hold.riders.length && !hold.at) hold.at = serverNow() || Date.now() / 1000;
 }
 
 // ---- a card kept grey from the press of a send ---------------------------------------
@@ -11349,14 +11451,19 @@ function closeCardUrl(id){
 // reading after the close, or a tab press, which draw them whole: a full Done
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
-async function closeCardNow(id, send){
+function closeCardNow(id, send){
   id = standReal(id);
-  if (standHold(id, "close", [])) return;   // the card is not made yet: closed once it is
+  if (standHold(id, "close", [])) return Promise.resolve();   // the card is not made yet: closed once it is
+  // a card with cards under it asks first (askClusterMove); the press is the answer yes
+  return askClusterMove(id, "Done", () => closeCardGo(id, send));
+}
+async function closeCardGo(id, send){
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");
   flagHolds[key] = { id, kind: "done", want: true, owed: true, sending: tap, guard: Infinity,
                      until: Date.now() + FLAG_HOLD_MS, basis: 0, settled: false, truth: null, boxRef: null, timer: null };
+  holdRiders(flagHolds[key]);
   flagNote(id, "");
   paintFlag(id, spec, true, true);
   tikShownOnly = true;
@@ -11427,17 +11534,20 @@ function pinnedPool(state, pool){
   return (pool || poolOf(state, true)).filter(pinnedCard).sort((a, b) => pinnedAt(a) - pinnedAt(b));
 }
 // the question cards of Doing that hang under a pinned card, which go to the strip with it and
-// stand under it there as they stand under it in Doing: the same cards questionKids finds, with
-// its one-level rule, among the cards of pool that are in Doing (only Doing draws a question card
-// stepped in). a question card pinned itself is a row of the strip of its own, in its place in the
+// stand under it there as they stand under it in its section: the same cards questionKids finds,
+// with its one-level rule, among the cards of pool in the pinned card's own section. a question card pinned itself is a row of the strip of its own, in its place in the
 // pins, and is not one of these. Map of the question card's id to the id of the card it hangs under
 function pinnedKids(pool){
   const under = new Map();
   if (!pool.some(pinnedCard)) return under;
-  const doing = pool.filter(b => viewFilterFor(b, "todo"));
-  const byId = new Map(doing.map(b => [b.id, b]));
-  for (const [kid, parent] of questionKids(doing))
-    if (pinnedCard(byId.get(parent)) && !pinnedCard(byId.get(kid))) under.set(kid, parent);
+  // the pinned card's own section: a docked pinned card keeps its cluster under it in the strip too
+  // (a card in Done is never pinned)
+  for (const view of ["todo", "docked", "deferred"]){
+    const section = pool.filter(b => viewFilterFor(b, view));
+    const byId = new Map(section.map(b => [b.id, b]));
+    for (const [kid, parent] of questionKids(section, view))
+      if (pinnedCard(byId.get(parent)) && !pinnedCard(byId.get(kid))) under.set(kid, parent);
+  }
   return under;
 }
 // the strip as the pages draw it: the pinned cards in the order they were pinned (pinnedPool),
@@ -17463,32 +17573,42 @@ const PHONE_ASK_WORDS = {
 // yes. keys stay in the pop-up: Escape is Not now, Enter is Open installer (an Enter a held key repeats, or typed into
 // the Not now button, is not), and nothing reaches the board behind it; focus cannot wander onto the board behind it
 function phoneAsk(host){
-  const veil = h("div", "qn-veil sp-veil up-veil");
+  return askBox(host, { id: "pa", title: PHONE_ASK_WORDS.title, text: PHONE_ASK_WORDS.text, line: PHONE_ASK_WORDS.line,
+                        no: PHONE_ASK_WORDS.no, yes: PHONE_ASK_WORDS.yes });
+}
+// the update box's yes or no pop-up, shared by the phone's setup question and the question before a card is moved
+// with the cards under it (askClusterMove): the veil, the white glass box, a title, an optional explanation, the
+// question line and the two buttons. ids come from the prefix. outside: a click or tap on the veil itself, outside
+// the box, is No. plainEnter: Enter with Control, Command, Option or Shift is swallowed, not Yes
+function askBox(host, opts){
+  const veil = h("div", "qn-veil sp-veil up-veil" + (opts.veil ? " " + opts.veil : ""));
   veil.setAttribute("aria-hidden", "true");
   // the box fades in and out with its veil, as the settings page does (.pa-box in card-tokens.css)
-  const box = h("div", "qn-glass up-box pa-box");
+  const box = h("div", "qn-glass up-box pa-box" + (opts.box ? " " + opts.box : ""));
   box.setAttribute("role", "alertdialog");
   box.setAttribute("aria-modal", "true");
-  box.setAttribute("aria-labelledby", "patitle");
-  box.setAttribute("aria-describedby", "patext");
+  box.setAttribute("aria-labelledby", opts.id + "title");
+  box.setAttribute("aria-describedby", opts.id + (opts.text ? "text" : "line"));
   // no button holds the focus when the pop-up comes up, as in the update box: a key typed into a card just then
   // must not answer it
   box.tabIndex = -1;
-  const title = h("div", "up-title", PHONE_ASK_WORDS.title);
-  title.id = "patitle";
-  const text = h("p", "up-line", PHONE_ASK_WORDS.text);
-  text.id = "patext";
-  const line = h("p", "up-line pa-question", PHONE_ASK_WORDS.line);
+  const title = h("div", "up-title", opts.title);
+  title.id = opts.id + "title";
+  const text = opts.text ? h("p", "up-line", opts.text) : null;
+  if (text) text.id = opts.id + "text";
+  const line = h("p", "up-line pa-question", opts.line);
+  if (!text) line.id = opts.id + "line";
   const row = h("div", "up-row");
-  const no = h("button", "up-later", PHONE_ASK_WORDS.no);
+  const no = h("button", "up-later", opts.no);
   no.type = "button";
-  const yes = h("button", "qn-glass up-yes", PHONE_ASK_WORDS.yes);
+  const yes = h("button", "qn-glass up-yes", opts.yes);
   yes.type = "button";
   row.append(no, yes);
-  box.append(title, text, line, row);
+  if (text) box.append(title, text, line, row);
+  else box.append(title, line, row);
   veil.appendChild(box);
   host.appendChild(veil);
-  let shown = false, back = null, onYes = () => {};
+  let shown = false, back = null, onYes = () => {}, onNo = () => {};
   function shut(){
     shown = false;
     veil.classList.remove("open");
@@ -17497,12 +17617,13 @@ function phoneAsk(host){
     back = null;
     if (to && to.isConnected && typeof (to).focus === "function") (to).focus({ preventScroll: true });
   }
-  no.addEventListener("click", () => { if (shown) shut(); });
+  no.addEventListener("click", () => { if (!shown) return; shut(); onNo(); });
   yes.addEventListener("click", () => {
     if (!shown) return;
     shut();
     onYes();
   });
+  if (opts.outside) veil.addEventListener("click", e => { if (e.target === veil) no.click(); });
   veil.addEventListener("keydown", e => {
     e.stopPropagation();
     if (imeKey(e)) return;
@@ -17511,6 +17632,7 @@ function phoneAsk(host){
       no.click();
     } else if (e.key === "Enter" && !e.repeat && e.target !== no){
       e.preventDefault();
+      if (opts.plainEnter && (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
       yes.click();
     }
   });
@@ -17519,10 +17641,11 @@ function phoneAsk(host){
     box.focus({ preventScroll: true });
   });
   return {
-    show(answer){
+    show(answer, refused){
       if (shown) return;
       shown = true;
       onYes = answer;
+      onNo = refused || (() => {});
       back = document.activeElement;
       // the pop-up is built at the first press, just before this: its closed look is drawn first, so that its first opening fades in
       // as every later one does, and is not put up whole in one frame
@@ -17531,9 +17654,38 @@ function phoneAsk(host){
       veil.setAttribute("aria-hidden", "false");
       box.focus({ preventScroll: true });
     },
+    retitle(words){ title.textContent = words; },
     shown: () => shown,
     root: veil,
   };
+}
+
+// ---- the question before a card is moved with the cards under it -----------------------------
+// a card with cards drawn under it (clusterRiders) takes them along when a person puts it in Docked, Deferred or
+// Done (server.py "cluster moves"), so the person is asked first, in the update box's own glass: "{Title} and {N}
+// nested cards will be moved to {Section}." Are you sure? No, Yes. Yes or Enter moves once; No, Escape or a tap
+// outside moves nothing. A card with none moves at once, as it always did; a second call while the question is up
+// does nothing. The board's keys are off while it is up (clusterAskUp)
+const CLUSTER_ASK_WORDS = { line: "Are you sure?", no: "No", yes: "Yes" };
+function clusterAskWords(title, count, section){
+  return (title || "This card") + " and " + count + " nested " + (count === 1 ? "card" : "cards") +
+    " will be moved to " + section + ".";
+}
+let clusterAsk = null;
+function clusterAskUp(){ return !!clusterAsk && clusterAsk.shown(); }
+// resolves when the question is answered: after the move on yes, at once on no
+function askClusterMove(id, section, go){
+  const riders = clusterRiders(id);
+  if (!riders.length) return go();
+  if (clusterAskUp()) return Promise.resolve();
+  if (!clusterAsk){
+    clusterAsk = askBox(document.body, { id: "cm", title: "", line: CLUSTER_ASK_WORDS.line, no: CLUSTER_ASK_WORDS.no,
+                                         yes: CLUSTER_ASK_WORDS.yes, veil: "cm-veil", box: "cm-box", outside: true, plainEnter: true });
+  }
+  const b = lastState?.boxes.find(x => x.id === id);
+  clusterAsk.retitle(clusterAskWords(omniCardTitle(b?.title), riders.length, section));
+  const ask = clusterAsk;
+  return new Promise(done => ask.show(() => done(go()), () => done(undefined)));
 }
 
 function phoneSetupItems(opts){

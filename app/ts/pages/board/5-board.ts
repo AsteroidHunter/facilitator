@@ -1642,7 +1642,7 @@ function onBoardPage(state?: BoardReading){
 }
 // whether the board's own keys are live: a blank page has no cards to walk,
 // and the confirmation window owns the keyboard while it is up
-function boardKeysLive(){ return !pageWarn && !pageMenu && !setOpen && !homeOpen && onBoardPage(); }
+function boardKeysLive(){ return !pageWarn && !pageMenu && !setOpen && !homeOpen && onBoardPage() && !clusterAskUp(); }
 
 async function addPage(){
   if (!projectReady || draft || activeProject === DRAFT || pageBusy) return;
@@ -8590,7 +8590,7 @@ function miniSectionMove(e: KeyboardEvent, section: string){
   if (b?.bucket !== "meta") return;
   e.preventDefault(); e.stopPropagation();
   sectionKeyMove(miniId!, section, miniEls[miniId!], id =>
-    fetch(closeCardUrl(id), { method: "POST" }).then(() => poll()).catch(() => {}));
+    askClusterMove(id, "Done", () => fetch(closeCardUrl(id), { method: "POST" }).then(() => poll()).catch(() => {})));
 }
 
 // capture, so the mini subset never reaches the board's own handling. the small
@@ -8645,8 +8645,12 @@ function renderMiniCards(state: BoardReading){
       x.addEventListener("click", async e => {
         e.stopPropagation();
         if (chipOff(x)) return;   // the cross stands faded on a card already in Done
-        await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
-        poll();
+        // a card with cards under it asks first (askClusterMove); the small card lists Doing alone
+        // and draws no nesting, so it keeps its plain post
+        await askClusterMove(b.id, "Done", async () => {
+          await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
+          poll();
+        });
       });
       const reply = h("div", "mreply cardmd");
       // the seat for the panel of what the reply under it was given, the large
@@ -8931,7 +8935,7 @@ function carouselRow(state: BoardReading){
 // under the card it asks about, with the line (card-tokens.css); the wrapper is
 // the pane's child, with the card's data-id, so the glide below moves it whole
 function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string){
-  const shape = view === "todo" ? questionRows(pool) : null;
+  const shape = questionRows(pool, view);
   paintRows(pane, pool, view, view + "|" + selectedTask, shape, false, view === curView());
 }
 // the rows of a section or of the pinned strip, kept by card (as the phone's list keeps
@@ -11474,7 +11478,7 @@ const updates = updateView(document.body, {
   // holding the window covers it too: its page has the keys and the screen, and the box
   // would stand inert behind it
   covered: () => restart.root.classList.contains("on") || restart.reloading()
-    || !!document.querySelector(".qn-veil.open:not(.up-veil)") || !!window.macPhoneHost?.active(),
+    || !!document.querySelector(".qn-veil.open:not(.up-veil), .cm-veil.open") || !!window.macPhoneHost?.active(),
   // Restart now is the app's: only its window has the bridge
   ...(window.facilitatorApp ? { restart: () => window.facilitatorApp!.restartForUpdate() } : {}),
 });

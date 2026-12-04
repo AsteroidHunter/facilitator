@@ -1098,6 +1098,17 @@ interface FlagTruth {
   parked: boolean | undefined;
   done: boolean | undefined;
   state: CardShownState | null | undefined;
+  // the section stamps, kept only while cards go with the card (FlagHold riders)
+  dockedTs?: number | undefined;
+  parkedTs?: number | undefined;
+  doneTs?: number | undefined;
+}
+// a card that goes with the tapped card to its section: what the board last said of it and the copy the
+// hold wrote into
+interface FlagRider {
+  id: string;
+  truth: FlagTruth | null;
+  boxRef: StateCard | null;
 }
 // a tap on one of a card's flags this page stands behind until the board answers it
 // (flagHolds, setFlag): the card and the flag, the board's last word on it and the card
@@ -1119,6 +1130,10 @@ interface FlagHold {
   settled?: boolean;
   timer?: number | null;
   guard?: number;
+  // the cards drawn under the tapped card, which move with it (clusterRiders), and the tap's moment,
+  // their shared stamp on screen until the board's own comes
+  riders?: FlagRider[];
+  at?: number;
 }
 // the grey a send gives its card, kept from the press until the board's own word can be had (sendHolds):
 // the card, the sends of this page still out for it by operation id, the moment the board last confirmed
@@ -1567,9 +1582,16 @@ interface PhoneSetupItemsApi {
   asking(): boolean;
   asked(): boolean;
 }
+// what askBox builds (card-logic.ts): ids come from id; text is the optional explanation line; veil and box add
+// classes; outside makes a tap on the veil No; plainEnter makes an Enter with a modifier no answer
+interface AskBoxOptions {
+  id: string; title: string; text?: string; line: string; no: string; yes: string;
+  veil?: string; box?: string; outside?: boolean; plainEnter?: boolean;
+}
 // the question's pop-up (phoneAsk): show(yes) puts it up, and yes is called when the person says yes
 interface PhoneAskApi {
-  show(yes: () => void): void;
+  show(yes: () => void, no?: () => void): void;
+  retitle?(words: string): void;
   shown(): boolean;
   root: HTMLElement;
 }

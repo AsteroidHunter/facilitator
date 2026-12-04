@@ -2913,7 +2913,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, touch: ()
   let kept = phonePanes.get(pane);
   if (!kept){ kept = { rows: new Map(), none: null }; phonePanes.set(pane, kept); }
   const rows = kept.rows;
-  const shape = view === "todo" ? questionRows(pool) : null;
+  const shape = questionRows(pool, view);
   let keep: number | null = null, spin = false;
   // rows come and go and change places, and the scroll position stays where it was
   const shift = () => { touch(); if (keep == null) keep = pane.scrollTop; };
