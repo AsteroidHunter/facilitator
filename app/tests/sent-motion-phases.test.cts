@@ -857,6 +857,17 @@ test("a seat whose size changes while the flight is carried is met by handing it
   near(edges(s).height, BUBBLE.height + 30, "the flight did not land on the grown seat's height", 1e-6);
 });
 
+test("a typing row whose sides move on their own carries nothing sideways and hands nothing over again", () => {
+  // as the keyboard goes the phone lays its buttons out beside the row again,
+  // and the row's left moves while the card and the seat stay where they are
+  const s = flyFirst();
+  s.frame(FIRST);
+  box(s.el.ta, { ...FIELD, left: FIELD.left + 35.5, width: FIELD.width - 35.5 });
+  s.frame(50);
+  assert.deepEqual(carriedBy(s), { x: 0, y: 0 }, "the row's own sideways move carried the flight");
+  assert.equal(handed(s.shell()!), 6, "the row's own sideways move handed the flight over again");
+});
+
 test("the shift is on whole device pixels, so the box stays on them", () => {
   const s = flyFirst("chromium", 2);
   s.frame(FIRST);

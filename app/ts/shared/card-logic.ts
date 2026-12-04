@@ -7700,27 +7700,28 @@ function armSentMotion(el: Partial<CardParts>){
       // how long the flight runs: its own length, or until a swap begun late
       // in it has eased in
       let end = SENT_FLIGHT_MS;
-      // The flight starts on the typing row, so it is carried wherever the row
-      // goes: when the card's foot slides as the keyboard goes, the row, the
+      // The flight starts on the typing row, so it is carried up and down with
+      // the row: when the card's foot slides as the keyboard goes, the row, the
       // seat and the whole flight move together by one shift, written when it
-      // changes, and nothing is worked out again. The row is read by its left
-      // and its foot, which stays put as an emptied row falls back to one line;
-      // the shift is on whole device pixels, so the box stays on them. A seat
-      // that moves while the row stands (a tray over the row closing, a seat
-      // grown or reworded) is met by handing the flight over again, from the
-      // same start. The seat is weighed less the shift, so the shift is kept
-      // through a hand-over
-      const lift = { x:0, y:0 };
-      const rowAt = () => {
+      // changes, and nothing is worked out again. The row is read by its foot,
+      // which stays put as an emptied row falls back to one line; its sides
+      // move on their own as the keyboard goes, so it carries nothing
+      // sideways. The shift is on whole device pixels, so the box stays on
+      // them. A seat that moves any other way (a tray over the row closing, a
+      // seat grown, moved sideways or reworded) is met by handing the flight
+      // over again, from the same start. The seat is weighed less the shift,
+      // so the shift is kept through a hand-over
+      let lift = 0;
+      const footAt = () => {
         if (!source.isConnected) return null;
         const r = source.getBoundingClientRect();
-        return r.width || r.height ? { x:r.left, y:r.bottom } : null;
+        return r.width || r.height ? r.bottom : null;
       };
-      const rowFrom = rowAt();
+      const footFrom = footAt();
       const onPixel: (v: number) => number = v => dpr ? Math.round(v * dpr) / dpr : v;
       const seatNow = (): ViewBox => {
         const now = target!.getBoundingClientRect();
-        return { left:now.left - lift.x, top:now.top - lift.y, width:now.width, height:now.height };
+        return { left:now.left, top:now.top - lift, width:now.width, height:now.height };
       };
       // the whole flight handed to the browser on that seat: each layer's
       // transform at as few moments as keep every edge, the words' place and
@@ -7770,13 +7771,12 @@ function armSentMotion(el: Partial<CardParts>){
       // nothing is handed over again while the seat stands where the flight is
       // going
       const follow: (ms: number) => void = ms => {
-        const row = rowAt();
-        if (row && rowFrom){
-          const x = onPixel(row.x - rowFrom.x), y = onPixel(row.y - rowFrom.y);
-          if (Math.abs(x - lift.x) > .01 || Math.abs(y - lift.y) > .01){
-            lift.x = x;
-            lift.y = y;
-            view.style.transform = x || y ? sentShift([x, y]) : "";
+        const foot = footAt();
+        if (foot !== null && footFrom !== null){
+          const y = onPixel(foot - footFrom);
+          if (Math.abs(y - lift) > .01){
+            lift = y;
+            view.style.transform = y ? sentShift([0, y]) : "";
             cut();
           }
         }
