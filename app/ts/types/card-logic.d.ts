@@ -1961,6 +1961,7 @@ interface NoticeAsk {
 interface NoticeShown extends NoticeAsk {
   wrap: HTMLElement;
   box: HTMLElement;
+  stay: number;
   timer: number;
   gone: number;
   leaving: boolean;

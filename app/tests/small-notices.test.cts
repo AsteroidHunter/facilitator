@@ -51,6 +51,8 @@ function page(phone: boolean, cardRect?: { left: number; top: number; width: num
     Object.defineProperty(box, "innerHTML", { get: () => "", set(html: string) {
       box.children = [];
       const words = make("span"); words.className = "nttx"; words.parent = box; box.children.push(words);
+      // its words take as many lines as the fixture says, each 16.56 px (12 px at 1.38)
+      Object.defineProperty(words, "offsetHeight", { get: () => sizes.lines * 16.56 });
       void html;
     } });
     made.push(box);
@@ -65,7 +67,7 @@ function page(phone: boolean, cardRect?: { left: number; top: number; width: num
   const layerHost = phone ? parent : body;
   const card = cardRect ? make("main") : null;
   if (card && cardRect) card.rect = { ...cardRect, right: cardRect.left + cardRect.width, bottom: cardRect.top + cardRect.height };
-  const sizes = { width: 285.4, height: 31.4 };
+  const sizes = { width: 285.4, height: 31.4, lines: 1 };
   const document = {
     createElement: (tag: string) => {
       const el = make(tag);
@@ -81,7 +83,7 @@ function page(phone: boolean, cardRect?: { left: number; top: number; width: num
   const ctx: any = vm.createContext({
     document, console, setTimeout: (fn: () => void, ms = 0) => { const id = next++; timers.set(id, { at: now + ms, fn }); return id; },
     clearTimeout: (id: number) => { timers.delete(id); },
-    getComputedStyle: () => ({ borderTopLeftRadius: "12px" }),
+    getComputedStyle: () => ({ borderTopLeftRadius: "12px", lineHeight: "16.56px" }),
     openReport: () => null,
   });
   vm.runInContext(source("card-logic.js"), ctx);
@@ -330,4 +332,31 @@ test("a long notice, or one with the Report to developer button, stays 3.5 s; ev
   const shortNow = r.standing();
   r.advance(280 + 2000 + 1);
   assert.equal(shortNow[0].box.animations.length, 1, "a short one fades after 2 s, on the phone too");
+});
+
+test("ten words or fewer that wrap onto a second line where they stand stay 3.5 s, and on one line 2 s", () => {
+  const text = "Screenshot 2026-12-03 at 10.42.11 AM.png: Upload failed. Please try again.";
+  const p = page(true);
+  assert.equal(p.ctx.noticeStay({ text }), 2000, "ten words, no line break: short by its words alone");
+  p.sizes.lines = 2;
+  p.ctx.showNotice(text);
+  const now = p.standing();
+  p.advance(280 + 3500 - 1);
+  assert.equal(now[0].box.animations.length, 0, "two lines as drawn: still standing a moment before 3.5 s are over");
+  p.advance(2);
+  assert.equal(now[0].box.animations.length, 1, "fading once they are");
+  p.advance(300);
+  p.ctx.showNotice(text);
+  p.advance(1000);
+  p.ctx.showNotice(text);
+  const again = p.standing();
+  p.advance(3499);
+  assert.equal(again[0].box.animations.length, 0, "the same wrapped words again are given 3.5 s again");
+  p.advance(2);
+  assert.equal(again[0].box.animations.length, 1);
+  const q = page(false);
+  q.ctx.showNotice(text);
+  const one = q.standing();
+  q.advance(280 + 2000 + 1);
+  assert.equal(one[0].box.animations.length, 1, "on one line it fades after 2 s");
 });

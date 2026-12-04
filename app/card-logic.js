@@ -14415,7 +14415,8 @@ function noticeBox(ask) {
   return box;
 }
 // how long a notice stands: longer for one with a Report to developer button, one that takes
-// more than one line and one of more than ten words, which need more than two seconds to read
+// more than one line and one of more than ten words, which need more than two seconds to read.
+// this is the rule by its words alone; noticeEnter also counts a line that wraps as drawn
 function noticeStay(ask) {
   const words = ask.text.trim().split(/\s+/).length;
   return ask.report || ask.text.includes("\n") || words > NOTICE_LONG_WORDS ? NOTICE_STAY_LONG_MS : NOTICE_STAY_MS;
@@ -14434,6 +14435,9 @@ function noticeEnter(ask){
   const widest = phone && dockBox ? Math.min(NOTICE_WIDEST, dockBox.width) : NOTICE_WIDEST;
   box.style.maxWidth = widest + "px";
   const w = box.offsetWidth, h = box.offsetHeight;
+  // words that wrap onto a second line in the width they have here are a long notice too
+  const words = box.querySelector(".nttx");
+  const stay = words.offsetHeight > parseFloat(getComputedStyle(words).lineHeight) * 1.5 ? NOTICE_STAY_LONG_MS : noticeStay(ask);
   // on the phone both bottom corners are rounder, never more than the height leaves under the top ones
   if (phone){
     const top = parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0;
@@ -14459,13 +14463,13 @@ function noticeEnter(ask){
   x = Math.max(4, Math.min(x, frame.width - 4 - w));
   wrap.style.left = x + "px";
   wrap.style.top = y + "px";
-  const now = { ...ask, wrap, box, timer: 0, gone: 0, leaving: false };
+  const now = { ...ask, wrap, box, stay, timer: 0, gone: 0, leaving: false };
   noticeNow = now;
   noticeDock(true);
   // it rises straight up from under the window's foot, and nothing else moves
   const travel = frame.height - y + 20;
   wrap.animate([{ transform: "translateY(" + travel + "px)" }, { transform: "translateY(0)" }], { duration: NOTICE_MS, easing: NOTICE_EASE_IN });
-  now.timer = setTimeout(() => noticeLeave(now), noticeStay(ask) + NOTICE_MS);
+  now.timer = setTimeout(() => noticeLeave(now), stay + NOTICE_MS);
 }
 function noticeLeave(now){
   if (noticeNow !== now || now.leaving) return;
@@ -14492,7 +14496,7 @@ function showNotice(text, opts = {}){
   if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !noticeNext){
     const now = noticeNow;
     clearTimeout(now.timer);
-    now.timer = setTimeout(() => noticeLeave(now), noticeStay(now));
+    now.timer = setTimeout(() => noticeLeave(now), now.stay);
     return;
   }
   noticeNext = ask;
