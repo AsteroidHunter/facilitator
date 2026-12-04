@@ -44,7 +44,10 @@ const fontSize = (font: string) => {
   return m[1];
 };
 // "calc(27px * var(--ts))", "calc(21.6 * var(--u) * var(--ts))" or "15px": its pixels at a text size of 1
+// the title's pixels are the shared sheet's token (--card-title-px), which the Mac and the onboarding read
+const TITLE_PX = SHEET.match(/--card-title-px:\s*([\d.]+px)/)![1];
 const pixels = (size: string) => {
+  size = size.replace("var(--card-title-px)", TITLE_PX);
   const m = size.match(/^(?:calc\(\s*)?([\d.]+)(?:px)?\b/);
   assert.ok(m, `no pixels in ${size}`);
   return parseFloat(m[1]);
@@ -67,38 +70,41 @@ test("the shared sheet sizes each heading level off the title and never under it
 
 // each page's open card: the title's size as its rule draws it, the words' size,
 // and the shares the page names
+// a size written as var(--reply-size) is the one the page names on its root
+const settled = (css: string, size: string) => size === "var(--reply-size)" ? css.match(/--reply-size:\s*([^;}]+)/)![1].trim() : size;
 const PAGES = {
   mac: {
     named: named(MAC, ":root"),
     title: fontSize(rule(MAC, "body.focus .box.sel .title").font),
-    words: rule(MAC, "body.focus .box.sel .reply")["font-size"],
+    words: settled(MAC, rule(MAC, "body.focus .box.sel .reply")["font-size"]),
   },
   phone: {
     named: named(PHONE, ":root, #page, #projmenu"),
     title: fontSize(rule(PHONE, ".title").font),
-    words: rule(PHONE, ".reply")["font-size"],
+    words: settled(PHONE, rule(PHONE, ".reply")["font-size"]),
   },
   onboarding: {
     named: named(ONBOARDING, ":root"),
     title: fontSize(rule(ONBOARDING, "body.focus .box.sel .title").font),
-    words: rule(ONBOARDING, "body.focus .box.sel .reply")["font-size"],
+    words: settled(ONBOARDING, rule(ONBOARDING, "body.focus .box.sel .reply")["font-size"]),
   },
 };
 
 test("each page names its title's size as the title's own rule draws it", () => {
   for (const [name, page] of Object.entries(PAGES)) assert.equal(page.named.title, page.title, name);
-  assert.equal(PAGES.mac.title, "calc(27px * var(--ts))");
+  assert.equal(PAGES.mac.title, "calc(var(--card-title-px) * var(--ts))");
   assert.equal(PAGES.phone.title, "calc(21.6 * var(--u) * var(--ts))");
   // the phone's unit is set on #page and #projmenu, so the size is named on each of them
   assert.match(PHONE, /#page, #projmenu\{\s*--u:calc\(1px \* var\(--rest\)\)/);
   // the small card's title is its own, and its headings are sized off it
   assert.equal(named(MAC, "#magic2").title, fontSize(rule(MAC, "#magic2 .mtitle").font));
-  // the onboarding draws the Mac's card and takes the Mac's shares; its title stays at its own 30px, which
-  // its Tab hint (a 12px drop to the middle of a 37.5px line) is set against
+  // the onboarding draws the Mac's card and takes the Mac's shares and the Mac's title, both from the
+  // shared sheet's token (its Tab hint, a 10px drop to the middle of a 33.75px line, is set against that)
   const { title: macTitle, ...macShares } = PAGES.mac.named;
   const { title: onboardingTitle, ...onboardingShares } = PAGES.onboarding.named;
   assert.deepEqual(onboardingShares, macShares);
-  assert.equal(pixels(onboardingTitle), 30);
+  assert.equal(onboardingTitle, macTitle);
+  assert.equal(pixels(onboardingTitle), 27);
   assert.equal(pixels(macTitle), 27);
 });
 

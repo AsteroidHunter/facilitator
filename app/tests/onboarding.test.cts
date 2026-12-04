@@ -752,7 +752,7 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   assert.ok(ONBOARDING.includes('height: seat.height + "px", visibility: "" });\n  }'));
   // its tickets are the board's: no edge, 8px corners, regular 15px titles with the open one semibold, and the lift
   assert.match(ONBOARDING, /\.trow\{[^}]*border:var\(--edge\) solid transparent; border-radius:8px;/);
-  assert.match(ONBOARDING, /\.ttl\{flex:1; min-width:0; font:400 15px\/1\.3 var\(--sans\)/);
+  assert.match(ONBOARDING, /\.ttl\{flex:1; min-width:0; font:400 calc\(15px \* var\(--ts\)\)\/1\.3 var\(--sans\)/);
   assert.match(ONBOARDING, /\.trow\.on \.ttl\{font-weight:600\}/);
   assert.match(ONBOARDING, /\.trow\.on\{[^}]*box-shadow:var\(--lift\)/);
   // a plain lossy WebP, RIFF and one VP8 chunk with nothing after it, so it holds no Exif, XMP or ICC chunk
@@ -821,7 +821,7 @@ test("the last card shows the board's speaker, bug and squid buttons, the speake
   assert.equal(rule("#obbar #obbug, #obbar #obset"), "#obbar #obbug, #obbar #obset{margin-left:3px");
   // the board's bar glass: the same shadow stack
   const stack: (css: string) => string = css => css.slice(css.indexOf("box-shadow:")).split("}")[0].replace(/\s+/g, " ").trim();
-  const boardGlass = MAC.slice(MAC.indexOf("body.focus :is(.bar .qn-glass, #projmenu, #homeglass)"));
+  const boardGlass = MAC.slice(MAC.indexOf("body.focus .bar .qn-glass:not(#projmenu){"));
   assert.equal(stack(rule("#obbar .qn-glass")), stack(boardGlass));
   // shown on FIN only (the last card), gently, and kept through its done so the corner is never empty while the board opens
   assert.ok(ONBOARDING.includes('document.body.classList.toggle("obfin", !!card.spec.closing);'));

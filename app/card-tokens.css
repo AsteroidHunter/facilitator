@@ -87,6 +87,15 @@
   --lift:0 1px 2px rgba(60,45,20,.07), 0 6px 18px rgba(60,45,20,.14);
 }
 
+/* ---- the measures the Mac board and the onboarding draw alike ------------- */
+/* the numbers index.html and onboarding.html both build a card and its ticket
+   list from, kept once so a change here reaches both. --card-title-px is the
+   open card's title before the text size (--ts) scales it; the ticket's height
+   and the gap between two tickets are shares of the page's design height
+   (--ch), a full ticket 51 of 900 and 7 between two (the ticket-variety picks).
+   the phone names its own */
+:root{--card-title-px:27px; --tik-row-k:.0567; --tik-row-gap-k:.00778}
+
 /* ---- the unit ------------------------------------------------------------ */
 /* --u is one pixel. a length that has to follow its page's scale is written as
    a multiple of it, and a page that lays itself out smaller than the screen
