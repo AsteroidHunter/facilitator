@@ -10295,6 +10295,8 @@ listenResponseScroll();
     // the project list and a card's pin menu let go of the keys
     beforeOpen(){ closeProjects(); pinMenuShut(); },
     found(hit){ if (hit) openCardLink(hit.card); },
+    // the keyboard's Done button blurs the field: the bar shuts by its own close
+    shutOnBlur: true,
   });
   shade.addEventListener("click", () => bar.close(false));
   // the row's search glass: a tap opens the bar, as Command + F does
