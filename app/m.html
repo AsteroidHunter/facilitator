@@ -1875,10 +1875,10 @@
     --mb-x:calc(17 * var(--u)); --mb-gap:calc(8.5 * var(--u)); --mb-air:calc(8 * var(--u)); --mb-fade:calc(22 * var(--u));
     --mb-lead:calc(6 * var(--u)); --mb-round:calc(12 * var(--u))}
   /* the box is dressed as the board's is (#magicbox, index.html): the card's
-     white face, no edge line, the card's corners (--mb-round) and its shadow, here the faint
-     one the board's box wears while its card is the one being worked in, which
-     on the phone is always (the phone has no raised box), so the board's
-     deeper one, and the card's own deeper one beside a box, are never worn here.
+     white face, no edge line, the card's corners (--mb-round) and the box's own
+     shadow (--sheet-box, card-tokens.css), whole: the phone has no raised box,
+     and nothing on it fades the box as the board does while its card is the one
+     being worked in.
      its bar is white, as tall as the card's, with no line over it, and its words keep the card answer's
      inset off its sides. a lowered card (body.lowered main) leaves its box level
      too, with the card's hairline edge in place of its shadow, as the card has.

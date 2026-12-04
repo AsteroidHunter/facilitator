@@ -243,7 +243,7 @@
   }
   body.focus .box.sel .histbtn{
     flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer;
+    background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
   body.focus .box.sel .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
@@ -262,7 +262,7 @@
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--bar-ink); border-radius:var(--cross-t);
   }
   body.focus .box.sel .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   body.focus .box.sel .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -270,7 +270,7 @@
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
     width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
-    background:var(--card); color:var(--sub); border:none; padding:0;
+    background:var(--card); color:var(--bar-ink); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
   body.focus .box.sel .sunbtn{grid-area:sun}
@@ -549,7 +549,7 @@
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
-  .trow.seen .ttl{color:#847A6B}
+  .trow.seen .ttl{color:var(--seen-ink)}
   .ttl{flex:1; min-width:0; font:400 15px/1.3 var(--sans); color:var(--ink);
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
   .trow.on .ttl{font-weight:600}
@@ -661,19 +661,18 @@
      style, so they are copied here rule for rule under the names they have
      there: the card's white face with no edge line, the card's own corner,
      and a white bar at its top with no line under it. it is
-     drawn at full strength in the shadow a box wears while it is held (.held
-     there), the card's own: nothing here can hold the box, and the faint look
-     a box wears beside the card being worked in, its lighter shadow at 60%,
+     drawn as a box is while it is held (.held there): whole, in the box's own
+     shadow (--sheet-box, card-tokens.css). nothing here can hold the box, and
+     the faint look a box wears beside the card being worked in, at 60%,
      would only wash the photo out.
      left out: the bar's two buttons (nothing here expands or closes the
      box), the rise (a box already open on a card is simply there when the
      card is shown), the box's move (it never moves here),
      the expanded box and its shade, the lowered card, home and edit mode */
-  body.focus{--shade-raised:var(--sheet)}
   #magicbox{display:none}
   body.focus #magicbox.on{display:flex; position:fixed; z-index:1}
   #magicbox{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
-    box-shadow:var(--shade-raised); opacity:1}
+    box-shadow:var(--sheet-box); opacity:1}
   /* no line under its bar, as the card's has none (.topbar, above) */
   #magicbox .mbbar{background:var(--card)}
   #magicbox .mbbody{overflow:hidden}
@@ -685,11 +684,11 @@
      the way the top bar draws its own, two bars --bar-mark long and --cross-t
      thick. each stands on the line's baseline in a box the mark's size, which
      puts its middle at the middle of the capitals */
-  .reply .obmark{position:relative; display:inline-block; vertical-align:baseline; color:var(--sub);
+  .reply .obmark{position:relative; display:inline-block; vertical-align:baseline; color:var(--bar-ink);
     width:calc(var(--bar-mark) * var(--chip-scale)); height:calc(var(--bar-mark) * var(--chip-scale))}
   .reply .obmark svg{display:block; width:100%; height:100%}
   .reply .obcross::before, .reply .obcross::after{content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t)}
+    width:var(--bar-mark); height:var(--cross-t); background:var(--bar-ink); border-radius:var(--cross-t)}
   .reply .obcross::before{transform:translate(-50%,-50%) rotate(45deg)}
   .reply .obcross::after{transform:translate(-50%,-50%) rotate(-45deg)}
   /* the three stars on the last card, a divider centred in the card's words */

@@ -1126,39 +1126,34 @@ test("a site that will not be framed comes square, with its name and a new-page 
 
 test("whichever of the card and the box is held stands up and the other settles, and nothing else changes", () => {
   const html = read("index.html");
-  // the two looks, one value each for the card and the box: the one worked in wears
-  // exactly the shadow a card with no box wears (the heavier one is gone), and the
-  // other the faintest soft shadow, a small spread over a hairline, there on the
-  // paper but far below it in blur and strength in each layer, at 60%
+  // the two looks: the card and the box each keep their own shadow in both (the picks of
+  // 20261203), the one worked in whole and the other at 60%
   assert.ok(!/shade-deeper/.test(html), "the heavier shadow is still in the page");
   const vars = html.match(/\n  body\.focus\{--shade-raised:([^;]*);\s*--shade-lighter:([^;]*);\s*--shade-unselected:([^}]*)\}/);
-  // the page names the sheet's two shadows (--sheet and --sheet-quiet, card-tokens.css, 20261202)
+  // the page names the sheet's shadows (--sheet and --sheet-quiet, card-tokens.css)
   const tokenCss = read("card-tokens.css"), sheetOf = (name: string) => tokenCss.match(new RegExp("\n  " + name + ":([^;]*);"))![1].trim();
   assert.equal(vars![1], "var(--sheet)");
   assert.equal(vars![2], "var(--sheet-quiet)");
   const raised = sheetOf("--sheet"), lighter = sheetOf("--sheet-quiet"), fade = vars![3];
-  const layers: (s: string) => number[][] = s => [...s.matchAll(/(\d+)px (\d+)px rgba\(60,45,20,([.\d]+)\)/g)].map(m => [+m[1], +m[2], +m[3]]);
-  const lighterLayers = layers(lighter);
   // the card's own shadow, the pick of 20261203: all round, neutral, 14%, 20px, no push down
   assert.equal(raised, "0 0px 20px 0px rgba(0,0,0,.14)", "the sheet's shadow");
-  assert.equal(lighterLayers.length, 2, "a hairline and a small soft spread");
-  const [hair, soft] = lighterLayers;
-  assert.ok(soft[0] >= 6 && soft[0] <= 16 && soft[2] >= .05 && soft[2] <= .12, "the soft layer is a small, faint spread that is there");
-  assert.ok(hair[1] <= 3 && hair[2] > 0 && hair[2] <= .08, "the hairline under it is tight and faint");
-  assert.ok(!/rgba?\((?!60,45,20)|#[0-9a-f]/i.test(lighter), "no colour but the card's shadow brown in the settled card's shadow");
   assert.equal(fade, ".6", "the one not selected is shown at 60%");
+  // the card settled without a fade (.minifocus) wears its own shadow at that 60%
+  const alpha = (s: string) => +s.match(/rgba\(0,0,0,([.\d]+)\)$/)![1];
+  assert.equal(lighter.replace(/,[.\d]+\)$/, ""), raised.replace(/,[.\d]+\)$/, ""), "the card's own shadow, only fainter");
+  assert.ok(Math.abs(alpha(lighter) - alpha(raised) * +fade) < 1e-9, "at the 60% a faded card's is drawn at");
   // the card with no box is untouched: its own rule wears the raised shadow, whole, and no
   // opacity
   const card = html.slice(html.indexOf("  body.focus main{"), html.indexOf("}", html.indexOf("  body.focus main{")));
   assert.match(card, /box-shadow:var\(--shade-raised\);/, "the card's own raised shadow");
   assert.ok(!/(^|[;\s])opacity:/.test(card), "a card with no box fades");
-  // the card steps back to the faint shadow and the fade while its box is held and
+  // the card fades, in its own shadow, while its box is held and
   // stands beside it: at the settled rule's own weight, ahead of the lowered card's
   // rule, so a lowered card stays level. the box being on and held is a mark on the
   // body (body.mbheld) and so is its standing beside the card (body.mbon), and not a
   // :has() there, which restyled the whole page whenever any element's "on" or
   // "held" changed, the caret's on every frame of a scroll
-  const rule = "  body.focus:not(.home, .editmode):where(.mbon.mbheld) main{box-shadow:var(--shade-lighter); opacity:var(--shade-unselected)}";
+  const rule = "  body.focus:not(.home, .editmode):where(.mbon.mbheld) main{opacity:var(--shade-unselected)}";
   assert.ok(html.includes(rule));
   assert.ok(!html.includes(":where(.mbon) main"), "the card has a look of its own while the box stands beside it");
   assert.ok(html.indexOf(rule) < html.indexOf("  body.focus.lowered main{box-shadow:none; border-color:var(--line)}"));
@@ -1186,9 +1181,9 @@ test("whichever of the card and the box is held stands up and the other settles,
   const rules = [...style.matchAll(/\n  ([^\n{]*\.held[^\n{]*)\{([^}]*)\}/g)];
   assert.deepEqual(rules.map(r => r[1].trim()), [":is(#magicbox, #pipebox).held", "#pipebox.held"],
     "the box's, and the shadow of the response piped out beside a long reply");
-  assert.equal(rules[0][2].trim(), "box-shadow:var(--shade-raised); opacity:1", "the box held is whole");
+  assert.equal(rules[0][2].trim(), "box-shadow:var(--sheet-box); opacity:1", "the box held is whole, in its own shadow");
   assert.match(rules[1][2].trim(), /^box-shadow:[^;]*$/);
-  assert.match(rule.slice(rule.indexOf("{") + 1, -1), /^box-shadow:var\(--shade-lighter\); opacity:var\(--shade-unselected\)$/);
+  assert.match(rule.slice(rule.indexOf("{") + 1, -1), /^opacity:var\(--shade-unselected\)$/, "the card keeps its own shadow, faded with it");
   // the mark follows the box's own classes, whatever changes them: on only
   // while the box is both on and held
   const mirror = html.match(/\nif \(MB\.el\) new MutationObserver\([\s\S]*?\);\n/)![0];
@@ -1207,9 +1202,8 @@ test("whichever of the card and the box is held stands up and the other settles,
   assert.equal(mark("held"), false, "held while off the page, as a new revision loads");
   assert.equal(mark("on", "held", "sinking"), false, "not held as it goes out: the card's dim lifts at once");
   assert.equal(mark(), false, "taken off");
-  // the box stands in the page on the card's own shadow when held and the faint one,
-  // faded, when not
-  assert.match(html, /\n  :is\(#magicbox, #pipebox\)\.held\{box-shadow:var\(--shade-raised\); opacity:1\}/);
+  // the box stands in the page in its own shadow, whole when held and faded when not
+  assert.match(html, /\n  :is\(#magicbox, #pipebox\)\.held\{box-shadow:var\(--sheet-box\); opacity:1\}/);
   // the lowered box has no shadow, and no rule of the lowered card or box touches the fade
   assert.match(html, /\n  body\.lowered :is\(#magicbox, #pipebox\)\.on\{box-shadow:none\}/);
   assert.ok(!/body\.lowered[^{\n]*\{[^}]*opacity/.test(html.slice(0, html.indexOf("</style>"))), "a lowered rule changes the fade");
@@ -1287,16 +1281,16 @@ test("the Mac's box has the card's face, corner and shadow; the phone's has no b
   assert.match(phone, /#mbface\{display:none;[^}]*--mb-round:calc\(12 \* var\(--u\)\)/);
   assert.match(phone, /\n  main\{[^}]*border-radius:calc\(12 \* var\(--u\)\)/);
   // the phone's box is dressed as the board's: the card's white face, edge line and
-  // corners (in the phone's units, as its card is), and the faint shadow the board's
-  // box wears while its card is the one worked in (--shade-lighter), which on the
-  // phone, where the box is only read, is always
+  // corners (in the phone's units, as its card is), and the box's own shadow, the one
+  // the board's box wears held or not (--sheet-box), whole: the phone fades nothing
   // the page's own sheet is the last style: the curtain's comes first in the file
   const sty = code(phone.slice(phone.lastIndexOf("<style>"), phone.lastIndexOf("</style>")));
   const dress = sty.match(/\n  #mbface\{background:var\(--card\); ([^}]*)\}/);
   assert.ok(dress, "the phone's box has no face");
   assert.match(dress[1], /^border:var\(--edge\) solid transparent; border-radius:var\(--mb-round\);\s*box-shadow:var\(--sheet-box\)$/);
-  // the board's box, while the card is the one worked in, wears the same --sheet-box (the pick of 20261203)
+  // the board's box wears the same --sheet-box, held or not (the pick of 20261203)
   assert.match(style, /\n  :is\(#magicbox, #pipebox\)\{[^}]*box-shadow:var\(--sheet-box\); opacity:var\(--shade-unselected\)/, "the board's box does not wear the sheet's box shadow");
+  assert.match(style, /\n  :is\(#magicbox, #pipebox\)\.held\{box-shadow:var\(--sheet-box\); opacity:1\}/, "the board's box held does not wear it");
   assert.equal(read("card-tokens.css").match(/\n  --sheet-box:([^;]*);/)![1].trim(), "0 0 0 1px rgba(0,0,0,.03), 0 0px 20px 0px rgba(0,0,0,.1)");
   assert.ok(!/shade-deeper|mbon|mbheld/.test(phone), "the phone raises the card or the box");
   assert.ok(!/outline/.test(dress[1]));
@@ -4425,8 +4419,8 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   // fade is off, so it never fades on its own as it lands; expanded it is whole, beside the card
   // whole if held and faint if not
   assert.equal(sheet.match(/\n  body\.focus #magicbox\.moving\.on\{([^}]*)\}/)![1], "z-index:61; transition:box-shadow .2s");
-  assert.match(sheet, /\n  body\.focus #magicbox\.big\.on\{z-index:61; opacity:1; box-shadow:var\(--shade-raised\)\}/);
-  assert.match(sheet, /\n  :is\(#magicbox, #pipebox\)\.held\{box-shadow:var\(--shade-raised\); opacity:1\}/);
+  assert.match(sheet, /\n  body\.focus #magicbox\.big\.on\{z-index:61; opacity:1; box-shadow:var\(--sheet-box\)\}/);
+  assert.match(sheet, /\n  :is\(#magicbox, #pipebox\)\.held\{box-shadow:var\(--sheet-box\); opacity:1\}/);
   assert.match(sheet, /\n  :is\(#magicbox, #pipebox\)\{[^}]*opacity:var\(--shade-unselected\); transition:box-shadow \.2s, opacity \.2s\}/);
   // a small picture shrinks with the box from where it stood
   assert.match(read("card-tokens.css"), /\.magicbox:is\(\.big, \.moving\) \.mbimg\{object-fit:scale-down\}/);

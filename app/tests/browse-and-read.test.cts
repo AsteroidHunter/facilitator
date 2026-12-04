@@ -336,11 +336,11 @@ test("the big card is flat only once lowered; the ticket on screen is lifted eit
   const tokens = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
   assert.match(tokens, /\.trow\.testc\.on\{box-shadow:none;\n  filter:drop-shadow\(0 1px 2px rgba\(60,45,20,\.07\)\) drop-shadow\(0 6px 18px rgba\(60,45,20,\.14\)\)\}/);
   // the title weight is the unread mark and the lift leaves it alone
-  assert.match(css, /\.trow\.seen \.ttl\{[^}]*color:#847A6B/);
+  assert.match(css, /\.trow\.seen \.ttl\{[^}]*color:var\(--seen-ink\)/);
   assert.doesNotMatch(rule("  .trow.on"), /font-weight|\.ttl/);
   // the large card stands raised, browsed or selected, and sits level with the
   // board only once a double click has lowered it, its edge line kept
-  // the raised shadow is the board's --shade-raised, the one its magic box wears too
+  // the raised shadow is the board's --shade-raised, the card's own, which it keeps faded too
   assert.match(rule("body.focus main"), /box-shadow:var\(--shade-raised\);/);
   assert.match(css, /body\.focus\{--shade-raised:var\(--sheet\);/);
   assert.match(rule("body.focus.lowered main"), /box-shadow:none; border-color:var\(--line\)/);
