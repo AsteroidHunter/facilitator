@@ -5946,16 +5946,41 @@ function armSeatEnd(seat){
   seat.endStuck = true;
   const read = () => seatEnd(seat);
   seat.addEventListener("scroll", () => {
-    seat.endStuck = seat.scrollHeight - seat.clientHeight - seat.scrollTop <= 1.5;
+    // a scroll this code made itself (to the end, read while the foot was still settling) says
+    // nothing about a finger: only a place other than the one it set moves the flag
+    if (Math.abs(seat.scrollTop - (seat.endSet ?? -9)) > 1.5)
+      seat.endStuck = seat.scrollHeight - seat.clientHeight - seat.scrollTop <= 1.5;
     laneBands(seat);
   }, { passive: true });
-  if (typeof ResizeObserver === "function") new ResizeObserver(read).observe(seat);
+  // the seat's own box and each bubble's: a bubble that grows as it arrives or opens moves the end
+  const kids = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+  if (kids){
+    new ResizeObserver(read).observe(seat);
+    for (const node of Array.from(seat.children)) kids.observe(node);
+  }
   if (typeof MutationObserver === "function")
     new MutationObserver(records => {
-      if (records.some(one => one.type === "childList" && one.addedNodes.length)) seat.endStuck = true;
+      for (const one of records) if (one.type === "childList" && one.addedNodes.length){
+        seat.endStuck = true;
+        if (kids) for (const node of Array.from(one.addedNodes)) if (node.nodeType === 1) kids.observe(node);
+      }
+      if (records.some(one => one.type === "childList" && one.addedNodes.length)) followEnd(seat);
       read();
     }).observe(seat, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   read();
+}
+// a bubble that arrives grows and moves for a moment (its margin and its rise are animated, which
+// no observer reports): the seat holds its end frame by frame until they have settled
+function followEnd(seat){
+  seat.followUntil = performance.now() + 1100;
+  if (seat.following) return;
+  seat.following = true;
+  const step = () => {
+    seatEnd(seat);
+    if (performance.now() < (seat.followUntil)) requestAnimationFrame(step);
+    else seat.following = false;
+  };
+  requestAnimationFrame(step);
 }
 function seatEnd(seat){
   // what its bubbles need. while the seat scrolls its own scroll height says so (the last bubble's
@@ -5963,6 +5988,9 @@ function seatEnd(seat){
   // it is the bubbles' heights and margins and the seat's padding in one column, the last
   // bubble's margin counted, since a scroller does not count it
   const was = seat.classList.contains("scrolls");
+  // a seat that is not laid out (its card is not the open one) has no height to measure, and its
+  // padding alone would read as too tall: it keeps its state until it is shown
+  if (!seat.offsetParent && !seat.clientHeight && !seat.scrollHeight) return;
   let need = seat.scrollHeight, count = 0, tail = 0;
   if (!was){
     const look = getComputedStyle(seat);
@@ -5978,12 +6006,18 @@ function seatEnd(seat){
   // offsetHeight is a whole pixel, so a seat that fits is read within half a pixel of it per bubble
   const over = need - seat.clientHeight > 1 + count;
   if (over !== was){
+    // two readings that keep disagreeing across the flip would swap the class for ever on a
+    // microtask loop that never lets the page paint: past a handful of swaps in one moment it stays
+    const now = performance.now();
+    if (now - (seat.flipAt || 0) > 100) seat.flips = 0;
+    seat.flipAt = now;
+    if (++(seat.flips) > 6) return;
     if (over) seat.style.setProperty("--seat-tail", tail + "px");
     seat.classList.toggle("scrolls", over);
   }
   if (over && seat.endStuck){
     const end = seat.scrollHeight - seat.clientHeight;
-    if (Math.abs(seat.scrollTop - end) > .5) seat.scrollTop = end;
+    if (Math.abs(seat.scrollTop - end) > .5){ seat.endSet = end; seat.scrollTop = end; seat.endSet = seat.scrollTop; }
   }
   laneBands(seat);
 }

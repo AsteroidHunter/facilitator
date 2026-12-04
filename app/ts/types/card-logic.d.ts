@@ -113,6 +113,11 @@ interface BandLane extends HTMLElement {
   bandArmed?: boolean;
   endArmed?: boolean;
   endStuck?: boolean;
+  flipAt?: number;
+  flips?: number;
+  endSet?: number;
+  followUntil?: number;
+  following?: boolean;
   endPad?: number;
   endTail?: number;
 }

@@ -472,3 +472,32 @@ test("in the small card a wheel over the open message scrolls its seat, which we
     assert.ok(end.up > 0 && end.down === 0, `the seat's fades at its end are ${end.up} and ${end.down}`);
   } finally { await tab.page.close(); }
 });
+
+test("on the phone with the keyboard up the waiting messages scroll in their seat and the newest stands whole over the typing row", async () => {
+  const { long } = await cards();
+  const tab = await open(`/m?box=${long}`, PHONE, { fakeViewport: true, quiet: true });
+  try {
+    await pickPhoneCard(tab.page, long);
+    await waitSeat(tab.page, long);
+    const look = () => tab.page.evaluate((cardId: string) => {
+      const box = document.querySelector(`#box-${cardId}`)!, seat = box.querySelector(".sentwrap") as HTMLElement;
+      const panels = [...seat.querySelectorAll(".answered")] as HTMLElement[];
+      const last = panels[panels.length - 1].getBoundingClientRect();
+      const row = box.querySelector(".compose")!.getBoundingClientRect(), title = box.querySelector(".title")!.getBoundingClientRect();
+      return { scrolls: seat.classList.contains("scrolls"), top: seat.scrollTop, end: seat.scrollHeight - seat.clientHeight,
+        gap: row.top - last.bottom, seatTop: seat.getBoundingClientRect().top, titleBottom: title.bottom };
+    }, long);
+    const rest = await look();
+    assert.equal(rest.scrolls, false, "the seat scrolls although everything fits");
+    await tab.page.evaluate((cardId: string) => { (document.querySelector(`#box-${cardId} .compose textarea`) as HTMLElement).focus(); (window as any).__keyboard.set(340); }, long);
+    await settle(1500);
+    const up = await look();
+    assert.equal(up.scrolls, true, "the seat does not scroll with the keyboard up: " + JSON.stringify(up));
+    assert.ok(up.gap >= 20, "the newest message runs over the typing row: " + up.gap);
+    assert.ok(Math.abs(up.top - up.end) <= 1.5, "the seat does not stand at its end: " + up.top + " of " + up.end);
+    assert.ok(up.seatTop >= up.titleBottom - 1, "the seat runs up under the title");
+    await tab.page.evaluate(() => (window as any).__keyboard.set(null));
+    await settle(1500);
+    assert.equal((await look()).scrolls, false, "the seat still scrolls after the keyboard is down");
+  } finally { await tab.page.close(); }
+});
