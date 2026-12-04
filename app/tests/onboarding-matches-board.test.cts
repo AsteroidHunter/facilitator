@@ -81,7 +81,6 @@ test("the stage is fitted to the window by the board's own rule, so the card sta
   const bar = Number(/STAGE_BAR = (\d+)/.exec(BOARD)![1]);
   const clear = Number(/FRAME_CLEAR = (\d+)/.exec(BOARD)![1]);
   const [w, h] = /STAGE_W = (\d+), STAGE_H = (\d+)/.exec(BOARD)!.slice(1).map(Number);
-  assert.match(TOKENS, new RegExp(`--frame-clear:${clear}px`));
   assert.match(TOKENS, /--app-inset:6px/);
   assert.match(OB, new RegExp(`STAGE_W = ${w}, STAGE_H = ${h}, STAGE_BAR = ${bar}, FRAME_CLEAR = ${clear};`));
   assert.match(OB, new RegExp(`--bar-h:${bar}px`));

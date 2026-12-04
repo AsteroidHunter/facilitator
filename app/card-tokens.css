@@ -145,9 +145,6 @@
    so off and waiting are never mistaken for each other */
 :root{
   --app-inset:6px;
-  /* the clear air the board's stage keeps between its lowest region and the app
-     frame's inner foot (FRAME_CLEAR in index.html's script, the same number) */
-  --frame-clear:16px;
   --cardbar-h:34px; --sq:4px; --press:10%; --row-min:44px; --sbar:9px;
   --chipoff:.28;
   --gentle:cubic-bezier(.42,.06,.38,1);
