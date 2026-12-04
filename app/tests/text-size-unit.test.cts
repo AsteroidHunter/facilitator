@@ -47,7 +47,7 @@ function elementOf(tag: string, left = 0, width = 700) {
 // a window with a root that takes custom properties, a storage, a document that makes
 // elements and the calls the helpers make on it; its listeners are kept so a test can
 // send the page an event
-function windowOf(initial: Record<string, string> = {}, broken = false) {
+function windowOf(initial: Record<string, string> = {}, broken = false, screen: { width: number; height: number } = { width: 1512, height: 982 }) {
   const kept: Record<string, string> = { ...initial };
   const props: Record<string, string> = {};
   const listeners: Record<string, Handler[]> = {};
@@ -58,6 +58,7 @@ function windowOf(initial: Record<string, string> = {}, broken = false) {
     removeItem: (key: string) => { if (broken) throw new Error("storage is off"); delete kept[key]; },
   };
   const win = {
+    screen,
     document: {
       documentElement: { style: { setProperty: (name: string, value: string) => { props[name] = value; } } },
       createElement: (tag: string) => elementOf(tag),
@@ -379,8 +380,8 @@ test("both pages carry the one Text size row in Appearance, call the one start, 
     const group = page.slice(page.indexOf('<div data-section="appearance"'), page.indexOf('<div data-section="editor"'));
     assert.match(group, rowOfPage, `${name}'s Appearance does not hold the row`);
   }
-  for (const [name, file] of [["the Mac board", "ts/pages/board/5-board.ts"], ["the phone", "ts/pages/phone/6-phone.ts"]] as const)
-    assert.equal(read(file).match(/textSizeStart\(document\.getElementById<HTMLElement>\("settextsize"\)\);/g)?.length, 1, `${name} does not start it once`);
+  assert.equal(read("ts/pages/board/5-board.ts").match(/textSizeStart\(document\.getElementById<HTMLElement>\("settextsize"\)\);/g)?.length, 1, "the Mac board does not start it once");
+  assert.equal(read("ts/pages/phone/6-phone.ts").match(/textSizeStart\(document\.getElementById<HTMLElement>\("settextsize"\), window, textSizePhoneStart\(\)\);/g)?.length, 1, "the phone does not start it once, from the screen's width");
   // the phone's drawer leaves a press that begins on the circles to them, and no longer asks for a range input
   assert.match(read("ts/pages/phone/6-phone.ts"), /if \(target\?\.closest\?\.\("\.textsize"\)\)\{ panel = null; return; \}/);
   assert.doesNotMatch(read("ts/pages/phone/6-phone.ts"), /closest\?\.\('input\[type="range"\]'\)/);
@@ -455,4 +456,38 @@ test("the circles are a compact set: 140px across and as tall as a switch on the
   assert.match(rules, /\.textsize button\.dflt::after\{content:""; position:absolute; left:50%; top:24px; width:3px; height:3px;\s*margin-left:-1\.5px; border-radius:50%; background:var\(--sub\)\}/);
   assert.match(rules, /\.textsize button\{position:relative\}/);
   assert.doesNotMatch(TOKENS, /textsizereset/, "Reset's rules are still here");
+});
+
+// a phone that has never picked starts on 110 percent (smaller) or 120 percent (larger), by the
+// screen's portrait width; a wider screen starts on 100; a pick always wins, 100 included
+test("a phone's starting stop follows the screen's portrait width, and a pick always wins", () => {
+  const { run, sandbox } = load();
+  const startOf = (width: number, height: number, initial: Record<string, string> = {}) => {
+    const win = windowOf(initial, false, { width, height });
+    const row = rowOf();
+    sandbox.win = win.win; sandbox.control = row.control;
+    run("textSizeStart(control, win, textSizePhoneStart(win))");
+    return { win, row };
+  };
+  for (const [width, height, stop, ts] of [[375, 812, 5, "1.1"], [390, 844, 5, "1.1"], [393, 852, 5, "1.1"], [402, 874, 5, "1.1"], [407, 900, 5, "1.1"],
+    [408, 900, 6, "1.2"], [414, 896, 6, "1.2"], [430, 932, 6, "1.2"], [440, 956, 6, "1.2"],
+    [812, 375, 5, "1.1"], [932, 430, 6, "1.2"],                       // turned sideways: the same
+    [744, 1133, 4, "1"], [1512, 982, 4, "1"]] as const) {
+    const { win, row } = startOf(width, height);
+    assert.equal(row.checked(), stop, `${width} by ${height}`);
+    assert.equal(win.props["--ts"], ts, `${width} by ${height}`);
+    assert.deepEqual(win.kept, {}, "the start wrote a key");
+  }
+  // a pick wins, whatever the width; 100 percent is a pick on a phone and is kept as one
+  assert.equal(startOf(375, 812, { textsize: "2" }).row.checked(), 2);
+  assert.equal(startOf(440, 956, { textsize: "4" }).row.checked(), 4);
+  const { win, row } = startOf(375, 812);
+  row.control.children[3].send("click");
+  assert.equal(win.kept.textsize, "4");
+  assert.equal(row.checked(), 4);
+  // no screen at all: today's size
+  const bare = windowOf();
+  delete (bare.win as any).screen;
+  sandbox.bare = bare.win;
+  assert.equal(run("textSizePhoneStart(bare)"), 4);
 });

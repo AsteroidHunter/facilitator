@@ -3043,8 +3043,9 @@ signoutAsk.addEventListener("keydown", e => {
 });
 // the size of the words (Settings, Appearance, Text size): this phone's own, kept
 // in its storage, and worn from the page's first lines. When the Mac's narrow view
-// hosts this page, the storage is the Mac's and the Mac's choice shows
-textSizeStart(document.getElementById("settextsize"));
+// hosts this page, the storage is the Mac's and the Mac's choice shows. A phone that
+// has never picked starts at 110 percent, or 120 on a larger one; a wider screen keeps 100
+textSizeStart(document.getElementById("settextsize"), window, textSizePhoneStart());
 async function signOut(){
   const button = document.getElementById("signout");
   const note = document.getElementById("signoutnote");

@@ -86,7 +86,11 @@ async function openMac(viewport = MAC) {
 }
 async function openPhone() {
   const page = await tab(PHONE);
-  await page.evaluateOnNewDocument(id => { if (!localStorage.getItem("selbox")) localStorage.setItem("selbox", id); }, shortId);
+  // a phone that has picked nothing starts on 110 percent; these tests start from a pick of 100
+  await page.evaluateOnNewDocument(id => {
+    if (!localStorage.getItem("selbox")) localStorage.setItem("selbox", id);
+    if (!localStorage.getItem("textsize")) localStorage.setItem("textsize", "4");
+  }, shortId);
   await page.goto(board.origin + "/m", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => lastState !== null && !!document.querySelector("article.box.sel .reply p"));
   await settle(700);
@@ -161,7 +165,7 @@ for (const [name, phone] of [["the Mac board at 1440x900", false], ["the phone p
     const base = await reading(page, phone);
     assert.equal(base.ts, "1");
     assert.equal(base.chosen, "4", "the circles do not start on today's size");
-    assert.equal(base.kept, null, "today's size is kept as a value");
+    assert.equal(base.kept, phone ? "4" : null, "today's size is kept as a value");
     assert.ok(base.words.reply > 0 && base.words.sent > 0 && base.words.typing > 0, "a word size was not read: " + JSON.stringify(base.words));
     for (const stop of [1, 7, 2, 6, 4]) {
       await toStop(page, stop);
@@ -169,7 +173,7 @@ for (const [name, phone] of [["the Mac board at 1440x900", false], ["the phone p
       const scale = STOPS[stop - 1];
       assert.equal(now.chosen, String(stop));
       assert.equal(now.ts, String(scale));
-      assert.equal(now.kept, stop === 4 ? null : String(stop), "the stop kept is not the stop chosen");
+      assert.equal(now.kept, stop === 4 && !phone ? null : String(stop), "the stop kept is not the stop chosen");
       for (const [what, size] of Object.entries(now.words)) {
         // a title is fitted to its two lines, so it may stand under the stop's size and never over it
         if (what === "title") { assert.ok(size <= base.words.title * scale + 0.05, `title ${size} is over its stop`); continue; }
@@ -230,6 +234,8 @@ test("the typing box's fenced code takes the stop as the card's own code does", 
 
 test("the Mac's narrow phone view follows the Mac's choice, and the Mac follows the view's", async () => {
   const page = await tab({ width: 480, height: 900 });
+  // a narrow window on a Mac: the screen is the Mac's, not 480 wide
+  await (await page.createCDPSession()).send("Emulation.setDeviceMetricsOverride", { width: 480, height: 900, deviceScaleFactor: 1, mobile: false, screenWidth: 1440, screenHeight: 900 });
   await page.goto(board.origin + "/", { waitUntil: "domcontentloaded" });
   const frame = await (async () => {
     for (let tries = 0; tries < 80; tries++) {
