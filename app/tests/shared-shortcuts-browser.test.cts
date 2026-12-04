@@ -1440,7 +1440,7 @@ test("desktop double Enter waits for delivery and failed sends restore their tex
     assert.equal(await shownId(page), from);
     assert.equal(await page.$eval(SEL, field => field.value), "newer draft\n",
       "a failed send changed or replaced text typed while it was pending");
-    assert.equal(await page.evaluate(id => els[id].metaNote.textContent, from), "", "a failed send left a sentence");
+    assert.equal(await page.evaluate(() => !!document.querySelector("#noticelayer .notice:not(.leaving)")), false, "a failed send left a sentence");
     assert.equal(await page.evaluate(() => !!document.querySelector("article.box.sel .answmark .answretry")), true,
       "a failed send did not stay in the sent messages with its mark");
     // the cross asks the board, which has no record of it, and the words go back after the draft

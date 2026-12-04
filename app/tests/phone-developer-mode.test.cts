@@ -26,7 +26,7 @@ function element(tag = "div", classes = "", textContent = ""): PhoneDeveloperMod
   };
 }
 function phone(store = new Map()): ReturnType<typeof fixture> & PhoneDeveloperModePhone {
-  const nodes = Object.fromEntries(["homeversion", "savediagnostic", "diagnostictoast", "setpage"]
+  const nodes = Object.fromEntries(["homeversion", "savediagnostic", "noticeline", "setpage"]
     .map(id => [id, element()]));
   nodes.savediagnostic.textContent = "Save diagnostic history";
   const groups = ["editor", "notifications", "diagnostics"].map(id => {
@@ -51,9 +51,10 @@ function phone(store = new Map()): ReturnType<typeof fixture> & PhoneDeveloperMo
       ? "// Developer mode belongs" : "// the phone is where a failure is hardest", "function traceFrameOpportunity"), context);
     vm.runInContext(between(logic, "function settingsPage(root, source, opts){", "\nfunction "), context);
     vm.runInContext('const settingsView = settingsPage(document.getElementById("setpage"), source, { narrow: { matches: true } });', context);
-    // a note that says a failure carries the Report to developer button after its words (reportNote)
-    vm.runInContext(between(logic, "function reportNote(note, text, fields){", "\n}\n") + "\n}\n", context);
-    vm.runInContext(between(html, "let noteToastTimer =", "// ---- sending and making"), context);
+    // the phone's lines are small notices (showNotice, card-logic.js); the fixture's node stands for the
+    // notice on show, so each test still reads the one line the phone is saying
+    context.showNotice = (text: string) => { nodes.noticeline.textContent = text; };
+    vm.runInContext(between(html, "// a line the phone has for the person, whether the drawer is out or not", "// ---- sending and making"), context);
     vm.runInContext(between(html, "function traceFrameOpportunity", "function phoneTraceState"), context);
     vm.runInContext(between(html, "// Keep only the start, first intended move, and end of a gesture.", "// ---- the startup curtain"), context);
     vm.runInContext(between(html, 'const diagnosticButton =', '// the Notifications switch'), context);
@@ -87,7 +88,7 @@ test("off by default: no section, inert shortcut and direct save, no automatic h
   const f = phone(); f.history.capability(5);
   assert.equal(f.on(), false); assert.equal(f.sectionShown(), false);
   assert.equal(f.key().prevented, false); f.nodes.savediagnostic.click();
-  assert.equal(f.nodes.diagnostictoast.textContent, "");
+  assert.equal(f.nodes.noticeline.textContent, "");
   f.at(5000); f.history.note("send", { box: "m12" }); f.history.noScroll("m12"); f.history.freeze(3000);
   f.at(30000); await f.run(); f.hidden(true); f.fire("pagehide");
   assert.equal(f.calls.length, 0); assert.equal(f.beacons.length, 0);
@@ -98,12 +99,12 @@ test("off by default: no section, inert shortcut and direct save, no automatic h
 
 test("seven quick taps enable section, shortcut, button and automatic saves; seven more disable them", async () => {
   const f = phone(); f.history.capability(5);
-  f.taps(6); assert.equal(f.on(), false); assert.equal(f.nodes.diagnostictoast.textContent, "");
+  f.taps(6); assert.equal(f.on(), false); assert.equal(f.nodes.noticeline.textContent, "");
   f.tap(); assert.equal(f.on(), true); assert.equal(f.sectionShown(), true);
-  assert.equal(f.nodes.diagnostictoast.textContent, "Developer mode on");
+  assert.equal(f.nodes.noticeline.textContent, "Developer mode on");
   assert.equal(f.key().prevented, true);
   assert.equal(f.nodes.savediagnostic.disabled, true, "the button shows it is pressed while the history is recording");
-  assert.equal(f.nodes.diagnostictoast.textContent, "Developer mode on", "the shortcut writes no line of its own");
+  assert.equal(f.nodes.noticeline.textContent, "Developer mode on", "the shortcut writes no line of its own");
   f.at(21000); await f.run(); assert.equal(incidents(f.calls)[0].reason, "manual");
   assert.equal(f.nodes.savediagnostic.disabled, false);
   assert.equal(f.nodes.savediagnostic.textContent, "Save diagnostic history");
@@ -113,7 +114,7 @@ test("seven quick taps enable section, shortcut, button and automatic saves; sev
   assert.equal(incidents(f.calls)[2].reason, "no-scroll");
   f.runPage('settingsView.show("diagnostics")');
   f.taps(); assert.equal(f.on(), false); assert.equal(f.sectionShown(), false);
-  assert.equal(f.nodes.diagnostictoast.textContent, "Developer mode off");
+  assert.equal(f.nodes.noticeline.textContent, "Developer mode off");
   assert.equal(f.runPage("settingsView.section()"), "editor");
   assert.equal(f.key().prevented, false);
   f.history.freeze(3000); f.at(90000); await f.run(); f.fire("pagehide");
@@ -155,7 +156,7 @@ test("turning off discards a held offline history and stops lifecycle beacons an
 test("turning off cancels recovery collections without overwriting the mode toast or a new save", async () => {
   const f = phone(); f.taps(); f.history.capability(5);
   f.at(5000); f.history.noScroll("m12"); f.key();
-  f.taps(); await f.run(); assert.equal(f.nodes.diagnostictoast.textContent, "Developer mode off");
+  f.taps(); await f.run(); assert.equal(f.nodes.noticeline.textContent, "Developer mode off");
   f.taps(); f.key(); await f.run(); assert.equal(f.nodes.savediagnostic.disabled, true);
   f.at(28000); await f.run();
   assert.equal(f.calls.length, 1); assert.equal(incidents(f.calls)[0].reason, "manual");

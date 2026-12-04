@@ -4394,15 +4394,7 @@ function agentShown(shown: string | undefined, real: string | undefined){
 
 // ---- the card's row ---------------------------------------------------------------
 function attachmentNotice(ta: HTMLElement, text: string){
-  const parent = ta.closest(".pendwrap") || ta.closest(".c3bar") || ta.parentElement!;
-  let note = parent.querySelector(".attachment-status");
-  if (!note){
-    note = document.createElement("div");
-    note.className = "attachment-status";
-    note.setAttribute("role", "status");
-    parent.appendChild(note);
-  }
-  note.textContent = text;
+  showNotice(text, { source: "attachment" });
 }
 
 async function uploadAttachment(file: File){
@@ -10937,27 +10929,11 @@ function flagTell(id: string, spec: FlagSpec, said: boolean | null, text: string
   flagRepaint();
 }
 
-// the card's own note line, under whichever of the two names the page gives it.
-// A note written here is this page's record of a tap the board refused or never
-// answered, so the pass over the cards is told to leave it where it is.
-//
-// The order of the two names matters and is not a preference. metaNote is the
-// note element itself, which is the node the desktop's own pass reads and
-// writes; meta is the phone's note element under its own name, but on the
-// desktop that name belongs to the box the note element lives in. Writing text
-// to a box throws away the children it has, so choosing it first would delete
-// the very note element the page holds a reference to: the page would keep a
-// detached node, its guard would sit on the wrong node, and nothing written
-// through that reference afterwards would ever be seen again. The note element
-// is chosen where the page has one, its wrapper is left alone, and the text,
-// the guard and the clearing all land on that one connected node.
+// the line a card has for a tap the board refused or never answered, or for a hold on the
+// microphone that went wrong: said as a notice (showNotice), under the name of the card, so the
+// next tap on the same card, which says it with no words, takes it back
 function flagNote(id: string, text: string){
-  const el = els[id];
-  const note = el && (el.metaNote || el.meta);
-  if (!note) return;
-  note.textContent = text || "";
-  if (text) note.dataset.flagnote = "1";
-  else delete note.dataset.flagnote;
+  showNotice(text, { source: "flag:" + id });
 }
 
 function paintFlag(id: string, spec: FlagSpec, want: boolean, waiting: boolean){
@@ -14370,6 +14346,169 @@ function reportNote(note: HTMLElement, text: string, fields: ReportFieldsIn | nu
   if (text) note.dataset.said = text;
   else delete note.dataset.said;
   if (text && fields) note.appendChild(reportButton(() => fields, "rptnote"));
+}
+
+// ---- the board's small notices -----------------------------------------------------------
+// Every short line the board has for the person that is not part of a panel (a tap the board
+// refused, a failed upload, a problem with the microphone) is one notice, in one look, from one
+// place: it rises from the bottom, stays two seconds and fades out. One shows at a time, and a
+// new one replaces the one showing. On the Mac it stands under the card on show; on the phone
+// it stands over the row of glass buttons, which go to a tenth of their strength while it shows
+// and come back when it is gone. The card never moves for it. The words of each notice and
+// when it comes belong to the place that says it; this is only where and how it shows
+const NOTICE_STAY_MS = 2000;
+const NOTICE_MS = 280;
+const NOTICE_GAP_MAC = 24;
+const NOTICE_GAP_PHONE = 5;
+const NOTICE_WIDEST = 440;
+const NOTICE_BOTTOM_ROUND = 22;
+const NOTICE_DOCK_MS = 220;
+const NOTICE_EASE_IN = "cubic-bezier(.2,.8,.2,1)";
+const NOTICE_EASE_OUT = "cubic-bezier(.4,0,.6,1)";
+const NOTICE_ICONS: Record<NoticeKind, string> = {
+  err: '<svg class="ntic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="M12 7.4v5.6"/><circle cx="12" cy="16.6" r=".6" fill="currentColor"/></svg>',
+  warn: '<svg class="ntic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 4.2 2.6 17.6A2 2 0 0 0 4.3 20.6h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0Z"/><path d="M12 9.4v4.4"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></svg>',
+  ok: '<svg class="ntic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.2"/><path d="m8.2 12.4 2.6 2.6 5-5.4"/></svg>',
+};
+// what each page says about itself: the phone puts the notice over its row of buttons, the Mac
+// under its card on show (card() gives that card's box, or null while none stands)
+const noticeHost: { phone: boolean; card: () => HTMLElement | null } = { phone: false, card: () => null };
+let noticeLayer: HTMLElement | null = null;
+let noticeNow: NoticeShown | null = null;
+let noticeNext: NoticeAsk | null = null;
+let noticeDockTimer = 0;
+
+// the kind a line has when its maker did not say: a refusal or failure is an error, a thing
+// that was held back or skipped is a warning, and a word that something went well is a
+// confirmation
+function noticeKindOf(text: string): NoticeKind {
+  if (/^(Microphone allowed|Developer mode)/.test(text)) return "ok";
+  if (/not confirmed|skipped|credits have run out|^Add an? .* key in Settings first|^Already listening|^Listening stops|^Stopped listening after|already open|^Could not confirm the card|^Open Facilitator on your Mac/.test(text)) return "warn";
+  return "err";
+}
+function noticeLayerEl(): HTMLElement {
+  if (noticeLayer && noticeLayer.isConnected) return noticeLayer;
+  const layer = document.createElement("div");
+  layer.id = "noticelayer";
+  layer.setAttribute("role", "status");
+  if (noticeHost.phone) layer.classList.add("phone");
+  const dock = noticeHost.phone ? document.getElementById("dock") : null;
+  (dock && dock.parentElement ? dock.parentElement : document.body).appendChild(layer);
+  noticeLayer = layer;
+  return layer;
+}
+// the row of four glass buttons under a notice: a tenth of their strength while it shows, and
+// back to their own once it is gone, each over 220 ms and evenly
+function noticeDock(under: boolean){
+  if (!noticeHost.phone) return;
+  const dock = document.getElementById("dock");
+  if (!dock) return;
+  clearTimeout(noticeDockTimer);
+  if (under){
+    dock.classList.remove("ntback");
+    dock.classList.add("ntdim");
+  } else if (dock.classList.contains("ntdim")){
+    dock.classList.remove("ntdim");
+    dock.classList.add("ntback");
+    noticeDockTimer = setTimeout(() => dock.classList.remove("ntback"), NOTICE_DOCK_MS + 40) as unknown as number;
+  }
+}
+// the notice's drawn box, in the layer: its words, its mark and, for a failure that can be
+// reported, the button after them
+function noticeBox(ask: NoticeAsk): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "notice " + ask.kind;
+  box.innerHTML = NOTICE_ICONS[ask.kind] + '<span class="nttx"></span>';
+  const words = box.querySelector(".nttx") as HTMLElement;
+  words.textContent = ask.text;
+  if (ask.report){
+    words.appendChild(document.createTextNode(" "));
+    words.appendChild(reportButton(() => ask.report, "rptnote"));
+  }
+  return box;
+}
+function noticeEnter(ask: NoticeAsk){
+  const layer = noticeLayerEl();
+  const box = noticeBox(ask);
+  const wrap = document.createElement("div");
+  wrap.className = "ntwrap";
+  wrap.appendChild(box);
+  layer.appendChild(wrap);
+  const phone = noticeHost.phone;
+  const dock = phone ? document.getElementById("dock") : null;
+  const dockBox = dock ? dock.getBoundingClientRect() : null;
+  const frame = layer.getBoundingClientRect();
+  const widest = phone && dockBox ? Math.min(NOTICE_WIDEST, dockBox.width) : NOTICE_WIDEST;
+  box.style.maxWidth = widest + "px";
+  const w = box.offsetWidth, h = box.offsetHeight;
+  // on the phone both bottom corners are rounder, never more than the height leaves under the top ones
+  if (phone){
+    const top = parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0;
+    const round = Math.max(0, Math.min(NOTICE_BOTTOM_ROUND, h - top)) + "px";
+    box.style.borderBottomLeftRadius = round;
+    box.style.borderBottomRightRadius = round;
+  }
+  let x = frame.width / 2 - w / 2, y: number;
+  if (phone){
+    // the notice's bottom edge stands 5 px above the row's bottom edge
+    const rowBottom = dockBox ? dockBox.bottom - frame.top : frame.height - 10;
+    y = rowBottom - NOTICE_GAP_PHONE - h;
+  } else {
+    // 24 px under the card on show, centred on it; with no card, 24 px up from the window's foot
+    const card = noticeHost.card();
+    const at = card ? card.getBoundingClientRect() : null;
+    if (at && at.width > 0){
+      x = at.left + at.width / 2 - w / 2 - frame.left;
+      y = Math.max(at.bottom - frame.top + 4, Math.min(at.bottom - frame.top + NOTICE_GAP_MAC, frame.height - 6 - h));
+    } else y = frame.height - NOTICE_GAP_MAC - h;
+    y = Math.min(y, frame.height - 6 - h);
+  }
+  x = Math.max(4, Math.min(x, frame.width - 4 - w));
+  wrap.style.left = x + "px";
+  wrap.style.top = y + "px";
+  const now: NoticeShown = { ...ask, wrap, box, timer: 0, gone: 0, leaving: false };
+  noticeNow = now;
+  noticeDock(true);
+  // it rises straight up from under the window's foot, and nothing else moves
+  const travel = frame.height - y + 20;
+  wrap.animate([{ transform: "translateY(" + travel + "px)" }, { transform: "translateY(0)" }], { duration: NOTICE_MS, easing: NOTICE_EASE_IN });
+  now.timer = setTimeout(() => noticeLeave(now), NOTICE_STAY_MS + NOTICE_MS) as unknown as number;
+}
+function noticeLeave(now: NoticeShown){
+  if (noticeNow !== now || now.leaving) return;
+  now.leaving = true;
+  clearTimeout(now.timer);
+  now.box.classList.add("leaving");
+  now.box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: NOTICE_MS, easing: NOTICE_EASE_OUT, fill: "forwards" });
+  now.gone = setTimeout(() => noticeGone(now), NOTICE_MS + 20) as unknown as number;
+}
+function noticeGone(now: NoticeShown){
+  now.wrap.remove();
+  if (noticeNow === now) noticeNow = null;
+  const next = noticeNext;
+  noticeNext = null;
+  if (next) noticeEnter(next); else noticeDock(false);
+}
+// says a line. what it is for and where it came from: source names the one place that asked
+// for it, so that the same place can take it back (hideNotice)
+function showNotice(text: string, opts: { kind?: NoticeKind; report?: ReportFieldsIn | null; source?: string } = {}){
+  if (!text){ hideNotice(opts.source); return; }
+  const ask: NoticeAsk = { text, kind: opts.kind || noticeKindOf(text), report: opts.report || null, source: opts.source || "" };
+  if (!noticeNow){ noticeEnter(ask); return; }
+  // the same words again while they stand: they stand a little longer, and nothing moves
+  if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !noticeNext){
+    const now = noticeNow;
+    clearTimeout(now.timer);
+    now.timer = setTimeout(() => noticeLeave(now), NOTICE_STAY_MS) as unknown as number;
+    return;
+  }
+  noticeNext = ask;
+  noticeLeave(noticeNow);
+}
+// takes back the line a place said: the one showing, or the one waiting, if it was that place's
+function hideNotice(source?: string){
+  if (noticeNext && (!source || noticeNext.source === source)) noticeNext = null;
+  if (noticeNow && !noticeNow.leaving && (!source || noticeNow.source === source)) noticeLeave(noticeNow);
 }
 // the html pages waiting to be drawn and checked before they are posted (checks, on every
 // reading, _check_reading in server.py): one the page takes (GET /magic/check) is drawn in

@@ -159,7 +159,7 @@ async function clickHomeRow(page: import("puppeteer-core").Page, label: string) 
 }
 const where = (page: import("puppeteer-core").Page, id: string) => page.evaluate(i => ({ home: document.body.classList.contains("home"), choosing: document.body.classList.contains("choosing"),
   project: activeProject, draft: !!draft, saved: localStorage.getItem("activeproj"),
-  closed: tabClosed(i, lastState), note: document.getElementById("projnote")!.textContent,
+  closed: tabClosed(i, lastState), note: (document.querySelector("#noticelayer .nttx") || { textContent: "" }).textContent,
   tabs: [...document.querySelectorAll("#tabbar .ptab")].map(t => t.dataset.project + (t.classList.contains("on") ? "*" : "")) }), id);
 
 test("home splits its frame at a third with no line: the list at the right, the logo and charts centred at the left, at three sizes and after a resize", async () => {
@@ -232,13 +232,13 @@ test("+ Open a new folder on home names an open folder, reopens a closed one, ma
     assert.deepEqual(Object.keys((await state()).pwds).sort(), Object.keys(st0.pwds).sort());
     // a folder already behind an open tab: named, not refused, still home, nothing made
     await pick(page, st0.pwds[ids[0]]);
-    await page.waitForFunction(() => document.getElementById("projnote")!.classList.contains("show"));
+    await page.waitForFunction(() => !!document.querySelector("#noticelayer .notice"));
     let at = await where(page, ids[0]);
     assert.equal(at.note, "that folder is already open as orchard");
     assert.equal(at.home, true);
     assert.deepEqual(Object.keys((await state()).pwds).sort(), Object.keys(st0.pwds).sort());
     // a folder whose tab was closed: that tab comes back and its board shows
-    await page.evaluate(() => document.getElementById("projnote")!.classList.remove("show"));
+    await page.evaluate(() => (window as unknown as { hideNotice(source: string): void }).hideNotice("bar"));
     await pick(page, st0.pwds[ids[2]]);
     await page.waitForFunction(() => !document.body.classList.contains("home"));
     at = await where(page, ids[2]);
@@ -277,7 +277,7 @@ test("the new tab behaves as before: a marked row, an inert open row, a closed r
     assert.equal(at.choosing, true);
     // the button names an open folder and stays on the new tab
     await pick(page, st0.pwds[ids[1]], "#npstart");
-    await page.waitForFunction(() => document.getElementById("projnote")!.classList.contains("show"));
+    await page.waitForFunction(() => !!document.querySelector("#noticelayer .notice"));
     at = await where(page, ids[1]);
     assert.equal(at.note, "that folder is already open as harbor-notes");
     assert.equal(at.draft, true);

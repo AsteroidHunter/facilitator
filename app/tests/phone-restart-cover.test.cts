@@ -548,10 +548,12 @@ test("the cover stands just under the startup curtain on the phone and on the Ma
   assert.equal(phone, 39);
   assert.ok(phone < z(between(HTML, "  #loading{", "}")) && phone < z(between(HTML, "  #serverdown{", "}")),
     "the cover stood over the curtain or the server-down screen");
-  for (const layer of ["  #settings{", "  #projshade{", "  #signoutask{", "  #diagnostictoast{"]){
+  for (const layer of ["  #settings{", "  #projshade{", "  #signoutask{"]){
     const found = /z-index:(\d+)/.exec(between(HTML, layer, "}"));
     assert.ok(!found || phone > Number(found[1]), `${layer.trim()} stood over the cover`);
   }
+  // and so does the small notice the phone rises over its row of buttons (card-tokens.css)
+  assert.ok(phone > z(between(SHEET, "#noticelayer.phone{", "}")), "the small notice stood over the cover");
   const mac = z(between(BOARD, "  #restarting{", "}"));
   assert.ok(mac < z(between(BOARD, "  #loading{", "}")), "the board's cover stood over its curtain");
   assert.ok(mac > z(between(BOARD, "  body.pagewarn #pagewarn{", "}")), "the confirmation stood over the cover");
