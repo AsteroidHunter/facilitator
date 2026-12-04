@@ -948,7 +948,9 @@ function seatGrow(glide = false){
     }
   }
   const now = seat();
-  if (!glide || now.every((v, i) => v === was[i])) return;
+  // a person who asks for less motion gets none here either, as the sheet gives none
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!glide || still || now.every((v, i) => v === was[i])) return;
   // asked again on the way to the same place (the words of the card just shown are laid out, say),
   // the glide goes on as it was
   const same = flying && now.every((v, i) => v === grewTo[i]), from = same ? grewFrom : was;

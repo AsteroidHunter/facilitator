@@ -158,8 +158,9 @@ test("between cards the card's foot and the keyboard glide on the card's own cur
   assert.ok(OB.includes('const GROW_MS = 330, GROW_EASE = "cubic-bezier(.42,.06,.38,1)";'));
   assert.ok(OB.includes("grows = [main.animate({ height: [from[0], now[0]] }, how),"));
   assert.ok(OB.includes("keys.animate({ top: [from[1], now[1]], transform: [from[2], now[2]] }, how)];"));
-  // a resize moves them at once; asked again on the way to the same place, the glide goes on as it was
-  assert.ok(OB.includes("if (!glide || now.every((v, i) => v === was[i])) return;"));
+  // a resize, or a person who asks for less motion, moves them at once; asked again on the way to the same place, the glide goes on as it was
+  assert.ok(OB.includes("if (!glide || still || now.every((v, i) => v === was[i])) return;"));
+  assert.ok(OB.includes('const still = matchMedia("(prefers-reduced-motion: reduce)").matches;'));
   assert.ok(OB.includes("if (same) for (const one of grows) one.currentTime = at;"));
   // the block caret in the typing row rides along, frame by frame
   assert.ok(OB.includes("  onGlide();\n}"));
