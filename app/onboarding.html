@@ -1414,10 +1414,13 @@ for (const pane of document.querySelectorAll(".tikpane")){
     const on = cards[at].spec.id === PHOTO_ON;
     BOX.el.classList.toggle("on", on);
     if (!on) return;
-    // the card's rectangle on the stage, as magicRoom reads it in index.html
+    // the card's rectangle on the stage, as magicRoom reads it in index.html, at the
+    // board's full card height: the box is sized and centred from the card's height,
+    // and the cut at this card's foot for the keyboard is this page's own
     const S = stageScale || 1, sr = document.getElementById("obscene").getBoundingClientRect();
     const r = document.querySelector("main").getBoundingClientRect();
-    const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: r.height / S };
+    const tall = STAGE_H * (parseFloat(getComputedStyle(document.body).getPropertyValue("--frame-h")) || 0);
+    const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: tall };
     const edge = parseFloat(getComputedStyle(BOX.el).borderRightWidth) || 0;
     const inset = parseFloat(getComputedStyle(document.body).getPropertyValue("--app-inset")) || 0;
     const fit = { scale: S, tx: stageTx, right: innerWidth - inset - edge, clear: FRAME_CLEAR };

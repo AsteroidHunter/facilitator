@@ -8,6 +8,7 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
+const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
 const read = (f: string): string => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -122,4 +123,17 @@ test("the cut that seats the keyboard leaves room for the hotkeys card's last li
   const cut = Math.min(Math.max(0, top + cardH - (982 - 0 - kbH + under)), cardH * 0.2);
   const composeTop = top + cardH - cut - 64.8;
   assert.ok(composeTop - 741.25 >= 7, `gap ${composeTop - 741.25}`);
+});
+
+test("the magic box stands beside the board's full card, not the card cut at its foot for the keyboard", () => {
+  // the board reads its card's own rectangle, which nothing cuts for a keyboard
+  assert.ok(BOARD.includes("const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: r.height / S };"));
+  assert.ok(OB.includes('const tall = STAGE_H * (parseFloat(getComputedStyle(document.body).getPropertyValue("--frame-h")) || 0);'));
+  assert.ok(OB.includes("const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: tall };"));
+  // the box takes its size and its middle from the card's height, so the cut card's box stood smaller and higher
+  const MagicBox: MagicBoxApi = (() => { const s = vm.createContext({}); vm.runInContext(read("magic-box.js"), s); return s.MagicBox; })();
+  const fit = { scale: 1, tx: 36, right: 1505, clear: 16 };
+  const full = { left: 460.8, top: 51.84, width: 518.4, height: 900 * 0.8512 };
+  const fullBox = MagicBox.place(full, fit), cutBox = MagicBox.place({ ...full, height: full.height - 53.92 }, fit);
+  assert.ok(fullBox.height > cutBox.height && fullBox.top > cutBox.top);
 });
