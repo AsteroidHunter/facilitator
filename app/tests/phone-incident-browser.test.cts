@@ -58,7 +58,7 @@ async function fixture(t: import("node:test").TestContext, options: { schema?: n
   const errors: string[] = [], requests: PhoneIncidentBatch[] = [];
   t.after(async () => {
     const state = page && !page.isClosed() ? await page.evaluate(() => ({
-      toast: document.getElementById("diagnostictoast")?.textContent,
+      toast: document.querySelector("#noticelayer .nttx")?.textContent,
       hidden: document.hidden, focus: document.hasFocus(), selected: selectedId,
       windowErrors: window.fixtureWindowErrors,
     })).catch(() => null) : null;

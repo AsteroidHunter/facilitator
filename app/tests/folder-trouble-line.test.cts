@@ -307,12 +307,13 @@ test("a folder the project takes is asked about at once, even where this page wa
   state = STATE;
 });
 
-test("on the phone the line steps aside while a refusal's toast, which takes the same place, is up", () => {
-  // the toast (toastNote) and the line stand in one place; the line is put after it in the body, so it
-  // would paint over the words saying why a folder chosen in Find folder was refused
+test("on the phone a refusal's words come as a small notice at the bottom, and take no place the line stands in", () => {
+  // the words of a refusal (toastNote) are a small notice (showNotice, card-logic.js) that rises over the row of
+  // buttons, so nothing stands in the line's place under the card's bar and the line never has to step aside
   const html: string = fs.readFileSync(require("node:path").resolve(__dirname, "..", "m.html"), "utf8");
-  assert.match(html, /\n<div id="diagnostictoast" role="status"><\/div>\n/, "the toast is the body's own child");
-  assert.match(html, /#diagnostictoast:not\(:empty\) ~ #foldernote\{visibility:hidden\}/);
+  assert.doesNotMatch(html, /diagnostictoast/, "no toast stands under the card's bar");
+  assert.match(html, /say: words => toastNote\(words\)/, "the refusal's words still go to the phone's line for the person");
+  assert.match(html, /function toastNote\(text, report = null\)\{\n  showNotice\(text, \{ report, source: "toast" \}\);/);
 });
 
 test("a project that is no longer in question reads the board again and says nothing", async () => {

@@ -135,7 +135,6 @@ test("the ticket list is unselectable: rows, titles, ages, tabs and their arrows
   chrome(node("button", "ptab tvb", pair, {}, "tv-docked"), "Docked tab");
   chrome(node("button", "qn-glass tik-page back", head, {}, "tik-page-back"), "back arrow");
   chrome(node("button", "qn-glass tik-page", head, {}, "tik-page"), "forward arrow");
-  chrome(node("div", "tiknote", pane), "list note");
 });
 
 test("the card's top bar and the bottom bar are unselectable", () => {
@@ -161,7 +160,7 @@ test("the project list, Home, Settings text, the box's bar and the startup scree
   chrome(node("button", "mbclose", node("div", "mbbar", node("section", "magicbox", node("aside", "", page, {}, "tickets"), {}, "mbface"))), "box close");
   chrome(node("div", "", body, {}, "loading"), "startup curtain");
   chrome(node("div", "", body, {}, "serverdown"), "server-down screen");
-  chrome(node("div", "", body, {}, "diagnostictoast"), "diagnostic toast");
+  chrome(node("span", "nttx", node("div", "notice err", node("div", "ntwrap", node("div", "phone", body, {}, "noticelayer")))), "small notice");
 });
 
 test("the card's own words stay selectable with the callout kept: title, answer, the reader's bubbles, the magic box", () => {

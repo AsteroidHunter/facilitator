@@ -333,14 +333,22 @@ export function loadLogic({ clock, board }: { clock: SnoozeFixtureClock; board: 
   };
   const ctx = createContext(sandbox) as SnoozeFixtureContext;
   runInContext(readFileSync(SOURCE, "utf8"), ctx, { filename: "card-logic.js" });
+  // a card's lines are small notices (showNotice, which draws in a real page): here each place's
+  // latest line is kept under its source, and a line with no words takes the place's line back
+  const said: Record<string, string> = {};
+  ctx.noticesSaid = said;
+  ctx.showNotice = (text: string, opts?: { source?: string }) => {
+    const source = (opts && opts.source) || "";
+    if (text) said[source] = text; else delete said[source];
+  };
   return ctx;
 }
 
 export function heldTaps(ctx: SnoozeFixtureContext): string[]{ return runInContext("Object.keys(flagHolds)", ctx); }
 
 // ---- the phone page ----------------------------------------------------------
-// m.html's own pass over a reading, with the two lines this change touches:
-// holdFlags before anything is drawn, and the note the poll may not clear
+// m.html's own pass over a reading, with the line this change touches:
+// holdFlags before anything is drawn
 export function makePhone(ctx: SnoozeFixtureContext, board: SnoozeFixtureBoard, clock: SnoozeFixtureClock){
   const page: SnoozeFixturePhonePageBuilding = { list: [], view: "todo", problems: [], lastRev: null, reads: 0, fails: 0 };
 
@@ -354,8 +362,6 @@ export function makePhone(ctx: SnoozeFixtureContext, board: SnoozeFixtureBoard, 
       const cs = ctx.cardState(b);
       el.box.classList.toggle("done", cs === "done");
       el.box.classList.toggle("parked", cs === "parked");
-      if (el.meta.textContent && el.meta.textContent.indexOf("send ") !== 0 &&
-          el.meta.dataset.flagnote !== "1") el.meta.textContent = "";
     }
     if (ctx.selectedId && !state.boxes.some(b => b.id === ctx.selectedId)) ctx.selectedId = null;
     page.list = ctx.viewPool(state).map(b => b.id);
@@ -407,7 +413,7 @@ export function makePhone(ctx: SnoozeFixtureContext, board: SnoozeFixtureBoard, 
   page.classes = id => (ctx.els[id] ? ctx.els[id].box.className.split(" ").filter(Boolean) : null);
   page.parked = id => !!ctx.els[id] && ctx.els[id].box.classList.contains("parked");
   page.waiting = id => !!ctx.els[id] && ctx.els[id].box.classList.contains("flagwait");
-  page.note = id => (ctx.els[id] ? ctx.els[id].meta.textContent : "");
+  page.note = id => ctx.noticesSaid["flag:" + id] || "";
   page.setView = v => { ctx.setTicketViewOf("facilitator", v); page.view = v; if (ctx.lastState) apply(ctx.lastState); };
   page.select = id => { ctx.selectedId = id; };
   page.selected = () => ctx.selectedId;
@@ -448,7 +454,6 @@ export function makeDesktop(ctx: SnoozeFixtureContext, board: SnoozeFixtureBoard
       // the section the card is filed under, and the toc entry beside it
       page.sections[b.id] = cs === "done" ? "done" : cs === "parked" ? "later" : "now";
       el.toc.className = cs === "parked" ? "t-later" : cs === "done" ? "t-done" : "";
-      if (el.metaNote.textContent && el.metaNote.dataset.flagnote !== "1") el.metaNote.textContent = "";
     }
     page.order = ctx.poolOf(state).map(b => b.id);
     page.list = ctx.viewPool(state).map(b => b.id);
@@ -480,7 +485,7 @@ export function makeDesktop(ctx: SnoozeFixtureContext, board: SnoozeFixtureBoard
   page.card = id => ctx.els[id];
   page.parked = id => !!ctx.els[id] && ctx.els[id].box.classList.contains("parked");
   page.waiting = id => !!ctx.els[id] && ctx.els[id].box.classList.contains("flagwait");
-  page.note = id => (ctx.els[id] ? ctx.els[id].metaNote.textContent : "");
+  page.note = id => ctx.noticesSaid["flag:" + id] || "";
   page.section = id => page.sections[id];
   page.toc = id => (ctx.els[id] ? ctx.els[id].toc.className : null);
   return page as SnoozeFixtureDesktopPage;

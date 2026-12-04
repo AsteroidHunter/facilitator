@@ -22,6 +22,8 @@ const lostFiles = [
   ["/card-logic.js", typeof settingsPage],
   ["/compose-format.js", typeof ComposeFormat],
 ].filter(([, kind]) => kind === "undefined").map(([file]) => file);
+// the phone's small notices stand over its row of glass buttons (showNotice, card-logic.js)
+noticeHost.phone = true;
 let pageRetry: DownRetry | null = null;
 // what the page knows beyond the board not answering, for the white screen's words:
 // "page" (its own script threw before the first board), "signin" or "refused" (the
@@ -862,15 +864,6 @@ function drawCard(el: CardParts, b: PhoneBox, state: PhoneBoard){
     paintSectionChips(el, b);
     setCardSpinner(el.cardSpin, cardSpinning(b), ticketPaused(b));
     syncPhoneHistory(b);
-    // a note about a send that failed or was held stays until the card can
-    // take another; any other note is the poll's to clear. a held send clears
-    // as soon as there is room again
-    // a tap on the moon the board refused or never answered leaves its own
-    // note, which says what the card is NOT: no reading may take that away,
-    // only the next tap on the same chip
-    if (el.meta.textContent && el.meta.textContent.indexOf("send ") !== 0 &&
-        el.meta.dataset.flagnote !== "1") el.meta.textContent = "";
-    if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
   } finally { if (timing) tracePhone("jobEnd", timing); }
 }
 // a card taken down, because the board no longer holds it (gone) or because the
@@ -1242,6 +1235,8 @@ const OPS_KEY = "pendops";
 // operation is words the board has not confirmed; the words of a refused send
 // stay in the typing row and the card says why
 const OPS_MAX = 50;
+// the line a refused send says (flagNote): the notice over the row of buttons
+const SEND_HELD = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
 // how long a send is resent on its own, counted from the press or from the
 // last time the arrow sent it again: 15 minutes, so a message never reaches the
 // board long after it was meant. well under the two days the board promises to
@@ -1586,7 +1581,6 @@ function landSend(op: PhoneSendOp, result: OpResult){
   drawSent(el, op.box);
   sentCursesRead();   // the next send's saved words, on the board's list as it is now
   el.sendGuard = Date.now();
-  if (el.meta.textContent.indexOf("send ") === 0) el.meta.textContent = "";
   if (op.reopen) undone(op.box);   // the message is in; the flip rides behind it
   const enterIntent = phoneEnterAgain && phoneEnterAgain.op === op ? phoneEnterAgain : null;
   if (enterIntent) enterIntent.delivered = true;
@@ -1760,7 +1754,6 @@ function takeBack(op: PhoneSendOp){
   }
   drawSent(el, op.box);
   // taking one back makes room: a send held for want of it may go now
-  if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
 }
 // the cross on a send that was waiting on its files: the operation goes, and the words and
 // the files go back in the typing row, after what is there and never over it
@@ -1780,7 +1773,6 @@ function takeBackFiles(rec: OutboxSend, back: OutboxBack){
   if (!el) return;
   outboxReturn(el, rec.box, back);
   drawSent(el, rec.box);
-  if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
 }
 // the card's sends pressed after one that waited on its files had no try while it waited: their
 // fifteen minutes of tries (OP_GIVE_UP_MS) start when it is out of their way, so a long upload
@@ -1832,23 +1824,14 @@ function drawCreatePending(){
   plus.setAttribute("aria-busy", making ? "true" : "false");
   plus.title = making ? "making the card" : "new card";
 }
+// a line the phone has for the person, whether the drawer is out or not: a notice over the
+// row of buttons (showNotice, in card-logic.js). a line that says a failure carries
+// "Report to developer" after its words
 function drawerNote(text: string, report: ReportFieldsIn | null = null){
-  const tik = document.getElementById("tiklist")!;
-  const note = h("div", "tiknote");
-  reportNote(note, text, report);
-  tik.prepend(note);
-  setTimeout(() => note.remove(), 6000);
-  // the plus is on the row now, pressed with the drawer shut, so the note is
-  // said in the one-line toast as well while the drawer is not out
-  if (!drawerOpen()) toastNote(text, report);
+  showNotice(text, { report, source: "drawer" });
 }
-let noteToastTimer: number | null = null;
-// a line that says a failure carries "Report to developer" after its words (reportNote)
 function toastNote(text: string, report: ReportFieldsIn | null = null){
-  const toast = document.getElementById("diagnostictoast")!;
-  reportNote(toast, text, report);
-  clearTimeout(noteToastTimer);
-  noteToastTimer = setTimeout(() => { if (toast.dataset.said === text) reportNote(toast, "", null); }, 6000);
+  showNotice(text, { report, source: "toast" });
 }
 
 // ---- sending and making ------------------------------------------------------------
@@ -1874,7 +1857,7 @@ function phonePick(id: string, step: string, via: "allow" | "another", text: str
   if (!el){ stepPickClear(id, step); return; }
   const op = mintOp("send", { box: id, text, via, step });
   if (!op){
-    el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+    flagNote(id, SEND_HELD);
     stepPickClear(id, step);
     return;
   }
@@ -1913,7 +1896,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const op = mintOp("send", { box: id, text: typed, waitFiles: true, reopen, ...(saved !== null ? { saved } : {}),
       ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const, ...sentPlaceOf(typed, saved, ComposeFormat.dictatedFrom(el.ta)) } : {}) });
     if (!op){
-      el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+      flagNote(id, SEND_HELD);
       endPhoneTrace(trace, { outcome: "failed" });
       return;
     }
@@ -1956,7 +1939,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     if (!op){
       // the store is full: nothing is taken. the words stay in the row, the faint ones and the
       // listening with them, and the card says why; this clears on its own once a reading finds room
-      el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+      flagNote(id, SEND_HELD);
       endPhoneTrace(trace, { outcome: "failed" });
       return;
     }
@@ -2003,7 +1986,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
   if (!op){
     // the store is full: the words stay in the row, and the card says why.
     // this clears on its own once a reading finds room again
-    el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+    flagNote(id, SEND_HELD);
     endPhoneTrace(trace, { outcome: "failed" });
     return;
   }

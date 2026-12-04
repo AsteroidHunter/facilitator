@@ -38,6 +38,12 @@ function page() {
     fetch: url => new Promise((resolve, reject) => requests.push({ url, resolve, reject })),
   } satisfies Partial<CloseCardContext>) as CloseCardContext;
   vm.runInContext(source("card-logic.js"), ctx);
+  // a card's line is a small notice (showNotice draws in a real page): here each source's latest line is kept
+  const said: Record<string, string> = {};
+  (ctx as unknown as { showNotice: (text: string, opts?: { source?: string }) => void }).showNotice = (text, opts) => {
+    const source = (opts && opts.source) || "";
+    if (text) said[source] = text; else delete said[source];
+  };
   for (const id of ["a", "b", "c"]) ctx.els[id] = { box: node(), metaNote: node() };
   ctx.apply = state => { ctx.drawn = ctx.viewPoolFor(state, "todo").map(b => b.id); ctx.shownOnly = vm.runInContext("tikShownOnly", ctx); };
   ctx.poll = () => { ctx.polls++; };
@@ -45,13 +51,13 @@ function page() {
   ctx.deselect = () => { picked.push([null, false]); ctx.selectedId = null; };
   ctx.apply(ctx.lastState);
   const close: (id: string) => Promise<unknown> = id => ctx.closeCardNow(id, cardId => ctx.fetch(ctx.closeCardUrl(cardId), { method: "POST" }));
-  return { ctx, requests, picked, close };
+  return { ctx, requests, picked, close, said };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const answer = (status: number, body: object) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 
 test("the cross takes the ticket out of the list in the same turn as the card, before the board answers", async () => {
-  const { ctx, requests, picked, close } = page();
+  const { ctx, requests, picked, close, said } = page();
   assert.deepEqual([...ctx.drawn], ["a", "b", "c"]);
   const closing = close("b");
   // nothing has answered yet: one close is out, and the card and its ticket have both gone
@@ -76,7 +82,7 @@ test("the cross takes the ticket out of the list in the same turn as the card, b
   await closing;
   await settle();
   assert.deepEqual([...ctx.drawn], ["a", "c"]);
-  assert.equal(ctx.els.b.metaNote.textContent, "");
+  assert.equal(said["flag:b"], undefined);
   assert.ok(ctx.polls >= 1, "the board was not read after it answered");
   // the reading after the answer agrees, and the hold ends there
   const later = { boxes: [card("a", { agentTs: 1 }), card("b", { agentTs: 2, done: true, state: "done" }), card("c", { agentTs: 3 })],
@@ -87,7 +93,7 @@ test("the cross takes the ticket out of the list in the same turn as the card, b
 });
 
 test("a close the board refuses puts the ticket back in the list with the reason on the card", async () => {
-  const { ctx, requests, close } = page();
+  const { ctx, requests, close, said } = page();
   const closing = close("b");
   assert.deepEqual([...ctx.drawn], ["a", "c"]);
   requests[0].resolve(answer(500, { error: "the board could not save" }));
@@ -96,7 +102,7 @@ test("a close the board refuses puts the ticket back in the list with the reason
   assert.deepEqual([...ctx.drawn], ["a", "b", "c"], "the refused close left the ticket out of the list");
   assert.equal(ctx.lastState.boxes.find(b => b.id === "b")!.done, false);
   assert.equal(ctx.els.b.box.classList.contains("done"), false);
-  assert.match(ctx.els.b.metaNote.textContent, /done failed \(500\): try again/);
+  assert.match(said["flag:b"], /done failed \(500\): try again/);
   assert.equal(vm.runInContext("Object.keys(flagHolds).length", ctx), 0);
 });
 

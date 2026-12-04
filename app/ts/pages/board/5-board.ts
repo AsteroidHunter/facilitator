@@ -988,12 +988,11 @@ function reopenTab(lane: string){
 const DRAFT = "__new__";
 let draft: BoardDraft | null = null;   // {path} while the new tab is choosing its folder
 function projNote(msg: string, report: ReportFieldsIn | null = null){
-  const n = document.getElementById("projnote")!;
-  reportNote(n, msg, report);
-  n.classList.add("show");
-  clearTimeout(projNote.t);
-  projNote.t = setTimeout(() => n.classList.remove("show"), 6000);
+  showNotice(msg, { report, source: "bar" });
 }
+// the notice stands under the card on show: the white sheet the cards stand on (main), which is
+// the card as the reader sees it, not the box inside it
+noticeHost.card = () => (shownId && els[shownId] ? document.getElementById("sections")!.parentElement : null);
 function endDraft(){
   draft = null;
   document.body.classList.remove("choosing");
@@ -3975,9 +3974,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
              : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
     if (el.wstat!.innerHTML !== ws) el.wstat!.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
     // the queue chatter (sent, nth in line, messages since) is gone. a click on
-    // the moon the board refused or never answered leaves its own note; it says
-    // what the card is NOT, so a poll may not take it away
-    if (el.metaNote!.textContent && el.metaNote!.dataset.flagnote !== "1") el.metaNote!.textContent = "";
+    // the moon the board refused or never answered says so in a small notice (flagNote)
     if (el.toc){
       // quirk kept: pending queues the entry even when the ball sits with you;
       // otherwise yours (or a new card whose ball is with you) paints t-you,
@@ -11532,10 +11529,8 @@ function appMoveWatch(state: BoardReading){
 // alone (speechWatch): while the reading says no speech to text key is kept,
 // none of its listeners is on the page, and the space bar and the paperclip do
 // exactly what they did before. a line it has for the person stands for a few
-// seconds in the large card's own note line, where a tap the board refused is
-// said (flagNote, in card-logic.js); the small card has no note line, so its
-// line goes in the bar's note (projNote)
-const SPEECH_NOTE_MS = 6000;
+// seconds as a small notice (showNotice, in card-logic.js), the way a tap the board
+// refused is said (flagNote); the small card's line goes the same way (projNote)
 // the small card's reply box a hold listens into, or null for the large card's
 const miniTarget = (to: DictationTarget) => {
   const mini = miniEls[to.box];
@@ -11562,13 +11557,7 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   note: (to, text, report) => {
     const fields = report ? { step: "speech to text: " + report, reason: text, error: "speech problem kind: " + report } : null;
     if (miniTarget(to)) { projNote(text, fields); return; }
-    flagNote(to.box, text);
-    const shown = els[to.box] && (els[to.box].metaNote || els[to.box].meta);
-    if (shown && fields) reportNote(shown, text, fields);
-    setTimeout(() => {
-      const note = els[to.box] && els[to.box].metaNote;
-      if (note && (note.textContent === text || (note.dataset.said === text && note.textContent.startsWith(text)))) flagNote(to.box, "");
-    }, SPEECH_NOTE_MS);
+    showNotice(text, { report: fields, source: "flag:" + to.box });
   },
   // the page reloading itself onto new files waits while a reply box listens
   listens: on => { handsNote(on); restart.listens(on); },
