@@ -1,7 +1,8 @@
-// The row of buttons along the foot of the phone page: four glass buttons in
+// The row of buttons along the foot of the phone page: five glass buttons in
 // the band iOS gives a paired keyboard's bar, from left to right the card
-// list's ticket (a circle), the open project's capsule (the long oval), a new
-// card's plus (a short oval) and the settings' squid (a circle). Held here two
+// list's ticket, the open project's capsule (the long oval), the search's
+// glass, a new card's plus and the settings' squid (the four others circles),
+// all at 93% of the old 48 units, centred in the band. Held here two
 // ways: source checks in phone-project-pill.test.cjs, and this page at an
 // iPhone 13 mini's size
 // (375 by 812, device scale 3, touch) on an invented board of five projects,
@@ -20,7 +21,7 @@ const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const IPHONE_13_MINI = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const PAGE_FILES = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
-  "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "index.html", "page.html"];
+  "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "dictation.js", "index.html", "page.html"];
 const settle: (ms: number) => Promise<unknown> = ms => new Promise(r => setTimeout(r, ms));
 
 let outer: string, board: PhoneBoardFixtureServer, browser: import("puppeteer-core").Browser;
@@ -32,8 +33,12 @@ before(async () => {
   for (const name of PAGE_FILES) fs.copyFileSync(path.join(ROOT, name), path.join(app, name));
   for (const name of fs.readdirSync(path.join(ROOT, "assets")))
     fs.copyFileSync(path.join(ROOT, "assets", name), path.join(app, "assets", name));
+  // the font sheets the page asks for, where this checkout keeps them
+  fs.cpSync(path.join(ROOT, "fonts"), path.join(app, "fonts"), { recursive: true });
   const state = boardState({ cards: 40, dir: outer });
   for (const b of state.boxes.slice(-12)){ b.done = false; b.parked = false; }
+  // the projects' folders, so the page puts up no note of a missing one over the card
+  for (const p of state.projects) fs.mkdirSync(p.dir, { recursive: true });
   board = await startBoard(outer, { state });
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--disable-background-networking", "--no-first-run"] });
 });
@@ -56,8 +61,10 @@ async function openPhone(){
   page.on("pageerror", e => problems.push("pageerror: " + e.message));
   page.on("console", m => {
     if (m.type() !== "error") return;
-    // the fixture has no web fonts and no token logs for the home page's chart
+    // the fixture has no web fonts and no token logs for the home page's chart, and no speech
+    // to text, whose route answers not found on a copy without it
     if (/fonts\.g(oogleapis|static)\.com|status of 500/.test(m.text())) return;
+    if (/status of 404/.test(m.text()) && /\/speech$/.test((m.location() && m.location().url) || "")) return;
     problems.push(m.text());
   });
   await page.setViewport(IPHONE_13_MINI);
@@ -86,7 +93,7 @@ const shade: (page: import("puppeteer-core").Page) => Promise<PhoneRowBrowserSha
 });
 
 // ---- the page --------------------------------------------------------------------------
-test("the row's shape: two circles at the ends, the long capsule, the short plus, in the bar's band", async () => {
+test("the row's shape: four circles and the long capsule, each at 93% of the old 48px, centred between the card's foot and the screen's edge", async () => {
   const { page, problems } = await openPhone();
   try {
     const shape = await page.evaluate(() => [...document.querySelectorAll("#dock .dockbtn")].map(b => {
@@ -94,7 +101,8 @@ test("the row's shape: two circles at the ends, the long capsule, the short plus
       return { id: b.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height,
         radius: cs.borderTopLeftRadius, glass: cs.backdropFilter || cs.webkitBackdropFilter };
     }));
-    const [ticket, capsule, plus, gear] = shape;
+    const [ticket, capsule, glass, plus, gear] = shape;
+    assert.deepEqual(shape.map(b => b.id), ["tikbtn", "projbtn", "srchbtn", "tikadd", "setbtn"]);
     // at rest the page stands in half of --sink of each side from the screen's
     // edge and is laid out at 1 - sink of its full size
     const sink = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sink")));
@@ -102,23 +110,28 @@ test("the row's shape: two circles at the ends, the long capsule, the short plus
     const rest = 1 - sink, stepX = IPHONE_13_MINI.width * sink / 2, stepY = IPHONE_13_MINI.height * sink / 2;
     const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 0.1, `${what}: ${actual} is not ${expected}`);
     for (const b of shape){
-      near(b.height, 48 * rest, `${b.id} is not the bar's 48px at rest`);
-      near(IPHONE_13_MINI.height - b.bottom, stepY + 10 * rest, `${b.id} is not 10px off the bottom edge at rest`);
-      near(parseFloat(b.radius), 24 * rest, `${b.id} is not round at its ends`);
+      near(b.height, 48 * 0.93 * rest, `${b.id} is not 93% of the bar's 48px at rest`);
+      near(parseFloat(b.radius), 24 * 0.93 * rest, `${b.id} is not round at its ends`);
       assert.match(b.glass, /blur\(15px\)/, `${b.id} is not the board's glass`);
     }
     near(ticket.left, stepX + 16 * rest, "the row does not start 16px in at rest");
     near(IPHONE_13_MINI.width - gear.right, stepX + 16 * rest, "the row does not end 16px in at rest");
-    near(ticket.width, 48 * rest, "the ticket is not a circle");
-    near(gear.width, 48 * rest, "the gear is not a circle");
-    assert.ok(plus.width > 48 * rest && plus.width < capsule.width, "the plus is not an oval shorter than the capsule");
+    for (const c of [ticket, glass, plus, gear]) near(c.width, 48 * 0.93 * rest, `${c.id} is not a circle`);
     assert.ok(capsule.width / capsule.height > 2.5, "the capsule is not the long oval");
-    assert.ok(plus.width / plus.height < 2, "the plus is as long as the capsule");
+    // the name in it shrinks with it, as the mock's size did: 93% of the old 15 and 16
+    const words = await page.$eval("#projbtn", b => { const cs = getComputedStyle(b); return { size: parseFloat(cs.fontSize), side: parseFloat(cs.paddingLeft) }; });
+    near(words.size, 15 * 0.93 * rest, "the name's words are not 93% of the old 15");
+    near(words.side, 16 * 0.93 * rest, "the capsule's side room is not 93% of the old 16");
+    // the gaps are the old 8 units, none smaller, and the capsule takes the rest
+    for (let i = 1; i < shape.length; i++) near(shape[i].left - shape[i - 1].right, 8 * rest, `the gap before ${shape[i].id}`);
+    // the room over the row (from the card's foot) and under it (to the screen's edge) are the same
+    const foot = await page.evaluate(() => [...document.querySelectorAll(".box")].filter(b => (b as HTMLElement).offsetParent).map(b => b.getBoundingClientRect().bottom).sort((a, b) => b - a)[0]);
+    near(shape[0].top - foot, IPHONE_13_MINI.height - ticket.bottom, "the row is not centred between the card and the screen's edge");
     assert.deepEqual(problems, []);
   } finally { await page.close(); }
 });
 
-test("the settings circle holds the logo's own squid png, cut to the squid, 30 units tall", async () => {
+test("the settings circle holds the logo's own squid png, cut to the squid, 93% of 30 units tall", async () => {
   const { page, problems } = await openPhone();
   try {
     const button = await page.$eval("#setbtn", el => ({
@@ -135,7 +148,7 @@ test("the settings circle holds the logo's own squid png, cut to the squid, 30 u
     });
     assert.match(mark.src!, /^data:image\/png;base64,/, "the mark is not embedded");
     assert.deepEqual(mark.natural, [123, 120], "the embedded logo png did not load");
-    assert.ok(mark.h > 28 && mark.h <= 30, "the squid is not 30 units tall at the row's rest size: " + mark.h);
+    assert.ok(mark.h > 26 && mark.h <= 28, "the squid is not 93% of 30 units tall at the row's rest size: " + mark.h);
     assert.ok(Math.abs(mark.w / mark.h - 588 / 572) < 0.02, "the cut is not the squid's own proportions");
     // drawn at the row's rest size, and still inside its circle
     const fit = await page.evaluate(() => {
@@ -154,11 +167,14 @@ test("the glass's top rim is one line on every button and on the list: the grey 
   try {
     await page.tap("#projbtn");
     await settle(400);
-    const shadows = await page.evaluate(() => ["tikbtn", "projbtn", "tikadd", "setbtn", "projmenu"].map(id =>
+    const shadows = await page.evaluate(() => ["tikbtn", "projbtn", "srchbtn", "tikadd", "setbtn", "projmenu"].map(id =>
       [id, getComputedStyle(document.getElementById(id)!).boxShadow]));
     for (const [id, shadow] of shadows){
-      // the ring, one pixel all round, is drawn
-      assert.match(shadow, /rgb\(199, 199, 204\) 0px 0px 0px 1px inset/, `${id} has lost the grey ring`);
+      // the ring, one pixel all round, is drawn: the full grey on the list, and on the
+      // buttons the same grey at their rim's 77% (the pick of 20261203)
+      const ring = id === "projmenu" ? /rgb\(199, 199, 204\) 0px 0px 0px 1px inset/
+        : /color\(srgb 0\.78039\d* 0\.78039\d* 0\.8 \/ 0\.77\) 0px 0px 0px 1px inset/;
+      assert.match(shadow, ring, `${id} has lost the grey ring`);
       // and nothing lies along the top of it: no inset line offset down by one
       // or two pixels, which is what drew the white line and the dark one
       assert.doesNotMatch(shadow, /\) 0px [12]px 0px 0px inset/, `${id} draws a line along its top rim: ${shadow}`);
@@ -375,7 +391,7 @@ test("a press ends wherever its finger lifts, and a page put away with a finger 
     assert.equal((await capsule(page)).width, rest.width, "the capsule came back grown");
     await page.touchscreen.touchEnd();
     // the other three drop theirs the same way
-    for (const id of ["tikbtn", "tikadd", "setbtn"]){
+    for (const id of ["tikbtn", "srchbtn", "tikadd", "setbtn"]){
       await page.$eval("#" + id, b => b.classList.add("pressed"));
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });

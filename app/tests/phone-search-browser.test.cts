@@ -1,4 +1,4 @@
-// The phone's search in a real page: Command + F from a paired keyboard opens the Mac's
+// The phone's search in a real page: Command + F from a paired keyboard, or a tap on the row's search glass, opens the Mac's
 // panel on the phone page at 375 by 812 and 390 by 844 with touch, the words typed bring
 // the board's cards, Enter opens one, Escape shuts it, a tap on the shade over a dock
 // button shuts it and leaves the button alone, and with the room cut to a keyboard's the
@@ -196,4 +196,39 @@ test("the Mac board at 1512 by 982: its bar keeps its sizes, its shade at 24% an
     assert.equal(alphaOf(mac.face), 0.77, mac.face);
     await tab.keyboard.press("Escape");
   } finally { await tab.close(); }
+});
+
+test("a tap on the row's search glass opens the same bar, Escape and a tap on the shade shut it, Enter opens a card, and the glass is labelled Search", async () => {
+  for (const size of [{ width: 375, height: 812 }, { width: 430, height: 932 }]) {
+    const tab = await phone(size);
+    try {
+      const glass = await tab.$eval("#srchbtn", b => ({ label: b.getAttribute("aria-label"), expanded: b.getAttribute("aria-expanded"), w: b.getBoundingClientRect().width, h: b.getBoundingClientRect().height, radius: parseFloat(getComputedStyle(b).borderTopLeftRadius) }));
+      assert.equal(glass.label, "Search");
+      assert.ok(Math.abs(glass.w - glass.h) < 0.1 && Math.abs(glass.radius - glass.h / 2) < 0.1, "the glass is a circle");
+      const order = await tab.evaluate(() => [...document.querySelectorAll("#dock .dockbtn")].map(b => b.id));
+      assert.deepEqual(order, ["tikbtn", "projbtn", "srchbtn", "tikadd", "setbtn"]);
+      await tab.tap("#srchbtn");
+      await settled();
+      const open = await look(tab);
+      assert.equal(open.open, true);
+      assert.equal(open.focused, true);
+      assert.equal(await tab.$eval("#srchbtn", b => b.getAttribute("aria-expanded")), "true");
+      await tab.keyboard.press("Escape");
+      await settled();
+      assert.equal((await look(tab)).open, false);
+      assert.equal(await tab.$eval("#srchbtn", b => b.getAttribute("aria-expanded")), "false");
+      await tab.tap("#srchbtn");
+      await settled();
+      await tab.mouse.click(size.width / 2, size.height - 3);
+      await settled();
+      assert.equal((await look(tab)).open, false, "the shade did not shut it");
+      await tab.tap("#srchbtn");
+      await settled();
+      await tab.keyboard.type("gutter");
+      await settled(1200);
+      await tab.keyboard.press("Enter");
+      await settled();
+      assert.equal((await look(tab)).open, false, "Enter did not open a card and shut the bar");
+    } finally { await tab.close(); }
+  }
 });
