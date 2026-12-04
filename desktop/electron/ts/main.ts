@@ -407,7 +407,7 @@ function run() {
     if (boardState !== before) updateTray();
     if (event.event === "ready") {
       lastRefusal = null;
-      startAppUpdate();
+      startAppUpdate(false);
       const now = originFromReady(event.url);
       const moved = !!now && now !== origin;
       const wasAt = origin;
@@ -440,6 +440,7 @@ function run() {
       const report = event.reason === "board-stopped" ? null
         : { step: `app start: the board could not start (${event.reason || "unknown"})`, reason: words, error: event.text || "" };
       status!.show("error", words, () => guard!.retry(), event.reason === "board-stopped" ? "Start the board" : "Try again", "", report);
+      if (event.reason !== "board-stopped") startAppUpdate(true);
     }
   }
 
@@ -649,9 +650,12 @@ function run() {
       env: agentEnv(),
       log,
       onEvent: onGuardEvent,
-      onFatal: (text, tail) => status!.show("error", text, () => guard!.retry(), undefined, "",
-                                            { step: "app start: the board could not start (board helper stopped twice)",
-                                              reason: text, error: text, lines: tail }),
+      onFatal: (text, tail) => {
+        status!.show("error", text, () => guard!.retry(), undefined, "",
+                     { step: "app start: the board could not start (board helper stopped twice)",
+                       reason: text, error: text, lines: tail });
+        startAppUpdate(true);
+      },
     });
     guard.start();
   }
@@ -659,13 +663,20 @@ function run() {
   // a release build's own update (app-update.js; the start steps' updates), once its board
   // is first ready: it asks the board what its look found and has electron's updater
   // download a newer version, applied the next time the app opens; it never quits the app
-  // by itself (only the person's Restart now does, update-restart.js).
+  // by itself (only the person's Restart now does, update-restart.js). a board that fails to start
+  // starts it too (down), pointed at the release feed's own address with no board to ask, so a
+  // fixed release comes in at the next quit and open; there is one updater, which a ready after
+  // that turns back to asking the board.
   // a test run starts it only when FACILITATOR_APP_UPDATE_FEED names a loopback address
   // for the updater
-  function startAppUpdate() {
-    if (appUpdate || !steps.updates || !config.folder) return;
+  function startAppUpdate(down: boolean) {
+    if (!steps.updates || !config.folder) return;
+    if (appUpdate) {
+      appUpdate.setBoardDown(down);
+      return;
+    }
     const { AppUpdate }: import("./app-update").Api = require("./app-update");
-    const { feedAddress, loopback }: import("./pure/app-update").Api = require("./pure/app-update");
+    const { feedAddress, loopback, updatesOff }: import("./pure/app-update").Api = require("./pure/app-update");
     const named = testRun ? process.env.FACILITATOR_APP_UPDATE_FEED || "" : "";
     if (testRun && !loopback(named)) return;
     let feed = null;
@@ -681,9 +692,13 @@ function run() {
       origin: boardOrigin,
       headers: keyFor,
       log,
+      updatesOff: () => {
+        try { return updatesOff(fs.readFileSync(path.join(config.folder!, "data", "settings.json"), "utf8")); } catch (e) { return false; }
+      },
     });
+    appUpdate.setBoardDown(down);
     appUpdate.start();
-    log({ kind: "update", event: "started", test: testRun || undefined });
+    log({ kind: "update", event: "started", test: testRun || undefined, down: down || undefined });
   }
 
   function wireBoardPage(w: Electron.BrowserWindow) {
