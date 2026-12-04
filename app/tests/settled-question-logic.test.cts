@@ -1,11 +1,11 @@
 // A settled card in the pages' logic, without a browser. Its lane's agent has said the card's last
 // reply leaves the person nothing to do there (a question card: that the reader's answer is in), so the board reads
 // it as at rest: grey, the ball with the agent, and settled on the reading (server.py: _post_settle).
-// card-logic.js reads it with nothing new to learn: it is not the person's turn, so it does not lift its
-// group to the top of Doing, it counts in no "waiting on you" test (awaitsYou, the jump to the next
+// card-logic.js reads it with nothing new to learn: it is not the person's turn, so it does not make its
+// group a yellow one, it counts in no "waiting on you" test (awaitsYou, the jump to the next
 // yellow card), it stays a short row (stepped in under its card for a question card), and the person's
-// send takes the mark off at once. Doing runs new, the groups with a question waiting on the reader, waiting
-// on the reader (yellow), grey, the settled cards together as one run, then the green cards; a settled card with
+// send takes the mark off at once. Doing runs new, waiting
+// on the reader (yellow, a group with a question waiting on the reader among them), grey, the settled cards together as one run, then the green cards; a settled card with
 // a green question card under it stands with the green cards. A reply that landed settled is as unread as
 // any reply (laneUnread). card-logic.js runs in a vm sandbox with a clock of its own, as
 // question-pairs.test.cts runs it.
@@ -58,23 +58,23 @@ const settled = (id: string, to: string, at: number, extra?: object) =>
 // a settled card of any kind, as the board reads it: grey, the ball not the person's, settled, last changed at ts
 const rest = (id: string, ts: number, extra?: object) => card(id, { state: "queued", ball: "me", settled: ts + 50, ts, ...extra });
 
-test("a yellow question lifts its group to the top, and once it is settled the group sinks to the foot of Doing with the other green cards", () => {
+test("a yellow question stands its group among the yellow cards, and once it is settled the group sinks to the foot of Doing with the other green cards", () => {
   const board = (q: object) => ({ boxes: [
     yellow("y1", 10), yellow("y2", 20), grey("g1", 30), green("other", 7), fresh("n1", 50), fresh("n2", 60),
     green("w", 5), q,
   ] });
   const open = logicWith(board(asking("qq", "w", 100)), null);
-  assert.deepEqual(open.doing(), ["n2", "n1", "w", "qq", "y1", "y2", "g1", "other"], "yellow: the group stands under the new cards");
+  assert.deepEqual(open.doing(), ["n2", "n1", "y1", "y2", "w", "qq", "g1", "other"], "yellow: the group stands among the yellow cards by its question's turn, under the new cards");
   const done = logicWith(board(settled("qq", "w", 100)), null);
   assert.deepEqual(done.doing(), ["n2", "n1", "y1", "y2", "g1", "other", "w", "qq"], "settled: the group stands among the green cards, at the foot");
   assert.deepEqual(open.rows(), { qq: [true, false] }, "a question waiting on the reader is a full ticket");
   assert.deepEqual(done.rows(), { qq: [true, true] }, "a settled one is a short row under its card");
 });
 
-test("one question settled and one still yellow keeps the group on top; with every question settled or answered it sinks", () => {
+test("one question settled and one still yellow keeps the group among the yellow cards; with every question settled or answered it sinks", () => {
   const board = (a: object, b: object) => ({ boxes: [yellow("y1", 10), green("w", 5), a, b] });
-  assert.deepEqual(logicWith(board(settled("a", "w", 100), asking("b", "w", 110)), null).doing(), ["w", "b", "a", "y1"],
-    "one is still on the reader: the group is on top, the question waiting on the reader first under its card");
+  assert.deepEqual(logicWith(board(settled("a", "w", 100), asking("b", "w", 110)), null).doing(), ["y1", "w", "b", "a"],
+    "one is still on the reader: the group is among the yellow cards by that question's turn, the question waiting on the reader first under its card");
   assert.deepEqual(logicWith(board(settled("a", "w", 100), settled("b", "w", 110)), null).doing(), ["y1", "w", "a", "b"],
     "both settled: the group sinks, its questions under it in the board's order");
   const mixed = logicWith(board(settled("a", "w", 100), asking("b", "w", 110, { state: "queued", ball: "me" })), null);
@@ -182,7 +182,7 @@ test("a settled parent with a green question card under it stands with the green
   assert.deepEqual(page.rows(), { w: [true, false] }, "the green question card is a full row");
 });
 
-test("every kind of group stands where its card does, and a yellow question lifts any group", () => {
+test("every kind of group stands where its card does, and a yellow question makes any group a yellow one", () => {
   const board = (parent: object, kid: object) => ({ boxes: [yellow("y1", 10), grey("g1", 30), rest("s1", 40), green("gr", 50), fresh("n", 70), parent, kid] });
   const doing = (parent: object, kid: object) => logicWith(board(parent, kid), null).doing();
   // yellow parent: the waiting band, by the parent, whatever stands under it
@@ -200,9 +200,10 @@ test("every kind of group stands where its card does, and a yellow question lift
   // settled parent with a green question card under it: with the green cards
   assert.deepEqual(doing(rest("p", 55), asking("k", "p", 100, { state: "working", ball: "me" })), ["n", "y1", "g1", "s1", "p", "k", "gr"],
     "settled parent with work under it: among the green cards, newest first");
-  // a yellow question under any parent lifts the group under the new cards
+  // a yellow question under any parent stands the group among the yellow cards, by that question's turn
+  // (or the yellow parent's own, when that is earlier): never above a card that waited longer
   for (const parent of [yellow("p", 20), grey("p", 35), rest("p", 45), green("p", 45)])
-    assert.deepEqual(doing(parent, asking("k", "p", 100)).slice(0, 3), ["n", "p", "k"], "a yellow question lifts any group");
+    assert.deepEqual(doing(parent, asking("k", "p", 100)).slice(0, 4), ["n", "y1", "p", "k"], "a yellow question makes any group a yellow one");
   // inside a group: yellow, grey, settled, green
   const group = logicWith({ boxes: [green("p", 45),
     asking("kg", "p", 100, { state: "working", ball: "me", ts: 4 }), settled("ks", "p", 100, { ts: 3 }),

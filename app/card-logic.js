@@ -3813,12 +3813,14 @@ function legacyDoingOrder(a, b, newest){
 }
 // the order the board's record gives, narrowed to the page's own scope (poolScope),
 // which leaves the order of the cards it keeps as it was: Doing runs new cards, then
-// each card with a question card waiting on the reader, its question cards under it, then the
-// waiting group, the grey cards, the settled cards together as one run (their agent has
+// the waiting group, the grey cards, the settled cards together as one run (their agent has
 // marked that they need nothing of the reader, so they read as at rest and wait on nobody) and the
 // green ones at the foot as any green card is. A card whose questions are all answered or
-// settled stands where it sorts with its question cards under it; a settled card with a
-// green question card under it, work still going on there, stands with the green cards. held: the
+// settled stands where it sorts with its question cards under it; a card with question cards
+// under it moves with them as one group, which stands as one card does: yellow while any
+// question in it waits on the reader, so it holds no place above the other waiting cards; a settled
+// card with a green question card under it, work still going on there, stands with the green
+// cards. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state, held = null){
@@ -3840,13 +3842,12 @@ function sortedPool(state, held = null){
       return legacyDoingOrder(sortAs(a), sortAs(b), newest);
     });
   // the question cards stay under the card they ask about once the reader answers them, and the
-  // card with its questions moves as one group (questionKids). the group stands where
-  // its card belongs in Doing, and goes up under the new cards while a question in it
-  // waits on the reader (yellow). inside the group the questions run in the board's own order
-  // (legacyDoingOrder), so the ones waiting on the reader come first. a card held where it was sent
-  // on (heldCards) is read by its copy for its place in the order, so it keeps that place until
-  // the reader moves away; whether it hangs under a card is read live (questionKids), and a
-  // question card that turns green goes down in its group at once (below)
+  // card with its questions moves as one group (questionKids), a unit that stands in Doing as
+  // one card does, by one stand-in card (stood below). inside the group the questions run in
+  // the board's own order (legacyDoingOrder), so the ones waiting on the reader come first. a card held
+  // where it was sent on (heldCards) is read by its copy for its place in the order, so it keeps
+  // that place until the reader moves away; whether it hangs under a card is read live
+  // (questionKids), and a question card that turns green goes down in its group at once (below)
   const found = sorted.findIndex(b => part(b) !== 0);
   const end = found < 0 ? sorted.length : found;
   const doing = sorted.slice(0, end);
@@ -3860,27 +3861,32 @@ function sortedPool(state, held = null){
   for (const list of under.values()) list.sort((x, y) => legacyDoingOrder(sortAs(x), sortAs(y), newest));
   const waits = (b) => queueState(sortAs(b)) === "yours";
   const groups = doing.filter(b => !kids.has(b.id)).map(b => [b, ...(under.get(b.id) || [])]);
-  const rising = groups.filter(g => g.slice(1).some(waits))
-    .sort((x, y) => legacyDoingOrder(sortAs(x[1]), sortAs(y[1]), newest));
-  // a settled card with a green question card under it stands as a green card does: work is still
-  // going on under it. the groups that stay stand in their order again by their card, that one read
-  // as green; every other group keeps the place it had
+  // a group stands in Doing by the same rule a card does, by one card that stands for it. a
+  // question waiting on the reader (yellow) makes the whole group read as yellow, however its card reads
+  // (green too), and the group stands where that question stands among the other waiting cards,
+  // so a newer reply on another card lands above it by the waiting order as it does above a lone
+  // yellow card; a group holds no place at the top of Doing because of it. otherwise the group
+  // stands by its own card, and a settled card with a green question card under it, work still going
+  // on there, stands as a green card does
   const working = (g) => settledShown(sortAs(g[0])) && g.slice(1).some(k => queueState(sortAs(k)) === "working");
   const stood = (g) => {
+    const first = g.slice(1).find(waits);
+    if (first){
+      const own = sortAs(g[0]);
+      return legacyDoingOrder(own, sortAs(first), newest) <= 0 ? own : sortAs(first);
+    }
     if (!working(g)) return sortAs(g[0]);
     const green = { ...sortAs(g[0]), state: "working" };
     delete green.settled;
     return green;
   };
-  const stay = groups.filter(g => !rising.includes(g)).sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest));
-  const fresh = (g) => queueState(sortAs(g[0])) === "new";
   // inside a group every question card with work running on it (green) stands below every other one,
   // each part in the order it had, and a question card turning green moves down at once, even one
   // kept where it was sent on. a held card that was green when it was sent stays down while it
   // turns grey. this changes no group's place: that was decided above, from the order as it was
   const green = (k) => queueState(k) === "working" || queueState(sortAs(k)) === "working";
   const lowered = (g) => [g[0], ...g.slice(1).filter(k => !green(k)), ...g.slice(1).filter(green)];
-  return [...stay.filter(fresh).flatMap(lowered), ...rising.flatMap(lowered), ...stay.filter(g => !fresh(g)).flatMap(lowered), ...sorted.slice(end)];
+  return [...groups.sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest)).flatMap(lowered), ...sorted.slice(end)];
 }
 
 // ---- question cards ------------------------------------------------------------
@@ -3888,7 +3894,7 @@ function sortedPool(state, held = null){
 // its own for the question (asks for:: [[Title]], server.py "question cards"). the
 // board's reading carries the question as asks: {to, ts} on that card, and the
 // lists draw the question card stepped in under the card it asks about, joined to it
-// by a thin line, the group at the top of Doing while a question waits (sortedPool)
+// by a thin line, the group standing in Doing as one card does (sortedPool)
 //
 // a card's question: the card it asks about and when it asked, or null
 function askedFor(b){
