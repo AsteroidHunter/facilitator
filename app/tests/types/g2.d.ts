@@ -380,6 +380,7 @@ interface CardSearchPanelContext {
     readonly activeElement: CardSearchPanelElement | null;
   };
   addEventListener(type: string, fn: (e: any) => void): void;
+  MutationObserver?: new (fn: () => void) => { observe(target: unknown, options?: unknown): void };
   fetch(url: string, opts?: { signal?: AbortSignal }): Promise<{ status: number; json(): Promise<unknown> }>;
   miniHold(inside: boolean): void;
   tabClosed(lane: string): boolean;
