@@ -16704,7 +16704,8 @@ function showRemoteFade(faded: RemoteFade | null){
 // GET /search as the words are typed and draws what it answers. what it works
 // out on the way is here, so it can be checked without a page: the route, the
 // matched words of a snippet and a title, the groups, and the search itself.
-// the phone does not search yet
+// the bar itself (the panel's list, its opening and shutting and its keys) is
+// cardSearchBar below, which the board and the phone page both make
 const SEARCH_PAUSE = 150;   // ms the field is left alone before it searches
 const SEARCH_LIMIT = 20;    // cards one search shows at most
 const SEARCH_WORD = /[\p{L}\p{M}\p{N}_]+/gu;   // a word, as the board's index reads one
@@ -16869,6 +16870,168 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
   // the panel shut: nothing more goes out, and what was typed and found stays
   s.halt = () => { halt(); turn++; s.waiting = false; };
   return s;
+}
+
+// ---- the search bar ----------------------------------------------------------------
+// the search panel, drawn by the Mac board's top bar and opened on the phone by
+// the same key: the field, the list under it, and the keys while it is open.
+// Command + F opens it as a press on the Mac's search bar does (the key beside
+// the keys-while-open handler below). it works from a typing box, a card, the
+// home page and with a box beside the card, and it is left to the browser or
+// the app wherever the page says (free) the bar cannot be pressed. Command
+// alone, read as the pages read their other command keys (cardCommandKey).
+// Control + F is the Mac's own, a caret one letter on in every text box, and
+// Control + Command + F is full screen: neither is this key
+function searchFindKey(e: KeyboardEvent){
+  return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing && e.keyCode !== 229 &&
+    cardCommandKey(e) === "f";
+}
+// what a page gives it: the panel, its field and its list; lane, the one project
+// a narrow window searches alone; state(), the board's last reading, for the
+// groups' names and the cards' sections; free(), where Command + F may open it;
+// beforeOpen(), what else lets go of the keys; back(), what had the focus, which
+// Escape gives it back to; found(hit), the page's own way to open a card; blocked(e),
+// the page's browser shortcuts it keeps blocked while the bar is open; opened() and
+// closed(), the page's own marks. the bar's open state is body.searchopen
+function cardSearchBar({ panel, field, list, lane = null, state = () => null, free = () => true, beforeOpen = () => {},
+  back = () => document.activeElement, found, blocked = () => false, opened = () => {}, closed = () => {} }: CardSearchBarOptions): CardSearchBar{
+  let isOpen = false;
+  let drawn: Pick<CardSearchState, "rows" | "phase" | "note"> | null = null;   // the answer the list was last built from
+  // what held the focus before the search opened, which Escape gives it back to,
+  // as Spotlight goes back to where you were
+  let goBack: Element | null = null;
+  const search = cardSearch({
+    lane,   // a project's own window searches that project alone
+    ask: async (url, signal) => {
+      const r = await fetch(url, { signal, cache: "no-store" });
+      let body = null;
+      try { body = await r.json(); } catch (err) {}
+      return { status: r.status, body };
+    },
+    changed: () => draw(),
+  });
+  // the runs of a title or a snippet, the matched words in a mark of their own
+  function runs(el: HTMLElement, pieces: { text: string; mark: boolean }[]){
+    for (const p of pieces) el.appendChild(p.mark ? h("mark", null, p.text) : document.createTextNode(p.text));
+    return el;
+  }
+  // the list under the field: the cards in their groups, or one quiet line. it
+  // is built again only for a new answer; moving the pick moves the mark alone,
+  // so the list never jumps under the arrows
+  function draw(){
+    const s = search;
+    const last = state();
+    if (!drawn || drawn.rows !== s.rows || drawn.phase !== s.phase || drawn.note !== s.note){
+      drawn = { rows: s.rows, phase: s.phase, note: s.note };
+      list.textContent = "";
+      list.scrollTop = 0;
+      const note: (text: string) => HTMLElement = text => list.appendChild(h("div", "snote", text));
+      if (s.phase === "empty") note("Card titles and everything in them, " + (lane ? "in this project" : "in every project"));
+      else if (s.phase === "trouble") note(s.note);
+      else if (s.phase === "none") note("No cards match “" + s.q.trim() + "”");
+      let at = 0;
+      for (const group of s.groups){
+        list.appendChild(h("div", "sgroup", last ? labelOf(last, group.lane) : group.lane))
+          .setAttribute("role", "presentation");
+        for (const r of group.rows){
+          const row = h("div", "srow");
+          row.id = "searchrow" + at;
+          row.dataset.at = String(at++);
+          row.setAttribute("role", "option");
+          const snip = searchPieces(r.match?.snippet, r.match?.marks);
+          const b = last?.boxes.find(x => x.id === r.card);
+          const head = row.appendChild(h("div", "shead"));
+          runs(head.appendChild(h("span", "stitle")), searchTitlePieces(r.title, s.q, snip));
+          head.appendChild(h("span", "ssect", searchSectionName(b ? cardSection(b) : r.section)));
+          // a title the board matched is the title above, said once
+          if (r.match && r.match.kind !== "title" && snip.length) runs(row.appendChild(h("div", "ssnip")), snip);
+          list.appendChild(row);
+        }
+      }
+      if (s.building) note("Still reading the board, so some cards may be missing");
+    }
+    field.setAttribute("aria-expanded", String(s.rows.length > 0));
+    for (const row of list.querySelectorAll<HTMLElement>(".srow")){
+      const on = Number(row.dataset.at) === s.hot;
+      row.classList.toggle("hot", on);
+      row.setAttribute("aria-selected", String(on));
+      if (on){ field.setAttribute("aria-activedescendant", row.id); row.scrollIntoView({ block: "nearest" }); }
+    }
+    if (s.hot < 0) field.removeAttribute("aria-activedescendant");
+  }
+  function open(){
+    if (isOpen) return;
+    // whatever else had the keys lets them go
+    beforeOpen();
+    goBack = back();
+    isOpen = true;
+    document.body.classList.add("searchopen");
+    opened();
+    field.focus({ preventScroll: true });
+    field.select();
+    search.type!(field.value);   // the same words, searched again on the board as it is now
+  }
+  // shut by Escape the focus goes back to what held it before: a card's typing
+  // box, the search bar when the keys reached it, or nothing. shut by a press
+  // outside or by a card opening it goes where that press or that card takes it
+  function close(returnFocus = true){
+    if (!isOpen) return;
+    isOpen = false;
+    search.halt!();
+    document.body.classList.remove("searchopen");
+    closed();
+    const to = returnFocus && goBack && goBack.isConnected && goBack !== document.body && goBack !== field ? goBack as HTMLElement : null;
+    goBack = null;
+    if (to) to.focus({ preventScroll: true });
+    else if (document.activeElement === field) field.blur();
+  }
+  // a card found: the bar shuts where the card takes the focus, and the page opens it
+  const pick: (hit: SearchHit | null) => void = hit => { close(false); found(hit); };
+  field.addEventListener("input", e => { if (!(e as InputEvent).isComposing) search.type!(field.value); });
+  field.addEventListener("compositionend", () => search.type!(field.value));
+  // a press in the panel never takes the focus out of the field
+  panel.addEventListener("mousedown", e => { if (e.target !== field) e.preventDefault(); });
+  list.addEventListener<"mousemove", Targeted<MouseEvent, MaybeElement>>("mousemove", e => {
+    const row = e.target.closest?.<HTMLElement>(".srow");
+    if (row) search.point!(Number(row.dataset.at));
+  });
+  list.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+    const row = e.target.closest?.<HTMLElement>(".srow");
+    if (row) pick(search.rows[Number(row.dataset.at)]);
+  });
+  addEventListener("keydown", e => {
+    if (isOpen || e.defaultPrevented || !searchFindKey(e) || !free()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    open();
+  }, true);
+  // every key while it is open, before the page hears it: Escape shuts it, the
+  // up and down arrows move the pick, Enter opens the picked card, and the rest
+  // are the field's own. Command + F again keeps it open, with the keys back in
+  // the field and its words picked whole, and the browser's find shut. Enter
+  // pressed before the words on show have been searched waits for that search
+  // and opens its first card
+  addEventListener("keydown", e => {
+    if (!isOpen) return;
+    e.stopImmediatePropagation();
+    if ((e.metaKey || e.ctrlKey) && e.cancelable && !e.defaultPrevented && blocked(e)) e.preventDefault();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.target !== field) field.focus({ preventScroll: true });
+    const bare = !e.metaKey && !e.ctrlKey && !e.altKey;
+    if (searchFindKey(e)){ e.preventDefault(); field.select(); }
+    else if (e.key === "Escape"){ e.preventDefault(); close(); }
+    else if (bare && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")){
+      e.preventDefault();
+      search.move!(e.key === "ArrowDown" ? 1 : -1);
+    }
+    else if (bare && e.key === "Enter"){
+      e.preventDefault();
+      if (!e.repeat) search.settle!(r => { if (r && isOpen) pick(r); });
+    }
+    else if (e.key === "Tab") e.preventDefault();   // the field is the panel's one stop
+  }, true);
+  draw();
+  return { open, close, isOpen: () => isOpen, search, field };
 }
 
 // ---- the update -------------------------------------------------------------------

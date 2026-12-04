@@ -751,6 +751,33 @@ interface CardSearchOptions {
   changed?: (s: CardSearchState) => void;
 }
 
+// what a page makes the search bar with (cardSearchBar): its panel, field and list, the
+// project a narrow window keeps to, the board's last reading, where Command + F may open it,
+// what else lets go of the keys, what had the focus, how the page opens a card found, the
+// browser shortcuts the page keeps blocked while it is open, and its own marks
+interface CardSearchBarOptions {
+  panel: HTMLElement;
+  field: HTMLInputElement;
+  list: HTMLElement;
+  lane?: string | null;
+  state?: () => HostState | null | undefined;
+  free?: () => boolean;
+  beforeOpen?: () => void;
+  back?: () => Element | null;
+  found: (hit: SearchHit | null) => void;
+  blocked?: (e: KeyboardEvent) => boolean;
+  opened?: () => void;
+  closed?: () => void;
+}
+// the search bar a page holds: open and shut it, whether it is open, and its search
+interface CardSearchBar {
+  open: () => void;
+  close: (returnFocus?: boolean) => void;
+  isOpen: () => boolean;
+  search: CardSearchState;
+  field: HTMLInputElement;
+}
+
 // one card shortcut (CARD_SHORTCUT_DEFINITIONS): its action, whether the mini card's
 // keys see it, and its test of a key, answering its value or null
 type CardShortcutDefinition = {

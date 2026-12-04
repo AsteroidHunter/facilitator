@@ -169,6 +169,9 @@
   // 1.27 s). On the phone page a Space hold still held when the microphone answers after this
   // long met the question and ends there (wire)
   const ASK_MS = 1200;
+  // how long the browser's answer to whether it would ask is waited for, once the microphone has
+  // answered: past it the answer is unknown
+  const PERMISSION_MS = 500;
   // a page that has had no hold for this long is idle (the hold's report says so). WebKit forgets
   // an Allow this long after the microphone last closed (InactiveMediaCaptureStreamRepromptIntervalInMinutes,
   // ten), and the iPhone's Home Screen app forgets it at every page load
@@ -246,6 +249,8 @@
     cap: "Listening stops after an hour.",
     silence: "Stopped listening after 2 minutes of silence.",
     allowed: "Microphone allowed. Hold again to talk.",
+    // a hold let go before the microphone turned on, so nothing was recorded
+    early: "The microphone wasn't on yet. Hold a little longer.",
   };
   // The words of the Speech to text item in Settings that change as it is used;
   // the item's name, its help, its field and its buttons are in each page's
@@ -334,6 +339,27 @@
   function line(kind, platform, provider) {
     if (!kind || kind === "quiet") return null;
     return (provider && LINES[kind + "-" + provider]) || LINES[kind + "-" + platform] || LINES[kind] || LINES.dropped;
+  }
+
+  // whether opening the microphone will ask the person first: "prompt", "granted" or
+  // "denied", and "unknown" where the browser cannot say. WebKit answers from the page's own
+  // grants: it turns the browser's "prompt" into "granted" while the page holds an Allow
+  function micPermission(win) {
+    try {
+      const permissions = win.navigator.permissions;
+      if (!permissions || typeof permissions.query !== "function") return Promise.resolve("unknown");
+      return permissions.query({ name: "microphone" })
+        .then(status => (status.state === "prompt" || status.state === "granted" || status.state === "denied" ? status.state : "unknown"),
+          () => "unknown");
+    } catch (error) {
+      return Promise.resolve("unknown");
+    }
+  }
+  // whether the browser's question about the microphone met a hold: the microphone took ASK_MS or
+  // more to answer, and the browser did not say it already had an Allow (granted: a slow
+  // microphone then is only slow). A browser that cannot say (unknown) keeps the time alone
+  function questionMet(took, permission) {
+    return took >= ASK_MS && permission !== "granted";
   }
 
   // ---- the audio --------------------------------------------------------------
@@ -760,6 +786,8 @@
       const now = o.clock.now();
       let old = false;
       for (const sent of r.sent.values()) if (now - sent.at >= STUCK_MS) { old = true; break; }
+      // the board has not said go, and what was heard has waited STUCK_MS since the microphone opened
+      if (!r.id && r.queued > 0 && now - r.micAt >= STUCK_MS) old = true;
       look(r, old ? "stuck" : null);
     }
 
@@ -879,8 +907,9 @@
       else if (!r.spoke) {
         // never listened: a hold that ended while the microphone was not open or the board
         // had not answered, or a listening the board or the link ended
-        end = !r.endedAt ? "error" : (!r.micAt || r.micAt >= r.endedAt) && (r.micAt || now) - r.startedAt >= ASK_MS ? "asked" : "early";
-      } else end = r.pieces > 0 ? "sent" : "opened";
+        end = !r.endedAt ? "error" : (!r.micAt || r.micAt >= r.endedAt) && questionMet((r.micAt || now) - r.startedAt, r.ask) ? "asked" : "early";
+      } else if (!r.id && kind) end = "error";
+      else end = r.pieces > 0 ? "sent" : "opened";
       try {
         const report = {
           device: "board", end, by: r.endBy, kind, err: r.err,
@@ -907,7 +936,9 @@
       } catch (error) {}
     }
 
-    function close(r, kind) {
+    // the one way out: kind is what ended it, and says: the line of its own, or of the kind
+    // says (allowed, early) where the kind is none. A press says at most one line
+    function close(r, kind, says = kind) {
       if (cur !== r) return;
       r.seen = r.next - 1;
       for (const n of [...r.ahead.keys()].sort((a, b) => a - b)) {
@@ -931,22 +962,23 @@
       clear(r);
       if (r.alive) o.clock.cancel(r.alive);
       r.alive = 0;
+      if (r.goTimer) o.clock.cancel(r.goTimer);
+      r.goTimer = 0;
       for (const sent of r.sent.values()) if (sent.timer) o.clock.cancel(sent.timer);
       look(r, null);
       closeMic(r);
       closeEnc(r);
       // nothing more comes: the end says so (skip), so the board does not wait for the pieces
       // this page no longer holds
-      if (r.id && !r.endSent && kind !== "ended") {
-        r.endSent = true;
-        ask(route(r, "end", r.seq) + "&skip=1", null).then(answer => late(r, answer));
-      }
+      if (kind !== "ended") skipEnd(r);
       o.compose.listening(r.target.ta, null);
       // the box as this listening left it: an answer that comes later adds to it
       // only while it still reads so
       if (r.id && r.landed !== null) r.left = o.compose.shownText(r.target.ta);
-      const said = line(kind, o.platform, o.provider ? o.provider() : "");
-      if (said) o.note(r.target, said, reported(said, kind));
+      // a listening let go with no sound at all heard nothing: it says so
+      if (!says && r.spoke && !r.frames && r.endBy === "release") says = "early";
+      const said = line(says, o.platform, o.provider ? o.provider() : "");
+      if (said) o.note(r.target, said, reported(said, says));
       holdReport(r, kind);
       const claim = r.claim;
       r.claim = null;
@@ -1020,6 +1052,7 @@
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
         hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
         opus: false, enc: null, packets: [], flushing: false,
+        went: false, goTimer: 0, wantsOpus: false, audio: false, frames: 0, ask: "unknown",
         startedAt: o.clock.now(), micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0,
         idle: wall() - lastHold >= IDLE_MS,
         stats: null, since: undefined, shown: undefined, encIn: 0, encOut: 0, phrases: 0,
@@ -1042,91 +1075,154 @@
       open(r);
     }
 
-    async function open(r) {
+    function open(r) {
       // hold=1 says this page keeps every piece until the board has answered it and sends
       // them in order, which a board that holds (a newer one) answers by waiting for them
       // audio=opus says this page can send its audio as Opus (the board answers it, or not)
-      const asked = !!(o.opus && o.opus.ok() && !opusOff);
-      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (asked ? "&audio=opus" : ""), null);
-      let heard = null, refusal = "";
-      try { heard = await o.mic(); r.micReady = true; r.micAt = o.clock.now(); }
-      catch (error) {
-        const name = error && (error).name;
-        r.micAt = o.clock.now();
-        r.err = typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
-        refusal = name === "NotAllowedError" || name === "SecurityError" ? "blocked" : "quiet";
-      }
-      // the microphone opened after the hold ended: the board's session, if it
-      // has not come, is given OPEN_MS from here, as after a hold that ended
-      // with the microphone open
-      if (heard && cur === r && r.waits && !r.tail)
-        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, "offline"); });
-      // The hold ended before the microphone opened: nothing is listened for, so the microphone is
-      // closed as it arrives, not when the board's session has answered, and no record button
-      // or sound comes of it. When the hold ended by the question (the finger lifted to answer
-      // it, the window's focus taken, a Space held through it), which took ASK_MS or more, the
-      // microphone arriving is its Allow, and the person is told it is and that the next hold
-      // talks, since this one was lost to the question
-      if (heard && cur === r && r.state !== "opening") {
-        const question = (r.endBy === "release" || r.endBy === "blur" || r.endBy === "question") &&
-          r.micAt - r.startedAt >= ASK_MS;
-        r.mic = heard;
-        heard = null;
-        closeMic(r);
-        if (question) o.note(r.target, line("allowed", o.platform));
-      }
-      const answer = await opened;
+      r.wantsOpus = !!(o.opus && o.opus.ok() && !opusOff);
+      // the board's answer (the go) and the microphone's are two answers on the same press, each
+      // dealt with where the press is as it lands: the press listens as soon as the microphone
+      // opens, and what it hears before the go is kept and goes once the go has come. The wait for
+      // the go is bounded: a go that does not come in OFFLINE_MS closes the press, and a late one is
+      // ended with skip (went). The start's request is not aborted, so that late answer is seen
+      r.goTimer = o.clock.wait(OFFLINE_MS, () => { r.goTimer = 0; if (cur === r && !r.went) close(r, "offline"); });
+      ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (r.wantsOpus ? "&audio=opus" : ""), null)
+        .then(answer => went(r, answer));
+      let heard;
+      try { heard = o.mic(); } catch (error) { heard = Promise.reject(error); }
+      heard.then(mic => opened(r, mic), error => refused(r, error));
+    }
+
+    // a press that sent nothing and will send nothing is ended with skip, once, as soon as the page
+    // knows its session: the board frees its place at once and does not wait for pieces that are
+    // not coming
+    function skipEnd(r) {
+      if (!r.id || r.endSent) return;
+      r.endSent = true;
+      ask(route(r, "end", r.seq) + "&skip=1", null).then(answer => late(r, answer));
+    }
+
+    // the board's answer to the start, whenever it comes
+    function went(r, answer) {
       const id = answer && answer.ok && answer.data && typeof answer.data.session === "string" ? answer.data.session : "";
       if (cur !== r) {
-        // given up on while opening: what arrived late is put away. A refusal
-        // is still said: the person has just answered the browser's question
-        if (heard) {
-          heard.close();
-          lastMicClosed = o.clock.now();
-        }
-        if (id) ask("/speech/end?session=" + encodeURIComponent(id) + "&seq=0", null);
-        const said = refusal === "blocked" ? line(refusal, o.platform) : null;
-        if (said) o.note(r.target, said);
+        // the press is over (given up on, closed): a session that came late is put away, with skip
+        // since nothing was sent to it
+        if (id) ask("/speech/end?session=" + encodeURIComponent(id) + "&seq=0&skip=1", null);
         return;
       }
-      r.mic = heard;
+      r.went = true;
+      if (r.goTimer) o.clock.cancel(r.goTimer);
+      r.goTimer = 0;
+      if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
       r.id = id;
       // the seconds the board waits for audio, when it holds; none from an older board
       const held = answer && answer.data ? answer.data.hold : 0;
       r.hold = typeof held === "number" && Number.isFinite(held) && held > 0 ? held : 0;
-      if (refusal) { close(r, refusal); return; }
-      // the hold ended while the microphone and the session opened, the
-      // question about the microphone having ended it or not: nothing was
-      // listened for, and the microphone has closed (above)
-      if (r.state !== "opening") { close(r, ""); return; }
-      if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
-      // the board takes Opus: the audio goes through the encoder made for it beforehand. Not
-      // having it ends the listening, the board having agreed to what this page cannot send
-      if (asked && answer.data.audio === "opus") {
-        // the packets the encoder made before it was taken, from silence, come as it is taken: not
-        // counted among those it gave (encOut)
-        let taken = false;
-        try {
-          r.enc = o.opus.take(
-            (bytes, pcm) => {
-              if (cur !== r || r.endSent) return;
-              r.packets.push({ bytes, pcm });
-              r.queued += pcm;
-              if (taken) r.encOut++;
-            },
-            () => {
-              opusOff = true;
-              if (cur === r) close(r, "dropped");
-            });
-          r.opus = true;
-          taken = true;
-        } catch (error) {
-          opusOff = true;
-          close(r, "dropped");
-          return;
-        }
+      r.audio = !!(r.wantsOpus && answer.data.audio === "opus");
+      if (r.state === "opening") return;
+      if (!r.spoke) {
+        // the hold ended before the microphone opened: this press will never listen
+        skipEnd(r);
+        return;
       }
-      // still held: this listens
+      // the press listened before the go: what it kept goes now, in order, then the rest
+      if (!takeEncoder(r)) return;
+      if (r.state === "listening") {
+        // what was heard before the go goes now; with nothing heard yet the next piece's turn does it
+        if (r.frames) send(r);
+        stuck(r);
+        return;
+      }
+      // the hold ended before the go: what finish put off is done now
+      if (!r.hold) r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
+      drain(r);
+    }
+
+    // the board takes Opus: the audio goes through the encoder made for it beforehand, the audio
+    // kept before the go fed to it first, in order. Not having it ends the listening, the board
+    // having agreed to what this page cannot send
+    function takeEncoder(r) {
+      if (!r.audio || r.enc) return true;
+      // the packets the encoder made before it was taken, from silence, come as it is taken: not
+      // counted among those it gave (encOut)
+      let taken = false;
+      const kept = r.queue;
+      r.queue = [];
+      r.queued = 0;
+      try {
+        r.enc = o.opus.take(
+          (bytes, pcm) => {
+            if (cur !== r || r.endSent) return;
+            r.packets.push({ bytes, pcm });
+            r.queued += pcm;
+            if (taken) r.encOut++;
+          },
+          () => {
+            opusOff = true;
+            if (cur === r) close(r, "dropped");
+          });
+        r.opus = true;
+        taken = true;
+        for (const pcm of kept) { r.encIn++; r.enc.encode(pcm); }
+      } catch (error) {
+        opusOff = true;
+        close(r, "dropped");
+        return false;
+      }
+      return true;
+    }
+
+    // the microphone refused, or none opened
+    function refused(r, error) {
+      const name = error && (error).name;
+      const blocked = name === "NotAllowedError" || name === "SecurityError";
+      if (cur !== r) {
+        // given up on while opening. A refusal is still said: the person has just
+        // answered the browser's question
+        const said = blocked ? line("blocked", o.platform) : null;
+        if (said) o.note(r.target, said);
+        return;
+      }
+      r.micAt = o.clock.now();
+      r.err = typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
+      close(r, blocked ? "blocked" : "quiet");
+    }
+
+    // the microphone opened
+    function opened(r, heard) {
+      if (cur !== r) {
+        // given up on while opening: what arrived late is put away
+        heard.close();
+        lastMicClosed = o.clock.now();
+        return;
+      }
+      r.micReady = true;
+      r.micAt = o.clock.now();
+      r.ask = typeof heard.ask === "string" ? heard.ask : "unknown";
+      if (r.state !== "opening") {
+        // The hold ended before the microphone opened: nothing is listened for, so the microphone is
+        // closed as it arrives, not when the board's session has answered, and no record button
+        // or sound comes of it, and the press closes with its one line. When the hold ended by the
+        // question (the finger lifted to answer it, the window's focus taken, a Space held through
+        // it), which took ASK_MS or more, the microphone arriving is its Allow, and the person is
+        // told it is and that the next hold talks, since this one was lost to the question. A hold
+        // let go before the microphone was on says so
+        const question = (r.endBy === "release" || r.endBy === "blur" || r.endBy === "question") &&
+          questionMet(r.micAt - r.startedAt, r.ask);
+        r.mic = heard;
+        closeMic(r);
+        close(r, "", question ? "allowed" : r.endBy === "release" ? "early" : "");
+        return;
+      }
+      r.mic = heard;
+      // the go has come: its Opus is taken as it listens
+      if (r.id && !takeEncoder(r)) return;
+      listen(r, heard);
+    }
+
+    // still held: this listens
+    function listen(r, heard) {
       clear(r);
       r.state = "listening";
       r.spoke = true;
@@ -1141,6 +1237,7 @@
       cue("on");
       heard.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
+        r.frames++;
         r.level = loud;
         if (loudness(loud) >= VOICE_LEVEL) r.voiceAt = o.clock.now();
         if (o.sound) o.sound(loud);
@@ -1209,7 +1306,7 @@
     // has ended the rest of the audio, in pieces of at most PIECE_MAX, and then the
     // end itself, last; nothing once the board has said the listening is over
     function send(r) {
-      if (r.over !== null) return;
+      if (r.over !== null || !r.id) return;
       while (cur === r && room(r) && r.queued > 0 &&
              (r.state === "listening" || r.queued > PIECE_MAX)) post(r, "audio", piece(r));
       // the end goes last, and for an Opus listening after the encoder's last packets (finish)
@@ -1325,11 +1422,23 @@
       closeMic(r);
       // the last words are coming: the record button says so until they land
       look(r, "coming");
+      if (why === "cap" || why === "silence") o.note(r.target, line(why, o.platform));
+      // before the go nothing goes, and whether the board holds is not known: the go's give-up
+      // bounds the wait, and the go does what is put off here (went)
+      if (!r.id) {
+        // nothing was heard: nothing is waited for
+        if (!r.frames && !r.queued) close(r, r.over || "");
+        return;
+      }
       // a board that holds is waited for until it answers the end or the give-up clock runs out
       if (!r.hold) r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
-      if (why === "cap" || why === "silence") o.note(r.target, line(why, o.platform));
-      // an Opus listening's last packets come from the encoder, which is flushed before the
-      // end is posted (send holds it back until then): the end must carry them
+      drain(r);
+    }
+
+    // the rest of the audio and the end, last: an Opus listening's last packets come from the
+    // encoder, which is flushed before the end is posted (send holds it back until then): the
+    // end must carry them
+    function drain(r) {
       if (r.enc) {
         r.flushing = true;
         r.enc.flush().then(() => {
@@ -1368,8 +1477,10 @@
         // does not answer
         r.state = "ending";
         r.why = why;
+        // the board has answered already: this press will never listen
+        skipEnd(r);
         if (!r.micReady && asking) { r.waits = true; return; }
-        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, r.micReady ? "offline" : ""); });
+        r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, ""); });
         return;
       }
       if (r.state === "ending" && r.waits) {
@@ -2094,8 +2205,15 @@
       // ended by release), so a Space still held there as a slow microphone opens is held, and listens
       mic: async () => {
         const call = ++micCalls, asked = clock.now();
+        // on the phone the browser is asked whether it would ask the person (without waiting for
+        // the answer before the microphone is asked for), and its answer goes with the microphone
+        const said = device() === "phone" ? micPermission(win) : Promise.resolve("unknown");
         const heard = await openMic(win, audio, clock);
-        if (page.platform === "phone" && call === micCalls && space.state() === "held" && clock.now() - asked >= ASK_MS) {
+        let timer = 0;
+        const permission = await Promise.race([said, new Promise(resolve => { timer = clock.wait(PERMISSION_MS, () => { timer = 0; resolve("unknown"); }); })]);
+        if (timer) clock.cancel(timer);
+        heard.ask = permission;
+        if (page.platform === "phone" && call === micCalls && space.state() === "held" && questionMet(clock.now() - asked, permission)) {
           stopper = true;
           space.stop("question");
         }
@@ -2712,7 +2830,7 @@
   }
 
   return {
-    HOLD_MS, KEYS_TAIL_MS, KEYS_RUNS, KEYS_GAP_MS, MOVE_PX, TAIL_MS, CAP_MS, SILENT_MS, VOICE_LEVEL, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, ASK_MS, IDLE_MS, PIECE_MS, PIECE_MAX,
+    HOLD_MS, KEYS_TAIL_MS, KEYS_RUNS, KEYS_GAP_MS, MOVE_PX, TAIL_MS, CAP_MS, SILENT_MS, VOICE_LEVEL, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, ASK_MS, PERMISSION_MS, IDLE_MS, PIECE_MS, PIECE_MAX,
     holdReportUrl, WAKE_MS, CARET_FADE_MS, CARET_BACK_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
     line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, spaceKeys, pressHold, opusEncoder, session, wire, settings,
   };

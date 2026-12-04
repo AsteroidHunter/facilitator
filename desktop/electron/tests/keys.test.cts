@@ -464,13 +464,13 @@ test("the board's newer keys reach the page; Find opens its search and passes th
       const panels: any = {};
       const both = async () => ({ commandF: await pressed(board, "Meta+f"), commandJ: await pressed(board, "Meta+j") });
       const opened = await pressed(board, "Meta+f");
-      await h.waitFor(() => pageValue(board, () => searchOpen), ok => ok, 5000);
+      await h.waitFor(() => pageValue(board, () => searchBar.isOpen()), ok => ok, 5000);
       out.commandFOpens = { ...opened, field: await pageValue(board, () => document.activeElement === document.getElementById("searchq")) };
       assert.ok(opened.seen && opened.defaultPrevented === true, `Command+F did not open the search: ${JSON.stringify(opened)}`);
       assert.equal(out.commandFOpens.field, true, "Command+F left the cursor out of the search field");
       panels.search = await both();
       await board.keyboard.press("Escape");
-      await h.waitFor(() => pageValue(board, () => !searchOpen), ok => ok, 5000);
+      await h.waitFor(() => pageValue(board, () => !searchBar.isOpen()), ok => ok, 5000);
       await board.evaluate(() => setHome(true));
       await board.locator("#homenew").click();
       await h.waitFor(() => pageValue(board, () => !!document.querySelector(".fp-panel")), ok => ok, 15000);

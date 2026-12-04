@@ -240,15 +240,15 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       await board.locator("#searchbtn").click();
       await until(() => document.body.classList.contains("searchopen") && document.activeElement === searchField);
       await board.keyboard.type("Alpha standing");
-      const found = await until(id => boardSearch.rows.some(r => r.card === id) ? boardSearch.rows.map(r => r.card) : null,
+      const found = await until(id => searchBar.search.rows.some(r => r.card === id) ? searchBar.search.rows.map(r => r.card) : null,
                                 alpha.id, 10000);
       await h.capture(app, path.join(shots, "search.png"));
       await board.keyboard.press("Enter");
-      await until(id => !searchOpen && selectedId === id && activeProject === "alpha", alpha.id, 10000);
+      await until(id => !searchBar.isOpen() && selectedId === id && activeProject === "alpha", alpha.id, 10000);
       await board.locator("#searchbtn").click();
-      await until(() => searchOpen);
+      await until(() => searchBar.isOpen());
       await board.keyboard.press("Escape");
-      await until(() => !searchOpen && !document.body.classList.contains("searchopen"));
+      await until(() => !searchBar.isOpen() && !document.body.classList.contains("searchopen"));
       return { index: { ready: ready.ready, keyword: ready.keyword, cards: ready.cards }, found, opened: alpha.id };
     });
 

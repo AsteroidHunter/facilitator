@@ -105,7 +105,7 @@ function listener(file: string, from: string) {
     cardShortcut: vm.runInContext("cardShortcut", logic), imeKey: vm.runInContext("imeKey", logic),
     addEventListener: (type: string, f: (e: object) => void, capture: boolean) => added.push({ type, f, capture }),
     FOCUS: true, MB: { el: {}, view }, PB: { view },
-    boardKeysLive: () => world.live, projOpen: () => world.over, searchOpen: false, p3Zoom: null, cardPictureShown: null,
+    boardKeysLive: () => world.live, projOpen: () => world.over, searchBar: { open: false, isOpen() { return (this as { open: boolean }).open; } }, p3Zoom: null, cardPictureShown: null,
   });
   vm.runInContext(src.slice(a, b + 9), ctx);
   assert.equal(added.length, 1);
