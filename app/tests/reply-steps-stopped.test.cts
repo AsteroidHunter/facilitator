@@ -393,6 +393,8 @@ function phone(kept: any[] = [], macHost = false) {
     tracePhone() { return null; }, endPhoneTrace() {}, phoneTraceState: () => ({}), askReceipt: async () => null,
     outboxOf: () => null, outboxAct: () => false, outboxDone() {}, sentCurseFree: () => null, sentRefsFor: () => null,
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {}, drawerNote() {},
+    // the card's line is a small notice (flagNote, card-logic.js); the fixture keeps the words on the card's entry
+    flagNote: (id: string, text: string) => { ctx.els[id].meta.textContent = text; },
     lastRev: null, poll() {}, lastState: null, renderTickets() {},
     sendHoldPress: (box: string, op: string) => calls.push(["hold", box, op]), sendHoldDone() {},
     composeBack() {},   // the line a send moved at the press, stepped back (compose-lines-unit.test.cts)

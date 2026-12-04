@@ -110,7 +110,7 @@ class FakeElement {
     this.parentElement.nodes.splice(this.parentElement.nodes.indexOf(this), 1);
     this.parentElement = null; this.parent = null;
   }
-  setAttribute() {}
+  setAttribute(_name?: string, _value?: string) {}
   addEventListener() {}
   get offsetHeight() { return 64; }
   getBoundingClientRect() { return { left: 0, right: 300, width: 300, top: 0, bottom: 64, height: 64 }; }

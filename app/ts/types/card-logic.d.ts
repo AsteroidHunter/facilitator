@@ -1949,3 +1949,19 @@ interface VeilHandle {
   ready(): void;
   end(): void;
 }
+
+// a small notice (showNotice): its kind, what is asked for, and what is on show
+type NoticeKind = "err" | "warn" | "ok";
+interface NoticeAsk {
+  text: string;
+  kind: NoticeKind;
+  report: ReportFieldsIn | null;
+  source: string;
+}
+interface NoticeShown extends NoticeAsk {
+  wrap: HTMLElement;
+  box: HTMLElement;
+  timer: number;
+  gone: number;
+  leaving: boolean;
+}
