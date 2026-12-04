@@ -1954,8 +1954,8 @@ class Prompt(unittest.TestCase):
             "needs no words in your last message, and what it says about nothing being posted holds only for what "
             "you wrote before this message came."))
         self.assertEqual(cards.bundle_text([], "m2", cycle=True), joined + (
-            " A report on work of yours that ended may come into this turn too: keep it out of your last message. "
-            "Post it on its worker's card with its own reply call, or leave it, and a message about it comes after "
+            " A report on work you started for another card may come into this turn too: keep it out of your last "
+            "message. Post it on that card with its own reply call, or leave it, and a message about it comes after "
             "this turn."))
         both = cards.bundle_text(["m1"], "m2", loose=True, cycle=True)
         self.assertTrue(both.startswith(cards.bundle_text(["m1"], "m2")))

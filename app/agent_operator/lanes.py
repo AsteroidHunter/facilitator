@@ -3372,11 +3372,13 @@ class Orchestrator:
         return isinstance(hand, _Hand) and (hand.mine is not None or hand.result is not None)
 
     def _bundled(self, hand):
-        """The lines above a message for hand's card sent while turns of the
-        agent's on other such cards are still open (cards.bundle_text), for an
-        agent Claude Code runs (it takes background subagents), which can take
-        them all into one model turn: every card, in the order sent, and that
-        only the last is posted; else None."""
+        """The lines above a message for hand's card sent while another turn of
+        the agent's is still open (cards.bundle_text), for an agent Claude Code
+        runs (it takes background subagents), which can take them all into one
+        model turn: every card, in the order sent, and that only the last is
+        posted. Also when the open turn answers no card (a message of the
+        operator's own, a handoff-like turn), or a cycle of the agent's own is
+        open or due (a worker's end waits for its hand-back); else None."""
         client = self.client
         if client is None or not getattr(client, "background_subagents", False) or not self._answers(hand):
             return None
@@ -4287,10 +4289,10 @@ class Orchestrator:
             return
         by_card = {}
         for owner, step in stray:
-            card = _shown_card(self._card_for(*owner, wait=True)) if owner is not None else None
-            # a worker or a cycle whose card is a hidden ticket, or none, has its steps shown under no card; only a
-            # step nothing owns goes under the agent's most recent card
-            by_card.setdefault(card if owner is not None else self._last_card, []).append(step)
+            found = self._card_for(*owner, wait=True) if owner is not None else None
+            # a worker or a cycle tied to a hidden ticket has its steps shown under no card; any other whose card is
+            # not known (a cycle still running, say) goes under the agent's most recent card, as before
+            by_card.setdefault(None if cards.is_ticket(found) else found or self._last_card, []).append(step)
         for card, steps in by_card.items():
             if card is None:
                 self.owner.note("auto mode blocked %d steps with no card to name them on (lane %s)"

@@ -487,6 +487,11 @@ class Operator(unittest.TestCase):
         with mock.patch.object(lanes, "GATHER_SECONDS", 0):
             self.mine._post_stray()
         self.assertEqual(posted, [("m9", [{"id": "s2"}])])
+        # so does a step of a cycle of the agent's own whose card is not known yet (it still runs), as before
+        self.mine._stray = [((None, None, acp.Cycle()), {"id": "s3"})]
+        with mock.patch.object(lanes, "GATHER_SECONDS", 0):
+            self.mine._post_stray()
+        self.assertEqual(posted, [("m9", [{"id": "s2"}]), ("m9", [{"id": "s3"}])])
 
     def test_check_ties_still_tells_of_a_ticket_worker_while_a_notes_card_has_none(self):
         hand = self.hand(None)

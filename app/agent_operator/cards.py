@@ -492,8 +492,10 @@ JOINED_NOTE = ("This message came while another turn of yours was still open, so
 JOINED_NO_CARD = ("That turn holds a message from Facilitator's operator with no card attached: what you do for it "
                   "needs no words in your last message, and what it says about nothing being posted holds only for "
                   "what you wrote before this message came.")
-JOINED_CYCLE = ("A report on work of yours that ended may come into this turn too: keep it out of your last message. "
-                "Post it on its worker's card with its own reply call, or leave it, and a message about it comes "
+# (only another card's report: one for this card's own work is this card's, and a line under the card's first lines
+# says when its result was held back for these words, RESULT_HELD)
+JOINED_CYCLE = ("A report on work you started for another card may come into this turn too: keep it out of your last "
+                "message. Post it on that card with its own reply call, or leave it, and a message about it comes "
                 "after this turn.")
 # under the first lines of a card, or of a message about work that ended, sent again in a turn of its own because the
 # agent's turn on it ended as the next message was taken into it, and the card got no answer (lanes.py)

@@ -2359,13 +2359,13 @@ class BundledParagraph(unittest.TestCase):
                             (name, text))
             self.assertIn("posted only on card m2, this one", text, name)
             self.assertIn("a message from Facilitator's operator with no card attached", text, name)
-            self.assertNotIn("A report on work of yours", text, name)
+            self.assertNotIn("A report on work you started", text, name)
 
     def test_an_open_hand_back_or_a_worker_end_waiting_for_one_gets_the_paragraph(self):
         for text in (self.bundled([], cycle=True),
                      self.bundled([], pending=[lanes._Result("m9", run="r9", key="toolu_9", name="w",
                                                              status="completed")])):
-            self.assertIn("A report on work of yours that ended may come into this turn too", text or "")
+            self.assertIn("A report on work you started for another card may come into this turn too", text or "")
             self.assertNotIn("a message from Facilitator's operator", text or "")
 
 
