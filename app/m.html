@@ -599,7 +599,8 @@
     --pad-x:calc(18 * var(--u));
     --sp-xs:calc(4 * var(--u)); --sp-s:calc(8 * var(--u)); --sp-x:calc(10 * var(--u));
     --titleair:calc(var(--pad-x)*2/3);
-    --dock-h:calc(48 * var(--u)); --dock-foot:calc(10 * var(--u));
+    --dock-k:.93;   /* the buttons stand at this share of the old 48 unit size; the band stays 68 units, the row centred in it */
+    --dock-h:calc(48 * var(--dock-k) * var(--u)); --dock-foot:calc((68 - 48 * var(--dock-k)) / 2 * var(--u));
     --dock-side:calc(16 * var(--u)); --dock-gap:calc(8 * var(--u));
     --dock-band:calc(var(--dock-h) + 2 * var(--dock-foot));
   }
@@ -837,7 +838,12 @@
     position:absolute; z-index:2; display:flex; gap:var(--dock-gap);
     left:max(var(--dock-side), calc(var(--rest) * env(safe-area-inset-left, 0px)));
     right:max(var(--dock-side), calc(var(--rest) * env(safe-area-inset-right, 0px)));
-    bottom:var(--dock-foot); height:var(--dock-h);
+    /* centred between the card's foot and the screen's bottom edge: the page's own foot
+       stands --rest-gap above the screen's, so the row steps down by half of that (less
+       the 1px the card's foot stands above the band's top), and the space over it and under
+       it are the same. the percentage is of the page's height, so the page's share of
+       --sink is divided by --rest */
+    bottom:calc(var(--dock-foot) - (var(--sink) / 2 / var(--rest) * 100% - 1px) / 2); height:var(--dock-h);
     -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
     transform:translateY(calc(-1 * var(--dock-rise, 0px)));
     opacity:1; visibility:visible;
@@ -944,8 +950,6 @@
       0 8px 20px rgba(0,0,0,.06)}
   #dock .dockbtn svg{display:block; flex:none}
   #dock .round{width:var(--dock-h)}
-  /* the plus: an oval, but a short one beside the project's long capsule */
-  #tikadd{width:calc(var(--dock-h) * 1.5)}
   /* while the card it was pressed for is still being made, its mark breathes
      until the board answers, and a second press meanwhile is the same press */
   #tikadd.pending svg{animation:tikpulse 1s ease-in-out infinite}
@@ -998,7 +1002,7 @@
     position:fixed; z-index:25; box-sizing:border-box;
     left:calc(var(--rest-gap) + max(var(--dock-side), calc(var(--rest) * env(safe-area-inset-left, 0px))) + var(--dock-h) + var(--dock-gap));
     right:calc(var(--rest-gap) + max(var(--dock-side), calc(var(--rest) * env(safe-area-inset-right, 0px))) + var(--dock-h) + var(--dock-gap));
-    bottom:calc(var(--rest-gap) + var(--dock-foot) + var(--dock-h) + 10 * var(--u));
+    bottom:calc(var(--rest-gap) + var(--dock-foot) - (var(--rest-gap) - 1px) / 2 + var(--dock-h) + 10 * var(--u));
     max-height:calc(100% - 2 * var(--rest-gap) - var(--rest) * env(safe-area-inset-top, 0px) - var(--dock-band) - 24 * var(--u));
     display:flex; flex-direction:column; padding:calc(6 * var(--u)); border-radius:calc(22 * var(--u));
     overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
@@ -1786,11 +1790,11 @@
 
   /* the marks the page draws, sized in --u like everything else. their markup
      carries real-pixel sizes, which these rules override */
-  #dock .round svg, #tikadd svg{width:calc(22 * var(--u)); height:calc(22 * var(--u))}
+  #dock .dockbtn:not(#projbtn) svg{width:calc(22 * var(--dock-k) * var(--u)); height:calc(22 * var(--dock-k) * var(--u))}
   /* Embedded from assets/squid-logo-grid.txt by tools/squid-logo/build_logo.py: the squid's
      own bounds drawn at 123 by 120, flat colours. Enough pixels for the 30-unit mark at 3x. */
-  #dock #setbtn{--gear-ink:calc(14.57 * var(--u))}   /* the gear's drawn width: the 14.3 (on a 375 wide screen) the round buttons' icons beside it are drawn at */
-  #dock .squidmark{display:block; height:calc(30 * var(--u)); aspect-ratio:123 / 120; overflow:hidden; flex:none}
+  #dock #setbtn{--gear-ink:calc(14.57 * var(--dock-k) * var(--u))}   /* the gear's drawn width: the 14.3 (on a 375 wide screen) the round buttons' icons beside it are drawn at */
+  #dock .squidmark{display:block; height:calc(30 * var(--dock-k) * var(--u)); aspect-ratio:123 / 120; overflow:hidden; flex:none}
   #dock .squidmark img{display:block; width:100%; height:100%}
   .projrow svg{width:calc(15 * var(--u)); height:calc(15 * var(--u))}
   .projrow .pcheck{width:calc(16 * var(--u)); height:calc(16 * var(--u))}
@@ -2586,11 +2590,12 @@ for (const type of ["gesturestart", "gesturechange"])
     </section>
   </aside></div>
   <!-- the row of buttons along the bottom: the card list, the open project and
-       its list, a new card, and the settings -->
+       its list, the search, a new card, and the settings -->
   <nav id="dock" aria-label="Controls">
     <button id="tikbtn" class="dockbtn round qn-glass" type="button" title="Cards" aria-label="Cards"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5h12a2 2 0 0 1 2 2v2.5a2.5 2.5 0 0 0 0 5V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2.5a2.5 2.5 0 0 0 0-5V7a2 2 0 0 1 2-2Z"/></svg></button>
     <button id="projbtn" class="dockbtn qn-glass" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="projmenu"><svg id="projico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/></svg><span id="projname"></span></button>
-    <button id="tikadd" class="dockbtn qn-glass" type="button" title="new card" aria-label="new card"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button id="srchbtn" class="dockbtn round qn-glass" type="button" title="Search" aria-label="Search" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchpanel"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7.5"/><path d="m20.5 20.5-4.3-4.3"/></svg></button>
+    <button id="tikadd" class="dockbtn round qn-glass" type="button" title="new card" aria-label="new card"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     <button id="setbtn" class="dockbtn round qn-glass" type="button" title="Settings" aria-label="Settings"><span class="squidmark" aria-hidden="true"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHsAAAB4CAYAAADSU43RAAACPElEQVR42u3dMW7DMAwAQL2oL+4j+ruMbtGhU9DBpmmSugIck5A8wJVlSV7H58cSl+IIiJRcYcEWScip6NBgC9gQ7w7YsGHDhg0bNmzYsGHDBgobNmzYsGHDhg17B2DYG0LDhg0bNmzYsEHD3gkaNmzYsIHChg0bNmzYsGHDhg0b9qbYgGHDhg0bNmzYo7HLJQc7rA+wd8Quf/kZgv14/bBhl8V22Z6M/fN3vItMqKAcYJ/FzgQPygH2GeQs8OAcYMOujZ1SSHPskoPTVXW0CTv+LqTsudl/jXx9/caT2P/9fgJ2mEv0j8POxb79qRds2LBhwx6LHTaI2wQ7dUDcAvvpWy/YSUk2nRsv+Yqobu+xmvQ4EzbsWtgRycJ+oH9PTuPtjH10w95hKZFz0GDDhg0bImwx+uxSmBudvAC1EHaHLT+23l54FNptByfsCzs5V7OiYF/oSwds/3thw56EbXT9IPYBu3ef3P9uFLBht7xMVvxcOewpo17YgeegwR6E3WF0fDW/yM916cuCDbtUUXfcb96B3aZXVSc7VnPskn2qWMQagr0mYHc+ezwbu1TAhj32DQJ3fxds2LCrbCacsgYNdsLECOwGl+/tLucTV5moAzbsievG1ANbPbBhW6g/sW7YsG29mdgH2LBPF1np0eWUPGDDhg0bNmzYsM8dzjKwydXyKDOpAnsQ9oTFCZNza7dSZdSRFhXBQW8E3hVbzrDlDFvOsGFrHGyNgw0bdutp0bF5d2tcR+wyuX4DSt8vMNBVtqIAAAAASUVORK5CYII=" alt="" draggable="false"></span></button>
   </nav>
   <!-- what the row stands on, over the card: see #dockbed in the sheet -->
@@ -9499,7 +9504,12 @@ function syncDock(obstructed, lifting, inset){
 }
 function placeDock(){
   // the band is the row's height, its foot twice over and the page's own foot, read once
-  if (!dockBand) dockBand = dockEl.offsetHeight + 2 * (parseFloat(getComputedStyle(dockEl).bottom) || 0) + (parseFloat(getComputedStyle(page).bottom) || 0);
+  // (the row steps down by half the page's foot less the card's 1px, so the foot twice over is
+  // what it is there plus the page's foot less that 1px)
+  if (!dockBand){
+    const foot = parseFloat(getComputedStyle(page).bottom) || 0;
+    dockBand = dockEl.offsetHeight + 2 * (parseFloat(getComputedStyle(dockEl).bottom) || 0) + (foot - 1) + foot;
+  }
   const rise = dockAway && dockHidden ? Math.max(0, Math.round(dockInset - dockBand)) : 0;
   if (rise === dockRise) return;
   dockRise = rise;
@@ -10263,8 +10273,8 @@ listenResponseScroll();
 // ---- the search ------------------------------------------------------------------
 // Command + F from a paired keyboard opens the Mac board's search bar (cardSearchBar in
 // card-logic.js): the same panel and field, the same words, the cards that match in
-// a group for each project, and the same keys while it is open. there is no button
-// and no other way in. it opens over the page, the card list included, and a card
+// a group for each project, and the same keys while it is open. the row's search glass
+// opens it too. it opens over the page, the card list included, and a card
 // found opens as a [[title]] link opens it. a tap on the shade shuts it, on the
 // shade's own click, so the tap is the shade's and presses nothing under it; a touch
 // that begins on the shade or the panel pulls no drawer (the drawer pull above) and
@@ -10286,6 +10296,11 @@ listenResponseScroll();
     found(hit){ if (hit) openCardLink(hit.card); },
   });
   shade.addEventListener("click", () => bar.close(false));
+  // the row's search glass: a tap opens the bar, as Command + F does
+  const glass = document.getElementById("srchbtn");
+  glass.addEventListener("click", () => { if (bar.isOpen()) bar.close(); else bar.open(); });
+  const mark = open => glass.setAttribute("aria-expanded", String(open));
+  new MutationObserver(() => mark(document.body.classList.contains("searchopen"))).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 }
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------

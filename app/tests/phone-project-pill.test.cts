@@ -102,11 +102,11 @@ test("a project switch on the phone is instant: no copy of the card being left a
 });
 
 // ---- the markup and the sheet -----------------------------------------------------------
-test("the row holds four glass buttons in the person's order, a name-only project pill, two inline icons and the settings logo", () => {
+test("the row holds five glass buttons in the person's order, a name-only project pill, two inline icons and the settings logo", () => {
   const dock = /<nav id="dock"[^>]*>([\s\S]*?)<\/nav>/.exec(PHONE);
   assert.ok(dock, "the row of buttons is not in the page");
   const buttons = [...dock[1].matchAll(/<button id="(\w+)" class="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g)];
-  assert.deepEqual(buttons.map(b => b[1]), ["tikbtn", "projbtn", "tikadd", "setbtn"]);
+  assert.deepEqual(buttons.map(b => b[1]), ["tikbtn", "projbtn", "srchbtn", "tikadd", "setbtn"]);
   for (const [, id, cls, inside] of buttons){
     assert.match(cls, /\bqn-glass\b/, `${id} does not wear the board's glass`);
     assert.match(cls, /\bdockbtn\b/);
@@ -128,7 +128,11 @@ test("the row holds four glass buttons in the person's order, a name-only projec
   assert.equal([...buttons[0][3].matchAll(/<path\b/g)].length, 1, "the ticket is more than one outline");
   // the two ends are circles
   assert.match(buttons[0][2], /\bround\b/);
+  assert.match(buttons[4][2], /\bround\b/);
+  // the search glass and the plus are circles too, and the glass is labelled for a screen reader
+  assert.match(buttons[2][2], /\bround\b/);
   assert.match(buttons[3][2], /\bround\b/);
+  assert.match(buttons[2][0], /aria-label="Search"/);
   // the row, the list and every rule written for them carry no purple
   const sheet = [...PHONE.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
   const ours = [...sheet.matchAll(/([^{}]*(?:#dock|\.dockbtn|#projbtn|#projmenu|#projshade|\.projrow|#projsep|#projlist|#tikadd)[^{}]*)\{([^{}]*)\}/g)];
