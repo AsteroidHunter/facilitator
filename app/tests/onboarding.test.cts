@@ -646,7 +646,7 @@ test("the cards say what they were given to say, with the board's own marks, on 
   assert.ok(ONBOARDING.includes("[MARK.sun]: '<span role=\"img\" class=\"obmark\" aria-label=\"sun\">' + SUN_ICON"));
   assert.ok(ONBOARDING.includes("[MARK.dock]: '<span role=\"img\" class=\"obmark\" aria-label=\"sun with cloud\">' + DOCK_ICON"));
   assert.ok(ONBOARDING.includes("[MARK.moon]: '<span role=\"img\" class=\"obmark\" aria-label=\"moon\">' + MOON_ICON"));
-  assert.match(ONBOARDING, /\.reply \.obcross::before, \.reply \.obcross::after\{[^}]*width:var\(--bar-mark\); height:var\(--cross-t\); background:var\(--sub\)/);
+  assert.match(ONBOARDING, /\.reply \.obcross::before, \.reply \.obcross::after\{[^}]*width:var\(--bar-mark\); height:var\(--cross-t\); background:var\(--bar-ink\)/);
   assert.ok(ONBOARDING.includes("el.reply.innerHTML = withMarks(fmt(raw));"));
   // 101: Hotkeys: the words given, the hover tip and the basic keys as a list, a key's names in lower case but for
   // the first word of one that starts a list item. nothing on it lights on its own
@@ -738,12 +738,10 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   // can hold it and the faint look of a box beside the card being worked in would wash the photo out
   const rule = (sheet: string, start: string) => { const at = sheet.indexOf(start); assert.ok(at >= 0, start); return sheet.slice(at, sheet.indexOf("}", at) + 1); };
   assert.ok(ONBOARDING.includes("#magicbox{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n" +
-    "    box-shadow:var(--shade-raised); opacity:1}"));
+    "    box-shadow:var(--sheet-box); opacity:1}"));
   assert.ok(MAC.includes(":is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);\n"));
-  assert.ok(MAC.includes(":is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}"));
-  const token = (sheet: string, name: string) => new RegExp(`${name}:([^;}]+)`).exec(sheet)![1].trim();
-  assert.equal(token(ONBOARDING, "--shade-raised"), token(MAC, "--shade-raised"));
-  assert.doesNotMatch(ONBOARDING, /--shade-lighter|--shade-unselected/, "the box wears the faint look");
+  assert.ok(MAC.includes(":is(#magicbox, #pipebox).held{box-shadow:var(--sheet-box); opacity:1}"));
+  assert.doesNotMatch(ONBOARDING, /--shade-raised|--shade-lighter|--shade-unselected/, "the box wears the faint look");
   // the card is a clean sheet (20261202): no edge line, no line under the bar of the card or of its box
   assert.ok(ONBOARDING.includes("  #magicbox .mbbar{background:var(--card)}"));
   assert.doesNotMatch(ONBOARDING, /body\.focus \.box\.sel \.topbar\{[^}]*box-shadow:inset/);
