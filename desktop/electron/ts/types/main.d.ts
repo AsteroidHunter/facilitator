@@ -372,6 +372,11 @@ interface AppUpdateOptions {
   log: Logger;
   everyMs?: number;
   fetch?: typeof fetch;
+  // while the board is down: whether its updates-off setting is set (read from its folder), the clock and how
+  // long to wait between checks
+  updatesOff?: () => boolean;
+  now?: () => number;
+  recheckMs?: number;
 }
 // what of electron's autoUpdater the update uses: quitAndInstall only for the person's Restart now
 // (update-restart.js)

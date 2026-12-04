@@ -66,6 +66,35 @@ function feedToUse(given, expected, testRun, named) {
   return expected && given === expected ? given : null;
 }
 
+// the address the updater is pointed at while the board is down, with no board to name one: the release
+// feed's own address the app carries (expected); in a test run only the loopback address the test names
+function bundledFeed(expected, testRun, named) {
+  if (testRun) return loopback(named) ? named : null;
+  return expected || null;
+}
+
+// whether the board's "updates off" setting (the updatecheck entry of its settings file, "0" when off) is set,
+// read from the file's text with no board: only a file that says so is off; one that cannot be read, is not
+// settings or holds no such entry is not, since a board that cannot start is the case the check is for
+function updatesOff(text) {
+  if (typeof text !== "string") return false;
+  try {
+    const values = (JSON.parse(text))?.values;
+    return !!values && typeof values === "object" && values.updatecheck === "0";
+  } catch (e) {
+    return false;
+  }
+}
+
+// what the updater does while the board is down: check at once, then again once recheckMs has passed since the
+// last check was asked for (the board's own look is not there to say when a newer version was found, and
+// Squirrel compares the versions itself); nothing while a check or a download is under way or one is downloaded
+function bundledStep(state, now, askedAt, recheckMs) {
+  if (state.state === "checking" || state.state === "downloading" || state.state === "downloaded") return { do: "none" };
+  if (askedAt !== null && now - askedAt < recheckMs) return { do: "none" };
+  return { do: "check" };
+}
+
 // what one answer of the board asks of the updater: check for latest (key names the
 // look that found it, so a download that failed is tried again only after a later
 // look), or nothing: no newer version than the app's own, no address the updater may
@@ -128,4 +157,4 @@ function checkResult(answer, state, appVersion) {
   return { kind: "found", latest, line: CHECK_LINES.notStarted(latest) };
 }
 
-module.exports = { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue, restartPlan, CHECK_LINES, checkResult };
+module.exports = { versionKey, newerThan, feedAddress, loopback, feedToUse, bundledFeed, updatesOff, bundledStep, nextStep, reportDue, restartPlan, CHECK_LINES, checkResult };
