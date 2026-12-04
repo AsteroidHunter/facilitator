@@ -5934,6 +5934,60 @@ function armLaneBands(lane: BandLane){
   read();
 }
 
+// the seat of the waiting messages in a large card's foot. when its bubbles are taller than the
+// room the foot gives it (the keyboard up, a long draft, files in the tray) it scrolls inside
+// itself rather than letting them spill over the typing row: the class "scrolls" lets it
+// (card-tokens.css), it stands at its end so the newest bubble and its word are whole over the
+// row, and the older ones dissolve under the title under the board's own ramp (laneBands). a
+// finger that has scrolled it up keeps its place until a bubble comes
+function armSeatEnd(seat: BandLane){
+  if (seat.endArmed) return;
+  seat.endArmed = true;
+  seat.endStuck = true;
+  const read = () => seatEnd(seat);
+  seat.addEventListener("scroll", () => {
+    seat.endStuck = seat.scrollHeight - seat.clientHeight - seat.scrollTop <= 1.5;
+    laneBands(seat);
+  }, { passive: true });
+  if (typeof ResizeObserver === "function") new ResizeObserver(read).observe(seat);
+  if (typeof MutationObserver === "function")
+    new MutationObserver(records => {
+      if (records.some(one => one.type === "childList" && one.addedNodes.length)) seat.endStuck = true;
+      read();
+    }).observe(seat, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  read();
+}
+function seatEnd(seat: BandLane){
+  // what its bubbles need. while the seat scrolls its own scroll height says so (the last bubble's
+  // margin, where its word stands, is the seat's padding then: --seat-tail). while it does not,
+  // it is the bubbles' heights and margins and the seat's padding in one column, the last
+  // bubble's margin counted, since a scroller does not count it
+  const was = seat.classList.contains("scrolls");
+  let need = seat.scrollHeight, count = 0, tail = 0;
+  if (!was){
+    const look = getComputedStyle(seat);
+    need = (parseFloat(look.paddingTop) || 0) + (parseFloat(look.paddingBottom) || 0);
+    for (const node of seat.children as HTMLCollectionOf<HTMLElement>){
+      const mine = getComputedStyle(node);
+      if (mine.position === "absolute" || mine.position === "fixed" || mine.display === "none") continue;
+      count++;
+      tail = parseFloat(mine.marginBottom) || 0;
+      need += node.offsetHeight + (parseFloat(mine.marginTop) || 0) + tail;
+    }
+  }
+  // offsetHeight is a whole pixel, so a seat that fits is read within half a pixel of it per bubble
+  const over = need - seat.clientHeight > 1 + count;
+  if (over !== was){
+    if (over) seat.style.setProperty("--seat-tail", tail + "px");
+    seat.classList.toggle("scrolls", over);
+  }
+  if (over && seat.endStuck){
+    const end = seat.scrollHeight - seat.clientHeight;
+    if (Math.abs(seat.scrollTop - end) > .5) seat.scrollTop = end;
+  }
+  laneBands(seat);
+}
+
 // the room held under the answer while a panel over it is cut back, written on
 // the answer's scroller as --answ-slack, which each page stands at the foot of
 // the scroller's content as a spacer. never as the scroller's own padding: the
