@@ -20,7 +20,7 @@ const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const IPHONE_13_MINI = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const PAGE_FILES = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
-  "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "index.html", "page.html"];
+  "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "dictation.js", "index.html", "page.html"];
 const settle: (ms: number) => Promise<unknown> = ms => new Promise(r => setTimeout(r, ms));
 
 let outer: string, board: PhoneBoardFixtureServer, browser: import("puppeteer-core").Browser;
@@ -32,8 +32,12 @@ before(async () => {
   for (const name of PAGE_FILES) fs.copyFileSync(path.join(ROOT, name), path.join(app, name));
   for (const name of fs.readdirSync(path.join(ROOT, "assets")))
     fs.copyFileSync(path.join(ROOT, "assets", name), path.join(app, "assets", name));
+  // the font sheets the page asks for, where this checkout keeps them
+  fs.cpSync(path.join(ROOT, "fonts"), path.join(app, "fonts"), { recursive: true });
   const state = boardState({ cards: 40, dir: outer });
   for (const b of state.boxes.slice(-12)){ b.done = false; b.parked = false; }
+  // the projects' folders, so the page puts up no note of a missing one over the card
+  for (const p of state.projects) fs.mkdirSync(p.dir, { recursive: true });
   board = await startBoard(outer, { state });
   browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ["--disable-background-networking", "--no-first-run"] });
 });
@@ -56,8 +60,10 @@ async function openPhone(){
   page.on("pageerror", e => problems.push("pageerror: " + e.message));
   page.on("console", m => {
     if (m.type() !== "error") return;
-    // the fixture has no web fonts and no token logs for the home page's chart
+    // the fixture has no web fonts and no token logs for the home page's chart, and no speech
+    // to text, whose route answers not found on a copy without it
     if (/fonts\.g(oogleapis|static)\.com|status of 500/.test(m.text())) return;
+    if (/status of 404/.test(m.text()) && /\/speech$/.test((m.location() && m.location().url) || "")) return;
     problems.push(m.text());
   });
   await page.setViewport(IPHONE_13_MINI);

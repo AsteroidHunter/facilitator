@@ -6667,7 +6667,12 @@ function syncDock(obstructed: boolean | undefined, lifting: boolean, inset: numb
 }
 function placeDock(){
   // the band is the row's height, its foot twice over and the page's own foot, read once
-  if (!dockBand) dockBand = dockEl.offsetHeight + 2 * (parseFloat(getComputedStyle(dockEl).bottom) || 0) + (parseFloat(getComputedStyle(page).bottom) || 0);
+  // (the row steps down by half the page's foot less the card's 1px, so the foot twice over is
+  // what it is there plus the page's foot less that 1px)
+  if (!dockBand){
+    const foot = parseFloat(getComputedStyle(page).bottom) || 0;
+    dockBand = dockEl.offsetHeight + 2 * (parseFloat(getComputedStyle(dockEl).bottom) || 0) + (foot - 1) + foot;
+  }
   const rise = dockAway && dockHidden ? Math.max(0, Math.round(dockInset - dockBand)) : 0;
   if (rise === dockRise) return;
   dockRise = rise;
@@ -7431,8 +7436,8 @@ listenResponseScroll();
 // ---- the search ------------------------------------------------------------------
 // Command + F from a paired keyboard opens the Mac board's search bar (cardSearchBar in
 // card-logic.js): the same panel and field, the same words, the cards that match in
-// a group for each project, and the same keys while it is open. there is no button
-// and no other way in. it opens over the page, the card list included, and a card
+// a group for each project, and the same keys while it is open. the row's search glass
+// opens it too. it opens over the page, the card list included, and a card
 // found opens as a [[title]] link opens it. a tap on the shade shuts it, on the
 // shade's own click, so the tap is the shade's and presses nothing under it; a touch
 // that begins on the shade or the panel pulls no drawer (the drawer pull above) and
@@ -7454,6 +7459,11 @@ listenResponseScroll();
     found(hit){ if (hit) openCardLink(hit.card); },
   });
   shade.addEventListener("click", () => bar.close(false));
+  // the row's search glass: a tap opens the bar, as Command + F does
+  const glass = document.getElementById("srchbtn")!;
+  glass.addEventListener("click", () => { if (bar.isOpen()) bar.close(); else bar.open(); });
+  const mark = (open: boolean) => glass.setAttribute("aria-expanded", String(open));
+  new MutationObserver(() => mark(document.body.classList.contains("searchopen"))).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 }
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------

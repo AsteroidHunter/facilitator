@@ -10299,7 +10299,7 @@ listenResponseScroll();
   // the row's search glass: a tap opens the bar, as Command + F does
   const glass = document.getElementById("srchbtn");
   glass.addEventListener("click", () => { if (bar.isOpen()) bar.close(); else bar.open(); });
-  const mark = open => glass.setAttribute("aria-expanded", String(open));
+  const mark = (open) => glass.setAttribute("aria-expanded", String(open));
   new MutationObserver(() => mark(document.body.classList.contains("searchopen"))).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 }
 
