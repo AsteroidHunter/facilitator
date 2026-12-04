@@ -588,7 +588,7 @@ test("the desktop bar lays the chips out cross, moon, cloud, sun from the left",
   assert.equal(html.match(/--bar-sq:/g)!.length, 1, "the top row's square is named in more than one place");
   const chipRule = between(html, "  body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{", "}");
   assert.doesNotMatch(chipRule, /[\s;{]order:/);
-  assert.match(chipRule, /width:var\(--bar-sq\); height:var\(--bar-sq\); border-radius:var\(--sq\)/);
+  assert.match(chipRule, /width:var\(--bar-sq\); height:var\(--bar-sq\); border-radius:var\(--card-corner\)/);
   // Tab on the card walks the text box and the title only, so the chips are no stop of it
   // and a shift tab out of the title lands in the text box (tests/card-tab-loop.test.cjs)
   assert.match(html, /box\.addEventListener\("keydown", e => cardTab\(e, b\.id, el => el\.ta\.focus\(\)\)\);/);

@@ -604,6 +604,10 @@
     --dock-band:calc(var(--dock-h) + 2 * var(--dock-foot));
   }
   @media (min-width:420px){ :root, #page, #projmenu{--dock-side:calc(20 * var(--u))} }
+  /* the search Command + F opens is the Mac board's own (card-tokens.css), set apart on this page by
+     three values: the shade behind it darker, the glass white all through, and the room it keeps
+     inside the screen as the on-screen keyboard leaves it (--vvh) */
+  :root{--search-shade:42%; --search-white:1; --search-room:var(--vvh, 100vh)}
   /* the page and the list lay the shared tokens out at --rest of full size.
      a line is laid out at a whole number of pixels, its height rounded down, so
      type set at --rest of its size with its ratio unchanged would lose most of a
@@ -617,6 +621,7 @@
     --app-inset:calc(var(--full-app-inset) * var(--rest));
     --cardbar-h:calc(var(--full-cardbar-h) * var(--rest));
     --sq:calc(var(--full-sq) * var(--rest));
+    --card-corner:calc(var(--card-round) * var(--rest));
     --row-min:calc(var(--full-row-min) * var(--rest));
     --sbar:calc(var(--full-sbar) * var(--rest));
     --hist-glyph-w:calc(var(--full-hist-glyph-w) * var(--rest));
@@ -1096,7 +1101,7 @@
      status bar, and ends on the row's band */
   main{
     flex:1 1 auto; min-height:0;
-    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    background:var(--card); border:var(--edge) solid transparent; border-radius:var(--card-corner);
     box-shadow:var(--sheet);
     display:flex; flex-direction:column; overflow:hidden; position:relative;
     /* over the card list's window (#tikwin, z-index 0), which comes after it in
@@ -1196,7 +1201,7 @@
   main.cardswiping{background:transparent; border-color:transparent; box-shadow:none; overflow:visible}
   .box.cardswipe{
     display:flex; position:absolute; inset:calc(-1 * var(--edge-drawn)); z-index:2;
-    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    background:var(--card); border:var(--edge) solid transparent; border-radius:var(--card-corner);
     box-shadow:var(--sheet);
     overflow:hidden; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3);
     transform:translate3d(var(--card-swipe-x, 0px), 0, 0) scale(var(--card-swipe-z, 1));
@@ -1318,7 +1323,7 @@
     font:calc(11.5 * var(--u)) var(--mono); color:var(--sub); white-space:nowrap; visibility:hidden}
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
-  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
+  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer}
   .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
   .histbtn:disabled{opacity:.4}
@@ -1334,7 +1339,7 @@
      shared card-logic.js, where the small cards size the same glyph by them,
      and the moon's are not written at all */
   .sunbtn, .dockbtn, .arcbtn, .xbtn{
-    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); position:relative; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center;
   }
@@ -1586,7 +1591,7 @@
   }
   .clipbtn{
     flex:none; width:calc(28 * var(--u)); height:var(--row-min); padding:0; border:none;
-    background:none; border-radius:var(--sq); color:var(--ink);
+    background:none; border-radius:var(--card-corner); color:var(--ink);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     position:relative; isolation:isolate; transition:transform .11s var(--gentle), opacity .3s var(--gentle);
   }
@@ -1599,7 +1604,7 @@
   .clipbtn[aria-disabled="true"]:active::before{opacity:0}
   .clipbtn::before{
     content:""; position:absolute; z-index:-1; left:0; right:0; top:50%; aspect-ratio:1;
-    transform:translateY(-50%); border-radius:var(--sq); border:var(--edge) solid var(--line);
+    transform:translateY(-50%); border-radius:var(--card-corner); border:var(--edge) solid var(--line);
     background:color-mix(in srgb, #000 var(--press), var(--paper));
     box-shadow:var(--sunk-deep); opacity:0; transition:opacity .11s var(--gentle);
   }
@@ -1750,7 +1755,7 @@
     height:auto; min-height:0; max-height:none; overflow:hidden; margin:0}
   .sendbtn{
     flex:none; width:calc(28 * var(--u)); height:calc(28 * var(--u)); min-height:0; padding:0; border:none;
-    background:var(--card); color:#000; border-radius:var(--sq);
+    background:var(--card); color:#000; border-radius:var(--card-corner);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     opacity:0; transform:scale(.5); pointer-events:none;
     transition:opacity .26s var(--gentle), transform .26s var(--gentle);
@@ -2590,6 +2595,14 @@ for (const type of ["gesturestart", "gesturechange"])
   <div id="projlist"></div>
   <div id="projnewsep"></div>
   <button id="projnew" class="projrow" type="button"><span class="pplus" aria-hidden="true">+</span><span class="pname">Open a new folder</span></button>
+</div>
+
+<!-- the search Command + F opens (cardSearchBar, card-logic.js): the same panel the Mac board's
+     search bar opens, over a shade of its own, the field and then the cards that match -->
+<div id="searchshade"></div>
+<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">
+  <div id="searchfield"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><input id="searchq" type="text" placeholder="Search cards" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchlist" aria-label="Search cards"></div>
+  <div id="searchlist" role="listbox" aria-label="Cards"></div>
 </div>
 
 <!-- the settings: card-logic.js builds the page into #setpage from the groups in
@@ -6803,6 +6816,8 @@ let cancelMenuDrag;
     // menu: its moves and release threw, and the list stood part way out with
     // the card taking no touch until something else shut it
     if (live) return;
+    // a touch on the search's shade or panel is the search's: no pull begins
+    if (document.body.classList.contains("searchopen")){ panel = null; return; }
     suppressCardDrawerClick = false;
     suppressNamesClick = false;
     onCard = false; vertical = false; namesSwipe = false;
@@ -10228,6 +10243,34 @@ addEventListener("keydown", e => {
 });
 // releases, other keys, a lost window and a hidden page stop the response scroll
 listenResponseScroll();
+
+// ---- the search ------------------------------------------------------------------
+// Command + F from a paired keyboard opens the Mac board's search bar (cardSearchBar in
+// card-logic.js): the same panel and field, the same words, the cards that match in
+// a group for each project, and the same keys while it is open. there is no button
+// and no other way in. it opens over the page, the card list included, and a card
+// found opens as a [[title]] link opens it. a tap on the shade shuts it, on the
+// shade's own click, so the tap is the shade's and presses nothing under it; a touch
+// that begins on the shade or the panel pulls no drawer (the drawer pull above) and
+// turns no card. it is left alone where the page's own keys are not the page's: with
+// the settings out and under any cover the page raises (body.overlayup: the startup
+// curtain, the sign out question, the restart, a veil, a picture opened full screen).
+// in the Mac's narrow view it searches that view's project alone
+{
+  const shade = document.getElementById("searchshade");
+  const bar = cardSearchBar({
+    panel: document.getElementById("searchpanel"),
+    field: document.getElementById("searchq"),
+    list: document.getElementById("searchlist"),
+    lane: (macHost && parent.macPhoneProject) || null,
+    state: () => lastState,
+    free: () => !document.body.classList.contains("overlayup") && menuOut() !== settings,
+    // the project list and a card's pin menu let go of the keys
+    beforeOpen(){ closeProjects(); pinMenuShut(); },
+    found(hit){ if (hit) openCardLink(hit.card); },
+  });
+  shade.addEventListener("click", () => bar.close(false));
+}
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg = null;
