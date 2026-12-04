@@ -237,6 +237,31 @@ test("the cross's hold carries the riders to Done and back", async () => {
   assert.equal(p.state.boxes.find(x => x.id === "a")!.done, false);
 });
 
+// ---- where the screen goes ---------------------------------------------------------------
+test("when the whole section leaves with the card, the next section opens a card that did not move with it", () => {
+  // the cluster was all there was in Deferred and is in Done now, beside a card that was already there
+  const moved = (...more: Card[]) => reading(card("t", "done", 300), card("a", "done", 300, under("t")), card("b", "done", 300, under("t")), ...more);
+  const run = (state: Reading) => {
+    const p = page(state);
+    const picked: string[] = [];
+    p.ctx.selectedId = "t";
+    p.ctx.select = (id: string) => { picked.push("select " + id); };
+    p.ctx.deselect = () => { picked.push("deselect"); };
+    p.ctx.selectNextCard("t", ["t", "a", "b"], "deferred");
+    return picked;
+  };
+  assert.deepEqual(run(moved(card("o", "done", 50))), ["select o"], "the card that was in Done is opened, not one that moved with the card");
+  assert.deepEqual(run(moved()), ["deselect"], "with nothing else anywhere, nothing is opened");
+  // a card in the section it left still opens first, as before
+  const stays = reading(card("t", "done", 300), card("a", "done", 300, under("t")), card("c", "deferred", 80, { state: "parked" }));
+  const p = page(stays);
+  const picked: string[] = [];
+  p.ctx.selectedId = "t";
+  p.ctx.select = (id: string) => { picked.push(id); };
+  p.ctx.selectNextCard("t", ["t", "a", "c"], "deferred");
+  assert.deepEqual(picked, ["c"]);
+});
+
 // ---- the question ----------------------------------------------------------------------
 const THREE = () => reading(card("t", "doing", 0, { title: "Hi, Recommender" }), card("a", "doing", 0, under("t")), card("b", "doing", 0, under("t")),
   card("lone"), card("omni", "doing", 0, { title: "Omni Card #4" }), card("o1", "doing", 0, under("omni")),

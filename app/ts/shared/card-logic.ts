@@ -10898,9 +10898,12 @@ function selectNextCard(id: string, order: string[], section = "todo"){
   let view = section;
   if (!next && lastState){
     const at = TICKET_VIEWS.indexOf(section);
+    // the cards that went with the moved card (clusterRiders, read in the section it is in now) are
+    // moved cards as the card is, and are never the one picked
+    const moved = new Set(clusterRiders(id));
     for (let n = 1; n < TICKET_VIEWS.length; n++){
       view = TICKET_VIEWS[(at + n) % TICKET_VIEWS.length];
-      next = viewPoolFor(lastState, view).find(b => b.id !== id && !isStandingBox(b.id))?.id;
+      next = viewPoolFor(lastState, view).find(b => b.id !== id && !moved.has(b.id) && !isStandingBox(b.id))?.id;
       if (next) break;
     }
   }

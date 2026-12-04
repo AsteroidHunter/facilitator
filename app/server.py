@@ -401,7 +401,12 @@ Endpoints:
                                a card with a reply, reply count, or pending
                                message is marked done, and so is a green one
                                (an agent's card under its flag before its first
-                               reply); only a truly empty meta card is removed
+                               reply); only a truly empty meta card is removed,
+                               and never one with cards drawn under it: that
+                               one goes to Done with them. A card with cards
+                               under it takes them along on this and on every
+                               move below, see /nest and question cards; the
+                               answer lists them in "nested" when there are any
   POST /working?box=ID&v=1|0 -> a job runs behind this box: it shows green
                                without holding the lane's claim, for as long
                                as the card's lane's agent is in touch with the
@@ -693,7 +698,8 @@ Endpoints:
                                key's (through a server's door) and a name other
                                than the lane's agent; 400 for a card
                                not on the board or one hung under itself; 409
-                               for a card in Done, for a parent that is itself
+                               for a card in Done (a card in Done hangs under no
+                               new card), for a parent that is itself
                                hung under a card (a loop too) and for a card
                                with cards hung under it (the pages draw one
                                level), for a parent of another project. Asking
@@ -704,12 +710,14 @@ Endpoints:
                                mark, tags and links stay), the same call that
                                hung it or one that asks for the join it
                                already has. {ok, id, nested, under, moved,
-                               from, apart: true while either card is out of
-                               Doing, so the two stand apart, doing: true and
-                               wasIn: docked or deferred for a card brought
-                               back}. Takes op= like the other agent writes
+                               from, apart: true when the two do not stand
+                               together (_stands_together: in Doing both are in
+                               Doing; elsewhere the two went to their section
+                               together), so the card stays where it is, doing:
+                               true and wasIn: docked or deferred for a card
+                               brought back}. Takes op= like the other agent writes
   POST /unnest?box=ID&agent=NAME -> take a card out from under the card it hangs
-                               under, as Done does: {ok, id, nested: false, from};
+                               under, as marking it Done on its own does: {ok, id, nested: false, from};
                                a card that hangs under none answers unchanged
   POST /pin?box=ID&v=1|0    -> pin a card to the top of its project's ticket list,
                                or unpin it (v=1 pins, v=0 unpins). A pin is the
@@ -733,11 +741,21 @@ Endpoints:
                                /fresh and /reply), comes back to Doing. Under the
                                claim or after the answer, whether or not it has
                                posted one, and allowed on a server's lane too.
-                               Answers {ok, doing: true} with the card's sections;
+                               Answers {ok, doing: true} with the card's sections
+                               and, when cards went with it, nested: their ids;
                                a page asking is 403, a card not on the board 400
   POST /dock?box=ID&v=1|0[&after=T&sid=S&seq=N] -> move a card to Docked / Doing
   POST /park?box=ID&v=1|0[&after=T&sid=S&seq=N] -> defer a card / bring it back.
                                Docked keeps the card's working or reply color.
+                               Dock, park, done and close take the cards drawn
+                               under the card along, still nested, each in the
+                               same section with exactly the card's time stamp
+                               for it (a card moved on its own has another and
+                               stays where it was put); a move back to Doing
+                               brings them back. The answer lists them in
+                               "nested" when there are any: the person's press
+                               asked first, an agent's move never does
+                               (_cluster_riders, _cluster_follow).
                                Dock, park, done and close share an optional
                                per-page sid/seq order; an older command cannot
                                replace a newer one from that page. Dock and park
