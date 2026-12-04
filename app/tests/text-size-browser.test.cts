@@ -36,7 +36,9 @@ before(async () => {
     throw new Error(`could not connect to the test Chrome at ${CDP_URL}; nothing here starts one. ${error.message}`);
   }
   session = await browser.target().createCDPSession();
-  board = await startBoard({ extra: EXTRA, config: { compose_format_default: false } });
+  // the startup sound is marked as already played, so the copy board's Mac never plays it
+  board = await startBoard({ extra: EXTRA, config: { compose_format_default: false },
+    prepare: async ({ data }) => { await require("node:fs/promises").writeFile(require("node:path").join(data, "startup-sound.json"), '{"played":"2026-01-01T00:00:00","by":"page"}\n'); } });
   const made1 = await board.call("POST", "/create?project=facilitator", "Short title");
   shortId = JSON.parse(made1.text).id;
   await board.call("POST", "/reply?box=" + shortId, ANSWER);
@@ -72,6 +74,12 @@ async function tab(viewport: import("puppeteer-core").Viewport) {
   const page = await target.page() as import("puppeteer-core").Page;
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  // a page of the copy board must make no sound out of the Mac's speakers
+  await page.evaluateOnNewDocument(() => {
+    HTMLMediaElement.prototype.play = () => Promise.resolve();
+    (window as unknown as Record<string, unknown>).AudioContext = undefined;
+    (window as unknown as Record<string, unknown>).webkitAudioContext = undefined;
+  });
   await page.setViewport(viewport);
   return page;
 }
@@ -408,6 +416,74 @@ test("the phone's circles: the circles take a line under the words, and a tap, a
   // the default circle, tapped
   await touch("touchStart", [{ x: g.cells[3].x, y }]); await touch("touchEnd", []); await settle(250);
   now = await stop();
-  assert.equal(now.chosen, "4"); assert.equal(now.ts, "1"); assert.equal(now.kept, null);
+  // 390 wide starts on 110, so a pick of 100 is kept as a value and is not taken for no pick
+  assert.equal(now.chosen, "4"); assert.equal(now.ts, "1"); assert.equal(now.kept, "4");
   await cdp.detach();
+});
+
+// a phone that has picked nothing starts on the circle its screen's smaller side asks for: 110 percent under 408 points,
+// 120 from 408 to 499, 100 from 500 (a tablet); nothing is kept until a pick, and a pick wins from then on
+test("the phone's starting text size follows its screen's width, keeps nothing, and a pick wins", async () => {
+  const start = async (width: number, height: number) => {
+    const page = await tab({ width, height, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await page.evaluateOnNewDocument(id => { if (!localStorage.getItem("selbox")) localStorage.setItem("selbox", id); }, shortId);
+    await page.goto(board.origin + "/m", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => lastState !== null && !!document.querySelector("article.box.sel .reply p"));
+    await settle(500);
+    return page;
+  };
+  const read = (page: import("puppeteer-core").Page) => page.evaluate(() => ({
+    screen: Math.min(screen.width, screen.height),
+    ts: getComputedStyle(document.documentElement).getPropertyValue("--ts").trim(),
+    chosen: String([...document.querySelectorAll("#settextsize button")].findIndex(b => b.getAttribute("aria-checked") === "true") + 1),
+    kept: localStorage.getItem("textsize"),
+  }));
+  const ends = async (page: import("puppeteer-core").Page) => {
+    await page.evaluate(() => localStorage.clear());
+    await session.send("Target.closeTarget", { targetId: (page.target() as unknown as { _targetId: string })._targetId }).catch(() => {});
+  };
+  // [width, height, the stop, the scale]
+  for (const [width, height, stop, scale] of [[375, 812, "5", "1.1"], [390, 844, "5", "1.1"], [402, 874, "5", "1.1"], [407, 880, "5", "1.1"],
+    [414, 896, "6", "1.2"], [428, 926, "6", "1.2"], [440, 956, "6", "1.2"], [820, 1180, "4", "1"]] as [number, number, string, string][]) {
+    const page = await start(width, height);
+    const got = await read(page);
+    assert.equal(got.ts, scale, `${width} wide starts on scale ${got.ts}, not ${scale}`);
+    assert.equal(got.kept, null, `${width} wide kept a size before any pick`);
+    // the Settings row shows the starting circle
+    await page.click("#setbtn");
+    await page.waitForFunction(() => !!document.querySelector(".sp-veil.open, #settings.open"));
+    await settle(400);
+    await page.evaluate(() => document.querySelector<HTMLElement>('.sp-item[data-section="appearance"]')!.click());
+    await page.waitForFunction(() => !!(document.querySelector("#settextsize") as HTMLElement).offsetParent);
+    assert.equal((await read(page)).chosen, stop, `${width} wide shows circle ${(await read(page)).chosen}, not ${stop}`);
+    await ends(page);
+  }
+  // turning the phone sideways keeps the start: the smaller side of the screen is what counts
+  const turned = await start(812, 375);
+  assert.equal((await read(turned)).ts, "1.1", "a phone turned sideways switched its start");
+  await ends(turned);
+  // a pick wins over the start, a pick of 100 on a phone that starts higher is a pick and survives a reload
+  for (const [width, height, pick, scale] of [[430, 932, 2, "0.9"], [375, 812, 4, "1"]] as [number, number, number, string][]) {
+    const page = await start(width, height);
+    await page.click("#setbtn");
+    await page.waitForFunction(() => !!document.querySelector(".sp-veil.open, #settings.open"));
+    await settle(400);
+    await page.evaluate(() => document.querySelector<HTMLElement>('.sp-item[data-section="appearance"]')!.click());
+    await page.waitForFunction(() => !!(document.querySelector("#settextsize") as HTMLElement).offsetParent);
+    await page.evaluate((n: number) => (document.querySelectorAll("#settextsize button")[n - 1] as HTMLElement).click(), pick);
+    await settle(300);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => lastState !== null && !!document.querySelector("article.box.sel .reply p"));
+    await settle(500);
+    const back = await read(page);
+    assert.equal(back.ts, scale, `a pick of ${pick} at ${width} wide did not survive a reload`);
+    assert.equal(back.kept, String(pick));
+    await ends(page);
+  }
+  // the board kept nothing of it, and the Mac's own page starts on 100 with nothing kept
+  const settings: { values: Record<string, string> } = await (await fetch(board.origin + "/settings")).json();
+  assert.equal("textsize" in settings.values, false, "the board kept the text size");
+  const mac = await openMac();
+  const macNow = await mac.evaluate(() => ({ ts: getComputedStyle(document.documentElement).getPropertyValue("--ts").trim(), kept: localStorage.getItem("textsize") }));
+  assert.deepEqual(macNow, { ts: "1", kept: null }, "the Mac board's size moved");
 });
