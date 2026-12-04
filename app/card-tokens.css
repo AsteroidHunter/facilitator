@@ -2809,3 +2809,80 @@ body.pv-up .fp-c *{pointer-events:none}
 #noticelayer .nttx{min-width:0; white-space:pre-line; overflow-wrap:anywhere}
 #noticelayer .rptbtn.rptnote{display:inline-block; margin:.1em 0 0; padding:.08em .7em; line-height:1.3; border-radius:999px;
   border:1px solid var(--line); font:500 .88em/1.3 var(--sans); white-space:nowrap; background:rgba(255,255,255,.6); pointer-events:auto}
+
+/* ---- the search ---------------------------------------------------------- */
+/* the search bar (cardSearchBar in card-logic.js), opened by the Mac board's
+   top bar and by Command + F on both pages, a search over every card, drawn after
+   macOS Spotlight: one floating panel centred near the window's top, a large
+   field led by the magnifier, and under it, in the same panel, the cards
+   that match as they come in, in a group for each project, the picked one
+   on the list's own light ink. it is the pill's list's glass with the list's
+   one line top rim, at the list's 14px round and on the settings page's
+   floating shadow, over the list's own shade, and it comes and goes on the
+   list's own timings. the shade takes the click that shuts it, as the
+   list's does. three things a page may set on its root: --search-shade, how
+   dark the shade stands (24% on the board), --search-white, how white the glass
+   is (the glass's .77 on the board), and --search-room, the height the panel
+   keeps inside (the window's, on the board) */
+#searchshade, #searchpanel{display:none}
+body #searchshade{display:block; position:fixed; inset:0; z-index:41; visibility:hidden; pointer-events:none;
+  background-color:color-mix(in srgb, var(--ink) 0%, transparent);
+  transition:background-color .26s ease, visibility 0s linear .26s}
+body.searchopen #searchshade{visibility:visible; pointer-events:auto;
+  background-color:color-mix(in srgb, var(--ink) var(--search-shade, 24%), transparent);
+  transition:background-color .26s ease, visibility 0s}
+body #searchpanel{--search-top:max(64px, 16vh); --qn-tint:var(--search-white, .77);
+  display:flex; flex-direction:column; position:fixed; z-index:42; left:0; right:0; top:var(--search-top);
+  box-sizing:border-box; width:min(640px, calc(100vw - 48px)); max-height:calc(var(--search-room, 100vh) - var(--search-top) - 48px);
+  margin:0 auto; border-radius:14px; overflow:hidden; -webkit-user-select:none; user-select:none;
+  box-shadow:
+    inset 0 -1px 0 rgba(255,255,255,calc(.45 * var(--qn-edge))),
+    inset 0 0 0 1px var(--qn-ring),
+    inset 0 0 2px rgba(255,255,255,calc(.35 * var(--qn-edge))),
+    inset 0 12px 12px -6px rgba(255,255,255,calc(.55 * var(--qn-edge))),
+    0 1px 3px rgba(0,0,0,.08),
+    0 12px 32px rgba(0,0,0,.14);
+  visibility:hidden; opacity:0; transform:translateY(-4px) scale(.98); transform-origin:50% 0;
+  transition:opacity .14s ease-out, transform .14s ease-out, visibility 0s linear .14s}
+body.searchopen #searchpanel{visibility:visible; opacity:1; transform:none;
+  transition:opacity .16s ease-out, transform .22s cubic-bezier(.2,.9,.25,1), visibility 0s}
+@media (prefers-reduced-motion: reduce){
+  body :is(#searchshade, #searchpanel), body.searchopen :is(#searchshade, #searchpanel){transition-duration:0s}
+}
+/* the field: the magnifier in the sub ink, and the words at Spotlight's
+   large size in the board's own face, on the glass with nothing round them.
+   the caret is the board's block, which takes every text field and stands
+   at the top of a field's box, so the field is exactly its one line tall and
+   the row centres it */
+#searchfield{flex:none; display:flex; align-items:center; gap:12px; height:56px; padding:0 20px 0 18px}
+#searchfield svg{display:block; flex:none; color:var(--sub)}
+#searchq{flex:1; min-width:0; height:28px; margin:0; padding:0; border:none; outline:none; border-radius:0;
+  background:transparent; box-shadow:none; font:400 21px/28px var(--sans); color:var(--ink)}
+#searchq::placeholder{color:var(--sub); opacity:.6}
+/* what is under the field: a hairline, then the cards, a group for each
+   project under its name, or one quiet line. it scrolls inside the panel
+   with no bar, as the pill's list does */
+#searchlist{flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
+  padding:0 6px 6px; border-top:var(--edge) solid var(--line)}
+#searchlist::-webkit-scrollbar{display:none}
+#searchlist .sgroup{padding:10px 12px 4px; font:600 12px/16px var(--sans); color:var(--sub);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#searchlist .sgroup:first-child{padding-top:12px}
+/* a card: its title, with its section at the right as a ticket's age stands,
+   and under them the words the board matched, two lines at most. the title
+   is in the regular weight, as Spotlight names a result, so the matched
+   words, in the full ink and the board's bold, stand out in the title as
+   they do in the snippet. the picked card wears the light ink a row of the
+   pill's list wears under the pointer */
+#searchlist .srow{display:block; padding:8px 12px 9px; border-radius:9px; cursor:pointer;
+  transition:background-color .12s ease-out}
+#searchlist .srow.hot{background:color-mix(in srgb, var(--ink) 6%, transparent)}
+#searchlist .shead{display:flex; align-items:baseline; gap:12px}
+#searchlist .stitle{flex:1 1 auto; min-width:0; font:400 15px/20px var(--sans); color:var(--ink);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#searchlist .ssect{flex:none; font:400 12px/16px var(--mono); color:var(--sub)}
+#searchlist .ssnip{margin-top:2px; font:400 13px/18px var(--sans); color:var(--sub);
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere}
+#searchlist mark{background:none; color:var(--ink); font-weight:600}
+#searchlist .snote{padding:12px 12px 6px; font:400 13px/18px var(--sans); color:var(--sub)}
+#searchlist .srow + .snote, #searchlist .sgroup + .snote{padding-top:8px}

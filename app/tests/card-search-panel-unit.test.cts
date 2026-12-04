@@ -2,10 +2,11 @@
 // panel works out runs from card-logic.js: the route it asks, the matched
 // words of a snippet and a title (counted as the board counts them), the
 // groups, and the search itself with its pause, its cancelled and dropped
-// answers and its Enter. The panel runs from index.html's own search section
-// on a small synthetic DOM: opening and shutting, the keys it keeps from the
-// board, the list it draws and a card opening in its own project the way its
-// ticket does. Then the bar's markup and sheet, read as written. Checks
+// answers and its Enter. The panel runs from cardSearchBar (card-logic.js) and
+// index.html's own search section on a small synthetic DOM: opening and shutting,
+// the keys it keeps from the board, the list it draws and a card opening in its
+// own project the way its ticket does. Then the bar's markup and sheet, read as
+// written (the phone's own search is in phone-search-bar.test.cts). Checks
 // behaviour, not rendering; no browser starts.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
@@ -387,7 +388,7 @@ function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
   const type: (q: string) => void = q => { ids.searchq.value = q; ids.searchq.fire("input"); };
   return { context, ids, body, outside, calls, store, clk, b, key, type,
     open: () => ids.searchbtn.fire("click"),
-    isOpen: () => body.classes.has("searchopen") && vm.runInContext("searchOpen", context),
+    isOpen: () => body.classes.has("searchopen") && vm.runInContext("searchBar.isOpen()", context),
     press: target => { for (const fn of doc.pointerdown || []) fn({ target }); },
     list: () => ids.searchlist.children,
     rows: () => ids.searchlist.querySelectorAll(".srow"),
@@ -796,6 +797,13 @@ const ruleOf: (selector: string) => string = selector => {
   assert.ok(at >= 0, selector + " has no rule");
   return SHEET.slice(at + selector.length + 4, SHEET.indexOf("}", at)).replace(/\s+/g, " ").trim();
 };
+// the search's own sheet is the shared one, which both pages load
+const TOKENS = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const tokenRule: (selector: string) => string = selector => {
+  const at = TOKENS.indexOf("\n" + selector + "{");
+  assert.ok(at >= 0, selector + " has no rule in card-tokens.css");
+  return TOKENS.slice(at + selector.length + 2, TOKENS.indexOf("}", at)).replace(/\s+/g, " ").trim();
+};
 
 test("the search bar is a glass capsule in the bar just left of the speaker, its word then the bar's own magnifier at the right end", () => {
   const order = ["homeico", "projpill", "boardname", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"].map(id => BAR.indexOf('id="' + id + '"'));
@@ -823,34 +831,48 @@ test("the search bar is a glass capsule in the bar just left of the speaker, its
 
 test("the panel is the pill's list's glass, round, shade and timings, with no accent and no purple", () => {
   assert.match(HTML, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
-  const panel = ruleOf("body.focus #searchpanel"), open = ruleOf("body.focus.searchopen #searchpanel");
+  const panel = tokenRule("body #searchpanel"), open = tokenRule("body.searchopen #searchpanel");
   const list = ruleOf("body.focus #projmenu"), listOpen = ruleOf("body.focus.projopen #projmenu");
   const value = (rule: string, name: string) => (rule.match(new RegExp("(?:^|; )" + name + ":([^;]+)")) || [])[1];
   assert.equal(value(panel, "border-radius"), value(list, "border-radius"));
   assert.equal(value(panel, "border-radius"), "14px");
   for (const name of ["transition", "transform", "opacity", "visibility"]) assert.equal(value(panel, name), value(list, name), name);
   assert.equal(value(open, "transition"), value(listOpen, "transition"));
-  assert.equal(ruleOf("body.focus #searchshade").replace(/z-index:\d+; /, ""), ruleOf("body.focus #projshade").replace(/z-index:\d+; /, ""));
-  assert.equal(ruleOf("body.focus.searchopen #searchshade"), ruleOf("body.focus.projopen #projshade"));
+  // the shade is the list's shade, its darkness the one value a page may set (--search-shade, 24% as the board has it)
+  assert.equal(tokenRule("body #searchshade").replace(/z-index:\d+; /, ""), ruleOf("body.focus #projshade").replace(/z-index:\d+; /, ""));
+  assert.equal(tokenRule("body.searchopen #searchshade").replace("var(--search-shade, 24%)", "24%"), ruleOf("body.focus.projopen #projshade"));
+  // the glass is the glass's own .77 and the room the window's, unless a page sets them
+  assert.equal(value(panel, "--qn-tint"), "var(--search-white, .77)");
+  assert.match(value(panel, "max-height"), /^calc\(var\(--search-room, 100vh\) - var\(--search-top\) - 48px\)$/);
   // the list's one line top rim, and the settings page's floating shadow under it
   assert.match(panel, /inset 0 -1px 0 rgba\(255,255,255,calc\(\.45 \* var\(--qn-edge\)\)\), inset 0 0 0 1px var\(--qn-ring\),/);
   assert.match(panel, /0 1px 3px rgba\(0,0,0,\.08\), 0 12px 32px rgba\(0,0,0,\.14\);/);
   // the board's own faces and inks
-  assert.equal(value(ruleOf("#searchq"), "font"), "400 21px/28px var(--sans)");
-  assert.equal(value(ruleOf("#searchlist .srow.hot"), "background"), "color-mix(in srgb, var(--ink) 6%, transparent)");
-  assert.equal(value(ruleOf("#searchlist mark"), "color"), "var(--ink)");
-  const css = between(HTML, "/* ---- the search ---", "/* ---- new-project tab");
+  assert.equal(value(tokenRule("#searchq"), "font"), "400 21px/28px var(--sans)");
+  assert.equal(value(tokenRule("#searchlist .srow.hot"), "background"), "color-mix(in srgb, var(--ink) 6%, transparent)");
+  assert.equal(value(tokenRule("#searchlist mark"), "color"), "var(--ink)");
+  const raw = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
+  const css = raw.slice(raw.indexOf("/* ---- the search ---"));
   assert.doesNotMatch(css, /--accent|#432BFF|purple|violet/i);
   assert.doesNotMatch(between(HTML, "// ---- the search ---", "// ---- the fat caret"), /—/);
+  assert.doesNotMatch(css, /—/);
+  // the sheet left index.html: the board holds none of it
+  assert.doesNotMatch(SHEET, /#searchpanel|#searchlist|#searchshade/);
 });
 
-test("the search bar and Command + F are the two ways in, and the phone has neither", () => {
+test("the search bar and Command + F are the Mac's two ways in, made by the shared bar; the phone has the panel and no button", () => {
   const code = between(HTML, "// ---- the search ---", "// ---- the fat caret");
-  assert.deepEqual([...HTML.matchAll(/openSearch\(\)/g)].length, 3, "openSearch is called from somewhere new");
-  assert.match(code, /searchBtn\.addEventListener\("click", \(\) => \{ if \(searchOpen\) closeSearch\(\); else openSearch\(\); \}\);/);
-  assert.match(code, /if \(searchOpen \|\| e\.defaultPrevented \|\| !searchFindKey\(e\) \|\| !searchBarFree\(\)\) return;\n  e\.preventDefault\(\);\n  e\.stopImmediatePropagation\(\);\n  openSearch\(\);/);
+  assert.deepEqual([...code.matchAll(/searchBar\.open\(\)/g)].length, 1, "the bar is opened from somewhere new");
+  assert.match(code, /searchBtn\.addEventListener\("click", \(\) => \{ if \(searchBar\.isOpen\(\)\) searchBar\.close\(\); else if \(FOCUS\) searchBar\.open\(\); \}\);/);
+  assert.match(code, /free: \(\) => FOCUS && searchBarFree\(\),/);
+  // the opener, its keys and the list are the shared bar's, which the board no longer holds a copy of
+  assert.doesNotMatch(code, /searchFindKey|drawSearch|keydown/);
+  assert.match(LOGIC, /function cardSearchBar\(/);
+  assert.match(LOGIC, /if \(isOpen \|\| e\.defaultPrevented \|\| !searchFindKey\(e\) \|\| !free\(\)\) return;\n    e\.preventDefault\(\);\n    e\.stopImmediatePropagation\(\);\n    open\(\);/);
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
-  assert.doesNotMatch(phone, /searchbtn|searchpanel|cardSearch|\/search\b/);
+  assert.doesNotMatch(phone, /id="searchbtn"|searchbtn/);
+  assert.match(phone, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
+  assert.match(phone, /cardSearchBar\(\{/);
 });
 
 test("the block caret rides the panel's opening: laid on every running frame at the panel's opacity, for the search field alone", () => {

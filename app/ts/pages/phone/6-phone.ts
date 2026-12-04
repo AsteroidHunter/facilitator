@@ -4000,6 +4000,8 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     // menu: its moves and release threw, and the list stood part way out with
     // the card taking no touch until something else shut it
     if (live) return;
+    // a touch on the search's shade or panel is the search's: no pull begins
+    if (document.body.classList.contains("searchopen")){ panel = null; return; }
     suppressCardDrawerClick = false;
     suppressNamesClick = false;
     onCard = false; vertical = false; namesSwipe = false;
@@ -7425,6 +7427,34 @@ addEventListener("keydown", e => {
 });
 // releases, other keys, a lost window and a hidden page stop the response scroll
 listenResponseScroll();
+
+// ---- the search ------------------------------------------------------------------
+// Command + F from a paired keyboard opens the Mac board's search bar (cardSearchBar in
+// card-logic.js): the same panel and field, the same words, the cards that match in
+// a group for each project, and the same keys while it is open. there is no button
+// and no other way in. it opens over the page, the card list included, and a card
+// found opens as a [[title]] link opens it. a tap on the shade shuts it, on the
+// shade's own click, so the tap is the shade's and presses nothing under it; a touch
+// that begins on the shade or the panel pulls no drawer (the drawer pull above) and
+// turns no card. it is left alone where the page's own keys are not the page's: with
+// the settings out and under any cover the page raises (body.overlayup: the startup
+// curtain, the sign out question, the restart, a veil, a picture opened full screen).
+// in the Mac's narrow view it searches that view's project alone
+{
+  const shade = document.getElementById("searchshade")!;
+  const bar = cardSearchBar({
+    panel: document.getElementById("searchpanel")!,
+    field: document.getElementById<HTMLInputElement>("searchq")!,
+    list: document.getElementById("searchlist")!,
+    lane: (macHost && parent.macPhoneProject) || null,
+    state: () => lastState,
+    free: () => !document.body.classList.contains("overlayup") && menuOut() !== settings,
+    // the project list and a card's pin menu let go of the keys
+    beforeOpen(){ closeProjects(); pinMenuShut(); },
+    found(hit){ if (hit) openCardLink(hit.card); },
+  });
+  shade.addEventListener("click", () => bar.close(false));
+}
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg: ServiceWorkerRegistration | null = null;
