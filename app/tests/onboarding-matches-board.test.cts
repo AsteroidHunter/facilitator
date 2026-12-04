@@ -76,3 +76,32 @@ test("the bar's glass buttons wear the board's shadow strengths", () => {
   };
   assert.deepEqual(stack(OB, "#obbar .qn-glass{"), stack(BOARD, "body.focus .bar .qn-glass:not(#projmenu){"));
 });
+
+test("the card stands where the board's stage puts it under its bar, in a window tall enough for it", () => {
+  const bar = Number(/STAGE_BAR = (\d+)/.exec(BOARD)![1]);
+  const clear = Number(/FRAME_CLEAR = (\d+)/.exec(BOARD)![1]);
+  const stageH = Number(/STAGE_H = (\d+)/.exec(BOARD)![1]);
+  assert.match(TOKENS, new RegExp(`--frame-clear:${clear}px`));
+  assert.match(TOKENS, /--app-inset:6px/);
+  assert.match(OB, new RegExp(`--bar-h:${bar}px`));
+  assert.match(OB, new RegExp(`--ch:${stageH}px`));
+  assert.ok(OB.includes("--stage-ty:max(0px, calc((100vh - var(--app-inset) - max(var(--edge), 1px) - var(--frame-clear) - var(--bar-h) - var(--ch)) / 2));"));
+  assert.ok(OB.includes("calc(var(--bar-h) + var(--stage-ty) + var(--ch)*var(--frame-y))"));
+  const frameY = /--frame-y:([\d.]+);/;
+  assert.equal(frameY.exec(OB)![1], frameY.exec(BOARD)![1]);
+  // the board's place at 1512 by 982: bar + half the room left under it + the card's share of the stage
+  const ty = (982 - 6 - 1 - clear - bar - stageH) / 2;
+  assert.ok(Math.abs(bar + ty + stageH * Number(frameY.exec(BOARD)![1]) - 101.83) < 0.5);
+});
+
+test("the cut that seats the keyboard leaves room for the hotkeys card's last line", () => {
+  // measured in a browser at 1512 by 982: the hotkeys reply ends at 741.25 and the compose row
+  // stands 64.8 above the card's foot. Here the cut is pinned: none held back, only the keyboard's need.
+  assert.match(OB, /--ob-cut:clamp\(0px,/);
+  assert.match(OB, /--kb-foot:0px;/);
+  const kbH = 336 * 0.7, under = kbH * 96 / 336;
+  const cardH = 900 * 0.8512, top = 101.83;
+  const cut = Math.min(Math.max(0, top + cardH - (982 - 0 - kbH + under)), cardH * 0.2);
+  const composeTop = top + cardH - cut - 64.8;
+  assert.ok(composeTop - 741.25 >= 7, `gap ${composeTop - 741.25}`);
+});

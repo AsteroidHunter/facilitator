@@ -641,22 +641,26 @@
      shown at --kb-scale of it, keys, gaps, legends and corners together, every
      key faint, centred under the card. at .7 its left edge stays clear of the
      ticket list beside the card. the onboarding cards keep the board's
-     card width and the top the board's full height card has, centred in the
-     window (--card-h and --card-top, body.focus main above, which the ticket
-     list is read from too), and are cut from the bottom so the card's foot
-     stands on the line between the keyboard's number row and its top letter
-     row (Q to P): the keyboard's function row and number row, 96 of its 336,
-     stand under the card (--kb-under), and every letter stays in view. the cut
-     is what puts the keyboard's foot --kb-foot above the window's bottom, held
-     between 10 and 20 percent of the card's full height: on a window tall
-     enough to need less than 10 percent the keyboard stands higher than that,
-     and on one short enough to need more than 20 percent it stands lower */
+     card width and the top the board's full height card has, where the board's
+     stage puts it under its bar (--stage-ty, the stage's own centring in the
+     frame, as fitStage in index.html does it at full size), or centred in a
+     window too short for that (--card-h and --card-top, body.focus main above,
+     which the ticket list is read from too), and are cut from the bottom so the
+     card's foot stands on the line between the keyboard's number row and its
+     top letter row (Q to P): the keyboard's function row and number row, 96 of
+     its 336, stand under the card (--kb-under), and every letter stays in view.
+     the cut is what puts the keyboard's foot --kb-foot above the window's
+     bottom, held to at most 20 percent of the card's full height: a window tall
+     enough to need no cut keeps the board's full card, and one short enough to
+     need more than 20 percent stands the keyboard lower */
   body.focus{
     --kb-scale:.7; --kb-h:calc(336px * var(--kb-scale));
-    --kb-under:calc(var(--kb-h) * 96 / 336); --kb-foot:12px;
+    --kb-under:calc(var(--kb-h) * 96 / 336); --kb-foot:0px;
     --card-h:min(calc(var(--ch)*var(--frame-h)), calc(100vh - 32px));
-    --card-top:calc((100vh - var(--card-h)) / 2);
-    --ob-cut:clamp(calc(var(--ch)*var(--frame-h)*.1),
+    --stage-ty:max(0px, calc((100vh - var(--app-inset) - max(var(--edge), 1px) - var(--frame-clear) - var(--bar-h) - var(--ch)) / 2));
+    --card-top:min(calc((100vh - var(--card-h)) / 2),
+                   calc(var(--bar-h) + var(--stage-ty) + var(--ch)*var(--frame-y)));
+    --ob-cut:clamp(0px,
                    calc(var(--card-top) + var(--card-h) - (100vh - var(--kb-foot) - var(--kb-h) + var(--kb-under))),
                    calc(var(--ch)*var(--frame-h)*.2));
     --ob-h:calc(var(--card-h) - var(--ob-cut));
