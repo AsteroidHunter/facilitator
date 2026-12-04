@@ -4008,7 +4008,7 @@ function boardBig() {
     magicPlace: () => { calls.push("place"); if (MB.view.big) ctx.magicPlaceBig(); }, magicFadeStop() {},
     cardPictureStill: () => true, setTimeout: fn => timers.push(fn), clearTimeout() {}, queueFatCaret() {},
     keysBack: came => { came.ta.focus(); calls.push("caret back"); return true; },
-    boardKeysLive: () => true, projOpen: () => false, searchOpen: false, p3Zoom: null, cardPictureShown: null, imeKey: () => false,
+    boardKeysLive: () => true, projOpen: () => false, searchBar: { open: false, isOpen() { return (this as { open: boolean }).open; } }, p3Zoom: null, cardPictureShown: null, imeKey: () => false,
     ...pictureTime(), ...glideStandIns(), addEventListener: (type, fn) => { listeners[type] = fn; } } satisfies MagicBoxUnitSandbox);
   vm.runInContext(src, ctx);
   const escape = (more = {}) => { const e = { key: "Escape", repeat: false, defaultPrevented: false, taken: false,
@@ -4035,7 +4035,7 @@ test("on the Mac the expanded box and its shade are written in the stage's pixel
   assert.match(sheet, /body\.focus\.mbbig #mbshade\{visibility:visible; pointer-events:auto; opacity:1;\s*transition:opacity \.3s cubic-bezier\(0\.25, 1, 0\.5, 1\), visibility 0s\}/);
   const z: (sel: string) => number = sel => +sheet.match(new RegExp(sel + "\\{[^}]*z-index:(\\d+)"))![1];
   const stage = z("body\\.focus\\.mbup #stage");
-  assert.ok(stage > z("\\n  \\.bar") && stage < z("body\\.focus #projshade") && stage < z("body\\.focus #searchshade"), "between the bar and the menus");
+  assert.ok(stage > z("\\n  \\.bar") && stage < z("body\\.focus #projshade") && stage < +code(read("card-tokens.css")).match(/body #searchshade\{[^}]*z-index:(\d+)/)![1], "between the bar and the menus");
   assert.ok(z("body\\.focus #magicbox\\.big\\.on") > z("body\\.focus #mbshade"), "the box over its shade");
   assert.ok(html.indexOf('<div id="mbshade"') > html.indexOf('<div id="stage">') && html.indexOf('<div id="mbshade"') < html.indexOf('<section id="magicbox"'),
     "the shade stands in the stage, under the box");
@@ -4068,10 +4068,10 @@ test("on the Mac the button expands the box and Escape puts it back, the focus b
   assert.equal(doc.activeElement, other);
   // something over the box that holds the keys keeps Escape for itself
   ctx.magicBig(null);
-  ctx.searchOpen = true;
+  (ctx.searchBar as { open: boolean }).open = true;
   assert.equal(escape().taken, false);
   assert.equal(MB.view.big, true);
-  ctx.searchOpen = false;
+  (ctx.searchBar as { open: boolean }).open = false;
   assert.equal(escape({ defaultPrevented: true }).taken, false, "an Escape something on the board already answered");
   assert.equal(MB.view.big, true);
   escape();
