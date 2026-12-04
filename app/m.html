@@ -924,6 +924,19 @@
       0 1px 2px -1px rgba(0,0,0,.18),
       0 1px 3px rgba(0,0,0,.07),
       0 8px 20px rgba(0,0,0,.06)}
+  /* the buttons' own rim is drawn at 77% (--qn-rim, the pick of 20261203): the
+     bottom light, the grey ring and the inner glow, and not the top light or the
+     shadows. the menu keeps the full rim */
+  #dock .dockbtn{
+    --qn-rim:.77;
+    box-shadow:
+      inset 0 -1px 0 rgba(255,255,255,calc(.45 * var(--qn-edge) * var(--qn-rim))),
+      inset 0 0 0 1px color-mix(in srgb, var(--qn-ring) calc(var(--qn-rim) * 100%), transparent),
+      inset 0 0 2px rgba(255,255,255,calc(.35 * var(--qn-edge) * var(--qn-rim))),
+      inset 0 12px 12px -6px rgba(255,255,255,calc(.55 * var(--qn-edge))),
+      0 1px 2px -1px rgba(0,0,0,.18),
+      0 1px 3px rgba(0,0,0,.07),
+      0 8px 20px rgba(0,0,0,.06)}
   #dock .dockbtn svg{display:block; flex:none}
   #dock .round{width:var(--dock-h)}
   /* the plus: an oval, but a short one beside the project's long capsule */
@@ -1306,7 +1319,7 @@
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
   .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer}
+    background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer}
   .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
   .histbtn:disabled{opacity:.4}
   .histbtn.older svg{transform:rotate(0deg)}
@@ -1322,7 +1335,7 @@
      and the moon's are not written at all */
   .sunbtn, .dockbtn, .arcbtn, .xbtn{
     width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--sub); position:relative; cursor:pointer;
+    background:var(--card); color:var(--bar-ink); position:relative; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center;
   }
   .sunbtn{grid-area:sun}
@@ -1342,7 +1355,7 @@
   .box :is(.sunbtn, .dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]:active{background:var(--card)}
   .xbtn::before, .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--bar-ink); border-radius:var(--cross-t);
   }
   .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -1867,16 +1880,16 @@
     --mb-x:calc(17 * var(--u)); --mb-gap:calc(8.5 * var(--u)); --mb-air:calc(8 * var(--u)); --mb-fade:calc(22 * var(--u));
     --mb-lead:calc(6 * var(--u)); --mb-round:calc(12 * var(--u))}
   /* the box is dressed as the board's is (#magicbox, index.html): the card's
-     white face, no edge line, the card's corners (--mb-round) and its shadow, here the faint
-     one the board's box wears while its card is the one being worked in, which
-     on the phone is always (the phone has no raised box), so the board's
-     deeper one, and the card's own deeper one beside a box, are never worn here.
+     white face, no edge line, the card's corners (--mb-round) and the box's own
+     shadow (--sheet-box, card-tokens.css), whole: the phone has no raised box,
+     and nothing on it fades the box as the board does while its card is the one
+     being worked in.
      its bar is white, as tall as the card's, with no line over it, and its words keep the card answer's
      inset off its sides. a lowered card (body.lowered main) leaves its box level
      too, with the card's hairline edge in place of its shadow, as the card has.
      no line runs between the box and the card */
   #mbface{background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
-    box-shadow:var(--sheet-quiet)}
+    box-shadow:var(--sheet-box)}
   body.lowered #mbface{box-shadow:none; border-color:var(--line)}
   #mbface .mbbar{border-radius:0 0 calc(var(--mb-round) - var(--edge)) calc(var(--mb-round) - var(--edge))}
   /* the bar is at the box's foot, and the sheet's padding stands the cross as far
@@ -2269,7 +2282,7 @@
   @media (prefers-reduced-motion: reduce){
     #tickets .trow{transition:background-color .3s}
   }
-  .trow.seen .ttl{color:#847A6B}
+  .trow.seen .ttl{color:var(--seen-ink)}
   /* quieter ticket text (20261202): a title regular, the open one semibold, the time small and grey */
   .ttl{flex:1; min-width:0; font:400 calc(15 * var(--u) * var(--ts))/calc(1.3 * var(--ln)) var(--sans); color:var(--ink);
     display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}   /* every title is one line, cut with an ellipsis (20261130) */
