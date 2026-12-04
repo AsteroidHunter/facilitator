@@ -1,0 +1,12 @@
+// a key held down sends keyDown again and again (isAutoRepeat true after the first).
+// New Tab and Show or Hide Terminal are once-per-press: a held key makes one tab, or
+// one flip. worked out here with no electron in it, so it is tested alone
+const ONCE_PER_PRESS = new Set(["new-tab", "toggle"]);
+
+// true for a held key's repeats of a command that is once per press: the first
+// keyDown is not a repeat and goes on as it did
+function isHeldRepeat(input, name) {
+  return !!input && input.type === "keyDown" && input.isAutoRepeat === true && !!name && ONCE_PER_PRESS.has(name);
+}
+
+module.exports = { ONCE_PER_PRESS, isHeldRepeat };

@@ -819,7 +819,7 @@ function run() {
       const { dialog }: typeof import("electron") = require("electron");
       if (boardWindow && boardWindow.alive() && !win()!.isVisible()) boardWindow.reopen("quit");
       const options: Electron.MessageBoxOptions = { type: "question", message: words.message, detail: words.detail, buttons: words.buttons,
-                        defaultId: 0, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
+                        defaultId: 1, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
                         checkboxChecked: false };
       const got = boardWindow && boardWindow.alive() ? await dialog.showMessageBox(win()!, options)
                                                      : await dialog.showMessageBox(options);
