@@ -90,7 +90,7 @@ const alphaOf: (color: string) => number = color => Number((/[/,]\s*([\d.]+)\s*\
 const settled = (ms = 700) => pause(ms);
 
 for (const size of [{ width: 375, height: 812 }, { width: 390, height: 844 }]) {
-  test(`${size.width} by ${size.height}: Command + F opens the Mac's panel in the Mac's sizes, with the chosen shade and glass, and the field holding the keys`, async () => {
+  test(`${size.width} by ${size.height}: Command + F opens the Mac's panel in the Mac's sizes, with the phone's shade and glass, and the field holding the keys`, async () => {
     const tab = await phone(size);
     try {
       assert.equal((await look(tab)).open, false);

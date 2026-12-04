@@ -369,9 +369,9 @@ test("no button and no other way in on the phone: the key is the one opener, a t
 
 test("no purple, no em dash, and no words beyond the Mac's three lines and its placeholder", () => {
   const mine = SECTION + panelMarkup(PHONE) + between(PHONE, "the search Command + F opens", ":root{--search-shade");
-  assert.doesNotMatch(mine, /#432BFF|purple|violet|—/i);
+  assert.doesNotMatch(mine, /#432BFF|purple|violet|\u2014/i);
   const sheet = TOKENS.slice(TOKENS.indexOf("/* ---- the search ---"));
-  assert.doesNotMatch(sheet, /#432BFF|purple|violet|—/i);
+  assert.doesNotMatch(sheet, /#432BFF|purple|violet|\u2014/i);
   const said = [...SECTION.matchAll(/"([^"]{12,})"/g)].map(m => m[1]);
   assert.deepEqual(said.filter(s => /\s/.test(s) && /^[A-Z]/.test(s)), [], "a sentence the section says of its own");
 });

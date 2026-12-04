@@ -855,7 +855,7 @@ test("the panel is the pill's list's glass, round, shade and timings, with no ac
   const css = raw.slice(raw.indexOf("/* ---- the search ---"));
   assert.doesNotMatch(css, /--accent|#432BFF|purple|violet/i);
   assert.doesNotMatch(between(HTML, "// ---- the search ---", "// ---- the fat caret"), /—/);
-  assert.doesNotMatch(css, /—/);
+  assert.doesNotMatch(css, /\u2014/);
   // the sheet left index.html: the board holds none of it
   assert.doesNotMatch(SHEET, /#searchpanel|#searchlist|#searchshade/);
 });
