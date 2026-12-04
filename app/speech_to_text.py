@@ -137,6 +137,9 @@ class Stream:
         self._queued = 0
         self._finishing = False
         self._task: asyncio.Task | None = None
+        self._finish_at: float | None = None             # when finish() was called (monotonic)
+        self._marks: dict[str, float] = {}               # monotonic times of the end's steps, see mark()
+        self._finals = 0                                 # final phrases that came after finish()
 
     def send(self, pcm: bytes) -> None:
         if self._finishing or self.ended.is_set():
@@ -150,7 +153,36 @@ class Stream:
     def finish(self) -> None:
         if not self._finishing:
             self._finishing = True
+            self._finish_at = time.monotonic()
             self._out.put_nowait(FINISH)
+
+    def mark(self, step: str, last: bool = False) -> None:
+        """Notes when a step of the end happened, for the log only: nothing reads
+        it to decide anything. Only steps after finish() are kept; the first
+        time of a step stays unless last is set (the last final phrase)."""
+        if self._finish_at is None:
+            return
+        if last or step not in self._marks:
+            self._marks[step] = time.monotonic()
+        if step == "final":
+            self._finals += 1
+
+    def timing(self) -> dict:
+        """The end's times in milliseconds from finish(), for the end's log line:
+        fin_sent_ms the finish went to the provider (ForceEndpoint and Terminate,
+        or close), fin_final_ms the last final phrase after it, fin_term_ms the
+        provider's Termination, fin_end_ms the stream counted as ended, and
+        fin_finals how many final phrases came after the finish. Times and counts
+        only; a step that did not happen is left out."""
+        if self._finish_at is None:
+            return {}
+        out = {}
+        for step, name in (("sent", "fin_sent_ms"), ("final", "fin_final_ms"),
+                           ("term", "fin_term_ms"), ("end", "fin_end_ms")):
+            if step in self._marks:
+                out[name] = round((self._marks[step] - self._finish_at) * 1000)
+        out["fin_finals"] = self._finals
+        return out
 
     async def close(self) -> None:
         task = self._task
@@ -180,6 +212,7 @@ class Stream:
 
     def _ended(self) -> None:
         if not self.ended.is_set():
+            self.mark("end")
             self.ended.set()
             self.events.put_nowait(("done", None))
 
@@ -331,6 +364,7 @@ class Cartesia:
                 item = await stream._next_out()
                 if item is FINISH:
                     await connection.send_text('{"type": "close"}')
+                    stream.mark("sent")
                     return
                 await connection.send_bytes(item)
 
@@ -357,6 +391,7 @@ class Cartesia:
             if kind == "turn.update" and isinstance(text, str):
                 stream._event("update", text)
             elif kind == "turn.end" and isinstance(text, str):
+                stream.mark("final", last=True)
                 if text.strip():
                     stream._event("final", text)
                 else:
@@ -536,6 +571,7 @@ class AssemblyAI:
                     await connection.send_text(ASSEMBLYAI_FORCE)
                     told["terminate"] = True
                     await connection.send_text(ASSEMBLYAI_TERMINATE)
+                    stream.mark("sent")
                     return
                 held += item
                 while len(held) >= ASSEMBLYAI_CHUNK:
@@ -571,6 +607,7 @@ class AssemblyAI:
                     if order is not None and order == finished:
                         continue        # a phrase already handed out, said again
                     finished = order
+                    stream.mark("final", last=True)     # after the repeat check: a repeat is no new phrase
                     if text.strip():
                         stream._event("final", text)
                     else:
@@ -578,6 +615,7 @@ class AssemblyAI:
                 else:
                     stream._event("update", text)
             elif kind == "Termination":
+                stream.mark("term")
                 return
             elif kind == "Error":
                 code = event.get("error_code")
@@ -1099,6 +1137,7 @@ class Sessions:
             extra = {"audio": "opus", "wire": session.wire, "undecoded": session.decoder.bad or None, **extra}
             session.decoder.close()
         await session.stream.close()
+        extra = {**session.stream.timing(), **extra}
         if session.hold:
             # how long the end waited for the pieces before it, and how many never came:
             # a study of the audio that reached the board takes the wait off the seconds
