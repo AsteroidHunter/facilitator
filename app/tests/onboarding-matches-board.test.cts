@@ -48,7 +48,7 @@ test("the ticket list stands where the board's seat puts it", () => {
   const bar = Number(/STAGE_BAR = (\d+)/.exec(BOARD)![1]);
   const clear = Number(/FRAME_CLEAR = (\d+)/.exec(BOARD)![1]);
   const min = Number(/MIN_TICKET_BOX = (\d+)/.exec(BOARD)![1]);
-  const seat = /--tik-head:max\(([\d.]+)vh, (\d+)px\);\s+--tik-tall:max\(calc\(([\d.]+)vh - var\(--tik-head\)\), (\d+)px\)/.exec(OB);
+  const seat = /--tik-head-win:max\(([\d.]+)vh, (\d+)px\);\s+--tik-head:[^;]+;\s+--tik-tall:calc\(max\(calc\(([\d.]+)vh - var\(--tik-head-win\)\), (\d+)px\) \/ var\(--st-s\)\)/.exec(OB);
   assert.ok(seat, "the onboarding's seat is written");
   assert.equal(Number(seat![1]), head * 100);
   assert.equal(Number(seat![2]), bar + clear);
@@ -77,21 +77,39 @@ test("the bar's glass buttons wear the board's shadow strengths", () => {
   assert.deepEqual(stack(OB, "#obbar .qn-glass{"), stack(BOARD, "body.focus .bar .qn-glass:not(#projmenu){"));
 });
 
-test("the card stands where the board's stage puts it under its bar, in a window tall enough for it", () => {
+test("the stage is fitted to the window by the board's own rule, so the card stands where the board's does at every size", () => {
   const bar = Number(/STAGE_BAR = (\d+)/.exec(BOARD)![1]);
   const clear = Number(/FRAME_CLEAR = (\d+)/.exec(BOARD)![1]);
-  const stageH = Number(/STAGE_H = (\d+)/.exec(BOARD)![1]);
+  const [w, h] = /STAGE_W = (\d+), STAGE_H = (\d+)/.exec(BOARD)!.slice(1).map(Number);
   assert.match(TOKENS, new RegExp(`--frame-clear:${clear}px`));
   assert.match(TOKENS, /--app-inset:6px/);
+  assert.match(OB, new RegExp(`STAGE_W = ${w}, STAGE_H = ${h}, STAGE_BAR = ${bar}, FRAME_CLEAR = ${clear};`));
   assert.match(OB, new RegExp(`--bar-h:${bar}px`));
-  assert.match(OB, new RegExp(`--ch:${stageH}px`));
-  assert.ok(OB.includes("--stage-ty:max(0px, calc((100vh - var(--app-inset) - max(var(--edge), 1px) - var(--frame-clear) - var(--bar-h) - var(--ch)) / 2));"));
-  assert.ok(OB.includes("calc(var(--bar-h) + var(--stage-ty) + var(--ch)*var(--frame-y))"));
+  assert.match(OB, new RegExp(`--cw:${w}px; --ch:${h}px`));
   const frameY = /--frame-y:([\d.]+);/;
   assert.equal(frameY.exec(OB)![1], frameY.exec(BOARD)![1]);
-  // the board's place at 1512 by 982: bar + half the room left under it + the card's share of the stage
-  const ty = (982 - 6 - 1 - clear - bar - stageH) / 2;
-  assert.ok(Math.abs(bar + ty + stageH * Number(frameY.exec(BOARD)![1]) - 101.83) < 0.5);
+  assert.equal(/--frame-x:calc\(var\(--ox\) \+ var\(--cw\)\*([\d.]+)\);\s+--frame-w:calc\(var\(--cw\)\*([\d.]+)\)/.exec(OB)!.slice(1).join(),
+    /--frame-x:calc\(var\(--ox\) \+ var\(--cw\)\*([\d.]+)\);\s+--frame-w:calc\(var\(--cw\)\*([\d.]+)\)/.exec(BOARD)!.slice(1).join());
+  assert.ok(OB.includes("allRight = STAGE_W * (0.32 + 0.36)"));
+  // the board's fit lines, written the same here
+  for (const line of [
+    "const scale = Math.min(1, availW / allRight, availH / foot);",
+    "const tx = Math.max(0, Math.min((innerWidth - STAGE_W * scale) / 2, right - allRight * scale));",
+    "let ty = Math.max(0, Math.min((availH - STAGE_H * scale) / 2, availH - foot * scale));",
+    "ty = Math.min(ty, Math.max(even, -top * scale));",
+  ]) assert.ok(OB.includes(line), line);
+  assert.ok(BOARD.includes("scale = Math.min(1, availW / all.right, availH / all.bottom);"));
+  assert.ok(BOARD.includes("tx = Math.max(0, Math.min((innerWidth - STAGE_W * scale) / 2, lim.right - all.right * scale));"));
+  assert.ok(BOARD.includes("ty = Math.max(0, Math.min((availH - STAGE_H * scale) / 2, availH - all.bottom * scale));"));
+  assert.ok(BOARD.includes("ty = Math.min(ty, Math.max(even, -all.top * scale));"));
+  // the card, the list, the keyboard and the box stand in the stage that wears the scale and the shift
+  assert.match(OB, /#obscene\{[^}]*transform:translate\(var\(--st-tx\), var\(--st-ty\)\) scale\(var\(--st-s\)\)\}/);
+  const scene = OB.slice(OB.indexOf('<div id="obscene">'), OB.indexOf('<div id="obbar">'));
+  for (const id of ['id="magicbox"', 'id="obstage"', 'id="tickets"']) assert.ok(scene.includes(id), id);
+  assert.doesNotMatch(OB, /100v[wh] - 32px/);
+  // the board's place at 1512 by 982, worked through the rule: scale 1, then bar + half the room under it
+  const availH = 982 - 6 - 1 - clear - bar, ty = Math.max(0, (availH - h) / 2);
+  assert.ok(Math.abs(bar + ty + h * Number(frameY.exec(BOARD)![1]) - 101.83) < 0.5);
 });
 
 test("the cut that seats the keyboard leaves room for the hotkeys card's last line", () => {
@@ -99,6 +117,7 @@ test("the cut that seats the keyboard leaves room for the hotkeys card's last li
   // stands 64.8 above the card's foot. Here the cut is pinned: none held back, only the keyboard's need.
   assert.match(OB, /--ob-cut:clamp\(0px,/);
   assert.match(OB, /--kb-foot:0px;/);
+  assert.match(OB, /--win-foot:calc\(\(100vh - var\(--bar-h\) - var\(--st-ty\)\) \/ var\(--st-s\)\)/);
   const kbH = 336 * 0.7, under = kbH * 96 / 336;
   const cardH = 900 * 0.8512, top = 101.83;
   const cut = Math.min(Math.max(0, top + cardH - (982 - 0 - kbH + under)), cardH * 0.2);

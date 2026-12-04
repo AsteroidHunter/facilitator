@@ -164,9 +164,10 @@
   /* the design size every measure on the card is a share of. the
      board scales its whole stage down to fit the window and never above 1:1,
      so in a window that holds the board the card is drawn at exactly this size.
-     this page draws the card at its design size and shortens it on a short
-     window instead, because the page turn lays its pictures in window pixels
-     and a scaled card would put them off by the scale */
+     this page does the same: the card, the ticket list, the keyboard and the
+     magic box stand in #obscene, a 1440 by 900 stage that the script below fits
+     to the window by the rule of fitStage in index.html (--st-s, --st-tx and
+     --st-ty), so every part stays in place whatever the window's size */
   body.focus{
     --bar-h:41px;
     --cw:1440px; --ch:900px;
@@ -175,7 +176,10 @@
     /* the list's seat is the board's (seatTicketBox in index.html): from 17 to 83
        percent of the window's height, its top never above the stage bar and the
        clear air under it (41 + 16) and its height never under 120 */
-    --tik-head:max(17vh, 57px);  --tik-tall:max(calc(83vh - var(--tik-head)), 120px);
+    --st-s:1; --st-tx:0px; --st-ty:0px;
+    --tik-head-win:max(17vh, 57px);
+    --tik-head:calc((var(--tik-head-win) - var(--bar-h) - var(--st-ty)) / var(--st-s));
+    --tik-tall:calc(max(calc(83vh - var(--tik-head-win)), 120px) / var(--st-s));
     --frame-x:calc(var(--ox) + var(--cw)*0.32);    --frame-w:calc(var(--cw)*0.36);
     --frame-y:0.0576; --frame-h:0.8512;
     --pad-x:calc(var(--cw)*0.016);  --pad-y:0.008;
@@ -191,8 +195,8 @@
   body.focus main{
     max-width:none; margin:0; overflow:hidden;
     position:relative;
-    width:min(var(--frame-w), calc(100vw - 32px));
-    height:min(calc(var(--ch)*var(--frame-h)), calc(100vh - 32px));
+    width:var(--frame-w);
+    height:calc(var(--ch)*var(--frame-h));
     border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-round);
     box-shadow:var(--sheet);
     transition:box-shadow .2s;
@@ -218,7 +222,7 @@
   }
   .topbar{display:none}
   body.focus .box.sel .topbar{
-    --hist-cell:var(--bar-sq); --bar-w:min(var(--frame-w), calc(100vw - 32px));
+    --hist-cell:var(--bar-sq); --bar-w:var(--frame-w);
     display:grid; align-items:center; flex:none; position:relative;
     grid-template-columns:repeat(4, auto) minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr);
@@ -609,6 +613,8 @@
   body{background:#fff}
 
   /* nothing on the paper but the card, in the middle of the window */
+  #obscene{position:fixed; left:0; top:var(--bar-h); width:var(--cw); height:var(--ch);
+    transform-origin:0 0; transform:translate(var(--st-tx), var(--st-ty)) scale(var(--st-s))}
   #obstage{position:fixed; inset:0; display:grid; place-items:center}
 
   /* the Welcome card: the product's own lockup, the mark beside the word and
@@ -656,15 +662,15 @@
   body.focus{
     --kb-scale:.7; --kb-h:calc(336px * var(--kb-scale));
     --kb-under:calc(var(--kb-h) * 96 / 336); --kb-foot:0px;
-    --card-h:min(calc(var(--ch)*var(--frame-h)), calc(100vh - 32px));
-    --stage-ty:max(0px, calc((100vh - var(--app-inset) - max(var(--edge), 1px) - var(--frame-clear) - var(--bar-h) - var(--ch)) / 2));
-    --card-top:min(calc((100vh - var(--card-h)) / 2),
-                   calc(var(--bar-h) + var(--stage-ty) + var(--ch)*var(--frame-y)));
+    --card-h:calc(var(--ch)*var(--frame-h));
+    --card-top:calc(var(--ch)*var(--frame-y));
+    /* the window's foot, in the stage's pixels */
+    --win-foot:calc((100vh - var(--bar-h) - var(--st-ty)) / var(--st-s));
     --ob-cut:clamp(0px,
-                   calc(var(--card-top) + var(--card-h) - (100vh - var(--kb-foot) - var(--kb-h) + var(--kb-under))),
+                   calc(var(--card-top) + var(--card-h) - (var(--win-foot) - var(--kb-foot) - var(--kb-h) + var(--kb-under))),
                    calc(var(--ch)*var(--frame-h)*.2));
     --ob-h:calc(var(--card-h) - var(--ob-cut));
-    --card-mid:50vw;
+    --card-mid:calc((50vw - var(--st-tx)) / var(--st-s));
   }
   #obstage{align-items:start}
   body.focus main{height:var(--ob-h); margin-top:var(--card-top)}
@@ -765,21 +771,14 @@
      stage puts it, and from 101: Tickets on (obtickets) the board's ticket list
      stands beside it, the two in their places: the list at --tik-x
      and the window's 17 to 83 percent (--tik-head), the card at --frame-x, as copied above. index.html keeps --ox
-     and --oy at 0 and moves its whole stage with fitStage's transform; this
-     page has no stage, so it writes the stage's place into them. across, it is
-     fitStage's own place at full size in index.html: centred in a window
-     1440 wide or more, where the card stands exactly where it stood alone, and
-     against the window's left edge in a narrower one. down, the card stays
-     centred as on the Welcome card, which is where the board's stage, centred
-     under its bar, puts it (this page has no bar), and the stage's top is read
-     back from the card's */
-  body.focus{
-    --ox:max(0px, calc((100vw - var(--cw)) / 2));
-    --oy:calc(var(--card-top) - var(--ch)*var(--frame-y));
-  }
-  body.obboard #obstage{justify-items:start}
+     and --oy at 0 and moves its whole stage with fitStage's transform; so does
+     this page, with the same rule (fitStage in the script below), so the card
+     stands in the stage at --frame-x and --frame-y exactly where the board's
+     does, at every window size. the Welcome card stands in the window's middle */
+  #obstage{justify-items:start}
+  body.focus main{margin-left:calc(var(--card-mid) - var(--frame-w) / 2)}
   body.obboard main{margin-left:var(--frame-x)}
-  body.obboard{--card-mid:calc(var(--frame-x) + min(var(--frame-w), 100vw - 32px) / 2)}
+  body.obboard{--card-mid:calc(var(--frame-x) + var(--frame-w) / 2)}
   /* the list stays hidden until 101: Tickets, the card about it, first comes
      on screen, then phases in gently over .9s and stays, back on the earlier
      cards too. a list never drawn until then would spend the fade's first
@@ -834,6 +833,7 @@
 <!-- the magic box beside 101: Phone App, as index.html has it, filled with the
      photo of the phone app below (PHONE_IMAGE); its bar has no buttons, since
      nothing here expands or closes it -->
+<div id="obscene">
 <section id="magicbox" class="magicbox">
   <div class="mbbar"></div>
   <div class="mbbody" data-kind="image"></div>
@@ -846,6 +846,7 @@
      sheet (feedbackOverlay below), which works because the profile is saved once the
      summary card is passed: until it is saved the board's feedback box is greyed and
      POST /feedback refuses -->
+</div>
 <div id="obbar"><button id="obchime" class="qn-glass" type="button" disabled aria-label="Reply chime"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><mask id="chimegap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff" stroke="none"/><path class="chime-gap" d="M3 3 21 21" stroke="#000" stroke-width="5"/></mask></defs><g mask="url(#chimegap)"><path d="M12 3.5 6.5 8.5H2.5v7h4l5.5 5z"/><g class="chime-waves"><path d="M16 8.5a5 5 0 0 1 0 7"/><path d="M19.2 5.2a9.6 9.6 0 0 1 0 13.6"/></g></g><path class="chime-slash" d="M3 3 21 21"/></svg></button><button id="obbug" class="qn-glass" type="button" tabindex="-1" aria-label="Share feedback" data-tip="Share Feedback"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/></svg></button><button id="obset" class="qn-glass" type="button" disabled aria-label="settings"><span class="squidmark" aria-hidden="true"><img src="/m-splash-squid.png" alt="" draggable="false"></span></button></div>
 <!-- the Send feedback row, as the board's Settings has it (index.html .fbrow). feedbackOverlay
      lifts it into its sheet while the bug's sheet is open and sets it back after -->
@@ -865,6 +866,36 @@
 <!-- the overlay that asks for a bigger window (the last block of the script); its arrow stands in front of the words on their line, drawn in the page's own icon style -->
 <div id="obsmall" aria-hidden="true"><p><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>Please expand the window to continue</p></div>
 <script>
+// ---- the stage's fit: fitStage in index.html, at full size and in a smaller window ----
+// the board scales its 1440 by 900 stage to the largest that fits inside its app frame (the window less
+// --app-inset and the frame's edge, and FRAME_CLEAR more, under the bar), never above 1:1, then centres it
+// across and down, and lifts it until the air under the card is the air over it. the card is what this
+// page holds of the board's regions, so its right and foot are the board's content extent here. the
+// scale and shift go to --st-s, --st-tx and --st-ty, which #obscene wears
+const STAGE_W = 1440, STAGE_H = 900, STAGE_BAR = 41, FRAME_CLEAR = 16;   // index.html's
+let stageScale = 1, stageTx = 0, stageTy = 0;
+function fitStage(){
+  const cs = getComputedStyle(document.body);
+  const num = v => parseFloat(cs.getPropertyValue(v)) || 0;
+  const inset = num("--app-inset"), edge = parseFloat(getComputedStyle(document.querySelector("main")).borderTopWidth) || 0;
+  const frameY = num("--frame-y"), frameH = num("--frame-h");
+  const right = innerWidth - inset - edge - FRAME_CLEAR, left = inset + edge + FRAME_CLEAR;
+  const bottom = innerHeight - inset - edge - FRAME_CLEAR;
+  const availW = right - left, availH = bottom - STAGE_BAR;
+  const allRight = STAGE_W * (0.32 + 0.36);   // --frame-x and --frame-w, as shares of the stage
+  const top = STAGE_H * frameY, foot = STAGE_H * (frameY + frameH);
+  const scale = Math.min(1, availW / allRight, availH / foot);
+  const tx = Math.max(0, Math.min((innerWidth - STAGE_W * scale) / 2, right - allRight * scale));
+  let ty = Math.max(0, Math.min((availH - STAGE_H * scale) / 2, availH - foot * scale));
+  const even = (innerHeight - STAGE_BAR - (top + foot) * scale) / 2;
+  ty = Math.min(ty, Math.max(even, -top * scale));
+  stageScale = scale; stageTx = tx; stageTy = ty;
+  document.body.style.setProperty("--st-s", String(scale));
+  document.body.style.setProperty("--st-tx", tx + "px");
+  document.body.style.setProperty("--st-ty", ty + "px");
+}
+fitStage();
+addEventListener("resize", fitStage);
 // ---- what card-logic.js reads off the page it runs in -----------------------
 // the board's names for its state, its selected card and its cards, as
 // index.html has them. the state is the board's reading of each card cut down
@@ -1268,7 +1299,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
     }
     keyboard.style.width = Math.max(...KB_ROWS.map(r => r.keys.filter(k => !k.sameColumn).reduce((a, k) => a + (k.w || 1), 0))) * KB_U + "px";
     keyboard.style.height = y + "px";
-    document.body.insertBefore(keyboard, document.getElementById("obstage"));
+    document.getElementById("obstage").before(keyboard);
   }
   // the keyboard comes in once and then stays, on every card after
   function showKeys(ms){
@@ -1367,14 +1398,13 @@ for (const pane of document.querySelectorAll(".tikpane")){
   // rectangle, in the room right of the card out to the inner edge of the
   // board's app frame (#appframe, --app-inset in from the window and an edge
   // line), at least FRAME_CLEAR from either, and no further from the card than
-  // MagicBox.GAP of its width. this page draws the board at its full size, so
-  // the stage's scale is 1 and its pixels are the window's. the photo asks for
+  // MagicBox.GAP of its width. the box stands in #obscene, in the stage's
+  // pixels, and the stage's scale and shift are the board's rule (fitStage above). the photo asks for
   // its own size with the bar as its head, as the board's view asks for a
   // picture (view.want in card-logic.js), and the box takes its shape. a window
   // with too little room beside the card for the board's box does not show it
   // (MagicBox.place's shown) and shows it again once the room is back, and the
   // photo still on its way keeps it hidden, as on the board
-  const FRAME_CLEAR = 16;   // index.html's
   const BOX = { el: document.getElementById("magicbox") };
   BOX.bar = BOX.el.querySelector(".mbbar");
   BOX.body = BOX.el.querySelector(".mbbody");
@@ -1384,11 +1414,13 @@ for (const pane of document.querySelectorAll(".tikpane")){
     const on = cards[at].spec.id === PHOTO_ON;
     BOX.el.classList.toggle("on", on);
     if (!on) return;
+    // the card's rectangle on the stage, as magicRoom reads it in index.html
+    const S = stageScale || 1, sr = document.getElementById("obscene").getBoundingClientRect();
     const r = document.querySelector("main").getBoundingClientRect();
-    const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: r.height / S };
     const edge = parseFloat(getComputedStyle(BOX.el).borderRightWidth) || 0;
     const inset = parseFloat(getComputedStyle(document.body).getPropertyValue("--app-inset")) || 0;
-    const fit = { scale: 1, tx: 0, right: innerWidth - inset - edge, clear: FRAME_CLEAR };
+    const fit = { scale: S, tx: stageTx, right: innerWidth - inset - edge, clear: FRAME_CLEAR };
     const photo = BOX.photo, edges = BOX.el.offsetWidth - BOX.el.clientWidth;
     if (!photo.complete || !photo.naturalWidth || !MagicBox.place(rect, fit).shown){
       BOX.el.style.visibility = "hidden";

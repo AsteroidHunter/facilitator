@@ -722,8 +722,8 @@ test("101: Phone App holds the words it was given with the photo of the phone ap
   assert.ok(ONBOARDING.includes('<script src="/magic-box.js"></script>'));
   assert.ok(ONBOARDING.includes('<section id="magicbox" class="magicbox">\n  <div class="mbbar"></div>\n' +
     '  <div class="mbbody" data-kind="image"></div>\n</section>'));
-  assert.ok(MAC.includes("const FRAME_CLEAR = 16;") && ONBOARDING.includes("const FRAME_CLEAR = 16;   // index.html's"));
-  assert.ok(ONBOARDING.includes("const fit = { scale: 1, tx: 0, right: innerWidth - inset - edge, clear: FRAME_CLEAR };"));
+  assert.ok(MAC.includes("const FRAME_CLEAR = 16;") && ONBOARDING.includes("FRAME_CLEAR = 16;   // index.html's"));
+  assert.ok(ONBOARDING.includes("const fit = { scale: S, tx: stageTx, right: innerWidth - inset - edge, clear: FRAME_CLEAR };"));
   assert.ok(ONBOARDING.includes("if (!photo.complete || !photo.naturalWidth || !MagicBox.place(rect, fit).shown){"));
   assert.ok(ONBOARDING.includes("MagicBox.place(rect, fit, { width: photo.naturalWidth + edges, height: photo.naturalHeight + edges,"));
   // the photo asks for what the board's view asks for a picture: its own size and the box's edges, the bar its head
