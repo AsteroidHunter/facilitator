@@ -14,7 +14,7 @@
 // app (restartPlan, install), after the quit it starts is done (update-restart.js).
 // the updater is pointed only at the release feed's own address for this chip, and in a
 // test run only at a loopback address the test names (pure/app-update.js, feedToUse).
-// while the board is down (its start failed: setBoardDown), the board has no word to ask for: the updater is
+// while the board is down (its start failed, also before its helper ran: setBoardDown), the board has no word to ask for: the updater is
 // pointed at the release feed's own address the app carries, unless the board's updates-off setting, read from
 // its folder, says off, and Squirrel compares the versions itself; one updater serves both, so a board that
 // starts again goes on with the same loop and the same feed
