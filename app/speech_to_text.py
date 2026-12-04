@@ -604,10 +604,10 @@ class AssemblyAI:
                 if not isinstance(text, str):
                     continue
                 if event.get("end_of_turn") is True and event.get("turn_is_formatted") is True:
-                    stream.mark("final", last=True)
                     if order is not None and order == finished:
                         continue        # a phrase already handed out, said again
                     finished = order
+                    stream.mark("final", last=True)     # after the repeat check: a repeat is no new phrase
                     if text.strip():
                         stream._event("final", text)
                     else:

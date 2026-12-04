@@ -1153,6 +1153,18 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertLessEqual(line["fin_end_ms"], line["drain_ms"] + 5)
         self.assertNotIn("Flushed", self.b.log())
 
+    def test_a_final_said_again_before_termination_is_not_a_new_final_on_the_end_line(self):
+        self.add()
+        self.b.assembly.on_force = [self.turn("Flushed words.", end=True, formatted=True)]
+        self.b.assembly.on_terminate = [self.turn("Flushed words.", end=True, formatted=True)]
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        status, said = self.end(sid, 1)
+        self.assertEqual((status, [(e["kind"], e["text"]) for e in said["events"]]), (200, [("final", "Flushed words.")]))
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual(line["fin_finals"], 1)
+        self.assertLessEqual(line["fin_final_ms"], line["fin_term_ms"])
+
     def test_audio_that_stalls_for_the_idle_end_ends_the_session_as_a_release_does(self):
         # the board ends a session whose audio stopped by the stream's own finish, as a release does:
         # AssemblyAI is told ForceEndpoint and then Terminate, and its last words go to the page
