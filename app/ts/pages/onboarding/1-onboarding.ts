@@ -1,4 +1,34 @@
 
+// ---- the stage's fit: fitStage in index.html, at full size and in a smaller window ----
+// the board scales its 1440 by 900 stage to the largest that fits inside its app frame (the window less
+// --app-inset and the frame's edge, and FRAME_CLEAR more, under the bar), never above 1:1, then centres it
+// across and down, and lifts it until the air under the card is the air over it. the card is what this
+// page holds of the board's regions, so its right and foot are the board's content extent here. the
+// scale and shift go to --st-s, --st-tx and --st-ty, which #obscene wears
+const STAGE_W = 1440, STAGE_H = 900, STAGE_BAR = 41, FRAME_CLEAR = 16;   // index.html's
+let stageScale = 1, stageTx = 0, stageTy = 0;
+function fitStage(){
+  const cs = getComputedStyle(document.body);
+  const num: (v: string) => number = v => parseFloat(cs.getPropertyValue(v)) || 0;
+  const inset = num("--app-inset"), edge = parseFloat(getComputedStyle(document.querySelector("main")!).borderTopWidth) || 0;
+  const frameY = num("--frame-y"), frameH = num("--frame-h");
+  const right = innerWidth - inset - edge - FRAME_CLEAR, left = inset + edge + FRAME_CLEAR;
+  const bottom = innerHeight - inset - edge - FRAME_CLEAR;
+  const availW = right - left, availH = bottom - STAGE_BAR;
+  const allRight = STAGE_W * (0.32 + 0.36);   // --frame-x and --frame-w, as shares of the stage
+  const top = STAGE_H * frameY, foot = STAGE_H * (frameY + frameH);
+  const scale = Math.min(1, availW / allRight, availH / foot);
+  const tx = Math.max(0, Math.min((innerWidth - STAGE_W * scale) / 2, right - allRight * scale));
+  let ty = Math.max(0, Math.min((availH - STAGE_H * scale) / 2, availH - foot * scale));
+  const even = (innerHeight - STAGE_BAR - (top + foot) * scale) / 2;
+  ty = Math.min(ty, Math.max(even, -top * scale));
+  stageScale = scale; stageTx = tx; stageTy = ty;
+  document.body.style.setProperty("--st-s", String(scale));
+  document.body.style.setProperty("--st-tx", tx + "px");
+  document.body.style.setProperty("--st-ty", ty + "px");
+}
+fitStage();
+addEventListener("resize", fitStage);
 // ---- what card-logic.js reads off the page it runs in -----------------------
 // the board's names for its state, its selected card and its cards, as
 // index.html has them. the state is the board's reading of each card cut down
@@ -402,7 +432,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     }
     keyboard.style.width = Math.max(...KB_ROWS.map(r => r.keys.filter(k => !k.sameColumn).reduce((a, k) => a + (k.w || 1), 0))) * KB_U + "px";
     keyboard.style.height = y + "px";
-    document.body.insertBefore(keyboard, document.getElementById("obstage"));
+    document.getElementById("obstage")!.before(keyboard);
   }
   // the keyboard comes in once and then stays, on every card after
   function showKeys(ms: number){
@@ -501,14 +531,13 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   // rectangle, in the room right of the card out to the inner edge of the
   // board's app frame (#appframe, --app-inset in from the window and an edge
   // line), at least FRAME_CLEAR from either, and no further from the card than
-  // MagicBox.GAP of its width. this page draws the board at its full size, so
-  // the stage's scale is 1 and its pixels are the window's. the photo asks for
+  // MagicBox.GAP of its width. the box stands in #obscene, in the stage's
+  // pixels, and the stage's scale and shift are the board's rule (fitStage above). the photo asks for
   // its own size with the bar as its head, as the board's view asks for a
   // picture (view.want in card-logic.js), and the box takes its shape. a window
   // with too little room beside the card for the board's box does not show it
   // (MagicBox.place's shown) and shows it again once the room is back, and the
   // photo still on its way keeps it hidden, as on the board
-  const FRAME_CLEAR = 16;   // index.html's
   const BOX: OnboardingBox = { el: document.getElementById("magicbox")! };
   BOX.bar = BOX.el.querySelector(".mbbar")!;
   BOX.body = BOX.el.querySelector(".mbbody")!;
@@ -518,11 +547,13 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const on = cards[at].spec.id === PHOTO_ON;
     BOX.el.classList.toggle("on", on);
     if (!on) return;
+    // the card's rectangle on the stage, as magicRoom reads it in index.html
+    const S = stageScale || 1, sr = document.getElementById("obscene")!.getBoundingClientRect();
     const r = document.querySelector("main")!.getBoundingClientRect();
-    const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: r.height / S };
     const edge = parseFloat(getComputedStyle(BOX.el).borderRightWidth) || 0;
     const inset = parseFloat(getComputedStyle(document.body).getPropertyValue("--app-inset")) || 0;
-    const fit = { scale: 1, tx: 0, right: innerWidth - inset - edge, clear: FRAME_CLEAR };
+    const fit = { scale: S, tx: stageTx, right: innerWidth - inset - edge, clear: FRAME_CLEAR };
     const photo = BOX.photo!, edges = BOX.el.offsetWidth - BOX.el.clientWidth;
     if (!photo.complete || !photo.naturalWidth || !MagicBox.place(rect, fit).shown){
       BOX.el.style.visibility = "hidden";
