@@ -72,6 +72,12 @@
    ticket's title reads --seen-ink (the picks of 20261203) */
 :root{
   --card-round:12px;
+  /* the one corner of the card and of the pressed or hovered seat of every button on
+     its top and bottom rows (the cross, the chips, the arrows, the paperclip, the
+     send square): one value, so a seat's corner is the card's own corner. the phone
+     page draws it again at its own size, --card-round times --rest, like every other
+     length there */
+  --card-corner:var(--card-round);
   --bar-ink:#3E372E; --seen-ink:#635B4F;
   --sheet:0 0px 20px 0px rgba(0,0,0,.14);
   --sheet-box:0 0 0 1px rgba(0,0,0,.03), 0 0px 20px 0px rgba(0,0,0,.1);

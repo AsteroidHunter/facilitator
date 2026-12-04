@@ -587,7 +587,7 @@
     top:calc(var(--oy) + var(--ch)*var(--frame-y)); height:calc(var(--ch)*var(--frame-h));
     /* a clean sheet (20261202): no edge line, the border's width kept so nothing
        inside moves, one soft lifted shadow and the sheet's corner */
-    border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-round);
+    border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-corner);
     /* raised while it holds the keys, the same lift the small card gets. it
        settles back the moment magic box 2 is clicked into, so exactly one of
        the two is ever standing up */
@@ -723,7 +723,7 @@
     transition:opacity .26s var(--gentle), transform .26s var(--gentle), visibility 0s;
   }
   body.focus .box.sel .histbtn{
-    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
+    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
@@ -799,7 +799,7 @@
      grey, which is the clearest press either chip can wear */
   body.focus .box.sel .xbtn{
     grid-area:cross; position:relative; top:auto; right:auto; left:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
     background:var(--card); font-size:0; padding:0; border:none;
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
@@ -817,7 +817,7 @@
      same glyph by them */
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
@@ -1271,7 +1271,7 @@
      margin under it is written by js on every keystroke, so the square's middle
      lands on the middle of the line being typed */
   body.focus .box.sel .sendbtn{
-    flex:none; width:28px; height:28px; min-height:0; padding:0; border:none;
+    flex:none; width:28px; height:28px; min-height:0; padding:0; border:none; border-radius:var(--card-corner) !important;
     background:var(--card); color:#000;
     display:grid; place-items:center; line-height:1; cursor:pointer;
     opacity:0; transform:scale(.5); pointer-events:none;
@@ -1295,7 +1295,7 @@
      alike, and css alone holds it there */
   body.focus .box.sel .clipbtn{
     flex:none; width:28px; height:var(--row-min); padding:0; border:none;
-    background:none; border-radius:var(--sq);
+    background:none; border-radius:var(--card-corner);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     color:var(--ink);
     /* the seat has to sit behind the mark and in front of the bar's own white,
@@ -1327,7 +1327,7 @@
   body.focus .box.sel .clipbtn::before{
     content:""; position:absolute; z-index:-1;
     left:0; right:0; top:50%; aspect-ratio:1; transform:translateY(-50%);
-    border-radius:var(--sq); border:var(--edge) solid var(--line);
+    border-radius:var(--card-corner); border:var(--edge) solid var(--line);
     background:color-mix(in srgb, #000 var(--press), var(--paper));
     box-shadow:var(--sunk-deep);
     opacity:0;
