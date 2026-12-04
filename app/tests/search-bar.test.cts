@@ -4,7 +4,7 @@
 // high, a full capsule, 14px of room at the ends, 10px between the word and the
 // magnifier), so it reads as a button and not as a field to type in. A click
 // opens the search panel as the magnifier did, and the panel keeps its own field
-// and its own "Search cards". The phone has no search bar and no button: its Command + F opens
+// and its own "Search your board". The phone has no search bar and no button: its Command + F opens
 // the same panel (phone-search-bar.test.cts). Source checks only:
 // nothing starts a browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

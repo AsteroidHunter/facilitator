@@ -611,7 +611,7 @@ test("Enter typed before the pause has run searches at once and opens the first 
   assert.equal(q.isOpen(), true);
 });
 
-test("no card matching says so, a field emptied goes back to the calm line at once, and trouble says why", async () => {
+test("no card matching says so, a field emptied empties the list at once, and trouble says why", async () => {
   const p = page();
   p.open();
   await found(p, "zzz", []);

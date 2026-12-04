@@ -321,7 +321,7 @@ test("with the settings out or a cover up Command + F is left alone; with the ca
   assert.equal(p.isOpen(), true);
 });
 
-test("the Mac's narrow view searches that view's project alone, and says so", () => {
+test("the Mac's narrow view searches that view's project alone", () => {
   const p = page({ macProject: "garden" });
   p.cmdF();
   assert.equal(p.list().length, 0, "no line under the box");
