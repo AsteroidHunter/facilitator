@@ -656,6 +656,28 @@ class Handoff(unittest.TestCase):
         return ((self.entry(lane) or {}).get("handoff") or {}).get("tries")
 
     # -- fresh
+    def test_a_card_that_joins_the_first_message_after_a_handoff_is_told_its_last_message_goes_on_it(self):
+        mine, lane, folder, handoffs = self.writes("wake-joined", entry={"background_subagents": True},
+                                                   FAKE_ACP_BUNDLE="1", FAKE_ACP_BUNDLE_WINDOW="5")
+        real, seen = mine._bring_up, {}
+
+        def bring_up(*args):
+            seen["card"] = self.say(lane, "Can the magic box reach a model?", "words during the wake")
+            return real(*args)
+
+        mine._bring_up = bring_up
+        self.keep_doc(mine, lane, handoffs)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: "card" in seen, 20), mine.notes)
+        self.assertTrue(until(lambda: self.logged("bundle") == [2], 30), (self.logged("bundle"), mine.notes[-5:]))
+        sent = self.prompts_sent()
+        woke = next(p for p in sent if "not from a card" in p)
+        joined = next(p for p in sent if "words during the wake" in p)
+        self.assertIn("Nothing you write in this turn is posted on any card", woke)
+        self.assertTrue(joined.startswith("This message came while another turn of yours was still open"), joined[:200])
+        self.assertIn("is posted only on card %s, this one" % seen["card"], joined)
+        self.assertIn("with no card attached", joined)
+
     def test_the_next_card_after_start_fresh_opens_a_new_conversation_with_the_text_first(self):
         mine, lane, folder = self.started("fresh")
         before = self.entry(lane)

@@ -597,23 +597,23 @@
     display:flex; flex-direction:column; align-items:stretch;
   }
   /* the card and its magic box wear two looks, the one being worked in and the
-     one not. the one being worked in wears the shadow a card with no box wears
-     (--shade-raised, the card's own above), whole. the other wears the faint
-     soft shadow, a small spread over a hairline, and is shown at 60%
-     (--shade-unselected), the card as well as the box. both are the sheet's
-     shadow, whole and softer (--sheet and --sheet-quiet, card-tokens.css). a
+     one not, each in its own shadow in both (card-tokens.css, the picks of
+     20261203): the card --sheet (--shade-raised, above) and the box --sheet-box.
+     the one being worked in is whole; the other is shown at 60%
+     (--shade-unselected), the card as well as the box, its shadow with it. a
      card with no box has only the first, always */
   body.focus{--shade-raised:var(--sheet); --shade-lighter:var(--sheet-quiet); --shade-unselected:.6}
-  /* it settles while the composer in magic box 2 holds the keys */
+  /* it settles while the composer in magic box 2 holds the keys: whole, its
+     shadow at the 60% a faded card's is drawn at (--sheet-quiet) */
   body.focus.minifocus main{box-shadow:var(--shade-lighter)}
-  /* and the faint one, faded, while its magic box is held (magicHold), but not
+  /* and fades, in its own shadow, while its magic box is held (magicHold), but not
      where the box is not drawn (home, edit mode) or is hidden for want of room.
      body.mbheld says the box is .on.held and body.mbon that it stands beside the
      card, each kept in step with the box's own classes. the lowered card
      below still sits level, though it fades the same */
-  body.focus:not(.home, .editmode):where(.mbon.mbheld) main{box-shadow:var(--shade-lighter); opacity:var(--shade-unselected)}
+  body.focus:not(.home, .editmode):where(.mbon.mbheld) main{opacity:var(--shade-unselected)}
   /* the same while the response piped out beside it holds the keys (pipeHold) */
-  body.focus:not(.home, .editmode):where(.pipekeys) main{box-shadow:var(--shade-lighter); opacity:var(--shade-unselected)}
+  body.focus:not(.home, .editmode):where(.pipekeys) main{opacity:var(--shade-unselected)}
   /* and it sits level with the board once it is lowered, by a double click on
      the empty board and nothing else. browsed to or selected, it stands up
      either way. with no shadow it takes back the hairline edge the clean sheet
@@ -724,7 +724,7 @@
   }
   body.focus .box.sel .histbtn{
     flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer;
+    background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
   body.focus .box.sel .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
@@ -804,7 +804,7 @@
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--bar-ink); border-radius:var(--cross-t);
   }
   body.focus .box.sel .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   body.focus .box.sel .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -818,7 +818,7 @@
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
     width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
-    background:var(--card); color:var(--sub); border:none; padding:0;
+    background:var(--card); color:var(--bar-ink); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
   body.focus .box.sel .sunbtn{grid-area:sun}
@@ -1546,7 +1546,7 @@
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
-  .trow.seen .ttl{color:#847A6B}   /* read but still awaiting: the title relaxes */
+  .trow.seen .ttl{color:var(--seen-ink)}   /* read but still awaiting: the title relaxes */
   /* quieter ticket text (20261202): a title 15px regular, the open one semibold, the step between
      the list (15), the card's words (18) and the card's title (27); the row's height is its own,
      so the same tickets fit */
@@ -1728,14 +1728,14 @@
      comes back when the room does. off the board (home, edit mode) it is not
      drawn.
      on the board it has a box (the phone's drawer wears none): the card's own
-     white face, no edge line and its shadow, with the card's corners (--mb-round, the
+     white face, no edge line, the card's corners (--mb-round, the
      sheet's 12px), with a white bar at its top, as tall as the card's and with no
      line under it, and its words kept the card answer's inset off its
-     sides. the shadow says which of the box and the card is being
-     worked in: the one held wears the card's own shadow (--shade-raised, above)
-     and the other the faint one (--shade-lighter) at 60% (--shade-unselected),
-     eased over the card's own .2s. a box comes in faint, since the card is what
-     was being worked in.
+     sides. its shadow is its own, held or not (--sheet-box, card-tokens.css). the
+     strength says which of the box and the card is being worked in: the one
+     held is whole and the other at 60% (--shade-unselected), eased over the
+     card's own .2s. a box comes in faint, since the card is what was being
+     worked in.
      the card's response piped out beside a long reply (#pipebox, pipeSync) is
      a second box on these same rules, so it stands where the box does and
      rises and sinks by its steps (the magic box comes and goes as a popover does); it is never faded, and its face, its shadow
@@ -1744,8 +1744,8 @@
   body.focus :is(#magicbox, #pipebox).on{display:flex; position:fixed; z-index:1; --mb-inset:calc(var(--pad-x)*2/3)}
   body.focus.home :is(#magicbox, #pipebox).on, body.focus.editmode :is(#magicbox, #pipebox).on{display:none}
   :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
-    box-shadow:var(--shade-lighter); opacity:var(--shade-unselected); transition:box-shadow .2s, opacity .2s}
-  :is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}
+    box-shadow:var(--sheet-box); opacity:var(--shade-unselected); transition:box-shadow .2s, opacity .2s}
+  :is(#magicbox, #pipebox).held{box-shadow:var(--sheet-box); opacity:1}
   /* and never a shadow its card does not wear: with the card lowered to sit
      level with the page (body.lowered, from a double click on the empty
      board; card-logic.js), the box sits level too, held or not. raised again,
@@ -1807,7 +1807,7 @@
     body.focus.mbbig #mbshade{transition:opacity .16s ease, visibility 0s !important}
   }
   body.focus.mbup #stage{z-index:38}
-  body.focus #magicbox.big.on{z-index:61; opacity:1; box-shadow:var(--shade-raised)}
+  body.focus #magicbox.big.on{z-index:61; opacity:1; box-shadow:var(--sheet-box)}
   body.focus #magicbox.moving.on{z-index:61; transition:box-shadow .2s}
   /* a box showing a picture glides (boxGlide, card-logic.js) cut out of its
      expanded layout, its own edge line and shadow cut away with the rest, and
@@ -1836,18 +1836,21 @@
      every side. it is always whole, held or not. it draws no edge on its
      sides: its face is the board's own paper (the card's white there stood out
      from the board as an edge of its own), and its shadow falls only past its
-     top and its foot, the box's two shadows (the sheet's, card-tokens.css) with each layer pulled in on every
-     side by half again its blur (a negative spread), so not even the blur's
-     faint tail reaches past a side, and moved up past the top and down past the
-     foot to reach there as far as the box's do. it rises and sinks on the box's
-     steps as a whole, its face, shadow and words all on --rise */
+     top and its foot: the box's own (--sheet-box, card-tokens.css) with each layer pulled in on every
+     side by half again its blur (a negative spread, none for its edge line,
+     which has no blur), so not even the blur's faint tail reaches past a side,
+     and moved up past the top and down past the foot to reach there as far as
+     the box's do. held, it is the box's whole; not held, the same at the 60% a
+     faded box's is drawn at (--shade-unselected), since it never fades. it
+     rises and sinks on the box's steps as a whole, its face, shadow and words
+     all on --rise */
   #pipebox, #pipebox.rising{border-color:transparent}
   #pipebox{opacity:1; background:var(--paper);
-    box-shadow:0 -28px 24px -36px rgba(60,45,20,.07), 0 44px 24px -36px rgba(60,45,20,.07),
-      0 -2px 2px -3px rgba(60,45,20,.04), 0 4px 2px -3px rgba(60,45,20,.04)}
+    box-shadow:0 -30px 20px -30px rgba(0,0,0,.06), 0 30px 20px -30px rgba(0,0,0,.06),
+      0 -1px 0 0 rgba(0,0,0,.018), 0 1px 0 0 rgba(0,0,0,.018)}
   #pipebox.held{
-    box-shadow:0 -46px 40px -60px rgba(60,45,20,.13), 0 74px 40px -60px rgba(60,45,20,.13),
-      0 -2px 2px -3px rgba(60,45,20,.06), 0 4px 2px -3px rgba(60,45,20,.06)}
+    box-shadow:0 -30px 20px -30px rgba(0,0,0,.1), 0 30px 20px -30px rgba(0,0,0,.1),
+      0 -1px 0 0 rgba(0,0,0,.03), 0 1px 0 0 rgba(0,0,0,.03)}
   #pipebox.rising{--rise:0; transition:none; opacity:var(--rise)}
   #pipebox .mbbar{display:none}
   /* the patch of the board it stands on (pipePlace): the board's own paper in
@@ -3458,6 +3461,18 @@
       0 1px 2px -1px rgba(0,0,0,.18),
       0 1px 3px rgba(0,0,0,.07),
       0 8px 20px rgba(0,0,0,.06)}
+  /* the bar's glass buttons wear that stack with their own shadows at 98%
+     (the pick of 20261203). the :not names an id only to outweigh the id in
+     the rule above, which the menu and home's box keep */
+  body.focus .bar .qn-glass:not(#projmenu){
+    box-shadow:
+      inset 0 -1px 0 rgba(255,255,255,calc(.45 * var(--qn-edge))),
+      inset 0 0 0 1px var(--qn-ring),
+      inset 0 0 2px rgba(255,255,255,calc(.35 * var(--qn-edge))),
+      inset 0 12px 12px -6px rgba(255,255,255,calc(.55 * var(--qn-edge))),
+      0 1px 2px -1px rgba(0,0,0,.176),
+      0 1px 3px rgba(0,0,0,.069),
+      0 8px 20px rgba(0,0,0,.059)}
   /* the controls: the mark centred, in the sub ink and the full ink under a
      pointer */
   body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn){
@@ -4964,7 +4979,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.275</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.277</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>

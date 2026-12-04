@@ -1177,24 +1177,26 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   assert.match(HTML, /document\.body\.style\.setProperty\("--paper", globalThis\.BOARD_BGCOLOR_DEFAULT\);/, "the board's colour is the paper's");
   assert.equal(rule("#pipebox.rising"), "--rise:0; transition:none; opacity:var(--rise)", "it comes and goes as a whole on the box's --rise");
   assert.ok(!own.join("").match(/transform|--shade-unselected/), "no motion or fade of its own");
-  // its shadow: the box's own two, each layer pulled in at the sides by half again its blur,
-  // so not even the blur's tail reaches past a side, and reaching past the top and the foot as far as the box's
+  // its shadow: the box's own (--sheet-box, the pick of 20261203), each layer pulled in at the sides by half
+  // again its blur, so not even the blur's tail reaches past a side, and reaching past the top and the foot as
+  // far as the box's; whole when held and, never faded, at the box's 60% when not
   const layers: (text: string) => PipedReplyShadow[] = text => text.split(/,\s*(?![^(]*\))/).map(l => {
-    const n = l.trim().match(/^0 (-?[\d.]+)(?:px)? ([\d.]+)px(?: (-?[\d.]+)px)? rgba\(60,45,20,(\.\d+)\)$/);
+    const n = l.trim().match(/^0 (-?[\d.]+)(?:px)? ([\d.]+)(?:px)?(?: (-?[\d.]+)(?:px)?)? rgba\(0,0,0,(\.\d+)\)$/);
     assert.ok(n, "a layer " + l);
     return { y: +n[1], blur: +n[2], spread: +(n[3] || 0), a: n[4] };
   });
-  const sheetShadow = (name: string) => read("card-tokens.css").match(new RegExp("\n  " + name + ":([^;]*);"))![1].trim();
-  const named = style.match(/\n  body\.focus\{--shade-raised:var\((--sheet)\);\s*--shade-lighter:var\((--sheet-quiet)\);/);
-  const vars = ["", sheetShadow(named![1]), sheetShadow(named![2])];
+  const boxShadow = read("card-tokens.css").match(/\n  --sheet-box:([^;]*);/)![1].trim();
+  const faint = +style.match(/--shade-unselected:([.\d]+)/)![1];
+  assert.equal(faint, .6);
   const reach: (ls: PipedReplyShadow[]) => { top: number; foot: number; side: number } = ls => ({ top: Math.max(...ls.map(l => l.blur + l.spread - l.y)), foot: Math.max(...ls.map(l => l.blur + l.spread + l.y)),
     side: Math.max(...ls.map(l => l.blur + l.spread)) });
-  for (const [mine, box] of [[rule("#pipebox"), vars[2]], [rule("#pipebox.held"), vars[1]]]) {
-    const ls = layers(mine.match(/box-shadow:([^;]*)$/)![1]), theirs = layers(box);
+  for (const [mine, strength] of [[rule("#pipebox"), faint], [rule("#pipebox.held"), 1]] as const) {
+    const ls = layers(mine.match(/box-shadow:([^;]*)$/)![1]), theirs = layers(boxShadow);
+    assert.equal(theirs.length, 2, "the box's edge line and its soft shadow");
     assert.equal(ls.length, 4, "a layer for the top and one for the foot, for each of the box's two");
     assert.ok(reach(ls).side <= 0 && ls.every(l => l.blur + l.spread <= -l.blur / 2), "nothing past the sides");
     assert.ok(close(reach(ls).top, reach(theirs).top) && close(reach(ls).foot, reach(theirs).foot), "as far past the top and the foot as the box's");
-    for (const l of theirs) assert.equal(ls.filter(m => m.blur === l.blur && m.a === l.a).length, 2, "each of the box's layers, at its blur and strength");
+    for (const l of theirs) assert.equal(ls.filter(m => m.blur === l.blur && close(+m.a, +l.a * strength)).length, 2, "each of the box's layers, at its blur and strength");
   }
   // no edge: the box's, kept clear in both its states, so it measures as the box does
   assert.equal(rule("#pipebox, #pipebox.rising"), "border-color:transparent");
@@ -1220,8 +1222,8 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
   // is dimmed on its own frames (pipeDim), with no fade or easing of the sheet's own over it
   assert.ok(!/:is\(#tickets(?:, [^)]*)?\)\{|pipeleft/.test(style), "the ticket list has no fade of its own");
   assert.match(fn("magicRiseSet"), /if \(box\.dim\) box\.dim\(p\);/);
-  // the card settles while it holds the keys, as for the box, at the same weight
-  assert.ok(style.includes("\n  body.focus:not(.home, .editmode):where(.pipekeys) main{box-shadow:var(--shade-lighter); opacity:var(--shade-unselected)}"));
+  // the card settles while it holds the keys, as for the box, at the same weight: faded, in its own shadow
+  assert.ok(style.includes("\n  body.focus:not(.home, .editmode):where(.pipekeys) main{opacity:var(--shade-unselected)}"));
   // its words are selectable, as the box's are
   assert.match(style, /#magicbox \.mbtext, #pipebox \.mbtext,/);
   // no accent and no purple anywhere it is dressed

@@ -62,14 +62,20 @@
 /* ---- the card as a clean sheet (the pick of 20261202) ------------------------ */
 /* the card stands on the page by a shadow and not by an edge: no border line
    (the border keeps its width and goes clear, so nothing inside moves) and no line
-   under its top bar, the sheet's own corner, --card-round, and one soft lifted
-   shadow, --sheet. --sheet-quiet is the same shadow smaller and fainter, which the
-   card and its box wear while the other holds the keys. the bar's marks are all
-   one grey, --sub */
+   under its top bar, the sheet's own corner, --card-round, and one soft shadow
+   all round, --sheet (the pick of 20261203: neutral, 14%, 20px blur, no push down).
+   --sheet-box is the magic box's own, all round and a little fainter with a 3%
+   edge line, held or not (the pick of 20261203). the card and the box keep their
+   own in every state, and the one not being worked in is shown at 60%.
+   --sheet-quiet is --sheet at that 60%, for a card that settles without fading
+   (index.html, .minifocus). the bar's marks and arrows read --bar-ink, and a read
+   ticket's title reads --seen-ink (the picks of 20261203) */
 :root{
   --card-round:12px;
-  --sheet:0 1px 2px rgba(60,45,20,.06), 0 14px 40px rgba(60,45,20,.13);
-  --sheet-quiet:0 1px 2px rgba(60,45,20,.04), 0 8px 24px rgba(60,45,20,.07);
+  --bar-ink:#3E372E; --seen-ink:#635B4F;
+  --sheet:0 0px 20px 0px rgba(0,0,0,.14);
+  --sheet-box:0 0 0 1px rgba(0,0,0,.03), 0 0px 20px 0px rgba(0,0,0,.1);
+  --sheet-quiet:0 0px 20px 0px rgba(0,0,0,.084);
   /* a ticket stands as a soft tile with no edge and no shadow of its own; the open one
      lifts, by --lift, a smaller shadow than the sheet's */
   --lift:0 1px 2px rgba(60,45,20,.07), 0 6px 18px rgba(60,45,20,.14);
