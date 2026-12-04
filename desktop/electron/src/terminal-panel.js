@@ -30,6 +30,7 @@ const { panelBounds, belowBounds, panelHeight, dragged, between, bezier, turnSha
         FADE_MS, ROUND, BELOW } = require("./pure/panel");
 const { describeJobs } = require("./pure/jobs");
 const { inputForwarder } = require("./pure/app-input");
+const { isHeldRepeat } = require("./pure/key-repeat");
 const { readLanes, projectFor } = require("./pure/projects");
 
 // beside the archive in a packaged app, as the status page is (status-view.js); the
@@ -104,6 +105,11 @@ class TerminalPanel {
     let saved = null;
     try { saved = parsePanelState(fs.readFileSync(stateFile, "utf8")); } catch (e) { saved = null; }
     this.height = saved ? saved.height : null;
+    // Command+J is the menu's registered key, which a held key repeats; the first press
+    // goes through, and the repeats are taken before the menu sees them
+    win.webContents.on("before-input-event", (event, input) => {
+      if (isHeldRepeat(input, commandFor(input) === "toggle" ? "toggle" : null)) event.preventDefault();
+    });
     this.shells = new Shells({
       pty, env: process.env, locale: app.getSystemLocale(), version, log,
       onData: (id, data) => this.send({ type: "data", id, data }),
@@ -166,6 +172,8 @@ class TerminalPanel {
       const name = commandFor(input);
       if (!name) return;
       event.preventDefault();
+      // a held New Tab or Command+J acts once, on the first press
+      if (isHeldRepeat(input, name)) return;
       this.command(name);
     });
     // the page holds the tabs: without it the shells have no screen, so they end, and
@@ -547,7 +555,7 @@ class TerminalPanel {
         message: quitting ? "Do you want to terminate running processes in the terminal?"
                           : "Do you want to terminate running processes in this tab?",
         detail: (quitting ? "Quitting" : "Closing this tab") + ` will terminate the running processes: ${names}.`,
-        buttons: ["Terminate", "Cancel"], defaultId: 0, cancelId: 1, noLink: true,
+        buttons: ["Terminate", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
       };
       const { response } = this.win.isDestroyed() ? await dialog.showMessageBox(options)
                                                   : await dialog.showMessageBox(this.win, options);
