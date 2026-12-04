@@ -112,7 +112,7 @@ function page(over: PhonePageOptions = {}) {
   const ids: Record<string, CardSearchPanelElement> = {}, win: Record<string, ((e: any) => void)[]> = {}, calls: string[] = [];
   const make = (id: string, tag: string) => { const el = element(tag); el.id = id; ids[id] = el; return el; };
   const body = element("body");
-  for (const [id, tag] of [["searchshade", "div"], ["searchpanel", "div"], ["dock", "button"]]) body.appendChild(make(id, tag));
+  for (const [id, tag] of [["searchshade", "div"], ["searchpanel", "div"], ["dock", "button"], ["srchbtn", "button"]]) body.appendChild(make(id, tag));
   ids.searchpanel.appendChild(make("searchq", "input"));
   ids.searchpanel.appendChild(make("searchlist", "div"));
   const settings = element("aside");
@@ -123,6 +123,7 @@ function page(over: PhonePageOptions = {}) {
             { id: "g1", project: "garden", bucket: "must", ball: "you", replies: 0, ts: 1, agentTs: 1, title: "g1" }] };
   const context: CardSearchPanelContext = {
     console, Date, AbortController, Promise,
+    MutationObserver: class { observe() {} },
     setTimeout: clk.later, clearTimeout: clk.cancel,
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     document: {
@@ -176,7 +177,7 @@ async function found(p: ReturnType<typeof page>, q: string, cards: CardSearchPan
 // ---- opening, and shutting ---------------------------------------------------------------
 test("Command + F opens the search with the field holding the keys and its words picked whole; no board keys heard", () => {
   const p = page();
-  assert.equal(p.list()[0].textContent, "Card titles and everything in them, in every project", "the calm line");
+  assert.equal(p.list().length, 0, "no line under the box");
   assert.equal(p.isOpen(), false);
   const k = p.cmdF();
   assert.deepEqual([k.prevented, k.stopped], [true, true], "the key is the search's, not the page's");
@@ -186,6 +187,40 @@ test("Command + F opens the search with the field holding the keys and its words
   assert.equal(p.b.calls.length, 0, "an empty field asks nothing");
   // the project list and a card's pin menu let go
   assert.deepEqual(p.calls, ["closeProjects", "pinMenuShut"]);
+});
+
+test("the keyboard's Done button takes the focus out of the field and the search shuts by its own close; a touch that began in the panel keeps it open", () => {
+  const touched = page();
+  touched.cmdF();
+  assert.equal(touched.isOpen(), true);
+  // a touch on the list, then the focus leaving the field: the touch is the panel's
+  touched.ids.searchpanel.fire("touchstart");
+  touched.ids.searchq.fire("blur", { relatedTarget: null });
+  assert.equal(touched.isOpen(), true, "a blur right after a touch in the panel shuts nothing");
+  const p = page();
+  p.cmdF();
+  assert.equal(p.isOpen(), true);
+  // the blur the checkmark makes: shut, nothing left focused, nothing opened
+  p.ids.searchq.blur();
+  p.ids.searchq.fire("blur", { relatedTarget: null });
+  assert.equal(p.isOpen(), false);
+  assert.ok(dom.active !== p.ids.searchq, "nothing is left focused in the field");
+  assert.ok(!p.calls.some(c => c.startsWith("openCardLink")), "a card was opened");
+  // open again after, and the shade's tap still shuts it
+  p.cmdF();
+  assert.equal(p.isOpen(), true);
+  p.ids.searchshade.fire("click");
+  assert.equal(p.isOpen(), false);
+  // the Mac's narrow view runs the same page with no keyboard of its own: a blur there
+  // is the window losing the focus, and the bar stays up as on the Mac board
+  const narrow = page({ macProject: "garden" });
+  narrow.cmdF();
+  narrow.ids.searchq.blur();
+  narrow.ids.searchq.fire("blur", { relatedTarget: null });
+  assert.equal(narrow.isOpen(), true, "the narrow view's bar shut on a blur");
+  // the section asks for it on the phone alone, and the Mac board's own bar does not
+  assert.match(SECTION, /shutOnBlur: !macHost/);
+  assert.doesNotMatch(BOARD, /shutOnBlur/);
 });
 
 test("Escape shuts it and gives the focus back to what held it, the typing box say; a tap on the shade shuts it and opens nothing", () => {
@@ -321,14 +356,14 @@ test("with the settings out or a cover up Command + F is left alone; with the ca
   assert.equal(p.isOpen(), true);
 });
 
-test("the Mac's narrow view searches that view's project alone, and says so", () => {
+test("the Mac's narrow view searches that view's project alone", () => {
   const p = page({ macProject: "garden" });
   p.cmdF();
-  assert.equal(p.list()[0].textContent, "Card titles and everything in them, in this project");
+  assert.equal(p.list().length, 0, "no line under the box");
   p.type("fence");
   p.clk.run();
   assert.equal(p.b.calls[0].url, "/search?q=fence&prefix=1&limit=20&lane=garden");
-  assert.equal(page().list()[0].textContent, "Card titles and everything in them, in every project");
+  assert.equal(page().list().length, 0, "no line under the box");
 });
 
 // ---- the markup, the sheet and the values, as written ---------------------------------------
@@ -343,7 +378,7 @@ const panelMarkup = (html: string) => {
 test("the panel's markup is the same bytes on the board and on the phone, and keeps iOS from changing the words typed", () => {
   assert.equal(panelMarkup(PHONE), panelMarkup(BOARD));
   const markup = panelMarkup(PHONE);
-  assert.match(markup, /<input id="searchq" type="text" placeholder="Search cards" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" role="combobox"/);
+  assert.match(markup, /<input id="searchq" type="text" placeholder="Search your board" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" role="combobox"/);
   assert.equal([...PHONE.matchAll(/id="searchpanel"/g)].length, 1);
 });
 
@@ -362,7 +397,8 @@ test("the sheet is the shared one: 21 px in the field, the Mac's sizes, and a sh
 
 test("no button and no other way in on the phone: the key is the one opener, a tap on the shade shuts it, no touch pulls a drawer from it", () => {
   assert.doesNotMatch(PHONE, /searchbtn|searchwords/);
-  assert.doesNotMatch(SECTION, /\.open\(\)|touchstart|pointerdown/);
+  assert.doesNotMatch(SECTION, /touchstart|pointerdown/);
+  assert.equal(SECTION.match(/\.open\(\)/g)!.length, 1, "the row's glass is the one other opener");
   assert.match(SECTION, /shade\.addEventListener\("click", \(\) => bar\.close\(false\)\);/);
   assert.match(PHONE, /if \(document\.body\.classList\.contains\("searchopen"\)\)\{ panel = null; return; \}/);
 });

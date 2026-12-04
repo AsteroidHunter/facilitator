@@ -193,6 +193,10 @@
       "output": "desktop/electron/src/pure/jobs.js"
     },
     {
+      "source": "desktop/electron/ts/pure/key-repeat.ts",
+      "output": "desktop/electron/src/pure/key-repeat.js"
+    },
+    {
       "source": "desktop/electron/ts/pure/login.ts",
       "output": "desktop/electron/src/pure/login.js"
     },

@@ -16923,7 +16923,7 @@ function searchFindKey(e: KeyboardEvent){
 // the page's browser shortcuts it keeps blocked while the bar is open; opened() and
 // closed(), the page's own marks. the bar's open state is body.searchopen
 function cardSearchBar({ panel, field, list, lane = null, state = () => null, free = () => true, beforeOpen = () => {},
-  back = () => document.activeElement, found, blocked = () => false, opened = () => {}, closed = () => {} }: CardSearchBarOptions): CardSearchBar{
+  back = () => document.activeElement, found, blocked = () => false, opened = () => {}, closed = () => {}, shutOnBlur = false }: CardSearchBarOptions): CardSearchBar{
   let isOpen = false;
   let drawn: Pick<CardSearchState, "rows" | "phase" | "note"> | null = null;   // the answer the list was last built from
   // what held the focus before the search opened, which Escape gives it back to,
@@ -16955,8 +16955,7 @@ function cardSearchBar({ panel, field, list, lane = null, state = () => null, fr
       list.textContent = "";
       list.scrollTop = 0;
       const note: (text: string) => HTMLElement = text => list.appendChild(h("div", "snote", text));
-      if (s.phase === "empty") note("Card titles and everything in them, " + (lane ? "in this project" : "in every project"));
-      else if (s.phase === "trouble") note(s.note);
+      if (s.phase === "trouble") note(s.note);
       else if (s.phase === "none") note("No cards match “" + s.q.trim() + "”");
       let at = 0;
       for (const group of s.groups){
@@ -17020,6 +17019,22 @@ function cardSearchBar({ panel, field, list, lane = null, state = () => null, fr
   field.addEventListener("compositionend", () => search.type!(field.value));
   // a press in the panel never takes the focus out of the field
   panel.addEventListener("mousedown", e => { if (e.target !== field) e.preventDefault(); });
+  // shutOnBlur, the phone's: the keyboard's own Done button takes the focus out of the
+  // field, and a bar left up with no keyboard under it is shut by its own close, as the
+  // shade's tap shuts it. a touch that began in the panel (a card to tap, the list to
+  // scroll) is the panel's and shuts nothing, and a page going to the background does not
+  // shut it
+  if (shutOnBlur){
+    let touchedAt = -1e9;
+    panel.addEventListener("touchstart", () => { touchedAt = Date.now(); }, { passive: true, capture: true });
+    field.addEventListener("blur", e => {
+      if (!isOpen || document.visibilityState === "hidden") return;
+      const to = e.relatedTarget as Node | null;
+      if (to && panel.contains(to)) return;
+      if (Date.now() - touchedAt < 600) return;
+      close(false);
+    });
+  }
   list.addEventListener<"mousemove", Targeted<MouseEvent, MaybeElement>>("mousemove", e => {
     const row = e.target.closest?.<HTMLElement>(".srow");
     if (row) search.point!(Number(row.dataset.at));
