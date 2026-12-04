@@ -72,6 +72,12 @@
    ticket's title reads --seen-ink (the picks of 20261203) */
 :root{
   --card-round:12px;
+  /* the one corner of the card and of the pressed or hovered seat of every button on
+     its top and bottom rows (the cross, the chips, the arrows, the paperclip, the
+     send square): one value, so a seat's corner is the card's own corner. the phone
+     page draws it again at its own size, --card-round times --rest, like every other
+     length there */
+  --card-corner:var(--card-round);
   --bar-ink:#3E372E; --seen-ink:#635B4F;
   --sheet:0 0px 20px 0px rgba(0,0,0,.14);
   --sheet-box:0 0 0 1px rgba(0,0,0,.03), 0 0px 20px 0px rgba(0,0,0,.1);
@@ -102,8 +108,9 @@
    --cardbar-h is the card's top bar, and not --bar-h: the status bar at the
    top of the desktop window already owns that name and the two are different
    heights.
-   --sq is the rounding every control on the card wears, the board's own 4px
-   inner corner; the 7px belongs to the things let INTO the card, the pane
+   --sq is the board's own 4px inner corner; the seats on the card's top and
+   bottom rows wear the card's own corner instead (--card-corner, below), and
+   the 7px belongs to the things let INTO the card, the pane
    and the worktree list. --press is the one press shade, a tenth
    of black mixed into whatever fill a control is wearing, so a control can
    never carry a stale hover hex. --gentle is the one curve the card's timed

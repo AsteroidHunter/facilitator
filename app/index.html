@@ -587,7 +587,7 @@
     top:calc(var(--oy) + var(--ch)*var(--frame-y)); height:calc(var(--ch)*var(--frame-h));
     /* a clean sheet (20261202): no edge line, the border's width kept so nothing
        inside moves, one soft lifted shadow and the sheet's corner */
-    border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-round);
+    border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-corner);
     /* raised while it holds the keys, the same lift the small card gets. it
        settles back the moment magic box 2 is clicked into, so exactly one of
        the two is ever standing up */
@@ -723,7 +723,7 @@
     transition:opacity .26s var(--gentle), transform .26s var(--gentle), visibility 0s;
   }
   body.focus .box.sel .histbtn{
-    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
+    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
@@ -792,14 +792,14 @@
   body.focus .box.sel .wtmenu button:hover{background:#FFF8EF}
   /* the cross and the defer chip stop being pinned to the pane's corner and
      become items of the bar, each in its own column, a square of --bar-sq. both
-     wear the send square's shape now, the board's own inner corner, so the
+     wear the send square's shape now, the card's own corner, so the
      three controls on the card read as one family, and both open on the card's
      own white with their own dark mark carrying them. the press is what tells
      the seat apart from the ground under it, and on white it comes out a light
      grey, which is the clearest press either chip can wear */
   body.focus .box.sel .xbtn{
     grid-area:cross; position:relative; top:auto; right:auto; left:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
     background:var(--card); font-size:0; padding:0; border:none;
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
@@ -817,7 +817,7 @@
      same glyph by them */
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
@@ -1262,8 +1262,8 @@
       rgba(0,0,0,.80) calc(var(--upair) + var(--upramp)*.72),
       rgba(0,0,0,1) calc(var(--upair) + var(--upramp)));
   }
-  /* the send control. the enclosure is a rounded square on the board's own 4px
-     inner corner, the same --sq the two chips in the bar wear, over the card's
+  /* the send control. the enclosure is a rounded square on the card's own
+     corner, the same --card-corner the chips in the bar wear, over the card's
      white with the arrow's own black carrying it. it is on screen only while
      there is something to send, and it arrives by growing from half size on the
      card's one curve. the seat is bottom aligned, the way the chat panel pins
@@ -1271,7 +1271,7 @@
      margin under it is written by js on every keystroke, so the square's middle
      lands on the middle of the line being typed */
   body.focus .box.sel .sendbtn{
-    flex:none; width:28px; height:28px; min-height:0; padding:0; border:none;
+    flex:none; width:28px; height:28px; min-height:0; padding:0; border:none; border-radius:var(--card-corner) !important;
     background:var(--card); color:#000;
     display:grid; place-items:center; line-height:1; cursor:pointer;
     opacity:0; transform:scale(.5); pointer-events:none;
@@ -1295,7 +1295,7 @@
      alike, and css alone holds it there */
   body.focus .box.sel .clipbtn{
     flex:none; width:28px; height:var(--row-min); padding:0; border:none;
-    background:none; border-radius:var(--sq);
+    background:none; border-radius:var(--card-corner);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     color:var(--ink);
     /* the seat has to sit behind the mark and in front of the bar's own white,
@@ -1320,14 +1320,13 @@
      depth is its width whatever that width becomes. 8 comes off the top and 8
      off the bottom of the 44, which is the trim, and the 28 it
      lands on is the box the send square at the other end of this same bar
-     stands in. the corner is --sq and not the 7 the card and the sent box wear:
-     the 7 belongs to the things let into the card, the 4 to the controls, and
-     this seat is a control.
+     stands in. the corner is the card's own, --card-corner, the one every
+     seat on the card's top and bottom rows wears.
      at rest it is nothing at all and takes no ink */
   body.focus .box.sel .clipbtn::before{
     content:""; position:absolute; z-index:-1;
     left:0; right:0; top:50%; aspect-ratio:1; transform:translateY(-50%);
-    border-radius:var(--sq); border:var(--edge) solid var(--line);
+    border-radius:var(--card-corner); border:var(--edge) solid var(--line);
     background:color-mix(in srgb, #000 var(--press), var(--paper));
     box-shadow:var(--sunk-deep);
     opacity:0;
@@ -4907,7 +4906,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.284</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.285</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>

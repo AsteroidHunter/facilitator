@@ -621,6 +621,7 @@
     --app-inset:calc(var(--full-app-inset) * var(--rest));
     --cardbar-h:calc(var(--full-cardbar-h) * var(--rest));
     --sq:calc(var(--full-sq) * var(--rest));
+    --card-corner:calc(var(--card-round) * var(--rest));
     --row-min:calc(var(--full-row-min) * var(--rest));
     --sbar:calc(var(--full-sbar) * var(--rest));
     --hist-glyph-w:calc(var(--full-hist-glyph-w) * var(--rest));
@@ -1100,7 +1101,7 @@
      status bar, and ends on the row's band */
   main{
     flex:1 1 auto; min-height:0;
-    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    background:var(--card); border:var(--edge) solid transparent; border-radius:var(--card-corner);
     box-shadow:var(--sheet);
     display:flex; flex-direction:column; overflow:hidden; position:relative;
     /* over the card list's window (#tikwin, z-index 0), which comes after it in
@@ -1200,7 +1201,7 @@
   main.cardswiping{background:transparent; border-color:transparent; box-shadow:none; overflow:visible}
   .box.cardswipe{
     display:flex; position:absolute; inset:calc(-1 * var(--edge-drawn)); z-index:2;
-    background:var(--card); border:var(--edge) solid transparent; border-radius:calc(12 * var(--u));
+    background:var(--card); border:var(--edge) solid transparent; border-radius:var(--card-corner);
     box-shadow:var(--sheet);
     overflow:hidden; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3);
     transform:translate3d(var(--card-swipe-x, 0px), 0, 0) scale(var(--card-swipe-z, 1));
@@ -1322,7 +1323,7 @@
     font:calc(11.5 * var(--u)) var(--mono); color:var(--sub); white-space:nowrap; visibility:hidden}
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
-  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
+  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer}
   .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
   .histbtn:disabled{opacity:.4}
@@ -1338,7 +1339,7 @@
      shared card-logic.js, where the small cards size the same glyph by them,
      and the moon's are not written at all */
   .sunbtn, .dockbtn, .arcbtn, .xbtn{
-    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); position:relative; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center;
   }
@@ -1590,7 +1591,7 @@
   }
   .clipbtn{
     flex:none; width:calc(28 * var(--u)); height:var(--row-min); padding:0; border:none;
-    background:none; border-radius:var(--sq); color:var(--ink);
+    background:none; border-radius:var(--card-corner); color:var(--ink);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     position:relative; isolation:isolate; transition:transform .11s var(--gentle), opacity .3s var(--gentle);
   }
@@ -1603,7 +1604,7 @@
   .clipbtn[aria-disabled="true"]:active::before{opacity:0}
   .clipbtn::before{
     content:""; position:absolute; z-index:-1; left:0; right:0; top:50%; aspect-ratio:1;
-    transform:translateY(-50%); border-radius:var(--sq); border:var(--edge) solid var(--line);
+    transform:translateY(-50%); border-radius:var(--card-corner); border:var(--edge) solid var(--line);
     background:color-mix(in srgb, #000 var(--press), var(--paper));
     box-shadow:var(--sunk-deep); opacity:0; transition:opacity .11s var(--gentle);
   }
@@ -1754,7 +1755,7 @@
     height:auto; min-height:0; max-height:none; overflow:hidden; margin:0}
   .sendbtn{
     flex:none; width:calc(28 * var(--u)); height:calc(28 * var(--u)); min-height:0; padding:0; border:none;
-    background:var(--card); color:#000; border-radius:var(--sq);
+    background:var(--card); color:#000; border-radius:var(--card-corner);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     opacity:0; transform:scale(.5); pointer-events:none;
     transition:opacity .26s var(--gentle), transform .26s var(--gentle);
