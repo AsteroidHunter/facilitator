@@ -16,7 +16,7 @@ const { EventEmitter }: typeof import("node:events") = require("node:events");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { test }: typeof import("node:test") = require("node:test");
-const { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue, checkResult, CHECK_LINES }: import("../../ts/pure/app-update").Api =
+const { versionKey, newerThan, feedAddress, loopback, feedToUse, bundledFeed, updatesOff, bundledStep, nextStep, reportDue, checkResult, CHECK_LINES }: import("../../ts/pure/app-update").Api =
   require("../../src/pure/app-update");
 const { AppUpdate }: import("../../ts/app-update").Api = require("../../src/app-update");
 
@@ -366,4 +366,149 @@ test("a download that cannot be started after a find is said as found and failed
   const got = await update.checkNow();
   assert.equal(got.kind, "download-failed");
   assert.equal(got.line, CHECK_LINES.downloadFailed("v0.5.0"));
+});
+
+// the board's start failed: the updater goes on with no board. the stand-in board here answers every request with
+// a refusal to connect, and any request to it is written down
+function deadBoard() {
+  const asked: string[] = [];
+  const fetcher = (async (url: string) => { asked.push(url); throw new TypeError("fetch failed"); }) as unknown as typeof fetch;
+  return { asked, fetcher };
+}
+
+test("while the board is down the updater is pointed at the address the app carries, and the board is asked nothing", async () => {
+  const updater = fakeUpdater();
+  const { asked, fetcher } = deadBoard();
+  const { update, lines } = made({ updater, fetch: fetcher });
+  update.setBoardDown(true);
+  update.start();
+  await settle();
+  assert.deepEqual(updater.calls, ["setFeedURL", "checkForUpdates"]);
+  assert.deepEqual(updater.feeds, [{ url: ARM, serverType: "json" }], "the bundle's own address");
+  assert.deepEqual(asked, [], "the board was asked");
+  updater.emit("update-available");
+  updater.emit("update-downloaded", {}, "", "v0.5.0", new Date(), ARM);
+  await settle();
+  assert.deepEqual(asked, [], "the board was told");
+  assert.ok(!updater.calls.includes("quitAndInstall"), "the app quit to install the update");
+  assert.deepEqual(lines.map(l => l.event), ["check", "downloading", "downloaded"]);
+  update.stop();
+});
+
+test("while the board is down a check is asked again only after the wait, and never while one is under way or downloaded", async () => {
+  let clock = 1000;
+  const updater = fakeUpdater();
+  const { fetcher } = deadBoard();
+  const { update } = made({ updater, fetch: fetcher, now: () => clock, recheckMs: 600000 });
+  update.setBoardDown(true);
+  update.start();
+  await settle();
+  updater.emit("update-not-available");
+  clock += 599000;
+  await update.poll();
+  assert.deepEqual(updater.calls, ["setFeedURL", "checkForUpdates"], "before the wait is over");
+  clock += 2000;
+  await update.poll();
+  assert.deepEqual(updater.calls, ["setFeedURL", "checkForUpdates", "setFeedURL", "checkForUpdates"], "after it");
+  updater.emit("update-downloaded", {}, "", "v0.5.0", new Date(), ARM);
+  clock += 10 * 600000;
+  await update.poll();
+  assert.equal(updater.calls.length, 4, "a downloaded update is left as it is");
+  update.stop();
+  assert.deepEqual([bundledStep({ state: "checking", version: null, tried: "k" }, 9e9, 0, 1).do,
+                    bundledStep({ state: "downloading", version: null, tried: "k" }, 9e9, 0, 1).do,
+                    bundledStep({ state: "failed", version: null, tried: "k" }, 9e9, null, 1).do], ["none", "none", "check"]);
+});
+
+test("the board ready as today: asked, pointed at the address it names, and the bundle's address is not used", async () => {
+  const updater = fakeUpdater();
+  const { board, fetcher } = fakeBoard();
+  board.answer = { app: true, feed: ARM, latest: "v0.5.0", checked: 100, download: null };
+  const { update } = made({ updater, fetch: fetcher });
+  update.setBoardDown(false);
+  update.start();
+  await settle();
+  assert.deepEqual(updater.calls, ["setFeedURL", "checkForUpdates"]);
+  assert.deepEqual(board.told, ["checking v0.5.0"]);
+  const quiet = fakeUpdater();
+  board.answer = { epoch: "E0", version: "v0.4.102", state: "idle" };
+  const none = made({ updater: quiet, fetch: fetcher });
+  none.update.start();
+  await settle();
+  assert.deepEqual(quiet.calls, [], "a ready board with nothing newer: no check from the bundle's address");
+  update.stop();
+  none.update.stop();
+});
+
+test("a board that fails and later starts leaves one updater, one timer and one feed, and the board is asked again", async () => {
+  const updater = fakeUpdater();
+  const { board, fetcher } = fakeBoard();
+  const asked: string[] = [];
+  const counted = (async (url: string, init?: RequestInit) => { asked.push(new URL(url).pathname); return fetcher(url, init); }) as typeof fetch;
+  const { update } = made({ updater, fetch: counted });
+  update.setBoardDown(true);
+  update.start();
+  await settle();
+  const timer = update.timer;
+  assert.ok(timer);
+  assert.deepEqual(updater.calls, ["setFeedURL", "checkForUpdates"]);
+  update.setBoardDown(true);
+  update.start();
+  assert.equal(update.timer, timer, "a second loop");
+  updater.emit("update-not-available");
+  board.answer = { app: true, feed: ARM, latest: "v0.5.0", checked: 100, download: null };
+  update.setBoardDown(false);
+  await settle();
+  assert.deepEqual(asked.slice(0, 1), ["/update"], "the board asked at once when it is back");
+  assert.equal(update.timer, timer, "a second loop after the board came back");
+  assert.equal(updater.listenerCount("update-downloaded"), 1, "listeners added twice");
+  update.stop();
+});
+
+test("updates off, read from the board's settings file, means no check while the board is down; no reading means check", async () => {
+  assert.equal(updatesOff(JSON.stringify({ rev: 3, values: { updatecheck: "0" } })), true);
+  assert.equal(updatesOff(JSON.stringify({ rev: 3, values: { updatecheck: "1" } })), false);
+  assert.equal(updatesOff(JSON.stringify({ rev: 3, values: {} })), false);
+  for (const bad of ["", "not json", "null", "[]", JSON.stringify({ values: null }), null, undefined, 7]) assert.equal(updatesOff(bad), false, String(bad));
+  const updater = fakeUpdater();
+  const { fetcher } = deadBoard();
+  const off = made({ updater, fetch: fetcher, updatesOff: () => true });
+  off.update.setBoardDown(true);
+  await off.update.poll();
+  await off.update.poll();
+  assert.deepEqual(updater.calls, [], "checked with updates off");
+  assert.deepEqual(off.lines, []);
+  // the setting is read at each look, so turning it on again is seen
+  let on = false;
+  const later = made({ updater, fetch: fetcher, updatesOff: () => !on });
+  later.update.setBoardDown(true);
+  await later.update.poll();
+  assert.deepEqual(updater.calls, []);
+  on = true;
+  await later.update.poll();
+  assert.deepEqual(updater.calls, ["setFeedURL", "checkForUpdates"]);
+});
+
+test("while the board is down a test run is pointed only at the loopback address it names, and a bundle without an address says so once", async () => {
+  const named = "http://127.0.0.1:9100/Facilitator-darwin-arm64.json";
+  assert.equal(bundledFeed(ARM, false, ""), ARM);
+  assert.equal(bundledFeed(null, false, ""), null);
+  assert.equal(bundledFeed(ARM, true, named), named);
+  assert.equal(bundledFeed(ARM, true, ""), null, "GitHub in a test run");
+  const updater = fakeUpdater();
+  const { fetcher } = deadBoard();
+  const none = made({ updater, fetch: fetcher, expected: null });
+  none.update.setBoardDown(true);
+  await none.update.poll();
+  await none.update.poll();
+  assert.deepEqual(updater.calls, []);
+  assert.deepEqual(none.lines, [{ kind: "update", event: "feed-refused", level: "error" }], "said once");
+});
+
+test("main starts the updater on both ways the board fails, not for a board someone stopped, and a ready turns it back to the board", () => {
+  const main = fs.readFileSync(path.join(PROJECT, "src", "main.js"), "utf8");
+  assert.match(main, /startAppUpdate\(false\)/, "the ready path");
+  assert.equal((main.match(/startAppUpdate\(true\)/g) || []).length, 2, "a refusal and a helper stopped twice");
+  assert.match(main, /event\.reason !== "board-stopped"\) startAppUpdate\(true\)/);
+  assert.equal((main.match(/new AppUpdate\(/g) || []).length, 1, "one place makes the updater");
 });

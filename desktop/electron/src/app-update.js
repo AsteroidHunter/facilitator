@@ -14,20 +14,29 @@
 // app (restartPlan, install), after the quit it starts is done (update-restart.js).
 // the updater is pointed only at the release feed's own address for this chip, and in a
 // test run only at a loopback address the test names (pure/app-update.js, feedToUse).
+// while the board is down (its start failed: setBoardDown), the board has no word to ask for: the updater is
+// pointed at the release feed's own address the app carries, unless the board's updates-off setting, read from
+// its folder, says off, and Squirrel compares the versions itself; one updater serves both, so a board that
+// starts again goes on with the same loop and the same feed
 // the person's Check for Updates (the app menu, and Settings through the app's bridge) is
 // the one thing that does not wait for the minute: the board looks at once (POST
 // /update/look, the call `facilitator update` makes too), the board is asked about the
 // look's find straight away, and what came of it is one line (checkNow)
-const { nextStep, reportDue, feedToUse, restartPlan, checkResult } = require("./pure/app-update");
+const { nextStep, reportDue, feedToUse, bundledFeed, bundledStep, restartPlan, checkResult } = require("./pure/app-update");
 
 const POLL_MS = 60 * 1000;
+const RECHECK_MS = 60 * 60 * 1000;   // a check while the board is down, again after this long
 const ASK_MS = 3000;     // one request to the board
 const LOOK_MS = 40 * 1000;   // the board's look at once: its read of the update file alone waits 20 seconds
 
 class AppUpdate {
 
-  constructor({ updater, appVersion, expected, testRun, named, origin, headers, log, everyMs = POLL_MS, fetch: fetcher = fetch }) {
-    Object.assign(this, { updater, appVersion, expected, testRun, named, origin, headers, log, everyMs, fetch: fetcher });
+  constructor({ updater, appVersion, expected, testRun, named, origin, headers, log, everyMs = POLL_MS, fetch: fetcher = fetch,
+                updatesOff = () => false, now = Date.now, recheckMs = RECHECK_MS }) {
+    Object.assign(this, { updater, appVersion, expected, testRun, named, origin, headers, log, everyMs, fetch: fetcher,
+                          updatesOff, now, recheckMs });
+    this.down = false;
+    this.askedAt = null;
     this.state = { state: "idle", version: null, tried: null };
     this.timer = null;
     this.asking = false;
@@ -47,6 +56,14 @@ class AppUpdate {
     this.poll().catch(() => {});
   }
 
+  // the board is down (its start failed) or back (ready): while down the updater asks no board. back, the board
+  // is asked at once, as at its first ready
+  setBoardDown(down) {
+    const was = this.down;
+    this.down = down;
+    if (was && !down && this.timer) this.poll().catch(() => {});
+  }
+
   stop() {
     clearInterval(this.timer);
     this.timer = null;
@@ -64,6 +81,7 @@ class AppUpdate {
   // one look at what the board found, and the updater asked to check when that is due.
   // a board that does not answer, or answers no app layout, is asked again next time
   async poll() {
+    if (this.down) return this.pollBundled();
     const origin = this.origin();
     if (this.asking || !origin) return;
     this.asking = true;
@@ -85,6 +103,24 @@ class AppUpdate {
     }
     const step = nextStep(answer, this.state, this.appVersion, feed);
     if (step.do === "check") this.check(feed, step.version, step.key);
+  }
+
+  // the board is down: Squirrel is pointed at the address the app carries and asked, once at the start and again
+  // every recheckMs, unless the updates-off setting says off (read each time, so a change is seen)
+  pollBundled() {
+    if (this.updatesOff()) return;
+    const feed = bundledFeed(this.expected, this.testRun, this.named);
+    if (!feed) {
+      if (!this.refusedSaid) {
+        this.refusedSaid = true;
+        this.log({ kind: "update", event: "feed-refused", level: "error" });
+      }
+      return;
+    }
+    const at = this.now();
+    if (bundledStep(this.state, at, this.askedAt, this.recheckMs).do !== "check") return;
+    this.askedAt = at;
+    this.check(feed, null, "bundled@" + at);
   }
 
   // Check for Updates: the board looks now, and a newer version it found goes the way any other does
@@ -140,7 +176,7 @@ class AppUpdate {
   // where the updater stands, told to the board
   async report() {
     const origin = this.origin();
-    if (!origin || this.state.state === "idle" || !this.state.version) return;
+    if (this.down || !origin || this.state.state === "idle" || !this.state.version) return;
     const query = new URLSearchParams({ state: this.state.state, version: this.state.version });
     await this.fetch(origin + "/update/app?" + query, { method: "POST", headers: this.headers(), body: "",
                                                         signal: AbortSignal.timeout(ASK_MS) });
