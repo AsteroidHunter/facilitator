@@ -14368,12 +14368,15 @@ function reportNote(note: HTMLElement, text: string, fields: ReportFieldsIn | nu
 // ---- the board's small notices -----------------------------------------------------------
 // Every short line the board has for the person that is not part of a panel (a tap the board
 // refused, a failed upload, a problem with the microphone) is one notice, in one look, from one
-// place: it rises from the bottom, stays two seconds and fades out. One shows at a time, and a
+// place: it rises from the bottom, stays two seconds (three and a half when it has a Report to
+// developer button, or its words run over ten or take more than one line) and fades out. One shows at a time, and a
 // new one replaces the one showing. On the Mac it stands under the card on show; on the phone
 // it stands over the row of glass buttons, which go to a tenth of their strength while it shows
 // and come back when it is gone. The card never moves for it. The words of each notice and
 // when it comes belong to the place that says it; this is only where and how it shows
 const NOTICE_STAY_MS = 2000;
+const NOTICE_STAY_LONG_MS = 3500;
+const NOTICE_LONG_WORDS = 10;
 const NOTICE_MS = 280;
 const NOTICE_GAP_MAC = 24;
 const NOTICE_GAP_PHONE = 5;
@@ -14444,6 +14447,13 @@ function noticeBox(ask: NoticeAsk): HTMLElement {
   }
   return box;
 }
+// how long a notice stands: longer for one with a Report to developer button, one that takes
+// more than one line and one of more than ten words, which need more than two seconds to read.
+// this is the rule by its words alone; noticeEnter also counts a line that wraps as drawn
+function noticeStay(ask: { text: string; report?: ReportFieldsIn | null }): number {
+  const words = ask.text.trim().split(/\s+/).length;
+  return ask.report || ask.text.includes("\n") || words > NOTICE_LONG_WORDS ? NOTICE_STAY_LONG_MS : NOTICE_STAY_MS;
+}
 function noticeEnter(ask: NoticeAsk){
   const layer = noticeLayerEl();
   const box = noticeBox(ask);
@@ -14458,6 +14468,9 @@ function noticeEnter(ask: NoticeAsk){
   const widest = phone && dockBox ? Math.min(NOTICE_WIDEST, dockBox.width) : NOTICE_WIDEST;
   box.style.maxWidth = widest + "px";
   const w = box.offsetWidth, h = box.offsetHeight;
+  // words that wrap onto a second line in the width they have here are a long notice too
+  const words = box.querySelector(".nttx") as HTMLElement;
+  const stay = words.offsetHeight > parseFloat(getComputedStyle(words).lineHeight) * 1.5 ? NOTICE_STAY_LONG_MS : noticeStay(ask);
   // on the phone both bottom corners are rounder, never more than the height leaves under the top ones
   if (phone){
     const top = parseFloat(getComputedStyle(box).borderTopLeftRadius) || 0;
@@ -14483,13 +14496,13 @@ function noticeEnter(ask: NoticeAsk){
   x = Math.max(4, Math.min(x, frame.width - 4 - w));
   wrap.style.left = x + "px";
   wrap.style.top = y + "px";
-  const now: NoticeShown = { ...ask, wrap, box, timer: 0, gone: 0, leaving: false };
+  const now: NoticeShown = { ...ask, wrap, box, stay, timer: 0, gone: 0, leaving: false };
   noticeNow = now;
   noticeDock(true);
   // it rises straight up from under the window's foot, and nothing else moves
   const travel = frame.height - y + 20;
   wrap.animate([{ transform: "translateY(" + travel + "px)" }, { transform: "translateY(0)" }], { duration: NOTICE_MS, easing: NOTICE_EASE_IN });
-  now.timer = setTimeout(() => noticeLeave(now), NOTICE_STAY_MS + NOTICE_MS) as unknown as number;
+  now.timer = setTimeout(() => noticeLeave(now), stay + NOTICE_MS) as unknown as number;
 }
 function noticeLeave(now: NoticeShown){
   if (noticeNow !== now || now.leaving) return;
@@ -14516,7 +14529,7 @@ function showNotice(text: string, opts: { kind?: NoticeKind; report?: ReportFiel
   if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !noticeNext){
     const now = noticeNow;
     clearTimeout(now.timer);
-    now.timer = setTimeout(() => noticeLeave(now), NOTICE_STAY_MS) as unknown as number;
+    now.timer = setTimeout(() => noticeLeave(now), now.stay) as unknown as number;
     return;
   }
   noticeNext = ask;

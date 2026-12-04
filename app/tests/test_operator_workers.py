@@ -1932,6 +1932,30 @@ class Cycles(unittest.TestCase):
             r.state == "posting" for r in self.mine._results), 5), self.posted)
         time.sleep(0.3)
 
+    def test_one_model_call_answering_two_workers_on_two_cards_posts_its_text_on_neither(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.card_turn("m6", "toolu_B", "b1", "r2")
+        self.end("toolu_A", "a1", "r1")
+        self.end("toolu_B", "b1", "r2")
+        # one model call answers both ends: the first's result is a placeholder that comes before the cycle
+        self.placeholder("r1")
+        self.words("h1", "Both are done: the study found X, and the build is merged.")
+        self.raw(type="result", subtype="success", is_error=False, num_turns=1, result="",
+                 origin={"kind": "task-notification", "runId": "r2"})
+        time.sleep(1)
+        self.assertEqual(self.posted, [])
+        self.assertEqual(sorted(r.card for r in self.mine._results if r.state == "pending"), ["m5", "m6"])
+        self.assertTrue(any("posted on none" in note for note in self.owner.notes), self.owner.notes)
+
+    def test_one_worker_on_one_card_is_posted_as_before_the_two_card_rule(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        self.words("h1", "The study found X.")
+        self.raw(type="result", subtype="success", is_error=False, num_turns=1, result="",
+                 origin={"kind": "task-notification", "runId": "r1"})
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The study found X.")])
+
     def test_a_report_whose_words_come_after_a_cards_message_was_sent_is_posted_on_its_workers_card_alone(self):
         self.card_turn("m5", "toolu_A", "a1", "r1")
         self.card_turn("m6", "toolu_B", "b1", "r2")
@@ -2291,6 +2315,58 @@ class Cycles(unittest.TestCase):
         self.assertTrue(until(lambda: second.state == "woken", 3), (first.state, second.state))
         self.assertEqual(told, [("m5", [("Worker a1", "completed")])])
         self.assertEqual((first.state, second.state), ("woken", "woken"))
+
+
+class BundledParagraph(unittest.TestCase):
+    """Orchestrator._bundled: a card's message sent while a turn with no card, or a hand-back of the agent's own,
+    is open says its last message is posted only on that card."""
+
+    @staticmethod
+    def bundled(open_tags, cycle=False, pending=()):
+        import threading
+        client = SimpleNamespace(background_subagents=True, open_tags=lambda: list(open_tags),
+                                 cycle_open=lambda: cycle)
+        me = SimpleNamespace(client=client, _answers=lanes.Orchestrator._answers, _results=list(pending),
+                             _ask_lock=threading.Lock())
+        hand = lanes._Hand({"box": "m2"}, 7, "Card m2: Can the magic box reach a model?")
+        return lanes.Orchestrator._bundled(me, hand)
+
+    def kinds(self):
+        wake = lanes._Hand({"box": None}, None, cards.WOKEN)
+        wake.recorded, wake.wake, wake.kind = False, True, "wake"
+        untied = lanes._Hand({"box": None}, None, "UNTIED")
+        untied.recorded, untied.kind = False, "ties"
+        unplaced = lanes._Hand({"box": None}, None, "UNPLACED")
+        unplaced.recorded, unplaced.kind = False, "unplaced"
+        cut_off = lanes._Hand({"box": "m4"}, None, "CUT OFF")
+        filed = lanes._Hand({"box": "m5"}, None, "FILED")
+        filed.recorded = False
+        return {"wake after a handoff": wake, "untied workers": untied, "unplaced work": unplaced,
+                "cut-off workers": cut_off, "filed card": filed, "a handoff-like turn": lanes._HandoffTurn("wind-down")}
+
+    def test_another_cards_turn_gets_the_old_paragraph_word_for_word(self):
+        late = lanes._Hand({"box": "m3"}, None, "LATE")
+        late.result = lanes._Result("m3")
+        self.assertEqual(self.bundled([late]), cards.bundle_text(["m3"], "m2"))
+
+    def test_nothing_open_gets_no_paragraph(self):
+        self.assertIsNone(self.bundled([]))
+
+    def test_each_turn_with_no_card_gets_the_paragraph_naming_the_card(self):
+        for name, tag in self.kinds().items():
+            text = self.bundled([tag])
+            self.assertTrue(text and text.startswith("This message came while another turn of yours was still open"),
+                            (name, text))
+            self.assertIn("posted only on card m2, this one", text, name)
+            self.assertIn("a message from Facilitator's operator with no card attached", text, name)
+            self.assertNotIn("A report on work you started", text, name)
+
+    def test_an_open_hand_back_or_a_worker_end_waiting_for_one_gets_the_paragraph(self):
+        for text in (self.bundled([], cycle=True),
+                     self.bundled([], pending=[lanes._Result("m9", run="r9", key="toolu_9", name="w",
+                                                             status="completed")])):
+            self.assertIn("A report on work you started for another card may come into this turn too", text or "")
+            self.assertNotIn("a message from Facilitator's operator", text or "")
 
 
 if __name__ == "__main__":

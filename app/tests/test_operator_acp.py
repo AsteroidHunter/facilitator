@@ -1944,6 +1944,23 @@ class Prompt(unittest.TestCase):
             "turn. The cards in this turn, in order: m1, m2, m3, m4. Your last message in the turn is posted only on "
             "card m4, the last one."))
 
+    def test_a_message_sent_while_a_turn_with_no_card_or_a_hand_back_is_open_says_where_the_last_goes(self):
+        joined = ("This message came while another turn of yours was still open, so they can reach you in one turn. "
+                  "Your last message in the turn is posted only on card m2, this one: make it your answer to this "
+                  "card alone.")
+        self.assertEqual(cards.bundle_text([], "m2"), joined)
+        self.assertEqual(cards.bundle_text([], "m2", loose=True), joined + (
+            " That turn holds a message from Facilitator's operator with no card attached: what you do for it "
+            "needs no words in your last message, and what it says about nothing being posted holds only for what "
+            "you wrote before this message came."))
+        self.assertEqual(cards.bundle_text([], "m2", cycle=True), joined + (
+            " A report on work you started for another card may come into this turn too: keep it out of your last "
+            "message. Post it on that card with its own reply call, or leave it, and a message about it comes after "
+            "this turn."))
+        both = cards.bundle_text(["m1"], "m2", loose=True, cycle=True)
+        self.assertTrue(both.startswith(cards.bundle_text(["m1"], "m2")))
+        self.assertTrue(both.endswith("and a message about it comes after this turn."))
+
     def test_a_card_or_a_message_sent_again_after_its_turn_was_folded_says_so_under_its_first_lines(self):
         note = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
                 "and card m3 got no answer from you there, since only a turn's last message is posted, on its last "
