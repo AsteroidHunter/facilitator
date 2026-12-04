@@ -768,6 +768,7 @@ interface CardSearchBarOptions {
   blocked?: (e: KeyboardEvent) => boolean;
   opened?: () => void;
   closed?: () => void;
+  shutOnBlur?: boolean;
 }
 // the search bar a page holds: open and shut it, whether it is open, and its search
 interface CardSearchBar {

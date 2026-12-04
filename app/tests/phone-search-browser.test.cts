@@ -107,7 +107,7 @@ for (const size of [{ width: 375, height: 812 }, { width: 390, height: 844 }]) {
       assert.equal(open.tint, "1");
       assert.equal(open.face, "rgb(255, 255, 255)", "the glass is white all through");
       assert.equal(alphaOf(open.shade), 0.42, open.shade);
-      assert.equal(await tab.evaluate(() => document.getElementById<HTMLInputElement>("searchq")!.placeholder), "Search cards");
+      assert.equal(await tab.evaluate(() => document.getElementById<HTMLInputElement>("searchq")!.placeholder), "Search your board");
       await tab.keyboard.press("Escape");
       await settled(400);
       assert.equal((await look(tab)).open, false);
@@ -140,6 +140,41 @@ for (const size of [{ width: 375, height: 812 }, { width: 390, height: 844 }]) {
       assert.equal((await look(tab)).open, false);
       const shown = await tab.evaluate(() => (lastState!.boxes.find(b => b.id === selectedId) || {}).title);
       assert.equal(shown, picked);
+    } finally { await tab.close(); }
+  });
+
+  test(`${size.width} by ${size.height}: the keyboard's Done button blurs the field and the search shuts, and a tap on a card still opens it`, async () => {
+    const tab = await phone(size);
+    try {
+      const glass = await tab.evaluate(() => { const r = document.getElementById("srchbtn")!.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      await tab.touchscreen.tap(glass.x, glass.y);
+      await settled();
+      assert.equal((await look(tab)).open, true);
+      await tab.keyboard.type("gutter");
+      await tab.waitForFunction(() => document.querySelectorAll("#searchlist .srow").length >= 3, { timeout: 15000, polling: 100 });
+      // the field loses the focus the way the checkmark makes it
+      await tab.evaluate(() => document.getElementById("searchq")!.blur());
+      await settled(600);
+      const shut = await look(tab);
+      assert.equal(shut.open, false);
+      assert.equal(shut.focused, false);
+      assert.equal(await tab.evaluate(() => getComputedStyle(document.getElementById("searchpanel")!).visibility), "hidden");
+      assert.equal(await tab.evaluate(() => getComputedStyle(document.getElementById("searchshade")!).visibility), "hidden");
+      assert.equal(await tab.evaluate(() => document.getElementById("srchbtn")!.getAttribute("aria-expanded")), "false");
+      // a tap on a card in the list opens that card
+      await tab.touchscreen.tap(glass.x, glass.y);
+      await settled();
+      await tab.keyboard.type("Gutters and");
+      await tab.waitForFunction(() => document.querySelectorAll("#searchlist .srow").length >= 1, { timeout: 15000, polling: 100 });
+      await settled(300);
+      const row = await tab.evaluate(() => {
+        const r = document.querySelector("#searchlist .srow")!.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, title: document.querySelector("#searchlist .stitle")!.textContent };
+      });
+      await tab.touchscreen.tap(row.x, row.y);
+      await settled(600);
+      assert.equal((await look(tab)).open, false);
+      assert.equal(await tab.evaluate(() => (lastState!.boxes.find(b => b.id === selectedId) || {}).title), row.title);
     } finally { await tab.close(); }
   });
 

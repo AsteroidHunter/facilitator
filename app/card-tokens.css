@@ -2891,6 +2891,8 @@ body.searchopen #searchpanel{visibility:visible; opacity:1; transform:none;
 #searchlist{flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
   padding:0 6px 6px; border-top:var(--edge) solid var(--line)}
 #searchlist::-webkit-scrollbar{display:none}
+/* nothing under the field: no hairline, no padding, the panel is the field alone */
+#searchlist:empty{display:none}
 #searchlist .sgroup{padding:10px 12px 4px; font:600 12px/16px var(--sans); color:var(--sub);
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 #searchlist .sgroup:first-child{padding-top:12px}
