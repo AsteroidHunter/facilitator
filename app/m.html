@@ -2236,7 +2236,7 @@
   .pinlayer .pinrow:active{background:color-mix(in srgb, var(--ink) 6%, transparent)}
   @media (prefers-reduced-motion: reduce){.pinshade, .pinlift, .pinlayer .pinmenu{transition:none}}
   /* a short row: a pinned ticket in the strip above, and a question card in its group that does not wait on the reader
-     (answered, working or settled). every other ticket, a settled one too, is a full row; so is a question card
+     (answered or settled). every other ticket, a settled one too, is a full row; so is a question card
      waiting on the reader. the gap between two tickets is 7 (20261130) */
   .trow.short{height:calc(52 * var(--u) * .62)}
   .tikpane.allpinned .tempty{display:none}

@@ -291,14 +291,14 @@ test("a question card marked Done leaves the cluster; one in Docked or Deferred 
   assert.deepEqual(gone.rows(), {});
 });
 
-test("short rows: an answered question (grey or green) is short, one waiting on the reader (yellow) is full size", () => {
+test("short rows: an answered question the agent has not taken up (grey) is short; one still waiting for an answer (yellow) and one being worked on (green) are full size", () => {
   const state = { boxes: [green("w", 5), asking("wait", "w", 100),
     asking("sent", "w", 110, { state: "queued", ball: "me", ts: 150 }),
     asking("busy", "w", 120, { state: "working", ball: "me", ts: 160 })] };
   const page = logicWith(state, null);
   const rows = Object.fromEntries([...page.sandbox.questionRows(page.sandbox.viewPoolFor(state, "todo")).entries()]
     .map(([id, row]: [string, { short: boolean }]) => [id, row.short]));
-  assert.deepEqual(rows, { wait: false, sent: true, busy: true });
+  assert.deepEqual(rows, { wait: false, sent: true, busy: false });
 });
 
 // the copy kept for a held card feeds the order alone: whether a card hangs under another is read

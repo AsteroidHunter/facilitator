@@ -1623,7 +1623,7 @@
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
   /* a short row: a pinned ticket in the strip above, and a question card in its group that does not wait on the reader
-     (answered, working or settled). it keeps the height it had, 62 percent of the old full row; every other ticket,
+     (answered or settled). it keeps the height it had, 62 percent of the old full row; every other ticket,
      a settled one too, is the full row (--tik-row), and a question card waiting on the reader is full as it was */
   .trow.short{height:calc(var(--ch)*0.072*.62)}
   .tikpane.allpinned .tempty{display:none}

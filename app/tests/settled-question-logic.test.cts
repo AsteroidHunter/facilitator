@@ -179,7 +179,7 @@ test("a settled parent with a green question card under it stands with the green
   const page = logicWith(state, null);
   assert.deepEqual(page.doing(), ["y1", "g1", "s1", "gr-new", "p", "w", "gr-old"],
     "p stands among the green cards by its own time (50), its green question under it, and not in the settled run");
-  assert.deepEqual(page.rows(), { w: [true, true] });
+  assert.deepEqual(page.rows(), { w: [true, false] }, "the green question card is a full row");
 });
 
 test("every kind of group stands where its card does, and a yellow question lifts any group", () => {

@@ -3922,12 +3922,12 @@ function questionRows(pool){
   pool.forEach((b, i) => {
     const parent = kids.get(b.id);
     const next = pool[i + 1];
-    // a question the reader has answered (grey, or green while the agent works on it) is a short row,
-    // as a pinned one, and a settled one, which reads grey, is too; one still waiting on the reader
-    // stays a full ticket
+    // a question answered and not yet taken up by the agent (grey) is a short row, as a pinned
+    // one is, and so is a settled one, which reads grey; one still waiting for an answer stays a
+    // full ticket, and so does one the agent is working on (green), as a green ticket is anywhere
     const state = queueState(b);
     if (parent !== undefined)
-      rows.set(b.id, { last: !next || kids.get(next.id) !== parent, short: state === "queued" || state === "working" });
+      rows.set(b.id, { last: !next || kids.get(next.id) !== parent, short: state === "queued" });
   });
   return rows;
 }

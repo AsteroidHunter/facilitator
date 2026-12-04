@@ -177,9 +177,9 @@ for (const [where, make] of Object.entries(SURFACES)) {
     const [, k1, k2, k3] = pane.children;
     assert.ok(!k1.children[0].classList.contains("short"), "the one waiting on the reader is full size");
     assert.equal(part(k1.children[0], "teng"), null, "and names no agent: no ticket does");
-    for (const [wrap, colour] of [[k2, "queuedc"], [k3, "working"]] as const) {
+    for (const [wrap, colour, short] of [[k2, "queuedc", true], [k3, "working", false]] as const) {
       const row = wrap.children[0];
-      assert.ok(row.classList.contains("short"), "answered: a short row");
+      assert.equal(row.classList.contains("short"), short, short ? "answered and grey: a short row" : "green: a full row, as a green card is anywhere");
       assert.ok(row.classList.contains(colour), "it keeps the colour of its state");
       assert.ok(!row.classList.contains("pinned"), "it is not a pinned row");
       assert.equal(part(row, "teng"), null, "no agent name");
