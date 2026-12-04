@@ -10206,7 +10206,21 @@ function footRun(panel, on, from, to, k, m){
   if (!sentLane(panel)) return;
   const wrap = panel.closest(".pendwrap"), box = wrap && (wrap.closest(".box"));
   const view = box && box.querySelector(".replyview");
-  if (!wrap || !box || !view || box.footRun || !m || !m.moves) return;
+  if (!wrap || !box || !view) return;
+  // a bubble whose run starts while another bubble's run goes on (two pressed in turn, a send cutting
+  // back two open ones): the cut was set for the first run alone, and this one can take the foot
+  // below it, so the cut goes down by as much as this run takes the foot down. a run turned back on
+  // its own bubble stays inside the two ends the cut was set for, and leaves it alone
+  if (box.footRun){
+    const drop = (from - to) / k;
+    if (drop > 0 && wrap.querySelector(".answered.motion")){
+      const cut = parseFloat(view.style.getPropertyValue("--foot-cut")) || 0;
+      view.style.setProperty("--foot-cut", Math.max(0, Math.floor(cut - drop)) + "px");
+    }
+    panel.footBox = box;
+    return;
+  }
+  if (!m || !m.moves) return;
   const band = m.band;
   const low = Math.floor(Math.min(band, band + (to - from) / k));
   wrap.style.setProperty("--foot-air", m.air.toFixed(2) + "px");

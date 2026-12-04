@@ -2053,6 +2053,50 @@ test("a reader at the end of the answer comes down with a cut back, and one high
   landRun(panel);
 });
 
+test("a bubble cut back while another bubble's run goes on takes the cut down with it, and a run turned back on its own bubble leaves the cut alone", () => {
+  // the first bubble opened and the second cut back a frame later: the second's drop took the foot
+  // below the cut the first run had set, and the answer stood cut hard above the strip
+  const { context } = sandbox();
+  const el = fullCard("c1");
+  el.box.classList.add("box");
+  // a Read bubble over a Delivered one, each long enough to be cut to its preview
+  context.syncSent(el, [...LIVE.map(m => ({ text: m.text, stage: "delivered" })),
+    ...LIVE.map(m => ({ text: m.text + " Sent after it.", stage: "sent" }))]);
+  const [a, b] = context.sentPanels(el);
+  assert.ok(a && b, "two bubbles were not drawn");
+  const ca = layOutLong(a, a.answWatch), cb = layOutLong(b, b.answWatch);
+  // each bubble opened stands the foot's top 182px higher (240 against 58)
+  Object.defineProperty(el.pendwrap, "rect", { get: () => ({
+    top: 480 - (a.classList.contains("open") ? 182 : 0) - (b.classList.contains("open") ? 182 : 0), bottom: 700 }) });
+  el.replyview.rect = { top: 100, bottom: 600 };
+  const cut = () => el.replyview.style.getPropertyValue("--foot-cut");
+  b.fire("click", { target: b });
+  landRun(b);
+  el.box.style.setProperty("--boxband", "300px");
+  a.fire("click", { target: a });
+  assert.equal(el.box.classList.contains("footrun"), true, "the first bubble's opening made no run");
+  assert.equal(cut(), "300px", "the opening's cut is not where its run starts");
+  b.fire("click", { target: b });
+  assert.equal(cut(), "118px", "the second bubble's cut back left the cut over its drop");
+  // the first lands while the second still runs: the card stays in the run until the second lands
+  landRun(a);
+  assert.equal(el.box.classList.contains("footrun"), true, "the run ended with a bubble still running");
+  landRun(b);
+  assert.equal(el.box.classList.contains("footrun"), false, "the second bubble's landing left the card in the run");
+  assert.equal(cut(), "");
+  // one bubble on its own, opened and turned back halfway: its cut stays where the opening set it
+  el.box.style.setProperty("--boxband", "300px");
+  b.fire("click", { target: b });
+  assert.equal(cut(), "300px");
+  cb.midRun = 150;
+  b.fire("click", { target: b });
+  assert.equal(cut(), "300px", "a run turned back on its own bubble moved the cut");
+  cb.midRun = null;
+  landRun(b);
+  assert.equal(el.box.classList.contains("footrun"), false);
+  ca.midRun = null;
+});
+
 test("a message the phone has not had confirmed carries its state and its badge, and keeps its block as it lands", () => {
   const { context } = sandbox();
   const el = fullCard("c1");
