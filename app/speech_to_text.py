@@ -813,7 +813,8 @@ class Sessions:
         waited for up to END_WAIT after the pieces before it (up to GAP_WAIT),
         and the session closed; for a holding session, up to HOLD_LAST_WAIT after
         the pieces before it, waited for until none has come for HOLD_END. skip:
-        nothing more comes, the pieces before it are not waited for. An end sent
+        nothing more comes, the pieces before it are not waited for. An end with
+        no audio for a session that has taken none frees it at once (why: skipped). An end sent
         again while the first is still being answered waits for it and is then
         answered from what is kept (_gone)."""
         session = self.open.get(sid)
@@ -824,6 +825,13 @@ class Sessions:
             # the first's, handed out again from what is kept
             await asyncio.shield(session.release)
             return await self._gone(sid, got)
+        # an end that brings no audio, for a session that has taken none and is waiting for none
+        # (skip, or the end is the first piece: an older page's give-up), has nothing to wait for:
+        # the place is free the moment it arrives. The provider's connection, or the wait for the
+        # token under it, is cancelled in the background
+        if not pcm and session.next == 0 and not session.held and (skip or seq == 0):
+            self._drop(session, "skipped")
+            return 200, {"events": [], "done": True}
         # the end runs in a task of its own: a page that hangs up on its end
         # (a frozen link) and sends it again must find it finished, not cut short
         session.release = task = asyncio.ensure_future(self._release(session, seq, pcm, got, skip))

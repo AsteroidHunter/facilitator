@@ -37,6 +37,7 @@ const DRAFTS = {
   cap: "Listening stops after an hour.",
   silence: "Stopped listening after 2 minutes of silence.",
   allowed: "Microphone allowed. Hold again to talk.",
+  early: "The microphone wasn't on yet. Hold a little longer.",
 };
 // the kinds that name the provider, in AssemblyAI's words: the same lines with the name swapped
 const ASSEMBLYAI_DRAFTS = {
@@ -2246,6 +2247,7 @@ test("a stall's 410 for a page that says got brings the events above it, once, a
   } });
   t.start();
   await settle();
+  t.push(3200);
   t.talk.end("release");
   await settle();
   assert.equal(t.talk.state(), "idle");
@@ -3588,6 +3590,7 @@ test("each kind gives its drafted line, on each page", () => {
   assert.deepEqual(both("a-kind-from-later"), [DRAFTS.dropped, DRAFTS.dropped]);
   assert.deepEqual(both("cap"), [DRAFTS.cap, DRAFTS.cap]);
   assert.deepEqual(both("silence"), [DRAFTS.silence, DRAFTS.silence]);
+  assert.deepEqual(both("early"), [DRAFTS.early, DRAFTS.early], "the same words on the Mac and on the phone");
   assert.deepEqual(both("quiet"), [null, null], "a missing or busy microphone says nothing, as before");
   assert.deepEqual(both(""), [null, null]);
   // every line in the table is one of the drafts, character for character, and none is missing
@@ -3681,7 +3684,11 @@ test("a listening that cannot start says why, and the microphone is closed in ev
     assert.equal(s.talk.state(), "idle", name);
     assert.deepEqual(s.notes, lines, name);
     assert.deepEqual(s.steps, ["before", "after"], name + ": the sound setting is put back once");
-    assert.equal(s.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing was listened for");
+    assert.equal(s.mic.closed, over.mic ? 0 : 1, name + ": the microphone is closed");
+    assert.equal(s.board.urls().filter((u: string) => u.startsWith("/speech/audio")).length, 0, name + ": no audio went");
+    if (over.mic) assert.equal(s.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing was listened for");
+    // a refused start is answered after the microphone opened, which listens as it opens: it is let go of
+    else assert.equal(s.compose.faint().at(-1), null, name + ": and the listening is over");
   }
 });
 
@@ -3859,8 +3866,9 @@ test("the microphone allowed after the question ended the hold listens to nothin
   for (const [platform, by] of [["phone", "box"], ["phone", "space"], ["mac", "space"], ["mac", "paperclip"]]) {
     for (const wait of [1000, D.OPEN_MS + 5000]) {
       const name = platform + ", " + by + ", allowed " + wait + " ms after the hold ended";
-      // the line is for a microphone that took as long as a question does (ASK_MS); one quicker had no question
-      const said = wait >= D.ASK_MS ? [DRAFTS.allowed] : [];
+      // the line is for a microphone that took as long as a question does (ASK_MS); one quicker had no
+      // question, and a hold let go before it opened says so
+      const said = wait >= D.ASK_MS ? [DRAFTS.allowed] : [DRAFTS.early];
       const page = askingPage({ platform,
         reply: (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [{ kind: "update", text: "so the", n: 1 }] } } : undefined) });
       page.wiring.setOn(true);
@@ -3971,7 +3979,7 @@ test("a Space held through the question types nothing however long it is held, a
   }
 });
 
-test("a hold that ended while the microphone opened with no question up listened for nothing and says nothing", async () => {
+test("a hold that ended while the microphone opened with no question up listened for nothing and says it was let go too soon", async () => {
   for (const by of ["space", "box"]) {
     // the browser said it would not ask, and the window kept its focus
     const page = askingPage({ platform: "phone", permission: "granted" });
@@ -3988,7 +3996,7 @@ test("a hold that ended while the microphone opened with no question up listened
     assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, by + ": nothing was listened for");
     assert.ok(page.audio.tracks.every((t: any) => t.stopped), by + ": the microphone is closed at once");
     assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), by + ": the session the board opened is closed");
-    assert.deepEqual(page.notes, [], by);
+    assert.deepEqual(page.notes, [DRAFTS.early], by);
   }
   // a question that was up, given up on for a hidden page before it was answered
   const hidden = askingPage({ platform: "phone" });
@@ -4138,15 +4146,16 @@ test("a hold let go before its microphone opens closes the microphone as it arri
     assert.ok(!page.clip.classList.contains("rec"), name + ": no record button");
     assert.deepEqual(page.audio.heard.sounds.map(cueKind), [], name + ": no sound");
     assert.equal(page.compose.faint().filter((w: any) => w !== null).length, 0, name + ": nothing listened for");
-    assert.deepEqual(page.notes, [], name + ": nothing to say of a microphone that opened as quickly as an Allow does");
+    assert.deepEqual(page.notes, [DRAFTS.early], name + ": a microphone that opened as quickly as an Allow does was not on when the hold ended: one line says so");
     assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 0, name + ": the board's session has not come");
-    // the board's session comes, and is closed unused
+    // the board's session comes, and is closed unused, with skip
     session.resolve({ status: 200, data: { session: "s1" } });
     await settle();
-    assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 1, name + ": the session is closed");
+    const ends = page.board.urls().filter((u: string) => u.startsWith("/speech/end"));
+    assert.deepEqual(ends, ["/speech/end?session=s1&seq=0&skip=1"], name + ": the session is closed, with skip");
     assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/audio")).length, 0, name + ": no audio goes");
     assert.deepEqual(m.steps, ["before", "after"], name + ": and nothing more is touched");
-    assert.deepEqual(page.notes, [], name);
+    assert.deepEqual(page.notes, [DRAFTS.early], name + ": and still one line");
   }
 });
 
@@ -4154,7 +4163,7 @@ test("the line that the microphone is allowed comes only when the question ended
   for (const [platform, by] of HOLDS) {
     const name = platform + ", " + by;
     // the microphone's wait, and what is said: a microphone quicker than the question can be answered is not one
-    for (const [wait, said] of [[D.ASK_MS - 1, []], [D.ASK_MS, [DRAFTS.allowed]], [D.OPEN_MS + 30000, [DRAFTS.allowed]]] as [number, string[]][]) {
+    for (const [wait, said] of [[D.ASK_MS - 1, [DRAFTS.early]], [D.ASK_MS, [DRAFTS.allowed]], [D.OPEN_MS + 30000, [DRAFTS.allowed]]] as [number, string[]][]) {
       const page = askingPage({ platform });
       page.wiring.setOn(true);
       questionEndsTheHold(page, by);
@@ -4203,6 +4212,8 @@ test("the line that the microphone is allowed comes only when the question ended
     await settle();
     assert.equal(page.compose.faint().at(-1), "", platform + ", " + by + ": listens");
     assert.deepEqual(page.notes, [], platform + ", " + by + ": nothing is said");
+    page.frame();
+    await settle();
     page.letGo(by);
     await settle();
     assert.deepEqual(page.notes, [], platform + ", " + by + ": nor when it is let go");
@@ -6098,7 +6109,7 @@ test("the Allow of a hold the browser's question ended plays nothing, and the ne
   assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"], "off as it is let go");
 });
 
-test("nothing plays for a microphone refused, a missing key, a board out of reach, or a hold that ended before it listened", async () => {
+test("nothing plays for a microphone refused or a hold that ended before it listened, and a start refused after the microphone opened plays on and then off", async () => {
   const refuse = (name: string) => async () => { const e = new Error("no"); e.name = name; throw e; };
   const cases: [string, any][] = [
     ["two already listening", { reply: (u: string) => (u.startsWith("/speech/start") ? { status: 429, data: { kind: "busy" } } : undefined) }],
@@ -6115,7 +6126,9 @@ test("nothing plays for a microphone refused, a missing key, a board out of reac
     s.clock.advance(D.END_MS * 2);
     await settle();
     assert.equal(s.talk.state(), "idle", name);
-    assert.deepEqual(s.cues, [], name);
+    // the microphone listens as it opens, before the board's answer: a refusal that comes after it ends that
+    // listening, which the off sound says
+    assert.deepEqual(s.cues, over.mic ? [] : ["on", "off"], name);
   }
   // the hold let go of while the microphone was still opening, with no question up
   const gate = deferred();
@@ -9040,4 +9053,407 @@ test("a Space trail begun by a press is open only once a hold takes it, and shut
   assert.equal(trail.adopt(), null);
   trail.shut(mine!);
   assert.equal(trail.open(), 0);
+});
+
+// ---- a press records as soon as its microphone opens, and a failed press frees its place -------
+// The board's go (its answer to /speech/start) and the microphone's answer are two answers on the
+// same press, in either order, each dealt with where the press is as it lands. What is heard before
+// the go is kept and goes once the go has come, in order from number 0; a press that will not listen
+// is ended with skip as soon as the page knows its session; the wait for the go is bounded; and each
+// failed press says one line.
+
+// a press whose go and microphone a test answers by hand, in the order it likes; the board's other
+// answers are `over.reply`'s. The microphone's frames come from `frame`, each filled with a value
+function gated(over: any = {}) {
+  const go = deferred(), gate = deferred(), reports: any[] = [];
+  const takes: ((pcm: Int16Array, level: number) => void)[] = [];
+  const mic: any = { closed: 0, frames(fn: any) { takes.push(fn); }, close() { mic.closed++; } };
+  const s: any = oneSession({ ...over, mic: () => gate.promise, report: (r: any) => reports.push(r),
+    reply: (u: string, e: any) => (u.startsWith("/speech/start") ? go.promise : over.reply ? over.reply(u, e) : undefined) });
+  return { s, mic, reports,
+    frame: (n = 1600, value = 1) => { for (const take of takes.slice(-1)) take(new Int16Array(n).fill(value), 0.2); },
+    ok: (extra: any = {}) => go.resolve({ status: 200, data: { session: "s1", hold: 120, ...extra } }),
+    answer: (answer: any) => go.resolve(answer),
+    opens: () => gate.resolve(mic),
+    refuses: (name: string) => { const e = new Error("no"); e.name = name; gate.reject(e); } };
+}
+const endsOf = (s: any) => s.board.urls().filter((u: string) => u.startsWith("/speech/end"));
+const audiosOf = (s: any) => s.board.asked.filter((e: any) => e.url.startsWith("/speech/audio"));
+const firstsOf = (body: ArrayBuffer) => [...new Int16Array(body)].filter((n, i, all) => i === 0 || all[i - 1] !== n);
+
+test("the microphone before the go: the press records at the microphone, and what it heard goes in order from 0 once the go has come", async () => {
+  const g = gated({ reply: (u: string) => (audioSeq(u, 0) ? { status: 200, data: { events: [{ kind: "final", text: "Hello there.", n: 1 }] } } : undefined) });
+  g.s.start();
+  await settle();
+  g.opens();
+  await settle();
+  assert.equal(g.s.talk.state(), "listening", "listening at the microphone");
+  assert.deepEqual(g.s.cues, ["on"], "the on sound at the microphone");
+  assert.equal(g.s.compose.faint().at(-1), "");
+  g.frame(1600, 1);
+  g.frame(1600, 2);
+  g.s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audiosOf(g.s).length, 0, "nothing posts before the go");
+  g.ok();
+  await settle();
+  const posts = audiosOf(g.s);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, "/speech/audio?session=s1&got=0&seq=0", "numbered from 0");
+  assert.deepEqual(firstsOf(posts[0].body), [1, 2], "what was heard goes in order");
+  g.frame(1600, 3);
+  g.s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.deepEqual(audiosOf(g.s).map((e: any) => firstsOf(e.body)), [[1, 2], [3]], "then the live audio");
+  g.s.talk.end("release");
+  await settle();
+  assert.equal(g.s.talk.state(), "idle");
+  assert.deepEqual(g.s.compose.words(), ["Hello there."], "the words land");
+  assert.deepEqual(g.s.notes, []);
+  assert.equal(g.reports[0].end, "sent");
+});
+
+test("the microphone before the go, with Opus: what was kept is fed to the encoder after its warm-up and before any live frame", async () => {
+  const fake = fakeOpus();
+  const g = gated({ opus: fake, reply: (u: string) => (u.startsWith("/speech/audio") || u.startsWith("/speech/end") ? undefined : undefined) });
+  assert.equal(await g.s.opus.check(), true);
+  g.s.start();
+  await settle();
+  g.opens();
+  await settle();
+  g.frame(3200);                     // 200 ms: 10 packets
+  g.frame(3200);
+  g.s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audiosOf(g.s).length, 0, "nothing posts before the go");
+  g.ok({ audio: "opus" });
+  await settle();
+  const encoder = fake.made[1];
+  assert.equal(encoder.emitted.length, 5 + 20, "the warm-up's packets, then the kept audio's");
+  g.frame(1600);                     // a live frame, after the kept audio
+  g.s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(encoder.emitted.length, 5 + 20 + 5);
+  const posts = opusAudioPosts(g.s.board);
+  assert.deepEqual(posts.flatMap((p: any) => packetsOf(p.body)), packetList(encoder.emitted), "every packet, oldest first, none out of order");
+  assert.equal(posts[0].url, "/speech/audio?session=s1&got=0&seq=0");
+  g.s.talk.end("release");
+  await settle();
+  assert.equal(g.s.talk.state(), "idle");
+  assert.equal(g.reports[0].end, "sent");
+});
+
+test("let go after the microphone opened and before the go: the ring turns, and at the go the rest and the end post, the end without skip", async () => {
+  const g = gated({ reply: (u: string) => (u.startsWith("/speech/end") ? { status: 200, data: { events: [{ kind: "final", text: "All of it.", n: 1 }], done: true } } : undefined) });
+  g.s.start();
+  await settle();
+  g.opens();
+  await settle();
+  g.frame(1600, 7);
+  g.s.talk.end("release");
+  await settle();
+  assert.equal(g.s.talk.state(), "ending");
+  assert.equal(g.s.looks.at(-1), "coming", "the ring turns");
+  assert.equal(g.mic.closed, 1, "the microphone closed at the end of the hold");
+  assert.equal(audiosOf(g.s).length + endsOf(g.s).length, 0, "nothing posts before the go");
+  g.ok();
+  await settle();
+  assert.equal(g.s.talk.state(), "idle");
+  const ends = g.s.board.asked.filter((e: any) => e.url.startsWith("/speech/end"));
+  assert.equal(ends.length, 1);
+  assert.equal(ends[0].url, "/speech/end?session=s1&got=0&seq=0", "the end goes without skip");
+  assert.deepEqual(firstsOf(ends[0].body), [7], "carrying what was heard");
+  assert.deepEqual(g.s.compose.words(), ["All of it."]);
+  assert.equal(g.s.looks.at(-1), null);
+});
+
+test("a go refused after the microphone opened: the microphone closes, the off sound plays, the kind's one line shows, nothing posts, and the report says error", async () => {
+  const cases: [string, any, string][] = [
+    ["busy", { status: 429, data: { kind: "busy" } }, DRAFTS.busy],
+    ["no-key", { status: 409, data: { kind: "no-key" } }, DRAFTS.noKey],
+    ["no-app", { status: 503, data: { kind: "no-app" } }, DRAFTS.noApp],
+    ["unreachable", { status: 502, data: { kind: "unreachable" } }, DRAFTS.unreachable],
+  ];
+  for (const [kind, answer, line] of cases) {
+    const g = gated();
+    g.s.start();
+    await settle();
+    g.opens();
+    await settle();
+    g.frame();
+    g.answer(answer);
+    await settle();
+    assert.equal(g.s.talk.state(), "idle", kind);
+    assert.equal(g.mic.closed, 1, kind + ": the microphone closed");
+    assert.deepEqual(g.s.cues, ["on", "off"], kind + ": the off sound plays");
+    assert.equal(g.s.compose.faint().at(-1), null, kind + ": the record state goes");
+    assert.deepEqual(g.s.notes, [line], kind + ": one line");
+    assert.equal(audiosOf(g.s).length + endsOf(g.s).length, 0, kind + ": nothing posts");
+    assert.equal(g.reports.length, 1, kind);
+    assert.equal(g.reports[0].end, "error", kind);
+    assert.equal(g.reports[0].kind, kind, kind);
+  }
+});
+
+test("no go within OFFLINE_MS closes the press with the offline line on both pages, a new hold can start, and the late go's session is ended with skip", async () => {
+  for (const [platform, line] of [["phone", DRAFTS.offlinePhone], ["mac", DRAFTS.offlineMac]]) {
+    const g = gated({ platform });
+    g.s.start();
+    await settle();
+    g.opens();
+    await settle();
+    g.frame();
+    g.s.clock.advance(D.OFFLINE_MS - 1);
+    await settle();
+    assert.equal(g.s.talk.state(), "listening", platform + ": not before OFFLINE_MS");
+    g.s.clock.advance(1);
+    await settle();
+    assert.equal(g.s.talk.state(), "idle", platform);
+    assert.deepEqual(g.s.notes, [line], platform);
+    assert.equal(g.mic.closed, 1, platform);
+    assert.equal(g.reports[0].end, "error", platform);
+    assert.equal(g.reports[0].kind, "offline", platform);
+    // a new hold starts right after
+    g.s.start();
+    await settle();
+    // the stand-in's microphone is already open, so the new press listens at once
+    assert.equal(g.s.talk.state(), "listening", platform + ": a new hold can start");
+    assert.equal(startUrls(g.s.board).length, 2, platform);
+    // the late answer of the first start is ended, with skip: nothing was sent to it
+    g.ok();
+    await settle();
+    assert.deepEqual(endsOf(g.s), ["/speech/end?session=s1&seq=0&skip=1"], platform);
+  }
+});
+
+test("let go before the microphone with no question: the press is over as the microphone arrives, before the go, with the early line once", async () => {
+  const g = gated({ platform: "phone" });
+  g.s.start();
+  g.s.clock.advance(100);
+  g.s.talk.end("release");
+  await settle();
+  g.s.clock.advance(200);
+  g.opens();
+  await settle();
+  assert.equal(g.s.talk.state(), "idle", "idle before the go");
+  assert.equal(g.mic.closed, 1);
+  assert.deepEqual(g.s.notes, [DRAFTS.early], "the early line, once");
+  assert.deepEqual(g.s.cues, [], "no sound plays");
+  assert.equal(g.s.compose.faint().filter((w: any) => w !== null).length, 0);
+  assert.equal(g.reports[0].end, "early");
+  assert.equal(endsOf(g.s).length, 0, "no session yet");
+  g.ok();
+  await settle();
+  assert.deepEqual(endsOf(g.s), ["/speech/end?session=s1&seq=0&skip=1"], "the late go is ended with skip at once");
+  assert.deepEqual(g.s.notes, [DRAFTS.early], "still one line");
+});
+
+test("let go before the microphone with the question up: the go's session is ended with skip as soon as the go comes, the Allow closes the microphone, and the allowed line shows once", async () => {
+  const g = gated({ platform: "phone" });
+  g.s.start();
+  g.s.clock.advance(200);
+  g.s.talk.end("release");
+  await settle();
+  g.s.clock.advance(100);
+  g.ok();
+  await settle();
+  assert.deepEqual(endsOf(g.s), ["/speech/end?session=s1&got=0&seq=0&skip=1"], "ended with skip while the question is still up");
+  assert.equal(g.s.talk.state(), "ending", "the question is waited for");
+  assert.deepEqual(g.s.notes, []);
+  g.s.clock.advance(D.OPEN_MS + 5000);
+  await settle();
+  g.opens();
+  await settle();
+  assert.equal(g.s.talk.state(), "idle");
+  assert.equal(g.mic.closed, 1, "the Allow's microphone closed as it arrived");
+  assert.deepEqual(g.s.notes, [DRAFTS.allowed], "the allowed line, once");
+  assert.equal(endsOf(g.s).length, 1, "and no second end");
+  assert.deepEqual(g.s.cues, []);
+});
+
+// a Space hold on the phone page whose microphone opens `wait` ms after the hold began
+async function spaceHoldAt(over: any, wait: number) {
+  const page = askingPage({ reply: holdOk, ...over });
+  page.wiring.setOn(true);
+  spaceDown(page);
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.clock.advance(wait);
+  page.allow();
+  await settle();
+  const listens = listening(page);
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  spaceUp(page);
+  await settle();
+  page.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  return { page, listens, report: reportOf(page) };
+}
+
+test("a phone Space hold whose microphone takes 1.5 s: granted records, prompt ends at the Allow, unknown follows ASK_MS; the Mac and the narrow view ignore the browser", async () => {
+  const wait = 1500;
+  const granted = await spaceHoldAt({ platform: "phone", permission: "granted" }, wait);
+  assert.equal(granted.listens, true, "granted: the hold records");
+  assert.equal(granted.report.by, "release");
+  assert.equal(granted.report.end, "sent");
+  assert.deepEqual(granted.page.notes, []);
+  const prompt = await spaceHoldAt({ platform: "phone", permission: "prompt" }, wait);
+  assert.equal(prompt.listens, false, "prompt: the question met the hold");
+  assert.equal(prompt.report.by, "question");
+  assert.equal(prompt.report.end, "asked");
+  assert.deepEqual(prompt.page.notes, [DRAFTS.allowed]);
+  const unknown = await spaceHoldAt({ platform: "phone", permissions: null }, wait);
+  assert.equal(unknown.listens, false, "a browser that cannot say follows ASK_MS");
+  assert.equal(unknown.report.by, "question");
+  const quick = await spaceHoldAt({ platform: "phone", permission: "prompt" }, D.ASK_MS - 100);
+  assert.equal(quick.listens, true, "under ASK_MS the hold records, whatever the browser says");
+  // the Mac's own Space, and the Mac's narrow view (the phone page in the app, device app)
+  const mac = await spaceHoldAt({ platform: "mac", permission: "prompt" }, wait);
+  assert.equal(mac.listens, true, "the Mac's Space is held through a slow microphone");
+  assert.equal(mac.report.end, "sent");
+  const narrow = await spaceHoldAt({ platform: "phone", permission: "granted", hooks: { device: "app" } }, wait);
+  assert.equal(narrow.listens, false, "the narrow view keeps the time rule: the browser's answer is not asked");
+  assert.equal(narrow.report.by, "question");
+  assert.equal(narrow.report.device, "app");
+});
+
+test("each failed press says exactly one line, and a hold ended by another key, another card or the page being hidden says none", async () => {
+  type Case = [string, (g: any) => Promise<void>, string[], any?];
+  const pass = async (g: any, ms = 100) => { g.s.clock.advance(ms); await settle(); };
+  const cases: Case[] = [
+    ["a hold let go before the microphone", async g => { await pass(g); g.s.talk.end("release"); await settle(); g.opens(); await settle(); g.ok(); await settle(); }, [DRAFTS.early]],
+    ["a listening let go with no sound at all", async g => { g.opens(); await settle(); g.ok(); await settle(); g.s.talk.end("release"); await settle(); }, [DRAFTS.early]],
+    ["a listening let go with no sound, before the go", async g => { g.opens(); await settle(); g.s.talk.end("release"); await settle(); g.ok(); await settle(); }, [DRAFTS.early]],
+    ["the microphone refused", async g => { g.refuses("NotAllowedError"); await settle(); g.ok(); await settle(); }, [DRAFTS.blockedPhone]],
+    ["the go refused before the microphone", async g => { g.answer({ status: 429, data: { kind: "busy" } }); await settle(); g.opens(); await settle(); }, [DRAFTS.busy]],
+    ["the go refused after the microphone", async g => { g.opens(); await settle(); g.frame(); g.answer({ status: 409, data: { kind: "no-key" } }); await settle(); }, [DRAFTS.noKey]],
+    ["no go", async g => { g.opens(); await settle(); g.frame(); await pass(g, D.OFFLINE_MS); }, [DRAFTS.offlinePhone]],
+    ["a hold ended by another key", async g => { await pass(g); g.s.talk.end("key"); await settle(); g.opens(); await settle(); g.ok(); await settle(); }, []],
+    ["a hold ended by another card", async g => { g.opens(); await settle(); g.ok(); await settle(); g.frame(); g.s.talk.end("card"); await settle(); }, []],
+    ["the page hidden before the microphone", async g => { await pass(g); g.s.talk.end("hidden"); await settle(); g.opens(); await settle(); g.ok(); await settle(); }, []],
+    ["the page hidden while it listens", async g => { g.opens(); await settle(); g.ok(); await settle(); g.frame(); g.s.talk.end("hidden"); await settle(); }, []],
+    ["a hold that sent sound and ended well", async g => { g.opens(); await settle(); g.ok(); await settle(); g.frame(); g.s.talk.end("release"); await settle(); }, []],
+  ];
+  for (const [name, run, lines] of cases) {
+    const g = gated({ platform: "phone" });
+    g.s.start();
+    await run(g);
+    g.s.clock.advance(D.END_MS * 2);
+    await settle();
+    assert.equal(g.s.talk.state(), "idle", name);
+    assert.deepEqual(g.s.notes, lines, name);
+  }
+});
+
+test("every end for a press that sent no audio carries skip, the given-up branch's included", async () => {
+  const sessionEnds = (g: any) => endsOf(g.s);
+  // given up on after OFFLINE_MS, the go coming late
+  const late = gated();
+  late.s.start();
+  await settle();
+  late.opens();
+  await settle();
+  late.s.clock.advance(D.OFFLINE_MS);
+  await settle();
+  late.ok();
+  await settle();
+  assert.ok(sessionEnds(late).length === 1 && sessionEnds(late)[0].endsWith("&skip=1"), "the late go: " + sessionEnds(late));
+  // the go coming first, the hold let go before the microphone
+  const first = gated();
+  first.s.start();
+  first.ok();
+  await settle();
+  first.s.talk.end("release");
+  await settle();
+  assert.ok(sessionEnds(first).length === 1 && sessionEnds(first)[0].endsWith("&skip=1"), "released before the microphone: " + sessionEnds(first));
+  first.opens();
+  await settle();
+  assert.equal(sessionEnds(first).length, 1, "ended once");
+  // the microphone refused after the go
+  const refused = gated();
+  refused.s.start();
+  refused.ok();
+  await settle();
+  refused.refuses("NotFoundError");
+  await settle();
+  assert.ok(sessionEnds(refused).length === 1 && sessionEnds(refused)[0].endsWith("&skip=1"), "microphone refused: " + sessionEnds(refused));
+  // an end after a listening that sent audio is the end's own, without skip
+  const sent = gated();
+  sent.s.start();
+  sent.ok();
+  await settle();
+  sent.opens();
+  await settle();
+  sent.frame();
+  sent.s.clock.advance(D.PIECE_MS);
+  await settle();
+  sent.s.talk.end("release");
+  await settle();
+  assert.ok(sessionEnds(sent).length === 1 && !sessionEnds(sent)[0].includes("skip"), "sent audio: " + sessionEnds(sent));
+});
+
+test("the record button's ring turns for a go that is late, from STUCK_MS after the microphone opened", async () => {
+  const g = gated();
+  g.s.start();
+  await settle();
+  g.s.clock.advance(300);
+  g.opens();
+  await settle();
+  g.frame();
+  g.s.clock.advance(D.STUCK_MS - D.PIECE_MS);
+  await settle();
+  assert.ok(!g.s.looks.includes("stuck"), "not before STUCK_MS");
+  // the next look of the page's pump after STUCK_MS
+  g.s.clock.advance(D.PIECE_MS * 2);
+  await settle();
+  assert.equal(g.s.looks.at(-1), "stuck", "the ring turns");
+  g.ok();
+  await settle();
+  assert.equal(g.s.looks.at(-1), null, "and goes when the go comes");
+  assert.equal(g.s.talk.state(), "listening");
+  assert.equal(audiosOf(g.s).length, 1, "what waited went");
+});
+
+test("every order of release, microphone and go leaves no microphone open, no press unclosed, at most one line and at most one end", async () => {
+  const events = ["release", "mic", "go"];
+  const orders: string[][] = [];
+  const permute = (rest: string[], done: string[]) => {
+    if (!rest.length) { orders.push(done); return; }
+    for (const e of rest) permute(rest.filter(x => x !== e), [...done, e]);
+  };
+  permute(events, []);
+  assert.equal(orders.length, 6);
+  for (const goes of ["ok", "busy", "late"]) {
+    for (const withAudio of [false, true]) {
+      for (const order of orders) {
+        const name = order.join(" > ") + ", go " + goes + (withAudio ? ", audio" : "");
+        const g = gated({ platform: "phone" });
+        g.s.start();
+        for (const e of order) {
+          g.s.clock.advance(150);
+          if (e === "release") g.s.talk.end("release");
+          else if (e === "mic") { g.opens(); await settle(); if (withAudio) g.frame(); }
+          else if (goes === "ok") g.ok();
+          else if (goes === "busy") g.answer({ status: 429, data: { kind: "busy" } });
+          await settle();
+        }
+        // the go that never came before the give-up
+        g.s.clock.advance(D.OFFLINE_MS + D.END_MS);
+        await settle();
+        if (goes === "late") { g.ok(); await settle(); }
+        g.s.clock.advance(D.END_MS * 2);
+        await settle();
+        assert.equal(g.s.talk.state(), "idle", name + ": the press is closed");
+        const opened = order.includes("mic") ? 1 : 0;
+        assert.equal(g.mic.closed, opened, name + ": no microphone left open");
+        assert.ok(g.s.notes.length <= 1, name + ": at most one line: " + JSON.stringify(g.s.notes));
+        assert.deepEqual(g.s.steps, ["before", "after"], name);
+        const ends = endsOf(g.s);
+        assert.ok(ends.length <= 1, name + ": at most one end per session: " + JSON.stringify(ends));
+        assert.ok(g.reports.length === 1, name + ": one report");
+      }
+    }
+  }
 });

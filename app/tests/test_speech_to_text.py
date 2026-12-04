@@ -1085,9 +1085,11 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.piece(sid, 0, tone(1, 1920))
         self.end(sid, 1)
         self.assertEqual(self.b.assembly.sessions[-1]["chunks"], [1920])
-        # none heard at all: only the two messages
+        # none heard at all: only the two messages (an empty piece before the end, since an end that is
+        # the first thing a session gets is freed without the provider's last words)
         sid = self.start()
-        self.end(sid, 0)
+        self.piece(sid, 0, b"")
+        self.end(sid, 1)
         self.assertEqual(self.b.assembly.sessions[-1]["chunks"], [])
         self.assertEqual(self.b.assembly.sessions[-1]["texts"], [{"type": "ForceEndpoint"}, {"type": "Terminate"}])
 
@@ -2171,6 +2173,65 @@ class Holds(unittest.TestCase):
             if hold:
                 self.assertEqual(self.ends(notes)[-1]["skipped"], 1)
                 self.assertEqual(self.ends(notes)[-1]["gap_ms"], 0)
+
+    def test_an_end_with_skip_and_no_audio_on_a_session_that_took_none_frees_its_place_at_once(self):
+        # a provider whose last words take five seconds: nothing waits for them, since nothing was heard
+        async def body(sessions, provider, sid, advance):
+            began = asyncio.get_running_loop().time()
+            answer = await sessions.end(sid, 0, b"", skip=True)
+            took = asyncio.get_running_loop().time() - began
+            gone = sid in sessions.open
+            again, busy = sessions.start(provider, TOKEN_SOURCE, "m1", hold=True)
+            return answer, took, gone, again, busy
+        for hold in (True, False):
+            (answer, took, still_open, again, busy), notes = self.run_hold(body, delay=5.0, hold=hold, most=1)
+            self.assertEqual(answer, (200, {"events": [], "done": True}), hold)
+            self.assertLess(took, 1.0, hold)
+            self.assertFalse(still_open, hold)
+            self.assertIsNotNone(again, "a start right after is not busy")
+            self.assertIsNone(busy)
+            first = self.ends(notes)[0]
+            self.assertEqual((first["why"], first["bytes"]), ("skipped", 0), hold)
+
+    def test_an_older_pages_give_up_end_at_seq_0_with_no_body_and_no_skip_is_freed_the_same_way(self):
+        async def body(sessions, provider, sid, advance):
+            answer = await sessions.end(sid, 0, b"")
+            again, busy = sessions.start(provider, TOKEN_SOURCE, "m1", hold=True)
+            return answer, sid in sessions.open, again, busy
+        (answer, still_open, again, busy), notes = self.run_hold(body, delay=5.0, most=1)
+        self.assertEqual(answer, (200, {"events": [], "done": True}))
+        self.assertFalse(still_open)
+        self.assertIsNotNone(again)
+        self.assertEqual(self.ends(notes)[0]["why"], "skipped")
+
+    def test_an_end_with_skip_on_a_session_that_took_audio_still_waits_for_the_providers_last_words(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            began = asyncio.get_running_loop().time()
+            answer = await sessions.end(sid, 1, b"", skip=True)
+            return answer, asyncio.get_running_loop().time() - began
+        (answer, took), notes = self.run_hold(body, last=[("final", "The last.")], delay=0.5)
+        self.assertEqual(answer[0], 200)
+        self.assertEqual([e["text"] for e in answer[1]["events"]], ["The last."])
+        self.assertGreaterEqual(took, 0.4)
+        self.assertEqual(self.ends(notes)[0]["why"], "released")
+
+    def test_the_presses_of_a_phone_that_sent_no_audio_leave_the_second_place_free(self):
+        # two presses that never sent a byte (the page's skip ends) and a third that is not refused,
+        # with a provider that takes five seconds to finish, as the board's log showed on Dec 3
+        async def body(sessions, provider, sid, advance):
+            second, _ = sessions.start(provider, TOKEN_SOURCE, "m1", hold=True)
+            began = asyncio.get_running_loop().time()
+            first_end = await sessions.end(sid, 0, b"", skip=True)
+            second_end = await sessions.end(second, 0, b"", skip=True)
+            third, busy = sessions.start(provider, TOKEN_SOURCE, "m1", hold=True)
+            return first_end, second_end, third, busy, asyncio.get_running_loop().time() - began
+        (first_end, second_end, third, busy, took), notes = self.run_hold(body, delay=5.0, most=2)
+        self.assertEqual((first_end[0], second_end[0]), (200, 200))
+        self.assertIsNotNone(third)
+        self.assertIsNone(busy)
+        self.assertLess(took, 1.0)
+        self.assertEqual([f["why"] for f in self.ends(notes)][:2], ["skipped", "skipped"])
 
     def test_a_holding_sessions_words_are_kept_for_hold_end_not_for_the_keep(self):
         async def body(sessions, provider, sid, advance):
