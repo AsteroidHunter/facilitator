@@ -1665,7 +1665,10 @@ Endpoints:
                                session the board ended for want of audio, the
                                410 above. skip=1, which a page sends when it
                                has given up, says nothing more comes: the
-                               pieces before it are not waited for. For a page
+                               pieces before it are not waited for. An end with
+                               no audio, for a session that has taken none and
+                               waits for none (skip=1, or seq 0), frees its
+                               place at once: {events: [], done: true}. For a page
                                that says got, the events of the answer are kept
                                30 s (120 s for a holding session) in memory, and
                                an end sent again (its answer was lost) is
