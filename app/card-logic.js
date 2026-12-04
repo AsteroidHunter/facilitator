@@ -5960,14 +5960,33 @@ function armSeatEnd(seat){
   }
   if (typeof MutationObserver === "function")
     new MutationObserver(records => {
-      for (const one of records) if (one.type === "childList" && one.addedNodes.length){
-        seat.endStuck = true;
-        if (kids) for (const node of Array.from(one.addedNodes)) if (node.nodeType === 1) kids.observe(node);
+      // only a bubble or the sign put in the seat itself takes it back to its end: the words
+      // changing inside one (the sign's symbol turns several times a second) leave a finger's
+      // place alone. an element put in anywhere may grow for a moment, so the end is held then;
+      // a letter changing never grows anything
+      let came = false, grew = false;
+      for (const one of records){
+        if (one.type !== "childList") continue;
+        const own = one.target === seat;
+        for (const node of Array.from(one.addedNodes)) if (node.nodeType === 1){
+          grew = true;
+          if (own){ came = true; if (kids) kids.observe(node); }
+        }
+        if (own && kids) for (const node of Array.from(one.removedNodes)) if (node.nodeType === 1) kids.unobserve(node);
       }
-      if (records.some(one => one.type === "childList" && one.addedNodes.length)) followEnd(seat);
+      if (came) seat.endStuck = true;
+      if (grew) followEnd(seat);
       read();
     }).observe(seat, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   read();
+}
+// a send's own bubble has just been put in the seat: the seat stands at its end in the same task,
+// before the flight reads where the bubbles stand, so the ones already there glide up from where
+// they stood rather than jumping when the observers catch up
+function seatToEnd(seat){
+  if (!seat || !seat.endArmed) return;
+  seat.endStuck = true;
+  seatEnd(seat);
 }
 // a bubble that arrives grows and moves for a moment (its margin and its rise are animated, which
 // no observer reports): the seat holds its end frame by frame until they have settled
@@ -7662,6 +7681,8 @@ function armSentMotion(el){
     play(){
       if (done || played) return;
       played = true;
+      // a seat too small for its bubbles stands at its end with the new one in it first
+      seatToEnd(el.sentwrap);
       // the bubble the new words stand in, which was not standing before
       const bubbles = sentPanels(el);
       const fresh = bubbles.flatMap(sentRows).filter(row => !rows.has(row));

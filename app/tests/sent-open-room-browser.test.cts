@@ -91,7 +91,7 @@ async function read(id: string, agent: string) {
     // a card of an earlier set that still has words waiting is handed first: it is answered and the wait goes on
     if (got.box !== id) { await reply(got.box, "Answered."); continue; }
     claimed.add(id);
-    return;
+    return got.ack as string;   // the claim's receipt, which lets the agent say it is writing
   }
   throw new Error("the lane was never handed " + id);
 }
@@ -499,5 +499,113 @@ test("on the phone with the keyboard up the waiting messages scroll in their sea
     await tab.page.evaluate(() => (window as any).__keyboard.set(null));
     await settle(1500);
     assert.equal((await look()).scrolls, false, "the seat still scrolls after the keyboard is down");
+  } finally { await tab.page.close(); }
+});
+
+// a card with an answer, a message the lane's agent has read and one delivered after it, as the phone showed them
+// over the keyboard, and the receipt of the claim on it, which lets the agent say it is writing
+async function twoWaiting() {
+  for (const id of claimed) await reply(id, "Answered.");
+  claimed.clear();
+  await clearLane();
+  const id = await create("Modernized music widget");
+  await reply(id, "The widget shows the cover, the song and the artist on one row, with play and skip beside them.");
+  await send(id, "Also, have another subagent on a nested card draw how the clock could look on the phone and on the " +
+    "Mac, with a few kinds of covers and controls, and give me sliders for the sizes.");
+  const ack = await read(id, "opus");
+  await send(id, "On a second nested card tell me: can agents dim the lights or the screen for me while I read, and " +
+    "what would that take on the Mac and the phone?");
+  return { id, ack };
+}
+// the phone with the card's typing row taking the caret and the keyboard up, its seat too short for both messages
+async function keyboardUp(page: any, id: string) {
+  await page.evaluate((cardId: string) => {
+    (document.querySelector(`#box-${cardId} .compose textarea`) as HTMLElement).focus();
+    (window as any).__keyboard.set(340);
+  }, id);
+  await until(page, (cardId: string) => !!document.querySelector(`#box-${cardId} .sentwrap.scrolls`),
+    "the seat to scroll with the keyboard up", 15000, id);
+  await settle(1500);
+}
+
+test("on the phone a place the seat was scrolled to holds while the agent's sign turns under the newest message", async () => {
+  const { id, ack } = await twoWaiting();
+  let writing = true;
+  const words = (async () => {
+    while (writing) { await call("agent", "POST", `/agent-typing?box=${id}&claim=${ack}`); await settle(700); }
+  })();
+  const tab = await open(`/m?box=${id}`, PHONE, { fakeViewport: true, quiet: true });
+  try {
+    await pickPhoneCard(tab.page, id);
+    await waitSeat(tab.page, id);
+    await keyboardUp(tab.page, id);
+    await until(tab.page, (cardId: string) => !!document.querySelector(`#box-${cardId} .sentwrap > .sentsign`),
+      "the agent's sign under the newest message", 15000, id);
+    await settle(1500);
+    // scrolled up a little, the sign still in view, for three seconds of its turning
+    const seen = await tab.page.evaluate(async (cardId: string) => {
+      const seat = document.querySelector(`#box-${cardId} .sentwrap`) as HTMLElement;
+      const sym = seat.querySelector(".sentsign .sym") as HTMLElement;
+      const end = seat.scrollHeight - seat.clientHeight;
+      seat.scrollTop = end - 8;
+      await new Promise(done => setTimeout(done, 100));
+      const glyphs = new Set<string>(), places = new Set<number>();
+      const stop = performance.now() + 3000;
+      while (performance.now() < stop) {
+        glyphs.add(sym.textContent || "");
+        places.add(Math.round(end - seat.scrollTop));
+        await new Promise(done => setTimeout(done, 40));
+      }
+      return { glyphs: glyphs.size, places: [...places] };
+    }, id);
+    assert.ok(seen.glyphs > 1, "the sign did not turn: " + JSON.stringify(seen));
+    assert.deepEqual(seen.places, [8], "the seat was pulled back to its end while the sign turned: " + JSON.stringify(seen));
+  } finally {
+    writing = false;
+    await words;
+    await tab.page.close();
+  }
+});
+
+test("on the phone with the keyboard up a message sent into a full seat flies in and the ones standing glide up", async () => {
+  const { id } = await twoWaiting();
+  const tab = await open(`/m?box=${id}`, PHONE, { fakeViewport: true, quiet: true });
+  try {
+    await pickPhoneCard(tab.page, id);
+    await waitSeat(tab.page, id);
+    await keyboardUp(tab.page, id);
+    await tab.page.keyboard.type("A new message sent with the keyboard up");
+    await settle(800);
+    // the head of the oldest bubble, read in the page itself so no frame is missed
+    await tab.page.evaluate((cardId: string) => {
+      const w = window as any, box = document.querySelector(`#box-${cardId}`)!;
+      const oldest = box.querySelector(".sentwrap .answered") as HTMLElement;
+      // where it stood before the press, then every frame after it
+      w.__heads = [oldest.getBoundingClientRect().top];
+      const t0 = performance.now();
+      const tick = () => {
+        if (performance.now() - t0 > 1000) return;
+        w.__heads.push(oldest.getBoundingClientRect().top);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      (box.querySelector(".sendbtn") as HTMLElement).click();
+    }, id);
+    await settle(1600);
+    const heads: number[] = await tab.page.evaluate(() => (window as any).__heads);
+    const moved = heads[0] - heads[heads.length - 1];
+    let step = 0;
+    for (let i = 1; i < heads.length; i++) step = Math.max(step, Math.abs(heads[i] - heads[i - 1]));
+    assert.ok(moved > 20, "the bubbles standing did not make room: " + JSON.stringify(heads));
+    assert.ok(step < moved / 2, `the bubbles standing jumped ${step.toFixed(1)} of their ${moved.toFixed(1)} in one frame: ` +
+      JSON.stringify(heads.map(v => Math.round(v))));
+    const end = await tab.page.evaluate((cardId: string) => {
+      const box = document.querySelector(`#box-${cardId}`)!, seat = box.querySelector(".sentwrap") as HTMLElement;
+      const panels = [...seat.querySelectorAll(".answered")] as HTMLElement[];
+      return { scrolls: seat.classList.contains("scrolls"), top: seat.scrollTop, end: seat.scrollHeight - seat.clientHeight,
+        gap: box.querySelector(".compose")!.getBoundingClientRect().top - panels[panels.length - 1].getBoundingClientRect().bottom };
+    }, id);
+    assert.ok(end.scrolls && Math.abs(end.top - end.end) <= 1.5, "the seat does not stand at its end: " + JSON.stringify(end));
+    assert.ok(end.gap >= 0, "the newest message runs over the typing row: " + JSON.stringify(end));
   } finally { await tab.page.close(); }
 });
