@@ -176,3 +176,75 @@ test("no page asks for the next card without the list from before the card left"
     assert.doesNotMatch(source, /selectNextCard\([^,)]*\)/, name);
   }
 });
+
+// ---- pinned cards stand in the strip, so the hop passes them over -------------------
+// the card leaves the way each action takes it (done, dock, defer, the Bin), after the list is taken
+const LEAVES: Record<string, object | null> = {
+  done: { done: true, state: "done" }, dock: { docked: true }, defer: { parked: true, state: "parked" }, bin: null,
+};
+function hopFrom(state: { boxes: Record<string, unknown>[] }, id: string, how: string, newest = false) {
+  const { sandbox, calls } = logicWith(state, id);
+  if (newest) vm.runInContext("waitNewestFirst = () => true", sandbox);
+  const { order, section } = sandbox.cardDeparture(state, id);
+  const leave = LEAVES[how];
+  if (leave) repaint(state, id, leave); else state.boxes = state.boxes.filter(b => b.id !== id);
+  sandbox.selectNextCard(id, order, section);
+  return calls.map(c => c.deselect ? "nothing" : c.select);
+}
+// the Dec 4 list: two waiting cards, a pinned one that sorts right after them, then a fourth
+const dec4 = () => ({ boxes: [
+  card("frame", { agentTs: 330 }), card("main", { agentTs: 320 }),
+  card("omni", { agentTs: 250, pinnedTs: 100 }), card("mock", { agentTs: 200 }),
+] });
+
+test("done on a card opens the card drawn below it, not the pinned ticket that sorts there (newest turn first)", () => {
+  const state = dec4();
+  const { sandbox } = logicWith(state, "main");
+  vm.runInContext("waitNewestFirst = () => true", sandbox);
+  assert.deepEqual([...sandbox.viewPoolFor(state, "todo").map((b: { id: string }) => b.id)], ["frame", "main", "omni", "mock"], "the sort order");
+  assert.deepEqual([...sandbox.cardDeparture(state, "main").order], ["omni", "frame", "main", "mock"], "the drawn order");
+  assert.deepEqual(hopFrom(dec4(), "main", "done", true), ["mock"]);
+  assert.deepEqual(hopFrom(dec4(), "frame", "done", true), ["main"], "the first card under the strip");
+});
+
+test("dock, defer and the Bin follow the same rule as done", () => {
+  for (const how of ["dock", "defer", "bin"]) {
+    assert.deepEqual(hopFrom(dec4(), "main", how, true), ["mock"], how);
+    assert.deepEqual(hopFrom(dec4(), "mock", how, true), ["main"], how + " on the last card");
+  }
+});
+
+test("the card above opens when the last card of the list leaves, and never a pinned one while another card is left", () => {
+  const state = { boxes: [card("a", { agentTs: 10 }), card("p", { agentTs: 5, pinnedTs: 7 }), card("b", { agentTs: 20 })] };
+  assert.deepEqual(hopFrom(JSON.parse(JSON.stringify(state)), "b", "done"), ["a"]);
+  assert.deepEqual(hopFrom(JSON.parse(JSON.stringify(state)), "a", "done"), ["b"]);
+});
+
+test("a pinned card opens only when the list holds no other card (the last of the strip, as the one above)", () => {
+  const state = { boxes: [card("only", { agentTs: 10 }), card("p1", { agentTs: 5, pinnedTs: 7 }), card("p2", { agentTs: 6, pinnedTs: 9 })] };
+  assert.deepEqual(hopFrom(JSON.parse(JSON.stringify(state)), "only", "done"), ["p2"]);
+  assert.deepEqual(hopFrom(JSON.parse(JSON.stringify(state)), "only", "bin"), ["p2"]);
+});
+
+test("done on a pinned card opens the first card under the strip", () => {
+  const out = hopFrom(dec4(), "omni", "done", true);
+  assert.deepEqual(out, ["frame"]);
+  assert.deepEqual(hopFrom(dec4(), "omni", "dock", true), ["frame"]);
+  // a pinned card that is the only card left in Doing: the next section opens, as before
+  const lone = { boxes: [card("p", { pinnedTs: 5 }), card("gone", { parked: true, state: "parked" })] };
+  assert.deepEqual(hopFrom(lone, "p", "done"), ["gone"]);
+});
+
+test("an empty Doing opens the next section, and an empty board opens nothing", () => {
+  assert.deepEqual(hopFrom({ boxes: [card("a"), card("later", { parked: true, state: "parked" })] }, "a", "done"), ["later"]);
+  assert.deepEqual(hopFrom({ boxes: [card("a")] }, "a", "bin"), ["nothing"]);
+});
+
+test("oldest turn first and the pinned card sorted anywhere give the same drawn neighbour", () => {
+  const mk = () => ({ boxes: [card("x", { agentTs: 1 }), card("y", { agentTs: 2 }), card("omni", { agentTs: 3, pinnedTs: 4 }), card("z", { agentTs: 4 })] });
+  assert.deepEqual(hopFrom(mk(), "y", "done"), ["z"], "a pinned card sorted right below");
+  assert.deepEqual(hopFrom(mk(), "x", "done"), ["y"]);
+  assert.deepEqual(hopFrom(mk(), "z", "done"), ["y"], "the last card");
+  const green = { boxes: [card("g1", { state: "working", ball: "me", ts: 5 }), card("w", { agentTs: 9 }), card("omni", { agentTs: 3, pinnedTs: 4 })] };
+  assert.deepEqual(hopFrom(green, "w", "done"), ["g1"]);
+});
