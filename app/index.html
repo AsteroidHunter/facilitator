@@ -1065,6 +1065,22 @@
      --boxband, read off the scroller's foot, grew with it and masked the answer
      out */
   body.focus .box.sel .replyview::after{content:""; flex:none; height:calc(var(--answ-slack, 0px) + var(--boxband, 0px) + var(--replyfade, 0px))}
+  /* a waiting bubble opening or cut back in the card's foot: the foot draws the answer's fade for the
+     run (card-tokens.css, .footrun), so the answer keeps its head fade and is cut hard under the
+     foot, and nothing on it changes on a frame of the run */
+  body.focus .box.sel.footrun .replyview{-webkit-mask-image:linear-gradient(to bottom,
+        rgba(0,0,0,0) 0,
+        rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+        rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+        rgba(0,0,0,1) var(--upband, 0px),
+        rgba(0,0,0,1) calc(100% - var(--foot-cut, 0px)),
+        rgba(0,0,0,0) calc(100% - var(--foot-cut, 0px))); mask-image:linear-gradient(to bottom,
+        rgba(0,0,0,0) 0,
+        rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+        rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+        rgba(0,0,0,1) var(--upband, 0px),
+        rgba(0,0,0,1) calc(100% - var(--foot-cut, 0px)),
+        rgba(0,0,0,0) calc(100% - var(--foot-cut, 0px))); mask-composite:add}
   /* the response's caret (replyCaret in card-logic.js) is brought into view by the
      browser's own scroll as it moves; this keeps it clear of the fade under the
      title and of the band the sent panel and the typing row lay over the foot */

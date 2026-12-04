@@ -1088,6 +1088,15 @@
     rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
     rgba(0,0,0,1) var(--upband, 0px));
 }
+.box.footrun .pendwrap::before{
+  content:""; position:absolute; left:0; right:0; bottom:100%;
+  height:calc(var(--replyfade) + var(--foot-air, 0px)); pointer-events:none;
+  background:linear-gradient(to bottom,
+    color-mix(in srgb, var(--card) 0%, transparent) 0,
+    color-mix(in srgb, var(--card) 20%, transparent) calc(var(--replyfade)*.28),
+    color-mix(in srgb, var(--card) 65%, transparent) calc(var(--replyfade)*.62),
+    var(--card) var(--replyfade));
+}
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
 .answered.arrive, .answmsg.arrive{animation:answarrive var(--answ-come) var(--sent-ease)}
