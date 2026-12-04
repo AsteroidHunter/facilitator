@@ -136,6 +136,8 @@ interface AnsweredPanel extends HTMLDivElement {
   // a cut back is on its way or landing (openAnswered), which the band coming down
   // with a sent bubble reads (sentKeepScroll)
   answCut?: boolean;
+  // the card whose foot this panel's run dresses (footRun)
+  footBox?: FootBox;
   // a sent bubble's glide as a send pushes it up (armSentMotion)
   sentGlide?: SentGlide;
   sentMsgs?: PanelMessage[];
@@ -481,6 +483,13 @@ interface SentMergeRun {
   visibility?: string;
   held?: number;
 }
+
+// a waiting bubble's run in a large card's foot (footRun): the band held where the run
+// found it and the answer's scroll end then
+interface FootHeld { band: number; end: number }
+interface FootBox extends HTMLElement { footRun?: FootHeld | null }
+// the measures read before the run's toggle (footStart)
+interface FootStart extends FootHeld { top: number; air: number; moves: boolean }
 
 // a cubic bezier's two control points, x1, y1, x2, y2 (sentCurve)
 type CubicCurve = [number, number, number, number];
