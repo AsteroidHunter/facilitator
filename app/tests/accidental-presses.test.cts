@@ -183,6 +183,12 @@ test("the Mac's question window asks Remove, answers by its buttons and goes bac
   await settle();
   assert.deepEqual([...answers], [false, true]);
   assert.deepEqual(w.dropped, []);
+  // and the answer Remove gave leaves the window the page delete's again, as Cancel and Escape do
+  assert.equal(w.classes.has("pagewarn"), false);
+  assert.equal(w.ids.pagewarnq.textContent, "Are you sure you want to delete the page?");
+  assert.equal(w.ids.pagewarnyes.textContent, "Delete page");
+  assert.equal(w.ids.pagewarnkept.hidden, false);
+  assert.equal(w.ids.pagewarnkept.textContent, "This project keeps its cards.");
   // Cancel answers false
   const third = vm.runInContext("askBox", w.ctx)("Remove your saved key?", "Remove") as Promise<boolean>;
   third.then(ok => answers.push(ok));

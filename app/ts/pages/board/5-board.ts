@@ -1765,7 +1765,7 @@ function askBox(question: string, yes: string){
   });
 }
 // cancelling and confirming both end here; nothing is changed on the way out
-function shutPageWarn(){
+function shutPageWarn(yes = false){
   if (!pageWarn) return;
   const back = pageWarn.from, answer = pageWarn.answer;
   if (answer){
@@ -1775,18 +1775,16 @@ function shutPageWarn(){
     document.getElementById("pagewarnyes")!.textContent = pageWarnWords.yes;
   }
   pageWarn = null;
-  answer?.(false);
+  answer?.(yes);
   document.body.classList.remove("pagewarn");
   if (back && back.isConnected && typeof back.focus === "function") back.focus();
   else document.querySelector("#pagepill .pageadd")?.focus();
 }
 document.getElementById("pagewarnno")!.addEventListener("click", () => shutPageWarn());
 document.getElementById("pagewarnyes")!.addEventListener("click", async () => {
-  const pid = pageWarn && pageWarn.pid, answer = pageWarn && pageWarn.answer;
-  if (pageWarn) pageWarn.answer = undefined;
-  shutPageWarn();
-  if (answer) answer(true);
-  else if (pid) await dropPage(pid);
+  const pid = pageWarn && pageWarn.pid, asking = !!(pageWarn && pageWarn.answer);
+  shutPageWarn(true);   // a question from the settings page gets its yes and its own words back
+  if (!asking && pid) await dropPage(pid);
 });
 // the keys while it is up: Escape is cancel, and Tab cannot leave the two
 // buttons, so the keyboard cannot wander into a board nobody can see
