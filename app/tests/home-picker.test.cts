@@ -238,7 +238,7 @@ test("+ Open a new folder on home names an open folder, reopens a closed one, ma
     assert.equal(at.home, true);
     assert.deepEqual(Object.keys((await state()).pwds).sort(), Object.keys(st0.pwds).sort());
     // a folder whose tab was closed: that tab comes back and its board shows
-    await page.evaluate(() => hideNotice("bar"));
+    await page.evaluate(() => (window as unknown as { hideNotice(source: string): void }).hideNotice("bar"));
     await pick(page, st0.pwds[ids[2]]);
     await page.waitForFunction(() => !document.body.classList.contains("home"));
     at = await where(page, ids[2]);

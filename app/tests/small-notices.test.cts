@@ -46,7 +46,7 @@ function page(phone: boolean, cardRect?: { left: number; top: number; width: num
         return null;
       },
       getBoundingClientRect: () => (box.id === "noticelayer" ? parent.rect : box.rect),
-      innerHTML: "", dataset: {},
+      innerHTML: "",
     };
     Object.defineProperty(box, "innerHTML", { get: () => "", set(html: string) {
       box.children = [];
