@@ -31,35 +31,62 @@ fitStage();
 addEventListener("resize", fitStage);
 // seatGrow: the card is cut at its foot so the keyboard under it shows (--ob-cut). a card whose words
 // need more room than that leaves would scroll, so it is let grow by what it would scroll (--ob-grow,
-// which the sheet caps at the cut), down over the keyboard, until every line stands above the foot's
-// fade with nothing to scroll, as the board's full card holds the same words. the foot comes to rest
-// in the gap under a row of keys, so no key is left cut through
-function seatGrow(){
+// which the sheet caps at the cut), until every line stands above the foot's fade with nothing to
+// scroll, as the board's full card holds the same words. the keyboard makes room rather than be
+// covered, since a card's bold key names light its keys: its foot stays where it stood and it is
+// drawn smaller (--kb-s), with only its function row under the grown card (--kb-u), so its number
+// row (delete) and every letter stay in view. a move to another card, or words that change, glide
+// the card's foot and the keyboard to their new places, GROW_MS on the card's --gentle curve (the
+// length the card's answers fold in, --answ-move), where they would jump in one frame; a resize
+// moves them at once
+const GROW_MS = 330, GROW_EASE = "cubic-bezier(.42,.06,.38,1)";
+// the keyboard picture in its own pixels (KB_ROWS below): 336 tall, its function row 36, and that
+// row with the number row, 96, under the card it is cut for
+const KB_TALL = 336, KB_FN_ROW = 36, KB_UNDER = 96;
+// the glide in flight, and where it goes from and to; what is laid over the card by hand follows it
+// frame by frame (onGlide: the block caret, set up below)
+let grows: Animation[] = [], grewFrom: string[] = [], grewTo: string[] = [];
+let onGlide = () => {};
+function seatGrow(glide = false){
   const view = document.querySelector<HTMLElement>(".box.sel .replyview");
   const main = document.querySelector<HTMLElement>("main");
-  const set = (px: number) => document.body.style.setProperty("--ob-grow", px + "px");
-  if (!view || !main) return;
-  set(0);
+  const keys = document.getElementById("obkeys");
+  if (!view || !main || !keys) return;
+  const css = document.body.style;
+  const seat = () => [getComputedStyle(main).height, getComputedStyle(keys).top, getComputedStyle(keys).transform];
+  // a glide in flight is drawn where it has got to, but one made this frame is not drawn yet
+  const flying = grows.length > 0 && grows[0].playState === "running", at = flying ? grows[0].currentTime : null;
+  const was = flying && grows[0].pending ? grewFrom : seat();
+  for (const one of grows) one.cancel();
+  grows = [];
+  css.setProperty("--ob-grow", "0px");
+  css.removeProperty("--kb-s");
+  css.removeProperty("--kb-u");
   const need = Math.max(0, Math.ceil(view.scrollHeight - view.clientHeight));
-  if (!need) return;
-  const foot = main.getBoundingClientRect().bottom, want = foot + need * stageScale;
-  // the keyboard's rows: the half-height arrow keys belong to the row they stand in
-  const boxes = [...document.querySelectorAll<HTMLElement>("#obkeys .obkey")].map(k => k.getBoundingClientRect())
-    .sort((x, y) => x.top - y.top || y.height - x.height);
-  const rows: [number, number][] = [];
-  for (const r of boxes){
-    const row = rows[rows.length - 1];
-    if (row && r.top < row[0] + (row[1] - row[0]) * 0.9) row[1] = Math.max(row[1], r.bottom);
-    else rows.push([r.top, r.bottom]);
+  if (need){
+    const cut = parseFloat(getComputedStyle(main).height);
+    css.setProperty("--ob-grow", need + "px");
+    const grown = parseFloat(getComputedStyle(main).height) - cut;
+    const scale = parseFloat(getComputedStyle(document.body).getPropertyValue("--kb-scale"));
+    if (grown > 0 && scale > 0){
+      // the keyboard's foot where it stood: what showed of it, less the growth, now shows its number row too
+      css.setProperty("--kb-s", String(Math.max(0.05, (scale * (KB_TALL - KB_UNDER) - grown) / (KB_TALL - KB_FN_ROW))));
+      css.setProperty("--kb-u", String(KB_FN_ROW));
+    }
   }
-  let seat = want;
-  for (let i = 0; i + 1 < rows.length; i++){
-    const gap = (rows[i][1] + rows[i + 1][0]) / 2;
-    if (gap >= want - 0.5){ seat = gap; break; }
-  }
-  set(Math.max(need, Math.ceil((seat - foot) / stageScale)));
+  const now = seat();
+  if (!glide || now.every((v, i) => v === was[i])) return;
+  // asked again on the way to the same place (the words of the card just shown are laid out, say),
+  // the glide goes on as it was
+  const same = flying && now.every((v, i) => v === grewTo[i]), from = same ? grewFrom : was;
+  const how = { duration: GROW_MS, easing: GROW_EASE };
+  grows = [main.animate({ height: [from[0], now[0]] }, how),
+           keys.animate({ top: [from[1], now[1]], transform: [from[2], now[2]] }, how)];
+  if (same) for (const one of grows) one.currentTime = at;
+  grewFrom = from; grewTo = now;
+  onGlide();
 }
-addEventListener("resize", seatGrow);
+addEventListener("resize", () => seatGrow());
 // ---- what card-logic.js reads off the page it runs in -----------------------
 // the board's names for its state, its selected card and its cards, as
 // index.html has them. the state is the board's reading of each card cut down
@@ -1146,7 +1173,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     openAtHead(el);
     el.tick!();
     if (el.bandWrite) el.bandWrite();
-    seatGrow();
+    seatGrow(true);
     seatGhost(card);
     // a 101 card reached before any answer still stands over the keyboard
     if (i > cards.indexOf(onboard)) showKeys(KEYS_LATE_MS);
@@ -1503,6 +1530,14 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     }
     const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
     caretQueue = queue;
+    // the typing row rides the card's foot while it glides (seatGrow), and the block with it
+    let riding = false;
+    const ride = () => {
+      place();
+      if (grows.some(one => one.playState === "running")) requestAnimationFrame(ride);
+      else riding = false;
+    };
+    onGlide = () => { if (!riding){ riding = true; requestAnimationFrame(ride); } };
     document.addEventListener<"focusin", Targeted<FocusEvent, FocusedElement>>("focusin", e => {
       const target = e.target;
       const el = target && target.tagName === "TEXTAREA" ? target :
@@ -1536,10 +1571,10 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
   // the room the card's words need changes with its answers, its sent panel and its fonts
   if (window.ResizeObserver){
-    const grow = new ResizeObserver(seatGrow);
+    const grow = new ResizeObserver(() => seatGrow(true));
     for (const card of cards){ grow.observe(card.el.reply); grow.observe(card.el.answwrap); grow.observe(card.el.pendwrap); }
   }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(seatGrow);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => seatGrow());
   show(0);
 })();
 
