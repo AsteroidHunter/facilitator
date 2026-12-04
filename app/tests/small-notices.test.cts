@@ -264,12 +264,70 @@ test("the look is the sheet: 12 px text, white, 440 px at most, a neutral grey s
   assert.match(rule("#noticelayer .rptbtn.rptnote{"), /pointer-events:auto/, "only the report button does");
 });
 
-test("the times are 2 s on screen, 280 ms in and out, 220 ms for the row", () => {
+test("the times are 2 s on screen (3.5 s for a long one), 280 ms in and out, 220 ms for the row", () => {
   const logic = source("card-logic.js");
   assert.match(logic, /const NOTICE_STAY_MS = 2000;/);
+  assert.match(logic, /const NOTICE_STAY_LONG_MS = 3500;/);
+  assert.match(logic, /const NOTICE_LONG_WORDS = 10;/);
   assert.match(logic, /const NOTICE_MS = 280;/);
   assert.match(logic, /const NOTICE_DOCK_MS = 220;/);
   assert.match(logic, /const NOTICE_GAP_MAC = 24;/);
   assert.match(logic, /const NOTICE_GAP_PHONE = 5;/);
   assert.match(logic, /const NOTICE_BOTTOM_ROUND = 22;/);
+});
+
+test("a long notice, or one with the Report to developer button, stays 3.5 s; every other stays 2 s", () => {
+  const rep = { step: "s", reason: "x", error: "y" };
+  const long = [
+    "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back",
+    "The microphone is off for Facilitator. Turn it on in System Settings, Privacy and Security, Microphone.",
+    "The microphone is off for Facilitator. Turn it on in the iPhone's Settings.",
+    "No card can be made while fifty messages are still unconfirmed on this phone",
+    "Could not confirm the card was made; it will show here if it was",
+    "a.png: Upload failed. Please try again.\nb.mov: Unsupported file type.",
+    "one two three four five six seven eight nine ten eleven",
+  ];
+  const short = [
+    "photo.heic: Upload failed. Please try again.", "snooze failed (503): try again", "snooze skipped: a new message arrived",
+    "done skipped: a newer tap replaced it", "Can't reach the board.", "Can't reach your Mac.", "Cartesia refused the key. Check it in Settings.",
+    "Your Cartesia credits have run out.", "Add a Cartesia key in Settings first.", "Already listening on another screen.",
+    "Open Facilitator on your Mac to use speech to text.", "Listening stops after an hour.", "Stopped listening after 2 minutes of silence.",
+    "Microphone allowed. Hold again to talk.", "Developer mode on", "The folder picker needs the server restart.",
+    "that folder is outside your home folder", "one two three four five six seven eight nine ten",
+  ];
+  const p = page(false);
+  for (const text of long) assert.equal(p.ctx.noticeStay({ text }), 3500, text);
+  for (const text of short) assert.equal(p.ctx.noticeStay({ text }), 2000, text);
+  for (const text of ["Cartesia couldn't transcribe that. Hold again.", "Stopped listening: the connection dropped.", "The card could not be made: x"]) {
+    assert.equal(p.ctx.noticeStay({ text, report: rep }), 3500, text);
+  }
+  // timed: a long one fades after 3.5 s, a short one after 2 s, and the same long words again stand 3.5 s more
+  const q = page(false);
+  q.ctx.showNotice(long[3]);
+  const now = q.standing();
+  q.advance(280 + 3500 - 1);
+  assert.equal(now[0].box.animations.length, 0, "still standing a moment before 3.5 s are over");
+  q.advance(2);
+  assert.equal(now[0].box.animations.length, 1, "fading once they are");
+  q.advance(300);
+  q.ctx.showNotice("Cartesia couldn't transcribe that. Hold again.", { report: rep });
+  const withButton = q.standing();
+  q.advance(280 + 3500 - 1);
+  assert.equal(withButton[0].box.animations.length, 0);
+  q.advance(2);
+  assert.equal(withButton[0].box.animations.length, 1);
+  q.advance(300);
+  q.ctx.showNotice(long[4]);
+  q.advance(2000);
+  q.ctx.showNotice(long[4]);
+  const again = q.standing();
+  q.advance(3499);
+  assert.equal(again[0].box.animations.length, 0, "the same long words again are given 3.5 s again");
+  q.advance(2);
+  assert.equal(again[0].box.animations.length, 1);
+  const r = page(true);
+  r.ctx.showNotice("Can't reach your Mac.");
+  const shortNow = r.standing();
+  r.advance(280 + 2000 + 1);
+  assert.equal(shortNow[0].box.animations.length, 1, "a short one fades after 2 s, on the phone too");
 });

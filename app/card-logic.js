@@ -14335,12 +14335,15 @@ function reportNote(note, text, fields){
 // ---- the board's small notices -----------------------------------------------------------
 // Every short line the board has for the person that is not part of a panel (a tap the board
 // refused, a failed upload, a problem with the microphone) is one notice, in one look, from one
-// place: it rises from the bottom, stays two seconds and fades out. One shows at a time, and a
+// place: it rises from the bottom, stays two seconds (three and a half when it has a Report to
+// developer button, or its words run over ten or take more than one line) and fades out. One shows at a time, and a
 // new one replaces the one showing. On the Mac it stands under the card on show; on the phone
 // it stands over the row of glass buttons, which go to a tenth of their strength while it shows
 // and come back when it is gone. The card never moves for it. The words of each notice and
 // when it comes belong to the place that says it; this is only where and how it shows
 const NOTICE_STAY_MS = 2000;
+const NOTICE_STAY_LONG_MS = 3500;
+const NOTICE_LONG_WORDS = 10;
 const NOTICE_MS = 280;
 const NOTICE_GAP_MAC = 24;
 const NOTICE_GAP_PHONE = 5;
@@ -14411,6 +14414,12 @@ function noticeBox(ask) {
   }
   return box;
 }
+// how long a notice stands: longer for one with a Report to developer button, one that takes
+// more than one line and one of more than ten words, which need more than two seconds to read
+function noticeStay(ask) {
+  const words = ask.text.trim().split(/\s+/).length;
+  return ask.report || ask.text.includes("\n") || words > NOTICE_LONG_WORDS ? NOTICE_STAY_LONG_MS : NOTICE_STAY_MS;
+}
 function noticeEnter(ask){
   const layer = noticeLayerEl();
   const box = noticeBox(ask);
@@ -14456,7 +14465,7 @@ function noticeEnter(ask){
   // it rises straight up from under the window's foot, and nothing else moves
   const travel = frame.height - y + 20;
   wrap.animate([{ transform: "translateY(" + travel + "px)" }, { transform: "translateY(0)" }], { duration: NOTICE_MS, easing: NOTICE_EASE_IN });
-  now.timer = setTimeout(() => noticeLeave(now), NOTICE_STAY_MS + NOTICE_MS);
+  now.timer = setTimeout(() => noticeLeave(now), noticeStay(ask) + NOTICE_MS);
 }
 function noticeLeave(now){
   if (noticeNow !== now || now.leaving) return;
@@ -14483,7 +14492,7 @@ function showNotice(text, opts = {}){
   if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !noticeNext){
     const now = noticeNow;
     clearTimeout(now.timer);
-    now.timer = setTimeout(() => noticeLeave(now), NOTICE_STAY_MS);
+    now.timer = setTimeout(() => noticeLeave(now), noticeStay(now));
     return;
   }
   noticeNext = ask;
