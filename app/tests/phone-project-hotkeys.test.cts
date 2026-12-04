@@ -87,7 +87,7 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
   context.house = element();
   run(between("function ticketsShown(){", "// each button writes the view"));
   run(between("const phoneShortcutTyping =", "// a tap anywhere on the card on screen"));
-  run(between('addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen', "// releases, other keys"));
+  run(between("function phoneTypedKey(e){", "// releases, other keys"));
   run('setTicketViewOf("beta", "deferred"); renderTickets(lastState);');
   const snapshot = () => ({ home: context.homeOpen, project: context.activeProject, selected: context.selectedId, browsing: context.browsing,
     drawer: context.drawerOpen(), projects: context.projOpen(), view: run("curView()"),

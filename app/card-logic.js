@@ -95,7 +95,8 @@ function cardCreateShortcut(e){
 // typing box, a name, another field, the bare page, or anything else). a click, or no event, adds none
 function createKeys(e){
   if (!e || e.type !== "keydown") return "";
-  const key = e, at = key.target instanceof Element ? key.target : null;
+  const key = e, target = key.target;
+  const at = target && typeof target.closest === "function" ? target : null;
   const where = !at || at === document.body || at === document.documentElement ? "page" :
     at.closest(".title") ? "name" : at.closest("textarea, .cm-editor, [contenteditable]") ? "box" :
     at.closest("input, select") ? "field" : "other";

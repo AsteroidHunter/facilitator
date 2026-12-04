@@ -95,10 +95,11 @@ function cardCreateShortcut(e: KeyboardEvent){
 // typing box, a name, another field, the bare page, or anything else). a click, or no event, adds none
 function createKeys(e?: Event | null){
   if (!e || e.type !== "keydown") return "";
-  const key = e as KeyboardEvent, at = key.target instanceof Element ? key.target : null;
+  const key = e as KeyboardEvent, target = key.target as MaybeElement | null;
+  const at = target && typeof target.closest === "function" ? target : null;
   const where = !at || at === document.body || at === document.documentElement ? "page" :
-    at.closest(".title") ? "name" : at.closest("textarea, .cm-editor, [contenteditable]") ? "box" :
-    at.closest("input, select") ? "field" : "other";
+    at.closest!(".title") ? "name" : at.closest!("textarea, .cm-editor, [contenteditable]") ? "box" :
+    at.closest!("input, select") ? "field" : "other";
   return ",shift=" + (key.shiftKey ? 1 : 0) + ",repeat=" + (key.repeat ? 1 : 0) + ",in=" + where;
 }
 function installCardPageGuard(win = window){

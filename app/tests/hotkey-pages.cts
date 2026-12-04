@@ -414,7 +414,7 @@ function phonePage(): HotkeyPagesPhone {
   } satisfies HotkeyPagesPhoneFakes);
   const run: (source: string) => unknown = source => vm.runInContext(source, ctx, { filename: "m.html" });
   run(between(PHONE, "function phoneResponseCard(){", "// a tap anywhere on the card on screen"));
-  run(between(PHONE, 'addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen', "// releases, other keys"));
+  run(between(PHONE, "function phoneTypedKey(e){", "// releases, other keys"));
 
   const places: Record<string, () => HotkeyPagesNode> = {
     card: () => doc.body,

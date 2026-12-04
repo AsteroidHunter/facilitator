@@ -265,9 +265,9 @@ test("command+T in a page is stopped in the frame and said to the board, which m
   assert.ok(view.indexOf('run.word + " create"') < view.indexOf("(hooks.sized || hooks.tall) && e.data.startsWith"),
     "heard before a height is read off the message");
   assert.match(HTML, /back: \(\) => magicBack\(\),\s*create: \(\) => \{ if \(FOCUS && boardKeysLive\(\)\) newCardHere\(\); \},/);
-  assert.match(cut("const boardShortcutActions = {", "\n};"), /\n  create\(e\)\{\s*e\.preventDefault\(\);\s*newCardHere\(\);\s*\},/);
+  assert.match(cut("const boardShortcutActions = {", "\n};"), /\n  create\(e\)\{\s*e\.preventDefault\(\);\s*newCardHere\(e\);\s*\},/);
   assert.match(cut("addEventListener(\"keydown\", e => {\n  if (!FOCUS) return;", "\n});"),
-    /if \(!boardKeysLive\(\)\)\{ dispatchCardShortcut\(e, boardTabKeys\); return; \}\s*dispatchCardShortcut\(e, boardShortcutActions\);/);
+    /if \(!boardKeysLive\(\)\)\{ dispatchCardShortcut\(e, boardTabKeys\); return; \}\s*if \(!dispatchCardShortcut\(e, boardShortcutActions\)\) boardTypedKey\(e\);/);
   assert.ok(!/create:/.test(read("m.html").match(/PB\.view = magicView\([^;]*;/)?.[0] || ""), "the phone is not part of it");
   // the view's own message handler: one relayed press makes one card, from that frame only
   const made: number[] = [];

@@ -28,6 +28,7 @@ function fixture(overrides: HomeHotkeysOverrides = {}) {
     localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } satisfies Pick<Storage, "getItem" | "setItem">,
     addEventListener(type: string, fn: Function) { if (type === "keydown") listeners.push(fn); },
     listenResponseScroll() {},
+    boardResponseCard: () => null, chooseShown() {},   // the typed-key rule (boardTypedKey) finds no card to type into
     setHome(on: boolean) { context.homeOpen = on; },
     browse(id: string) { context.selectedId = id; context.browsing = true; },
     deselect() { context.selectedId = null; context.browsing = false; },

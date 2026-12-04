@@ -26,6 +26,7 @@ function fixture({ standalone, displayMode = false, home = false }: { standalone
   const context: PhoneHomeKeyContext = vm.createContext({
     navigator: { standalone }, matchMedia: query => ({ matches: displayMode && /display-mode:\s*standalone/.test(query) }),
     house, homeOpen: home, homePanel: {}, homeShow() {}, lastState: null, phoneDeveloperMode: false,
+    phoneResponseCard: () => null,   // no card on show to type into (phoneTypedKey)
     addEventListener(type, fn) { if (type === "keydown") keydown.push(fn); },
   } satisfies PhonePageVmSandbox);
   vm.runInContext(logic, context);
@@ -34,7 +35,7 @@ function fixture({ standalone, displayMode = false, home = false }: { standalone
   run(between("function isInstalledWindow(){", "const curtain ="));
   run(between('house.addEventListener("click", () => {', "// put back once the whole script"));
   run(between("const phoneShortcutTyping =", "// a key brings its menu out"));
-  run(between('addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen', "// Tab with the focus nowhere"));
+  run(between("function phoneTypedKey(e){", "// Tab with the focus nowhere"));
   const key = (extra: Partial<PhoneHomeKeyEvent> = {}, target: PhoneHomeKeyTarget = { closest: () => null }) => {
     const e: PhoneHomeKeyEvent = { key: "0", code: "Digit0", metaKey: true, ctrlKey: false, shiftKey: false, altKey: false,
       target, defaultPrevented: false, repeat: false, isComposing: false,
