@@ -655,9 +655,10 @@ Endpoints:
                                answered it wherever they did), so the card no
                                longer waits on them. A settled card is at rest
                                (grey, not yellow), counts in no count of cards
-                               waiting on the person, raises no group and sits
-                               in its own run in Doing, above the cards being
-                               worked on; the pages draw it white and short.
+                               waiting on the person, makes no group read as
+                               waiting and sits in its own run in Doing, above
+                               the cards being worked on; the pages draw it
+                               white and short.
                                A reply that lands settled still reaches the
                                person like any reply (the phone is told, the
                                Mac chimes, the ticket shows it unread). Any
