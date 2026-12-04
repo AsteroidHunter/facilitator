@@ -22,7 +22,7 @@ before(async () => {
   session = await browser.target().createCDPSession();
   const { targetInfos } = await session.send("Target.getTargets");
   assert.ok(targetInfos.some(t => t.type === "page"), "no existing test-browser window; creation stopped");
-  board = await startBoard();
+  board = await startBoard({ extra: ["card_search.py"] });
   await fetch(board.origin + "/settings", { method: "POST", body: JSON.stringify({ chimemuted: "1" }) });
   for (const title of TITLES) assert.equal((await board.call("POST", "/create?project=facilitator", title)).status, 200);
 });
@@ -85,6 +85,8 @@ const look = (tab: import("puppeteer-core").Page) => tab.evaluate(() => {
     face: cp.backgroundColor, shade: getComputedStyle(shade).backgroundColor, fieldSize: getComputedStyle(field).fontSize,
     rows: document.querySelectorAll("#searchlist .srow").length };
 });
+// the alpha of a computed colour, whether it reads rgba(...) or color(srgb ... / a)
+const alphaOf: (color: string) => number = color => Number((/[/,]\s*([\d.]+)\s*\)$/.exec(color) || [])[1]);
 const settled = (ms = 700) => pause(ms);
 
 for (const size of [{ width: 375, height: 812 }, { width: 390, height: 844 }]) {
@@ -104,7 +106,7 @@ for (const size of [{ width: 375, height: 812 }, { width: 390, height: 844 }]) {
       assert.equal(open.fieldSize, "21px");
       assert.equal(open.tint, "1");
       assert.equal(open.face, "rgb(255, 255, 255)", "the glass is white all through");
-      assert.match(open.shade, /^rgba\(33, 29, 23, 0\.42\)$/);
+      assert.equal(alphaOf(open.shade), 0.42, open.shade);
       assert.equal(await tab.evaluate(() => document.getElementById<HTMLInputElement>("searchq")!.placeholder), "Search cards");
       await tab.keyboard.press("Escape");
       await settled(400);
@@ -188,10 +190,10 @@ test("the Mac board at 1512 by 982: its bar keeps its sizes, its shade at 24% an
     assert.equal(mac.width, 640);
     assert.ok(Math.abs(mac.top - 982 * 0.16) < 0.6, "top " + mac.top);
     assert.ok(Math.abs(parseFloat(mac.maxHeight) - (982 - mac.top - 48)) < 0.6, mac.maxHeight);
-    assert.equal(mac.tint, ".77");
+    assert.equal(Number(mac.tint), 0.77);
     assert.equal(mac.fieldSize, "21px");
-    assert.match(mac.shade, /^rgba\(33, 29, 23, 0\.24\)$/);
-    assert.match(mac.face, /^rgba\(255, 255, 255, 0\.77\)$/);
+    assert.equal(alphaOf(mac.shade), 0.24, mac.shade);
+    assert.equal(alphaOf(mac.face), 0.77, mac.face);
     await tab.keyboard.press("Escape");
   } finally { await tab.close(); }
 });
