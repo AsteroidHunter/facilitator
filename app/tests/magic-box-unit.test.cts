@@ -1245,7 +1245,9 @@ test("the Mac's box has the card's face, corner and shadow; the phone's has no b
   // its rules, shared with the response piped out beside a long reply (#pipebox)
   const face = style.match(/\n  :is\(#magicbox, #pipebox\)\{background:var\(--card\); [^}]*\}/)![0];
   const card = html.slice(html.indexOf("  body.focus main{"), html.indexOf("}", html.indexOf("  body.focus main{")));
-  assert.match(card, /border:var\(--edge\) solid transparent; background:#fff; border-radius:var\(--card-round\);/);
+  assert.match(card, /border:var\(--edge\) solid transparent; background:#fff; border-radius:var\(--card-corner\);/);
+  // the card's corner, which its buttons' seats wear too, is the card's own 12px
+  assert.match(read("card-tokens.css"), /\n  --card-corner:var\(--card-round\);/);
   assert.match(face, /border:var\(--edge\) solid transparent; border-radius:var\(--mb-round\);/, "the card's own clear edge");
   assert.match(read("card-tokens.css"), /\.magicbox\{[^}]*--mb-round:var\(--card-round\);/, "the card's own corner");
   assert.match(read("card-tokens.css"), /--card-round:12px;/);
@@ -1277,9 +1279,11 @@ test("the Mac's box has the card's face, corner and shadow; the phone's has no b
   const sheet = code(boxBlock());
   assert.ok(!/box-shadow|\.held/.test(sheet), "the shared sheet shades the box");
   assert.ok(!/\.magicbox\{[^}]*(background|border)/.test(sheet.replace(/\s+/g, " ")), "the shared sheet dresses the box");
-  // the phone gives the same corner in its own units: the card's calc(12 * var(--u))
+  // the phone gives the same corner in its own units: the card's --card-corner, 12px times
+  // --rest, which is calc(12 * var(--u)) since the page's --u is 1px times --rest
   assert.match(phone, /#mbface\{display:none;[^}]*--mb-round:calc\(12 \* var\(--u\)\)/);
-  assert.match(phone, /\n  main\{[^}]*border-radius:calc\(12 \* var\(--u\)\)/);
+  assert.match(phone, /\n  main\{[^}]*border-radius:var\(--card-corner\)/);
+  assert.match(phone, /\n  #page, #projmenu\{\n    --u:calc\(1px \* var\(--rest\)\);[^}]*\n    --card-corner:calc\(var\(--card-round\) \* var\(--rest\)\);/);
   // the phone's box is dressed as the board's: the card's white face, edge line and
   // corners (in the phone's units, as its card is), and the box's own shadow, the one
   // the board's box wears held or not (--sheet-box), whole: the phone fades nothing
