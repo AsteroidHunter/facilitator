@@ -16934,8 +16934,7 @@ function cardSearchBar({ panel, field, list, lane = null, state = () => null, fr
       list.textContent = "";
       list.scrollTop = 0;
       const note: (text: string) => HTMLElement = text => list.appendChild(h("div", "snote", text));
-      if (s.phase === "empty") note("Card titles and everything in them, " + (lane ? "in this project" : "in every project"));
-      else if (s.phase === "trouble") note(s.note);
+      if (s.phase === "trouble") note(s.note);
       else if (s.phase === "none") note("No cards match “" + s.q.trim() + "”");
       let at = 0;
       for (const group of s.groups){

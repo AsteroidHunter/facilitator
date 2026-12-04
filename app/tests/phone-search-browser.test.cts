@@ -107,7 +107,7 @@ for (const size of [{ width: 375, height: 812 }, { width: 390, height: 844 }]) {
       assert.equal(open.tint, "1");
       assert.equal(open.face, "rgb(255, 255, 255)", "the glass is white all through");
       assert.equal(alphaOf(open.shade), 0.42, open.shade);
-      assert.equal(await tab.evaluate(() => document.getElementById<HTMLInputElement>("searchq")!.placeholder), "Search cards");
+      assert.equal(await tab.evaluate(() => document.getElementById<HTMLInputElement>("searchq")!.placeholder), "Search your board");
       await tab.keyboard.press("Escape");
       await settled(400);
       assert.equal((await look(tab)).open, false);
