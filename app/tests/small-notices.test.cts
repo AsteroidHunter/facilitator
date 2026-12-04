@@ -1,6 +1,6 @@
 // The board's small notices (showNotice in card-logic.js; its look in card-tokens.css): one at a time, rising
 // from the bottom, two seconds, fading out. Run against card-logic.js alone on a fake page and a fake clock, with
-// no browser or board: the boxes it draws, where it puts them and what it does to the phone's four glass buttons.
+// no browser or board: the boxes it draws, where it puts them and what it does to the phone's five glass buttons.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
@@ -223,7 +223,7 @@ test("on the phone it stands 5 px above the row's bottom edge, over the glass bu
   assert.equal(tall.box.style.borderBottomLeftRadius, "22px");
 });
 
-test("on the phone the four glass buttons go to a tenth while a notice shows, and come back after it, over 220 ms evenly", () => {
+test("on the phone the five glass buttons go to a tenth while a notice shows, and come back after it, over 220 ms evenly", () => {
   const p = page(true);
   assert.equal(p.dock.className, "");
   p.ctx.showNotice("Can't reach your Mac.");

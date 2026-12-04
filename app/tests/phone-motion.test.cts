@@ -1018,7 +1018,7 @@ test("the ticket circle opens the list and shuts it again, and the row stands on
     });
     const rest = await bed();
     assert.equal(rest.parent, "page");
-    assert.equal(rest.buttons, 4, "the row is not four buttons");
+    assert.equal(rest.buttons, 5, "the row is not five buttons");
     assert.equal(rest.touch, "none", "the bed takes a touch");
     assert.ok(Number(rest.z) > 0 && (rest.paneZ === "auto" || Number(rest.paneZ) < Number(rest.z)),
       `the bed is not on a layer above the card (${rest.z} over ${rest.paneZ})`);

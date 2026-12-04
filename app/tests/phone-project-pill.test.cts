@@ -19,7 +19,7 @@ test("the project name uses the arrow's space and keeps centered ellipsis layout
   const pill = between("#dock #projbtn{", "}");
   assert.doesNotMatch(pill, /gap:/);
   assert.match(pill, /flex:1 1 auto; min-width:0/);
-  assert.match(pill, /padding:0 calc\(16 \* var\(--u\)\)/);
+  assert.match(pill, /padding:0 calc\(16 \* var\(--dock-k\) \* var\(--u\)\)/);
   const button = between("#dock .dockbtn{", "}");
   assert.match(button, /height:100%/);
   assert.match(button, /border-radius:calc\(var\(--dock-h\) \/ 2\)/);
@@ -102,11 +102,11 @@ test("a project switch on the phone is instant: no copy of the card being left a
 });
 
 // ---- the markup and the sheet -----------------------------------------------------------
-test("the row holds four glass buttons in the person's order, a name-only project pill, two inline icons and the settings logo", () => {
+test("the row holds five glass buttons in the person's order, a name-only project pill, two inline icons and the settings logo", () => {
   const dock = /<nav id="dock"[^>]*>([\s\S]*?)<\/nav>/.exec(PHONE);
   assert.ok(dock, "the row of buttons is not in the page");
   const buttons = [...dock[1].matchAll(/<button id="(\w+)" class="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g)];
-  assert.deepEqual(buttons.map(b => b[1]), ["tikbtn", "projbtn", "tikadd", "setbtn"]);
+  assert.deepEqual(buttons.map(b => b[1]), ["tikbtn", "projbtn", "srchbtn", "tikadd", "setbtn"]);
   for (const [, id, cls, inside] of buttons){
     assert.match(cls, /\bqn-glass\b/, `${id} does not wear the board's glass`);
     assert.match(cls, /\bdockbtn\b/);
@@ -128,7 +128,11 @@ test("the row holds four glass buttons in the person's order, a name-only projec
   assert.equal([...buttons[0][3].matchAll(/<path\b/g)].length, 1, "the ticket is more than one outline");
   // the two ends are circles
   assert.match(buttons[0][2], /\bround\b/);
+  assert.match(buttons[4][2], /\bround\b/);
+  // the search glass and the plus are circles too, and the glass is labelled for a screen reader
+  assert.match(buttons[2][2], /\bround\b/);
   assert.match(buttons[3][2], /\bround\b/);
+  assert.match(buttons[2][0], /aria-label="Search"/);
   // the row, the list and every rule written for them carry no purple
   const sheet = [...PHONE.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
   const ours = [...sheet.matchAll(/([^{}]*(?:#dock|\.dockbtn|#projbtn|#projmenu|#projshade|\.projrow|#projsep|#projlist|#tikadd)[^{}]*)\{([^{}]*)\}/g)];
@@ -145,15 +149,16 @@ test("while Home is up the capsule reads Home with the board's house before the 
   const capsule = /<button id="projbtn"[^>]*>(<svg id="projico"[\s\S]*?<\/svg>)<span id="projname">/.exec(PHONE)![1];
   assert.equal(capsule.replace(' id="projico"', ""), house, "not the Home row's house");
   assert.match(capsule, /stroke="currentColor"/);
-  // drawn only on Home, 15 units like the 15 unit text, 6 units from the word, no new colour
+  // drawn only on Home, as tall as the text, 6 units from the word, both at the row's
+  // --dock-k like the button, no new colour
   const shown = between("#dock #projico{", "}");
   assert.match(shown, /display:none/);
-  assert.match(shown, /width:calc\(15 \* var\(--u\)\); height:calc\(15 \* var\(--u\)\)/);
-  assert.match(shown, /margin-right:calc\(6 \* var\(--u\)\)/);
+  assert.match(shown, /width:calc\(15 \* var\(--dock-k\) \* var\(--u\)\); height:calc\(15 \* var\(--dock-k\) \* var\(--u\)\)/);
+  assert.match(shown, /margin-right:calc\(6 \* var\(--dock-k\) \* var\(--u\)\)/);
   assert.match(between("body.home #dock #projico{", "}"), /display:block/);
   assert.doesNotMatch(shown, /#[0-9a-f]{3,6}\b|rgb|--accent/i);
-  // the capsule's text size and padding are as they were
-  assert.match(between("#dock #projbtn{", "}"), /font:500 calc\(15 \* var\(--u\)\)\/1\.2 var\(--sans\)/);
+  // the capsule's text is the old 15 units at the row's --dock-k, as the button is
+  assert.match(between("#dock #projbtn{", "}"), /font:500 calc\(15 \* var\(--dock-k\) \* var\(--u\)\)\/1\.2 var\(--sans\)/);
   // and the name it reads while Home is up is still Home
   assert.match(PHONE, /const name = homeOpen \? "Home" : labelOf\(st, activeProject\);/);
 });
