@@ -1184,9 +1184,9 @@ test("it is a second magic box on the box's own rules, always whole, its shadow 
     assert.ok(n, "a layer " + l);
     return { y: +n[1], blur: +n[2], spread: +(n[3] || 0), a: n[4] };
   });
-  const sheetShadow = (name: string) => read("card-tokens.css").match(new RegExp("\n  " + name + ":([^;]*);"))![1].trim();
-  const named = style.match(/\n  body\.focus\{--shade-raised:var\((--sheet)\);\s*--shade-lighter:var\((--sheet-quiet)\);/);
-  const vars = ["", sheetShadow(named![1]), sheetShadow(named![2])];
+  // the piped response keeps the shadow it was cut from, the sheet's two older shadows: the card's all-round one (20261203)
+  // cannot be cut to the top and the foot, and the response's own look is not part of that pick
+  const vars = ["", "0 1px 2px rgba(60,45,20,.06), 0 14px 40px rgba(60,45,20,.13)", read("card-tokens.css").match(/\n  --sheet-quiet:([^;]*);/)![1].trim()];
   const reach: (ls: PipedReplyShadow[]) => { top: number; foot: number; side: number } = ls => ({ top: Math.max(...ls.map(l => l.blur + l.spread - l.y)), foot: Math.max(...ls.map(l => l.blur + l.spread + l.y)),
     side: Math.max(...ls.map(l => l.blur + l.spread)) });
   for (const [mine, box] of [[rule("#pipebox"), vars[2]], [rule("#pipebox.held"), vars[1]]]) {

@@ -600,8 +600,9 @@
      one not. the one being worked in wears the shadow a card with no box wears
      (--shade-raised, the card's own above), whole. the other wears the faint
      soft shadow, a small spread over a hairline, and is shown at 60%
-     (--shade-unselected), the card as well as the box. both are the sheet's
-     shadow, whole and softer (--sheet and --sheet-quiet, card-tokens.css). a
+     (--shade-unselected), the card as well as the box. the card's are --sheet and
+     --sheet-quiet and the box's are --sheet when held and --sheet-box when not
+     (card-tokens.css). a
      card with no box has only the first, always */
   body.focus{--shade-raised:var(--sheet); --shade-lighter:var(--sheet-quiet); --shade-unselected:.6}
   /* it settles while the composer in magic box 2 holds the keys */
@@ -724,7 +725,7 @@
   }
   body.focus .box.sel .histbtn{
     flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
-    background:var(--card); color:var(--sub); display:grid; place-items:center; cursor:pointer;
+    background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
   body.focus .box.sel .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
@@ -804,7 +805,7 @@
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:var(--bar-mark); height:var(--cross-t); background:var(--sub); border-radius:var(--cross-t);
+    width:var(--bar-mark); height:var(--cross-t); background:var(--bar-ink); border-radius:var(--cross-t);
   }
   body.focus .box.sel .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   body.focus .box.sel .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -818,7 +819,7 @@
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
     width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
-    background:var(--card); color:var(--sub); border:none; padding:0;
+    background:var(--card); color:var(--bar-ink); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
   body.focus .box.sel .sunbtn{grid-area:sun}
@@ -1546,7 +1547,7 @@
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
-  .trow.seen .ttl{color:#847A6B}   /* read but still awaiting: the title relaxes */
+  .trow.seen .ttl{color:var(--seen-ink)}   /* read but still awaiting: the title relaxes */
   /* quieter ticket text (20261202): a title 15px regular, the open one semibold, the step between
      the list (15), the card's words (18) and the card's title (27); the row's height is its own,
      so the same tickets fit */
@@ -1744,7 +1745,7 @@
   body.focus :is(#magicbox, #pipebox).on{display:flex; position:fixed; z-index:1; --mb-inset:calc(var(--pad-x)*2/3)}
   body.focus.home :is(#magicbox, #pipebox).on, body.focus.editmode :is(#magicbox, #pipebox).on{display:none}
   :is(#magicbox, #pipebox){background:var(--card); border:var(--edge) solid transparent; border-radius:var(--mb-round);
-    box-shadow:var(--shade-lighter); opacity:var(--shade-unselected); transition:box-shadow .2s, opacity .2s}
+    box-shadow:var(--sheet-box); opacity:var(--shade-unselected); transition:box-shadow .2s, opacity .2s}
   :is(#magicbox, #pipebox).held{box-shadow:var(--shade-raised); opacity:1}
   /* and never a shadow its card does not wear: with the card lowered to sit
      level with the page (body.lowered, from a double click on the empty
@@ -3451,6 +3452,17 @@
       0 1px 2px -1px rgba(0,0,0,.18),
       0 1px 3px rgba(0,0,0,.07),
       0 8px 20px rgba(0,0,0,.06)}
+  /* the bar's glass buttons wear that stack with their own shadows at 98%
+     (the pick of 20261203) */
+  body.focus .bar .qn-glass{
+    box-shadow:
+      inset 0 -1px 0 rgba(255,255,255,calc(.45 * var(--qn-edge))),
+      inset 0 0 0 1px var(--qn-ring),
+      inset 0 0 2px rgba(255,255,255,calc(.35 * var(--qn-edge))),
+      inset 0 12px 12px -6px rgba(255,255,255,calc(.55 * var(--qn-edge))),
+      0 1px 2px -1px rgba(0,0,0,.176),
+      0 1px 3px rgba(0,0,0,.069),
+      0 8px 20px rgba(0,0,0,.059)}
   /* the controls: the mark centred, in the sub ink and the full ink under a
      pointer */
   body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn){
