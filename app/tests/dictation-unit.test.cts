@@ -1175,7 +1175,7 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
   const vm: typeof import("node:vm") = require("node:vm");
   // the Mac page's own wiring, as the page runs it
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
-  const from = mac.indexOf("const SPEECH_NOTE_MS");
+  const from = mac.indexOf("const miniTarget = ");
   const code = mac.slice(from, mac.indexOf("function speechWatch(", from));
   assert.ok(from > 0 && code.includes("Dictation.wire("));
   const field = () => ({ selectionStart: 0, selectionEnd: 0 });
@@ -1187,7 +1187,8 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
   const context: any = vm.createContext({
     els: { b1: large, f1: twin }, miniEls: { f1: small },
     ComposeFormat: { focused: (ta: any) => ta === focused },
-    flagNote: (box: string, text: string) => said.push("card " + box + ": " + text),
+    // a card's line is a small notice, asked for under the card's name (showNotice, card-logic.js)
+    showNotice: (text: string, opts: { source: string }) => said.push("card " + opts.source.replace("flag:", "") + ": " + text),
     projNote: (text: string) => said.push("bar: " + text),
     shownId: "b1", miniId: "f1", setTimeout: () => 0,
     // the page's restart cover, which waits while a reply box listens
@@ -5051,6 +5052,8 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     tick: () => log.push("tick") }, b2: { ta: {}, meta: { textContent: "" }, trayItems: [], tick() {} } };
   const ctx: any = vm.createContext({
     els, ComposeFormat: compose, phoneDictation: page.wiring,
+    // the card's line is a small notice (flagNote, card-logic.js); the fixture keeps the words on the card's entry
+    flagNote: (id: string, text: string) => { els[id].meta.textContent = text; },
     tracePhone: () => null, endPhoneTrace() {},
     ensureCard: (id: string) => els[id] || null,
     traySendable: (el: any) => el.trayItems.some((it: any) => it.state === "done"),
@@ -5081,7 +5084,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
       return "done";
     },
   });
-  vm.runInContext("let phoneEnterAgain = null;\n" + wholeFunction(PHONE_PAGE, "function clearPhoneEnterAgain(") +
+  vm.runInContext("let phoneEnterAgain = null;\n" + between(PHONE_PAGE, "const SEND_HELD =", "\n") + "\n" + wholeFunction(PHONE_PAGE, "function clearPhoneEnterAgain(") +
     wholeFunction(LOGIC, "function trayMessage(") + wholeFunction(LOGIC, "function wordsHeldTake(") +
     wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
     wholeFunction(LOGIC, "function sentPlaceOf(") + wholeFunction(LOGIC, "function sentFromQuery(") +

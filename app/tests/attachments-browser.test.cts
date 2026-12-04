@@ -270,7 +270,7 @@ for (const phone of [false]) {
           bytes.set([37, 80, 68, 70, 45]);   // %PDF-
           await attach([new File([bytes], `accepted-${size}.pdf`, { type: "application/pdf" })], ta);
           return { text: ta.value, start: ta.selectionStart, end: ta.selectionEnd,
-            notice: els[id].box.querySelector(".attachment-status").textContent };
+            notice: (document.querySelector("#noticelayer .notice:not(.leaving) .nttx")?.textContent ?? "") };
         }, { id, size });
         assert.equal(result.notice, "");
         assert.match(result.text, new RegExp(`^Keep this larger draft\\n/uploads/.*accepted-${size}\\.pdf\\n$`));
@@ -291,11 +291,11 @@ for (const phone of [false]) {
       page.on("request", request => { if (new URL(request.url()).pathname === "/upload") uploads++; });
       await page.evaluate(id => { els[id].ta.value = "Still here"; }, id);
       await transfer(page, id, "drop", "unsupported.html", "text/html");
-      await page.waitForFunction(id => els[id].box.querySelector(".attachment-status")?.textContent.includes("Unsupported"), {}, id);
+      await page.waitForFunction(() => document.querySelector("#noticelayer .notice:not(.leaving) .nttx")?.textContent?.includes("Unsupported"));
       await transfer(page, id, "drop", "empty.pdf", "application/pdf", []);
-      await page.waitForFunction(id => els[id].box.querySelector(".attachment-status")?.textContent.includes("empty"), {}, id);
+      await page.waitForFunction(() => document.querySelector("#noticelayer .notice:not(.leaving) .nttx")?.textContent?.includes("empty"));
       await page.evaluate(id => attach([new File([new Uint8Array(100 * 1024 * 1024 + 1)], "huge.pdf", { type: "application/pdf" })], els[id].ta), id);
-      assert.match(await page.$eval(`#box-${id} .attachment-status`, el => el.textContent), /100 MiB/);
+      await page.waitForFunction(() => document.querySelector("#noticelayer .notice:not(.leaving) .nttx")?.textContent?.includes("100 MiB"));
       assert.equal(await page.evaluate(id => els[id].ta.value, id), "Still here");
       assert.equal(uploads, 0, "invalid files must be refused before upload");
     } finally { await closePage(page); }
@@ -493,7 +493,7 @@ test("chat stages mixed files and retries only incomplete uploads before sending
       const fileKinds = [...document.querySelectorAll("#magic3 .c3msg video, #magic3 .attachment-name")].map(el => el.tagName);
       out.failed = false; await chatPost(out); window.fetch = realFetch;
       return { failed, urlsAfterFailure, attempts, fileKinds, urls: out.urls, remaining: c3Out.length,
-        notice: document.querySelector("#magic3 .attachment-status")?.textContent };
+        notice: document.querySelector("#noticelayer .notice:not(.leaving) .nttx")?.textContent };
     });
     assert.equal(outcome.failed, true); assert.equal(outcome.urlsAfterFailure.length, 1);
     assert.deepEqual(outcome.attempts, ["chat-video.mp4", "chat-report.pdf", "chat-report.pdf", "chat.gif"]);
@@ -542,9 +542,9 @@ test("a failed card upload keeps the draft and succeeds when the file is selecte
       window.fetch = async url => String(url).startsWith("/upload?")
         ? new Response(JSON.stringify({ error: "Fixture upload unavailable" }), { status: 503 }) : realFetch(url);
       await attach([file], ta);
-      const kept = ta.value, error = els[id].box.querySelector(".attachment-status").textContent;
+      const kept = ta.value, error = document.querySelector("#noticelayer .notice:not(.leaving) .nttx")!.textContent;
       window.fetch = realFetch; await attach([file], ta);
-      return { kept, error, after: ta.value, cleared: els[id].box.querySelector(".attachment-status").textContent };
+      return { kept, error, after: ta.value, cleared: (document.querySelector("#noticelayer .notice:not(.leaving) .nttx")?.textContent ?? "") };
     }, id);
     assert.equal(result.kept, "Draft before upload"); assert.match(result.error, /Fixture upload unavailable/);
     assert.match(result.after, /^Draft before upload\n\/uploads\/.*retry\.pdf\n$/); assert.equal(result.cleared, "");
@@ -569,7 +569,7 @@ test("a reloaded chat cannot silently send a file set that never finished upload
       const out = c3Out.find(o => o.id === "incomplete");
       await chatPost(out); window.fetch = realFetch;
       return { sent, failed: out.failed, text: out.text, missing: out.missingFiles,
-        notice: document.querySelector("#magic3 .attachment-status")!.textContent };
+        notice: document.querySelector("#noticelayer .notice:not(.leaving) .nttx")!.textContent };
     });
     assert.equal(result.missing, 1); assert.equal(result.sent, false);
     assert.equal(result.failed, true); assert.equal(result.text, "Keep the text");

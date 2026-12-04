@@ -2061,7 +2061,6 @@
   #magic3 .c3pending.on{display:flex}
   #magic3 .c3thumb{position:relative}
   #magic3 .c3filename{display:block; max-width:160px; padding:10px; overflow-wrap:anywhere; font-size:12px}
-  #magic3 .c3bar>.attachment-status{position:absolute; bottom:100%; left:0; right:0; background:var(--c3-recv)}
   #magic3 .c3msg audio, #magic3 .c3msg video{display:block; max-width:100%; width:100%}
   #magic3 .c3thumb img{width:64px; height:64px; object-fit:cover;
     border-radius:12px; display:block; background:var(--c3-recv)}
@@ -3414,9 +3413,6 @@
     content:attr(data-label); display:block; height:0; overflow:hidden;
     visibility:hidden; font-weight:600;
   }
-  #projnote{display:none; flex:none; font:12px var(--mono); color:var(--must);
-    background:var(--must-bg); border-radius:4px; padding:3px 10px}
-  #projnote.show{display:inline-block}
 
   /* ---- the bar's glass ---------------------------------------------------- */
   /* the bar's controls are drawn as the phone's bottom row draws its buttons
@@ -4672,7 +4668,6 @@
   <button id="projpill" class="qn-glass" type="button" hidden data-tip="Projects" aria-haspopup="true" aria-expanded="false" aria-controls="projmenu"><span id="projname"></span><span id="projchev" role="button" tabindex="-1" aria-label="Choose a project" aria-haspopup="true" aria-expanded="false" aria-controls="projmenu" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></button>
   <span id="tabbar"></span>
   </span>
-  <span id="projnote"></span>
   <span class="name" id="boardname">facilitator</span>
   <span id="datebar" aria-live="off"><span id="dateline"><span id="dl-time"></span><span id="dl-day"></span></span></span>
   <button id="searchbtn" class="qn-glass" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchpanel"><span id="searchwords">Search</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></button>
@@ -6011,12 +6006,11 @@ function reopenTab(lane){
 const DRAFT = "__new__";
 let draft = null;   // {path} while the new tab is choosing its folder
 function projNote(msg, report = null){
-  const n = document.getElementById("projnote");
-  reportNote(n, msg, report);
-  n.classList.add("show");
-  clearTimeout(projNote.t);
-  projNote.t = setTimeout(() => n.classList.remove("show"), 6000);
+  showNotice(msg, { report, source: "bar" });
 }
+// the notice stands under the card on show: the white sheet the cards stand on (main), which is
+// the card as the reader sees it, not the box inside it
+noticeHost.card = () => (shownId && els[shownId] ? document.getElementById("sections").parentElement : null);
 function endDraft(){
   draft = null;
   document.body.classList.remove("choosing");
@@ -8998,9 +8992,7 @@ function* applyPass(state){
              : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
     if (el.wstat.innerHTML !== ws) el.wstat.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
     // the queue chatter (sent, nth in line, messages since) is gone. a click on
-    // the moon the board refused or never answered leaves its own note; it says
-    // what the card is NOT, so a poll may not take it away
-    if (el.metaNote.textContent && el.metaNote.dataset.flagnote !== "1") el.metaNote.textContent = "";
+    // the moon the board refused or never answered says so in a small notice (flagNote)
     if (el.toc){
       // quirk kept: pending queues the entry even when the ball sits with you;
       // otherwise yours (or a new card whose ball is with you) paints t-you,
@@ -16555,10 +16547,8 @@ function appMoveWatch(state){
 // alone (speechWatch): while the reading says no speech to text key is kept,
 // none of its listeners is on the page, and the space bar and the paperclip do
 // exactly what they did before. a line it has for the person stands for a few
-// seconds in the large card's own note line, where a tap the board refused is
-// said (flagNote, in card-logic.js); the small card has no note line, so its
-// line goes in the bar's note (projNote)
-const SPEECH_NOTE_MS = 6000;
+// seconds as a small notice (showNotice, in card-logic.js), the way a tap the board
+// refused is said (flagNote); the small card's line goes the same way (projNote)
 // the small card's reply box a hold listens into, or null for the large card's
 const miniTarget = (to) => {
   const mini = miniEls[to.box];
@@ -16585,13 +16575,7 @@ const dictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   note: (to, text, report) => {
     const fields = report ? { step: "speech to text: " + report, reason: text, error: "speech problem kind: " + report } : null;
     if (miniTarget(to)) { projNote(text, fields); return; }
-    flagNote(to.box, text);
-    const shown = els[to.box] && (els[to.box].metaNote || els[to.box].meta);
-    if (shown && fields) reportNote(shown, text, fields);
-    setTimeout(() => {
-      const note = els[to.box] && els[to.box].metaNote;
-      if (note && (note.textContent === text || (note.dataset.said === text && note.textContent.startsWith(text)))) flagNote(to.box, "");
-    }, SPEECH_NOTE_MS);
+    showNotice(text, { report: fields, source: "flag:" + to.box });
   },
   // the page reloading itself onto new files waits while a reply box listens
   listens: on => { handsNote(on); restart.listens(on); },

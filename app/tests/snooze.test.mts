@@ -168,8 +168,6 @@ test("a refused request goes back to the board's word, says so, and the same chi
   assert.deepEqual(page.list, ["2", "1"]);
   assert.match(page.note("1"), /snooze failed \(503\)/);
   assert.match(page.note("1"), /try again/);
-  assert.equal(page.card("1")!.meta.dataset.flagnote, "1",
-    "the phone has one note node, and the guard its own pass reads sits on it");
 
   board.send("2", "an unrelated message");   // the next reading is a full one and redraws every card
   await page.pollNow();
@@ -177,7 +175,6 @@ test("a refused request goes back to the board's word, says so, and the same chi
 
   page.tap("1");
   assert.equal(page.note("1"), "", "the retry answers the note");
-  assert.equal(page.card("1")!.meta.dataset.flagnote, undefined, "and takes its guard off the same node");
   assert.ok(page.parked("1"));
   await clock.advance(305);
   assert.equal(board.box("1")!.parked, true, "and the same chip carried the same intent through");
@@ -564,37 +561,27 @@ test("the desktop and its small card get the same immediacy from the same helper
   assert.deepEqual(page.problems, []);
 });
 
-test("the desktop note is the card's own note element, and it stays that node", async () => {
+test("the desktop says a refused tap as a small notice, and writes nothing into the card", async () => {
   const { clock, board, page } = await openPage("desktop");
   const el = page.card("1")!;
-  // the shape this is about: the note element is a child of a box the card
-  // also holds a name for, so writing to the wrong name destroys the other
-  assert.equal(el.metaNote.parentNode, el.meta);
-  assert.ok(el.meta.children.includes(el.metaNote));
+  assert.equal(el.metaNote.textContent, "");
 
   board.refuse = { path: "/park", status: 503, times: 1 };
   page.tap("1");
   await clock.advance(5);
 
-  assert.match(el.metaNote.textContent, /snooze failed \(503\)/, "the reason goes to the note element");
-  assert.equal(el.metaNote.dataset.flagnote, "1", "and the guard this page's own pass reads is on it");
-  assert.equal(el.meta.dataset.flagnote, undefined, "nothing is written onto the box that holds it");
-  assert.equal(el.metaNote.parentNode, el.meta, "and the note element is still inside that box");
-  assert.equal(page.card("1")!.metaNote, el.metaNote, "the card still holds the node it always held");
+  assert.match(page.note("1"), /snooze failed \(503\)/, "the reason is said as a notice for that card");
+  assert.equal(el.metaNote.textContent, "", "and nothing is written into the card's note line");
+  assert.equal(el.meta.textContent, "");
 
   await page.pollNow();
-  assert.match(el.metaNote.textContent, /snooze failed \(503\)/, "a poll leaves the reason where it is");
-  assert.equal(el.metaNote.parentNode, el.meta, "and leaves the node attached");
-  assert.equal(page.card("1")!.metaNote, el.metaNote, "and is still the same node, not a replacement");
+  assert.match(page.note("1"), /snooze failed \(503\)/, "a poll leaves the reason where it is");
 
   page.tap("1");   // the retry, available at once
   assert.ok(page.parked("1"), "the retry paints immediately");
-  assert.equal(el.metaNote.textContent, "", "and clears the very node the reason was written to");
-  assert.equal(el.metaNote.dataset.flagnote, undefined, "taking its guard off with it");
-  assert.equal(el.metaNote.parentNode, el.meta, "with the node still attached to its box");
+  assert.equal(page.note("1"), "", "and takes the notice back");
   await clock.advance(5);
   assert.equal(board.box("1")!.parked, true, "and the retry itself goes through");
-  assert.equal(page.card("1")!.metaNote, el.metaNote);
 });
 
 test("a board that names no clock is asked the way it always was", async () => {

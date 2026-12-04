@@ -357,8 +357,8 @@ test("while a full-screen overlay is up the phone's flight stands under each one
   }
 
   // the page's own layers the flight crosses stand under it, lowered or not: the page,
-  // the settings, the project list and its shade, the toasts
-  for (const layer of ["#page", "#settings", "#projshade", "#projmenu", "#diagnostictoast", "#remotenote"]) {
+  // the settings, the project list and its shade, the toast
+  for (const layer of ["#page", "#settings", "#projshade", "#projmenu", "#remotenote"]) {
     const z = zOf(rule(PAGE, "  " + layer));
     if (z !== null) assert.ok(lowered! > z && own! > z, `the flight (${own}, ${lowered}) stood under ${layer} (${z})`);
   }
