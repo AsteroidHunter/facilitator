@@ -17597,7 +17597,8 @@ function phoneAsk(host: HTMLElement): PhoneAskApi{
 // the update box's yes or no pop-up, shared by the phone's setup question and the question before a card is moved
 // with the cards under it (askClusterMove): the veil, the white glass box, a title, an optional explanation, the
 // question line and the two buttons. ids come from the prefix. outside: a click or tap on the veil itself, outside
-// the box, is No. plainEnter: Enter with Control, Command, Option or Shift is swallowed, not Yes
+// the box, is No. plainEnter: Enter with Control, Command, Option or Shift is swallowed, not Yes, and the rest of an
+// Enter held down after it said Yes reaches nothing
 function askBox(host: HTMLElement, opts: AskBoxOptions): PhoneAskApi{
   const veil = h("div", "qn-veil sp-veil up-veil" + (opts.veil ? " " + opts.veil : ""));
   veil.setAttribute("aria-hidden", "true");
@@ -17627,6 +17628,9 @@ function askBox(host: HTMLElement, opts: AskBoxOptions): PhoneAskApi{
   veil.appendChild(box);
   host.appendChild(veil);
   let shown = false, back: Element | null = null, onYes: () => void = () => {}, onNo: () => void = () => {};
+  // an Enter that said Yes and is still held down (plainEnter): once the box is shut, the key's repeats would land
+  // on whatever holds the focus then and press it again. they are swallowed until Enter is let go of or pressed anew
+  let heldYes = false;
   function shut(){
     shown = false;
     veil.classList.remove("open");
@@ -17651,9 +17655,19 @@ function askBox(host: HTMLElement, opts: AskBoxOptions): PhoneAskApi{
     } else if (e.key === "Enter" && !e.repeat && e.target !== no){
       e.preventDefault();
       if (opts.plainEnter && (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) return;
+      if (opts.plainEnter) heldYes = true;
       yes.click();
     }
   });
+  if (opts.plainEnter){
+    document.addEventListener("keydown", e => {
+      if (!heldYes || e.key !== "Enter") return;
+      if (!e.repeat){ heldYes = false; return; }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+    document.addEventListener("keyup", e => { if (e.key === "Enter") heldYes = false; }, true);
+  }
   document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
     if (!shown || veil.contains(e.target)) return;
     box.focus({ preventScroll: true });

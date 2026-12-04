@@ -343,6 +343,48 @@ test("Yes and a plain Enter move once", async () => {
   assert.equal(moved, 2, "a second Enter after the box shut moved again");
 });
 
+test("an Enter held down after its Yes reaches nothing behind the box until it is let go of", () => {
+  const p = page(THREE());
+  let moved = 0;
+  // the key as the page has it: the document's capture listeners first, then the box's own while it is up
+  const press = (extra: Record<string, unknown> = {}, type = "keydown") => {
+    let stopped = false, prevented = false;
+    const e = { key: "Enter", type, repeat: false, isComposing: false, keyCode: 0, target: p.veil(),
+      stopPropagation() { stopped = true; }, stopImmediatePropagation() { stopped = true; },
+      preventDefault() { prevented = true; }, ...extra };
+    for (const f of p.documentListeners[type] || []) f(e);
+    if (type === "keydown" && !stopped && p.ctx.clusterAskUp()) for (const f of p.veil()!.listeners.keydown || []) f(e);
+    return { stopped, prevented };
+  };
+  p.ctx.askClusterMove("t", "Done", () => { moved++; });
+  assert.equal(press().prevented, true);
+  assert.equal(moved, 1);
+  assert.equal(p.ctx.clusterAskUp(), false);
+  // the key's repeats land wherever the focus went back to: each is stopped before anything acts on it
+  for (let i = 0; i < 5; i++) {
+    const out = press({ repeat: true, target: fake("button") });
+    assert.deepEqual(out, { stopped: true, prevented: true }, "a held Enter reached the page after Yes");
+  }
+  // let go of, Enter is the page's again
+  press({}, "keyup");
+  assert.deepEqual(press({ repeat: true, target: fake("button") }), { stopped: false, prevented: false });
+  // a new press is the page's at once, and so are its own repeats
+  p.ctx.askClusterMove("t", "Done", () => { moved++; });
+  press();
+  assert.equal(moved, 2);
+  assert.deepEqual(press({ target: fake("textarea") }), { stopped: false, prevented: false }, "a new Enter was swallowed");
+  assert.deepEqual(press({ repeat: true, target: fake("textarea") }), { stopped: false, prevented: false });
+  // No, and a click on Yes, leave every Enter to the page
+  p.ctx.askClusterMove("t", "Done", () => { moved++; });
+  p.button("Yes").click();
+  assert.equal(moved, 3);
+  assert.deepEqual(press({ repeat: true, target: fake("button") }), { stopped: false, prevented: false });
+  p.ctx.askClusterMove("t", "Done", () => { moved++; });
+  p.key("Escape");
+  assert.deepEqual(press({ repeat: true, target: fake("button") }), { stopped: false, prevented: false });
+  assert.equal(moved, 3);
+});
+
 test("No, Escape, a click on the veil, a repeated Enter, Control+Enter and an Enter on No move nothing", async () => {
   const p = page(THREE());
   let moved = 0;

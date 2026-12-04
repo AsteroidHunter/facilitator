@@ -1584,7 +1584,8 @@ interface PhoneSetupItemsApi {
   asked(): boolean;
 }
 // what askBox builds (card-logic.ts): ids come from id; text is the optional explanation line; veil and box add
-// classes; outside makes a tap on the veil No; plainEnter makes an Enter with a modifier no answer
+// classes; outside makes a tap on the veil No; plainEnter makes an Enter with a modifier no answer, and the rest of
+// an Enter held after its Yes reaches nothing
 interface AskBoxOptions {
   id: string; title: string; text?: string; line: string; no: string; yes: string;
   veil?: string; box?: string; outside?: boolean; plainEnter?: boolean;
