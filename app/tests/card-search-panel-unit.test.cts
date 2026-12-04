@@ -414,7 +414,7 @@ const markedIn: (el: CardSearchPanelElement) => string[] = el => {
 
 test("the search bar opens the panel with the field holding the keys and its words picked whole", () => {
   const p = page();
-  assert.equal(p.list()[0].textContent, "Card titles and everything in them, in every project", "the calm empty state");
+  assert.equal(p.list().length, 0, "no line under the box");
   p.open();
   assert.equal(p.isOpen(), true);
   assert.equal(p.ids.searchbtn.attributes["aria-expanded"], "true");
@@ -582,7 +582,7 @@ test("a card the board no longer holds, or one in another project from a project
   assert.equal(p.isOpen(), false);
   assert.deepEqual(p.calls, []);
   const own = page({ LOCKED: "garden", activeProject: "garden" });
-  assert.equal(own.list()[0].textContent, "Card titles and everything in them, in this project");
+  assert.equal(own.list().length, 0, "no line under the box");
   own.open();
   await found(own, "x", [["f1", "facilitator", "Elsewhere"]]);
   assert.equal(own.b.calls[0].url, "/search?q=x&prefix=1&limit=20&lane=garden");
@@ -621,7 +621,7 @@ test("no card matching says so, a field emptied goes back to the calm line at on
   assert.deepEqual(p.key("Enter"), { prevented: true, stopped: true });
   assert.equal(p.isOpen(), true, "Enter with nothing found shut the panel");
   p.type("");
-  assert.deepEqual(p.list().map(n => n.textContent), ["Card titles and everything in them, in every project"]);
+  assert.deepEqual(p.list().map(n => n.textContent), []);
   assert.equal(p.b.calls.length, 1);
   p.type("fence"); p.clk.run();
   p.b.calls.at(-1)!.answer(404, null);
@@ -830,7 +830,7 @@ test("the search bar is a glass capsule in the bar just left of the speaker, its
 });
 
 test("the panel is the pill's list's glass, round, shade and timings, with no accent and no purple", () => {
-  assert.match(HTML, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
+  assert.match(HTML, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search your board">/);
   const panel = tokenRule("body #searchpanel"), open = tokenRule("body.searchopen #searchpanel");
   const list = ruleOf("body.focus #projmenu"), listOpen = ruleOf("body.focus.projopen #projmenu");
   const value = (rule: string, name: string) => (rule.match(new RegExp("(?:^|; )" + name + ":([^;]+)")) || [])[1];
@@ -871,7 +871,7 @@ test("the search bar and Command + F are the Mac's two ways in, made by the shar
   assert.match(LOGIC, /if \(isOpen \|\| e\.defaultPrevented \|\| !searchFindKey\(e\) \|\| !free\(\)\) return;\n    e\.preventDefault\(\);\n    e\.stopImmediatePropagation\(\);\n    open\(\);/);
   const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   assert.doesNotMatch(phone, /id="searchbtn"|searchbtn/);
-  assert.match(phone, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
+  assert.match(phone, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search your board">/);
   assert.match(phone, /cardSearchBar\(\{/);
 });
 

@@ -52,9 +52,9 @@ test("the search bar is one glass button holding its word and then the bar's own
 });
 
 test("the panel it opens keeps its own field, its own placeholder and its own names", () => {
-  assert.match(html, /<input id="searchq" type="text" placeholder="Search cards"/);
-  assert.match(html, /aria-controls="searchlist" aria-label="Search cards">/);
-  assert.match(html, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
+  assert.match(html, /<input id="searchq" type="text" placeholder="Search your board"/);
+  assert.match(html, /aria-controls="searchlist" aria-label="Search your board">/);
+  assert.match(html, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search your board">/);
   assert.match(html, /searchBtn\.addEventListener\("click", \(\) => \{ if \(searchBar\.isOpen\(\)\) searchBar\.close\(\); else if \(FOCUS\) searchBar\.open\(\); \}\);/);
   // the bar's word is the bar's alone
   const panel = html.slice(html.indexOf('<div id="searchpanel"'), html.indexOf("<!-- the settings, one group"));
@@ -138,7 +138,7 @@ test("it is pressed as the glass is: whiter and a little larger, held while the 
 
 test("the phone has no search bar and no search box, only the panel Command + F opens", () => {
   assert.doesNotMatch(phone, /searchbtn|searchwords|Search the board/);
-  assert.match(phone, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
+  assert.match(phone, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search your board">/);
   // nothing outside the top bar draws it, and the one key that opens it is Command + F
   assert.equal([...html.matchAll(/id="searchwords"/g)].length, 1, "the word stands in one place");
   assert.equal([...html.matchAll(/Search the board/g)].length, 0, "the old words are gone");

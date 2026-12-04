@@ -176,7 +176,7 @@ async function found(p: ReturnType<typeof page>, q: string, cards: CardSearchPan
 // ---- opening, and shutting ---------------------------------------------------------------
 test("Command + F opens the search with the field holding the keys and its words picked whole; no board keys heard", () => {
   const p = page();
-  assert.equal(p.list()[0].textContent, "Card titles and everything in them, in every project", "the calm line");
+  assert.equal(p.list().length, 0, "no line under the box");
   assert.equal(p.isOpen(), false);
   const k = p.cmdF();
   assert.deepEqual([k.prevented, k.stopped], [true, true], "the key is the search's, not the page's");
@@ -324,11 +324,11 @@ test("with the settings out or a cover up Command + F is left alone; with the ca
 test("the Mac's narrow view searches that view's project alone, and says so", () => {
   const p = page({ macProject: "garden" });
   p.cmdF();
-  assert.equal(p.list()[0].textContent, "Card titles and everything in them, in this project");
+  assert.equal(p.list().length, 0, "no line under the box");
   p.type("fence");
   p.clk.run();
   assert.equal(p.b.calls[0].url, "/search?q=fence&prefix=1&limit=20&lane=garden");
-  assert.equal(page().list()[0].textContent, "Card titles and everything in them, in every project");
+  assert.equal(page().list().length, 0, "no line under the box");
 });
 
 // ---- the markup, the sheet and the values, as written ---------------------------------------
@@ -343,7 +343,7 @@ const panelMarkup = (html: string) => {
 test("the panel's markup is the same bytes on the board and on the phone, and keeps iOS from changing the words typed", () => {
   assert.equal(panelMarkup(PHONE), panelMarkup(BOARD));
   const markup = panelMarkup(PHONE);
-  assert.match(markup, /<input id="searchq" type="text" placeholder="Search cards" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" role="combobox"/);
+  assert.match(markup, /<input id="searchq" type="text" placeholder="Search your board" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" role="combobox"/);
   assert.equal([...PHONE.matchAll(/id="searchpanel"/g)].length, 1);
 });
 
