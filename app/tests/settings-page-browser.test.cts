@@ -889,7 +889,7 @@ test("the same page changes layout when the window does", async () => {
 
 // ---- the phone app ------------------------------------------------------------------
 // the squid circle brings in the narrow white panel the phone has always had,
-// and the settings page fills it; the row along the bottom holds its four buttons,
+// and the settings page fills it; the row along the bottom holds its five buttons,
 // the gear at its right end among them
 
 // the controls each section holds, and the ones of them that always draw a box (the
@@ -946,7 +946,7 @@ test("phone: the squid circle brings in the drawer, in its own size and style, h
     assert.equal(await page.evaluate(() => document.querySelectorAll("#settings .sp-page").length), 1,
       "the drawer does not hold the settings page");
     assert.deepEqual(await page.evaluate(() => [...document.getElementById("dock")!.children].map(one => one.id)),
-      ["tikbtn", "projbtn", "tikadd", "setbtn"], "the row along the bottom holds something besides its four buttons");
+      ["tikbtn", "projbtn", "srchbtn", "tikadd", "setbtn"], "the row along the bottom holds something besides its five buttons");
     const shut = await cover(page, "#settings");
     assert.ok(shut.left >= shut.width, "the drawer does not wait beyond the right edge: " + JSON.stringify(shut));
     await openPhone(page);

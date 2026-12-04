@@ -1,7 +1,8 @@
-// The row of buttons along the foot of the phone page: four glass buttons in
+// The row of buttons along the foot of the phone page: five glass buttons in
 // the band iOS gives a paired keyboard's bar, from left to right the card
-// list's ticket (a circle), the open project's capsule (the long oval), a new
-// card's plus (a short oval) and the settings' squid (a circle). Held here two
+// list's ticket, the open project's capsule (the long oval), the search's
+// glass, a new card's plus and the settings' squid (the four others circles),
+// all at 93% of the old 48 units, centred in the band. Held here two
 // ways: source checks in phone-project-pill.test.cjs, and this page at an
 // iPhone 13 mini's size
 // (375 by 812, device scale 3, touch) on an invented board of five projects,
@@ -126,7 +127,7 @@ test("the row's shape: four circles and the long capsule, each at 93% of the old
   } finally { await page.close(); }
 });
 
-test("the settings circle holds the logo's own squid png, cut to the squid, 30 units tall", async () => {
+test("the settings circle holds the logo's own squid png, cut to the squid, 93% of 30 units tall", async () => {
   const { page, problems } = await openPhone();
   try {
     const button = await page.$eval("#setbtn", el => ({
@@ -143,7 +144,7 @@ test("the settings circle holds the logo's own squid png, cut to the squid, 30 u
     });
     assert.match(mark.src!, /^data:image\/png;base64,/, "the mark is not embedded");
     assert.deepEqual(mark.natural, [123, 120], "the embedded logo png did not load");
-    assert.ok(mark.h > 26 && mark.h <= 28, "the squid is not 30 units tall at the row's rest size: " + mark.h);
+    assert.ok(mark.h > 26 && mark.h <= 28, "the squid is not 93% of 30 units tall at the row's rest size: " + mark.h);
     assert.ok(Math.abs(mark.w / mark.h - 588 / 572) < 0.02, "the cut is not the squid's own proportions");
     // drawn at the row's rest size, and still inside its circle
     const fit = await page.evaluate(() => {
@@ -165,8 +166,11 @@ test("the glass's top rim is one line on every button and on the list: the grey 
     const shadows = await page.evaluate(() => ["tikbtn", "projbtn", "srchbtn", "tikadd", "setbtn", "projmenu"].map(id =>
       [id, getComputedStyle(document.getElementById(id)!).boxShadow]));
     for (const [id, shadow] of shadows){
-      // the ring, one pixel all round, is drawn
-      assert.match(shadow, /rgb\(199, 199, 204\) 0px 0px 0px 1px inset/, `${id} has lost the grey ring`);
+      // the ring, one pixel all round, is drawn: the full grey on the list, and on the
+      // buttons the same grey at their rim's 77% (the pick of 20261203)
+      const ring = id === "projmenu" ? /rgb\(199, 199, 204\) 0px 0px 0px 1px inset/
+        : /color\(srgb 0\.78039\d* 0\.78039\d* 0\.8 \/ 0\.77\) 0px 0px 0px 1px inset/;
+      assert.match(shadow, ring, `${id} has lost the grey ring`);
       // and nothing lies along the top of it: no inset line offset down by one
       // or two pixels, which is what drew the white line and the dark one
       assert.doesNotMatch(shadow, /\) 0px [12]px 0px 0px inset/, `${id} draws a line along its top rim: ${shadow}`);

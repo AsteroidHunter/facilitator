@@ -200,21 +200,22 @@ test("the card fills the phone from a thin top margin down to the row of buttons
     near(shape.left, stepX + 6 * rest, "thin left margin");
     near(shape.right, stepX + 6 * rest, "thin right margin");
     // the card stands on the band iOS gives a paired keyboard's bar, and the
-    // row of buttons is laid where that bar's pill is: 48 tall, 10 off the
-    // bottom edge, 16 in from each side
+    // row of buttons stands in that band: 93% of 48 tall, 16 in from each side,
+    // and centred between the card's foot (1 over the band's top) and the edge
+    const K = 0.93, row = 48 * K;
     near(shape.bottom, stepY + 68 * rest, "the card does not stand on the row's band");
     near(shape.dock.left, stepX + 16 * rest, "the row does not start 16 in");
     near(shape.dock.right, stepX + 16 * rest, "the row does not end 16 in");
-    near(shape.dock.bottom, stepY + 10 * rest, "the row is not 10 off the bottom");
-    near(shape.dock.height, 48 * rest, "the row is not 48 tall");
-    // four glass buttons: a circle, the long capsule, a short one, a circle
-    const capsule = shape.width - 2 * stepX - rest * (32 + 48 + 72 + 48 + 3 * 8);
-    const buttons: [string, number | null][] = [["tikbtn", 48], ["projbtn", null], ["tikadd", 72], ["setbtn", 48]];
+    near(shape.dock.bottom, (stepY + 1) / 2 + (68 - row) / 2 * rest, "the row is not centred in its band");
+    near(shape.dock.height, row * rest, "the row is not 93% of 48 tall");
+    // five glass buttons: a circle, the long capsule, then three circles
+    const capsule = shape.width - 2 * stepX - rest * (32 + 4 * row + 4 * 8);
+    const buttons: [string, number | null][] = [["tikbtn", row], ["projbtn", null], ["srchbtn", row], ["tikadd", row], ["setbtn", row]];
     assert.deepEqual(shape.buttons.map(b => b[0]), buttons.map(b => b[0]));
     shape.buttons.forEach(([id, width, height, radius, glass], i) => {
       near(width, buttons[i][1] === null ? capsule : buttons[i][1] * rest, `${id} width`);
-      near(height, 48 * rest, `${id} height`);
-      near(radius, 24 * rest, `${id} radius`);
+      near(height, row * rest, `${id} height`);
+      near(radius, row / 2 * rest, `${id} radius`);
       assert.equal(glass, true, `${id} is not glass`);
     });
     assert.equal(shape.visible, 1, "exactly one card is shown");

@@ -14,9 +14,11 @@ function restAt(width: number, height: number) {
   return {
     stepX, stepY,
     inset: 6 * REST,              // the card's thin margin from an edge
-    dockFoot: stepY + 10 * REST,  // the row of buttons' foot off the screen's bottom
+    // the row of buttons' foot off the screen's bottom: its buttons are 93% of 48 and it stands
+    // centred between the card's foot (1px over the band's top) and the screen's edge
+    dockFoot: (stepY + 1) / 2 + (68 - 48 * 0.93) / 2 * REST,
     dockSide: stepX + 16 * REST,  // the row's side off the screen's edge
-    band: stepY + 68 * REST,      // the card's foot off the screen's bottom: the row's 10 + 48 + 10
+    band: stepY + 68 * REST,      // the card's foot off the screen's bottom: the row's band of 68
   };
 }
 
