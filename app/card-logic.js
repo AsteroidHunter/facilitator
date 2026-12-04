@@ -7483,7 +7483,7 @@ function armSentMotion(el){
   const typedSize = (parseFloat(sourceStyle.fontSize) || 17) * sourceScale.y;
   const typed = {
     left:start.left + (parseFloat(sourceStyle.paddingLeft) || 0) * sourceScale.x,
-    top:start.top + ((parseFloat(sourceStyle.paddingTop) || 0) - source.scrollTop) * sourceScale.y,
+    top:start.top + (parseFloat(sourceStyle.paddingTop) || 0) * sourceScale.y,
     size:typedSize,
     line:(parseFloat(sourceStyle.lineHeight) * sourceScale.y) || typedSize * 1.5,
   };
@@ -7714,6 +7714,8 @@ function armSentMotion(el){
       // ms, joined straight. a flight handed over again goes on from the same
       // start, so the clock carries on through the change
       const hand = () => {
+        lift.x = lift.y = 0;
+        view.style.transform = "";
         const all = [];
         for (let ms = 0; ms <= end; ms++) all.push(at(ms, seatAt(ms, true)));
         const marks = all.map(({ box, x, y, k }) => [box.left, box.top, box.left + box.width, box.top + box.height, x, y, k * reach]);
@@ -7750,10 +7752,15 @@ function armSentMotion(el){
         }
         for (const anim of before) anim.cancel();
       };
+      // how far the whole flight has been carried from where it was handed over
+      // to, when the seat has only moved
+      const lift = { x:0, y:0 };
       // the seat as it stands at a frame: a later send's glide is taken whole,
-      // from its first frame; any other move is met from the frame it is seen
-      // on, as the frame-by-frame flight met it, and nothing is handed over again
-      // while the seat stands where the flight is going
+      // from its first frame; a seat that has only moved, its size the same,
+      // carries the flight with it by one shift, written when it changes; any
+      // other move is met from the frame it is seen on, as the frame-by-frame
+      // flight met it, and nothing is handed over again while the seat stands
+      // where the flight is going
       const follow = ms => {
         const now = target.getBoundingClientRect(), glide = target.sentGlide || null;
         const fresh = glide !== seat.seen;
@@ -7763,6 +7770,15 @@ function armSentMotion(el){
           seat.since = ms - (seat.glide && typeof glide.shift.currentTime === "number" ? glide.shift.currentTime : 0);
         }
         const want = laidAt(ms);
+        if (!fresh && Math.abs(now.width - want.width) <= .5 && Math.abs(now.height - want.height) <= .5){
+          const x = now.left - want.left, y = now.top - want.top;
+          if (Math.abs(x - lift.x) <= .5 && Math.abs(y - lift.y) <= .5) return;
+          lift.x = x;
+          lift.y = y;
+          view.style.transform = sentShift([x, y]);
+          cut();
+          return;
+        }
         if (!fresh && ["left", "top", "width", "height"].every(key => Math.abs(now[key] - want[key]) <= .5)) return;
         if (seat.glide && seat.glide.shift.playState === "idle") seat.glide = null;
         const off = laidAt(ms);

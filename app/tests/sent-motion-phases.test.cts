@@ -766,6 +766,55 @@ test("an earlier send still in the air follows its bubble up the glide a later s
   assert.equal(firstShell.parentElement, null, "the first flight outlived its landing");
 });
 
+test("a long message's words start inside the box, at its top, however far the box is scrolled", () => {
+  // a box scrolled to the end of a long message has the words' first line
+  // above its top: the copy of the words used to start there, out of sight,
+  // and slide down into the box as it rose
+  const still = flyFirst();
+  still.frame(FIRST);
+  const a = drawn(still.shell()!, FIRST).words;
+  const scrolled = scene();
+  scrolled.el.ta.scrollTop = 400;
+  const motion = scrolled.context.armSentMotion(scrolled.el);
+  const p = scrolled.panel(["Looks good, ship it"]);
+  box(p, BUBBLE);
+  box(p.querySelector(".answmsg")!, { left: BUBBLE.left + PAD.x, top: BUBBLE.top + PAD.y, width: BUBBLE.width - 2 * PAD.x, height: 21 });
+  motion.play();
+  scrolled.frame(FIRST);
+  const b = drawn(scrolled.shell()!, FIRST).words;
+  for (const key of ["x", "y", "k"] as ("x" | "y" | "k")[]) near(b[key], a[key], `the scrolled box's words start elsewhere (${key})`, 1e-9);
+});
+
+test("a seat that only moves carries the whole flight with it by one shift, and the flight is handed over once", () => {
+  // the card's foot slides when the keyboard goes: the seat moves on every
+  // frame, its size the same. the flight is not worked out again; it rides
+  const s = flyFirst();
+  s.frame(FIRST);
+  const view = s.shell()!.querySelector(".sentmorph-view")!;
+  const carried = () => px(/translate\([-\d.e]+px,\s*([-\d.e]+)px\)/.exec(view.style.transform)![1]);
+  for (const [ms, dy] of [[50, 20], [67, 60], [84, 110], [100, 140]] as [number, number][]) {
+    box(s.p, { ...BUBBLE, top: BUBBLE.top + dy });
+    s.frame(ms);
+    near(carried(), dy, `the flight is not carried the seat's ${dy}px at ${ms}ms`, 1e-9);
+  }
+  assert.equal(handed(s.shell()!), 6, "a seat that only moved handed the flight over again");
+  s.frame(FLIGHT_MS);
+  near(edges(s).top + carried(), BUBBLE.top + 140, "the carried flight did not land on the moved seat", 2 * TRUE_PX);
+});
+
+test("a seat whose size changes is met by handing the flight over again, with the carried shift cleared", () => {
+  const s = flyFirst();
+  s.frame(FIRST);
+  const view = s.shell()!.querySelector(".sentmorph-view")!;
+  box(s.p, { ...BUBBLE, top: BUBBLE.top + 40 });
+  s.frame(50);
+  assert.notEqual(view.style.transform, "", "the moved seat did not carry the flight");
+  box(s.p, { ...BUBBLE, top: BUBBLE.top + 40, height: BUBBLE.height + 30 });
+  s.frame(67);
+  assert.equal(handed(s.shell()!), 12, "a seat of another size did not hand the flight over again");
+  assert.equal(view.style.transform, "", "the shift outlived the new plan");
+});
+
 test("a reader who asked for no motion gets no flight", () => {
   const s = scene();
   s.clock.still = true;
