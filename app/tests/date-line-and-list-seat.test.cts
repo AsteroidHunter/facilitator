@@ -126,7 +126,8 @@ test("the line is the board's: the home page, a blank page and a new tab choosin
   assert.equal(away["visibility"], "hidden");
   assert.equal(away["opacity"], "0");
   assert.equal(away["display"], undefined, "its room stays, so the search bar and the buttons keep their places");
-  assert.match(sheet, /\n  body\.focus #stage\{transition:opacity \.18s ease, visibility \.18s ease\}/);
+  // the stage fades on its opacity, .18s each way; when its visibility flips is home-pill-motion.test.cts's
+  assert.match(sheet, /\n  body\.focus #stage\{transition:opacity \.18s ease, visibility 0s\}/);
   assert.match(sheet, /\n  body\.focus #dateline\{[^}]*transition:opacity \.18s ease, visibility \.18s ease\}/);
   // and with less motion asked for, neither fades
   assert.match(sheet, /@media \(prefers-reduced-motion: reduce\)\{[^}]*\}[^}]*\}\n    body\.focus #stage\{transition:none\}\n    body\.focus #dateline\{transition:none\}\n  \}/);

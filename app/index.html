@@ -3273,9 +3273,20 @@
      holds visible for the whole fade and flips at the end, which is what keeps
      the board on screen while it is still being seen. Only these two
      properties are named: the stage's transform is what fitStage writes on
-     every resize, and transitioning that would set the whole app sliding */
-  body.focus #stage{transition:opacity .18s ease, visibility .18s ease}
-  body.focus.pageblank #stage{visibility:hidden; opacity:0; pointer-events:none}
+     every resize, and transitioning that would set the whole app sliding.
+     visibility is inherited, so each flip of it restyles every element on the
+     board, a whole frame's work on a full board (35ms on 2,300 cards). the
+     opacity alone draws the fade, so each flip is placed where no motion
+     runs on the page's own thread. coming back (the rule just below), the
+     board turns visible at once with its fade still at 0, in the same frame
+     as the press, and not a frame into the motion as a .18s visibility did.
+     going to Home (body.focus.home #stage, below) it turns hidden at .26s,
+     after the pill's chevron has eased in over its .22s, and not at .18s in
+     the middle of it, where the pill stood still for that frame and then
+     jumped. the board looks the same at every moment either way */
+  body.focus #stage{transition:opacity .18s ease, visibility 0s}
+  body.focus.pageblank #stage{visibility:hidden; opacity:0; pointer-events:none; transition:opacity .18s ease, visibility .18s ease}
+  body.focus.home #stage{transition:opacity .18s ease, visibility 0s .26s}
   /* the bar's projects: the board filtered to one project at a time; labels
      come from the lane directories at runtime, never from this file. the open
      project is a glass pill beside the house that opens the list of every open
