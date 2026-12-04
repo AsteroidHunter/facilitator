@@ -7457,8 +7457,10 @@ listenResponseScroll();
     // the project list and a card's pin menu let go of the keys
     beforeOpen(){ closeProjects(); pinMenuShut(); },
     found(hit){ if (hit) openCardLink(hit.card); },
-    // the keyboard's Done button blurs the field: the bar shuts by its own close
-    shutOnBlur: true,
+    // the keyboard's Done button blurs the field: the bar shuts by its own close. the
+    // Mac's narrow view has no such keyboard, and there a blur is the window losing the
+    // focus, which leaves the bar up as it leaves the Mac board's
+    shutOnBlur: !macHost,
   });
   shade.addEventListener("click", () => bar.close(false));
   // the row's search glass: a tap opens the bar, as Command + F does

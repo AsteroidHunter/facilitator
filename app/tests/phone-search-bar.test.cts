@@ -211,8 +211,15 @@ test("the keyboard's Done button takes the focus out of the field and the search
   assert.equal(p.isOpen(), true);
   p.ids.searchshade.fire("click");
   assert.equal(p.isOpen(), false);
-  // the section asks for it, and the Mac board's own bar does not
-  assert.match(SECTION, /shutOnBlur: true/);
+  // the Mac's narrow view runs the same page with no keyboard of its own: a blur there
+  // is the window losing the focus, and the bar stays up as on the Mac board
+  const narrow = page({ macProject: "garden" });
+  narrow.cmdF();
+  narrow.ids.searchq.blur();
+  narrow.ids.searchq.fire("blur", { relatedTarget: null });
+  assert.equal(narrow.isOpen(), true, "the narrow view's bar shut on a blur");
+  // the section asks for it on the phone alone, and the Mac board's own bar does not
+  assert.match(SECTION, /shutOnBlur: !macHost/);
   assert.doesNotMatch(BOARD, /shutOnBlur/);
 });
 
