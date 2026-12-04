@@ -12,7 +12,7 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 interface AsksCard { id: string; state?: string; reply?: string; replies?: number; asks?: { to: string; ts: number }; magic?: { rev: number }; }
 interface AsksLink { id: string; title: string; kind?: string; }
 interface AsksSavedLink { to: string; ts: number; agent: string; kind?: string; asked?: number; answered?: number; }
-interface AsksSaved { boxes: { id: string; links?: AsksSavedLink[] }[]; }
+interface AsksSaved { boxes: { id: string; links?: AsksSavedLink[] }[]; done_asks_version?: number; }
 interface AsksRow { kind: string; box: string; to?: string; agent?: string; }
 
 const SEED = { title: "question cards", items: [
@@ -224,6 +224,14 @@ test("a working card in the Bin hides the question, a restore brings it back, a 
   const quick = await make("A question about the empty card");
   assert.equal((await ask(quick, "Empty card to delete")).status, 200);
   assert.equal((await asksOf(quick))!.to, empty);
+  // a question card in Doing rides with its working card, so the working card is never removed as
+  // an empty card: it goes to Done with it. With the question card filed on its own, the empty
+  // card goes for good and takes the link
+  assert.equal((await mustPage(`/close?box=${empty}`)).action, "done");
+  assert.equal((await asksOf(quick))!.to, empty, "the join stays through Done");
+  await mustPage(`/done?v=0&box=${empty}`);
+  assert.equal((await asksOf(quick))!.to, empty, "back in Doing together");
+  await mustPage(`/dock?box=${quick}`);
   assert.equal((await mustPage(`/close?box=${empty}`)).action, "deleted");
   assert.ok(!("asks" in (await cardOf(quick))!));
   assert.deepEqual(await storedLinks(quick), [], "the link went with the card");
@@ -254,6 +262,9 @@ test("a board saved with answered questions keeps them nested, and lets go of on
     const state = await saved();
     for (const b of state.boxes) for (const l of b.links || []) if (l.asked) l.answered = l.asked + 1;
     Object.assign(state.boxes.find(b => b.id === shut.q)!, { done: true });
+    // a board saved before cards moved with their cluster has no version mark, so the start-up sweep
+    // that lets go of a Done card's join runs once
+    delete state.done_asks_version;
     await writeFile(path.join(board.data, "state.json"), JSON.stringify(state));
   });
   assert.equal((await asksOf(kept.q))?.to, kept.w, "answered before the upgrade, still nested");

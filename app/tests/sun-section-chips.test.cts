@@ -160,7 +160,7 @@ async function desktopLarge(): Promise<SunChipsSurface> {
 
 async function desktopMini(): Promise<SunChipsSurface> {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
-  const build = between(html, '      const sun = sunChip("msun", b.id);', "        poll();\n      });");
+  const build = between(html, '      const sun = sunChip("msun", b.id);', "          poll();\n        });\n      });");
   const paint = between(html, '    el.box.classList.toggle("mwait", !!b.pending);', "    paintSectionChips(el, b);");
   const env = await context();
   const makeChips = vm.runInContext(`(function(b){\n${build}\nreturn { sun, dock, arc, x };\n})`, env.ctx);
