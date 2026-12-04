@@ -172,11 +172,16 @@
     --cw:1440px; --ch:900px;
     --ox:0px; --oy:0px;
     --tik-x:calc(var(--ox) + var(--cw)*0.028);     --tik-w:calc(var(--cw)*0.252);
-    --tik-y:0.192;   --tik-h:0.5696;
+    /* the list's seat is the board's (seatTicketBox in index.html): from 17 to 83
+       percent of the window's height, its top never above the stage bar and the
+       clear air under it (41 + 16) and its height never under 120 */
+    --tik-head:max(17vh, 57px);  --tik-tall:max(calc(83vh - var(--tik-head)), 120px);
     --frame-x:calc(var(--ox) + var(--cw)*0.32);    --frame-w:calc(var(--cw)*0.36);
     --frame-y:0.0576; --frame-h:0.8512;
     --pad-x:calc(var(--cw)*0.016);  --pad-y:0.008;
     --sp-xs:calc(var(--ch)*0.005);  --sp-s:calc(var(--ch)*0.0095);
+    --tik-gap:calc(var(--ch)*0.007);
+    --tik-row:calc(var(--ch)*var(--tik-row-k)); --tik-row-gap:calc(var(--ch)*var(--tik-row-gap-k));
     --sp-m:calc(var(--ch)*0.0195);  --sp-x:calc(var(--cw)*0.0085);
     --grid:calc(var(--cw)*0.008);
   }
@@ -242,7 +247,7 @@
     transition:opacity .26s var(--gentle), transform .26s var(--gentle), visibility 0s;
   }
   body.focus .box.sel .histbtn{
-    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--sq);
+    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
@@ -257,7 +262,7 @@
   /* the four chips */
   body.focus .box.sel .xbtn{
     grid-area:cross; position:relative; top:auto; right:auto; left:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
     background:var(--card); font-size:0; padding:0; border:none;
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
@@ -269,7 +274,7 @@
   body.focus .box.sel .xbtn:hover{background:color-mix(in srgb, #000 var(--press), var(--card))}
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--sq);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
     background:var(--card); color:var(--bar-ink); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
@@ -285,10 +290,13 @@
   /* the title, its air, the body and the answer. the title's size and the
      share of it a heading in the card's words takes are the board's
      (card-tokens.css, "a heading is sized off the card's title") */
-  :root{--title-size:30px; --md-h1:.8; --md-h2:.7; --md-h3:.6}
+  :root{--title-size:calc(var(--card-title-px) * var(--ts)); --md-h1:.8; --md-h2:.7; --md-h3:.6}
+  /* the answer's size, which the air under the title is worked out from
+     (card-tokens.css, --first-gap), as index.html names it */
+  :root{--reply-size:calc(18px * var(--ts))}
   body.focus .box.sel .title{
     order:10; flex:0 0 100%; min-width:0; white-space:normal;
-    font:700 30px/1.25 var(--inter); letter-spacing:-.01em; margin-top:0;
+    font:700 calc(var(--card-title-px) * var(--ts))/1.25 var(--inter); letter-spacing:-.01em; margin-top:0;
     padding-left:calc(var(--pad-x)*2/3); padding-right:calc(var(--pad-x)*2/3);
   }
   body.focus .box.sel .wstat{display:none}
@@ -305,11 +313,13 @@
     display:flex; flex-direction:column;
     flex:1 1 auto; min-height:0; overflow-y:auto;
     margin-bottom:var(--replyair);
+    padding-top:var(--first-gap);
     overflow-anchor:none;
   }
+  body.focus .box.sel .replyview:has(> .answwrap:not(:empty)){padding-top:var(--first-gap-panel)}
   body.focus .box.sel .reply{
     flex:none;
-    font-size:18px; line-height:1.55;
+    font-size:var(--reply-size); line-height:1.55;
     padding-left:calc(var(--pad-x)*2/3);
     padding-right:calc(var(--pad-x)*5/3 - var(--sbar));
   }
@@ -438,7 +448,7 @@
 
   /* the send square, the plus, its picker and the note line */
   body.focus .box.sel .sendbtn{
-    flex:none; width:28px; height:28px; min-height:0; padding:0; border:none;
+    flex:none; width:28px; height:28px; min-height:0; padding:0; border:none; border-radius:var(--card-corner) !important;
     background:var(--card); color:#000;
     display:grid; place-items:center; line-height:1; cursor:pointer;
     opacity:0; transform:scale(.5); pointer-events:none;
@@ -449,7 +459,7 @@
   body.focus .box.sel .sendbtn:active{transform:scale(1)}
   body.focus .box.sel .clipbtn{
     flex:none; width:28px; height:var(--row-min); padding:0; border:none;
-    background:none; border-radius:var(--sq);
+    background:none; border-radius:var(--card-corner);
     display:grid; place-items:center; line-height:1; cursor:pointer;
     color:var(--ink);
     position:relative; isolation:isolate;
@@ -458,7 +468,7 @@
   body.focus .box.sel .clipbtn::before{
     content:""; position:absolute; z-index:-1;
     left:0; right:0; top:50%; aspect-ratio:1; transform:translateY(-50%);
-    border-radius:var(--sq); border:var(--edge) solid var(--line);
+    border-radius:var(--card-corner); border:var(--edge) solid var(--line);
     background:color-mix(in srgb, #000 var(--press), var(--paper));
     box-shadow:var(--sunk-deep);
     opacity:0;
@@ -496,8 +506,8 @@
     --line-gap:6px;
     --tik-inset-l:calc(0.7vw + var(--edge-drawn)); --tik-inset-r:calc(0.6vw + var(--edge-drawn));
     position:fixed; left:var(--tik-x); width:var(--tik-w);
-    top:calc(var(--oy) + var(--ch)*var(--tik-y));
-    height:calc(var(--ch)*var(--tik-h));
+    top:var(--tik-head);
+    height:var(--tik-tall);
     background:transparent; border:none; border-radius:0; box-shadow:none;
     display:flex; flex-direction:column; overflow:visible; gap:calc(var(--line-gap) + 1px);
   }
@@ -526,15 +536,17 @@
   /* the list, the sheet of four sections, and each section with its
      own scroll and its top and foot fades */
   #tiklist{--listfade:22px; --list-air:7px; --list-side:20px;
+    --pane-top:calc(var(--edge-drawn) + var(--ch)*0.012);
     position:relative; flex:1; min-height:0; overflow:clip;
     display:flex; flex-direction:column;
     margin:0 calc(var(--list-side)*-1) calc(var(--list-air)*-1)}
   #tiksheet{flex:1; min-height:0; display:flex; flex-direction:row; will-change:transform}
   .tikpane{flex:0 0 100%; min-width:0; height:100%; overflow-y:auto; overflow-x:hidden;
-    display:flex; flex-direction:column; gap:calc(var(--ch)*0.007);
-    padding:calc(var(--edge-drawn) + var(--ch)*0.012)
+    display:flex; flex-direction:column; gap:var(--tik-gap);
+    --tik-gap:var(--tik-row-gap);
+    padding:var(--pane-top)
             calc(var(--list-side) + var(--tik-inset-r))
-            calc(var(--list-air) + var(--edge-drawn) + var(--ch)*0.012)
+            calc(var(--ch)*0.0096)
             calc(var(--list-side) + var(--tik-inset-l));
     scroll-padding-block:var(--listfade);
     -webkit-mask-image:linear-gradient(to bottom,
@@ -557,28 +569,22 @@
       rgba(0,0,0,0) 100%)}
   /* the ticket, its title and its age, and the fills of its states */
   .trow{
-    position:relative; flex:none; height:calc(var(--ch)*0.072);
+    position:relative; flex:none; height:var(--tik-row);
     border:var(--edge) solid transparent; border-radius:8px; background:#fff;
     display:flex; flex-direction:column;
-    cursor:pointer; overflow:hidden;
+    cursor:pointer;
     transition:background-color .3s;
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%;
     padding:0 var(--sp-x)}
   .trow.seen .ttl{color:var(--seen-ink)}
-  .ttl{flex:1; min-width:0; font:400 15px/1.3 var(--sans); color:var(--ink);
-    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden}
+  .ttl{flex:1; min-width:0; font:400 calc(15px * var(--ts))/1.3 var(--sans); color:var(--ink);
+    display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   .trow.on .ttl{font-weight:600}
   .tmeta{flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:2px}
-  .tmeta .tage{font:400 12px var(--sans); color:var(--sub); font-variant-numeric:tabular-nums;
+  .tmeta .tage{font:400 calc(12px * var(--ts)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums;
     min-height:16px}
-  /* an agent's name past 16 characters is cut with an ellipsis, and the whole
-     name shows on hover (the span's title), so a long one never crowds the title.
-     A pixel over 16ch: the ch unit comes out a hair under a glyph's width, which
-     would cut a character more and leave a gap at the right edge */
-  .tmeta .teng{font:400 10.5px var(--mono); color:#B4AA99;
-    max-width:calc(16ch + 1px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  .tempty{font:12.5px var(--sans); color:#B4AA99; padding:8px 12px}
+  .tempty{font:calc(12.5px * var(--ts)) var(--sans); color:#B4AA99; padding:8px 12px}
   .trow.working{background:#F3FFF0}
   .trow.yours{background:#FFFBEB}
   .trow.queuedc{background:#F7F7F7}
@@ -592,7 +598,14 @@
 <link rel="stylesheet" href="/card-tokens.css">
 <style>
   /* ---- this page's own ---------------------------------------------------- */
-  /* the onboarding stands on white paper, whatever paper the board has */
+  /* the onboarding stands on white paper, whatever paper the board has. the
+     sheet's own paper is the old warm grey, which the board paints over with its
+     white (BACKGROUND_DEFAULT in server.py) once /board-settings.js has said so;
+     this page does not load that file, so it names the same white here for what
+     is drawn in the paper (the paperclip's seat, inline code, the cover of the
+     small-window overlay), and in the board's frame the script below still takes
+     the board's own */
+  :root{--paper:#FFFFFF}
   body{background:#fff}
 
   /* nothing on the paper but the card, in the middle of the window */
@@ -713,20 +726,20 @@
   /* the other places the Tab hint can stand (?hint=), each shown only while
      the card's question is unanswered (obwait). the ghost after the title's
      last letter is laid out of the flow at the spot the words end, so it can
-     never wrap the title or move the card, and it starts 24px on, clear of the
-     block caret, which stands half the title's 30px wide. its top is the
-     line's top, so it is dropped to the middle of the title's 37.5px line.
+     never wrap the title or move the card, and it starts 22px on, clear of the
+     block caret, which stands half the title's 27px wide. its top is the
+     line's top, so it is dropped to the middle of the title's 33.75px line.
      it stands while the title holds the caret, which the title's own focus
      and blur mark on the card (obintitle), since :focus only matches while
      the browser's window is the one in front */
   .hint-title .box.obwait.obintitle .title::after{content:"Tab to answer";
-    position:absolute; margin:12px 0 0 24px; font:400 13px/13px var(--inter); letter-spacing:0;
+    position:absolute; margin:10px 0 0 22px; font:400 13px/13px var(--inter); letter-spacing:0;
     color:var(--sub); opacity:.75; white-space:nowrap; pointer-events:none}
   /* where the question's last line leaves no room for it before the card's
      edge (seatGhost below), it stands under that line instead, at the words'
      own left edge, in the title's air above the answer */
   .hint-title .box.obghostdown.obwait.obintitle .title::after{
-    left:calc(var(--pad-x)*5/3); margin:40px 0 0 0}
+    left:calc(var(--pad-x)*5/3); margin:36px 0 0 0}
   .obbarhint{grid-area:hist; justify-self:start; min-width:0; padding-left:var(--bar-lead);
     font:11.5px var(--mono); color:var(--sub); white-space:nowrap; overflow:hidden}
   /* a hint called back to (a key typed into the question) prints in again, the
@@ -747,7 +760,7 @@
   /* from the onboarding card on (obboard) the card stands where the board's
      stage puts it, and from 101: Tickets on (obtickets) the board's ticket list
      stands beside it, the two in their places: the list at --tik-x
-     and --tik-y, the card at --frame-x, as copied above. index.html keeps --ox
+     and the window's 17 to 83 percent (--tik-head), the card at --frame-x, as copied above. index.html keeps --ox
      and --oy at 0 and moves its whole stage with fitStage's transform; this
      page has no stage, so it writes the stage's place into them. across, it is
      fitStage's own place at full size in index.html: centred in a window
@@ -808,9 +821,9 @@
       inset 0 0 0 1px var(--qn-ring),
       inset 0 0 2px rgba(255,255,255,calc(.35 * var(--qn-edge))),
       inset 0 12px 12px -6px rgba(255,255,255,calc(.55 * var(--qn-edge))),
-      0 1px 2px -1px rgba(0,0,0,.18),
-      0 1px 3px rgba(0,0,0,.07),
-      0 8px 20px rgba(0,0,0,.06)}
+      0 1px 2px -1px rgba(0,0,0,.176),
+      0 1px 3px rgba(0,0,0,.069),
+      0 8px 20px rgba(0,0,0,.059)}
 </style>
 </head>
 <body class="focus">
@@ -973,10 +986,6 @@ function paintTicketPane(pane, pool, view, state, laneSig){
     const ageSpan = h("span", "tage");
     clockText(ageSpan, busy ? spinGlyph(b.id, b) : shortAge(b.agentTs));
     meta.appendChild(ageSpan);
-    const ag = state.agents?.[b.project];
-    const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
-    engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
-    meta.appendChild(engTag);
     inner.appendChild(meta);
     r.appendChild(inner);
     r.dataset.id = b.id;
@@ -1612,7 +1621,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
     paintHint(card);
   }
 
-  // the ghost after the title (?hint=title) needs 24px and its own width
+  // the ghost after the title (?hint=title) needs 22px and its own width
   // after the last letter; a last line that leaves less sends it under the line
   const ghostPen = document.createElement("canvas").getContext("2d");
   function seatGhost(card){
@@ -1627,7 +1636,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
     const cs = getComputedStyle(t);
     ghostPen.font = "400 13px " + getComputedStyle(document.body).getPropertyValue("--inter");
     const room = t.getBoundingClientRect().right - parseFloat(cs.paddingRight) - end.right;
-    card.el.box.classList.toggle("obghostdown", room < 24 + ghostPen.measureText("Tab to answer").width);
+    card.el.box.classList.toggle("obghostdown", room < 22 + ghostPen.measureText("Tab to answer").width);
   }
 
   // the Tab hint stands while the first question is unanswered, wherever it stands

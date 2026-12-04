@@ -124,10 +124,6 @@ function paintTicketPane(pane: HTMLElement, pool: HostBox[], view: string, state
     const ageSpan = h("span", "tage");
     clockText(ageSpan, busy ? spinGlyph(b.id, b) : shortAge(b.agentTs!));
     meta.appendChild(ageSpan);
-    const ag = state.agents?.[b.project!];
-    const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
-    engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
-    meta.appendChild(engTag);
     inner.appendChild(meta);
     r.appendChild(inner);
     r.dataset.id = b.id;
@@ -763,7 +759,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     paintHint(card);
   }
 
-  // the ghost after the title (?hint=title) needs 24px and its own width
+  // the ghost after the title (?hint=title) needs 22px and its own width
   // after the last letter; a last line that leaves less sends it under the line
   const ghostPen = document.createElement("canvas").getContext("2d")!;
   function seatGhost(card: OnboardingCard){
@@ -778,7 +774,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const cs = getComputedStyle(t);
     ghostPen.font = "400 13px " + getComputedStyle(document.body).getPropertyValue("--inter");
     const room = t.getBoundingClientRect().right - parseFloat(cs.paddingRight) - end.right;
-    card.el.box.classList.toggle("obghostdown", room < 24 + ghostPen.measureText("Tab to answer").width);
+    card.el.box.classList.toggle("obghostdown", room < 22 + ghostPen.measureText("Tab to answer").width);
   }
 
   // the Tab hint stands while the first question is unanswered, wherever it stands

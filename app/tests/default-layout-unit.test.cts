@@ -134,7 +134,9 @@ test("every starting edge of the two boxes on screen is on a star line and every
 });
 
 test("onboarding.html copies the same list and card places as the board", () => {
-  for (const name of ["tik-x", "tik-y", "tik-w", "tik-h", "frame-x", "frame-y", "frame-w", "frame-h"]) {
+  // the list's top and height are not in the stylesheet on the board, which seats them from script at 17 to
+  // 83 percent of the window's height; the onboarding writes the same seat (onboarding-matches-board.test.cts)
+  for (const name of ["tik-x", "tik-w", "frame-x", "frame-y", "frame-w", "frame-h"]) {
     near(frac(ONBOARDING, name), frac(HTML, name), "--" + name);
   }
 });
