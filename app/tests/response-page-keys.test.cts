@@ -200,13 +200,14 @@ test("control+shift+s no longer scrolls or bounces and leaves the key alone", as
   }
 });
 
-test("the speed stays at 150 px/s for 1.11 seconds, then rises along an S to 1800 px/s over 2.667 seconds and holds there", async () => {
+test("the speed stays at 150 px/s for 0.7 seconds, then rises along an S to 3000 px/s over 2.4 seconds and holds there", async () => {
   const { held, speed } = await logic();
   near(speed(0), 150, "the first speed is the steady pace it replaces");
-  near(speed(1110), 150, "and it stays there for the first 1.11 seconds");
-  near(speed(2443.5), 975, "half way along the ramp is half way up");
-  near(speed(3777), 1800, "the top speed");
-  near(speed(9000), 1800, "and it holds");
+  near(speed(700), 150, "and it stays there for the first 0.7 seconds");
+  assert.ok(speed(1000) < 300, "under twice the first speed after a second");
+  near(speed(1900), 1575, "half way along the ramp is half way up");
+  near(speed(3100), 3000, "the top speed");
+  near(speed(9000), 3000, "and it holds");
   let last = 0;
   for (let ms = 0; ms <= 5000; ms += 10) {
     assert.ok(speed(ms) >= last, `the speed fell at ${ms}ms`);
@@ -215,14 +216,14 @@ test("the speed stays at 150 px/s for 1.11 seconds, then rises along an S to 180
   // gentle at both ends, so nothing jolts as the rise begins or the top is reached:
   // in the 60ms after the hold-off and the last 60ms the speed moves a quarter of
   // what an even ramp would
-  const even = (1800 - 150) / 2667 * 60;
-  assert.ok(speed(1170) - speed(1110) < even / 4, "a jolt at the start of the rise");
-  assert.ok(speed(3777) - speed(3717) < even / 4, "a jolt at the top");
+  const even = (3000 - 150) / 2400 * 60;
+  assert.ok(speed(760) - speed(700) < even / 4, "a jolt at the start of the rise");
+  assert.ok(speed(3100) - speed(3040) < even / 4, "a jolt at the top");
   // the distance is 150px/s all along with the rise on top of it
   near(held(0), 0);
-  near(held(1110), 166.5, "the hold-off");
-  near(held(3777), 2766.825, "the ramp");
-  near(held(10000), 13968.225, "a 10 second hold");
+  near(held(700), 105, "the hold-off");
+  near(held(3100), 3885, "the ramp");
+  near(held(10000), 24585, "a 10 second hold");
   // the distance is the area under the speed, however the time is cut into frames
   let area = 0;
   for (let ms = 0; ms < 10000; ms += 1) area += (speed(ms) + speed(ms + 1)) / 2 / 1000;
@@ -283,7 +284,7 @@ test("letting go eases the speed off without a jolt, never backwards, to a stop 
   assert.ok(steps.every(s => s >= 0), "it went backwards");
   assert.ok(steps.every((s, i) => i === 0 || s <= steps[i - 1] + 1e-9), "it sped up while easing");
   assert.ok(steps[0] <= lastHeld && steps[0] > 0.8 * lastHeld, `the first eased step ${steps[0]} against ${lastHeld}`);
-  assertEased(last - letGo, 1800, "from the top speed");
+  assertEased(last - letGo, 3000, "from the top speed");
   assert.ok(steps.length * 20 <= 600, `it took ${steps.length * 20}ms`);
 });
 
@@ -349,7 +350,7 @@ test("an up press speeds up and eases off upward, as a down one does downward", 
   const letGo = f.view.scrollTop;
   f.release("S");
   easeOut(f);
-  assertEased(letGo - f.view.scrollTop, 1800, "upward");
+  assertEased(letGo - f.view.scrollTop, 3000, "upward");
 });
 
 test("a press while the motion is still easing off ends the ease and starts from the first speed", async () => {

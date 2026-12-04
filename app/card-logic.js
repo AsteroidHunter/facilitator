@@ -1977,20 +1977,22 @@ function sectionChordSource(target, el){
 // a WKWebView: the speed rises while the key is down, to within 5 percent of a
 // top speed in about a second, and holds there, and after letting go it dies
 // away with a time constant of about 0.1 seconds. Here it starts at the steady
-// pace this key used to have and rises along an S (smoothstep) that is within 5
-// percent of the top after about a second, so nothing jolts at either end: a
-// tap goes a line or two, and a long hold crosses a long response in a few
-// seconds.
+// pace this key used to have, stays there for 0.7 seconds (a tap goes a line or
+// two, and a short hold stays fine enough to stop on a line), then rises along an
+// S (smoothstep) over 2.4 seconds to 3000 pixels a second, 20 times the first
+// speed, so nothing jolts at either end and a long hold crosses a long list or
+// response in a few seconds. The speed is under twice the first speed after the
+// first second, so a short hold never lurches.
 const RESPONSE_TAP_MS = 300;
 // CSS pixels per second: the speed at the first frame, and the top speed
 const RESPONSE_SCROLL_SPEED = 150;
-const RESPONSE_SCROLL_TOP = 1800;
+const RESPONSE_SCROLL_TOP = 3000;
 // how long the key is held at the first speed before the speed starts to rise
-const RESPONSE_HOLD_MS = 1110;
+const RESPONSE_HOLD_MS = 700;
 // how long the rise then takes to go from the first speed to the top
-const RESPONSE_RAMP_MS = 2667;
+const RESPONSE_RAMP_MS = 2400;
 // after letting go the speed falls by a factor of e every this long, so the
-// motion goes on for about the speed it had times this (180px from the top
+// motion goes on for about the speed it had times this (300px from the top
 // speed), and is over once it is under RESPONSE_EASE_END pixels a second
 const RESPONSE_EASE_MS = 100;
 const RESPONSE_EASE_END = 10;
