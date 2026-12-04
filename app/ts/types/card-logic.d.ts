@@ -111,6 +111,15 @@ interface BandLane extends HTMLElement {
   bandUp?: number;
   bandDown?: number;
   bandArmed?: boolean;
+  endArmed?: boolean;
+  endStuck?: boolean;
+  flipAt?: number;
+  flips?: number;
+  endSet?: number;
+  followUntil?: number;
+  following?: boolean;
+  endPad?: number;
+  endTail?: number;
 }
 interface AnsweredPanel extends HTMLDivElement {
   answRoom?: (() => void) | null;

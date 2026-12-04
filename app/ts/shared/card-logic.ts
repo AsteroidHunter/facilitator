@@ -5934,6 +5934,113 @@ function armLaneBands(lane: BandLane){
   read();
 }
 
+// the seat of the waiting messages in a large card's foot. when its bubbles are taller than the
+// room the foot gives it (the keyboard up, a long draft, files in the tray) it scrolls inside
+// itself rather than letting them spill over the typing row: the class "scrolls" lets it
+// (card-tokens.css), it stands at its end so the newest bubble and its word are whole over the
+// row, and the older ones dissolve under the title under the board's own ramp (laneBands). a
+// finger that has scrolled it up keeps its place until a bubble comes
+function armSeatEnd(seat: BandLane){
+  if (seat.endArmed) return;
+  seat.endArmed = true;
+  seat.endStuck = true;
+  const read = () => seatEnd(seat);
+  seat.addEventListener("scroll", () => {
+    // a scroll this code made itself (to the end, read while the foot was still settling) says
+    // nothing about a finger: only a place other than the one it set moves the flag
+    if (Math.abs(seat.scrollTop - (seat.endSet ?? -9)) > 1.5)
+      seat.endStuck = seat.scrollHeight - seat.clientHeight - seat.scrollTop <= 1.5;
+    laneBands(seat);
+  }, { passive: true });
+  // the seat's own box and each bubble's: a bubble that grows as it arrives or opens moves the end
+  const kids = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+  if (kids){
+    new ResizeObserver(read).observe(seat);
+    for (const node of Array.from(seat.children)) kids.observe(node);
+  }
+  if (typeof MutationObserver === "function")
+    new MutationObserver(records => {
+      // only a bubble or the sign put in the seat itself takes it back to its end: the words
+      // changing inside one (the sign's symbol turns several times a second) leave a finger's
+      // place alone. an element put in anywhere may grow for a moment, so the end is held then;
+      // a letter changing never grows anything
+      let came = false, grew = false;
+      for (const one of records){
+        if (one.type !== "childList") continue;
+        const own = one.target === seat;
+        for (const node of Array.from(one.addedNodes)) if (node.nodeType === 1){
+          grew = true;
+          if (own){ came = true; if (kids) kids.observe(node as Element); }
+        }
+        if (own && kids) for (const node of Array.from(one.removedNodes)) if (node.nodeType === 1) kids.unobserve(node as Element);
+      }
+      if (came) seat.endStuck = true;
+      if (grew) followEnd(seat);
+      read();
+    }).observe(seat, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  read();
+}
+// a send's own bubble has just been put in the seat: the seat stands at its end in the same task,
+// before the flight reads where the bubbles stand, so the ones already there glide up from where
+// they stood rather than jumping when the observers catch up
+function seatToEnd(seat: BandLane | null | undefined){
+  if (!seat || !seat.endArmed) return;
+  seat.endStuck = true;
+  seatEnd(seat);
+}
+// a bubble that arrives grows and moves for a moment (its margin and its rise are animated, which
+// no observer reports): the seat holds its end frame by frame until they have settled
+function followEnd(seat: BandLane){
+  seat.followUntil = performance.now() + 1100;
+  if (seat.following) return;
+  seat.following = true;
+  const step = () => {
+    seatEnd(seat);
+    if (performance.now() < (seat.followUntil as number)) requestAnimationFrame(step);
+    else seat.following = false;
+  };
+  requestAnimationFrame(step);
+}
+function seatEnd(seat: BandLane){
+  // what its bubbles need. while the seat scrolls its own scroll height says so (the last bubble's
+  // margin, where its word stands, is the seat's padding then: --seat-tail). while it does not,
+  // it is the bubbles' heights and margins and the seat's padding in one column, the last
+  // bubble's margin counted, since a scroller does not count it
+  const was = seat.classList.contains("scrolls");
+  // a seat that is not laid out (its card is not the open one) has no height to measure, and its
+  // padding alone would read as too tall: it keeps its state until it is shown
+  if (!seat.offsetParent && !seat.clientHeight && !seat.scrollHeight) return;
+  let need = seat.scrollHeight, count = 0, tail = 0;
+  if (!was){
+    const look = getComputedStyle(seat);
+    need = (parseFloat(look.paddingTop) || 0) + (parseFloat(look.paddingBottom) || 0);
+    for (const node of seat.children as HTMLCollectionOf<HTMLElement>){
+      const mine = getComputedStyle(node);
+      if (mine.position === "absolute" || mine.position === "fixed" || mine.display === "none") continue;
+      count++;
+      tail = parseFloat(mine.marginBottom) || 0;
+      need += node.offsetHeight + (parseFloat(mine.marginTop) || 0) + tail;
+    }
+  }
+  // offsetHeight is a whole pixel, so a seat that fits is read within half a pixel of it per bubble
+  const over = need - seat.clientHeight > 1 + count;
+  if (over !== was){
+    // two readings that keep disagreeing across the flip would swap the class for ever on a
+    // microtask loop that never lets the page paint: past a handful of swaps in one moment it stays
+    const now = performance.now();
+    if (now - (seat.flipAt || 0) > 100) seat.flips = 0;
+    seat.flipAt = now;
+    if (++(seat.flips as number) > 6) return;
+    if (over) seat.style.setProperty("--seat-tail", tail + "px");
+    seat.classList.toggle("scrolls", over);
+  }
+  if (over && seat.endStuck){
+    const end = seat.scrollHeight - seat.clientHeight;
+    if (Math.abs(seat.scrollTop - end) > .5){ seat.endSet = end; seat.scrollTop = end; seat.endSet = seat.scrollTop; }
+  }
+  laneBands(seat);
+}
+
 // the room held under the answer while a panel over it is cut back, written on
 // the answer's scroller as --answ-slack, which each page stands at the foot of
 // the scroller's content as a spacer. never as the scroller's own padding: the
@@ -7574,6 +7681,8 @@ function armSentMotion(el: Partial<CardParts>){
     play(){
       if (done || played) return;
       played = true;
+      // a seat too small for its bubbles stands at its end with the new one in it first
+      seatToEnd(el.sentwrap);
       // the bubble the new words stand in, which was not standing before
       const bubbles = sentPanels(el);
       const fresh = bubbles.flatMap(sentRows).filter(row => !rows.has(row));

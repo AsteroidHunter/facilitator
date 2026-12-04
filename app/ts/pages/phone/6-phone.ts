@@ -524,6 +524,7 @@ function makeBox(b: PhoneBox){
   // and the seat of the panel of what has been sent and not answered, over the
   // row, empty and taking no room until something is sent
   const sentwrap = h("div", "sentwrap");
+  armSeatEnd(sentwrap);
   // the files picked for the next message, over the typing row
   const tray = h("div", "tray");
   const bottombar = h("div", "bottombar");

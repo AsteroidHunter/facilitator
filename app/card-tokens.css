@@ -1066,6 +1066,28 @@
     rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
     rgba(0,0,0,0) 100%);
 }
+/* the foot's seat of waiting messages, when its bubbles are taller than the room it is given
+   (the keyboard up, a long draft, files in the tray): it scrolls inside itself, standing at its
+   end so the newest bubble and its word are whole over the typing row (armSeatEnd in
+   card-logic.js), and the older ones dissolve at its top under the board's own ramp, --upband
+   being how far it has scrolled. nothing is drawn while everything fits */
+.pendwrap > .sentwrap.scrolls > :last-child{margin-bottom:0}
+.pendwrap > .sentwrap.scrolls, body.focus .box.sel .pendwrap > .sentwrap.scrolls{
+  padding-bottom:calc(var(--sp-s) + var(--seat-tail, 0px));
+}
+.pendwrap > .sentwrap.scrolls{
+  overflow-y:auto; overscroll-behavior:contain;
+  -webkit-mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px));
+  mask-image:linear-gradient(to bottom,
+    rgba(0,0,0,0) 0,
+    rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
+    rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
+    rgba(0,0,0,1) var(--upband, 0px));
+}
 .answered.sent.sentflight{--answ-move:var(--answ-come); --gentle:var(--sent-ease)}
 @keyframes answarrive{from{opacity:0; transform:translate3d(0, var(--answ-rise), 0)}}
 .answered.arrive, .answmsg.arrive{animation:answarrive var(--answ-come) var(--sent-ease)}

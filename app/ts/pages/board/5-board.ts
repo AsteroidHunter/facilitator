@@ -2768,6 +2768,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // seat stands empty and takes no room until something is sent
     const pendwrap = h("div", "pendwrap");
     const sentwrap = h("div", "sentwrap");
+    armSeatEnd(sentwrap);
     // the files picked for the next message, over the typing row
     const tray = h("div", "tray");
     const bottombar = h("div", "bottombar");
