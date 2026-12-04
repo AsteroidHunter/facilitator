@@ -500,6 +500,7 @@ function run() {
       if (got.ok) return true;
       status.show("error", got.text, begin, undefined, got.code, { step: `app start: node (${got.step})`, reason: got.text,
                                                                     error: got.code || got.text });
+      startAppUpdate(true);
       return false;
     }).finally(() => { if (nodePlacing === placing) nodePlacing = null; });
     nodePlacing = placing;
@@ -511,6 +512,7 @@ function run() {
     log({ kind: "board-folder", event: "failed", step: "unexpected", detail: text, level: "error" });
     status.show("error", text, begin, undefined, "", { step: "app start: board folder (unexpected)", reason: text,
                                                      error: error instanceof Error ? error.stack || error.message : String(error) });
+    startAppUpdate(true);
   }
 
   async function prepareThenStart() {
@@ -525,6 +527,7 @@ function run() {
     if (!got.ok) {
       status.show("error", got.text, begin, undefined, got.code, { step: `app start: board folder (${got.step})`, reason: got.text,
                                                                    error: got.code || got.text });
+      startAppUpdate(true);
       return;
     }
     // the folder exists now: its real path is the one the guard and the board agree on
@@ -633,6 +636,7 @@ function run() {
           missing: missing ? missing.missing : null });
     if (missing) {
       status.show("error", missing.text, begin);
+      startAppUpdate(true);
       return;
     }
     if (guard && guard.alive()) return;
@@ -664,7 +668,8 @@ function run() {
   // is first ready: it asks the board what its look found and has electron's updater
   // download a newer version, applied the next time the app opens; it never quits the app
   // by itself (only the person's Restart now does, update-restart.js). a board that fails to start
-  // starts it too (down), pointed at the release feed's own address with no board to ask, so a
+  // starts it too (down): a refusal, the helper stopping twice, and a start that fails before the helper
+  // (Node, the board folder, a missing file, a throw in the ready handler), pointed at the release feed's own address with no board to ask, so a
   // fixed release comes in at the next quit and open; there is one updater, which a ready after
   // that turns back to asking the board.
   // a test run starts it only when FACILITATOR_APP_UPDATE_FEED names a loopback address
@@ -1411,5 +1416,9 @@ function run() {
       });
     }
     begin();
+  }).catch(error => {
+    // a throw before begin() leaves no board to start: the updater still gets its chance, and the error goes on as it did
+    try { startAppUpdate(true); } catch (e) { /* the error below is the one to see */ }
+    throw error;
   });
 }
