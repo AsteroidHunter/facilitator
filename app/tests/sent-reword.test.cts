@@ -455,6 +455,35 @@ for (const [name, surface] of Object.entries(SURFACES)) {
     for (const part of s.p.children) assert.equal(part.style.getPropertyValue("visibility"), "");
     assert.ok(!s.context.sentBusy(s.p));
   });
+
+  test(`${name}: saved words read in the air after the card's foot slid keep the flight carried with the row, the box going on from where it is`, () => {
+    // the row and the seat slide down together (the keyboard going) before
+    // the reading lands: the flight rides on one shift, and the change, which
+    // hands it over again, keeps that shift instead of dropping the box back
+    // by the slide
+    const dy = 120;
+    const s = scene(surface);
+    const motion = s.context.armSentMotion(s.el);
+    const p = s.bubble(surface.typedBox, "that is so fucked");
+    motion.play();
+    s.frame(FRAME);
+    box(s.el.ta, { ...surface.field, top: surface.field.top + dy });
+    s.lay(p, { ...surface.typedBox, top: surface.typedBox.top + dy });
+    s.frame(READ_MS);
+    const view = s.shell()!.querySelector(".sentmorph-view")!;
+    assert.equal(view.style.transform, `translate(0px,${dy}px)`, "the row's slide did not carry the flight");
+    clockAt(s, READ_MS);
+    const before = edgesAt(s, READ_MS);
+    saved(s, p, { ...surface, savedBox: { ...surface.savedBox, top: surface.savedBox.top + dy } });
+    assert.equal(view.style.transform, `translate(0px,${dy}px)`, "the change dropped the shift");
+    const after = edgesAt(s, READ_MS);
+    for (const k of Object.keys(after) as (keyof SentRewordEdges)[])
+      // (the keyframes joined straight stand within a tenth of a pixel of the curves)
+      assert.ok(Math.abs(after[k] - before[k]) <= 0.2, `the ${k} jumped ${after[k] - before[k]}px as the change was taken`);
+    const end = edgesAt(s, FLIGHT_MS), want = surface.savedBox;
+    for (const [k, v] of [["l", want.left], ["t", want.top], ["r", want.left + want.width], ["b", want.top + want.height]] as [keyof SentRewordEdges, number][])
+      assert.ok(Math.abs(end[k] - v) <= 0.5, `the landing's ${k} is ${end[k]}, not the saved words' ${v} less the shift`);
+  });
 }
 
 test("a reading with the words the bubble shows changes nothing, and one with other words under another id is not a swap", () => {

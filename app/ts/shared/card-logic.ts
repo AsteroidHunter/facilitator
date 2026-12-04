@@ -7493,8 +7493,8 @@ function armSentMotion(el: Partial<CardParts>){
   const { clips, ground, fit, layers, place, round } = sentClips();
   view.appendChild(clips[0]);
   shell.appendChild(view);
-  // the cut, written again whenever the flight is handed over again, since
-  // whatever moved the seat may have moved the card's foot with it
+  // the cut, written again whenever the flight is handed over again or carried,
+  // since whatever moved the seat or the row may have moved the card's foot with it
   const cut = () => {
     const seen = sentView(el.sentwrap);
     if (!seen) return;
@@ -7700,14 +7700,34 @@ function armSentMotion(el: Partial<CardParts>){
       // how long the flight runs: its own length, or until a swap begun late
       // in it has eased in
       let end = SENT_FLIGHT_MS;
+      // The flight starts on the typing row, so it is carried wherever the row
+      // goes: when the card's foot slides as the keyboard goes, the row, the
+      // seat and the whole flight move together by one shift, written when it
+      // changes, and nothing is worked out again. The row is read by its left
+      // and its foot, which stays put as an emptied row falls back to one line;
+      // the shift is on whole device pixels, so the box stays on them. A seat
+      // that moves while the row stands (a tray over the row closing, a seat
+      // grown or reworded) is met by handing the flight over again, from the
+      // same start. The seat is weighed less the shift, so the shift is kept
+      // through a hand-over
+      const lift = { x:0, y:0 };
+      const rowAt = () => {
+        if (!source.isConnected) return null;
+        const r = source.getBoundingClientRect();
+        return r.width || r.height ? { x:r.left, y:r.bottom } : null;
+      };
+      const rowFrom = rowAt();
+      const onPixel: (v: number) => number = v => dpr ? Math.round(v * dpr) / dpr : v;
+      const seatNow = (): ViewBox => {
+        const now = target!.getBoundingClientRect();
+        return { left:now.left - lift.x, top:now.top - lift.y, width:now.width, height:now.height };
+      };
       // the whole flight handed to the browser on that seat: each layer's
       // transform at as few moments as keep every edge, the words' place and
       // their reach within SENT_TRUE_PX of where the curves put them on every
       // ms, joined straight. a flight handed over again goes on from the same
       // start, so the clock carries on through the change
       const hand = () => {
-        lift.x = lift.y = 0;
-        view.style.transform = "";
         const all: SentFlightFrame[] = [];
         for (let ms = 0; ms <= end; ms++) all.push(at(ms, seatAt(ms, true)));
         const marks = all.map(({ box, x, y, k }) => [box.left, box.top, box.left + box.width, box.top + box.height, x, y, k * reach]);
@@ -7744,17 +7764,23 @@ function armSentMotion(el: Partial<CardParts>){
         }
         for (const anim of before) anim.cancel();
       };
-      // how far the whole flight has been carried from where it was handed over
-      // to, when the seat has only moved
-      const lift = { x:0, y:0 };
-      // the seat as it stands at a frame: a later send's glide is taken whole,
-      // from its first frame; a seat that has only moved, its size the same,
-      // carries the flight with it by one shift, written when it changes; any
-      // other move is met from the frame it is seen on, as the frame-by-frame
-      // flight met it, and nothing is handed over again while the seat stands
-      // where the flight is going
+      // the seat as it stands at a frame, less the row's shift: a later send's
+      // glide is taken whole, from its first frame; any other move is met from
+      // the frame it is seen on, as the frame-by-frame flight met it, and
+      // nothing is handed over again while the seat stands where the flight is
+      // going
       const follow: (ms: number) => void = ms => {
-        const now = target!.getBoundingClientRect(), glide = target!.sentGlide || null;
+        const row = rowAt();
+        if (row && rowFrom){
+          const x = onPixel(row.x - rowFrom.x), y = onPixel(row.y - rowFrom.y);
+          if (Math.abs(x - lift.x) > .01 || Math.abs(y - lift.y) > .01){
+            lift.x = x;
+            lift.y = y;
+            view.style.transform = x || y ? sentShift([x, y]) : "";
+            cut();
+          }
+        }
+        const now = seatNow(), glide = target!.sentGlide || null;
         const fresh = glide !== seat.seen;
         if (fresh){
           seat.seen = glide;
@@ -7762,15 +7788,6 @@ function armSentMotion(el: Partial<CardParts>){
           seat.since = ms - (seat.glide && typeof glide!.shift.currentTime === "number" ? glide!.shift.currentTime : 0);
         }
         const want = laidAt(ms);
-        if (!fresh && Math.abs(now.width - want.width) <= .5 && Math.abs(now.height - want.height) <= .5){
-          const x = now.left - want.left, y = now.top - want.top;
-          if (Math.abs(x - lift.x) <= .5 && Math.abs(y - lift.y) <= .5) return;
-          lift.x = x;
-          lift.y = y;
-          view.style.transform = sentShift([x, y]);
-          cut();
-          return;
-        }
         if (!fresh && ["left", "top", "width", "height"].every(key => Math.abs(now[key as keyof ViewBox] - want[key as keyof ViewBox]) <= .5)) return;
         if (seat.glide && seat.glide.shift.playState === "idle") seat.glide = null;
         const off = laidAt(ms);
@@ -7791,7 +7808,7 @@ function armSentMotion(el: Partial<CardParts>){
         const clock = flying[0];
         const ms = clock && typeof clock.currentTime === "number" ? Math.max(0, clock.currentTime) : held;
         const was = seatAt(ms, true);
-        const now = target!.getBoundingClientRect(), off = laidAt(ms);
+        const now = seatNow(), off = laidAt(ms);
         seat.base = { left:now.left - (off.left - seat.base.left), top:now.top - (off.top - seat.base.top), width:now.width, height:now.height };
         const laid = laidAt(ms, true);
         const swap: SentSwap = { left:was.left - laid.left, top:was.top - laid.top, width:was.width - laid.width, height:was.height - laid.height, since:ms };
