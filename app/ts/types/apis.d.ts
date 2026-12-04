@@ -729,6 +729,9 @@ interface DictationMic {
   frames(take: (pcm: Int16Array, level: number) => void): void;
   close(): void;
   stats?(): DictationMicStats;
+  // what the browser said it would do about the microphone as it was asked for: prompt, granted,
+  // denied or unknown (a page that cannot say, the Mac's own, the phone app's)
+  ask?: string;
 }
 // what the microphone read of its hold, for the hold's report: numbers and the names of
 // states only, never audio, words, a track's label or a device's id. Each is left out when
@@ -1083,6 +1086,15 @@ interface DictationRun {
   enc: DictationOpusRun | null;
   packets: DictationPacket[];
   flushing: boolean;
+  // whether the board has answered the start (went), the clock that gives up on it (goTimer),
+  // whether the page asked for Opus (wantsOpus) and the board agreed (audio), the sound frames
+  // taken (frames), and what the browser said of the microphone's question (ask)
+  went: boolean;
+  goTimer: number;
+  wantsOpus: boolean;
+  audio: boolean;
+  frames: number;
+  ask: string;
   // for the hold's report (holdReport): when it began, when the microphone answered, when and
   // by what the hold ended, the microphone's error name, the pieces of audio posted, and
   // whether the page had been idle before it; and what the report adds to say why a hold
@@ -1225,6 +1237,7 @@ interface DictationApi {
   STUCK_MS: number;
   OPEN_MS: number;
   ASK_MS: number;
+  PERMISSION_MS: number;
   IDLE_MS: number;
   WAKE_MS: number;
   PIECE_MS: number;
