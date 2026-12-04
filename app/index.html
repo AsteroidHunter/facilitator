@@ -575,7 +575,7 @@
        gap between two is 7 (20261130, the ticket-variety mock's picks); the pinned strip's
        air and the plus's stand off --tik-gap, which stays what it was */
     --tik-gap:calc(var(--ch)*0.007);
-    --tik-row:calc(var(--ch)*0.0567); --tik-row-gap:calc(var(--ch)*0.00778);
+    --tik-row:calc(var(--ch)*var(--tik-row-k)); --tik-row-gap:calc(var(--ch)*var(--tik-row-gap-k));
     --sp-m:calc(var(--ch)*0.0195);  --sp-x:calc(var(--cw)*0.0085);
     --grid:calc(var(--cw)*0.008);
     --step:calc(var(--grid) / 2);   /* the edit step and the star field's pitch */
@@ -851,13 +851,13 @@
      sized off the card's title"); the phone names its own shares. named on the
      root, so the response piped out beside the card and the magic box's words
      take the card's; the small card names its own title's size */
-  :root{--title-size:calc(27px * var(--ts)); --md-h1:.8; --md-h2:.7; --md-h3:.6}
+  :root{--title-size:calc(var(--card-title-px) * var(--ts)); --md-h1:.8; --md-h2:.7; --md-h3:.6}
   /* the answer's size, as the rule for .reply draws it, which the air under the
      title is worked out from (card-tokens.css, --first-gap) */
   :root{--reply-size:calc(18px * var(--ts))}
   body.focus .box.sel .title{
     order:10; flex:0 0 100%; min-width:0; white-space:normal;
-    font:700 calc(27px * var(--ts))/1.25 var(--inter); letter-spacing:-.01em; margin-top:0;
+    font:700 calc(var(--card-title-px) * var(--ts))/1.25 var(--inter); letter-spacing:-.01em; margin-top:0;
     padding-left:calc(var(--pad-x)*2/3); padding-right:calc(var(--pad-x)*2/3);
   }
   body.focus .box.sel .wstat{display:none}
@@ -4077,7 +4077,7 @@
     align-self:flex-start; margin-top:.125em; object-fit:contain; object-position:center}
   body.focus .box.sel.omni-card{background:#fff !important}
   body.focus .box.sel.omni-card .head{flex-wrap:nowrap; align-items:center}
-  body.focus .box.sel.omni-card .omni-card-art{order:10; font-size:calc(27px * var(--ts));
+  body.focus .box.sel.omni-card .omni-card-art{order:10; font-size:calc(var(--card-title-px) * var(--ts));
     margin-left:calc(var(--pad-x)*2/3)}
   body.focus .box.sel.omni-card .title{flex:1 1 0; padding-left:0}
   /* the light crossing a whole card, or its row in the ticket list, as it
