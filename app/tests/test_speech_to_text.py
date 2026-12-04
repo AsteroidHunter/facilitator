@@ -603,6 +603,21 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.assertNotIn("quokka", self.b.log())
         self.assertNotIn("marmot", self.b.log())
 
+    def test_the_end_line_carries_the_times_of_the_end_for_cartesia_too(self):
+        self.b.add_key()
+        self.b.fake.on_close = [{"type": "turn.end", "transcript": "And the last marmot."}]
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        self.heard(PIECE)
+        status, said = self.end(sid, 1)
+        self.assertEqual((status, said["done"], [(e["kind"], e["text"]) for e in said["events"]]),
+                         (200, True, [("final", "And the last marmot.")]))
+        line = self.b.lines("speechend")[-1]
+        for field in ("fin_sent_ms", "fin_final_ms", "fin_end_ms"):
+            self.assertIsInstance(line[field], int, field)
+        self.assertEqual(line["fin_finals"], 1)
+        self.assertNotIn("fin_term_ms", line)
+
     def test_end_waits_three_seconds_and_no_longer_for_the_last_words(self):
         self.b.add_key()
         self.b.fake.on_close = [{"type": "turn.end", "transcript": "Too late."}]
@@ -1116,6 +1131,27 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.piece(sid, 0, tone(0))
         status, said = self.end(sid, 1)
         self.assertEqual((status, [(e["kind"], e["text"]) for e in said["events"]]), (200, [("final", "Flushed words.")]))
+
+    def test_the_end_line_carries_the_times_of_the_end_and_the_answer_is_the_same(self):
+        self.add()
+        self.b.assembly.on_force = [self.turn("Flushed words.", end=True, formatted=True)]
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        status, said = self.end(sid, 1)
+        # the same answer as without the times
+        self.assertEqual((status, said["done"], [(e["kind"], e["text"]) for e in said["events"]]),
+                         (200, True, [("final", "Flushed words.")]))
+        self.assertEqual(self.b.assembly.sessions[-1]["texts"], [{"type": "ForceEndpoint"}, {"type": "Terminate"}])
+        line = self.b.lines("speechend")[-1]
+        for field in ("fin_sent_ms", "fin_final_ms", "fin_term_ms", "fin_end_ms"):
+            self.assertIsInstance(line[field], int, field)
+        self.assertEqual(line["fin_finals"], 1)
+        # in order: sent, then the final, then Termination, then the stream ended
+        self.assertLessEqual(line["fin_sent_ms"], line["fin_final_ms"])
+        self.assertLessEqual(line["fin_final_ms"], line["fin_term_ms"])
+        self.assertLessEqual(line["fin_term_ms"], line["fin_end_ms"])
+        self.assertLessEqual(line["fin_end_ms"], line["drain_ms"] + 5)
+        self.assertNotIn("Flushed", self.b.log())
 
     def test_audio_that_stalls_for_the_idle_end_ends_the_session_as_a_release_does(self):
         # the board ends a session whose audio stopped by the stream's own finish, as a release does:
