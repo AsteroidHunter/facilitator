@@ -163,14 +163,14 @@ test("the Mac's question window asks Remove, answers by its buttons and goes bac
   assert.equal(press(w.ids.pagewarn, "keydown", { key: "Enter" }).prevented, true);
   assert.equal(press(w.ids.pagewarn, "keydown", { key: "Enter", target: { closest: (s: string) => s === "button" ? {} : null } }).prevented, false);
   await settle();
-  assert.deepEqual(answers, [], "Enter answered the question");
+  assert.deepEqual([...answers], [], "Enter answered the question");
   // a second question while one is up is refused, not stacked
   assert.equal(await (vm.runInContext("askBox", w.ctx)("Again?", "Yes") as Promise<boolean>), false);
   assert.equal(w.ids.pagewarnq.textContent, "Remove your saved key?");
   // Escape cancels, and the window is the page delete's again
   press(w.ids.pagewarn, "keydown", { key: "Escape" });
   await settle();
-  assert.deepEqual(answers, [false]);
+  assert.deepEqual([...answers], [false]);
   assert.equal(w.classes.has("pagewarn"), false);
   assert.equal(w.ids.pagewarnq.textContent, "Are you sure you want to delete the page?");
   assert.equal(w.ids.pagewarnyes.textContent, "Delete page");
@@ -181,14 +181,14 @@ test("the Mac's question window asks Remove, answers by its buttons and goes bac
   second.then(ok => answers.push(ok));
   press(w.ids.pagewarnyes, "click");
   await settle();
-  assert.deepEqual(answers, [false, true]);
+  assert.deepEqual([...answers], [false, true]);
   assert.deepEqual(w.dropped, []);
   // Cancel answers false
   const third = vm.runInContext("askBox", w.ctx)("Remove your saved key?", "Remove") as Promise<boolean>;
   third.then(ok => answers.push(ok));
   press(w.ids.pagewarnno, "click");
   await settle();
-  assert.deepEqual(answers, [false, true, false]);
+  assert.deepEqual([...answers], [false, true, false]);
 });
 
 test("the page delete's own window still deletes on its button and keeps its Cancel focus", async () => {
@@ -229,7 +229,7 @@ test("the phone's question window asks Remove with Cancel and Escape, and gives 
   press(ids.signoutno, "click");
   timers.splice(0).forEach(fn => fn());
   await settle();
-  assert.deepEqual(answers, [false]);
+  assert.deepEqual([...answers], [false]);
   assert.equal(ids.signoutaskcopy.textContent, "Are you sure you want to log out?");
   assert.equal(ids.signoutyes.textContent, "Log Out");
   // Escape cancels, Remove answers true, and neither signs out
@@ -241,7 +241,7 @@ test("the phone's question window asks Remove with Cancel and Escape, and gives 
   press(ids.signoutyes, "click");
   timers.splice(0).forEach(fn => fn());
   await settle();
-  assert.deepEqual(answers, [false, false, true]);
+  assert.deepEqual([...answers], [false, false, true]);
   assert.deepEqual(out, [], "a question answered signed the phone out");
   // the log out question is what it was: Enter on its Cancel button, Log Out signs out
   vm.runInContext("askSignOut()", ctx);

@@ -4492,14 +4492,14 @@ test("Remove asks first when the page has a question box: nothing is sent until 
   parts.remove.fire("click");
   await settle();
   assert.deepEqual(asked, [["Remove your saved key?", "Remove"]]);
-  assert.deepEqual(sent, [], "the key went before the question was answered");
+  assert.deepEqual([...sent], [], "the key went before the question was answered");
   assert.equal(parts.remove.disabled, true, "a second press while the question is up");
   parts.remove.fire("click");
   assert.equal(asked.length, 1, "a second question stacked on the first");
   // Cancel or Escape: nothing sent, the button back
   answer(false);
   await settle();
-  assert.deepEqual(sent, []);
+  assert.deepEqual([...sent], []);
   assert.equal(parts.remove.disabled, false);
   assert.equal(parts.remove.hidden, false);
   // the question again, and Remove: now the key goes
