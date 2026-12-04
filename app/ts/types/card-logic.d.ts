@@ -441,7 +441,6 @@ interface CardShortcutValues {
   advance: true;
   random: true;
   sectionChord: string;
-  sectionKey: string;
   drawerSection: number;
   bubble: string;
   pin: true;
@@ -2002,6 +2001,8 @@ interface NoticeAsk {
   kind: NoticeKind;
   report: ReportFieldsIn | null;
   source: string;
+  // what the notice's Undo button does, when it has one
+  undo?: (() => void) | null;
 }
 interface NoticeShown extends NoticeAsk {
   wrap: HTMLElement;

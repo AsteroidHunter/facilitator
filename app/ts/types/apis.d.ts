@@ -1204,6 +1204,9 @@ interface SpeechSettingsParts {
   add: HTMLButtonElement;
   remove: HTMLButtonElement;
   note: HTMLElement;
+  // the page's question box (a question and the word on its yes button, with Cancel beside it),
+  // answered true when the yes button is chosen and false for Cancel and Escape
+  ask?(question: string, yes: string): Promise<boolean>;
   // the item's help line, whose sentence naming where the voice goes is the provider
   // in use's own, and its choice of provider (settingsPick), made with the call that
   // takes a choice

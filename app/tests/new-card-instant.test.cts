@@ -446,7 +446,7 @@ function mac(stored: Record<string, string> = {}) {
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") + line(LOGIC, "const OP_TRY_MS") +
     block(LOGIC, "function newOpId(") + block(LOGIC, "async function askReceipt(") + HAND_MADE + STAND, ctx);
   vm.runInContext(between(MAC, "async function newCard(project, how, small = false){", "// a card the board turned down (an answer"), ctx);
-  vm.runInContext(block(MAC, "function miniCreate(){"), ctx);
+  vm.runInContext(block(LOGIC, "function createKeys(") + block(MAC, "function miniCreate(e){"), ctx);
   return {
     ctx, sent, refused, applied, deferred, sleeps, store, listBox,
     ops: () => run<MacOp[]>(ctx, "macCreates"),
