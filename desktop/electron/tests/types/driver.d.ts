@@ -1,7 +1,6 @@
 // page-side names the driver tests use inside page.evaluate callbacks, types only (they live in the board's pages)
 interface Window { [key: string]: any }
 declare var activeProject: any;
-declare var boardSearch: any;
 declare var cardPictureShown: any;
 declare var clickDownload: any;
 declare var ComposeFormat: any;
@@ -24,8 +23,8 @@ declare var pipeHeld: any;
 declare var REGION_SEL: any;
 declare var regionId: any;
 declare var rowsOf: any;
+declare var searchBar: any;
 declare var searchField: any;
-declare var searchOpen: any;
 declare var select: any;
 declare var selectedId: any;
 declare var setHome: any;

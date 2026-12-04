@@ -4,7 +4,8 @@
 // high, a full capsule, 14px of room at the ends, 10px between the word and the
 // magnifier), so it reads as a button and not as a field to type in. A click
 // opens the search panel as the magnifier did, and the panel keeps its own field
-// and its own "Search cards". The phone has no search bar. Source checks only:
+// and its own "Search cards". The phone has no search bar and no button: its Command + F opens
+// the same panel (phone-search-bar.test.cts). Source checks only:
 // nothing starts a browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
@@ -54,7 +55,7 @@ test("the panel it opens keeps its own field, its own placeholder and its own na
   assert.match(html, /<input id="searchq" type="text" placeholder="Search cards"/);
   assert.match(html, /aria-controls="searchlist" aria-label="Search cards">/);
   assert.match(html, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
-  assert.match(html, /searchBtn\.addEventListener\("click", \(\) => \{ if \(searchOpen\) closeSearch\(\); else openSearch\(\); \}\);/);
+  assert.match(html, /searchBtn\.addEventListener\("click", \(\) => \{ if \(searchBar\.isOpen\(\)\) searchBar\.close\(\); else if \(FOCUS\) searchBar\.open\(\); \}\);/);
   // the bar's word is the bar's alone
   const panel = html.slice(html.indexOf('<div id="searchpanel"'), html.indexOf("<!-- the settings, one group"));
   assert.doesNotMatch(panel, /<span id="searchwords">/);
@@ -135,12 +136,13 @@ test("it is pressed as the glass is: whiter and a little larger, held while the 
   assert.match(html, /el\.style\.setProperty\("--press-x", String\(1 \+ GLASS_GROW \/ el\.offsetWidth\)\)/);
 });
 
-test("the phone has no search bar, no search panel and no search box", () => {
-  assert.doesNotMatch(phone, /searchbtn|searchwords|searchpanel|Search the board/);
+test("the phone has no search bar and no search box, only the panel Command + F opens", () => {
+  assert.doesNotMatch(phone, /searchbtn|searchwords|Search the board/);
+  assert.match(phone, /<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">/);
   // nothing outside the top bar draws it, and the one key that opens it is Command + F
   assert.equal([...html.matchAll(/id="searchwords"/g)].length, 1, "the word stands in one place");
   assert.equal([...html.matchAll(/Search the board/g)].length, 0, "the old words are gone");
-  assert.equal([...html.matchAll(/openSearch\(\)/g)].length, 3, "openSearch is called from somewhere new");
+  assert.equal([...html.matchAll(/searchBar\.open\(\)/g)].length, 1, "the bar is opened from somewhere new");
 });
 
 test("the docs name the search bar, and none still says the magnifier opens the search", () => {

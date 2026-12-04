@@ -59,7 +59,7 @@ const OVERLAYS: Overlay[] = [
   { name: "the project list's shade", ids: ["projshade", "projmenu"], lowers: true,
     show: "openProjMenu()", hide: "closeProjMenu()" },
   { name: "the search's shade", ids: ["searchshade", "searchpanel"], lowers: true,
-    show: "openSearch()", hide: "closeSearch(false)" },
+    show: "searchBar.open()", hide: "searchBar.close(false)" },
   // the page puts these two classes on the body for as long as the expanded box's shade is up, and
   // lays the shade over the whole window in the stage's own pixels (magicPlaceBig)
   { name: "the expanded magic box's shade", ids: ["mbshade"], lowers: true,
@@ -270,7 +270,7 @@ test("while a full-screen overlay is up the board's flight stands under each one
   // rule as it stands when it is up, and over the lowered flight
   const under: [string, string, number][] = [
     ["#projshade", ".projopen", z(PAGE, "body.focus #projshade")],
-    ["#searchshade", ".searchopen", z(PAGE, "body.focus #searchshade")],
+    ["#searchshade", ".searchopen", z(SHEET, "body #searchshade")],
     ["#mbshade", ".mbup", z(PAGE, "body.focus #mbshade")],
     ["#p3zoom", "#p3zoom.on", z(PAGE, "#p3zoom.on")],
     [".qn-veil", ".qn-veil.open", z(SHEET, ".qn-veil")],

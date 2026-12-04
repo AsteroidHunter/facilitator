@@ -5648,7 +5648,7 @@ function magicFocusBack(){
 // shuts first. heard after anything on the board that answers Escape, and
 // ahead of the board's own Escape, which would unselect the card
 function magicEscape(){
-  if (!MB.el || !MB.view!.big || MB.sinking || !boardKeysLive() || projOpen() || searchOpen || p3Zoom || cardPictureShown) return false;
+  if (!MB.el || !MB.view!.big || MB.sinking || !boardKeysLive() || projOpen() || searchBar.isOpen() || p3Zoom || cardPictureShown) return false;
   magicSmall();
   return true;
 }
@@ -5829,7 +5829,7 @@ addEventListener<"keydown", Targeted<KeyboardEvent, MaybeElement>>("keydown", e 
 // while nothing over the box holds the keys (magicEscape). a box that holds
 // no widget's page, or one put back, leaves the keys as they were
 if (MB.el) addEventListener("keydown", e => {
-  if (!FOCUS || !MB.view!.big || e.altKey || imeKey(e) || !boardKeysLive() || projOpen() || searchOpen || p3Zoom || cardPictureShown) return;
+  if (!FOCUS || !MB.view!.big || e.altKey || imeKey(e) || !boardKeysLive() || projOpen() || searchBar.isOpen() || p3Zoom || cardPictureShown) return;
   const shortcut = cardShortcut(e);
   if (!shortcut || shortcut.action !== "navigate" || !MB.view!.widgetKey(e)) return;
   e.preventDefault(); e.stopImmediatePropagation();
@@ -12261,122 +12261,61 @@ if (graphBtn){
 // card-logic.js), a group for each project, the first card picked. the arrows
 // move the pick, and Enter or a click opens that card the way a click on its
 // ticket does, in its own project. Escape, a press outside or the search bar
-// again shuts it. Command + F opens it as a press on the search bar does (the
-// key beside the shut handler below). while it is open the keys are its own and
-// the board's wait, as they do for the folder picker. what was typed stays, so
-// opened again it searches the same words, picked whole so that typing
-// replaces them
+// again shuts it. Command + F opens it as a press on the search bar does. while
+// it is open the keys are its own and the board's wait, as they do for the
+// folder picker. what was typed stays, so opened again it searches the same
+// words, picked whole so that typing replaces them. the bar itself, which the
+// phone page makes too, is cardSearchBar in card-logic.js; what stays here is
+// the top bar's button, the places Command + F is left alone, and the opening
+// of a card found
 const searchBtn = document.getElementById("searchbtn")!;
 const searchPanel = document.getElementById("searchpanel")!;
 const searchField = document.getElementById<HTMLInputElement>("searchq")!;
 const searchList = document.getElementById("searchlist")!;
-let searchOpen = false;
-let searchDrawn: Pick<CardSearchState, "rows" | "phase" | "note"> | null = null;   // the answer the list was last built from
-// what held the focus before the search opened, which Escape gives it back to,
-// as Spotlight goes back to where you were. a press on the search bar is heard
-// before it moves the focus onto the search bar, and counts for a moment
-let searchBack: Element | null = null, searchPress: { el: Element; at: number } | null = null;
+// a press on the search bar is heard before it moves the focus onto the search
+// bar, and counts for a moment as what held the focus
+let searchPress: { el: Element; at: number } | null = null;
 document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
-  if (!searchOpen && searchBtn.contains(e.target)) searchPress = { el: document.activeElement!, at: Date.now() };
+  if (!searchBar.isOpen() && searchBtn.contains(e.target)) searchPress = { el: document.activeElement!, at: Date.now() };
 }, true);
-const boardSearch = cardSearch({
+// Command + F is the Mac's Find: it is left to the browser or the app wherever
+// the bar itself cannot be pressed: under the settings page, the folder picker, a
+// picture opened full size or the confirmation window (body.overlayup,
+// pageWarn), the expanded box (body.mbbig) and the Mac's phone view
+function searchBarFree(){
+  const cls = document.body.classList;
+  return !pageWarn && !setOpen && !cls.contains("overlayup") && !cls.contains("mbbig") && !cls.contains("phoneview-active");
+}
+const searchBar = cardSearchBar({
+  panel: searchPanel, field: searchField, list: searchList,
   lane: LOCKED || null,   // a project's own window searches that project alone
-  ask: async (url, signal) => {
-    const r = await fetch(url, { signal, cache: "no-store" });
-    let body = null;
-    try { body = await r.json(); } catch (err) {}
-    return { status: r.status, body };
-  },
-  changed: () => drawSearch(),
-});
-// the runs of a title or a snippet, the matched words in a mark of their own
-function searchRuns(el: HTMLElement, pieces: { text: string; mark: boolean }[]){
-  for (const p of pieces) el.appendChild(p.mark ? h("mark", null, p.text) : document.createTextNode(p.text));
-  return el;
-}
-// the list under the field: the cards in their groups, or one quiet line. it
-// is built again only for a new answer; moving the pick moves the mark alone,
-// so the list never jumps under the arrows
-function drawSearch(){
-  const s = boardSearch;
-  if (!searchDrawn || searchDrawn.rows !== s.rows || searchDrawn.phase !== s.phase || searchDrawn.note !== s.note){
-    searchDrawn = { rows: s.rows, phase: s.phase, note: s.note };
-    searchList.textContent = "";
-    searchList.scrollTop = 0;
-    const note: (text: string) => HTMLElement = text => searchList.appendChild(h("div", "snote", text));
-    if (s.phase === "empty") note("Card titles and everything in them, " + (LOCKED ? "in this project" : "in every project"));
-    else if (s.phase === "trouble") note(s.note);
-    else if (s.phase === "none") note("No cards match “" + s.q.trim() + "”");
-    let at = 0;
-    for (const group of s.groups){
-      searchList.appendChild(h("div", "sgroup", lastState ? labelOf(lastState, group.lane) : group.lane))
-        .setAttribute("role", "presentation");
-      for (const r of group.rows){
-        const row = h("div", "srow");
-        row.id = "searchrow" + at;
-        row.dataset.at = String(at++);
-        row.setAttribute("role", "option");
-        const snip = searchPieces(r.match?.snippet, r.match?.marks);
-        const b = lastState?.boxes.find(x => x.id === r.card);
-        const head = row.appendChild(h("div", "shead"));
-        searchRuns(head.appendChild(h("span", "stitle")), searchTitlePieces(r.title, s.q, snip));
-        head.appendChild(h("span", "ssect", searchSectionName(b ? cardSection(b) : r.section)));
-        // a title the board matched is the title above, said once
-        if (r.match && r.match.kind !== "title" && snip.length) searchRuns(row.appendChild(h("div", "ssnip")), snip);
-        searchList.appendChild(row);
-      }
-    }
-    if (s.building) note("Still reading the board, so some cards may be missing");
-  }
-  searchField.setAttribute("aria-expanded", String(s.rows.length > 0));
-  for (const row of searchList.querySelectorAll(".srow")){
-    const on = Number(row.dataset.at) === s.hot;
-    row.classList.toggle("hot", on);
-    row.setAttribute("aria-selected", String(on));
-    if (on){ searchField.setAttribute("aria-activedescendant", row.id); row.scrollIntoView({ block: "nearest" }); }
-  }
-  if (s.hot < 0) searchField.removeAttribute("aria-activedescendant");
-}
-drawSearch();
-function openSearch(){
-  if (searchOpen || !FOCUS) return;
+  state: () => lastState,
+  free: () => FOCUS && searchBarFree(),
   // whatever else had the keys lets them go: the pill's list, a page's menu, a
   // ticket's pin menu and the small card. a press on the search bar shuts the
   // pin menu by itself (its own press outside); Command + F presses nothing
-  closeProjMenu();
-  if (pageMenu) shutPageMenu();
-  if (pinMenuId != null) shutPinMenu();
-  miniHold(false);
-  searchBack = searchPress && Date.now() - searchPress.at < 1000 ? searchPress.el : document.activeElement;
-  searchPress = null;
-  searchOpen = true;
-  document.body.classList.add("searchopen");
-  searchBtn.setAttribute("aria-expanded", "true");
-  searchField.focus({ preventScroll: true });
-  searchField.select();
-  boardSearch.type!(searchField.value);   // the same words, searched again on the board as it is now
-}
-// shut by Escape the focus goes back to what held it before: a card's typing
-// box, the search bar when the keys reached it, or nothing. shut by a press
-// outside or by a card opening it goes where that press or that card takes it
-function closeSearch(back = true){
-  if (!searchOpen) return;
-  searchOpen = false;
-  boardSearch.halt!();
-  document.body.classList.remove("searchopen");
-  searchBtn.setAttribute("aria-expanded", "false");
-  const to = back && searchBack && searchBack.isConnected && searchBack !== document.body && searchBack !== searchField ? searchBack : null;
-  searchBack = null;
-  if (to) to.focus({ preventScroll: true });
-  else if (document.activeElement === searchField) searchField.blur();
-}
+  beforeOpen(){
+    closeProjMenu();
+    if (pageMenu) shutPageMenu();
+    if (pinMenuId != null) shutPinMenu();
+    miniHold(false);
+  },
+  back(){
+    const held = searchPress && Date.now() - searchPress.at < 1000 ? searchPress.el : document.activeElement;
+    searchPress = null;
+    return held;
+  },
+  found: openFound,
+  blocked: chromeShortcutBlocked,   // the Chrome shortcuts the board blocks stay blocked, since its guard never hears them
+  opened(){ searchBtn.setAttribute("aria-expanded", "true"); },
+  closed(){ searchBtn.setAttribute("aria-expanded", "false"); },
+});
 // a card found opens the way a click on its ticket opens it: in its own
 // project, switched to first when it is not the one on screen (opened again if
 // it was closed, and the home page left for it), with its section on show in
 // the ticket list, and then selected, and so read. a card the board no longer
 // holds, or one in another project from a project's own window, opens nothing
 function openFound(r: SearchHit | null){
-  closeSearch(false);
   const b = r && lastState?.boxes.find(x => x.id === r.card);
   if (!b || !validActiveProjectIds.has(b.project) || (LOCKED && b.project !== LOCKED)) return;
   const view = cardSection(b);
@@ -12389,77 +12328,15 @@ function openFound(r: SearchHit | null){
   } else if (view && view !== curView()) setView(view);
   if (els[b.id]) select(b.id);
 }
-searchBtn.addEventListener("click", () => { if (searchOpen) closeSearch(); else openSearch(); });
-searchField.addEventListener("input", e => { if (!e.isComposing) boardSearch.type!(searchField.value); });
-searchField.addEventListener("compositionend", () => boardSearch.type!(searchField.value));
-// a press in the panel never takes the focus out of the field
-searchPanel.addEventListener("mousedown", e => { if (e.target !== searchField) e.preventDefault(); });
-searchList.addEventListener<"mousemove", Targeted<MouseEvent, MaybeElement>>("mousemove", e => {
-  const row = e.target.closest?.(".srow");
-  if (row) boardSearch.point!(Number(row.dataset.at));
-});
-searchList.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
-  const row = e.target.closest?.(".srow");
-  if (row) openFound(boardSearch.rows[Number(row.dataset.at)]);
-});
+searchBtn.addEventListener("click", () => { if (searchBar.isOpen()) searchBar.close(); else if (FOCUS) searchBar.open(); });
 // a press anywhere else shuts it, on the shade, which takes that press
 document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
-  if (searchOpen && !searchPanel.contains(e.target) && !searchBtn.contains(e.target)) closeSearch(false);
+  if (searchBar.isOpen() && !searchPanel.contains(e.target) && !searchBtn.contains(e.target)) searchBar.close(false);
 }, true);
 // the Mac's phone view takes the window over, and a search under it could not be reached
-addEventListener("resize", () => { if (searchOpen && document.body.classList.contains("phoneview-active")) closeSearch(false); });
+addEventListener("resize", () => { if (searchBar.isOpen() && document.body.classList.contains("phoneview-active")) searchBar.close(false); });
 // the block caret is placed once more when the panel has finished coming in
 searchPanel.addEventListener("transitionend", e => { if (e.target === searchPanel && e.propertyName === "transform") queueFatCaret(); });
-// Command + F, the Mac's Find, opens this search as a press on the search bar
-// does: the field takes the keys, ready to type, and Escape gives them back to
-// where they were. it works from a typing box, a card, the home page and with a
-// box beside the card, and it is left to the browser or the app wherever the
-// bar itself cannot be pressed: under the settings page, the folder picker, a
-// picture opened full size or the confirmation window (body.overlayup,
-// pageWarn), the expanded box (body.mbbig) and the Mac's phone view. Command
-// alone, read as the board reads its other command keys (cardCommandKey).
-// Control + F is the Mac's own, a caret one letter on in every text box, and
-// Control + Command + F is full screen: neither is this key
-function searchFindKey(e: KeyboardEvent){
-  return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.isComposing && e.keyCode !== 229 &&
-    cardCommandKey(e) === "f";
-}
-function searchBarFree(){
-  const cls = document.body.classList;
-  return !pageWarn && !setOpen && !cls.contains("overlayup") && !cls.contains("mbbig") && !cls.contains("phoneview-active");
-}
-addEventListener("keydown", e => {
-  if (searchOpen || e.defaultPrevented || !searchFindKey(e) || !searchBarFree()) return;
-  e.preventDefault();
-  e.stopImmediatePropagation();
-  openSearch();
-}, true);
-// every key while it is open, before the board hears it: Escape shuts it, the
-// up and down arrows move the pick, Enter opens the picked card, and the rest
-// are the field's own. Command + F again keeps it open, with the keys back in
-// the field and its words picked whole, and the browser's find shut. Enter
-// pressed before the words on show have been searched waits for that search
-// and opens its first card. the Chrome shortcuts the board blocks stay
-// blocked, since its guard never hears them
-addEventListener("keydown", e => {
-  if (!searchOpen) return;
-  e.stopImmediatePropagation();
-  if ((e.metaKey || e.ctrlKey) && e.cancelable && !e.defaultPrevented && chromeShortcutBlocked(e)) e.preventDefault();
-  if (e.isComposing || e.keyCode === 229) return;
-  if (e.target !== searchField) searchField.focus({ preventScroll: true });
-  const bare = !e.metaKey && !e.ctrlKey && !e.altKey;
-  if (searchFindKey(e)){ e.preventDefault(); searchField.select(); }
-  else if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
-  else if (bare && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")){
-    e.preventDefault();
-    boardSearch.move!(e.key === "ArrowDown" ? 1 : -1);
-  }
-  else if (bare && e.key === "Enter"){
-    e.preventDefault();
-    if (!e.repeat) boardSearch.settle!(r => { if (r && searchOpen) openFound(r); });
-  }
-  else if (e.key === "Tab") e.preventDefault();   // the field is the panel's one stop
-}, true);
 
 // ---- the fat caret --------------------------------------------------------
 // a terminal style block cursor stands in for the native caret on every
@@ -13390,7 +13267,7 @@ if ("serviceWorker" in navigator){
 }
 
 // ---- the Mac page's browser shortcuts ------------------------------------------
-// Reload stays the browser's; Command+F is the board's own search key (searchFindKey, the search section). The card/editor commands and native window/OS
+// Reload stays the browser's; Command+F is the board's own search key (searchFindKey, in card-logic.js). The card/editor commands and native window/OS
 // controls keep their existing paths; only the listed page defaults are held.
 function chromeShortcutBlocked(e: KeyboardEvent){
   if (e.isComposing) return false;

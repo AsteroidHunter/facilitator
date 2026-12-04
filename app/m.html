@@ -604,6 +604,10 @@
     --dock-band:calc(var(--dock-h) + 2 * var(--dock-foot));
   }
   @media (min-width:420px){ :root, #page, #projmenu{--dock-side:calc(20 * var(--u))} }
+  /* the search Command + F opens is the Mac board's own (card-tokens.css), set apart on this page by
+     three values: the shade behind it darker, the glass white all through, and the room it keeps
+     inside the screen as the on-screen keyboard leaves it (--vvh) */
+  :root{--search-shade:42%; --search-white:1; --search-room:var(--vvh, 100vh)}
   /* the page and the list lay the shared tokens out at --rest of full size.
      a line is laid out at a whole number of pixels, its height rounded down, so
      type set at --rest of its size with its ratio unchanged would lose most of a
@@ -2591,6 +2595,14 @@ for (const type of ["gesturestart", "gesturechange"])
   <div id="projlist"></div>
   <div id="projnewsep"></div>
   <button id="projnew" class="projrow" type="button"><span class="pplus" aria-hidden="true">+</span><span class="pname">Open a new folder</span></button>
+</div>
+
+<!-- the search Command + F opens (cardSearchBar, card-logic.js): the same panel the Mac board's
+     search bar opens, over a shade of its own, the field and then the cards that match -->
+<div id="searchshade"></div>
+<div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">
+  <div id="searchfield"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><input id="searchq" type="text" placeholder="Search cards" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="searchlist" aria-label="Search cards"></div>
+  <div id="searchlist" role="listbox" aria-label="Cards"></div>
 </div>
 
 <!-- the settings: card-logic.js builds the page into #setpage from the groups in
@@ -6804,6 +6816,8 @@ let cancelMenuDrag;
     // menu: its moves and release threw, and the list stood part way out with
     // the card taking no touch until something else shut it
     if (live) return;
+    // a touch on the search's shade or panel is the search's: no pull begins
+    if (document.body.classList.contains("searchopen")){ panel = null; return; }
     suppressCardDrawerClick = false;
     suppressNamesClick = false;
     onCard = false; vertical = false; namesSwipe = false;
@@ -10229,6 +10243,34 @@ addEventListener("keydown", e => {
 });
 // releases, other keys, a lost window and a hidden page stop the response scroll
 listenResponseScroll();
+
+// ---- the search ------------------------------------------------------------------
+// Command + F from a paired keyboard opens the Mac board's search bar (cardSearchBar in
+// card-logic.js): the same panel and field, the same words, the cards that match in
+// a group for each project, and the same keys while it is open. there is no button
+// and no other way in. it opens over the page, the card list included, and a card
+// found opens as a [[title]] link opens it. a tap on the shade shuts it, on the
+// shade's own click, so the tap is the shade's and presses nothing under it; a touch
+// that begins on the shade or the panel pulls no drawer (the drawer pull above) and
+// turns no card. it is left alone where the page's own keys are not the page's: with
+// the settings out and under any cover the page raises (body.overlayup: the startup
+// curtain, the sign out question, the restart, a veil, a picture opened full screen).
+// in the Mac's narrow view it searches that view's project alone
+{
+  const shade = document.getElementById("searchshade");
+  const bar = cardSearchBar({
+    panel: document.getElementById("searchpanel"),
+    field: document.getElementById("searchq"),
+    list: document.getElementById("searchlist"),
+    lane: (macHost && parent.macPhoneProject) || null,
+    state: () => lastState,
+    free: () => !document.body.classList.contains("overlayup") && menuOut() !== settings,
+    // the project list and a card's pin menu let go of the keys
+    beforeOpen(){ closeProjects(); pinMenuShut(); },
+    found(hit){ if (hit) openCardLink(hit.card); },
+  });
+  shade.addEventListener("click", () => bar.close(false));
+}
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg = null;
