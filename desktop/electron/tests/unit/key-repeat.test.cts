@@ -1,6 +1,7 @@
 // a held Command+T or Command+J acts once, and Return on the Quit and Terminate
-// questions is Cancel. nothing here starts electron: the held-key rule is pure, and the
-// two questions' buttons are read from the source that builds them
+// questions no longer picks Quit or Terminate. nothing here starts electron: the
+// held-key rule is pure, and the two questions' buttons are read from the source
+// that builds them
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -30,7 +31,10 @@ test("other keys keep their repeat: a held font size or tab switch goes on", () 
   assert.equal(isHeldRepeat(key("KeyT", { isAutoRepeat: true }), null), false);
 });
 
-test("Return on Quit Facilitator? and on the terminal's Terminate question is Cancel", () => {
+// Cancel is the default and the Escape button. electron's mac message box gives a button
+// that is both only Escape (shell/browser/ui/message_box_mac.mm), so Return picks nothing,
+// as on the Leave site? question (leave-question.ts)
+test("Return on Quit Facilitator? and on the terminal's Terminate question picks neither", () => {
   const ts = path.join(__dirname, "..", "..", "ts");
   for (const [file, lead] of [["main.ts", "defaultId"], ["terminal-panel.ts", "buttons: [\"Terminate\", \"Cancel\"]"]]) {
     const text = fs.readFileSync(path.join(ts, file!), "utf8");
