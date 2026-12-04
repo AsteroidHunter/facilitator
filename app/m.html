@@ -963,14 +963,15 @@
   @property --qn-edge{syntax:"<number>"; inherits:true; initial-value:2}
   #dock .dockbtn.pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
     transition:transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
-  /* the open project's name, or Home, centred, cut short with an ellipsis */
-  #dock #projbtn{flex:1 1 auto; min-width:0; padding:0 calc(16 * var(--u));
-    font:500 calc(15 * var(--u))/1.2 var(--sans)}
+  /* the open project's name, or Home, centred, cut short with an ellipsis. its
+     words and side room shrink with the button, at --dock-k of the old 15 and 16 */
+  #dock #projbtn{flex:1 1 auto; min-width:0; padding:0 calc(16 * var(--dock-k) * var(--u));
+    font:500 calc(15 * var(--dock-k) * var(--u))/1.2 var(--sans)}
   #projname{flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   /* while Home is up the capsule reads Home with the board's house before the
-     word, an icon in a label: as tall as the 15 unit text, in its colour, and
-     6 units from the word. the house is hidden over a project's name */
-  #dock #projico{display:none; flex:none; width:calc(15 * var(--u)); height:calc(15 * var(--u)); margin-right:calc(6 * var(--u))}
+     word, an icon in a label: as tall as the text, in its colour, and 6 units
+     from the word, both at --dock-k. the house is hidden over a project's name */
+  #dock #projico{display:none; flex:none; width:calc(15 * var(--dock-k) * var(--u)); height:calc(15 * var(--dock-k) * var(--u)); margin-right:calc(6 * var(--dock-k) * var(--u))}
   body.home #dock #projico{display:block}
   /* the capsule's press keeps its own whiter face and the grow and settle a
      tap on it has always shown, and lets go over the same .5s. a finger held on

@@ -118,6 +118,10 @@ test("the row's shape: four circles and the long capsule, each at 93% of the old
     near(IPHONE_13_MINI.width - gear.right, stepX + 16 * rest, "the row does not end 16px in at rest");
     for (const c of [ticket, glass, plus, gear]) near(c.width, 48 * 0.93 * rest, `${c.id} is not a circle`);
     assert.ok(capsule.width / capsule.height > 2.5, "the capsule is not the long oval");
+    // the name in it shrinks with it, as the mock's size did: 93% of the old 15 and 16
+    const words = await page.$eval("#projbtn", b => { const cs = getComputedStyle(b); return { size: parseFloat(cs.fontSize), side: parseFloat(cs.paddingLeft) }; });
+    near(words.size, 15 * 0.93 * rest, "the name's words are not 93% of the old 15");
+    near(words.side, 16 * 0.93 * rest, "the capsule's side room is not 93% of the old 16");
     // the gaps are the old 8 units, none smaller, and the capsule takes the rest
     for (let i = 1; i < shape.length; i++) near(shape[i].left - shape[i - 1].right, 8 * rest, `the gap before ${shape[i].id}`);
     // the room over the row (from the card's foot) and under it (to the screen's edge) are the same
