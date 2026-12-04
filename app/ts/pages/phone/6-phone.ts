@@ -4242,6 +4242,11 @@ listSlack = () => {
 
 // The keyboard pick belongs only to this drawer, and lasts only for this load.
 let drawerKeyboardUsed = false, drawerPick: Element | null = null;
+// A pinned open card stands in the strip over the list, so its ticket never
+// scrolls away. Where the list stood when it came out, or when that card was
+// opened with it out, stands in for its ticket: once the list scrolls from
+// there the card counts as away, and the glass starts.
+let pinnedRest: { id: PhoneCardId | null, pane: Element, top: number } | null = null;
 function drawerRowBounds(row: Element){
   const rect = row.getBoundingClientRect();
   // Pick from the original bounds even while a row grows or shrinks. Reading
@@ -4270,15 +4275,20 @@ function syncDrawerPick(now?: boolean | Event){
   if (now !== true && (drawerKeyboardUsed || drawerPick) && drawerSliding()) return drawerPick;
   const timing = phoneDeveloperMode ? tracePhone("jobStart", "glass") : null;
   try {
-    let pick = null;
+    let pick = null, rest = null;
     if (drawerKeyboardUsed && drawerOpen() && !homeOpen){
       const pane = drawerPane(), rows = drawerRows();
       const open = rows.find(row => row.dataset.id === selectedId);
-      if (pane && open && pane.clientHeight > 0){
+      // a pinned open card is in the strip, not in the list's own rows (pinnedRest)
+      const pinned = !open && [...(document.getElementById("tikpins")?.querySelectorAll<HTMLElement>(".trow") || [])]
+        .some(row => row.dataset.id === selectedId);
+      if (pane && (open || pinned) && pane.clientHeight > 0){
         const top = pane.getBoundingClientRect().top + pane.clientTop;
         const bottom = top + pane.clientHeight;
-        const shown = drawerRowBounds(open);
-        if (shown.bottom <= top || shown.top >= bottom){
+        const shown = open ? drawerRowBounds(open) : null;
+        if (!shown) rest = pinnedRest && pinnedRest.id === selectedId && pinnedRest.pane === pane ? pinnedRest
+          : { id: selectedId, pane, top: pane.scrollTop };
+        if (shown ? shown.bottom <= top || shown.top >= bottom : pane.scrollTop !== rest!.top){
           const line = drawerPickLine(pane, top);
           let nearest = Infinity;
           for (const row of rows){
@@ -4291,6 +4301,7 @@ function syncDrawerPick(now?: boolean | Event){
         }
       }
     }
+    pinnedRest = rest;
     if (drawerPick !== pick){
       drawerPick?.classList.remove("drawer-pick");
       drawerPick = pick;
