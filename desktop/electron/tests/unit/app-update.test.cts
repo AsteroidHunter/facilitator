@@ -505,10 +505,21 @@ test("while the board is down a test run is pointed only at the loopback address
   assert.deepEqual(none.lines, [{ kind: "update", event: "feed-refused", level: "error" }], "said once");
 });
 
-test("main starts the updater on both ways the board fails, not for a board someone stopped, and a ready turns it back to the board", () => {
+test("main starts the updater on every way the board fails, not for a board someone stopped, and a ready turns it back to the board", () => {
   const main = fs.readFileSync(path.join(PROJECT, "src", "main.js"), "utf8");
+  const after = (start: RegExp, length: number) => {
+    const at = main.search(start);
+    assert.ok(at >= 0, `found ${start}`);
+    return main.slice(at, at + length);
+  };
   assert.match(main, /startAppUpdate\(false\)/, "the ready path");
-  assert.equal((main.match(/startAppUpdate\(true\)/g) || []).length, 2, "a refusal and a helper stopped twice");
-  assert.match(main, /event\.reason !== "board-stopped"\) startAppUpdate\(true\)/);
+  assert.match(main, /event\.reason !== "board-stopped"\) startAppUpdate\(true\)/, "a refusal, except a stopped board");
+  assert.match(after(/board helper stopped twice/, 1500), /startAppUpdate\(true\)/, "the helper stopped twice");
+  assert.match(after(/app start: node \(/, 400), /startAppUpdate\(true\)/, "nodeInPlace's failure");
+  assert.match(after(/app start: board folder \(unexpected\)/, 300), /startAppUpdate\(true\)/, "failPrepare");
+  assert.match(after(/app start: board folder \(\$\{got\.step\}\)/, 300), /startAppUpdate\(true\)/, "the folder failure");
+  assert.match(after(/status\.show\("error", missing\.text, begin\)/, 120), /startAppUpdate\(true\)/, "the missing-files branch");
+  assert.match(main, /\.catch\(error => \{[^}]*startAppUpdate\(true\)[\s\S]{0,200}throw error;/, "the ready handler's catch rethrows");
+  assert.equal((main.match(/startAppUpdate\(true\)/g) || []).length, 7, "each of the seven ways, once");
   assert.equal((main.match(/new AppUpdate\(/g) || []).length, 1, "one place makes the updater");
 });
