@@ -10817,7 +10817,8 @@ function doingOrder(state){ return state ? viewPoolFor(state, "todo").map(b => b
 function cardDeparture(state, id){
   const b = state?.boxes.find(x => x.id === id);
   const section = b ? cardSection(b) : "todo";
-  return { section, order: state ? viewPoolFor(state, section).map(x => x.id) : [] };
+  // the order as the list is drawn: the strip of pinned cards first, then the rest
+  return { section, order: state ? walkOrder(state, viewPoolFor(state, section)).map(x => x.id) : [] };
 }
 
 // where the screen goes when a card leaves Doing: the card below it, else the
@@ -10830,13 +10831,20 @@ function doingNeighbour(id, order){
   return order.slice(at + 1).find(open) ?? order.slice(0, at).reverse().find(open) ?? null;
 }
 
-// Keep the next/previous neighbour in the departed section first. When it is
+// Keep the next/previous neighbour in the departed section first, among the cards
+// under the pinned strip before the strip's own. When it is
 // empty, walk the following sections in Doing, Docked, Deferred, Done order,
 // wrapping only after Done. The moved card and standing boxes are never picked.
 function selectNextCard(id, order, section = "todo"){
   if (selectedId !== id) return;
-  const live = new Set(lastState ? viewPoolFor(lastState, section).map(b => b.id) : []);
-  let next = doingNeighbour(id, order.filter(x => x === id || live.has(x)));
+  const pool = lastState ? viewPoolFor(lastState, section) : [];
+  const live = new Set(pool.map(b => b.id));
+  // the cards the list draws under the strip come first; a pinned card is opened only when
+  // the section has nothing else, and a card that sat in the strip opens the top of the list
+  const drawn = new Set(lastState ? unpinnedPool(pool).map(b => b.id) : []);
+  const kept = order.filter(x => x === id || live.has(x));
+  let next = doingNeighbour(id, kept.filter(x => x === id || drawn.has(x)))
+    ?? doingNeighbour(id, kept);
   let view = section;
   if (!next && lastState){
     const at = TICKET_VIEWS.indexOf(section);
