@@ -261,3 +261,10 @@ test("the notice's Undo is the Report button's look, held a little longer, and t
   // the line said again while it stands is a new ask when it carries an Undo
   assert.match(LOGIC, /!ask\.undo && !noticeNow\.undo && !noticeNext/);
 });
+
+test("the settings page lets the question window take the focus, so Escape and Enter go to the question and not to the page under it", () => {
+  const overlay = between(LOGIC, "function settingsOverlay(host, source, opts){", "\n}\n");
+  assert.match(overlay, /closest\("\.up-veil\.open, #pagewarn"\)/);
+  // the page's own pop-up keeps its exemption, and the question window's keys stop at its own handler
+  assert.match(MAC, /document\.getElementById\("pagewarn"\)\.addEventListener\("keydown", e => \{\n  if \(e\.key === "Escape"\)\{ e\.preventDefault\(\); e\.stopPropagation\(\); shutPageWarn\(\); return; \}/);
+});

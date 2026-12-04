@@ -13328,9 +13328,10 @@ function settingsOverlay(host: HTMLElement, source: HTMLElement, opts: OverlayHo
     downOutside = false;
   });
   // and focus cannot wander onto the board behind it. a pop-up standing over
-  // the page (.up-veil: the update's) keeps its own
+  // the page (.up-veil: the update's) keeps its own, and so does the question window
+  // (#pagewarn: Remove on the speech key asks there while the page is open)
   document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
-    if (open && !seat.contains(e.target) && !(e.target.closest && e.target.closest(".up-veil.open"))) page.focus();
+    if (open && !seat.contains(e.target) && !(e.target.closest && e.target.closest(".up-veil.open, #pagewarn"))) page.focus();
   });
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
 }
