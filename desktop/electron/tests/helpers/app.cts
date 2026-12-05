@@ -377,7 +377,7 @@ function windowFacts(app?) {
     const w = globalThis.facilitatorTest.boardWindow();
     return {
       windows: BrowserWindow.getAllWindows().length,
-      visible: w.isVisible(), minimized: w.isMinimized(), fullScreen: w.isFullScreen(),
+      visible: w.isVisible(), minimized: w.isMinimized(), fullScreen: w.isFullScreen(), opacity: w.getOpacity(),
       bounds: w.getBounds(), size: w.getSize(), content: w.getContentSize(), min: w.getMinimumSize(),
       workArea: screen.getDisplayMatching(w.getBounds()).workArea,
       zoom: w.webContents.getZoomFactor(), url: w.webContents.getURL(),
