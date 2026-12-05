@@ -1303,7 +1303,7 @@
      arrow's drawn edge as far from the right edge as the cross's drawn edge stands
      from the left, and that is --edge-share (3.5%) of the card's width, --bar-w
      below (the bar is the card's width, so a share of it) */
-  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u)); --bar-corner:calc(var(--bar-sq) / 4)}
+  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.34 * var(--u)); --bar-corner:calc(var(--bar-sq) / 4)}
   /* the bar is a grid of five columns, the four chips (cross, moon, cloud, sun) and
      then the history control, so the working spinner can stand in its own section's
      cell and share its centre by construction. the last column takes the room that is
@@ -1317,7 +1317,7 @@
     column-gap:0;
     --gap-ink:calc(var(--bar-sq) + var(--bar-gap) + var(--clock-k) * var(--mark-u));
     height:var(--cardbar-h);
-    padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
+    padding:0 var(--hist-edge) 0 var(--pad-l);
     background:var(--card);
     /* no line under the bar (20261202: the card is a clean sheet) */
   }

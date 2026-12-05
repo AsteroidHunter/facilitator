@@ -218,7 +218,7 @@
      corner a hovered or pressed square wears (--bar-corner, the board's reasons) */
   :root{
     --bar-sq:24px; --bar-corner:calc(var(--bar-sq) / 4);
-    --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px;
+    --bar-gap-hist:4px; --bar-gap-chips:5.83px; --bar-lead:2px;
     --histpos-room:2px; --pathline-h:15px;
   }
   .topbar{display:none}
@@ -233,7 +233,7 @@
     height:var(--cardbar-h);
     margin:calc(var(--ch)*-0.022) calc(var(--pad-x)*-1)
            calc(var(--ch)*0.022 + var(--pathline-h) - var(--cardbar-h));
-    padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
+    padding:0 var(--hist-edge) 0 var(--pad-l);
     background:var(--card);
   }
 
