@@ -493,6 +493,18 @@ test("a quick flick dismisses however short, a slow short drag does not", () => 
   assert.ok(!b.box.classList.contains("leaving"));
 });
 
+test("a quick short pull held still before letting go is no flick: it springs back", () => {
+  const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(400);
+  const { box, wrap } = p.standing()[0];
+  pointer(box, "pointerdown", 0, 0, 1000);
+  for (const [x, t] of [[10, 1016], [22, 1032], [34, 1048]]) pointer(box, "pointermove", x, 0, t);
+  pointer(box, "pointerup", 34, 0, 1548);   // held still for 500 ms
+  assert.ok(!box.classList.contains("leaving"));
+  assert.equal(wrap.animations[wrap.animations.length - 1].keyframes[1].transform, "translate(0px,0px)");
+});
+
 test("a drag that ends on a button does not click it, and a finger on a notice does not reach the page under it", () => {
   const p = page(true);
   p.ctx.showNotice("The microphone is off for Facilitator.");
