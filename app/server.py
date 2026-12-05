@@ -16931,16 +16931,21 @@ def _stream_v0_state() -> dict:
 
 def _stream_v0_see(kind: str, data: dict, lane: str, bid: str = "") -> None:
     """A fact line for a thing that happened, kept for the next update. Nothing happens for a thing that
-    makes no line, while no card is the stream, and for the stream card's own doings. Callers hold _lock."""
+    makes no line, while no card is the stream, and for the stream card's own doings. A failure here is
+    written down and goes no further: the event, the turn or the merge that called it goes on. Callers
+    hold _lock."""
     if streams is None:
         return
-    words = streams.fact(kind, data)
-    if words is None:
-        return
-    card = _stream_v0_card()
-    if card is None or (bid and bid == card["id"]) or data.get("title") == streams.TITLE:
-        return
-    streams.add_line(_stream_v0_state(), _sched_now(), words)
+    try:
+        words = streams.fact(kind, data)
+        if words is None:
+            return
+        card = _stream_v0_card()
+        if card is None or (bid and bid == card["id"]) or data.get("title") == streams.TITLE:
+            return
+        streams.add_line(_stream_v0_state(), _sched_now(), words)
+    except Exception as error:
+        _side_effect_failure("stream", bid, outcome="failed", reason=type(error).__name__)
 
 
 def _stream_v0_running(card: dict) -> list:
@@ -16948,16 +16953,23 @@ def _stream_v0_running(card: dict) -> list:
     return [b.get("title", "") for b in _state["boxes"] if b is not card and _green_now(b)]
 
 
+def _stream_v0_held(box: dict) -> bool:
+    """Whether the stream card takes no update now: its lane holds it, words wait on it, or a reply on it
+    has not been read, which an update would cover. Callers hold _lock."""
+    return (_state["busy"].get(box.get("project", "facilitator")) == box["id"] or _waiting(box)
+            or box.get("seen", 0) < box.get("replies", 0))
+
+
 def _stream_v0_post(bid: str, text: str, now: float) -> bool:
     """The update as a reply on the stream card, and nothing else: the card's reply counts and words move
-    as a reply's do, the reader's read count with them when the card was read up to date, so no unread
-    mark rises; the turn, the colour, the push, the chime and the links are left as they were. False,
-    with nothing posted, when the card is held by its lane or has words waiting. Callers hold _lock and save."""
+    as a reply's do, the reader's read count with them, so no unread mark rises; it answers none of the
+    person's messages, so none is shown above it; the turn, the colour, the push, the chime and the links
+    are left as they were. False, with nothing posted, while the card is held (_stream_v0_held). Callers
+    hold _lock and save."""
     box = _box(bid)
-    if box is None or _state["busy"].get(box.get("project", "facilitator")) == bid or _waiting(box):
+    if box is None or _stream_v0_held(box):
         return False
     refs = {t: i for t, i in _card_refs(box, text).items() if i}
-    read = box.get("seen", 0) >= box.get("replies", 0)
     _set_reply_variants(box, text, text)
     if refs:
         box["reply_refs"] = refs
@@ -16967,8 +16979,8 @@ def _stream_v0_post(bid: str, text: str, now: float) -> bool:
     box.pop("reply_report", None)
     box["replies"] += 1
     box["full_replies"] = box.get("full_replies", 0) + 1
-    if read:
-        box["seen"] = box["replies"]
+    box["seen"] = box["replies"]
+    box["answered"] = []
     box["reply_kind"] = "agent"
     box["agent_ts"] = now
     box["reply_id"] = _next_reply_id(bid)
@@ -17003,7 +17015,8 @@ def _stream_v0_write(packet: str):
 def _stream_v0_tick(now: float | None = None) -> str:
     """One look of the stream's clock. Returns what it did, for a test: "off" (no stream card), "none"
     (no work runs), "wait" (not due, or a call out), "posted", "nothing" (the model had nothing to say),
-    "failed" (no sentence, tried again later) or "held" (the card is busy, tried again at the next look)."""
+    "failed" (no sentence, tried again later) or "held" (_stream_v0_held: no call, tried again at the next
+    look)."""
     global _stream_v0_calling, _stream_v0_retry_at
     if streams is None:
         return "off"
@@ -17025,6 +17038,8 @@ def _stream_v0_tick(now: float | None = None) -> str:
             return "wait"
         if not streams.due(state, now, len(titles), speed):
             return "wait"
+        if _stream_v0_held(card):
+            return "held"
         asked = streams.packet(state, now, titles)
         bid, _stream_v0_calling = card["id"], True
     try:

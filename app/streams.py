@@ -10,7 +10,7 @@ Two halves, and only the second one uses a model:
                one short model call (the operator's, agent_operator/explain.py StreamWriter, on
                the person's own Claude Code sign-in) and posts the sentence it writes as a reply
                on the stream card with no push, no chime and no turn handed to the person
-               (server.py _stream_post).
+               (server.py _stream_v0_post).
 
 The tiers go by how many cards have work running (green) when the clock looks:
 
@@ -39,6 +39,7 @@ TITLE_MAX = 80
 
 _MARKS = re.compile(r"\[\[|\]\]")
 _SPACE = re.compile(r"\s+")
+_DASH = re.compile(r"(\[\[[^\[\]]*\]\])|\s*\u2014\s*")     # an em dash outside a title
 
 
 def tier(running: int) -> str:
@@ -154,13 +155,14 @@ def packet(state: dict, now: float, running: list) -> str:
 def sentence(text, known: set):
     """The model's words as the update to post, or None when they cannot be one: one line of
     text, any [[title]] that names no card on the board (known: the titles that do) with its marks
-    taken off, and at most SENTENCE_MAX characters."""
+    taken off, an em dash outside a title made a comma, and at most SENTENCE_MAX characters."""
     if not isinstance(text, str):
         return None
     one = _SPACE.sub(" ", text).strip().strip('"').strip()
     if not one or one.lower().rstrip(".") in ("nothing", "none", "no update"):
         return None
     one = re.sub(r"\[\[([^\[\]]*)\]\]", lambda m: m.group(0) if m.group(1) in known else m.group(1), one)
+    one = _DASH.sub(lambda m: m.group(1) or ", ", one)
     if len(one) > SENTENCE_MAX:
         cut = one[:SENTENCE_MAX]
         stop = max(cut.rfind(". "), cut.rfind("."))
