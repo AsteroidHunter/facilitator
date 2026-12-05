@@ -1,0 +1,20 @@
+#!/bin/sh
+# Turns on the facilitator.build co-author line for every new commit made in
+# this clone and all of its worktrees. Run it once per clone. Nothing else
+# in the repo needs it: a fresh clone does not get the line unless this runs.
+common=$(git rev-parse --git-common-dir) || exit 1
+mkdir -p "$common/hooks"
+hook="$common/hooks/prepare-commit-msg"
+if [ -e "$hook" ] && ! grep -q 'facilitator-co-author' "$hook"; then
+  echo "A different prepare-commit-msg hook is already there: $hook" >&2
+  exit 1
+fi
+cat > "$hook" <<'STUB'
+#!/bin/sh
+# facilitator-co-author: runs the checked-in hook of whichever tree is committing
+top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -x "$top/tools/git-hooks/prepare-commit-msg" ] || exit 0
+exec "$top/tools/git-hooks/prepare-commit-msg" "$@"
+STUB
+chmod +x "$hook"
+echo "Co-author line is on for this clone and its worktrees."

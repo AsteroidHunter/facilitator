@@ -1,0 +1,12 @@
+#!/bin/sh
+# Merge check. Lists commits in the given range (default premain..HEAD) that
+# carry a co-author or AI line other than the one facilitator.build line.
+# Prints nothing when the range is clean.
+range="${1:-premain..HEAD}"
+ok='Co-authored-by: facilitator-build[bot] <365088687+facilitator-build[bot]@users.noreply.github.com>'
+git log "$range" --format='%H' | while read -r h; do
+  body=$(git log -1 --format=%B "$h")
+  bad=$(printf '%s\n' "$body" | grep -i -e 'co-authored-by' -e 'generated with' -e 'written by' | grep -vixF "$ok")
+  [ -n "$bad" ] && git log -1 --format='%h %s' "$h"
+done
+exit 0
