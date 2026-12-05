@@ -859,7 +859,7 @@ class Operator(unittest.TestCase):
             def want(self, lanes_):
                 self.wanted.append(lanes_)
 
-            def carry_handoffs(self):
+            def carry_handoffs(self, folders=None):
                 return []
 
         def poll_for(mode, forget, seconds):
@@ -912,7 +912,7 @@ class Operator(unittest.TestCase):
             def want(self, wanted):
                 pass
 
-            def carry_handoffs(self):
+            def carry_handoffs(self, folders=None):
                 return []
 
             def close_all(self):

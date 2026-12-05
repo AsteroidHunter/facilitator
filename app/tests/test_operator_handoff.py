@@ -323,7 +323,7 @@ say so, wake_with_no_notes, so the tests of the doc and the moment keep their su
             (the old conversation brought back to write the doc with no card); silently held at the plan's 98 percent
             and started once it is under; a refused start is tried again after 1, 2, 5, then 10 minutes, a card's start
             and the poll never make two starts, and the second failure in a row tells the person once, with the
-            board's own pop-up
+            board's own pop-up; a lane the board's answer names no folder for is left alone
   no card   a new conversation no card started that cannot start is not replaced by the old one, a first message that
             ends without end_turn fails it, and with no stopped worker it still starts, with words for none
   notes     notes whose cards have no worker are named to the agent once after the first message, after a wake and after
@@ -4173,6 +4173,22 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts(), posts)
         self.assertEqual(self.carried(mine), [])        # it is answered: nothing more to start
         self.assertEqual(mine._carried, {})
+
+    def test_a_lane_the_boards_answer_names_no_folder_for_is_not_started_from_the_poll(self):
+        # follow_folders ends an agent whose lane the board's answer does not name: a start there would be ended at the
+        # next poll and made again at the one after, a new conversation each time
+        mine, lane, folder, handoffs = self.writes("carry-unnamed")
+        card, note = self.keep_doc(mine, lane, handoffs, held=True)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
+        self.assertEqual(mine.carry_handoffs({"another": str(folder)}), [])
+        self.assertEqual(mine.carry_handoffs({}), [])
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+        threads = mine.carry_handoffs({lane: str(folder)})       # named: started as with an older board's answer
+        self.assertEqual(len(threads), 1)
+        for thread in threads:
+            thread.join(60)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 30), (self.entry(lane), mine.notes))
 
     def test_an_idle_end_with_a_kept_doc_is_started_from_the_poll(self):
         # the conversation went off (33 quiet minutes) with its doc kept and nothing ended it for the doc

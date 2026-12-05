@@ -652,7 +652,9 @@ them in that card's first message, after the doc (cards.card_notes_text;
 Lanes._start_from), so the stopped workers are not forgotten. A step auto
 mode blocks in the wake's turn, which has no card, is shown under the card of
 each note it lists (_finish_told). A wake turn that ends with no error and no
-end_turn fails the conversation as an error does (_finish_told). When something of the
+end_turn fails the conversation as an error does (_finish_told), unless the operator
+stopped it for the person's words on its request for an OK (cancelled), which come
+next as a card. When something of the
 agent still ran after the END_WAIT seconds, the record's handoff stays written,
 the agent takes cards again once the step has been looked at again, and the
 conversation is ended for that doc, read again from
@@ -679,8 +681,9 @@ no card (_reload_one), as after a crash in its doc turn. A kept doc starts the n
 conversation as a handoff's own end does (_wake, _carry_start): the notes in its
 first message, or the words for none, on a thread of its own, the lane marked
 starting under the lock a card's start takes too (want), so a card and the poll
-never make two starts. Nothing starts for a lane a handoff step runs for, a folder
-the board does not trust, while the Node is not ready or the operator ends, and
+never make two starts. Nothing starts for a lane a handoff step runs for, a lane the
+board's answer names no folder for (follow_folders would end it), a folder the board
+does not trust, while the Node is not ready or the operator ends, and
 nothing starts at HANDOFF_LIMIT_MARK of the Claude plan, silently: it starts
 at the poll after the usage is under the mark, with no conversation to ask
 (limit_near). A start that failed is tried again CARRY_GAPS seconds later (1, 2
@@ -3157,10 +3160,12 @@ class Orchestrator:
                         over = self._check_ties(hand, turn) is None
                     elif moved:
                         over = True
-                elif hand.wake:
+                elif hand.wake and turn.stop_reason != "cancelled":
                     # the first message of a conversation started with no card ended with no error and no end_turn: the
                     # record would never move to it and nothing would carry on, so it fails as an error does, and the
-                    # poll starts it again (Lanes.carry_handoffs)
+                    # poll starts it again (Lanes.carry_handoffs). Not a turn the operator stopped itself (cancelled):
+                    # the person's words on its request for an OK did, and come next as a card, which moves the record;
+                    # failing it would end the workers it started
                     self._fail("its first message after the handoff ended with %s, not end_turn"
                                % _short(turn.stop_reason or "no stop reason"))
                     return
@@ -9376,7 +9381,7 @@ class Lanes:
             self.tidy()
 
     # -- a handoff that no conversation carries on: started from the poll
-    def carry_handoffs(self):
+    def carry_handoffs(self, folders=None):
         """On each answer to the operator's poll, right after want (agent_operator.poll_loop): a lane whose record holds
         a handoff that waits for a conversation that is not there is started, so no handoff waits for the person's next
         message. The lanes: a doc kept and not answered yet (written, fresh due, or a mark of a new conversation) with
@@ -9392,13 +9397,17 @@ class Lanes:
         again after CARRY_GAPS seconds (the last over and over), kept here, never in the record; after CARRY_TOLD tries
         in a row the board's pop-up says why, once for the handoff (_carry_failed). A try is a failed one when the
         start was refused, or when the handoff's tries went up since the lane was last seen running (a first turn that
-        failed counts one, fresh_failed). Returns the threads, which a test can join."""
+        failed counts one, fresh_failed). folders: the board's folder of each of its lanes, in an answer that names
+        them (follow_folders): a lane it does not name is left alone, since follow_folders ends an agent started there
+        at the next poll, and the start would be made again and again. Returns the threads, which a test can join."""
         threads = []
         if self._closing.is_set() or not HANDOFF_GOES_AHEAD or not self._ready():
             return threads
         seen = set()
         for entry in self.record.all():
             lane = entry.get("lane")
+            if isinstance(folders, dict) and lane not in folders:
+                continue
             try:
                 kind = self._stuck(entry)
                 if kind is None:

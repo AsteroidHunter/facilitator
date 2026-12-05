@@ -770,8 +770,8 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
             # the projects whose agent is to start by itself, in an answer the board sealed alone
             lanes.want(said.get("wanted"))
             # a handoff that no conversation carries on (a kept doc not answered, or stopped workers' notes waiting for a
-            # doc) is started now, whether or not a card waits
-            lanes.carry_handoffs()
+            # doc) is started now, whether or not a card waits, on a lane the answer's folders name (when it names them)
+            lanes.carry_handoffs(said.get("folders"))
     return 0
 
 

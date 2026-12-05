@@ -432,11 +432,15 @@ class Untied(unittest.TestCase):
         # a first message that did not end well tells nothing, and fails the conversation, which the poll starts again
         failed = []
         mine._fail = failed.append
-        finish(mine, hand, SimpleNamespace(stop_reason="cancelled", last_message=lambda: ""))
+        finish(mine, hand, SimpleNamespace(stop_reason="max_tokens", last_message=lambda: ""))
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(failed, ["its first message after the handoff ended with cancelled, not end_turn"])
-        finish(mine, plain, SimpleNamespace(stop_reason="cancelled", last_message=lambda: ""))      # no wake's: as before
+        self.assertEqual(failed, ["its first message after the handoff ended with max_tokens, not end_turn"])
+        finish(mine, plain, SimpleNamespace(stop_reason="max_tokens", last_message=lambda: ""))     # no wake's: as before
         self.assertEqual(len(failed), 1)
+        # one the operator stopped itself, for the person's words on its request for an OK, which come next as a card,
+        # fails nothing: the conversation and the workers it started go on
+        finish(mine, hand, SimpleNamespace(stop_reason="cancelled", last_message=lambda: ""))
+        self.assertEqual((len(self.sent), len(failed)), (1, 1))
 
 
 if __name__ == "__main__":
