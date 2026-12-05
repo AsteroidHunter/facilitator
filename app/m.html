@@ -1095,12 +1095,13 @@
      the middle of the screen, and as wide as the wider of the two lines, so the
      pair of them stand in the middle of it however long the second is */
   #serverdown .retry{height:0; overflow:visible; white-space:nowrap}
-  /* the card spinner's mark, turn and fade (card-tokens.css .cardspin, and
-     Home's refresh marker), written out because this screen has no sheet */
+  /* the card spinner's mark, frames and fade (card-tokens.css .cardspin, and the update
+     panel's .up-spin): its four frames one after another, here 200ms each, so a whole
+     turn is downRetry's TURN_MS. written out because this screen has no sheet */
   #serverdown .spin{opacity:0}
   #serverdown .spin::before{content:"|"; display:block; font:600 1em/1em var(--mono); text-align:center;
-    animation:downturn .8s steps(4) infinite}
-  @keyframes downturn{to{transform:rotate(180deg)}}
+    animation:downturn .8s steps(1) infinite}
+  @keyframes downturn{0%{content:"|"} 25%{content:"/"} 50%{content:"-"} 75%{content:"\\"}}
   #serverdown .in, #serverdown .spin{transition:opacity .26s cubic-bezier(.42,.06,.38,1)}
   #serverdown .trying .in{opacity:0}
   #serverdown .trying .spin{opacity:1}
