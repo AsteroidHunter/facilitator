@@ -8573,8 +8573,8 @@ def _green_track(now: float | None = None) -> bool:
     card's time from once the spinner has had its first two minutes (_green_since
     moves the start back by the total). A card shown green with no green_ts is
     stamped now; one that is not green has its stretch closed into green_sum
-    (_stretch_close), so a card that drops out of green and turns green again
-    carries on from its total. A card that is green only for workers a dropped
+    (_stretch_close) and, while its lane's flags count, the total goes back to
+    zero: the next stretch of work starts from zero. A card that is green only for workers a dropped
     network stopped (_green_held) stays green with its stretch closed and
     green_held set to when, so its clock stands still until it is carried on.
     A card held for a handoff (_green_paused) is held the same way and is
@@ -8616,6 +8616,15 @@ def _green_track(now: float | None = None) -> bool:
                 moved = True
             if b.pop("green_paused", None) is not None:
                 moved = True
+            # the card's work has ended: its total starts over, once its lane's
+            # flags count and no message of the person's waits on it, so a lane
+            # not yet heard from after a board start, and a claim a start let go
+            # of, never end the stretch a card is still working
+            if b.get("green_sum") and not _waiting(b) and _lane_flags_live(b.get("project", "facilitator")):
+                b["green_sum"] = 0.0
+                if "green_srv" in b:
+                    b["green_base"] = -b["green_srv"]
+                moved = True
     # the headless tickets the same way (_ticket_green): a stretch that begins is
     # dated, one that ends is added to the ticket's time (_ticket_close), and the
     # ticket.time rows ride in the save this runs in. A turn ticket's last
@@ -8654,8 +8663,9 @@ def _ticket_green(t: dict, cards: dict | None = None) -> bool:
 
 def _green_since(b: dict) -> float:
     """What the pages count a card's green time from (greenTs): the card's
-    green_ts less its total, green_sum, so the clock shows the time worked in
-    all, every phase and handoff added up and the pauses left out. A card held
+    green_ts less its total, green_sum, so the clock shows the time this stretch
+    of work has run, a handoff's phases added up and the pauses left out; when
+    the card stops being green the total goes back to zero (_green_track). A card held
     for the internet (green_held) counts to the moment it was held, which the
     reading sends as greenStop, so its clock stands still. An Omni
     ticket keeps its per-request clock instead: its current request's own
