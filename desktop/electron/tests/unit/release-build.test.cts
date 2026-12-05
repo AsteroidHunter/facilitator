@@ -116,6 +116,33 @@ test("each chip's files are named from the release feed, and the update file is 
   });
 });
 
+test("a release stops unless the app's own update address is the one its update file is published at", async () => {
+  const { feedProblem, readFeed } = await import(RELEASE_MODULE);
+  const feed = readFeed();
+  const folder = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "feed-check-"));
+  const put = (text: string | null) => {
+    const file = path.join(folder, "Contents", "Resources", "board", "app", "release-feed.json");
+    fs.rmSync(path.join(folder, "Contents"), { recursive: true, force: true });
+    if (text !== null) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
+  };
+  try {
+    for (const arch of ["arm64", "x64"]) {
+      put(JSON.stringify(feed));
+      assert.equal(feedProblem(folder, "0.4.60", arch), null, `${arch}: the bundled feed gives the published address`);
+      put(JSON.stringify({ ...feed, update_tag: "other" }));
+      assert.match(feedProblem(folder, "0.4.60", arch), /update address is .*\/other\/.*published at .*\/updates\//);
+      put(JSON.stringify({ ...feed, update_address: undefined }));
+      assert.match(feedProblem(folder, "0.4.60", arch), /update address is none/);
+      put("{ not json");
+      assert.match(feedProblem(folder, "0.4.60", arch), /update address is none/);
+      put(null);
+      assert.match(feedProblem(folder, "0.4.60", arch), /update address is none/);
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("a Developer ID build whose Team ID is not the feed's stops the build, and a stand-in is never held to it", async () => {
   const { teamProblem, readFeed } = await import(RELEASE_MODULE);
   const real = { identity: "Developer ID Application: A Person (ABCDE12345)", keychain: "" };
