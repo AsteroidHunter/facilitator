@@ -231,7 +231,7 @@ class BoardWindow {
     let done = false;
     // reached one turn after leave-full-screen (hiding inside that event is ignored,
     // electron issue 20263), or by the backstop when no such event came
-    const finish = () => {
+    const finish = (exited) => {
       if (done) return;
       done = true;
       clearTimeout(backstop);
@@ -241,13 +241,16 @@ class BoardWindow {
       // a dock click or open -a during the exit showed the window again (reopen put its
       // opacity back): that wins, and nothing is hidden
       if (!this.hiddenByClose) return;
-      if (this.win.isFullScreen()) {
-        // hiding a window that is still full screen is what leaves the dead image:
-        // keep it up, in view, so that the next press closes it
+      // only leave-full-screen says the exit is over: isFullScreen() is the window's
+      // full-screen style bit, which macOS may clear before its exit has ended, and a
+      // hide in the middle of an exit is what leaves the dead image. so the backstop
+      // never hides: it keeps the window up, in view, so that the next press closes it
+      if (!exited || this.win.isFullScreen()) {
         this.win.setOpacity(1);
         this.hiddenByClose = false;
         this.reenterFullScreen = false;
-        this.log({ kind: "window", event: "hide-from-full-screen-failed", level: "error" });
+        this.log({ kind: "window", event: "hide-from-full-screen-failed", exited,
+                   full_screen: this.win.isFullScreen(), level: "error" });
         return;
       }
       this.win.hide();
@@ -256,9 +259,9 @@ class BoardWindow {
     };
     const left = () => {
       clearTimeout(backstop);
-      setTimeout(finish, 0);
+      setTimeout(() => finish(true), 0);
     };
-    const backstop = setTimeout(finish, HIDE_FROM_FULL_MS);
+    const backstop = setTimeout(() => finish(false), HIDE_FROM_FULL_MS);
     this.win.once("leave-full-screen", left);
     this.win.setOpacity(0);
     this.win.setFullScreen(false);

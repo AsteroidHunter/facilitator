@@ -2,10 +2,11 @@
 // stand-in electron and a stand-in window that works as electron's does where it
 // matters here. a close hides the window and keeps the page; from full screen it goes
 // see-through, leaves full screen, and hides one turn after leave-full-screen, once.
-// a press during the exit does nothing more, a dock click during it wins, and the
-// 2 second backstop never hides a window that still reads as full screen. a hide in
-// the middle of an exit (or while full screen) is the one thing the stand-in marks as
-// a dead full-screen image, and no case may end with one
+// a press during the exit does nothing more, a dock click during it wins, the 2 second
+// backstop never hides (only leave-full-screen says the exit is over), and a question
+// asked during the exit puts the window up first. a hide in the middle of an exit (or
+// while full screen) is the one thing the stand-in marks as a dead full-screen image,
+// and no case may end with one
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { EventEmitter }: typeof import("node:events") = require("node:events");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -46,6 +47,7 @@ class FakeWindow extends EventEmitter {
   isFullScreen() { return this.fullScreen; }
   isMinimized() { return false; }
   isVisible() { return this.shown; }
+  getOpacity() { return this.opacity; }
   isFocused() { return true; }
   restore() {}
   getSize() { return [1200, 900]; }
@@ -106,10 +108,16 @@ const screenStandIn = Object.assign(new EventEmitter().setMaxListeners(0), {
   getDisplayMatching: () => ({ workArea: WORK_AREA }),
   getCursorScreenPoint: () => ({ x: 0, y: 0 }),
 });
+// the page's "Leave site?" sheet: what the window was like when it was hung on it
+const sheets: { shown: boolean; opacity: number }[] = [];
+const dialogStandIn = {
+  showMessageBoxSync: (win: FakeWindow) => { sheets.push({ shown: win.shown, opacity: win.opacity }); return 1; },
+};
 const ELECTRON = require.resolve("electron");
 require.cache[ELECTRON] = { id: ELECTRON, filename: ELECTRON, loaded: true,
-                            exports: { BrowserWindow: FakeWindow, screen: screenStandIn } } as NodeJS.Module;
+                            exports: { BrowserWindow: FakeWindow, screen: screenStandIn, dialog: dialogStandIn } } as NodeJS.Module;
 const { BoardWindow }: import("../../ts/board-window").Api = require("../../src/board-window");
+const { LeaveQuestion }: import("../../ts/leave-question").Api = require("../../src/leave-question");
 
 const folders: string[] = [];
 after(() => { for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true }); });
@@ -262,6 +270,8 @@ test("a slow exit hitting the 2 second backstop leaves the window up, in full op
   assert.equal(board.leaving, false);
   assert.equal(errors().length, 1);
   assert.equal(errors()[0].kind, "window");
+  assert.equal(errors()[0].exited, false);
+  assert.equal(errors()[0].full_screen, true);
   assert.equal(events().includes("hidden"), false);
   // the exit lands late: the window is on the desktop, still shown, and nothing hides it behind the person's back
   win.finishExit();
@@ -306,19 +316,31 @@ test("an exit that lands after the backstop gave up is not listened for: nothing
   assert.deepEqual(events(), ["closed-from-full-screen", "hide-from-full-screen-failed"]);
 });
 
-test("the backstop still hides a window that no longer reads full screen, with its opacity put back", t => {
+test("the backstop never hides, even a window that no longer reads full screen: macOS may clear that bit before its exit ends", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { board, win, events, errors } = inFullScreen();
+  win.maskClearsAtStart = true;
   win.press();
-  // the window left full screen but no event reached the code: the old backstop's one job
-  win.exiting = false;
-  win.fullScreen = false;
+  assert.equal(win.isFullScreen(), false, "the exit runs, and the window no longer reads full screen");
   t.mock.timers.tick(2000);
-  assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false", "hide", "setOpacity 1"]);
-  assert.equal(win.opacity, 1);
-  assert.equal(board.hiddenByClose, true);
-  assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
-  assert.deepEqual(errors(), []);
+  assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false", "setOpacity 1"], "no hide in the middle of the exit");
+  assert.equal(win.deadImage, false);
+  assert.equal(win.opacity, 1, "nothing is left see-through");
+  assert.equal(win.shown, true);
+  assert.equal(board.hiddenByClose, false);
+  assert.equal(board.reenterFullScreen, false);
+  assert.equal(board.leaving, false);
+  assert.equal(errors().length, 1);
+  assert.equal(errors()[0].exited, false);
+  assert.equal(errors()[0].full_screen, false);
+  // the slow exit lands: the window is on the desktop, shown, and the next press is a plain close
+  win.finishExit();
+  t.mock.timers.tick(5000);
+  assert.equal(win.calls.includes("hide"), false);
+  assert.equal(win.press(), true);
+  assert.equal(win.shown, false);
+  assert.equal(win.deadImage, false);
+  assert.deepEqual(events(), ["closed-from-full-screen", "hide-from-full-screen-failed", "hidden"]);
 });
 
 test("a dock click during the exit wins: the window is shown at full opacity, nothing is hidden, and it comes back in full screen", t => {
@@ -407,4 +429,48 @@ test("a window that started closed at login is shown by the Dock at full opacity
   board.reopen("tray");
   assert.equal(win.opacity, 1);
   assert.equal(win.shown, true);
+});
+
+test("a question asked during the exit (a Command + Q right after the red button) puts the window up first, never on a see-through window", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { board, win, state, events, errors } = inFullScreen();
+  const q = new LeaveQuestion(win as unknown as Electron.BrowserWindow,
+                              { log: () => {}, present: () => board.reopen("leave"), why: () => "quit" });
+  win.press();
+  assert.equal(win.opacity, 0);
+  sheets.length = 0;
+  q.answer();
+  assert.deepEqual(sheets, [{ shown: true, opacity: 1 }], "the sheet hangs on a window in full view");
+  assert.equal(board.hiddenByClose, false);
+  assert.equal(state.reopened, 1);
+  win.finishExit();
+  t.mock.timers.tick(0);
+  t.mock.timers.tick(5000);
+  assert.equal(win.calls.includes("hide"), false, "the pending hide does not take the window, or its question, away");
+  assert.equal(win.deadImage, false);
+  assert.equal(win.opacity, 1);
+  assert.equal(win.fullScreen, true, "back in full screen, as any reopen of it is");
+  assert.deepEqual(events(), ["closed-from-full-screen", "reopened"]);
+  assert.deepEqual(errors(), []);
+});
+
+test("the page's question puts up a hidden window, and leaves a window in full view as it is", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const hidden of [false, true]) {
+    const { win } = made();
+    let presented = 0;
+    const q = new LeaveQuestion(win as unknown as Electron.BrowserWindow, { log: () => {}, present: () => { presented += 1; } });
+    if (hidden) win.press();
+    q.answer();
+    assert.equal(presented, hidden ? 1 : 0, `hidden=${hidden}`);
+  }
+});
+
+test("the terminal's question and the Quit question put a see-through window up as the page's question does", () => {
+  for (const [file, call] of [["main.js", 'boardWindow.reopen("quit")'], ["terminal-panel.js", "this.present()"]]) {
+    const text = fs.readFileSync(path.join(__dirname, "../../src", file), "utf8");
+    const lines = text.split("\n").filter(l => l.includes(call) && l.includes("isVisible()"));
+    assert.equal(lines.length, 1, `${file}: one such line`);
+    assert.ok(lines[0].includes("getOpacity() < 1"), `${file}: ${lines[0].trim()}`);
+  }
 });
