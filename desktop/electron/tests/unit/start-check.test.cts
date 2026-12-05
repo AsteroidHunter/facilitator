@@ -75,6 +75,20 @@ test("an app whose channel is up but whose window never answers fails the check"
   assert.match(got.said, /window did not answer/);
 });
 
+test("an app whose channel answers with no window id fails the check when the time is up", async () => {
+  const got = await check(program("windowless", CHANNEL.replace("id: 7", "id: null").replace("VISIBLE", "false").replace("QUITS", "true")),
+                          { seconds: 2 });
+  assert.equal(got.ok, false);
+  assert.match(got.said, /channel is up but it had no window in 2 s/);
+});
+
+test("an app that writes app-instance.json before its command folder is asked once the folder is there", async () => {
+  const late = `require("fs").writeFileSync(require("path").join(process.env.FACILITATOR_APP_PROFILE, "app-instance.json"), "{}\\n");
+    setTimeout(() => {${CHANNEL.replace("VISIBLE", "true").replace("QUITS", "true")}}, 600);`;
+  const got = await check(program("late", late));
+  assert.equal(got.ok, true);
+});
+
 test("a healthy app passes, whether or not the session draws its window, and is quit through its menu", async () => {
   for (const visible of [true, false]) {
     const got = await check(program(`healthy-${visible}`, CHANNEL.replace("VISIBLE", String(visible)).replace("QUITS", "true")));

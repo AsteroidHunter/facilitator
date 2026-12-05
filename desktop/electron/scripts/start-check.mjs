@@ -71,10 +71,12 @@ export async function startCheck({ exe, seconds = 90, quitSeconds = 20, tmp = os
       for (const until = Date.now() + quitSeconds * 1000; !gone && Date.now() < until;) await sleep(100);
       if (!gone) child.kill("SIGKILL");
     }
-    fs.rmSync(scratch, { recursive: true, force: true });
+    // a board the app started may still be writing here; a folder left behind never fails the check
+    try { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { /* left for the runner */ }
   };
   const until = Date.now() + seconds * 1000;
   let result = null;
+  let windowless = false;
   try {
     while (!result && Date.now() < until) {
       if (/uncaught:/.test(stderr)) {
@@ -82,12 +84,13 @@ export async function startCheck({ exe, seconds = 90, quitSeconds = 20, tmp = os
       } else if (gone) {
         const how = (gone);
         result = { ok: false, said: `the app exited (${how.signal || "code " + how.code}) before its first screen`, stderr: tail() };
-      } else if (fs.existsSync(path.join(profile, "app-instance.json"))) {
+      } else if (fs.existsSync(path.join(profile, "commands", "results"))) {
+        // the channel's folder, made just after app-instance.json: a command written before it has nowhere to go
         try {
           const facts = await ask(profile, { do: "window" }, until);
           if (facts && facts.id) result = { ok: true, said: "the app reached its first screen", visible: !!facts.visible,
                                             status: facts.status && facts.status.state };
-          else result = { ok: false, said: "the app's channel is up but it has no window", stderr: tail() };
+          else { windowless = true; await sleep(200); }   // asked again until the time is up
         } catch (e) {
           if (!gone && Date.now() < until) result = { ok: false, said: `the app's window did not answer: ${e.message}`, stderr: tail() };
         }
@@ -97,8 +100,8 @@ export async function startCheck({ exe, seconds = 90, quitSeconds = 20, tmp = os
     }
     if (!result) {
       const up = fs.existsSync(path.join(profile, "app-instance.json"));
-      result = { ok: false, stderr: tail(), said: up
-        ? `the app started but its window did not answer in ${seconds} s`
+      result = { ok: false, stderr: tail(), said: windowless ? `the app's channel is up but it had no window in ${seconds} s`
+        : up ? `the app started but its window did not answer in ${seconds} s`
         : `the app was still running after ${seconds} s but never got as far as making its window (its ready handler never finished)` };
     }
   } finally {
