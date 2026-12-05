@@ -103,9 +103,12 @@ safe moment, the lists of cards at work, the record, the quiet word): a worker t
 nothing of for WAKE_GAP seconds has ended (the gap covers the wake of a waiting worker whose
 last command ended, which Claude Code lists only once the new run starts, so it only ever makes
 work count longer), a subagent it holds that no start message named counts from now, after
-LIVE_GAP and never for a run that already ended (a late list), and each correction is one line
-to on_correction naming its source. One task is one entry: a run that starts replaces any
-other entry of its task. The main thread's state
+LIVE_GAP, and each correction is one line to on_correction naming its source. A list is late,
+and counts nothing, only for a run that sorts before the last one that ended (the SDK's run ids
+sort in the order the runs opened) or for the last one when Claude Code's own end message said
+it ended; a run the operator ended only by its own reading, a hand-back (WAKE_GAP) or the list's
+absence, counts again once the list holds it past the gap, on the card of the run that ended.
+One task is one entry: a run that starts replaces any other entry of its task. The main thread's state
 (session_state_changed) closes what a lost message left open: idle ends a cycle whose
 result never came, the placeholder results kept for it and the tool calls that never reported
 an end, and a request for an OK that Claude Code said it waited on, and no longer does, is
@@ -160,7 +163,9 @@ one), which names the run of the task
 whose end started it (the result's origin, kind task-notification, runId), or,
 for the cycle that hands a finished subagent's report back to the agent (origin
 kind peer, handback, senderTaskId), that subagent's task, whose last run's end
-it answers (handed_back).
+it answers (handed_back). A hand-back is no end of a run that began after the result
+before it, and an end message naming a run that sorts before the one counted (or
+waiting) is that earlier run's end: neither ends a later run (_ended_cycle, _task).
 Several things answered by one model call (ends, prompts) come with one result
 each, all but the last a placeholder (num_turns 0) that comes before the cycle:
 the cycle's runs are each of the ends' placeholders' too. The result that ends
@@ -1545,6 +1550,9 @@ class Client:
                                             # one by its call's id, a Codex one by "thread " and its thread id
         self._tasks = {}                    # task id -> the key of its subagent, the newest CALLS_KEPT
         self._done_tasks = {}               # task id -> its subagent once it ended, for a run resumed later
+        self._replaced = {}                 # task id -> (key, entry) of a run another run of its task replaced while it
+                                            # was counted, so a late end of it is told under its own name
+        self._resulted_at = 0.0             # when the last result that was no placeholder came, time.time()
         self._aliases = {}                  # the Agent call that first started a subagent -> the key of its run now:
                                             # a resumed run's steps are stamped with the original call
         self._resumed = {}                  # task id -> the Agent call that first started it, for the workers a quit
@@ -2065,7 +2073,11 @@ class Client:
         a task it started itself only waits (PAUSED); any end of it after that
         but the repeat of the end that paused it, a stop or a failure of the
         run that paused it too, ends it, which Claude Code reports with no
-        notification when the worker is stopped while it waits."""
+        notification when the worker is stopped while it waits. An end message
+        that names a run sorting before the run counted or waiting is that
+        earlier run's end, told under its own name and card, and ends nothing
+        that runs (_earlier_end); the end message of the run the operator
+        ended by a hand-back or by the list confirms that end ("said")."""
         kind, task = message.get("subtype"), message.get("task_id")
         if not isinstance(task, str) or not task:
             return
@@ -2073,11 +2085,26 @@ class Client:
         call = message.get("tool_use_id") if isinstance(message.get("tool_use_id"), str) else None
         patch = message.get("patch") if isinstance(message.get("patch"), dict) else {}
         began = started = ended = status = None
+        earlier = False
         with self._lock:
             key = self._tasks.get(task)
             one = self._subagents.get(key) if key is not None else None
             parent = message.get("parent_task_id")
-            if kind == "task_started":
+            wait = self._waiting.get(task)
+            over = kind == "task_notification" or (kind == "task_updated" and patch.get("status") in TASK_ENDS)
+            counted = one if one is not None else wait["one"] if wait is not None else None
+            if over and run is not None:
+                # an end message of Claude Code's names a run: the one of the last end the operator read is a repeat
+                # that confirms it, and one sorting before the run counted (or waiting) is that earlier run's end,
+                # which never ends the later run
+                done = self._done_tasks.get(task)
+                if done is not None and done["run"] == run:
+                    done["how"] = "said"
+                earlier = counted is not None and counted["run"] is not None and run < counted["run"]
+            if earlier:
+                ended, status = self._earlier_end(task, run, counted, patch.get("status") if kind == "task_updated"
+                                                  else message.get("status"), call)
+            elif kind == "task_started":
                 if isinstance(parent, str) and parent:
                     self._parent_of[task] = parent
                     _trim(self._parent_of, COMMANDS_KEPT)
@@ -2103,7 +2130,6 @@ class Client:
                 began, started = self._begin(key, task, run, call, message.get("description"),
                                              message.get("is_backgrounded") is True)
             elif one is None:
-                wait = self._waiting.get(task)
                 status = patch.get("status") if kind == "task_updated" else message.get("status")
                 if wait is not None:
                     repeat = status == "completed" and (run is None or run == wait["one"]["run"])
@@ -2136,12 +2162,43 @@ class Client:
                     # Claude Code's words for why it failed: the change's error, or the notice's summary
                     words = patch.get("error") if kind == "task_updated" else message.get("summary")
                     ended[1]["error"] = words if isinstance(words, str) else None
-                status = self._worker_over(task, ended, status, run)
+                if not earlier:
+                    status = self._worker_over(task, ended, status, run, "said")
         self._tell_task(began, started, ended, status)
 
-    def _worker_over(self, task, ended, status, run):
+    def _earlier_end(self, task, run, counted, status, call):
+        """An end message that names a run sorting before the run of this task counted or waiting now (callers
+        hold _lock): it ends nothing that runs. Gives back ((key, entry), status) to tell the end of, with the
+        name, card and call of that run (the one a later run replaced, else built as for a resumed run that ended
+        with no start of its own), or (None, None) for the repeat of an end read already. The last end the
+        operator read is kept for the run that sorts last."""
+        done = self._done_tasks.get(task)
+        if done is not None and done["run"] == run:
+            return None, None
+        gone = self._replaced.get(task)
+        if gone is not None and gone[1]["run"] == run:
+            del self._replaced[task]
+            ended = gone
+        else:
+            like = done if done is not None else counted
+            tag = self._tags.get(call, like["tag"]) if call else like["tag"]
+            ended = ("task %s run %s" % (task, run),
+                     {"name": like["name"], "tag": tag, "task": task, "run": run, "background": True, "id": task,
+                      "call": like.get("call"), "path": None, "kind": "task", "prompt": None, "handed": None,
+                      "error": None})
+        if done is None or done["run"] is None or run > done["run"]:
+            self._done_tasks[task] = {"key": ended[0], "name": ended[1]["name"], "tag": ended[1]["tag"],
+                                      "run": run, "call": ended[1].get("call"), "paused": False, "how": "said",
+                                      "at": clock()}
+            _trim_but(self._done_tasks, CALLS_KEPT, set(self._waiting))
+        return ended, status
+
+    def _worker_over(self, task, ended, status, run, how):
         """A worker's task ended (callers hold _lock): it leaves the subagents and the waiting, and the status
-        it is told with, PAUSED when it completed while the list holds a task it started itself."""
+        it is told with, PAUSED when it completed while the list holds a task it started itself. how says whose
+        word ended it: "said" (an end message of Claude Code's), "handback" (a hand-back, which answers an end
+        and so is the end only when that message came after it) or "list" (the list's absence); only the first
+        makes a list that still holds the run a late one for good (_ended_run)."""
         key, one = ended
         if run is not None:
             one["run"] = run
@@ -2153,21 +2210,24 @@ class Client:
             self._waiting[task] = {"key": key, "one": one, "seq": self._live_seq}
         self._subagents.pop(key, None)
         self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"],
-                                  "call": one["call"], "paused": paused}
+                                  "call": one["call"], "paused": paused, "how": how, "at": clock()}
         _trim_but(self._done_tasks, CALLS_KEPT, set(self._waiting))
         return status
 
-    def _begin(self, key, task, run, call, description, background):
+    def _begin(self, key, task, run, call, description, background, tag=None):
         """A subagent's task starts (callers hold _lock): its entry, kept under key and tied to the turn or
-        cycle its call was started in. Gives back ((key, entry) to tell on_subagent of, (key, entry) to tell
-        on_worker of or None)."""
+        cycle its call was started in, or to tag when one is given (a run counted again, which keeps the card of
+        the run that ended). Gives back ((key, entry) to tell on_subagent of, (key, entry) to tell on_worker of
+        or None). A run of the task counted under another key, with another run, is kept in _replaced, so a late
+        end of it is told under its own name."""
         now = self._taken_in()
-        if key in self._tags:
-            tag = self._tags[key]
-        elif now is not None:
-            tag = now.tag
-        else:
-            tag = self._cycle
+        if tag is None:
+            if key in self._tags:
+                tag = self._tags[key]
+            elif now is not None:
+                tag = now.tag
+            else:
+                tag = self._cycle
         # the Agent call that first started the task: a run resumed later (a SendMessage call's) is
         # known by it from the one that ended here, or from the call the operator's record kept
         origin = (self._done_tasks.get(task) or {}).get("call") or self._resumed.get(task) or call
@@ -2177,10 +2237,13 @@ class Client:
         # a task has one run at a time: an entry of its kept under another key (one the list counted before its
         # start message came, or a run whose end was never read) is this run's, and goes
         for other in [k for k, o in self._subagents.items() if k != key and o.get("task") == task]:
-            del self._subagents[other]
+            gone = self._subagents.pop(other)
+            if gone["run"] is not None and run is not None and gone["run"] != run:
+                self._replaced[task] = (other, gone)
+                _trim(self._replaced)
         one = self._subagents[key] = {
             "name": one_line(description or "a subagent", TITLE_SHOWN), "tag": tag,
-            "task": task, "run": run, "background": background, "seq": self._live_seq,
+            "task": task, "run": run, "background": background, "seq": self._live_seq, "began": time.time(),
             "id": task, "call": origin, "path": None, "kind": "task",
             # the brief of the Agent call that started this run (None for a run a SendMessage call carried on)
             "prompt": ((self._calls.get(call) or {}).get("prompt") if call else None), "handed": None,
@@ -2269,8 +2332,10 @@ class Client:
         """Compare what the client counts with Claude Code's newest list of live tasks, and correct it:
         a worker, running or waiting, the list holds nothing of for WAKE_GAP seconds has ended; a subagent
         the list holds that the client does not count, past LIVE_GAP, counts from now (a worker that
-        waited and runs again, a run whose start was never read), unless the run it holds already ended,
-        which makes the list a late one. Each correction is told to
+        waited and runs again, a run whose start was never read, a run a hand-back or the list's absence
+        ended that the list still holds), unless the run it holds ended already as Claude Code's own end
+        message said, or sorts before the last run that ended, which makes the list a late one
+        (_ended_run). Each correction is told to
         on_correction in one line naming its source, and a worker is told on_worker_end (completed: an
         end no result came for) or on_worker as any other. Called at every list, and by the operator
         before every decision (going off, the handoff's safe moment, the lists of cards at work, an
@@ -2301,7 +2366,7 @@ class Client:
             if now - since < WAKE_GAP:
                 due.append(since + WAKE_GAP)
                 continue
-            status = self._worker_over(task, (key, one), "completed", None)
+            status = self._worker_over(task, (key, one), "completed", None, "list")
             ends.append((key, one, status))
             notes.append("Claude Code's list of live tasks no longer holds %s %s, so it is counted as ended (source: %s)"
                          % ("the waiting worker" if wait else "the worker", _named(one), source))
@@ -2314,9 +2379,9 @@ class Client:
             done = self._done_tasks.get(task)
             if task in running or (wait is not None and (wait["seq"] >= self._live_seq or entry["run"] is None
                                                          or entry["run"] == wait["one"]["run"])) \
-                    or (done is not None and entry["run"] is not None and entry["run"] == done["run"]):
+                    or self._ended_run(task, entry["run"], now, due):
                 # counted, or a run whose end was read already: a run that ended never runs again, so a list that
-                # holds it is one that came late
+                # holds it is one that came late (_ended_run)
                 self._unseen.pop(task, None)
                 continue
             since = self._unseen.setdefault(task, now)
@@ -2327,16 +2392,41 @@ class Client:
             if wait is not None:
                 self._waiting.pop(task, None)
                 self._absent.pop(task, None)
-            began, started = self._begin("task " + task, task, entry["run"], None, entry["name"], True)
+            began, started = self._begin("task " + task, task, entry["run"], None, entry["name"], True,
+                                         tag=done["tag"] if done is not None else None)
             begins.append((began, started))
-            notes.append("Claude Code's list of live tasks holds %s %s that no start message told of, so it is "
-                         "counted from now (source: %s)" % ("the worker" if wait is None else "the resumed worker",
-                                                          _named(began[1]), source))
+            if done is not None and entry["run"] is not None and entry["run"] == done["run"]:
+                notes.append("Claude Code's list of live tasks still holds the worker %s that the operator had "
+                             "counted as ended, so it is counted again (source: %s)" % (_named(began[1]), source))
+            else:
+                notes.append("Claude Code's list of live tasks holds %s %s that no start message told of, so it "
+                             "is counted from now (source: %s)" % ("the worker" if wait is None
+                                                                  else "the resumed worker",
+                                                                  _named(began[1]), source))
         for task in [t for t in self._unseen if t not in self._live]:
             del self._unseen[task]
         if due:
             self._schedule_recheck(min(due))
         return ends, begins, notes
+
+    def _ended_run(self, task, run, now, due):
+        """Whether the newest list naming this run of a task is a late one (callers hold _lock): the run, or
+        one the run sorts after, ended already, and a run that ended never runs again. A run sorting before the
+        last one that ended is late (the SDK's run ids sort in the order the runs opened). The last one that
+        ended is, when Claude Code's own end message said it (a list drops a task only after its end messages),
+        and, when only the operator's reading did, for the gap that reading may be early in: WAKE_GAP after a
+        hand-back (the end message may follow it), none after the list's absence; past it the list is believed
+        and the run counts again. A run or a last run not known is never late. due gets the time a doubt ends."""
+        done = self._done_tasks.get(task)
+        if done is None or run is None or done["run"] is None:
+            return False
+        if run != done["run"]:
+            return run < done["run"]
+        how = done.get("how", "said")
+        if how == "handback" and now - done["at"] < WAKE_GAP:
+            due.append(done["at"] + WAKE_GAP)
+            return True
+        return how == "said"
 
     def _schedule_recheck(self, at):
         """Look at the list again at clock() time at, when the gap of the first doubt it holds has passed, unless a
@@ -2470,7 +2560,12 @@ class Client:
         own is still listed, as for any end), with the time the cycle opened
         (WORKER_INFO's handed), and the operator is told of it before the
         cycle, so the cycle's words are posted on the worker's card; the end
-        message that follows is a repeat (_task)."""
+        message that follows is a repeat (_task). It ends only a run that
+        began before the result that came before this one: Claude Code hands a
+        report back once its run ended, and the model call that answers it
+        begins after that, so a run begun since (one SendMessage carried on
+        inside that very call) is not the run handed back; the end the
+        hand-back answers is the earlier run's, which waits."""
         over = []
         cycle = self._ended_cycle(message, over)
         for ended, status in over:
@@ -2484,22 +2579,31 @@ class Client:
     def _ended_cycle(self, message, over):
         """The cycle a result ends, or None when it ends none (_result); the
         worker ends a hand-back of a report that came before them makes are
-        added to over, each (its entry, its status), for _result to tell."""
+        added to over, each (its entry, its status), for _result to tell. A
+        hand-back ends only a run that began before the last result that was
+        no placeholder (_resulted_at)."""
         ends, run = task_runs(message)
         back = handed_back(message)
         failed = message.get("is_error") is True
         took = took_prompt(message)
+        placeholder = message.get("num_turns") == 0 and not failed
         with self._lock:
+            since = self._resulted_at
+            if not placeholder:
+                self._resulted_at = time.time()
             if back is not None:
                 # a hand-back of a subagent's report answers the end of that subagent's last run; one that came
-                # before Claude Code said the worker ended is the worker's end
+                # before Claude Code said the worker ended is the worker's end, unless the run counted began after
+                # the result before this one: Claude Code hands a report back only once its run ended, and this
+                # model call began after that, so a run started since (a SendMessage in this very call) is no run
+                # that is handed back, and the end it answers is the earlier run's, which waits
                 key = self._tasks.get(back)
                 one = self._subagents.get(key) if key is not None else None
-                if one is not None and one["kind"] == "task" and one["background"]:
+                if one is not None and one["kind"] == "task" and one["background"] and one.get("began", 0) <= since:
                     one["handed"] = self._cycle.opened if self._cycle is not None else time.time()
-                    over.append(((key, one), self._worker_over(back, (key, one), "completed", one["run"])))
+                    over.append(((key, one), self._worker_over(back, (key, one), "completed", one["run"],
+                                                               "handback")))
                 ends, run = True, (self._done_tasks.get(back) or {}).get("run")
-            placeholder = message.get("num_turns") == 0 and not failed
             if ends and placeholder:
                 if run is not None:
                     self._joined.append(run)
