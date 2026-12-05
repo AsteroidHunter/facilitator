@@ -655,7 +655,11 @@
      stand 28 apart and the chip marks 30, so squares this size leave those two
      gaps. the chips' gap was 1px for the 10px marks; the marks are drawn 1.2
      times larger now, which took the air between them down by about 2px. 3px
-     gave that back, and the 6px gives the marks more room than they had.
+     gave that back, and 6px gave the marks more room than they had. it is 5.83px
+     since the gaps are held between the marks' seen edges (card-tokens.css,
+     --seen-*), which --seen-room widens: 5.83 keeps the row's length within a
+     pixel, and each mark's step to the next comes out within a twentieth of a
+     whole pixel, so the marks, drawn on whole pixels, round alike.
      --bar-lead is how far in the up arrow's square
      ends short of the bar's right padding; the padding is --hist-edge
      (card-tokens.css), which stands the up arrow's drawn edge as far from the right
@@ -665,13 +669,13 @@
      --histpos-room is what the "n of m" count keeps ahead of it beyond the
      arrows' gap, and --pathline-h the height of the path line the bar replaced,
      which the bar's bottom margin hands back.
-     --bar-corner is the corner a square wears when it is hovered or pressed. the
-     card's own 12px on a 24px square is half its side, which draws a circle; the
-     phone's square is 28 of its units and wears the card's 12, so this one wears
-     the card's corner shrunk by 24 to 28, the phone's own rounded square */
+     --bar-corner is the corner a square wears when it is hovered or pressed: a
+     quarter of its side, 6px on this 24px square, so it reads as a square with
+     softened corners and not a near circle. the phone's square wears the same
+     quarter of its own side */
   :root{
-    --bar-sq:24px; --bar-corner:calc(var(--card-corner) * 24 / 28);
-    --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px;
+    --bar-sq:24px; --bar-corner:calc(var(--bar-sq) / 4);
+    --bar-gap-hist:4px; --bar-gap-chips:5.83px; --bar-lead:2px;
     --histpos-room:2px; --pathline-h:15px;
   }
   .topbar{display:none}
@@ -697,7 +701,7 @@
        so the title, the answer and the composer keep the y they had */
     margin:calc(var(--ch)*-0.022) calc(var(--pad-x)*-1)
            calc(var(--ch)*0.022 + var(--pathline-h) - var(--cardbar-h));
-    padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
+    padding:0 var(--hist-edge) 0 var(--pad-l);
     background:var(--card);
     /* no line where the bar meets the card body (20261202: the card is a clean
        sheet): the bar and the card are one white face. the line was an inset
@@ -796,9 +800,8 @@
   body.focus .box.sel .wtmenu button:hover{background:#FFF8EF}
   /* the cross and the defer chip stop being pinned to the pane's corner and
      become items of the bar, each in its own column, a square of --bar-sq. both
-     wear the send square's shape now, the card's own corner at their size
-     (--bar-corner), so the
-     three controls on the card read as one family, and both open on the card's
+     wear the bar's softened square, a quarter of their side (--bar-corner), and
+     both open on the card's
      own white with their own dark mark carrying them. the press is what tells
      the seat apart from the ground under it, and on white it comes out a light
      grey, which is the clearest press either chip can wear */
@@ -3321,7 +3324,6 @@
     body.pagewarn #pagewarn{animation:none}
     #pagepill .pageadd, #pagepill .pdot{transition:none}
     body.focus #stage{transition:none}
-    body.focus #dateline{transition:none}
   }
 
   /* a blank page: the project is still the project, but its board is not on
@@ -3583,12 +3585,8 @@
   /* San Francisco's figures are not all one width, so the time's are set even (tabular-nums): the
      line keeps its width and the day beside it its place as the seconds tick */
   body.focus #dateline{flex:none; display:flex; align-items:center; height:32px; white-space:nowrap;
-    font-variant-numeric:tabular-nums; transition:opacity .18s ease, visibility .18s ease}
+    font-variant-numeric:tabular-nums}
   body.focus #dl-day{margin-left:.9em}
-  /* the line belongs to the board, as the clock it replaces did, which stood on
-     the stage: the home page, a blank page and a new tab choosing its folder
-     show none of it, and it goes and comes on the stage's own fade */
-  body.focus:is(.home, .pageblank, .choosing) #dateline{visibility:hidden; opacity:0}
   /* the search bar, the speaker, the bug, the phone (in the Facilitator app
      only, where it stands) and the squid stand the house's gap to the pill
      apart, 11px of box that draws as 10px (#tabrow's gap): the bar's own 8px
@@ -4874,6 +4872,11 @@
         <button type="button" id="setapprovedadd" class="sp-btn">Add</button>
       </div>
     </div>
+    <div class="setrow">
+      <label class="setlabel" for="setcoauthor"><span>Credit Facilitator on commits</span>
+        <small class="sethelp">New commits your agents make name facilitator.build as co-author. Nothing is added to your project files.</small></label>
+      <input type="checkbox" role="switch" id="setcoauthor" checked>
+    </div>
   </div>
   <div data-section="bin" data-label="Bin">
     <p class="setnote binnote">Deleted cards stay here for 30 days.</p>
@@ -4966,7 +4969,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.308</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.311</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -16715,6 +16718,10 @@ activityStart();
   // phone's drawer show the same choice
   const usage = document.getElementById("setusage");
   const sharing = () => settingsStore.getItem("usagecounts") !== "0";
+  // whether the operator's agents put the facilitator.build co-author line on their new commits
+  // (coauthor.py of the operator): the board's coauthor setting, on unless it says "0"
+  const coauthor = document.getElementById("setcoauthor");
+  const crediting = () => settingsStore.getItem("coauthor") !== "0";
   // whether the board looks for updates and asks about them (the update in
   // server.py): the board's updatecheck setting, on unless it says "0"
   const updateCheck = document.getElementById("setupdates");
@@ -16999,6 +17006,7 @@ activityStart();
       btn.setAttribute("aria-expanded", "true");
       format.checked = ComposeFormat.enabled();
       usage.checked = sharing();
+      coauthor.checked = crediting();
       updateCheck.checked = checking();
       updateNow.reset();
       appLogin.read();
@@ -17029,6 +17037,12 @@ activityStart();
     if (usage.checked) settingsStore.removeItem("usagecounts");
     else settingsStore.setItem("usagecounts", "0");
   });
+  coauthor.checked = crediting();
+  coauthor.addEventListener("change", () => {
+    if (coauthor.checked) settingsStore.removeItem("coauthor");
+    else settingsStore.setItem("coauthor", "0");
+  });
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("coauthor")) coauthor.checked = crediting(); });
   updateCheck.checked = checking();
   updateCheck.addEventListener("change", () => {
     if (updateCheck.checked) settingsStore.removeItem("updatecheck");

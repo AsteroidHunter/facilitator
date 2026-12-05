@@ -21995,6 +21995,10 @@ class _RemoteBoard:
         return _handoff_now()
 
     @staticmethod
+    def coauthor():
+        return _coauthor_now()
+
+    @staticmethod
     def first_name():
         return _profile_first_name()
 
@@ -22061,8 +22065,8 @@ async def _wanted_answer() -> dict:
     questions: the lanes it is to start an agent for (_wanted_lanes), the agent
     model setting (_agent_model_now) with the harness and the effort picked beside it
     (_agent_harness_now, _agent_effort_now), the auto-handoff threshold (_handoff_now,
-    left out by a copy of the board without agent_names.py), the folder of each
-    of its lanes (_wanted_folders, read after the wanted lanes, whose look at
+    left out by a copy of the board without agent_names.py), the co-author switch
+    (_coauthor_now), the folder of each of its lanes (_wanted_folders, read after the wanted lanes, whose look at
     their folders may have followed a rename), and setup: "again" once after
     the person asked for the downloads that failed to be tried again (the
     downloads the agents wait on, below)."""
@@ -22072,6 +22076,7 @@ async def _wanted_answer() -> dict:
     handoff = _handoff_now()
     if handoff is not None:
         answer["handoff"] = handoff
+    answer["coauthor"] = _coauthor_now()
     if _remote is not None and _remote.take_setup_again():
         answer["setup"] = "again"
     return answer
@@ -22261,6 +22266,7 @@ def _get_agent_sign_ins(q: Query, _):
 # Mac's and each paired server's, as handoff, a whole number; a change wakes
 # their held polls as the agent model's does (lanes.py takes it from there)
 HANDOFF_SETTING = "autohandoff"
+COAUTHOR_SETTING = "coauthor"   # "0" when off; Settings, Experimental, the co-author line on commits (coauthor.py of the operator)
 
 
 def _handoff_now() -> int | None:
@@ -22275,6 +22281,13 @@ def _handoff_now() -> int | None:
     except ImportError:
         return None
     return agent_names.handoff_percent(value)
+
+
+def _coauthor_now() -> int:
+    """The co-author switch as the operators are sent it: 0 when the coauthor setting says "0", else 1
+    (Settings, Experimental; the operator's coauthor.py puts the line on new commits of the agents it starts)."""
+    with _settings_lock:
+        return 0 if _settings_file()["values"].get(COAUTHOR_SETTING) == "0" else 1
 
 
 def _agent_model_changed() -> None:
@@ -22935,7 +22948,7 @@ SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
     r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|expletives|agentmodel"
-    r"|agentharness|agenteffort|autohandoff|approvedaddresses|home\.chart|folderview"
+    r"|agentharness|agenteffort|autohandoff|coauthor|approvedaddresses|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -23081,6 +23094,8 @@ def _post_settings(q: Query, text: str):
     # own pages and the signed-in phone, never by an agent's call
     if q.agent and any(key in changes for key in (AGENT_MODEL_SETTING, AGENT_HARNESS_SETTING, AGENT_EFFORT_SETTING)):
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
+    if q.agent and COAUTHOR_SETTING in changes:
+        return 403, {"error": "the board's pages choose the co-author line, not an agent"}
     if q.agent and HANDOFF_SETTING in changes:
         return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
     # the addresses the magic box may show beyond the public web are the person's
@@ -23125,7 +23140,7 @@ def _post_settings(q: Query, text: str):
         # the settings the operators follow: a change goes to them at once
         operators_follow = any(store["values"].get(key) != values.get(key)
                                for key in (AGENT_MODEL_SETTING, AGENT_HARNESS_SETTING, AGENT_EFFORT_SETTING,
-                                           HANDOFF_SETTING))
+                                           HANDOFF_SETTING, COAUTHOR_SETTING))
         answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
     if operators_follow:
         _agent_model_changed()

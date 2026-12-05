@@ -1401,6 +1401,7 @@ from pathlib import Path
 import acp
 import agents
 import cards
+import coauthor
 import explain
 import fetch
 import folders
@@ -2814,7 +2815,8 @@ class Orchestrator:
         name = (table.get(self.agent) or {}).get("start_env")
         started = {name: start} if name and start else {}
         self._started_on = start if started else None
-        return argv, {**env, **started, MARK_ENV: "1", **lane_env(self.owner, self.lane)}
+        return argv, {**env, **started, MARK_ENV: "1", **lane_env(self.owner, self.lane),
+                      **coauthor.environment(self.owner.folder, self.owner.coauthor)}
 
     # -- the lane
     def _take_up_again(self):
@@ -8528,6 +8530,7 @@ class Lanes:
         self._queued = False            # a run asked for while a retry of updates ran: set out when it ends
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
                                         # (None until one comes: nothing is judged by it before)
+        self.coauthor = True            # the co-author switch the board sent last (coauthor.py); on until it says 0
         self.handoff_instructions = None    # the handoff instructions' file, or None for HANDOFF_INSTRUCTIONS in HERE
         # the lists of cards with work running, told to the board (see the top of this file); all of it guarded by
         # _live_cv, whose lock is taken alone and never while _lock or an Orchestrator's lock is held by the thread
@@ -9236,6 +9239,18 @@ class Lanes:
             self.note("the auto-handoff threshold is %d%% of a conversation's context window" % percent)
             for one in mine:
                 one.rejudge()
+
+    # -- the co-author switch
+    def follow_coauthor(self, value):
+        """The co-author switch from the board's sealed answer to a poll (1 or 0; anything but 0 is on): kept for
+        the agents started from now on (_launch) and put in the hooks folder at once for the running ones
+        (coauthor.py)."""
+        on = value not in (0, "0", False)
+        with self._lock:
+            changed, self.coauthor = on != self.coauthor, on
+        if changed:
+            self.note("the co-author line is %s" % ("on" if on else "off"))
+        coauthor.set_switch(self.folder, on)
 
     def holds(self, mine):
         """Whether mine is the running agent of its lane (_reload_one keeps it there once it listens)."""

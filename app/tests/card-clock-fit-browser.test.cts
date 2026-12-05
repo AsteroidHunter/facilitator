@@ -64,8 +64,12 @@ function decodePng(buf: Buffer): ClockPng {
 }
 
 // the ink's edges where half of it is covered: the pixels at least half as far from the paper as the
-// farthest one is. the paper is the picture's top middle, which is the bar's own white
-function inkOf(png: ClockPng, scale: number, originX: number, originY: number): ClockInk | null {
+// farthest one is. with seen set (a mark: the cross, the moon, the cloud, the sun) the left and right are
+// instead where a tenth of the ink's weight lies beyond, by column: the moon's thin right horn, the cloud's
+// left rays and the cross's corners reach out in strokes the eye does not count as the mark, so a gap held
+// equal between the farthest pixels looked uneven. the paper is the picture's top middle, which is the
+// bar's own white
+function inkOf(png: ClockPng, scale: number, originX: number, originY: number, seen = false): ClockInk | null {
   const { w, h, bpp, data } = png;
   const at = (x: number, y: number) => (y * w + x) * bpp;
   const paper = at(Math.floor(w / 2), 0);
@@ -84,7 +88,20 @@ function inkOf(png: ClockPng, scale: number, originX: number, originY: number): 
     if (y < t) t = y;
     if (y > b) b = y;
   }
-  return { left: originX + l / scale, right: originX + (r + 1) / scale, top: originY + t / scale, bottom: originY + (b + 1) / scale };
+  if (!seen) return { left: originX + l / scale, right: originX + (r + 1) / scale, top: originY + t / scale, bottom: originY + (b + 1) / scale };
+  const weight: number[] = [];
+  let total = 0;
+  for (let x = l; x <= r; x++) {
+    let sum = 0;
+    for (let y = t; y <= b; y++) sum += far(x, y) / max;
+    weight.push(sum);
+    total += sum;
+  }
+  let left = l, right = r, beyond = 0;
+  for (let x = l; x <= r; x++) { beyond += weight[x - l]; if (beyond >= total / 10) { left = x; break; } }
+  beyond = 0;
+  for (let x = r; x >= l; x--) { beyond += weight[x - l]; if (beyond >= total / 10) { right = x; break; } }
+  return { left: originX + left / scale, right: originX + (right + 1) / scale, top: originY + t / scale, bottom: originY + (b + 1) / scale };
 }
 
 // one element's ink at a time: every mark in the bar is hidden but the one asked for (and, for the
@@ -106,6 +123,7 @@ interface ClockRead {
   marks: Partial<Record<Mark, ClockInk>>;
   up: ClockInk | null;
   bar: { left: number; right: number };
+  crossEdge?: ClockInk | null;   // the cross read by half coverage, for its distance from the bar's edge
 }
 
 async function readBar(page: ComposeCdpPage): Promise<ClockRead> {
@@ -115,7 +133,7 @@ async function readBar(page: ComposeCdpPage): Promise<ClockRead> {
   });
   // a whole CSS px origin: the browser rounds a clip's own, and the bar's hairline stays out of the picture
   const clip = { x: Math.floor(geo.x), y: Math.floor(geo.y), width: Math.ceil(geo.w), height: Math.floor(geo.h - 3) };
-  const one = async (selector: string, noColon: boolean) => {
+  const one = async (selector: string, noColon: boolean, seen = false) => {
     await page.evaluate((sel, none) => {
       document.querySelectorAll("[data-ink]").forEach(el => { el.removeAttribute("data-ink"); el.removeAttribute("data-nocolon"); });
       const el = document.querySelector("article.box.sel " + sel)!;
@@ -123,7 +141,7 @@ async function readBar(page: ComposeCdpPage): Promise<ClockRead> {
       if (none) el.setAttribute("data-nocolon", "1");
     }, selector, noColon);
     const png = decodePng(Buffer.from(await page.screenshot({ clip, encoding: "binary" })));
-    return inkOf(png, png.w / clip.width, clip.x, clip.y);
+    return inkOf(png, png.w / clip.width, clip.x, clip.y, seen);
   };
   await page.evaluate(() => {
     document.body.dataset.inkmode = "1";
@@ -131,10 +149,11 @@ async function readBar(page: ComposeCdpPage): Promise<ClockRead> {
   });
   const read: ClockRead = { digits: await one(".cardspin", true), clock: await one(".cardspin", false), marks: {}, up: null, bar: { left: geo.x, right: geo.x + geo.w } };
   for (const [name, selector] of Object.entries(MARKS) as [Mark, string][]) {
-    const ink = await one(selector, false);
+    const ink = await one(selector, false, true);
     if (ink && ink.right - ink.left < 40) read.marks[name] = ink;   // a mark faded out, or a seat only, is not a mark
   }
   read.up = await one(".histbtn.older", false);
+  read.crossEdge = await one(MARKS.cross, false);
   await page.evaluate(() => {
     delete document.body.dataset.inkmode;
     document.querySelectorAll("[data-ink]").forEach(el => { el.removeAttribute("data-ink"); el.removeAttribute("data-nocolon"); });
@@ -431,7 +450,7 @@ for (const surface of SURFACES) {
       // the arrows hug the right edge as the four marks hug the left: the up arrow's drawn edge is as far from the bar's right edge
       // as the cross's drawn edge is from its left edge, within the pixel the page is drawn on and the half a pixel the two shapes' edges differ by
       assert.ok(read.up && marks[0], `${surface.name}: the up arrow is drawn`);
-      const fromLeft = round(marks[0].left - read.bar.left), fromRight = round(read.bar.right - read.up!.right);
+      const fromLeft = round(read.crossEdge!.left - read.bar.left), fromRight = round(read.bar.right - read.up!.right);
       t.diagnostic(JSON.stringify({ surface: surface.name, crossFromLeft: fromLeft, upFromRight: fromRight }));
       assert.ok(Math.abs(fromLeft - fromRight) <= 0.9, `${surface.name}: the cross is drawn ${fromLeft} from the left edge and the up arrow ${fromRight} from the right edge`);
       // and both stand 3.5% of the card's width in from their edges, a share and not a px value

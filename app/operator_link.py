@@ -2254,6 +2254,10 @@ class RemoteGate:
                 percent = handoff() if handoff is not None else None
                 if percent is not None:
                     found["handoff"] = percent
+                # and the co-author switch, which each server's agents follow as this Mac's do
+                coauthor = getattr(self.board, "coauthor", None)
+                if coauthor is not None:
+                    found["coauthor"] = coauthor()
                 return found
             await serve_poll(scope, receive, send, poll, refusal,
                              screen=lambda: remote.mac_live(said, nonce, sid),
