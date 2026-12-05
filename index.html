@@ -106,7 +106,7 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .rep p.q{margin:calc(var(--pmb) * 1.5) 0 0}
 /* (a) the phone photo inside the card, under the points: white around it, an 8px corner, no frame */
 .inph{display:none; margin-top:var(--sp, 27px)}
-.design-in .inph{display:block}
+.design-in .inph{display:block; margin-right:calc(var(--extra, 0px) * -1)}   /* the words keep their room at the right; the photo does not, so it stands as far from the right edge as from the left */
 /* (a) the card keeps the height it has without the photo (--ch, measured by fixHeight); the title stays, the words below it scroll
    inside the card as a board card's thread does: no bar, the words dissolve into white at both ends as the board's own words do (the magic box's fuzz, card-tokens.css .mbbody: 22px deep, nothing at the edge,
    .35 at .38 of the depth, .80 at .72, full at the end). --upband is how far they have scrolled and --downband how far they still can, each capped at --fz, so an end with nothing
@@ -114,7 +114,7 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .design-in .card{height:var(--ch)}
 .design-in .cb{flex:1 1 auto; min-height:0; display:flex; flex-direction:column}
 .design-in .cb h1{flex:none}
-.design-in .rep{--fz:22px; flex:1 1 auto; min-height:0; margin-top:0; padding-top:var(--gap1); padding-bottom:var(--sp, 27px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; scrollbar-width:none;
+.design-in .rep{--fz:22px; flex:1 1 auto; min-height:0; margin-top:0; padding-top:var(--gap1); padding-bottom:var(--padx); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; scrollbar-width:none;
   -webkit-mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.80) calc(var(--upband, 0px)*.72), rgba(0,0,0,1) var(--upband, 0px),
     rgba(0,0,0,1) calc(100% - var(--downband, 0px)), rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72), rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38), rgba(0,0,0,0) 100%);
   mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.80) calc(var(--upband, 0px)*.72), rgba(0,0,0,1) var(--upband, 0px),
