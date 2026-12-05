@@ -275,6 +275,7 @@ test("4.16: Close in full screen leaves it and hides, a second press during the 
       assert.ok(out.closed.hiddenMs <= 3000, `hidden after ${out.closed.hiddenMs} ms`);
       assert.equal(facts.fullScreen, false);
       assert.equal(facts.visible, false);
+      assert.equal(facts.opacity, 1, "hidden at full opacity, never left see-through");
       assert.ok(out.closed.lines.some(l => l.event === "closed-from-full-screen"));
       // past the 2 second backstop: still one exit, one hide, and no error line from the backstop
       await h.sleep(2500);
@@ -292,6 +293,7 @@ test("4.16: Close in full screen leaves it and hides, a second press during the 
                        lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen") };
       assert.equal(back.fullScreen, true);
       assert.equal(back.visible, true);
+      assert.equal(back.opacity, 1);
       assert.equal(out.reopened.draft, draft);
       assert.ok(out.reopened.lines.some(l => l.event === "reopened"));
       await h.capture(app, path.join(shots, "4.16-after-reopen.png"));
