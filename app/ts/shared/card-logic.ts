@@ -8493,6 +8493,7 @@ function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated
   }
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
+  const first = sentBlank(item);   // pressed before any of its words had come: no bubble yet
   item.text = text;
   item.route = route;
   if (saved !== null) item.saved = saved; else delete item.saved;
@@ -8508,8 +8509,19 @@ function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated
   delete item.late;
   if (came) item.lateIn = true;
   try { syncSent(el, el.sentItems!); } finally { delete item.lateIn; }
+  if (first) sentArrived(el, item.op);
   draftSave(draftCardOf(el));
   return true;
+}
+// a held send pressed before any of its words had come had no bubble while it waited (the record
+// button's ring turning on was the only sign): the bubble first drawn when they come rises in with
+// the board's own arrival motion (arriveSent, a fade and a rise), as a bubble no flight carries does,
+// rather than standing there at once. op names the message; a bubble it joined, holding others, is
+// left as it is
+function sentArrived(el: Partial<CardParts>, op: string | undefined){
+  if (!op) return;
+  const panel = sentPanels(el).find(one => (one.sentMsgs || []).length === 1 && one.sentMsgs![0].op === op);
+  if (panel && !panel.classList.contains("sentflight")) arriveSent(panel);
 }
 // a held send whose finished message is empty: the bubble is taken away and nothing is sent
 function sentAway(el: Partial<CardParts>, item: SentItem){

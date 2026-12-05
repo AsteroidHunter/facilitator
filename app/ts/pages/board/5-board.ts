@@ -3570,7 +3570,9 @@ async function doSend(id: string, opts: DeskSendOpts){
     const urls = el.trayItems!.filter(it => it.state === "done").map(it => it.url);
     const held = wordsHeldTake(el.ta, typed => [typed, ...urls].filter(Boolean).join("\n"));
     const grey = dictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey, dictation.pending(to));
+    // its own last words are still coming, not only an earlier send's it waits behind
+    const coming = dictation.pending(to);
+    const press = wordsHeldMessage(held, grey, coming);
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const followView = captureSentView(id);
@@ -3593,7 +3595,7 @@ async function doSend(id: string, opts: DeskSendOpts){
       press.dictated, { viaFrom: press.from });
     composeMark(item);   // no words, taken back or refused, it steps the line back
     item.held = true;   // not tried until its last words are in
-    if (/\S/.test(press.text)){
+    if (coming && /\S/.test(press.text)){
       item.late = true;   // its bubble says so (Transcribing, sentSign)
       dictation.sentOut(to);   // and the record button's ring stops, the paperclip dimmed until they land
     }
@@ -8790,7 +8792,8 @@ function renderMiniCards(state: BoardReading){
         if (!late && dictation && dictation.waits(to)){
           const held = wordsHeldTake(ta, typed => typed);
           const grey = dictation.heard(to);   // before wait, which takes the faint words
-          const press = wordsHeldMessage(held, grey, dictation.pending(to));
+          const coming = dictation.pending(to);   // its own last words, not only an earlier send's
+          const press = wordsHeldMessage(held, grey, coming);
           // the section the card stands in at the press, to tell if it was moved while the send waited
           const place = sectionShown(b.id);
           const stands = miniEls[b.id];
@@ -8809,7 +8812,7 @@ function renderMiniCards(state: BoardReading){
                 "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
               composeMark(item);   // no words, taken back or refused, it steps the line back
               item.held = true;   // not tried until its last words are in
-              if (/\S/.test(press.text)){
+              if (coming && /\S/.test(press.text)){
                 item.late = true;   // its bubble says so (Transcribing, sentSign)
                 dictation.sentOut(to);
               }
