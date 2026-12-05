@@ -32,8 +32,9 @@ claim's age set back by the test.
             does; the next call that takes cards is handed it
   release   the lane's agent lets its claim go with nothing posted: what the
             claim handed over leaves the card unanswered, words that came after
-            it wait and put the card back in the lane's queue, the card rests
-            grey with no turn passed to the person; a release naming an older
+            it wait and put the card back in the lane's queue, a card answered
+            before goes back to the person's turn it had (yellow, not grey) with
+            no new turn time, and a never-answered card stays new; a release naming an older
             receipt, or a card the lane does not hold, lets nothing go, and a
             page is refused
 
@@ -462,11 +463,36 @@ class ClaimHold(unittest.TestCase):
         status, said = self.agent("POST", "/release", "box=m1")
         self.assertEqual((status, said), (200, {"ok": True}))
         self.assertFalse(self.held())
-        # the card keeps its earlier reply and rests grey: the turn does not pass to the person
+        # the card keeps its earlier reply and goes back to the person's turn it had, not to grey
         box = S._box("m1")
         self.assertEqual((box["reply_full"], box["full_replies"], box["pending"]), ("the first answer", 1, []))
-        self.assertEqual((box["state"], box["ball"]), ("rest", "me"))
+        self.assertEqual((box["state"], box["ball"]), ("yours", "you"))
         self.assertIn("/release", S.LANE_ROUTES)
+
+    def test_a_card_answered_before_goes_back_to_yellow_when_the_turn_posts_nothing(self):
+        first = self.claimed(keep=True)
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + first, b"the first answer")
+        self.assertEqual(status, 200, said)
+        turn = S._box("m1").get("agent_ts")
+        second = self.claimed(keep=True, words=b"ok")
+        self.assertEqual(S._box("m1")["ball"], "me")
+        status, said = self.agent("POST", "/release", "box=m1&claim=" + second)
+        self.assertEqual((status, said), (200, {"ok": True}))
+        box = S._box("m1")
+        self.assertEqual((box["pending"], box["state"], S._shown(box), box["ball"]), ([], "yours", "yours", "you"))
+        self.assertNotIn("m1", S._state["inbox"])
+        self.assertEqual(box.get("agent_ts"), turn)   # no new turn time, so no new alert
+        self.assertEqual(self.listen(), (200, {"idle": True}))
+
+    def test_a_settle_during_the_nothing_to_post_turn_still_lands_white(self):
+        first = self.claimed(keep=True)
+        self.agent("POST", "/reply", "box=m1&claim=" + first, b"the first answer")
+        second = self.claimed(keep=True, words=b"ok")
+        status, said = self.agent("POST", "/settle", "box=m1")
+        self.assertEqual(status, 200, said)
+        self.agent("POST", "/release", "box=m1&claim=" + second)
+        box = S._box("m1")
+        self.assertTrue(box.get("settled"), box)
 
 
 if __name__ == "__main__":
