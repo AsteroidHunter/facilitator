@@ -243,6 +243,8 @@ body.solo .veil{position:fixed}
   .cta-wrap, .gh{--cg:22.34px}
   .cta{--bw:297.86px; --bh:44.68px; --bt:16.98px}
 }
+/* on a Mac the card ends just under the last word, as on a phone: the space the card keeps under its words is the phone's 1px, so the photo starts at the card's bottom edge */
+@media (min-width:700px){.card{--foot:1px}}
 
 .card .rep{overscroll-behavior:auto}
 
@@ -392,7 +394,10 @@ body.solo .veil{position:fixed}
     if (need > 0) inph.style.marginTop = (parseFloat(getComputedStyle(inph).marginTop) + need + 4) + "px";
     /* the photo stands no further under the last word than the points stand from each other (only ever closer, never farther) */
     const g = gaps(sc);
-    if (g.last > g.between + 0.5) inph.style.marginTop = (parseFloat(getComputedStyle(inph).marginTop) + g.between - g.last) + "px";
+    if (isPhone() ? g.last > g.between + 0.5 : Math.abs(g.last - g.between) > 0.1) inph.style.marginTop = (Math.max(parseFloat(getComputedStyle(inph).marginTop), parseFloat(getComputedStyle($(".rep .pts")).marginBottom)) + g.between - g.last) + "px";   /* the photo's margin and the list's meet, the larger one counts */
+    /* on a Mac, the card ends where the photo starts (as a phone's does), so none of the photo shows at rest */
+    const rr2 = rep.getBoundingClientRect(), shows = rep.clientHeight - (inph.getBoundingClientRect().top - rr2.top) / sc;
+    if (!isPhone() && Math.abs(shows) > 0.1) { card.style.setProperty("--ch", (parseFloat(card.style.getPropertyValue("--ch")) - shows) + "px"); scaleGroup(); }
     bands();
   }
   /* the group's scale: a laptop or desktop window shows it about 85 percent of the visible height (never below its own size, never past 90 percent of the width);
