@@ -554,7 +554,7 @@
     --pad-x:calc(var(--cw)*0.016);  --pad-y:0.008;
     /* the rail starts where the layout mock put it away, centred under the card
        at the width it had there before the card was widened (it took the card's
-       place and width until m1330) */
+       place and width until the layout mock) */
     --railbox-x:calc(var(--ox) + var(--cw)*0.34);  --railbox-w:calc(var(--cw)*0.32);
     --railbox-y:0.9536;
     --tg-x:calc(var(--ox) + var(--cw)*0.748);      --tg-w:calc(var(--cw)*0.216);
@@ -1464,7 +1464,7 @@
      never moves. the ID-scoped border outranks .ptab.on's hairline. */
   #tikhead .tvb{flex:1; --seat:var(--card); height:auto; top:0; padding:6px 0 5px;
     font-size:14px; border:1px solid transparent}
-  /* 20260922, m807: no selected pill. the selected name wears no fill, border
+  /* 20260922: no selected pill. the selected name wears no fill, border
      or standing shadow and shows selection by weight and ink: 700 over the 500
      every name has (Plex Sans is loaded at 700 for this, see the font link up
      top). the flex halves come from a zero basis, so the heavier name widens neither
@@ -1494,7 +1494,7 @@
      --list-side past the holder on both sides and --list-air past its foot, so
      the lifted row's shadow is not cut on bare paper and the foot fades as
      deep as the top; each section pads the sides and top back inside, so every
-     row stands where it did. 20261017, m1306: the foot is padded less, so with
+     row stands where it did. 20261017: the foot is padded less, so with
      the section at its end, or fitting, the list's foot stands 9px under the
      last ticket (.0096 of --ch, 8.64px), half the 18px it was (--list-air +
      --edge-drawn + .012 of --ch); fitTicketList rounds the fitting list up to a
@@ -1722,7 +1722,7 @@
      (5 of 24 units, scaled to the drawing) less half the line, and the margin takes
      it off, so the top of the ink stands at --plus-dist at any size or thickness.
      the opacity is the drawing's, so the dip of the press keeps its full strength.
-     20261017, m1306: --plus-dist is 8px, 1.27 of a ticket gap (--tik-gap), and is
+     20261017: --plus-dist is 8px, 1.27 of a ticket gap (--tik-gap), and is
      counted from the list's visible foot, which stands --list-air under the seat
      (the list reaches that far past the holder), so the margin adds --list-air.
      it was .48 of a ticket gap from the seat, which put the ink 4px inside the
@@ -15791,7 +15791,7 @@ function setView(v){
   document.getElementById("tik-page").addEventListener("click", () => slideTicketNames(1));
   document.getElementById("tv-deferred").addEventListener("click", () => setView("deferred"));
   document.getElementById("tv-done").addEventListener("click", () => setView("done"));
-  // press feedback, 20260922, m807: every name, selected or not, takes .pressed
+  // press feedback, 20260922: every name, selected or not, takes .pressed
   // while a pointer (mouse, pen or touch) or Enter/Space holds it, and the
   // stylesheet eases a modest inset shade in over 80ms and back out over 160ms.
   // .pressed holds for at least the 80ms press-in, so a quick tap still shows the

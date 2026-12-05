@@ -416,7 +416,7 @@ class Counts(Board):
                                           "messages_phone_typed": 1, "words_phone_typed": 3})
         self.assertNotIn(AFTER, counts, "a day nobody used counted as used")
 
-    def test_a_message_an_agent_sent_is_not_his_message_or_his_time(self):
+    def test_a_message_an_agent_sent_is_not_the_persons_message_or_time(self):
         voice = [{"ts": at(DAY, 14, minute), "kind": "user", "box": "7", "text": "from the voice agent",
                   "by": "agent", "agent": "voice", "via": "voice"} for minute in range(0, 50, 10)]
         mine = [{"ts": at(DAY, 10, 0), "kind": "user", "box": "7", "text": "mine"},
