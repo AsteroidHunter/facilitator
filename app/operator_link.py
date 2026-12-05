@@ -165,7 +165,7 @@ WORKER_MOVE_VERSION = 60
 WORKER_NAME_VERSION = 78
 # the first version of this Mac's operator that answers the board's question for the stream's sentence
 # (STREAM_OP); an earlier one is never asked, and the stream posts nothing until the operator is this version
-STREAM_VERSION = 95
+STREAM_VERSION = 96
 SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
 SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
