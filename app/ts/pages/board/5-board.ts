@@ -5579,10 +5579,13 @@ function magicPlaceBig(){
 // not travel: it fades in where it now stands, quickly (BIG_FADE_MS)
 const BIG_MS = CARD_PICTURE_MS, BIG_EASE = "cubic-bezier(0.4, 0, 0.2, 1)", BIG_FADE_MS = 160;
 // the page's fade through, as shares of the way [expanding, going back]: the page that was showing
-// is gone by OUT, the new one comes in from no earlier than IN and is whole SPAN of the way later; a
-// page that says nothing is shown BIG_NEVER_MS after the box lands, and one shown after it has
-// landed fades in over BIG_SHOW_MS
-const BIG_OUT = [.12, .6], BIG_IN = [.2, .88], BIG_SPAN = .5, BIG_NEVER_MS = 250, BIG_SHOW_MS = 160;
+// stays whole to WHOLE and is gone by OUT, the new one comes in from no earlier than IN and is
+// whole SPAN of the way later; a page that says nothing is shown BIG_NEVER_MS after the box
+// lands, and one shown after it has landed fades in over BIG_SHOW_MS. going back, the old page
+// stays whole to .6 and is gone by .75, so the box is empty from there until the narrow page
+// comes in at .88, with the box nearly its own size; faded from the start, gone by .6 and in at
+// .88, it was empty for 80 to 100 ms in the middle of the way, which reads as a blink
+const BIG_WHOLE = [0, .6], BIG_OUT = [.12, .75], BIG_IN = [.2, .88], BIG_SPAN = .5, BIG_NEVER_MS = 250, BIG_SHOW_MS = 160;
 // whether a box glides (boxGlide): a picture shown alone, drawn, or a page or a site in its frame. words
 // are laid out again at every size on the way
 function magicGlides(parts: BoxParts){
@@ -5667,7 +5670,7 @@ function magicMoveOff(keep?: boolean){
 // a page or a site in the box, in its frame, as the box moves. the frame is
 // never laid out at a size it shows: held at the size it was drawn at as the
 // move is asked for (magicPageHold), the page that was showing stays at that
-// size and fades out, by BIG_OUT of the way, on the move's own time and curve,
+// size and fades out, from BIG_WHOLE to BIG_OUT of the way, on the move's own time and curve,
 // with nothing scaled. once it is unseen the frame is given the size it lands
 // at (magicPageLand), the move's one layout of it, and the page draws itself
 // there. when it says so (PAGE_DRAWN, magicDrawn) it fades in from where the
@@ -5711,10 +5714,11 @@ function magicSwapStart(move: Animation, time: { duration: number; easing: strin
     sw.word = false;
     return;
   }
-  const out = BIG_OUT[expanding ? 0 : 1], seen = b.style.opacity === "" ? 1 : +b.style.opacity;
+  const way = expanding ? 0 : 1, out = BIG_OUT[way], from = BIG_WHOLE[way], seen = b.style.opacity === "" ? 1 : +b.style.opacity;
   b.style.opacity = "";
   if (seen < .01){ b.style.opacity = "0"; magicSwapRun(sw); return; }
-  sw.fades.push(b.animate([{ opacity: seen }, { opacity: 0, offset: out }, { opacity: 0 }], { ...time, fill: "forwards" }));
+  const keys: Keyframe[] = [{ opacity: seen }, ...from > 0 ? [{ opacity: seen, offset: from }] : [], { opacity: 0, offset: out }, { opacity: 0 }];
+  sw.fades.push(b.animate(keys, { ...time, fill: "forwards" }));
   const at = magicTimeAt(time.easing, out) * time.duration;
   move.ready.then(() => { if (MB.swap === sw) sw.timer = window.setTimeout(() => magicSwapRun(sw, at), Math.max(0, at - Number(move.currentTime || 0))); });
 }
@@ -5722,7 +5726,12 @@ function magicSwapStart(move: Animation, time: { duration: number; easing: strin
 function magicSwapRun(sw: MacPageSwap, at?: number){
   if (MB.swap !== sw || sw.swapped) return;
   const left = at === undefined ? 0 : at - Number(sw.move.currentTime || 0);
-  if (left > 1 && sw.move.playState !== "finished" && !sw.landed){ sw.timer = window.setTimeout(() => magicSwapRun(sw, at), left); return; }
+  // the move's clock goes on by whole frames: within one of the time, the swap is in the next
+  // frame, not after a run of short timers on a busy page thread
+  if (left > 1 && sw.move.playState !== "finished" && !sw.landed){
+    sw.timer = left > 17 ? window.setTimeout(() => magicSwapRun(sw, at), left) : requestAnimationFrame(() => magicSwapRun(sw, at));
+    return;
+  }
   const b = MB.body!;
   for (const f of sw.fades) f.cancel();
   sw.fades = [];
@@ -5842,15 +5851,16 @@ function magicSmall(){
   // the caret of a field under it comes back where it is once the shade has gone
   MB.bigDown = setTimeout(() => { document.body.classList.remove("mbup"); queueFatCaret(); }, BIG_MS);
   magicPlace();
-  const land = magicPageLand();
   magicFocusBack();
   // a picture or a page glides back (magicMove): where it lands is read off its place
   // beside the card, as it will stand there with the keys gone back where they
-  // were (boxLanded), and it is laid out expanded again for the way
-  let to = null;
+  // were (boxLanded), its page's size there in the same read (magicPageLand), and it
+  // is laid out expanded again for the way
+  let to = null, land = null;
   const parts = magicParts();
   if (was && magicGlides(parts) && s.visibility !== "hidden" && !cardPictureStill(window)){
     to = boxLanded(MB.el, parts);
+    land = magicPageLand();
     Object.assign(s, big);
   }
   magicMove(was, to, land);

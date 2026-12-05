@@ -176,8 +176,9 @@ test("both pages glide a box showing a picture, with its cast between the shade 
   assert.ok(shade > 0 && cast > shade && cast < board.indexOf('<section id="magicbox"'), "the cast between the shade and the box");
   assert.match(board, /body\.focus #mbcast\{display:block; position:fixed; inset:0; z-index:61; pointer-events:none\}/);
   assert.match(board, /#mbcast > div\{position:absolute; background:var\(--card\); opacity:0\}/);
-  // where the box lands beside the card is read as it will stand there, the keys back where they were
-  assert.match(board, /magicFocusBack\(\);[\s\S]{0,400}?to = boxLanded\(MB\.el, parts\);\s*Object\.assign\(s, big\);/);
+  // where the box lands beside the card is read as it will stand there, the keys back where they were,
+  // with its page's size there in the same read
+  assert.match(board, /magicFocusBack\(\);[\s\S]{0,600}?to = boxLanded\(MB\.el, parts\);\s*land = magicPageLand\(\);\s*Object\.assign\(s, big\);/);
   // the phone
   assert.match(phone, /\[move, \.\.\.parts\] = boxGlide\(PB\.el, phoneMagicParts\(\), from\.seen, to, time\);/);
   assert.match(phone, /if \(!was \|\| PB\.view\.waiting\(\) \|\| boxGlides\(phoneMagicParts\(\)\)\) PB\.el\.classList\.add\("full"\);/);
