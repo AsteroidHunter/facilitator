@@ -176,6 +176,10 @@ class Sentence(unittest.TestCase):
         for words in ("nothing", "Nothing.", "  ", "", None, 5, "none"):
             self.assertIsNone(streams.sentence(words, set()), words)
 
+    def test_an_em_dash_outside_a_title_becomes_a_comma(self):
+        self.assertEqual(streams.sentence("[[A \u2014 B]] finished \u2014 two others run.", {"A \u2014 B"}),
+                         "[[A \u2014 B]] finished, two others run.")
+
     def test_a_long_answer_is_cut_at_a_full_stop_or_dropped(self):
         long = "One thing happened. " * 40
         got = streams.sentence(long, set())
@@ -290,6 +294,11 @@ class FactLines(Board):
             S._save()
         self.assertEqual(S._stream_v0_tick(self.now), "off")
 
+    def test_a_failure_keeping_a_line_never_stops_the_event(self):
+        with mock.patch.object(streams, "add_line", side_effect=RuntimeError("broken")):
+            self.live(cards=["m2"], events=[self.fact(1, "worker", "started")])
+        self.assertEqual(self.stream()["lines"], [])
+
     def test_the_lines_are_kept_across_a_restart(self):
         self.live(cards=["m2"], events=[self.fact(1, "worker", "started")])
         saved = json.loads(S.STATE_PATH.read_text())["streams"]
@@ -400,10 +409,25 @@ class Clock(Board):
         with S._lock:
             S._state["busy"]["facilitator"] = "m1"
         self.assertEqual(S._stream_v0_tick(self.now), "held")
-        self.assertEqual((self.replies(), len(self.stream()["lines"])), (0, 1))
+        self.assertEqual(S._stream_v0_tick(self.now), "held")
+        self.assertEqual((self.asked, self.replies(), len(self.stream()["lines"])), ([], 0, 1), "a held card was asked")
         with S._lock:
             S._state["busy"]["facilitator"] = None
         self.assertEqual(S._stream_v0_tick(self.now), "posted")
+
+    def test_a_reply_not_read_yet_holds_the_update_with_no_call_until_it_is_read(self):
+        self.start_work()
+        S._stream_v0_tick(self.now)
+        self.later(60 * MINUTE)
+        with S._lock:
+            box = S._box("m1")
+            box["replies"], box["seen"] = 2, 1
+        self.assertEqual(S._stream_v0_tick(self.now), "held")
+        self.assertEqual((self.asked, self.replies()), ([], 2))
+        with S._lock:
+            S._box("m1")["seen"] = 2
+        self.assertEqual(S._stream_v0_tick(self.now), "posted")
+        self.assertEqual((self.replies(), S._box("m1")["seen"]), (3, 3))
 
     def test_the_packet_asked_for_carries_the_titles_the_lines_and_the_earlier_update(self):
         self.start_work()
@@ -445,12 +469,20 @@ class Quiet(Board):
         box = S._box("m1")
         self.assertEqual(box["seen"], box["replies"])
 
-    def test_replies_the_person_had_not_read_stay_unread(self):
+    def test_a_reply_the_person_had_not_read_is_not_covered(self):
         with S._lock:
             box = S._box("m1")
             box["replies"], box["seen"] = 3, 1
+        self.assertFalse(self.post())
+        self.assertEqual((S._box("m1")["replies"], S._box("m1")["seen"]), (3, 1))
+
+    def test_the_messages_the_last_answer_was_given_are_not_shown_above_the_update(self):
+        with S._lock:
+            S._box("m1")["answered"] = [{"text": "Is the stream on?", "ts": 1.0}]
         self.post()
-        self.assertEqual((S._box("m1")["replies"], S._box("m1")["seen"]), (4, 1))
+        self.assertEqual(S._box("m1")["answered"], [])
+        status, state = self.page("GET", "/state")
+        self.assertEqual(next(b for b in state["boxes"] if b["id"] == "m1")["answered"], [])
 
     def test_the_other_card_it_names_is_not_linked(self):
         self.post()
