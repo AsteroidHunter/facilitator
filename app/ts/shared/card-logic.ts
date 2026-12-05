@@ -4274,12 +4274,21 @@ function keepLastCard(project: string, id: string){
   try { localStorage.setItem(LAST_CARDS_KEY, JSON.stringify(kept)); } catch (_) {}
 }
 
-// the card a project opens on: the one it was left on, else the first card in
-// its row waiting on the reader, else its first card
+// the card a project opens on: the one it was left on. when that card is gone (an
+// empty new card the switch itself threw away, or one that moved off), the pick is
+// made the way applySelection makes it, from the list on show for that project: its
+// first card waiting on the reader, else its first open card, else the top of that
+// list. only a list with nothing in it falls back to the whole project's row, so
+// the pick is never a card from a section that is not on screen
 function pickInRow(state: HostState, project: string){
   const row = state.boxes.filter(b => b.project === project && b.id !== "q");
   if (!row.length) return null;
-  return (lastSel[project] && row.find(b => b.id === lastSel[project]))
+  const kept = lastSel[project] && row.find(b => b.id === lastSel[project]);
+  if (kept) return kept;
+  const inView = viewPoolFor(state, ticketViewOf(project)).filter(b => b.project === project);
+  return inView.find(awaitsYou)
+      || inView.find(b => !b.done && !b.parked)
+      || inView[0]
       || row.find(awaitsYou)
       || row[0];
 }
