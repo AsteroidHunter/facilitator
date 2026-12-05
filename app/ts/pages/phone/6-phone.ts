@@ -1046,7 +1046,8 @@ function sentOf(el: CardParts, id: string){
     if (onBoard.has(op.id)) continue;
     // a send whose files are still on their way shows them under its words (answeredPending)
     const pend = op.waitFiles ? outboxOf(op.id) : null;
-    batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
+    batch.push({ text: op.text, ...(op.hold && /\S/.test(op.text) ? { late: true } : {}), ...(op.lateIn ? { lateIn: true } : {}),
+      ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
       ...(op.via === "dictation" ? { via: op.via, ...opPlace(op) } : {}), ...(pend ? { pend } : {}) });
   }
@@ -1976,6 +1977,9 @@ function doSend(id: string, opts?: PhoneSendOpts){
     // armed while the row and its faint words still show, played once the bubble stands
     const motion = /\S/.test(press.text) ? armSentMotion(el) : null;
     phoneDictation.wait(to, words => { fillHeldSend(op, held, words, place); });
+    // its bubble says the last words are coming (Transcribing, sentSign), and the record button's
+    // ring stops, the paperclip dimmed until they land: only where a bubble is drawn
+    if (/\S/.test(press.text)) phoneDictation.sentOut(to);
     el.ta.value = "";
     composeTurn(id, el, op);   // a send gives the empty box its next line
     trayTake(el);       // the files that went leave the tray with the words
@@ -2067,10 +2071,14 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
   if (said.dictated) Object.assign(op, sentPlaceOf(said.text, saved, said.from));
   op.reopen = !stays && boxDone(id);
   if (stays) op.stay = true;
+  const came = !!op.hold && /\S/.test(op.text);
   delete op.hold;
   saveOps();
+  // the words that came after the send fade in when the bubble draws them (sentReword), as on the
+  // board; the flag is the draw's own, never saved
+  if (came) op.lateIn = true;
   const own = els[id];
-  if (own) drawSent(own, id);
+  try { if (own) drawSent(own, id); } finally { delete op.lateIn; }
   runOps(laneOf(op));
 }
 // why the operations were last woken: the network coming back or the app coming to the

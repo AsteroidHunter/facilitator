@@ -1394,6 +1394,9 @@
   }
   body.focus .box.sel .clipbtn:is(.rec, .coming) svg:not(.recring){opacity:0}
   body.focus .box.sel .clipbtn.rec::after{opacity:1}
+  /* a send pressed while the last words are coming: the ring has stopped (card-tokens.css) and
+     the paperclip comes back dimmed, as the send square's disabled look, until they land */
+  body.focus .box.sel .clipbtn.coming.sentout svg:not(.recring){opacity:.35}
   @media (prefers-reduced-motion: reduce){ body.focus .box.sel .clipbtn svg:not(.recring), body.focus .box.sel .clipbtn::after{transition:none} }
   /* the picker itself, out of the layout the way the chat bar keeps its own: it
      is display:none, so it is not a flex item and takes no room in the bar */
@@ -8627,6 +8630,10 @@ async function doSend(id, opts){
       press.dictated, { viaFrom: press.from });
     composeMark(item);   // no words, taken back or refused, it steps the line back
     item.held = true;   // not tried until its last words are in
+    if (/\S/.test(press.text)){
+      item.late = true;   // its bubble says so (Transcribing, sentSign)
+      dictation.sentOut(to);   // and the record button's ring stops, the paperclip dimmed until they land
+    }
     motion?.play();
     if (came !== null) finish(came);
     return;
@@ -13839,6 +13846,10 @@ function renderMiniCards(state){
                 "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
               composeMark(item);   // no words, taken back or refused, it steps the line back
               item.held = true;   // not tried until its last words are in
+              if (/\S/.test(press.text)){
+                item.late = true;   // its bubble says so (Transcribing, sentSign)
+                dictation.sentOut(to);
+              }
               motion?.play();
               if (came !== null) finish(came);
             }

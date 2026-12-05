@@ -5518,6 +5518,52 @@ test("a send the phone cannot take at the press, with fifty already unconfirmed,
   });
 });
 
+test("a send pressed while the last words are coming stops the ring and dims the paperclip until they land", async () => {
+  await plainBox(async box => {
+    box.type("words ");
+    const { page, compose, end, let: letGo } = await fadingPage(box, "and more");
+    const phone = phoneSender(box, page, compose);
+    await letGo();
+    assert.ok(has(page.clip, "coming") && !has(page.clip, "sentout"), "the ring turns before the send: it is the only sign");
+    phone.doSend("b1", { advance: false });
+    assert.ok(has(page.clip, "coming") && has(page.clip, "sentout"), "the send's bubble carries the wait, so the ring stops and the paperclip is dimmed");
+    // a press on it does nothing, as on the ring
+    const asked = page.board.urls().length;
+    page.doc.fire("pointerdown", { ...point(), target: page.clip });
+    page.clock.advance(D.HOLD_MS + 100);
+    await settle();
+    assert.equal(page.board.urls().length, asked, "a press on the dimmed paperclip starts nothing");
+    const click = clickEvent(page.clip);
+    page.doc.fire("click", click);
+    assert.deepEqual([click.prevented, click.stopped], [true, true], "and its click is kept from the file picker");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And more.", n: 2 }], done: true } });
+    await settle();
+    assert.ok(!has(page.clip, "coming") && !has(page.clip, "sentout"), "the paperclip is back at full ink once the words have landed");
+    assert.equal(page.clip.getAttribute("aria-label"), "attach a file", "with its own label");
+  });
+});
+
+test("a send with no bubble drawn leaves the ring turning, and a send with nothing waiting stops no ring", async () => {
+  await plainBox(async box => {
+    const { page, end, let: letGo } = await fadingPage(box, "only faint");
+    await letGo();
+    assert.ok(has(page.clip, "coming"));
+    // nothing waits on this card: the call is ignored
+    page.wiring.sentOut({ box: "b9", ta: box });
+    assert.ok(!has(page.clip, "sentout"), "no send waits on that card");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Only faint.", n: 2 }], done: true } });
+    await settle();
+    assert.ok(!has(page.clip, "coming") && !has(page.clip, "sentout"));
+  });
+  // the page says it only once a bubble is drawn: the board's and the phone's source, in both places
+  const tokens = fs.readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
+  assert.match(tokens, /\.clipbtn\.coming\.sentout svg\.recring\{opacity:0; animation:none\}/, "the ring stops and fades");
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8"),
+    /body\.focus \.box\.sel \.clipbtn\.coming\.sentout svg:not\(\.recring\)\{opacity:\.35\}/, "the Mac's paperclip is dimmed as the send square is");
+  assert.match(fs.readFileSync(path.join(__dirname, "..", "m.html"), "utf8"),
+    /\.clipbtn\.coming\.sentout svg:not\(\.recring\)\{opacity:\.35\}/, "the phone's too");
+});
+
 test("the press while files are still on their way is held for them, and the faint words land in the box as ever", async () => {
   await plainBox(async box => {
     box.type("words ");
