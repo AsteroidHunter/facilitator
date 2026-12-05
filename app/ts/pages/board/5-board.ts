@@ -5616,6 +5616,7 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, to?: BoxSeen | null, 
   }
   MB.move = move;
   if (magicPageOn()) magicSwapStart(move, time, land || null);
+  else magicSwapOff();
   move.onfinish = () => {
     if (MB.move !== move) return;
     const waiting = magicSwapLand();
