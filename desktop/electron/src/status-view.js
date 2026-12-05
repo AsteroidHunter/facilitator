@@ -5,7 +5,10 @@
 // whenever the view goes, so it costs nothing once the board is up. an error that is a
 // failure (not a board someone stopped) can carry a report, which the page's "Report to
 // developer" sends from the app itself (failure-report.js): the page asks to see it and
-// to send it, and the report is the one shown with the error, never one from the page
+// to send it, and the report is the one shown with the error, never one from the page.
+// the first-open setup screen is laid over this view while the board starts after it; an
+// error is told to the window (onError) once its page has loaded, so that the setup screen
+// can go and the error is seen
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
 const { PAPER } = require("./pure/window-options");
@@ -18,7 +21,7 @@ const PAGE = app.isPackaged ? path.join(process.resourcesPath, "status.html")
 const PRELOAD = path.join(__dirname, "status", "status-preload.js");
 
 class StatusView {
-  constructor(win, reports = null) {
+  constructor(win, reports = null, onError = () => {}) {
     this.win = win;
     this.view = null;
     this.state = "none";
@@ -27,6 +30,7 @@ class StatusView {
     this.onRetry = null;
     this.report = null;
     this.reports = reports;
+    this.onError = onError;
     this.fit = () => this._fit();
     win.on("resize", this.fit);
     ipcMain.on("facilitator-status-retry", event => {
@@ -74,7 +78,9 @@ class StatusView {
     }
     const query = { state, text, button, code };
     if (this.report && this.reports) query.report = "1";
-    return this.view.webContents.loadFile(PAGE, { query }).catch(() => {});
+    const loaded = this.view.webContents.loadFile(PAGE, { query }).catch(() => {});
+    if (state === "error") loaded.then(() => this.onError());
+    return loaded;
   }
 
   hide() {
