@@ -71,7 +71,7 @@ class Staging(unittest.TestCase):
 
     def test_files_go_through_a_draft_and_back_unchanged_and_the_draft_is_deleted(self):
         gh = FakeGh()
-        rid = st.create("o/r", "abc", "staging-42", gh=gh)
+        rid = st.create("o/r", "staging-42", gh=gh)
         self.assertTrue(gh.releases[rid]["draft"])
         (self.dir / "a.zip").write_bytes(b"\x00zip\xff" * 1000)
         (self.dir / "b.json").write_text("{}")
@@ -82,13 +82,19 @@ class Staging(unittest.TestCase):
         st.delete("o/r", rid, gh=gh)
         self.assertNotIn(rid, gh.releases)
 
+    def test_no_commit_is_named_for_the_draft(self):
+        gh = FakeGh()
+        st.create("o/r", "staging-42", gh=gh)
+        sent = " ".join(" ".join(call) for call in gh.calls)
+        self.assertNotIn("target_commitish", sent)
+
     def test_a_name_that_is_not_staging_is_refused(self):
         with self.assertRaises(st.Stop):
-            st.create("o/r", "abc", "v1.0.0", gh=FakeGh())
+            st.create("o/r", "v1.0.0", gh=FakeGh())
 
     def test_an_answer_that_is_not_a_draft_is_refused(self):
         with self.assertRaises(st.Stop):
-            st.create("o/r", "abc", "staging-1", gh=FakeGh(makes_draft=False))
+            st.create("o/r", "staging-1", gh=FakeGh(makes_draft=False))
 
     def test_a_published_or_other_release_is_never_touched(self):
         gh = FakeGh()

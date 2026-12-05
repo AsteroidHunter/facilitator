@@ -1394,6 +1394,9 @@
   }
   body.focus .box.sel .clipbtn:is(.rec, .coming) svg:not(.recring){opacity:0}
   body.focus .box.sel .clipbtn.rec::after{opacity:1}
+  /* a send pressed while the last words are coming: the ring has stopped (card-tokens.css) and
+     the paperclip comes back dimmed, as the send square's disabled look, until they land */
+  body.focus .box.sel .clipbtn.coming.sentout svg:not(.recring){opacity:.35}
   @media (prefers-reduced-motion: reduce){ body.focus .box.sel .clipbtn svg:not(.recring), body.focus .box.sel .clipbtn::after{transition:none} }
   /* the picker itself, out of the layout the way the chat bar keeps its own: it
      is display:none, so it is not a flex item and takes no room in the bar */
@@ -4975,7 +4978,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.315</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.318</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -8610,7 +8613,9 @@ async function doSend(id, opts){
     const urls = el.trayItems.filter(it => it.state === "done").map(it => it.url);
     const held = wordsHeldTake(el.ta, typed => [typed, ...urls].filter(Boolean).join("\n"));
     const grey = dictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey, dictation.pending(to));
+    // its own last words are still coming, not only an earlier send's it waits behind
+    const coming = dictation.pending(to);
+    const press = wordsHeldMessage(held, grey, coming);
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const followView = captureSentView(id);
@@ -8633,6 +8638,10 @@ async function doSend(id, opts){
       press.dictated, { viaFrom: press.from });
     composeMark(item);   // no words, taken back or refused, it steps the line back
     item.held = true;   // not tried until its last words are in
+    if (coming && /\S/.test(press.text)){
+      item.late = true;   // its bubble says so (Transcribing, sentSign)
+      dictation.sentOut(to);   // and the record button's ring stops, the paperclip dimmed until they land
+    }
     motion?.play();
     if (came !== null) finish(came);
     return;
@@ -14003,7 +14012,8 @@ function renderMiniCards(state){
         if (!late && dictation && dictation.waits(to)){
           const held = wordsHeldTake(ta, typed => typed);
           const grey = dictation.heard(to);   // before wait, which takes the faint words
-          const press = wordsHeldMessage(held, grey, dictation.pending(to));
+          const coming = dictation.pending(to);   // its own last words, not only an earlier send's
+          const press = wordsHeldMessage(held, grey, coming);
           // the section the card stands in at the press, to tell if it was moved while the send waited
           const place = sectionShown(b.id);
           const stands = miniEls[b.id];
@@ -14022,6 +14032,10 @@ function renderMiniCards(state){
                 "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
               composeMark(item);   // no words, taken back or refused, it steps the line back
               item.held = true;   // not tried until its last words are in
+              if (coming && /\S/.test(press.text)){
+                item.late = true;   // its bubble says so (Transcribing, sentSign)
+                dictation.sentOut(to);
+              }
               motion?.play();
               if (came !== null) finish(came);
             }
