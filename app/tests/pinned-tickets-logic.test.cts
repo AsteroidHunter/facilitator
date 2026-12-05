@@ -183,14 +183,17 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
     assert.match(html, /#tikpins\{display:none\}/, "with no pin the list is as it was: the strip takes no room");
   });
 
-  test(`${name}: the gap from the names to the strip and the gap from the strip to the list are the one size, 2.5 of a ticket gap`, () => {
+  test(`${name}: the gap from the names to the strip is 2.5 of a ticket gap, and the list's top edge stands where it did under the strip`, () => {
     assert.match(html, /--pins-sep:calc\(var\(--tik-gap\) \* 2\.5\)/);
     const list = rule(html, "  #tiklist.pins{");
     // the strip starts a gap under the names' baseline: the names' foot is 8 under it, the holder's own gap and the
-    // strip's air stand between, and nothing else is counted, so changing --pins-sep moves both gaps alike
+    // strip's air stand between, and nothing else is counted, so changing --pins-sep moves the strip alike
     assert.match(list, /margin-top:calc\(var\(--pins-sep\) - 15(px| \* var\(--u\)) - var\(--pins-air\)\)/);
+    // the list's top edge, where its fade begins, stands --pins-fade under the strip's last row: --pins-sep less the
+    // sections' own top padding, which is what it was before the gap under the strip was set apart (20261204)
+    assert.match(list, /--pins-fade:calc\(var\(--pins-sep\) - var\(--edge-drawn\) - (10 \* var\(--u\)|var\(--ch\)\*0\.012)\);/);
     const strip = rule(html, "  #tikpins.on{");
-    assert.match(strip, /margin-bottom:calc\(var\(--pins-sep\) - var\(--pane-top\) - var\(--pins-air\)( - 1px)?\)/, "the list starts a gap under the strip's last row");
+    assert.match(strip, /margin-bottom:calc\(var\(--pins-fade\) - var\(--pins-air\)( - 1px)? - var\(--pins-up\)\)/, "the list starts where its fade did");
     // the row that is open rises a pixel, which the two gaps take back
     assert.match(html, /#tiklist\.pins:has\(> #tikpins > \.trow\.on:first-child\)\{margin-top:calc\(var\(--pins-sep\) - 14(px| \* var\(--u\)) - var\(--pins-air\)\)\}/);
     assert.match(html, /#tikpins > \.trow\.on:last-child\{margin-bottom:-1px\}/);

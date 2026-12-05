@@ -91,8 +91,10 @@ test("the card goes down 55% of the screen and the box comes in, both on the one
   assert.match(box, /--list-share:\.9;/, "the box is not nine tenths of the space");
   assert.match(box, /left:calc\(var\(--pg-l\) \+ \(100% - var\(--pg-l\) - var\(--pg-r\)\) \* \(1 - var\(--list-share\)\) \/ 2\);/);
   assert.match(box, /width:calc\(\(100% - var\(--pg-l\) - var\(--pg-r\)\) \* var\(--list-share\)\);/);
-  assert.match(box, /top:calc\(var\(--list-room, 0px\) \+ var\(--pg-t\) \+ var\(--list-room, 0px\) \* \(1 - var\(--list-share\)\) \/ 2\);/);
-  assert.match(box, /height:calc\(var\(--list-room, 0px\) \* var\(--list-share\)\);/);
+  // the room the pinned strip adds (--list-extra, 0 with no pin) the box takes whole, below, and the window is laid
+  // a room and six tenths above the page with the box that much lower in it
+  assert.match(box, /top:calc\(1\.6 \* var\(--list-room, 0px\) \+ var\(--pg-t\) \+ \(var\(--list-room, 0px\) - var\(--list-extra, 0px\)\) \* \(1 - var\(--list-share\)\) \/ 2\);/);
+  assert.match(box, /height:calc\(\(var\(--list-room, 0px\) - var\(--list-extra, 0px\)\) \* var\(--list-share\) \+ var\(--list-extra, 0px\)\);/);
   assert.doesNotMatch(box, /box-shadow:\s*[^n;]|background:\s*(?!transparent)/, "the box paints something of its own");
   // the window the box is seen through: under the card, clipping, its foot on the card's top edge
   const win = rulesFor(/^#tikwin$/).map(r => r.body).join(";");
@@ -104,7 +106,7 @@ test("the card goes down 55% of the screen and the box comes in, both on the one
   assert.match(rulesFor(/^#dockbed$/).map(r => r.body).join(";"), /z-index:1;/, "the row's bed is not level with the card");
   assert.match(win, /overflow:clip/, "the window does not clip the box");
   assert.match(win, /pointer-events:none/, "the window takes a touch");
-  assert.match(win, /top:calc\(-1 \* var\(--list-room, 0px\)\);[\s\S]*height:calc\(var\(--pg-t\) \+ var\(--list-room, 0px\)\)/,
+  assert.match(win, /top:calc\(-1\.6 \* var\(--list-room, 0px\)\);[\s\S]*height:calc\(var\(--pg-t\) \+ 1\.6 \* var\(--list-room, 0px\)\)/,
     "the window does not end at the card's resting top");
   assert.match(win, /transform:translate3d\(0, calc\(var\(--list-v\) \* var\(--list-drop, 0px\)\), 0\)/,
     "the window's foot does not go down with the card");
