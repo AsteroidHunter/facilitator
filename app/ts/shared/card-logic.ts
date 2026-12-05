@@ -13730,6 +13730,19 @@ function textSizeStop(value: string | null | undefined){
 function textSizeScale(stop: number){
   return TEXT_SIZE_STOPS[textSizeStop(String(stop)) - 1];
 }
+// the stop a phone starts on when its person has never picked one: the screen's portrait
+// width (the smaller side, so turning the phone changes nothing) under 408 CSS px is a
+// smaller phone and starts at 110 percent (stop 5), 408 and wider is a larger phone and
+// starts at 120 percent (stop 6). A screen wider than a phone (500 px and over: a tablet,
+// a Mac) keeps today's size, so the Mac's narrow view is not touched
+const TEXT_SIZE_PHONE_LINE = 408;
+const TEXT_SIZE_PHONE_WIDEST = 500;
+function textSizePhoneStart(win: Window = window){
+  let width = 0;
+  try { width = Math.min(win.screen.width, win.screen.height); } catch (_) {}
+  if (!(width > 0) || width >= TEXT_SIZE_PHONE_WIDEST) return TEXT_SIZE_MIDDLE;
+  return width < TEXT_SIZE_PHONE_LINE ? 5 : 6;
+}
 // the page wears a stop: --ts on the root. a change made once the page is up also
 // measures again what is laid out from the words' size: a title is fitted to its
 // two lines from the size it has, and the rest listens for a resize
@@ -13746,12 +13759,20 @@ function textSizeApply(stop: number, again: boolean, win: Window = window){
 // Home and End with one focused; a finger that goes up or down is the page scrolling
 // and leaves the choice where it was. a choice is kept and worn at once, and a change
 // made by another page of this origin is worn here as it is made
-function textSizeStart(control: HTMLElement | null, win: Window = window){
+// fallback is the stop a device that has never picked one starts on (today's size when
+// none is given). A pick is kept as its own number, today's size included, whenever
+// the fallback is another stop, so a pick of 100 percent is not taken for no pick
+function textSizeStart(control: HTMLElement | null, win: Window = window, fallback: number = TEXT_SIZE_MIDDLE){
   let store: Storage | null = null;
   try { store = win.localStorage; } catch (_) {}
-  const read = () => { try { return textSizeStop(store && store.getItem(TEXT_SIZE_KEY)); } catch (_) { return TEXT_SIZE_MIDDLE; } };
+  const read = () => {
+    try {
+      const kept = store && store.getItem(TEXT_SIZE_KEY);
+      return typeof kept === "string" && /^[1-7]$/.test(kept) ? Number(kept) : fallback;
+    } catch (_) { return fallback; }
+  };
   const buttons: HTMLButtonElement[] = [];
-  let stop = TEXT_SIZE_MIDDLE;
+  let stop = fallback;
   const show = (next: number) => {
     stop = next;
     buttons.forEach((button, i) => {
@@ -13767,7 +13788,7 @@ function textSizeStart(control: HTMLElement | null, win: Window = window){
     const next = Math.min(TEXT_SIZE_STOPS.length, Math.max(1, Math.round(asked)));
     if (!(next >= 1) || next === stop) return;
     try {
-      if (next === TEXT_SIZE_MIDDLE) store!.removeItem(TEXT_SIZE_KEY);
+      if (next === TEXT_SIZE_MIDDLE && fallback === TEXT_SIZE_MIDDLE) store!.removeItem(TEXT_SIZE_KEY);
       else store!.setItem(TEXT_SIZE_KEY, String(next));
     } catch (_) {}
     wear(next, true);
