@@ -39,7 +39,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1]
 FILES = ("server.py", "bridge_auth.py", "bridge_gate.py", "m-gate.html", "m-splash.js", "index.html",
          "home-widgets.css", "home-widgets.js", "board-settings.js", "mac-phone-view.js", "magic-box.js",
-         "data_folder.py")
+         "data_folder.py", "mac_tools.py")
 REAL_PORTS = (8877, 8878)
 SECRET = "wombatfeather"   # a word that must never reach the log
 try:
@@ -83,9 +83,9 @@ class Sandbox:
             (self.fake / name).write_text(json.dumps(value))
         self.config = config
         (self.data / "profile.json").write_text(json.dumps(
-            {"name": "Sandbox Owner", "email": None, "email_yes": False, "work": None, "time_zone": None}))
+            {"name": "Sandbox Person", "email": None, "email_yes": False, "work": None, "time_zone": None}))
         (self.data / "seed.json").write_text(json.dumps({"title": "sandbox board", "items": [
-            {"id": "1", "bucket": "meta", "title": "Seeded fence card", "owner": "facilitator"}]}))
+            {"id": "1", "bucket": "meta", "title": "Seeded fence card", "project": "facilitator"}]}))
         self.child = None
         test.addCleanup(self.stop)
 
@@ -142,9 +142,9 @@ class Sandbox:
             self.output.close()
             self.child = None
 
-    def _ask(self, method: str, path: str, body: str | None = None):
+    def _ask(self, method: str, path: str, body: str | None = None, headers: dict | None = None):
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method,
-                                         data=None if body is None else body.encode())
+                                         data=None if body is None else body.encode(), headers=headers or {})
         try:
             with urllib.request.urlopen(request, timeout=10) as answer:
                 return answer.status, json.loads(answer.read() or b"null")
@@ -155,10 +155,14 @@ class Sandbox:
     def get(self, path: str):
         return self._ask("GET", path)
 
-    def post(self, path: str, body: str = ""):
-        status, answer = self._ask("POST", path, body)
+    def post(self, path: str, body: str = "", headers: dict | None = None):
+        status, answer = self._ask("POST", path, body, headers)
         assert status == 200, (path, status, answer)
         return answer
+
+    def page(self):
+        """The headers the board's own page sends, which the can that deletes for good asks for."""
+        return {"Origin": f"http://127.0.0.1:{self.port}", "Sec-Fetch-Site": "same-origin"}
 
     def search(self, **params):
         status, answer = self.get("/search?" + urllib.parse.urlencode(params))
@@ -190,7 +194,7 @@ class Board(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(index.stat().st_mode), 0o600)
         self.assertEqual(box.ids(q="fence"), ["1"])
 
-        made = box.post("/create?owner=facilitator", "Gutter repair")["id"]
+        made = box.post("/create?project=facilitator", "Gutter repair")["id"]
         box.post(f"/send?box={made}", f"the downpipe leaks near the {SECRET}")
         box.until(lambda: box.ids(q="downpipe") == [made])
         hit = box.search(q=SECRET)["results"][0]
@@ -215,6 +219,14 @@ class Board(unittest.TestCase):
         status, refused = box.get("/search?section=" + SECRET)
         self.assertEqual(status, 400)
         self.assertNotIn(SECRET, refused["error"])
+
+        # deleted for good from the Bin, the card leaves the index as it does after 30 days
+        box.post(f"/bin?box={made}")
+        box.until(lambda: box.ids(q="downpipe", section="bin") == [made])
+        box.post(f"/bin/delete?box={made}", headers=box.page())
+        box.until(lambda: box.ids(q="downpipe", section="bin") == [])
+        self.assertEqual(box.ids(q="downpipe"), [])
+        self.assertEqual(box.ids(q="fence"), ["1"], "the other card is still found")
 
         box.stop()
         logged = "".join(p.read_text(errors="replace") for p in box.logs.iterdir() if p.is_file())
@@ -247,11 +259,34 @@ class Board(unittest.TestCase):
         self.assertEqual([r["card"] for r in answer["results"]], ["1"])
         self.assertEqual(box.search(q="fence")["mode"], "keyword")
 
+    def test_ticket_rows_are_never_indexed(self):
+        """The board's headless tickets write rows under ids of their own (kinds ticket, ticket.event, ticket.time,
+        ticket.merge): the index reads rows of cards, so none of a ticket's words is found and no card is made of one."""
+        box = Sandbox(self)
+        box.start()
+        box.until(lambda: box.get("/search/status")[1].get("ready"))
+        omni = box.post("/create?project=facilitator", "omni ticket")["id"]
+        box.post(f"/send?box={omni}", "the first request on the ticket")
+        ticket = box.post("/headless?project=facilitator&kind=wombathandoff&op=op-ticket-search-01")["id"]
+        box.post("/live-work?project=facilitator", json.dumps(
+            {"run": "9f2c4e1a7b3d5f60", "seq": 1, "cards": [ticket], "turns": [ticket], "events": [
+                {"n": 1, "card": ticket, "what": "worker", "state": "started", "id": "wombatworker"}]}))
+        box.post("/live-work?project=facilitator", json.dumps({"run": "9f2c4e1a7b3d5f60", "seq": 2, "cards": []}))
+        status, said = box.get(f"/thread?box={ticket}")
+        self.assertEqual(status, 200, said)
+        self.assertEqual({m["kind"] for m in said["messages"]}, {"ticket", "ticket.event", "ticket.time"})
+        # a word written after the ticket rows is found, which says the index has read past them
+        box.post(f"/send?box={omni}", "the second request mentions marmotword")
+        box.until(lambda: box.ids(q="marmotword") == [omni])
+        for word in ("wombathandoff", "wombatworker", "wombat", ticket):
+            self.assertEqual(box.ids(q=word), [], word)
+        self.assertEqual(box.get("/search/status")[1]["cards"], 2, "a ticket was indexed as a card")
+
     @unittest.skipUnless(HAS_NUMPY, "numpy is not installed in this Python")
     def test_the_fake_model_searches_by_meaning_through_the_route(self):
         box = Sandbox(self, config={"embedder": "fake", "dims": 512})
         box.start()
-        made = box.post("/create?owner=facilitator", "Weekend errands")["id"]
+        made = box.post("/create?project=facilitator", "Weekend errands")["id"]
         box.post(f"/send?box={made}", "my car broke down on the motorway")
 
         def embedded():

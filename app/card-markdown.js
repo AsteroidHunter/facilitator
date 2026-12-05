@@ -13,6 +13,8 @@
 
   const COPY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
   const COPIED_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 10 18.5 20 6"/></svg>';
+  // the download button on a picture: an arrow down onto a line, drawn like the copy icon
+  const DOWNLOAD_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/></svg>';
   const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   const MAX_BLOCK_DEPTH = 32;
 
@@ -26,6 +28,8 @@
     opus: ["audio", "audio/ogg"], weba: ["audio", "audio/webm"],
     pdf: ["document", "application/pdf"], doc: ["document", "application/msword"],
     docx: ["document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+    txt: ["document", "text/plain"], log: ["document", "text/plain"], md: ["document", "text/markdown"],
+    csv: ["document", "text/csv"], json: ["document", "application/json"],
   });
   const ATTACHMENT_ACCEPT = Object.keys(ATTACHMENT_TYPES).map(ext => "." + ext).join(",") +
     "," + [...new Set(Object.values(ATTACHMENT_TYPES).map(info => info[1]))].join(",");
@@ -46,7 +50,7 @@
       const ext = Object.keys(ATTACHMENT_TYPES).find(ext => ATTACHMENT_TYPES[ext][1] === type);
       if (ext) { name += "." + ext; info = attachmentInfo(name); }
     }
-    const error = !info ? "Unsupported file type. Choose an image, video, audio, PDF or Word file." :
+    const error = !info ? "Unsupported file type. Choose an image, video, audio, PDF, Word or text file (.log, .txt, .md, .csv, .json)." :
       file.size > MAX_ATTACHMENT_SIZE ? "File is too large. The limit is 100 MiB per file." :
       file.size === 0 ? "The file is empty." : "";
     return { ...info, name, error };
@@ -103,6 +107,22 @@
     }
   }
 
+  // The button that saves the picture before it. name: the file name it saves
+  // under, for a picture whose address has none (a box's picture).
+  function downloadButton(name) {
+    return '<button type="button" class="dlbtn" aria-label="download image" data-tip="Download Image"' +
+      (name ? ' data-name="' + escapeAttribute(name.slice(0, 80)) + '"' : "") + ">" + DOWNLOAD_ICON + "</button>";
+  }
+
+  // A picture is drawn as itself in a wrapper that is exactly its box, with the
+  // button that saves it at the box's top right corner (the copy button of a code
+  // block, in the same style). A picture that is the label of a link is drawn
+  // bare: a press on a button inside a link would be the link's.
+  function pictureHTML(href, alt) {
+    const picture = '<img class="shot" src="' + href + '" alt="' + escapeAttribute(alt) + '">';
+    return inLink ? picture : '<span class="shotwrap">' + picture + downloadButton() + "</span>";
+  }
+
   function renderAttachment(raw, alt = "", imageSyntax = false) {
     const target = safeImageTarget(raw);
     if (!target) return escapeHTML(raw);
@@ -111,10 +131,10 @@
     catch (_) { name = target.split(/[?#]/)[0].split("/").pop(); }
     const info = attachmentInfo(name);
     const href = escapeAttribute(target);
-    if (info?.kind === "image" || (!info && imageSyntax)) return '<img class="shot" src="' + href + '" alt="' + escapeAttribute(alt) + '">';
+    if (info?.kind === "image" || (!info && imageSyntax)) return pictureHTML(href, alt);
     const label = escapeHTML(name.replace(/^\d{13,19}-/, ""));
     if (!info) return '<a href="' + href + '" target="_blank" rel="noopener">' + label + '</a>';
-    // No Open and Download links under the name: the owner found them not
+    // No Open and Download links under the name: the person found them not
     // needed. A player is the way into audio and video; a document's own name
     // is its link, as any other uploaded file's is.
     if (info.kind !== "audio" && info.kind !== "video")
@@ -156,10 +176,33 @@
     return { escaped, nextBracket, parenClose };
   }
 
-  function closingDelimiter(text, delimiter, from, structure) {
+  // CommonMark's flanking rules for an emphasis marker, read off the whole run
+  // of that marker the position stands in: a run opens only with no space after
+  // it and closes only with no space before it (a mark beside it asks for a
+  // space or a mark on its other side), so a star with a space on its inner
+  // side ("2 * 3 * 4", "** a **") is the character it was typed as, as the
+  // composer draws it
+  const PUNCTUATION = /[\p{P}\p{S}]/u;
+  function flanking(text, at, structure) {
+    const marker = text[at];
+    let from = at, to = at;
+    while (from > 0 && text[from - 1] === marker && !structure.escaped[from - 1]) from--;
+    while (to < text.length && text[to] === marker) to++;
+    const before = from > 0 ? text[from - 1] : " ", after = to < text.length ? text[to] : " ";
+    const spaceBefore = /\s/.test(before), spaceAfter = /\s/.test(after);
+    const markBefore = PUNCTUATION.test(before), markAfter = PUNCTUATION.test(after);
+    return {
+      left: !spaceAfter && (!markAfter || spaceBefore || markBefore),
+      right: !spaceBefore && (!markBefore || spaceAfter || markAfter),
+    };
+  }
+
+  function closingDelimiter(text, delimiter, from, structure,
+                            emphasis) {
     let at = text.indexOf(delimiter, from);
     while (at >= 0) {
-      if (!structure.escaped[at] && text.slice(from, at).trim()) return at;
+      if (!structure.escaped[at] && text.slice(from, at).trim() &&
+          (!emphasis || flanking(text, at, structure).right)) return at;
       at = text.indexOf(delimiter, at + delimiter.length);
     }
     return -1;
@@ -207,6 +250,8 @@
     return at === 0 || /[\s(\[{<"'\u2018\u201c]/.test(text[at - 1]);
   }
 
+  const AUTOLINK = /<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*)>/iy;
+
   function bareToken(text, start) {
     let end = start;
     while (end < text.length && !/[\s<>]/.test(text[end])) end++;
@@ -215,8 +260,49 @@
     return { ...trimmed, end: end - trimmed.trailing.length };
   }
 
+  // How many link labels deep the words being drawn are
+  let inLink = 0;
+  // The cards a message or a reply names by [[title]]: {title: card id}, as the
+  // board found them when the words were written (server.py, cards named in
+  // messages). render() holds them for the one call it makes. A title with no
+  // entry is the characters it was typed as, and so is every [[ ]] when there
+  // are none, which is what an older board sends. A title whose id is "" is one
+  // no card has yet, drawn fainter and as no link. A function stands for the refs
+  // where they are not known yet (a page's own send, before the board has saved
+  // it): it is asked the id of each title the words write out, and answers null for
+  // a title that is not to be drawn as one, "" for one no card has yet.
+  let cardRefs = null;
+  // What a title drawn as a link reads: render() is handed, beside the refs, what
+  // answers the title the card has now, by its id, so a card renamed since the
+  // words were written reads by its new name (card-logic.js, cardTitleNow). The
+  // title as typed is drawn when none is handed, and when it answers no title: a
+  // card in the Bin or deleted. A waiting title is always drawn as typed.
+  let cardTitles = null;
+  const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
+  // The word and two colons that make a title a trajectory one: continues::, split from::,
+  // merged into:: or asks for::, with any spaces after them, in any case, and not after a letter
+  // or a digit (server.py, cards named in messages). When the title behind it is drawn
+  // as a card link, or as a waiting one, the word and the colons are not drawn as typed: the
+  // title is drawn in one short line in parentheses saying what was done, "(Continued from
+  // Title.)", "(Split from Title.)" or "(Merged into Title.)", or in italics with no
+  // parentheses for asks for::, "Asks for Title.", the title being the same link or the
+  // same faint title as anywhere else. When it is not (no refs, a
+  // title no card is named by, code), the characters stay as typed. new:: before a title, which
+  // marks a card still to be made, is read and left out: the title stands as any other does.
+  const CARD_FORM = /(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*(?=\[\[)/iy;
+  // what is drawn before and after the title, by the form's first letter
+  const CARD_FORM_SAID = {
+    a: ["<em>Asks for ", ".</em>"], c: ["(Continued from ", ".)"], s: ["(Split from ", ".)"], m: ["(Merged into ", ".)"],
+  };
+  const WORD_BEFORE = /[\p{L}\p{N}]$/u;
+
   function plainAlt(label) {
     return label.replace(/\\([\\`*_[\]{}()#+\-.!~|])/g, "$1").replace(/[`*_~]/g, "");
+  }
+
+  function linkLabel(label, depth) {
+    inLink++;
+    try { return renderInline(label, depth); } finally { inLink--; }
   }
 
   function renderInline(source, depth) {
@@ -252,15 +338,69 @@
         continue;
       }
 
+      // a card named by its title: the title drawn as a link to the card the
+      // board found for it, with the card's id on it for the page to open. a title
+      // written directly after continues::, split from::, merged into:: or asks for:: is the
+      // same link, drawn in a short line saying what was done (in parentheses, or in italics
+      // for asks for::); after new:: it is
+      // the same link, drawn without the word and the colons
+      if (cardRefs && (text[i] === "[" && text[i + 1] === "[" || /[aAcCsSmMnN]/.test(text[i]))) {
+        let at = i;
+        let opening = "";
+        let closing = "";
+        if (text[i] !== "[") {
+          CARD_FORM.lastIndex = i;
+          const form = !WORD_BEFORE.test(text.slice(Math.max(0, i - 2), i)) ? CARD_FORM.exec(text) : null;
+          if (form) {
+            at = i + form[0].length;
+            const said = CARD_FORM_SAID[form[1][0].toLowerCase()];
+            if (said) [opening, closing] = said;
+          }
+        }
+        if (text[at] === "[" && text[at + 1] === "[") {
+          CARD_LINK.lastIndex = at;
+          const named = CARD_LINK.exec(text);
+          const card = !named ? null : typeof cardRefs === "function" ? cardRefs(named[1]) :
+            Object.hasOwn(cardRefs, named[1]) ? cardRefs[named[1]] : null;
+          if (named && card) {
+            const now = cardTitles ? cardTitles(card) : null;
+            html += opening + '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
+                    escapeHTML(typeof now === "string" && now ? now : named[1]) + "</span>" + closing;
+            i = at + named[0].length;
+            continue;
+          }
+          // a title no card has yet: the title drawn fainter, as no link and with nothing to open
+          if (named && card === "") {
+            html += opening + '<span class="cardwait">' + escapeHTML(named[1]) + "</span>" + closing;
+            i = at + named[0].length;
+            continue;
+          }
+        }
+      }
+
       const link = text[i] === "[" ? bracketTarget(text, i, false, structure) : null;
       if (link) {
         const target = safeLinkTarget(link.target);
         html += target
           ? '<a href="' + escapeAttribute(target) + '" target="_blank" rel="noopener">' +
-            renderInline(link.label, (depth || 0) + 1) + "</a>"
+            linkLabel(link.label, (depth || 0) + 1) + "</a>"
           : escapeHTML(link.raw);
         i = link.end;
         continue;
+      }
+
+      // an address in angle brackets is a link drawn without its brackets
+      // (a CommonMark autolink), for an address the card links at all
+      if (text[i] === "<" && !structure.escaped[i]) {
+        AUTOLINK.lastIndex = i;
+        const auto = AUTOLINK.exec(text);
+        const target = auto && safeLinkTarget(auto[1]);
+        if (auto && target) {
+          html += '<a href="' + escapeAttribute(target) + '" target="_blank" rel="noopener">' +
+                  escapeHTML(auto[1]) + "</a>";
+          i += auto[0].length;
+          continue;
+        }
       }
 
       if (inlineBoundary(text, i) && /^https?:\/\//i.test(text.slice(i))) {
@@ -290,9 +430,10 @@
       // to render as. Nothing new is accepted here that was not accepted
       // before; the run is only cut in the right place. A triple with no
       // closing triple falls through to the pair below exactly as it did.
-      const both = text.startsWith("***", i) ? "***" : text.startsWith("___", i) ? "___" : null;
+      const opens = (text[i] === "*" || text[i] === "_") && flanking(text, i, structure).left;
+      const both = !opens ? null : text.startsWith("***", i) ? "***" : text.startsWith("___", i) ? "___" : null;
       if (both) {
-        const close = closingDelimiter(text, both, i + 3, structure);
+        const close = closingDelimiter(text, both, i + 3, structure, true);
         if (close >= 0) {
           html += "<em><b>" + renderInline(text.slice(i + 3, close), (depth || 0) + 1) + "</b></em>";
           i = close + 3;
@@ -300,9 +441,9 @@
         }
       }
 
-      const strong = text.startsWith("**", i) ? "**" : text.startsWith("__", i) ? "__" : null;
+      const strong = !opens ? null : text.startsWith("**", i) ? "**" : text.startsWith("__", i) ? "__" : null;
       if (strong) {
-        const close = closingDelimiter(text, strong, i + 2, structure);
+        const close = closingDelimiter(text, strong, i + 2, structure, true);
         if (close >= 0) {
           html += "<b>" + renderInline(text.slice(i + 2, close), (depth || 0) + 1) + "</b>";
           i = close + 2;
@@ -319,10 +460,10 @@
         }
       }
 
-      if (text[i] === "*" || text[i] === "_") {
+      if (opens) {
         const marker = text[i];
         const wordUnderscore = marker === "_" && i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]);
-        const close = wordUnderscore ? -1 : closingDelimiter(text, marker, i + 1, structure);
+        const close = wordUnderscore ? -1 : closingDelimiter(text, marker, i + 1, structure, true);
         if (close >= 0 && !(marker === "_" && /[\p{L}\p{N}]/u.test(text[close + 1] || ""))) {
           html += "<em>" + renderInline(text.slice(i + 1, close), (depth || 0) + 1) + "</em>";
           i = close + 1;
@@ -336,8 +477,11 @@
     return html;
   }
 
+  // A backtick fence's label cannot hold a backtick (CommonMark), so a line
+  // like "```code``` x" is a code span in a paragraph and not a fence
   function fenceStart(line) {
-    return /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    return fence && fence[1][0] === "`" && fence[2].includes("`") ? null : fence;
   }
 
   function headingStart(line) {
@@ -468,9 +612,107 @@
     return navigator.clipboard.writeText(code ? code.textContent : "").then(shown, selected);
   }
 
+  // ---- saving a picture ----------------------------------------------------
+  // The name a picture is saved under: its own file name from its address, less
+  // the number the board put in front of it when it was uploaded, or the name
+  // its button was given (a box's picture has no file name of its own, so its
+  // button carries the box's title). A name with no picture extension gets the
+  // one its type has, and a name that comes to nothing is "picture".
+  function pictureName(src, given, type) {
+    let name = given || "";
+    if (!name) {
+      const last = src.split(/[?#]/)[0].split("/").pop() || "";
+      try { name = decodeURIComponent(last); } catch (_) { name = last; }
+      name = name.replace(/^\d{13,19}-/, "");
+    }
+    name = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
+    if (!name) name = "picture";
+    if (attachmentInfo(name)?.kind !== "image") {
+      const ext = Object.keys(ATTACHMENT_TYPES).find(e => ATTACHMENT_TYPES[e][0] === "image" && ATTACHMENT_TYPES[e][1] === type);
+      name += "." + (ext || "png");
+    }
+    return name;
+  }
+
+  // The picture a button saves is the one right before it. Its bytes are fetched
+  // once, from the board's own address, and kept for the last few pictures, so
+  // that a press (or the touch that comes just before it) finds them ready: the
+  // share sheet of a phone's installed app opens only inside the press.
+  const pictureEntries = new Map();
+  function pictureEntry(button) {
+    const img = button.previousElementSibling;
+    if (!img || img.tagName !== "IMG") return null;
+    const src = img.currentSrc || img.src;
+    let entry = pictureEntries.get(src);
+    if (!entry) {
+      const made = { file: null, src };
+      made.done = fetch(src).then(response => {
+        if (!response.ok) throw new Error("the picture did not come: " + response.status);
+        return response.blob();
+      }).then(blob => {
+        const name = pictureName(src, (button).dataset.name, blob.type);
+        const type = blob.type || attachmentInfo(name)?.type || "image/png";
+        return (made.file = new File([blob], name, { type }));
+      });
+      made.done.catch(() => { if (pictureEntries.get(src) === made) pictureEntries.delete(src); });
+      pictureEntries.set(src, made);
+      while (pictureEntries.size > 3) pictureEntries.delete(pictureEntries.keys().next().value);
+      entry = made;
+    }
+    return entry;
+  }
+  function warmPicture(button) { pictureEntry(button); }
+
+  // A file saved as a download: a link of its own with the file's name, clicked
+  // past the board's link guard (clickDownload, card-logic.js) where there is one.
+  function saveFile(file, href, name) {
+    const url = file ? URL.createObjectURL(file) : href;
+    const link = document.createElement("a");
+    link.href = url; link.download = name; link.style.display = "none";
+    const guarded = (globalThis).clickDownload;
+    if (guarded) guarded(link);
+    else { document.body.appendChild(link); link.click(); link.remove(); }
+    if (file) setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  // A press on a picture's download button saves the picture under its own
+  // file name and shows a tick for a moment where the icon was. On the Mac, and
+  // in a phone's browser, that is a download. A phone's installed app cannot
+  // download (WebKit bug 290847: a download link there leaves the app on a
+  // page it cannot leave), so it opens the share sheet with the file, whose
+  // Save Image and Save to Files keep it.
+  function downloadPicture(button) {
+    const entry = pictureEntry(button);
+    if (!entry) return Promise.resolve();
+    const shown = () => {
+      button.innerHTML = COPIED_ICON;
+      setTimeout(() => { button.innerHTML = DOWNLOAD_ICON; }, 1200);
+    };
+    const nav = navigator;
+    const installed = nav.standalone === true;
+    const keep = (file) => {
+      if (installed && typeof nav.canShare === "function" && nav.canShare({ files: [file] }))
+        return nav.share({ files: [file] }).then(shown, (error) => {
+          if (error && error.name !== "AbortError") throw error;
+        });
+      saveFile(file, "", file.name);
+      shown();
+      return Promise.resolve();
+    };
+    // the picture could not be fetched: the browser is asked for it by its address
+    const direct = () => {
+      if (installed) return;
+      saveFile(null, entry.src, pictureName(entry.src, (button).dataset.name, ""));
+      shown();
+    };
+    // ready already: shared inside the press itself
+    if (entry.file) return keep(entry.file).catch(() => {});
+    return entry.done.then(keep, direct).catch(() => {});
+  }
+
   function imageGrid(lines) {
     const rendered = lines.map(line => renderInline(line, 0));
-    const image = /<img class="shot"[^>]*>/g;
+    const image = /<span class="shotwrap"><img class="shot"[^>]*><button[^>]*>.*?<\/button><\/span>|<img class="shot"[^>]*>/g;
     let total = 0;
     for (const line of rendered) {
       const matches = line.match(image) || [];
@@ -485,9 +727,17 @@
     }).join("");
   }
 
-  function compactListItem(html) {
+  // An item of one paragraph is drawn without the paragraph. So are an item's
+  // words with a list right under them when no blank line stands in the item
+  // (a tight item, as CommonMark draws one): a paragraph's margin would open a
+  // gap between the words and the list nested under them.
+  function compactListItem(html, tight) {
     if (html.startsWith("<p>") && html.endsWith("</p>") && html.indexOf("</p>") === html.length - 4) {
       return html.slice(3, -4);
+    }
+    const end = html.indexOf("</p>");
+    if (tight && html.startsWith("<p>") && /^<[ou]l[ >]/.test(html.slice(end + 4))) {
+      return html.slice(3, end) + html.slice(end + 4);
     }
     return html;
   }
@@ -503,12 +753,10 @@
       if (!marker || marker.indent !== first.indent || marker.ordered !== first.ordered) break;
       const item = [marker.content];
       at++;
-      let blank = false;
       while (at < lines.length) {
         const line = lines[at];
         if (!line.trim()) {
           item.push("");
-          blank = true;
           at++;
           continue;
         }
@@ -518,13 +766,16 @@
         if (next && next.indent < first.indent) break;
         if (indent < first.indent) break;
         if (indent === first.indent && blockStart(lines, at)) break;
-        if (blank && indent <= first.indent && !next) break;
-        item.push(indent > first.indent ? removeIndent(line, marker.contentIndent) : line.slice(first.indent));
-        blank = false;
+        // a line that is no item's and is not indented under one is a paragraph
+        // of its own, as a line after a quote is, and not more of the last item
+        // (CommonMark would carry it on)
+        if (indent <= first.indent && !next) break;
+        item.push(removeIndent(line, marker.contentIndent));
         at++;
       }
       while (item.length && !item[item.length - 1].trim()) item.pop();
-      items.push("<li>" + compactListItem(renderBlocks(item, depth + 1)) + "</li>");
+      const tight = item.every(line => line.trim());
+      items.push("<li>" + compactListItem(renderBlocks(item, depth + 1), tight) + "</li>");
     }
     if (first.ordered) {
       const digits = String(Math.max(first.start, first.start + items.length - 1)).length;
@@ -636,10 +887,18 @@
     return html;
   }
 
-  function render(source) {
-    return renderBlocks(String(source == null ? "" : source).replace(/\r\n?/g, "\n").split("\n"), 0);
+  function render(source, refs, titles) {
+    const held = cardRefs, heldTitles = cardTitles;
+    cardRefs = refs && (typeof refs === "object" || typeof refs === "function") ? refs : null;
+    cardTitles = typeof titles === "function" ? titles : null;
+    try {
+      return renderBlocks(String(source == null ? "" : source).replace(/\r\n?/g, "\n").split("\n"), 0);
+    } finally {
+      cardRefs = held;
+      cardTitles = heldTitles;
+    }
   }
 
   return { render, renderInline, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
-    renderAttachment, attachmentInfo, attachmentFile, ATTACHMENT_TYPES, ATTACHMENT_ACCEPT, MAX_ATTACHMENT_SIZE };
+    downloadPicture, warmPicture, downloadButton, pictureName, renderAttachment, attachmentInfo, attachmentFile, ATTACHMENT_TYPES, ATTACHMENT_ACCEPT, MAX_ATTACHMENT_SIZE };
 });

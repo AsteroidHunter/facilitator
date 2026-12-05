@@ -10,8 +10,9 @@
 # data/search-packages is read after the .venv's own packages and only when a
 # model is named, and facilitator update's sync of requirements.txt leaves it
 # alone. Run the command again after an update that rebuilds .venv on another
-# Python. docs/search.md has the whole of switching the model on, and the
-# packages the in-process route (sentence-transformers) needs on top of this.
+# Python. docs/search.md has the whole of switching the model on. The packages
+# the in-process route (sentence-transformers) needs on top of this are in
+# requirements-search-transformers.txt, pinned the same way.
 # Pinned with every file's SHA-256 beside it, as requirements.txt is.
 numpy==2.5.4 \
     --hash=sha256:067374eb538c34c745436365cf7b0112595c1d326f21ce4ff340f61230239fbb \

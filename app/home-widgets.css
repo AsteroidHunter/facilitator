@@ -224,10 +224,11 @@
 .lm-title{flex:none; font:600 calc(14 * var(--u, 1px))/18px var(--sans); color:var(--ink)}
 .lm-row{display:contents}
 .lm-name{color:var(--ink); white-space:nowrap}
+/* the track's white and its soft line are set with the fill's colour (LIMIT_TRACK, LIMIT_LINE, LIMIT_FILL in home-widgets.js) */
 .lm-bar{display:block; box-sizing:border-box; height:calc(8 * var(--u, 1px)); border-radius:calc(4 * var(--u, 1px)); overflow:hidden;
-  border:var(--edge) solid var(--line)}
+  border:var(--edge) solid transparent}
 .lm-fill{display:block; height:100%; transition:width .7s var(--gentle)}
-.lm-pct{min-width:4ch; color:var(--ink); font-weight:600; text-align:right; font-variant-numeric:tabular-nums}
+.lm-pct{min-width:4ch; color:var(--ink); font-weight:500; text-align:right; font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion: reduce){ .lm-fill{transition:none} }
 
 /* ---- the picture's overlay ---------------------------------------------------
@@ -249,12 +250,17 @@
   opacity:0; transform:translateY(4px) scale(.98);
   transition:opacity .2s ease-out, transform .26s var(--gentle)}
 .tk-shot-veil.open .tk-shot{opacity:1; transform:none}
-/* the head row: "Chart downloaded!", set like the panel's heading, and at the
-   right the panel's own heatmap or line pill, then the magic box's cross: a
-   round seat of soft red with the card bar's mark, shaded with the one press
-   shade, its tap reaching past it */
+/* the head row: at the left, where the card bar's cross stands, the magic box's
+   cross: a round seat of soft red with the card bar's mark, shaded with the
+   one press shade, its tap reaching past it (first in the markup too, so the
+   keyboard reaches it first, as the eye does); then
+   "Chart downloaded!", set like the panel's heading, and at the right the
+   panel's own heatmap or line pill */
 .tk-shot-head{flex:none; display:flex; align-items:center; gap:10px; min-height:26px}
 .tk-shot-title{flex:1; min-width:0; font:600 14px/18px var(--sans); color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+/* the title is a note: it fades out by itself (home-widgets.js) on the check's fade */
+.tk-shot-title{transition:opacity .22s var(--gentle)}
+.tk-shot-title.gone{opacity:0}
 .tk-shot-kinds{flex:none}
 .tk-shot-x{--shot-pink:#FF7A72; position:relative; flex:none; display:grid; place-items:center;
   width:17px; height:17px; padding:0; border:none; border-radius:50%;

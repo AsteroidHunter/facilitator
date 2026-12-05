@@ -75,7 +75,7 @@ qnPeek.addEventListener("click", () => quickNote.open(null, qnPeek.getBoundingCl
 // plainest mark there is, and a press opens the newest of its notes. the chip is
 // made the first time the card has a note, so a card that never has one carries
 // nothing extra, and it stands left of the three section chips, which keep their
-// seats. where it finally sits is still to be settled with the owner
+// seats. where it finally sits is still to be settled with the person
 function syncQuickNoteChip(el, notes){
   if (!notes.length){
     if (el.qnchip) el.qnchip.hidden = true;

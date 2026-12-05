@@ -1,6 +1,6 @@
 # Searching cards and messages
 
-The board can search every card and every message on it: each card's title, what you sent, the agent's replies, its notes and its progress notes. It can also list cards by their details alone, such as the cards made during a date range. On the Mac board, the magnifier in the top bar opens a search panel over this (see [Searching the cards](board.md#searching-the-cards)); this page is about the search itself, which the board answers at `GET /search`.
+The board can search every card and every message on it: each card's title, what you sent, the agent's replies, its notes and its progress notes. It can also list cards by their details alone, such as the cards made during a date range. On the Mac board, the search bar in the top bar opens a search panel over this (see [Searching the cards](board.md#searching-the-cards)); this page is about the search itself, which the board answers at `GET /search`.
 
 ## How it works
 
@@ -29,7 +29,7 @@ A card in the Bin is searched only when a search asks for the Bin. A card delete
 | `prefix` | `1` lets the last word match the start of longer words, for a box that searches as you type. |
 | `limit`, `offset` | Up to 100 results a page (20 by default), and where the page starts. |
 
-For example, the cards made in September that mention the fence, and every card in the `garden` lane changed since October, from the folder you cloned (`-K data/agent.curl` sends the board's key, which it asks every caller for; see [Who can reach the board](privacy.md#who-can-reach-the-board)):
+For example, the cards made in September that mention the fence, and every card in the `garden` lane changed since October, run in Terminal from the board's folder, `~/Library/Application Support/Facilitator/board` (`-K data/agent.curl` sends the board's key, which it asks every caller for; see [Who can reach the board](privacy.md#who-can-reach-the-board)):
 
 ```sh
 curl -s -K data/agent.curl 'http://127.0.0.1:8877/search?q=fence&from=2026-09-01&to=2026-09-30'
@@ -44,7 +44,7 @@ Each result names the card (`card`, `title`, `lane`, `section`, `created`, `chan
 
 The board needs two things: the model, run by one of the three programs below, and numpy, which holds the model's answers. Neither is part of the board's own install, and the board runs as before without them.
 
-The board's optional packages go into `data/search-packages`, a folder of their own: `facilitator update` keeps `data/.venv` to exactly what the board itself needs, and leaves this folder alone. Run every command below from the top of the checkout.
+The board's optional packages go into `data/search-packages`, a folder of their own, which an update of the app leaves alone. Run every command below in Terminal, from the board's folder, `~/Library/Application Support/Facilitator/board` (see [What setup puts on your Mac](install.md#what-setup-puts-on-your-mac)). The install commands use uv, which setup does not put on your Mac: get it from [docs.astral.sh/uv](https://docs.astral.sh/uv/) first.
 
 ### With Ollama (recommended)
 
@@ -71,7 +71,7 @@ Ollama runs the model in its own app, so the board itself stays small.
    "search": {"embedder": "ollama", "model": "embeddinggemma-2:270m-q8_0-text", "dims": 512}
    ```
 
-4. Restart the board with `facilitator restart`, and check `curl -s -K data/agent.curl http://127.0.0.1:8877/search/status`: `semantic.state` turns `ready`, and `waiting` counts down to 0 as the model reads the board, newest first. Searches use the model as soon as it is ready, for what it has read so far.
+4. Quit Facilitator and open it again, and check `curl -s -K data/agent.curl http://127.0.0.1:8877/search/status`: `semantic.state` turns `ready`, and `waiting` counts down to 0 as the model reads the board, newest first. Searches use the model as soon as it is ready, for what it has read so far.
 
 Ollama answers at `http://127.0.0.1:11434`; name another port with `"url"`. If Ollama is not running, the board searches by words and tries the model again every minute.
 
@@ -95,26 +95,26 @@ Install numpy as in step 2 above, then name it in `data/run.config.json`, with t
 
 This runs the model in the board's own process, which then needs roughly 1 to 2 GB more memory, and the model takes some seconds to load after each restart. torch needs macOS 14 or newer.
 
-1. Install the packages, several hundred megabytes of them with torch:
+1. Install the packages, several hundred megabytes of them with torch. Every package, and all it pulls in, is pinned to one version with the fingerprints of its files, and an install that finds a file that differs refuses it:
 
    ```sh
    uv pip install --python data/.venv/bin/python --target data/search-packages \
-       numpy==2.5.4 sentence-transformers==6.1.0 "transformers>=5.19.0,<6" torch==2.14.1
+       --require-hashes -r app/requirements-search.txt -r app/requirements-search-transformers.txt
    ```
 
-2. Fetch the model (1.5 GB) into the Hugging Face cache; the board never downloads it itself:
+2. Fetch the model (1.5 GB) into the Hugging Face cache, at one fixed revision; the board never downloads it itself. The command prints the folder it saved the model in, after `path=`:
 
    ```sh
-   uvx --from huggingface_hub hf download google/embeddinggemma-2
+   PYTHONPATH=data/search-packages data/search-packages/bin/hf download google/embeddinggemma-2 --revision f9972ac22e696a105c482202646979e33e4b5a1e
    ```
 
 3. Name it in `data/run.config.json`:
 
    ```json
-   "search": {"embedder": "sentence-transformers", "model": "google/embeddinggemma-2", "dims": 512}
+   "search": {"embedder": "sentence-transformers", "model": "<the folder the download step prints after path=>", "dims": 512}
    ```
 
-   `"model"` may also name a folder the model was downloaded to. `"dtype": "bfloat16"` halves the memory; the default is `float32`. Never use float16, which breaks this model without an error.
+   A model downloaded at a fixed revision is not found by its name, so `"model"` names the folder. `"dtype": "bfloat16"` halves the memory; the default is `float32`. Never use float16, which breaks this model without an error.
 
 4. Restart the board and check `/search/status` as in step 4 above.
 

@@ -31,6 +31,8 @@ What is proved:
   the file   made private, made again when missing, unreadable or of another
              layout, and the log never carries a word of a card or a query.
   scale      a first build of 1,000 cards and 30,000 messages.
+  packages   the optional packages, numpy and those of the in-process route,
+             are each one exact version with the fingerprint of its files.
 
 The semantic cases need numpy and are skipped without it, which is the board's
 own Python as installed: run there, the rest prove the keyword board.
@@ -1122,6 +1124,35 @@ class Scale(Case):
         self.assertLess(took, 120)
         self.assertLess(max(gaps), 0.5)
         self.assertLess(searched, 2.0)
+
+
+class Packages(unittest.TestCase):
+    """The files docs/search.md installs the optional packages from: every
+    entry one exact version with the SHA-256 of its files, so an install with
+    --require-hashes refuses a file that differs."""
+
+    @staticmethod
+    def entries(name):
+        text = (_find_module().parent / name).read_text()
+        lines = text.replace("\\\n", " ").splitlines()
+        return {line.split()[0]: line.split()[1:] for line in lines if line.strip() and not line.startswith("#")}
+
+    def test_every_package_is_one_version_with_its_fingerprints(self):
+        for name in ("requirements-search.txt", "requirements-search-transformers.txt"):
+            for pin, rest in self.entries(name).items():
+                self.assertRegex(pin, r"^[A-Za-z0-9_.-]+==[0-9][A-Za-z0-9_.!+-]*$", f"{name}: {pin}")
+                self.assertTrue(rest, f"{name}: {pin} has no fingerprint")
+                for item in rest:
+                    self.assertRegex(item, r"^--hash=sha256:[0-9a-f]{64}$", f"{name}: {pin}")
+                self.assertEqual(len(set(rest)), len(rest), f"{name}: {pin} lists a fingerprint twice")
+
+    def test_the_in_process_route_pins_its_packages_and_the_download_tool(self):
+        names = {pin.split("==")[0].lower().replace("_", "-") for pin in self.entries("requirements-search-transformers.txt")}
+        for needed in ("sentence-transformers", "transformers", "torch", "huggingface-hub"):
+            self.assertIn(needed, names)
+        # numpy is pinned once, in the file every route installs
+        self.assertNotIn("numpy", names)
+        self.assertEqual([pin.split("==")[0] for pin in self.entries("requirements-search.txt")], ["numpy"])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,9 @@
 #
 #   [anywhere]  a root matched anywhere, even inside a longer word, for roots
 #               no normal English word holds ("unfuckingbelievable" becomes
-#               "un[expletive]believable")
+#               "un[expletive]believable"); what is left of such a word is
+#               looked up in this file too, so "assfuckinghole" (ass and hole
+#               make asshole) becomes "[expletive]"
 #   [alone]     a word matched only on its own, for roots that sit inside
 #               normal words ("you ass" becomes "you [expletive]", and
 #               "a classy assessment" is left alone)

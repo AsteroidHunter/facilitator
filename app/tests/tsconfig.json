@@ -1,0 +1,24 @@
+{
+  "extends": "../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "typeRoots": ["../../tools/typescript/node_modules/@types"],
+    "paths": {
+      "@codemirror/*": ["../../tools/typescript/node_modules/@codemirror/*"],
+      "codemirror-live-markdown": ["../../tools/typescript/node_modules/codemirror-live-markdown"]
+    },
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
+    "noImplicitAny": true,
+    "tsBuildInfoFile": "../../tools/typescript/.tsbuildinfo/app-tests.tsbuildinfo"
+  },
+  "include": ["*.cts", "*.mts", "types/*.d.ts", "../ts/types/data.d.ts", "../ts/types/reports.d.ts",
+              "../ts/types/elements.d.ts", "../ts/types/apis.d.ts", "../ts/types/dom-overloads.d.ts"]
+}

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- the entitlements of the Node the release build packs (Contents/Helpers/node, signed by
+     release.mjs under the hardened runtime). allow-jit: V8 compiles JavaScript as it runs,
+     which is the code exception Electron's own default file gives the app (entitlements.plist).
+     the build's own check (node.mjs, checkNodeProgram) runs the signed program on a script that
+     works the compiler hard, a regular expression and WebAssembly: if that fails with allow-jit
+     alone, add com.apple.security.cs.allow-unsigned-executable-memory here and say why in this
+     comment. never get-task-allow, which Apple's notary service refuses, and never
+     disable-library-validation on a Developer ID build, which hardenedChecks fails: this Node
+     loads no native module here, since neither agent's installed copy holds a .node file and both
+     adapters start their agent's own native program as a separate process -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+</dict>
+</plist>

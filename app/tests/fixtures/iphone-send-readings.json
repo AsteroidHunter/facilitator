@@ -1,4 +1,4 @@
-{"about":"The iPhone's sends, measured frame by frame off the owner's two screen recordings. Pixels, 3 to a point. ms is from the last frame with the typed words in the bar. Each frame: [ms, left, right, top, bottom, words' width against the landed words'], null where the reading is under the bar's glass edge or runs into the message above.","sends":{
+{"about":"The iPhone's sends, measured frame by frame off the person's two screen recordings. Pixels, 3 to a point. ms is from the last frame with the typed words in the bar. Each frame: [ms, left, right, top, bottom, words' width against the landed words'], null where the reading is under the bar's glass edge or runs into the message above.","sends":{
  "rec1":{"what":"first recording: RCS (green), keyboard down, one line, 'Test animation'","bar":{"left":241.0,"right":1040.5,"top":2235.0,"bottom":2347.0},"landed":{"left":711.51,"right":1077.5,"top":2072.32,"bottom":2183.39},"frames":[
     [16.7,257.6,1043.5,2237.1,2345.5,null],
     [33.3,287.9,1045.4,2237.4,2345.2,null],

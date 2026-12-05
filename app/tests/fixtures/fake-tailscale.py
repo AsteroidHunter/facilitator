@@ -10,6 +10,7 @@ accident.
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -116,6 +117,8 @@ if ARGS == ["status", "--json"]:
     if control.get("status_mode") == "fail":
         print("PRIVATE_STATUS_FAILURE", file=sys.stderr)
         raise SystemExit(20)
+    if control.get("status_mode") == "hang":
+        time.sleep(600)   # Tailscale switched off: its command never answers
     raw(STATUS)
     raise SystemExit(0)
 

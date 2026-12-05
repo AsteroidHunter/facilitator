@@ -1,0 +1,7 @@
+{
+  "clean_remove": ["desktop/electron/out"],
+  "build": ["npm", "--prefix", "desktop/electron", "run", "build:test"],
+  "change_file": "desktop/electron/src/main.js",
+  "change_line": "// j11: a one-line change to the shell's code\n",
+  "toolchain": ["desktop/electron/node_modules", "desktop/electron/.cache"]
+}

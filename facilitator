@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """facilitator: the board's command. The program is app/facilitator; this runs
-it with the same Python and the same words. The command link on PATH and an
-older checkout's `facilitator update` both name this file, so it stays here.
+it with the same Python and the same words. An older checkout's `facilitator
+update` runs this file with Python to hand over, so it stays here. The command
+link on PATH names facilitator-command beside it, which picks the Python.
 Python standard library only, and runs on the python3 macOS ships."""
 import os
 import shutil

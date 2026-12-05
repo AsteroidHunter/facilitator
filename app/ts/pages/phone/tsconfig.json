@@ -1,0 +1,58 @@
+{
+  "extends": "../../tsconfig.pages.json",
+  "compilerOptions": {
+    "strict": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
+    "noImplicitAny": true,
+    // its declaration files are checked too, for drawer-check.d.ts: the base skips them
+    "skipLibCheck": false,
+    "tsBuildInfoFile": "../../../../tools/typescript/.tsbuildinfo/app-phone.tsbuildinfo"
+  },
+  // the magic box drawer (8-magic-box-drawer.ts) is checked in tsconfig.drawer.json;
+  // drawer-host.d.ts says why
+  "files": [
+    "../../types/data.d.ts",
+    "../../types/apis.d.ts",
+    "../../types/globals.d.ts",
+    "../../types/elements.d.ts",
+    "../../types/dom-overloads.d.ts",
+    "../../types/umd.d.ts",
+    "../../types/host.d.ts",
+    "../../types/reports.d.ts",
+    "../../types/card-logic.d.ts",
+    "../../types/vendored.d.ts",
+    "../../types/stubs/highlight.d.ts",
+    "../../types/splash.d.ts",
+    "../../types/globe.d.ts",
+    "page.d.ts",
+    "drawer-host.d.ts",
+    "drawer-check.d.ts",
+    "../../types/modules/card-markdown.d.ts",
+    "../../types/modules/magic-box.d.ts",
+    "../../types/modules/card-report.d.ts",
+    "../../types/modules/compose-format.d.ts",
+    "../../types/modules/dictation.d.ts",
+    "../../types/modules/home-widgets.d.ts",
+    "../../types/modules/mac-phone-view.d.ts",
+    "../../types/modules/folder-picker.d.ts",
+    "../../types/modules/board-line.d.ts",
+    "1-curtain.ts",
+    "../../shared/card-markdown.ts",
+    "../../shared/card-logic.ts",
+    "../../shared/magic-box.ts",
+    "2-page-guard.ts",
+    "3-watch-pictures.ts",
+    "4-page-zoom-guard.ts",
+    "5-web-fonts.ts",
+    "../../shared/card-report.ts",
+    "../../shared/compose-format.ts",
+    "../../shared/dictation.ts",
+    "../../shared/home-widgets.ts",
+    "../../shared/m-splash.ts",
+    "../../shared/board-line.ts",
+    "6-phone.ts",
+    "7-spare-page.ts",
+    "../../shared/folder-picker.ts"
+  ]
+}

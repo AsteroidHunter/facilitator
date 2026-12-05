@@ -1,0 +1,119 @@
+/* the first-open screen: the board's paper, the home page's logo cluster (#homebrand in
+   app/index.html) at 2.16 times its size, and under it a white box, 520 x 530, with the
+   installer's own output in the system's monospace at 17px. the logo and the box stand
+   together in the middle of the window both ways. the numbers are the ones chosen on
+   the mock */
+:root{--paper:#F5F4F1; --card:#FFFFFF; --ink:#211D17; --sub:#75695A; --edge:rgba(33,29,23,.14);
+  --inter:"Inter", -apple-system, sans-serif;
+  --boxw:520px; --boxh:530px; --gap:16px; --k:2.16}
+*{box-sizing:border-box}
+/* a button's focus is the page's own black outline, never the Mac's blue ring: a press of Tab, or a focus the
+   page gives after a failure, shows it */
+button{outline:none}
+button:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
+html,body{margin:0; height:100%; overflow:hidden}
+body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); cursor:default}
+#stage{height:100%; display:flex; align-items:center; justify-content:center; padding:18px 14px}
+#group{width:100%; max-height:100%; display:flex; flex-direction:column; min-height:0}
+
+#homebrand{flex:none; display:flex; align-items:center; justify-content:center; gap:calc(5px * var(--k));
+  margin:calc(-4px * var(--k)) 0 var(--gap); padding-bottom:calc(11px * var(--k));
+  font:700 calc(36px * var(--k))/1.1 var(--inter); letter-spacing:-.02em; color:var(--ink); white-space:nowrap}
+#homemark{flex:none; display:block; width:calc(37px * var(--k)); height:calc(29px * var(--k)); object-fit:contain}
+#homebrandcopy{position:relative; display:inline-block}
+#homebrandname{display:block}
+#homeversion{position:absolute; top:calc(100% - 1px * var(--k)); left:calc(1px * var(--k));
+  font:500 calc(10px * var(--k))/1.1 var(--inter); letter-spacing:.035em; color:var(--sub); opacity:.5; white-space:nowrap}
+
+/* the install box stands in #pair, in the middle of the window. where the installer leaves an agent to sign
+   in to, a second box of the same size (#signwrap) is placed beside it, and the page slides it in and
+   moves the install box left (setup.js), so the two stay centred together; --pairw is each box's width
+   then. --pair-gap, --slide-ms, --slide-ease and --fade-ms are set on <html> by the page, from the app's
+   SIGN_IN_LAYOUT. the boxes move on transform alone */
+#pair{flex:0 1 auto; min-height:0; width:var(--pairw, min(100%, var(--boxw))); margin:0 auto; position:relative;
+  display:flex; flex-direction:column}
+#boxwrap{flex:0 1 auto; min-height:0; width:100%; display:flex; flex-direction:column}
+.termbox{overflow:hidden; background:var(--card); border:1px solid var(--edge); border-radius:12px;
+  box-shadow:0 1px 2px rgba(33,29,23,.05), 0 10px 28px rgba(33,29,23,.07)}
+#term{flex:0 1 var(--boxh); height:var(--boxh); min-height:120px}
+.termbox .xterm{padding:16px 18px; height:100%}
+.termbox .xterm-viewport{background:transparent !important; scrollbar-width:none}
+/* xterm draws its own scrollbar: none is shown, as on the mock; the wheel and trackpad still scroll */
+.termbox .xterm-scrollable-element > .scrollbar{opacity:0 !important; pointer-events:none !important}
+
+/* the sign-in box (sign-in-box.css, made in #signhost): beside the install box, its height set by the page to
+   the install box's at every moment; hidden until the page slides it in. in a window too narrow for two it
+   takes the install box's place, which is hidden once it is covered */
+#signwrap{position:absolute; top:0; left:calc(100% + var(--pair-gap)); width:100%; display:flex; flex-direction:column;
+  visibility:hidden}
+#signwrap.shown{visibility:visible}
+#signhost{flex:none; display:flex; flex-direction:column}
+#signhost .sib-box{flex:none; height:var(--boxh); min-height:120px}
+#pair.narrow #signwrap{left:0}
+#pair.covered #boxwrap{visibility:hidden}
+#pair.sliding #boxwrap, #pair.sliding #signwrap{transition:transform var(--slide-ms) var(--slide-ease)}
+#pair.fading #signwrap{transition:opacity var(--fade-ms) linear}
+
+#notstarted{flex:none; margin:12px 0 0; text-align:center}
+#action{flex:none; display:flex; justify-content:center; gap:8px; margin-top:12px}
+#action[hidden]{display:none}
+#again{font:600 13px var(--inter); color:#fff; background:var(--ink); border:0; border-radius:9px; padding:9px 18px; cursor:pointer}
+#again[hidden]{display:none}
+#again:active{opacity:.85}
+#again:disabled{opacity:.5}
+/* the phone's screen (html.phone, mode=phone in the query) is this same page, as a new user sees it. its Close stands under the
+   box from the start, where the installer has no button yet: so that the logo and the box stand just where the installer's
+   stand, the row takes no room of its own. it lies 12px under the box, over the room the page keeps
+   under it for a report's line (#reportdone: 8px and 18px), which a phone run never has */
+html.phone #boxwrap{position:relative}
+html.phone #action{position:absolute; left:0; right:0; top:calc(100% - 26px + 12px); margin-top:0}
+/* nothing on the phone's screen appears or goes in a single frame. the app's view under the page is clear (setup-view.js), so the
+   page is clear too until it adds .in: it fades in over the board, and out again before the app puts it away. the box's text and
+   the row of buttons under the box fade out (.gone) and in again around a change of what they show. each is first run's own fade,
+   the one its second box comes and goes by with Reduce motion (--fade-ms, linear) */
+html.phone{opacity:0; transition:opacity var(--fade-ms) linear}
+html.phone.in{opacity:1}
+/* the paper is the stage's, which fills the window, since the window's own background (the body's, which the root hands to the
+   window) is drawn whole at every opacity of the page */
+html.phone, html.phone body{background:transparent}
+html.phone #stage{background:var(--paper)}
+html.phone #term .xterm-screen, html.phone #action{transition:opacity var(--fade-ms) linear}
+html.phone #term .xterm-screen.gone, html.phone #action.gone{opacity:0}
+/* the phone's box (Set up your phone, mode=phone in the query) is the person's to put away: its Close stands under the
+   box from the start, beside the button that appears once the steps have ended (Try again, or Done), and wears the
+   report button's secondary face. the installer's box has none */
+#close{font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
+  border-radius:9px; padding:8px 16px; cursor:pointer}
+#close[hidden]{display:none}
+#close:active{opacity:.85}
+
+/* under the sign-in box, as under the install box, stands its button (in the box's own sheet); in its place
+   after a failure where another chosen agent remains, the question whether to continue without this one, with
+   Yes and No, as tall as the button's row so nothing under the box moves */
+#signask{flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; margin-top:12px}
+#signask[hidden]{display:none}
+#signquestion{margin:0 4px 0 0; font:13px/1.4 var(--inter); color:var(--ink)}
+#signyes, #signno{font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
+  border-radius:9px; padding:8px 16px; cursor:pointer}
+#signyes:active, #signno:active{opacity:.85}
+#signyes:disabled, #signno:disabled{opacity:.5}
+
+/* "Report to developer", beside the button where the installer stopped with Try again; the
+   report as the app will send it is laid over the box, with its seconds to cancel, and the
+   line under the buttons says whether it went */
+#boxwrap{position:relative}
+#report{font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
+  border-radius:9px; padding:8px 16px; cursor:pointer}
+#report[hidden]{display:none}
+#report:disabled{opacity:.5}
+#reportdone{flex:none; margin:8px 0 0; min-height:18px; text-align:center; color:var(--sub)}
+#reportsheet{position:absolute; left:0; right:0; display:flex; flex-direction:column; gap:10px; padding:16px 18px;
+  background:var(--card); border:1px solid var(--edge); border-radius:12px; cursor:auto; -webkit-user-select:text; user-select:text}
+#reportsheet[hidden]{display:none}
+#reporttitle{margin:0; font:600 14px var(--inter)}
+#reportbody{flex:1 1 auto; min-height:0; overflow:auto; margin:0; padding:10px 12px; background:var(--paper); border-radius:8px;
+  font:12px/1.45 ui-monospace, "SF Mono", Menlo, monospace; white-space:pre-wrap; overflow-wrap:anywhere}
+#reportfoot{flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px}
+#reportline{margin:0; color:var(--sub)}
+#reportcancel{font:600 13px var(--inter); color:#fff; background:var(--ink); border:0; border-radius:9px; padding:8px 16px; cursor:pointer}
+#reportcancel:disabled{opacity:.5}

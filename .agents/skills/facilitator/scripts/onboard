@@ -1,0 +1,26 @@
+#!/bin/sh
+# Runs onboard.py beside it, with the same words. The agent's command goes
+# through this file and not through python3 itself, because on a Mac without
+# Apple's developer tools the /usr/bin/python3 that macOS keeps opens a window
+# asking to install them. The Python is python3 from PATH unless that is the
+# /usr/bin one, and then it is the board folder's own data/.venv/bin/python3.
+# On one of the person's servers there is no such folder, and python3 is used.
+here=$(cd "$(dirname -- "$0")" && pwd -P) || exit 1
+folder=$(cd "$here/../../../.." && pwd -P) || exit 1
+
+python=$(command -v python3 2>/dev/null) || python=
+case $python in
+  "${FACILITATOR_MAC_STUB_DIR:-/usr/bin}"/python3)
+    if { [ -n "${FACILITATOR_MAC_STUB_DIR:-}" ] || [ "$(uname -s)" = Darwin ]; } \
+        && ! xcode-select -p >/dev/null 2>&1; then
+      python=
+    fi ;;
+esac
+if [ -z "$python" ]; then
+  python=$folder/data/.venv/bin/python3
+  if [ ! -x "$python" ]; then
+    echo "onboard: no Python was found to run it on. Run ./install.sh in $folder, then try again." >&2
+    exit 1
+  fi
+fi
+exec "$python" "$here/onboard.py" "$@"

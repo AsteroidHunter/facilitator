@@ -2,7 +2,7 @@
 agents already keep on this machine. Nothing here sends anything anywhere, and
 only counts leave this module: never a line, a message or a path. The daily
 usage counts (usage_counts.py) take a day's counts from here and send them,
-and only while the board's "Share daily usage counts" switch is on.
+and only while the board's "Share usage counts" switch is on.
 
 Two tools write the logs read here, one JSON object per line:
 
@@ -46,32 +46,43 @@ exist is only nothing to count.
 Board share. Each log file also gets one yes or no: whether its session ran
 the board's wait helper, which makes it a session working a board lane. A
 Claude Code file says yes when one of its assistant lines runs a command (a
-tool_use's command) holding scripts/onboard.py wait, or the older curl call
+tool_use's command) holding scripts/onboard wait (or scripts/onboard.py wait,
+as older logs have it), or the older curl call
 to /wait?owner=, and a subagent's file under <session>/subagents/ counts with
 its session's own file. A Codex file says yes when one of its function calls
 runs such a command. Only the yes or no is kept, never the command. Workers a
 lane starts as separate command-line runs, not as subagents, never run the
-helper and count as no. Each day's tokens are split by it three ways: board
+helper and count as no. A session the board's own operator started for a
+project (its agent, which the operator listens for and never runs the helper)
+counts as yes too: the ledger is given the ids of those conversations (the
+operator's record, agents.json, names them), and a Claude Code file named for
+one, a subagent's under it included, or a Codex rollout file ending with one,
+is board. Each day's tokens are split by it three ways: board
 (yes), off_board (no) and board_unknown, the files counted before the board
 kept the answer.
 
-The counts are kept in a cache file (tokens-cache.json beside state.json) so a
-request never reads gigabytes twice. Per log file it holds the size and stamp
+The counts are kept in a cache file (tokens-cache.sqlite beside state.json) so
+a request never reads gigabytes twice. Per log file it holds the size and stamp
 last seen, how far the file has been read, a fingerprint of its first bytes,
-what it added to each day, the yes or no above, and short hashes of the ids it
-counted, a Claude message's with the day and four counts counted for it, kept
-by the one file that carries the most of it. A request stats every file and
-reads only what was appended since; a file that shrank or whose first bytes
-changed is read again from the start. A file that has gone keeps its counts,
-since Claude Code clears old transcripts away on its own and the year would
-otherwise lose its early months. The cache holds no log text.
+what it added to each day and the yes or no above; and, one row each, the short
+hash of every id counted with the file it came from, a Claude message's with
+the day and four counts counted for it, kept by the one file that carries the
+most of it. Memory holds only each file's record, never the ids. A request
+stats every file and reads only what was appended since, and writes what that
+changed in one transaction, never the whole cache; a file that shrank or whose
+first bytes changed is read again from the start. A file that has gone keeps
+its counts, since Claude Code clears old transcripts away on its own and the
+year would otherwise lose its early months. The cache holds no log text.
 
-A cache from before the yes or no was kept (version 2) is taken over as it
-is, every count in it kept and every file's answer unknown, since starting
-over would lose the counts of logs that have since gone. Such a file says yes
-as soon as a line read later runs the helper, and gets a full answer when it
-is read again from the start; until then its tokens stay board_unknown, never
-guessed. A cache of any other version is started over.
+A tokens-cache.json from an older board is taken over once, in the transaction
+that makes the cache file, and deleted when the cache file holds it. A version
+3 one is taken over as it is. A version 2 one (from before the yes or no was
+kept) is taken over with every count in it kept and every file's answer
+unknown, since starting over would lose the counts of logs that have since
+gone. Such a file says yes as soon as a line read later runs the helper, and
+gets a full answer when it is read again from the start; until then its tokens
+stay board_unknown, never guessed. A cache of any other version is started
+over.
 
 Beside the counts the ledger keeps one more thing: the newest plan limits
 Codex wrote down. Each token_count event can carry the percent of the 5-hour
@@ -86,6 +97,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -96,8 +108,6 @@ SHARES = ("board", "off_board", "board_unknown")
 CACHE_VERSION = 3
 TAKEN_OVER = (2,)    # older caches kept as they are, their files' board answers unknown
 HEAD_BYTES = 512     # the first bytes of a file, fingerprinted to tell a rewrite from an append
-TAIL_FILES = 6       # newest Codex files whose ends are searched for limits when none are known
-TAIL_BYTES = 1 << 20 # how much of a file's end is searched
 # the cheap test a line has to pass before it is parsed: most lines are not
 # usage at all, and the tool results in them can be large
 WANTED = {
@@ -105,10 +115,22 @@ WANTED = {
     "codex": (b"token_usage_record", b"token_count"),
 }
 # the same for a line that may run the board's wait helper, and the command it
-# has to hold: the skill's helper (scripts/onboard.py wait, its path quoted or
-# not) or the older curl call to the board's /wait route
-HELPER_BYTES = (b"onboard.py", b"/wait?owner=")
-HELPER = re.compile(r"""onboard\.py["']?\s+wait(?![\w-])|\bcurl\b.*?/wait\?owner=""", re.S)
+# has to hold: the skill's helper (scripts/onboard wait, or scripts/onboard.py
+# wait from before the wrapper, its path quoted or not) or the older curl call
+# to the board's /wait route
+HELPER_BYTES = (b"onboard.py", b"scripts/onboard", b"/wait?owner=")
+HELPER = re.compile(r"""(?:onboard\.py|scripts/onboard)["']?\s+wait(?![\w-])|\bcurl\b.*?/wait\?owner=""", re.S)
+# the cache file's layout: each log file's record without its ids, every
+# counted id with the file that holds it (a Claude message's with the day and
+# four counts counted for it), and the latest limits under meta
+DB_VERSION = 1
+SCHEMA = (
+    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE files (n INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, rec TEXT NOT NULL)",
+    "CREATE TABLE ids (fp TEXT PRIMARY KEY, file INTEGER NOT NULL, day TEXT, input INTEGER,"
+    " cache_write INTEGER, cache_read INTEGER, output INTEGER) WITHOUT ROWID",
+    "CREATE INDEX ids_file ON ids (file)",
+)
 
 
 # ---- where the logs are -----------------------------------------------------
@@ -292,6 +314,19 @@ def _session_file(path: str) -> str | None:
     return os.path.dirname(folder) + ".jsonl"
 
 
+def _operator_session(path: str, tool, ids) -> bool:
+    """Whether a log file is one of the operator's conversations: a Claude Code
+    file is named for its session id (a subagent's file sits under the session's
+    folder), a Codex rollout file ends with it."""
+    if tool == "claude":
+        main = _session_file(path)
+        stem = os.path.basename(main or path)
+        return stem[:-len(".jsonl")] in ids if stem.endswith(".jsonl") else False
+    stem = os.path.basename(path)
+    stem = stem[:-len(".jsonl")] if stem.endswith(".jsonl") else stem
+    return stem in ids or stem[-36:] in ids
+
+
 # ---- the ledger -------------------------------------------------------------
 
 class TokenLedger:
@@ -299,111 +334,169 @@ class TokenLedger:
     runs (None keeps them in memory only). Safe to call from several threads:
     one refresh runs at a time and the others wait for its answer."""
 
-    def __init__(self, folders: dict, cache_path: Path | None = None):
+    def __init__(self, folders: dict, cache_path: Path | None = None, operator_sessions=None):
+        self.operator_sessions = operator_sessions      # a function giving the operator's conversation ids
         self.roots = {tool: tuple(folders.get(tool, ())) for tool in TOOLS}
         self.cache_path = Path(cache_path) if cache_path else None
+        if self.cache_path and self.cache_path.suffix == ".json":
+            # a server.py from before the cache file, still running while this
+            # file is already updated, names the old file: the cache file goes
+            # beside it and takes it over, never in its place
+            self.cache_path = self.cache_path.with_suffix(".sqlite")
         self.lock = threading.Lock()
         self.limits = None
-        self.searched = False
-        self.files = self._load()
-        # Codex ids already counted, and for each Claude message id the record
-        # of the file that holds what is counted for it (see _message)
-        self.seen = set()
-        self.claude = {}
-        for rec in self.files.values():
-            if rec.get("tool") == "claude":
-                self.claude.update(dict.fromkeys(rec.get("ids", ()), rec))
-            else:
-                self.seen.update(rec.get("ids", ()))
+        self.db = self._open()
+        self._load()
 
-    def _load(self) -> dict:
+    # -- the cache file
+
+    def _connect(self) -> sqlite3.Connection:
+        # made for this account alone before SQLite opens it, like the other
+        # files the board keeps; the journal SQLite makes beside it takes its mode
+        os.close(os.open(self.cache_path, os.O_RDWR | os.O_CREAT, 0o600))
+        os.chmod(self.cache_path, 0o600)
+        return sqlite3.connect(self.cache_path, timeout=5, check_same_thread=False, isolation_level=None)
+
+    def _open(self) -> sqlite3.Connection:
+        """The cache file, made when it is missing, cannot be read, has a
+        damaged page or was laid out by another version: started over, as an
+        unreadable tokens-cache.json was. A new one takes over what an older
+        board's tokens-cache.json beside it holds, in the same transaction, and
+        that file is deleted once the new one holds it. No cache_path keeps it
+        all in memory."""
         if not self.cache_path:
-            return {}
+            db = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+            self._create(db, {}, None)
+            return db
+        old = self.cache_path.with_suffix(".json")
+        db, current = None, False
         try:
-            data = json.loads(self.cache_path.read_text())
+            db = self._connect()
+            current = (db.execute("PRAGMA user_version").fetchone()[0] == DB_VERSION
+                       and db.execute("PRAGMA quick_check").fetchone()[0] == "ok")
+        except sqlite3.DatabaseError:
+            pass
+        if not current:
+            if db is not None:
+                db.close()
+            for suffix in ("", "-journal"):
+                Path(str(self.cache_path) + suffix).unlink(missing_ok=True)
+            db = self._connect()
+            self._create(db, *self._old_cache(old))
+        for name in (old, old.with_name(old.name + ".tmp")):
+            try:
+                name.unlink()
+            except OSError:
+                pass
+        return db
+
+    @staticmethod
+    def _old_cache(path: Path) -> tuple:
+        """(files, limits) of an older board's tokens-cache.json, or nothing."""
+        try:
+            data = json.loads(path.read_text())
         except (OSError, ValueError):
-            return {}
+            return {}, None
         if not isinstance(data, dict) or data.get("version") not in (CACHE_VERSION, *TAKEN_OVER):
-            return {}
+            return {}, None
         limits = data.get("limits")
-        if isinstance(limits, dict) and _num(limits.get("at")) is not None:
-            self.limits = limits
+        if not (isinstance(limits, dict) and _num(limits.get("at")) is not None):
+            limits = None
         files = data.get("files")
         if not isinstance(files, dict):
-            return {}
+            return {}, limits
         if data["version"] != CACHE_VERSION:
             # taken over in place: every count stays, and what was read before
             # the answer was kept cannot say whether it ran the helper
             for rec in files.values():
                 if isinstance(rec, dict):
                     rec["board"] = None
-        return files
+        return files, limits
 
-    def _save(self) -> None:
-        if not self.cache_path:
-            return
-        tmp = self.cache_path.with_name(self.cache_path.name + ".tmp")
+    @staticmethod
+    def _create(db: sqlite3.Connection, files: dict, limits) -> None:
+        """The tables, and the files and ids handed over, whole or not at all."""
+        db.execute("BEGIN IMMEDIATE")
         try:
-            body = {"version": CACHE_VERSION, "files": self.files}
-            if self.limits:
-                body["limits"] = self.limits
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as out:
-                os.fchmod(fd, 0o600)
-                out.write(json.dumps(body, separators=(",", ":")))
-            os.replace(tmp, self.cache_path)
-        except OSError:
-            # a cache that cannot be written only costs the next run a rescan
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+            for statement in SCHEMA:
+                db.execute(statement)
+            for path, rec in files.items():
+                if not isinstance(rec, dict):
+                    continue
+                ids = rec.pop("ids", ())
+                n = db.execute("INSERT INTO files (path, rec) VALUES (?, ?)",
+                               (path, json.dumps(rec, separators=(",", ":")))).lastrowid
+                if rec.get("tool") == "claude":
+                    db.executemany("INSERT OR REPLACE INTO ids VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                   ((fp, n, *counted) for fp, counted in ids.items()))
+                else:
+                    db.executemany("INSERT OR REPLACE INTO ids (fp, file) VALUES (?, ?)",
+                                   ((fp, n) for fp in ids))
+            if limits:
+                db.execute("INSERT INTO meta VALUES ('limits', ?)", (json.dumps(limits),))
+            db.execute(f"PRAGMA user_version={DB_VERSION}")
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def _load(self) -> None:
+        """Every file's record, its number in the cache file, and the limits,
+        as the file holds them."""
+        self.files, self.number, self.paths = {}, {}, {}
+        for n, path, rec in self.db.execute("SELECT n, path, rec FROM files"):
+            self.files[path], self.number[path], self.paths[n] = json.loads(rec), n, path
+        row = self.db.execute("SELECT value FROM meta WHERE key = 'limits'").fetchone()
+        self.limits = json.loads(row[0]) if row else None
+
+    def _number(self, path: str) -> int:
+        n = self.number.get(path)
+        if n is None:
+            n = self.db.execute("INSERT INTO files (path, rec) VALUES (?, '{}')", (path,)).lastrowid
+            self.number[path], self.paths[n] = n, path
+        return n
+
+    def close(self) -> None:
+        with self.lock:
+            self.db.close()
+
+    def use_folders(self, folders: dict) -> None:
+        """Count over other folders from here on, from the same records."""
+        with self.lock:
+            self.roots = {tool: tuple(folders.get(tool, ())) for tool in TOOLS}
 
     def _under(self, path: str, tool: str) -> bool:
         return any(path == str(top) or path.startswith(str(top) + os.sep) for top in self.roots[tool])
 
     def refresh(self) -> None:
-        """Read what each log file has gained since the last refresh."""
+        """Read what each log file has gained since the last refresh, and
+        write what changed in one transaction. Anything that fails part way
+        leaves the cache file as it was and the records as it holds them;
+        a cache file that cannot be written only holds the counts back."""
         zone = zone_key()
-        changed = False
         known = self.limits
-        for tool in TOOLS:
-            for path, st in _log_files(self.roots[tool]):
-                rec = self.files.get(path)
-                if (rec and rec.get("tool") == tool and rec.get("size") == st.st_size
-                        and rec.get("mtime") == st.st_mtime and rec.get("zone") == zone):
-                    continue
-                if self._read(path, tool, st, rec, zone):
-                    changed = True
-        if self.limits is None and not self.searched:
-            # a cache made before limits were kept has read every file whole and
-            # will not read them again, so the newest files' ends are searched once
-            self.searched = True
-            self._search_tails()
-        if changed or self.limits != known:
-            self._save()
-
-    def _search_tails(self) -> None:
-        newest = sorted(_log_files(self.roots["codex"]), key=lambda found: found[1].st_mtime)
-        for path, st in newest[-TAIL_FILES:]:
-            try:
-                with open(path, "rb") as f:
-                    start = max(st.st_size - TAIL_BYTES, 0)
-                    f.seek(start)
-                    chunk = f.read(TAIL_BYTES)
-            except OSError:
-                continue
-            lines = chunk.split(b"\n")
-            for line in lines[1:] if start else lines:
-                if b"token_count" not in line or b"rate_limits" not in line:
-                    continue
-                try:
-                    obj = json.loads(line)
-                except ValueError:
-                    continue
-                payload = obj.get("payload") if isinstance(obj, dict) else None
-                if isinstance(payload, dict) and payload.get("type") == "token_count":
-                    self._note_limits(obj, payload)
+        self.dirty = set()
+        self.db.execute("BEGIN")
+        try:
+            for tool in TOOLS:
+                for path, st in _log_files(self.roots[tool]):
+                    rec = self.files.get(path)
+                    if (rec and rec.get("tool") == tool and rec.get("size") == st.st_size
+                            and rec.get("mtime") == st.st_mtime and rec.get("zone") == zone):
+                        continue
+                    self._read(path, tool, st, rec, zone)
+            self.db.executemany("UPDATE files SET rec = ? WHERE n = ?",
+                                ((json.dumps(self.files[path], separators=(",", ":")), self.number[path])
+                                 for path in self.dirty))
+            if self.limits != known:
+                self.db.execute("INSERT OR REPLACE INTO meta VALUES ('limits', ?)", (json.dumps(self.limits),))
+            self.db.execute("COMMIT")
+        except BaseException as error:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            self._load()
+            if not isinstance(error, sqlite3.Error):
+                raise
 
     def _note_limits(self, obj: dict, payload: dict) -> None:
         """Keep the plan limits of the newest token_count event: only numbers,
@@ -426,19 +519,15 @@ class TokenLedger:
 
     def _fresh(self, tool: str, zone: str) -> dict:
         rec = {"tool": tool, "size": 0, "mtime": 0, "offset": 0, "head": "", "head_len": 0,
-               "zone": zone, "board": False, "days": {}, "ids": {} if tool == "claude" else []}
+               "zone": zone, "board": False, "days": {}}
         if tool == "codex":
             rec.update(records=0, meter_days={}, last=None)
         return rec
 
     def _forget(self, rec: dict) -> None:
-        """Free the ids a record holds, for the file to count them again when
-        it is read from the start."""
-        if rec.get("tool") == "claude":
-            for fp in rec.get("ids", ()):
-                self.claude.pop(fp, None)
-        else:
-            self.seen.difference_update(rec.get("ids", ()))
+        """Free the ids the file being read holds, for it to count them again
+        when it is read from the start."""
+        self.db.execute("DELETE FROM ids WHERE file = ?", (self.at,))
 
     def _read(self, path: str, tool: str, st, rec, zone: str) -> bool:
         """Bring one file's record up to date. False when the file could not be
@@ -447,15 +536,15 @@ class TokenLedger:
         carries on from there."""
         try:
             with open(path, "rb") as f:
+                self.at = self._number(path)
                 rec = self._start(f, tool, rec, zone, st.st_size)
-                try:
-                    f.seek(rec["offset"])
-                    self._lines(f, tool, rec)
-                    if rec["head_len"] < HEAD_BYTES:
-                        f.seek(0)
-                        self._head(rec, f.read(HEAD_BYTES))
-                finally:
-                    self.files[path] = rec
+                self.files[path] = rec
+                self.dirty.add(path)
+                f.seek(rec["offset"])
+                self._lines(f, tool, rec)
+                if rec["head_len"] < HEAD_BYTES:
+                    f.seek(0)
+                    self._head(rec, f.read(HEAD_BYTES))
         except OSError:
             return False
         rec["size"], rec["mtime"] = st.st_size, st.st_mtime
@@ -521,10 +610,9 @@ class TokenLedger:
             return
         if raw_id is not None:
             fp = _fingerprint(tool, raw_id)
-            if fp in self.seen:
+            if self.db.execute("SELECT 1 FROM ids WHERE fp = ?", (fp,)).fetchone():
                 return
-            self.seen.add(fp)
-            rec["ids"].append(fp)
+            self.db.execute("INSERT INTO ids (fp, file) VALUES (?, ?)", (fp, self.at))
         row = rec[key].setdefault(day, [0, 0, 0, 0])
         for i, value in enumerate(counts):
             row[i] += value
@@ -550,24 +638,26 @@ class TokenLedger:
         if not any(counts):
             return
         fp = _fingerprint("claude", raw_id)
-        owner = self.claude.get(fp)
-        if owner is None:
+        found = self.db.execute("SELECT file, day, input, cache_write, cache_read, output FROM ids WHERE fp = ?",
+                                (fp,)).fetchone()
+        if found is None:
             if day is None:
                 return
             counted = [day, *counts]
         else:
-            have = owner["ids"][fp]
+            have = list(found[1:])
             counted = [have[0]] + [max(a, b) for a, b in zip(have[1:], counts)]
             if counted == have:
                 return
-            del owner["ids"][fp]
+            path = self.paths[found[0]]
+            owner = self.files[path]
+            self.dirty.add(path)
             row = owner["days"][have[0]]
             for i, value in enumerate(have[1:]):
                 row[i] -= value
             if not any(row):
                 del owner["days"][have[0]]
-        rec["ids"][fp] = counted
-        self.claude[fp] = rec
+        self.db.execute("INSERT OR REPLACE INTO ids VALUES (?, ?, ?, ?, ?, ?, ?)", (fp, self.at, *counted))
         row = rec["days"].setdefault(counted[0], [0, 0, 0, 0])
         for i, value in enumerate(counted[1:]):
             row[i] += value
@@ -602,11 +692,13 @@ class TokenLedger:
             self._add(rec, "meter_days", "codex", running,
                       days_of(obj.get("timestamp")), _codex_counts(last))
 
-    def _share(self, path: str, rec: dict) -> str:
+    def _share(self, path: str, rec: dict, ids=frozenset()) -> str:
         """Which of SHARES a file's tokens go in: board when it, or for a
         Claude subagent its session's own file, ran the helper; board_unknown
         when that cannot be told; off_board otherwise."""
         answers = [rec.get("board")]
+        if ids and _operator_session(path, rec.get("tool"), ids):
+            return "board"
         main = _session_file(path) if rec.get("tool") == "claude" else None
         if main is not None and isinstance(self.files.get(main), dict):
             answers.append(self.files[main].get("board"))
@@ -616,11 +708,20 @@ class TokenLedger:
             return "board_unknown"
         return "off_board"
 
+    def _operator_ids(self) -> frozenset:
+        """The conversation ids the operator's record names, or none."""
+        try:
+            return frozenset(i for i in (self.operator_sessions() if self.operator_sessions else ())
+                             if isinstance(i, str) and i)
+        except Exception:
+            return frozenset()
+
     def _tally(self) -> dict:
         """{name: {day: [four kinds]}} for each tool and each of SHARES over
         every file under the current folders, the ones that have since gone
         included. The shares split the same tokens the tools do."""
         out = {name: {} for name in (*TOOLS, *SHARES)}
+        ids = self._operator_ids()
         for path, rec in self.files.items():
             tool = rec.get("tool")
             if tool not in TOOLS or not self._under(path, tool):
@@ -628,7 +729,7 @@ class TokenLedger:
             days = rec.get("days", {})
             if tool == "codex" and not rec.get("records"):
                 days = rec.get("meter_days", {})
-            share = self._share(path, rec)
+            share = self._share(path, rec, ids)
             for day, counts in days.items():
                 for name in (tool, share):
                     row = out[name].setdefault(day, [0, 0, 0, 0])
