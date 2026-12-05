@@ -225,6 +225,13 @@
    the gaps are measured between drawn edges, not between boxes. --ink-* are where
    each mark's ink starts and ends in its own 24 unit box, measured by drawing it,
    as --mass-* are, and --cross-ink is the cross's drawn half width in --bar-mark.
+   the marks' gaps are held between their seen edges, --seen-* and --cross-seen,
+   measured the same way: where a tenth of the mark's ink, by weight, lies beyond.
+   the moon's thin right horn, the cloud's left rays and the cross's corners reach
+   past what the eye counts as the mark, so gaps held equal between the farthest
+   ink read uneven, the moon and the cloud further apart than the cross and the
+   moon. --seen-room is what that adds to the one gap, in a mark's 24 units; the
+   cross's edge from the bar's left edge is still its ink's (--cross-ink).
    the row reads cross, moon, cloud, sun from the bar's left edge and the clock takes
    the seat of the card's own section's chip: the sun's in doing, the cloud's in docked,
    the moon's in deferred and the cross's in done. its first digit's room, --clock-lsb,
@@ -377,11 +384,11 @@
    sets it from its own seats: a seat, a gap and the shift --clock-k moves ink's
    edges by). the marks are not the same shape, so a seat's middle is not its ink's
    middle and the seats are not an even step apart: each mark's seat is given
-   half a gap less the room its ink leaves at that side, on its two sides, and the
-   bar's columns then take each seat's margin box, which puts every ink edge one
-   gap from the next. --ink-* are where each mark's ink starts and ends in its
-   own 24 unit box, measured by drawing it. a spinner that stands in a chip's seat
-   takes the same margins.
+   half a gap less the room its seen edge leaves at that side, on its two sides,
+   and the bar's columns then take each seat's margin box, which puts every seen
+   edge one gap from the next. --seen-* are where each mark's seen edges stand in
+   its own 24 unit box (with their reasons above, by the clock). a spinner that
+   stands in a chip's seat takes the same margins.
    the history arrows stand at the right edge as the four marks stand at the left:
    --cross-edge is how far the cross is drawn from the bar's left edge, --edge-share of
    the card's width (--bar-w, which each page gives as that width), and --hist-edge
