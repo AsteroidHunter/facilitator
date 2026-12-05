@@ -1,0 +1,7 @@
+{
+  "event": "something failed",
+  "properties": ["step", "reason", "error", "lines", "facilitator_version", "macos_version"],
+  "most": {"step": 120, "reason": 1000, "error": 2000, "lines": 4000},
+  "line_count": 40,
+  "flags": {"$process_person_profile": false, "$geoip_disable": true}
+}

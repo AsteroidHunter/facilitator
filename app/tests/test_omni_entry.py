@@ -1,6 +1,6 @@
 """The server's side of the Omni entry rule, held to the same table the page's
 side is (tests/fixtures/omni-entry-cases.json, also read by
-tests/omni-card-motion.test.cjs), so the two can never read a title two ways.
+tests/omni-card-motion.test.cts), so the two can never read a title two ways.
 
   entry      a typed title asks for an Omni ticket only when its first line,
              cut at 80 characters, is exactly one of the accepted word sets
@@ -71,11 +71,11 @@ class OmniEntry(unittest.TestCase):
 class OmniNumbering(unittest.TestCase):
     def setUp(self):
         server._state = {"boxes": [
-            {"id": "m1", "owner": "facilitator", "title": "Omni Ticket #1"},
-            {"id": "m2", "owner": "facilitator", "title": "Omni Ticket #2"},
-            {"id": "m3", "owner": "other", "title": "Omni Ticket #5"},
-            {"id": "m4", "owner": "facilitator", "title": "ticket omni"},   # stored before the rule: not Omni
-            {"id": "m5", "owner": "facilitator", "title": "Omni Ticket #01"},
+            {"id": "m1", "project": "facilitator", "title": "Omni Ticket #1"},
+            {"id": "m2", "project": "facilitator", "title": "Omni Ticket #2"},
+            {"id": "m3", "project": "other", "title": "Omni Ticket #5"},
+            {"id": "m4", "project": "facilitator", "title": "ticket omni"},   # stored before the rule: not Omni
+            {"id": "m5", "project": "facilitator", "title": "Omni Ticket #01"},
         ]}
 
     def test_an_accepted_title_takes_the_lanes_next_number(self):

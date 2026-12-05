@@ -1,7 +1,8 @@
 // READ-ONLY page health probe + create/delete round-trip (no messages sent)
 const fs = require("fs");
 const path = require("path");
-const puppeteer = require(require.resolve("puppeteer-core", { paths: [__dirname, path.join(__dirname, "tests")] }));
+// only the pinned copy the board's tests install in app/tests, never one found further up
+const puppeteer = require(path.join(__dirname, "tests", "node_modules", "puppeteer-core"));
 
 // the board's port is the one run.config.json beside this file names, which
 // `facilitator run` moves when something else holds it; 8877 when it names none
@@ -41,7 +42,7 @@ function boardPort() {
 
   // delete it again via its x endpoint
   const delId = created.id?.replace("box-", "");
-  await page.evaluate(id => fetch("/delete?box=" + id, { method: "POST" }), delId);
+  await page.evaluate(id => fetch("/close?box=" + id, { method: "POST" }), delId);
   await new Promise(r => setTimeout(r, 2000));
   const after = await page.evaluate(() => ({
     boxes: document.querySelectorAll(".box").length,

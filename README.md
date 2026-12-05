@@ -29,23 +29,17 @@ Facilitator is meant to complement your existing development workflow. **To make
 ## Installation
 
 **Pre-requisites**:
-- Claude Code or Codex
-- Google Chrome
-- macOS 11 or later
+- A paid Claude plan or ChatGPT account for Codex
 
-Installing the Facilitator is easy:
-```
-git clone https://github.com/AsteroidHunter/facilitator.git
-cd facilitator
-./install.sh
-```
+To install the Facilitator:
+- MacBook with Apple Silicon: [Facilitator.dmg](https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator.dmg)
+- MacBook with an Intel processor: [Facilitator-intel.dmg](https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator-intel.dmg)
 
 **Once installed**
 
-1. On a new tab on your favorite terminal, then run:
-`facilitator run`
-2. Open the project you want to work one via the facilitator
-3. Navigate to that folder on your terminal, start your terminal agent you usually do, and run `/facilitator onboard` on claude (or `$facilitator onboard` on codex)
+1. Open Facilitator. The board opens in its own window.
+2. Click "Open a new folder" to add the project you want to work on.
+3. Write on a card. The project's agent starts by itself and answers there.
 
 You are ready to start shipping!
 
@@ -82,10 +76,7 @@ facilitator password set
 
 ## Updating the Facilitator
 
-Facilitator is still in development and will be constantly updated. When a new version is out, the board asks whether to update; say Yes and it downloads the update, restarts if it needs to and reloads itself. To update from the terminal instead, run:
-```
-facilitator update
-```
+Facilitator is still in development and will be constantly updated. The app downloads each new version in the background, then shows "Update ready" with Restart now and Later.
 
 ## Bonus
 

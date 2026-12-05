@@ -1,0 +1,19 @@
+# The tools uv may build a package with, pinned like the packages themselves.
+# http-ece is published as source only, so every fresh install builds it, and
+# the build fetches setuptools from the package index. --require-hashes checks
+# the files requirements.txt lists but not the tools that build them, so every
+# uv command that installs requirements.txt (app/facilitator, the Mac app's
+# release build in desktop/electron/ts/scripts/python.mts and the GitHub test
+# run in .github/workflows/tests.yml) also passes
+#
+#     --require-build-hashes --build-constraints build-constraints.txt
+#
+# A build tool missing from this file, or a file whose SHA-256 differs from
+# every one listed for it, is refused. A line here never installs anything by
+# itself: it only pins the copy a build asks for. The legacy setuptools build
+# that http-ece uses needs setuptools alone. Move a version by taking the
+# fingerprints of its files from the package index, all of them, one --hash
+# line each.
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2 \
+    --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc

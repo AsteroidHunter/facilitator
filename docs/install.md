@@ -1,41 +1,68 @@
-# Installing, updating and running Facilitator
+# Installing Facilitator
 
-## Installing
+Facilitator is a Mac app. You download one file for your kind of Mac, open it, and the setup screen does the rest. You do not install Python or Node first, because the app carries its own.
 
-To install, run `./install.sh` in the downloaded folder. It needs Claude Code or Codex, Google Chrome (the board runs as its own Chrome window) and macOS 11 or later, and stops without changing anything if Chrome, or both Claude Code and Codex, are missing. It sets up a private Python and the board's packages, each pinned to an exact version, and never changes your own Python. It writes `run.config.json` and `seed.json` only when they are missing. It asks whether you want the phone client, and on yes checks with you that Tailscale is set up (see [The phone page and the bridge](phone.md)) and asks for a phone password. It says when Chrome's graphics acceleration is on; when it is off, it offers to turn it on with Chrome closed, or with Chrome open shows where to turn it on and never quits or waits for Chrome. Last, it adds the `facilitator` command and the agent skill, sets up Claude Code's status line in `~/.claude/settings.json` so the home page can show Claude's usage limits (around a status line you already have, which keeps showing), and prints the next steps. It is safe to run again. Run without a terminal, it asks nothing and skips the phone client.
+## What you need
 
-## Uninstalling
+- A Mac with macOS 13 (Ventura) or later. It can have an Apple silicon chip or an Intel processor.
+- An account for Claude Code, Codex or both. Claude Code needs a paid Claude plan, Pro or higher. Codex needs a ChatGPT account. Setup asks which of the two plans you have and signs you in.
+- An internet connection during setup. Setup downloads Facilitator's own copy of each agent you use.
 
-`facilitator uninstall` (or `./uninstall.sh`) removes only what the installer added. First it asks whether to keep your board's data in `data/`: your cards and their history, attachments, settings, profile, magic boxes, logs, phone sign-in, push key, backups and any config you changed. Enter keeps it all. A no is followed by a second question, "Are you sure?", and only a yes to that deletes everything in `data/` except the board's own Python, which uninstall removes anyway when the installer made it. Any other answer, or no terminal to ask on, keeps it all. `--keep-data` keeps it all without asking. `--delete-data` answers the first question with no, so only "Are you sure?" is asked, and with no terminal it keeps it all. It has no dry run.
+## Choose your file
+
+Open Facilitator's releases page on GitHub, `https://github.com/AsteroidHunter/facilitator/releases`. Each version has two disk image files:
+
+- `Facilitator.dmg` is for Macs with Apple silicon.
+- `Facilitator-intel.dmg` is for Macs with an Intel processor.
+
+Each file is also listed with the version number in its name, such as `Facilitator-VERSION.dmg`; it is the same file. The README's download links always give the newest version of these two. To see which kind of Mac you have, choose Apple menu > About This Mac. A chip named Apple M1, M2 or similar means Apple silicon. A processor named Intel means Intel.
+
+You only need one of these files. The release called `updates` holds files that the app reads to update itself, so you do not need anything from it (see [Updating Facilitator](updating.md)).
+
+## Installing the app
+
+1. Open the disk image you downloaded. Its window shows Facilitator on the left and a shortcut to your Applications folder on the right.
+2. Drag Facilitator onto the Applications shortcut.
+3. Open Facilitator from your Applications folder.
+
+If you open the app from somewhere else, such as the disk image or your Downloads folder, it moves itself into your Applications folder and opens again from there.
+
+## The setup screen
+
+The first time Facilitator opens, it shows a setup screen: the Facilitator logo above a white box that prints each step as it runs. Its yes-or-no questions each take a single key, with no Enter. The steps are:
+
+1. **Your plan.** Setup says that Facilitator works with a paid Claude plan or a ChatGPT plan, then asks "Do you have a paid Claude plan?" and "Do you have a ChatGPT plan?". Press y or n for each. Answer yes to at least one: a Claude plan uses Claude Code and a ChatGPT plan uses Codex, and Facilitator downloads and signs in to its own copy, so you install nothing in Terminal. If you answer no to both, the box shows the pages that list Claude's plans and ChatGPT's plans, and a Check again button that runs setup again once you have a plan.
+2. **Python.** The box says that Python 3.14 is inside the app, so there is nothing to install. Setup then writes the board's settings files into your data folder if they are not there yet. For each agent you said yes to, it downloads Facilitator's own copy of that agent, shows a line saying the copy is ready, and checks that you are signed in with it. A copy that is already downloaded is not downloaded again.
+3. **Mobile app.** Setup asks whether you want the phone client. If you say yes, it asks about Tailscale and for an app password, as described in [The phone page and the bridge](phone.md). If you say no, it moves on, and you can set the phone up later (see [The phone page and the bridge](phone.md)). Then it adds the `facilitator` command and links the agent skill (see [What setup puts on your Mac](#what-setup-puts-on-your-mac)).
+4. **Signing in.** This step shows only when an agent you use is not signed in. A second box slides in beside the setup box and runs that agent's sign-in with Facilitator's own copy, Claude Code first and then Codex. Your browser opens the agent's own sign-in page: sign in there with your Claude account or your ChatGPT account, then come back to the box. When the last sign-in is done, the box slides away. If a sign-in does not work, the box says why and offers Try again. When you use another agent too, it first asks "Would you like to continue without" the agent that failed: Yes goes on without it, and No gives you Try again.
+
+When every step is done, the box says "Facilitator is ready!" and "Starting the board", and the board opens with its first-time questions (see [The onboarding and the profile](settings.md#the-onboarding-and-the-profile)).
+
+If a step stops, the box says what stopped and shows a Try again button, which runs the whole setup again, questions included. Next to it, "Report to developer" shows you the report first and sends it only after three seconds that you can use to cancel (see [Privacy and what the board keeps](privacy.md#what-leaves-the-mac-exactly)).
+
+## If you used Facilitator before
+
+If you used an older Facilitator on this Mac, one that ran from a folder of its own, setup finds its board and moves it into the app in place of the questions above. It stops your old board, copies your cards and settings and checks every file it copied, and points the `facilitator` command and the agent skill at the app. It leaves the old folder as it was, except for one small marker file in its `data` folder. For seven days after the move, every time the app starts it checks that the old folder is still as it was left and that every card is in the app. After seven good days, the app moves the old folder to the Trash. If a check fails, the app keeps the old folder and stops checking.
+
+## What setup puts on your Mac
+
+- A folder called `Facilitator` in `~/Library/Application Support`. It holds the board's program (`board`), a copy of the Python the app carries (`python`) and the app's own settings. Your cards, history, attachments, settings, logs and Facilitator's copies of the agents are in `board/data`, which an update never replaces.
+- A `facilitator` command, linked at `~/.local/share/facilitator/bin/facilitator`, and a short block in your shell's startup file (`.zshrc` for zsh) that adds that folder to your PATH. Open a new Terminal window to use the command.
+- Two links to Facilitator's agent skill: `~/.claude/skills/facilitator` and `~/.agents/skills/facilitator`.
+- An Open at Login item, added the first time the app opens (see [The Facilitator app for the Mac](app.md)).
 
 ## Updating
 
-`facilitator update` brings the folder up to date with one command. On a folder from before `data/`, where the board kept its files at the top and its attachments and logs in a `facilitator-internal` folder beside it, the update first moves them into `data/`, once. It backs everything up into `data/backups/` first, copies each file and checks it by checksum, and removes an old copy only after the board, started again on the new code, shows every card it had. Until the move is done the board does not start, and every other command says to run `facilitator update`; running it again finishes a move that was cut off.
+The app updates itself. See [Updating Facilitator](updating.md).
 
-Every update is checked. `facilitator update` moves the folder forward only to a version on GitHub's main that Facilitator's maintainer signed with a key listed in `app/update-signers`, as that file stands in the version already installed, so someone who gets into the GitHub account cannot push code that an update installs. The list changes only through a version signed by a key already on it. Commits on main after the newest signed version, such as an edit made on GitHub's website, wait for the next signed version, and the update says how many. When main has a newer version and nothing newer is signed, the update stops, changes nothing and says `The newest version is not signed by Facilitator's maintainer, so nothing was changed.` A version whose list holds no key cannot check anything, and its updates stop with `No release signing key is listed yet in app/update-signers, so no update can be checked and nothing was changed.` The check needs git 2.34 or newer. The first update from a version older than the check is done by that version's own code, so it installs the version with the check unchecked; every update after it is checked.
+## Uninstalling
 
-## Seeding a board
+1. Quit Facilitator.
+2. Drag Facilitator from your Applications folder to the Trash.
+3. In a new Terminal window, run `facilitator cleanup`.
 
-A new board starts with no cards, and the onboarding opens the sample project. To start a brand new board with cards of your own, put them in `data/seed.json` before its first start: a `title` for the board and an `items` list with one entry per card, such as `{"id": "1.1", "bucket": "must", "owner": "myproject", "title": "Fix the login timeout", "context": "the card's first reply"}`. `id`, `bucket` and `title` are required, and every seeded card starts in Doing; `owner` is the lane it belongs to (`facilitator` when left out), and `context` is optional. The file is read only at the very first start.
+Dragging the app to the Trash leaves its folder and the command behind, and `facilitator cleanup` removes them. It does not run while Facilitator is open, or while a Facilitator app is still outside the Trash. If the phone link is on, it takes it off first. Then it removes the `facilitator` command and the lines it added to your shell's startup file, the two agent skill links, the board's program and Python copy, and any update the app had downloaded.
 
-## Bringing everything up
+Before it removes anything, it asks whether to keep your board's data: your cards and their history, attachments, settings, profile, logs, the phone sign-in and backups. Enter keeps it all. A no is followed by a second question, "Are you sure?", and only a yes to that deletes the data, together with the app's stored settings, unless a Facilitator app is still installed, since it still uses them. Any other answer, or no terminal to ask on, keeps everything. `--keep-data` keeps it all without asking, and `--delete-data` answers the first question with no, so only "Are you sure?" is asked.
 
-`facilitator run` starts the board if it is not running, opens it in its own Chrome window and, once a phone password is set, turns the phone link on. That window is the board's own: the board opens it itself, with a one-time code it gives to Chrome alone and never in an answer, and it leaves a cookie in Chrome the board asks for, and the board's address opened in another browser shows a page saying to open the board with `facilitator run` (see [Who can reach the board](privacy.md#who-can-reach-the-board)). While the window opens, that code sits in the arguments of `open` and of Chrome for under a second (for Chrome's whole life if that launch started Chrome, by which time the code is spent), where a program of your account reading the process list could race Chrome for it. It prints `Board up on http://127.0.0.1:<port>` and `Facilitator is live!`, plus one line if the phone link could not come up. A new install's window opens full screen (`"app_fullscreen": true` in `run.config.json`); if Chrome was already running it may not, and Control + Command + F fixes that. `--dry-run` describes a run without doing it.
-
-The board uses two ports: the `port` in `run.config.json` and the one above it, for the phone. If another program holds either, `facilitator run` moves the board to the next free pair, writes the new port into `run.config.json`, says so in one line and points the phone link there too. The board stays on its new port. Its settings come along, but a window open at the old address cannot reach it. The other commands read the port from `run.config.json`, so they follow a move.
-
-`facilitator restart` restarts only the board's server, making sure it stops this board's own server and nothing else. It says `Board restarted.` (or `Board started.`) and loads the board again in every Chrome tab already showing it, so a board window needs no reload, including one opened before the board's lock: until the board has let a window in, the restart gives each such tab a one-time code that lets it in, and after that it only reloads them. It leaves agents, the phone link and the port alone. When the board is running on a port the config does not name, it says so, names both ports and starts nothing, since `facilitator run` is what brings the two together. `facilitator stop` is under [Stopping the board](#stopping-the-board). `facilitator status` prints a one-line summary.
-
-`facilitator update` brings the app up to date, so nobody has to use git by hand. It stops without changing anything when files in the app's folder have been edited, or the folder is not on a git branch linked to its online copy. Otherwise it takes the newest version signed by Facilitator's maintainer (moving forward only, never merging; see [Updating](#updating)), updates the board's private Python and packages, runs any new update steps, and restarts the board if it was running and the update changed the board's own code (its Python files or the packages it needs) or ran update steps. When only the pages changed, the board keeps running and a reload shows them. When it restarts the board, every Chrome tab showing the board loads it again on its own, a window opened before the board's lock included. It ends with the old and new version and a reminder to reopen the phone app, and to reload the board when it did not reload by itself.
-
-The board also offers the update itself. When it starts and once a day, on a folder that `facilitator update` could bring up to GitHub's main (on a branch that follows main, with no edited files and no commits of its own), it reads the version number in GitHub's main; when that is newer, the Mac board asks "Update Facilitator?" in the middle of the window, with Yes and Remind me later. Remind me later puts the question away until the next day's check. Yes frosts the board over and shows "Downloading update", then "Setting up" and "Restarting", with a spinner and a progress bar, while `facilitator update` runs on its own; the board restarts only when the update needs it, and the page reloads onto the new version once the board answers again. Coming from a version before the board's lock, when macOS has not yet let Terminal (or whichever app started the board) control Chrome, the update cannot reload the window that said Yes: it opens a second board window instead, and the first one works again once it is reloaded. A phone open meanwhile reloads itself onto the new version too. When the update stops instead (an edited file, or a newer version that is not signed, say), its one-line reason shows in the same box with Close, and nothing is changed. A folder on another branch, or with commits of its own, never asks GitHub and never shows the question; "Check for updates" in Settings, Improvements, turns the check off.
-
-## Stopping the board
-
-`facilitator stop` ends the board and closes its window, saying `Board stopped.` (or `Board was not running.`). Everything saved is kept. A board that will not stop is left alone and the command names `--force`, which ends it at once. A board tab beside other Chrome tabs stays open. With a phone password set, it also turns the phone link off. `--dry-run` shows what it would do. Do not run it while `facilitator run` or `facilitator restart` is still starting the board.
-
-A board left unused for three days stops itself, the same way `facilitator stop` does (the phone link goes off too), but it does not touch Chrome. Unused means no messages, replies or card changes, no agent taking a card, and no board window or phone app open. An agent that is only listening does not count, so a forgotten agent cannot keep the board running. Each start of the board begins a fresh three days. The next `facilitator run` or `facilitator status` says `The board stopped itself after three days unused.` once. The three-day timer is a temporary fix for the Chrome-window version and will not be in the native Mac app, where quitting the app is how the board stops.
-
-## Adding a lane
-
-A lane is added to `run.config.json` by hand as `{"owner": "myproject", "dir": "~/projects/myproject"}`: `owner` is required, and `dir` is the folder the board shows for that lane. A lane from an older version may also have `tmux`, `instruction` and `prompt`; nothing reads them any more, so they can stay or go. A project added from the home page needs no lane entry. Nothing rewrites an existing `run.config.json`, so a board that has lanes keeps them.
+Cleanup ends by telling you to remove Facilitator from System Settings > General > Login Items if it is still listed there. If you download the app again after a cleanup that kept your data, setup runs again and makes the command and the links again.

@@ -63,7 +63,7 @@ function model(answer, lanes){
   for (const c of (answer && answer.cards) || []){
     if (!c || typeof c.id !== "string" || byId.has(c.id)) continue;
     const n = { id: c.id, title: typeof c.title === "string" ? c.title : "",
-      owner: typeof c.owner === "string" && c.owner ? c.owner : "facilitator",
+      project: typeof c.project === "string" && c.project ? c.project : "facilitator",
       section: SECTIONS.includes(c.section) ? c.section : "doing",
       made: isTime(c.made) ? c.made : null, changed: isTime(c.changed) ? c.changed : null,
       branch: (c.branch && c.branch.value) || "", status: (c.status && c.status.value) || "",
@@ -78,7 +78,13 @@ function model(answer, lanes){
     if (seen.has(key)) continue;
     seen.add(key);
     edges.push({ from: l.from, to: l.to, ts: isTime(l.ts) ? l.ts : null,
-      agent: typeof l.agent === "string" ? l.agent : "", step: edges.length + 1, mutual: false, at: null });
+      agent: typeof l.agent === "string" ? l.agent : "",
+      // the name the board sent for the person; from a board that sent none, card-logic.js's shownName when
+      // the page has it (the tests load this file alone), else the real name
+      agentShown: typeof l.agentShown === "string" ? l.agentShown
+        : typeof l.agent !== "string" ? ""
+        : typeof (root).shownName === "function" ? shownName(l.agent) : l.agent,
+      step: edges.length + 1, mutual: false, at: null });
   }
   const adj = new Map(nodes.map(n => [n.id, new Set()]));
   for (const e of edges){
@@ -93,9 +99,9 @@ function model(answer, lanes){
   const names = new Map(), order = [];
   for (const l of Array.isArray(lanes) ? lanes : [])
     if (l && typeof l.id === "string" && !names.has(l.id)) names.set(l.id, l.name || l.id);
-  const present = new Set(nodes.map(n => n.owner));
+  const present = new Set(nodes.map(n => n.project));
   for (const id of names.keys()) if (present.has(id)) order.push(id);
-  for (const n of nodes) if (!order.includes(n.owner)) order.push(n.owner);
+  for (const n of nodes) if (!order.includes(n.project)) order.push(n.project);
   const laneList = order.map((id, i) => ({ id, name: names.get(id) || id, colour: laneColour(i) }));
   return { nodes, edges, byId, adj, lanes: laneList, laneOf: new Map(laneList.map(l => [l.id, l])),
     now: isTime(answer && answer.now) ? answer.now : null };
@@ -131,7 +137,7 @@ function upTo(edges, step){
 
 function colourOf(node, by, m){
   if (by === "section") return SECTION_COLOURS[node.section] || INK;
-  const lane = m.laneOf.get(node.owner);
+  const lane = m.laneOf.get(node.project);
   return lane ? lane.colour : SUB;
 }
 
@@ -207,7 +213,7 @@ const hourName = d => (d.getHours() % 12 || 12) + " " + (d.getHours() < 12 ? "am
 function matches(node, text, laneName){
   const words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = (node.title + " " + node.id + " " + number(node.id) + " " + (laneName || node.owner)).toLowerCase();
+  const hay = (node.title + " " + node.id + " " + number(node.id) + " " + (laneName || node.project)).toLowerCase();
   return words.every(w => hay.includes(w));
 }
 
@@ -343,7 +349,7 @@ function build(){
   const count = el("span", "lg-count");
   const tools = el("div", "lg-tools");
   tools.append(view.box, scope.box, depthWrap, colour.box, find);
-  head.append(title, count, tools, cross(close));
+  head.append(cross(close), title, count, tools);
 
   const body = el("div", "lg-body");
   const canvas = el("canvas", "lg-canvas");
@@ -443,7 +449,7 @@ async function open(opts){
   S.ui.page.focus({ preventScroll: true });
   paintControls();
   size();
-  say("Reading the links…", "");
+  say("Reading the links\u00a0...", "");
   let answer = null;
   try {
     const r = await (S.opts.fetch || fetch)("/links/all", { cache: "no-store" });
@@ -535,14 +541,14 @@ function refresh(again){
     S.scroll = 0;
     layout();
   } else S.step = Math.min(S.step, S.edges.length);
-  S.hits = S.find.trim() ? new Set(m.nodes.filter(n => matches(n, S.find, laneName(n.owner))).map(n => n.id)) : null;
+  S.hits = S.find.trim() ? new Set(m.nodes.filter(n => matches(n, S.find, laneName(n.project))).map(n => n.id)) : null;
   paintLegend();
   setStep(S.step, true);
 }
 
 const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
-const laneName = owner => { const l = S.m && S.m.laneOf.get(owner); return l ? l.name : owner; };
-const group = n => (S.colour === "section" ? n.section : n.owner);
+const laneName = project => { const l = S.m && S.m.laneOf.get(project); return l ? l.name : project; };
+const group = n => (S.colour === "section" ? n.section : n.project);
 const nodeHidden = n => S.hidden.has(group(n));
 
 function paintControls(){
@@ -588,6 +594,7 @@ function paintLegend(){
 
 // ---- the replay -------------------------------------------------------------
 function setStep(step, quiet){
+  if (!S.m) return;   // the links are still on their way: nothing to step through yet
   const n = S.edges.length;
   const prev = S.step;
   S.step = clamp(Math.round(step), 0, n);
@@ -701,7 +708,7 @@ function showTip(){
     const top = el("div", "lg-tip-top");
     const dot = el("span", "lg-dot");
     dot.style.setProperty("--c", colourOf(n, S.colour, m));
-    top.append(dot, el("span", "", laneName(n.owner) + " · " + SECTION_NAMES[n.section]), el("span", "lg-tip-num", number(n.id)));
+    top.append(dot, el("span", "", laneName(n.project) + " · " + SECTION_NAMES[n.section]), el("span", "lg-tip-num", number(n.id)));
     tip.append(top, el("div", "lg-tip-title", n.title || "Untitled"));
     tip.append(el("div", "lg-tip-line", "Made " + day(n.made, m.now) + " · changed " + day(n.changed, m.now)));
     tip.append(el("div", "lg-tip-line", plural(n.out, "link") + " out · " + plural(n.in, "link") + " in"));
@@ -709,7 +716,7 @@ function showTip(){
     tip.append(el("div", "lg-tip-hint", S.opts.openCard ? "Click to open · Option-click for its local graph" : "Option-click for its local graph"));
   } else {
     const e = S.hoverArc, a = m.byId.get(e.from), b = m.byId.get(e.to);
-    tip.append(el("div", "lg-tip-top lg-tip-line", "Linked " + when(e.ts, m.now) + (e.agent ? " by " + e.agent : "")));
+    tip.append(el("div", "lg-tip-top lg-tip-line", "Linked " + when(e.ts, m.now) + (e.agentShown ? " by " + e.agentShown : "")));
     tip.append(el("div", "lg-tip-title", a.title || "Untitled"));
     tip.append(el("div", "lg-tip-line", (e.mutual ? "↔ " : "→ ") + (b.title || "Untitled")));
   }

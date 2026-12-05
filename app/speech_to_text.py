@@ -1,0 +1,1172 @@
+"""Speech to text: the providers the board hears through, and the listening
+sessions its pages open (the speech routes in server.py).
+
+While a page listens it sends the board its microphone's audio in short
+pieces, and the board streams them to the provider with a token the
+Facilitator app makes for that one session, good for 60 seconds (the board
+holds no key: the keys are in the app, speech_line.py is the board's end of
+the line the app opens to it); the words the provider sends back go to the
+page in the answers to those pieces. The key never reaches the board, and
+nothing heard is kept: no audio and no words are written anywhere, and a
+log line says only the provider, the card, how long, how many bytes and how a
+session ended. The one thing held at all is in the board's memory alone: the
+words a page has not said it has (a stall's last words, and the words of an end
+whose answer may have been lost), for STALL_KEEP seconds (HOLD_END for a page
+that keeps every piece, below), then gone.
+
+Audio is always 16 kHz, 16-bit little-endian, mono PCM (AUDIO_RATE), which
+every provider takes, so the pages make one format whatever the provider. The
+providers are sent exactly that. A phone may send its audio as Opus, about a
+tenth the size, when the board agrees at the start (audio=opus, answered
+audio: "opus"); the board then turns each piece back into PCM before it goes on
+(opus_audio.py, with the decoder macOS already has), in order, once, so the
+provider gets what it would get from a page that sent PCM.
+
+A provider is one entry in PROVIDERS, with
+
+  name, title       its name in settings.json and on the routes, and the
+                    name a page shows for it
+  models            its live speech to text models, as ((value, name), ...):
+                    the value its connection is opened with, in the
+                    provider's own words, and the name a page shows for it.
+                    The first is the one used until a person picks another
+                    (the model the board used before there was a choice), so
+                    a provider's list is the only place its models are named:
+                    the routes, the Mac page and the phone's drawer all read it
+                    (GET /speech), and model_of gives the one a session runs
+  open(source, model)
+                    a Stream, its connection already being made, on the model
+                    (a value of models, never anything else). source(provider
+                    name) is awaited for the session's token, as (token, None)
+                    or (None, kind): the Stream asks it first, then opens the
+                    socket with the token in its address and no key anywhere
+
+A Stream takes audio (send) from the moment it is made, holding what comes
+before its connection is open; it is told when no more is coming (finish, its
+"finish now": it then sends its last words and ends, and a release and a stall
+both use it) or dropped (close), and puts its events on its queue: ("update",
+text), the phrase heard so far, which replaces the one before it; ("final",
+text), a finished phrase; ("error", kind); and ("done", None) once it has
+ended.
+
+The kinds a provider's failure is answered as, which the pages turn into their
+own words: refused (the provider does not take the key), no-credit (the
+account has run out), unreachable (the provider could not be reached, answered
+with a server error or dropped the connection), no-app (the Facilitator app
+that holds the keys did not answer within speech_line.NO_APP_WAIT) and failed (anything
+else).
+
+Adding a provider is one adapter class here with its models and open, its
+token call in the app (desktop/electron/ts/pure/speech-mint.ts), its stand-in
+in the tests, and one row in PROVIDERS.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import re
+import secrets
+import time
+import urllib.parse
+
+import ws_client
+
+try:
+    import opus_audio
+except ImportError:
+    opus_audio = None
+
+AUDIO_RATE = 16000                  # samples a second, 16-bit, one channel
+TOTAL_END = 3610.0                  # seconds of a session: the pages stop at an hour (the sessions, below)
+HELD_AHEAD = 30 * AUDIO_RATE * 2    # bytes of audio a session holds ahead of a piece still on its way (the sessions, below)
+BACKLOG_SECONDS = 310               # seconds of audio a stream holds before the provider takes them; its own number, not
+                                    # tied to TOTAL_END, which is the length of a whole dictation
+HELD_MAX = BACKLOG_SECONDS * AUDIO_RATE * 2     # bytes a stream holds before the provider takes them: a backlog
+                                    # that comes faster than this Mac's own upload can pass it on (a phone that kept
+                                    # its pieces through a bad link, and sends them all at once) is never dropped; about
+                                    # 9.9 MB, two sessions at most
+CONNECT_TIMEOUT = 10.0              # seconds to open the provider's connection
+ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
+FINISH = object()                   # the mark, in a stream's outgoing queue, that no more audio comes
+UNDECODED_END = 50                  # Opus packets in a row that give no sound (1 s of audio) before the session is
+                                    # ended as an audio error: the page then sends PCM from its next hold
+
+
+def _error_code(body) -> str | None:
+    """The machine-readable code in an error a provider sent, when it is one:
+    a short lowercase word, never any of its other words."""
+    try:
+        said = json.loads(body) if isinstance(body, (bytes, str)) else body
+    except ValueError:
+        return None
+    code = said.get("error_code") if isinstance(said, dict) else None
+    return code if isinstance(code, str) and ERROR_CODE.fullmatch(code) else None
+
+
+def default_model(provider) -> str | None:
+    """The model a provider's sessions run until a person picks another: the
+    first its models name. None for a provider that lists none."""
+    models = getattr(provider, "models", ())
+    return models[0][0] if models else None
+
+
+def model_of(provider, saved) -> str | None:
+    """The model a session on provider runs: the one saved when the provider
+    still lists it, and otherwise its default, so a model a provider has
+    retired (or one never saved) is never opened."""
+    for value, _ in getattr(provider, "models", ()):
+        if value == saved:
+            return value
+    return default_model(provider)
+
+
+class Stream:
+    """One provider connection, as the sessions see it. A provider's own
+    class runs the connection (_run) and calls _event and _fail."""
+
+    def __init__(self) -> None:
+        self.events: asyncio.Queue = asyncio.Queue()
+        self.ended = asyncio.Event()
+        self.failure: tuple[str, dict] | None = None     # (kind, fields for the log line)
+        self.on_fail = None                              # called with (kind, fields) when it fails
+        self.dropped = 0                                 # bytes of audio past HELD_MAX, not sent
+        self._out: asyncio.Queue = asyncio.Queue()
+        self._queued = 0
+        self._finishing = False
+        self._task: asyncio.Task | None = None
+        self._finish_at: float | None = None             # when finish() was called (monotonic)
+        self._marks: dict[str, float] = {}               # monotonic times of the end's steps, see mark()
+        self._finals = 0                                 # final phrases that came after finish()
+
+    def send(self, pcm: bytes) -> None:
+        if self._finishing or self.ended.is_set():
+            return
+        if self._queued + len(pcm) > HELD_MAX:
+            self.dropped += len(pcm)
+            return
+        self._queued += len(pcm)
+        self._out.put_nowait(pcm)
+
+    def finish(self) -> None:
+        if not self._finishing:
+            self._finishing = True
+            self._finish_at = time.monotonic()
+            self._out.put_nowait(FINISH)
+
+    def mark(self, step: str, last: bool = False) -> None:
+        """Notes when a step of the end happened, for the log only: nothing reads
+        it to decide anything. Only steps after finish() are kept; the first
+        time of a step stays unless last is set (the last final phrase)."""
+        if self._finish_at is None:
+            return
+        if last or step not in self._marks:
+            self._marks[step] = time.monotonic()
+        if step == "final":
+            self._finals += 1
+
+    def timing(self) -> dict:
+        """The end's times in milliseconds from finish(), for the end's log line:
+        fin_sent_ms the finish went to the provider (ForceEndpoint and Terminate,
+        or close), fin_final_ms the last final phrase after it, fin_term_ms the
+        provider's Termination, fin_end_ms the stream counted as ended, and
+        fin_finals how many final phrases came after the finish. Times and counts
+        only; a step that did not happen is left out."""
+        if self._finish_at is None:
+            return {}
+        out = {}
+        for step, name in (("sent", "fin_sent_ms"), ("final", "fin_final_ms"),
+                           ("term", "fin_term_ms"), ("end", "fin_end_ms")):
+            if step in self._marks:
+                out[name] = round((self._marks[step] - self._finish_at) * 1000)
+        out["fin_finals"] = self._finals
+        return out
+
+    async def close(self) -> None:
+        task = self._task
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._ended()
+
+    async def _next_out(self):
+        item = await self._out.get()
+        if item is not FINISH:
+            self._queued -= len(item)
+        return item
+
+    def _event(self, kind: str, text: str) -> None:
+        if not self.ended.is_set():
+            self.events.put_nowait((kind, text))
+
+    def _fail(self, kind: str, **fields) -> None:
+        if self.failure is not None or self.ended.is_set():
+            return
+        self.failure = (kind, {k: v for k, v in fields.items() if v is not None})
+        self.events.put_nowait(("error", kind))
+        if self.on_fail is not None:
+            self.on_fail(kind, self.failure[1])
+
+    def _ended(self) -> None:
+        if not self.ended.is_set():
+            self.mark("end")
+            self.ended.set()
+            self.events.put_nowait(("done", None))
+
+
+# ---- Cartesia ------------------------------------------------------------------------
+# The turn endpoint (Cartesia's Realtime STT, Auto): the model ends each
+# phrase itself after a pause, sends the phrase as it grows in turn.update
+# (the whole phrase so far, never revising what it already sent), and the
+# finished phrase in turn.end. turn.start, turn.eager_end, turn.resume and
+# connected say nothing the pages draw. Once the audio is all sent the board
+# sends {"type": "close"} and reads until Cartesia closes the socket, since
+# the last of the audio is only heard then.
+# https://docs.cartesia.ai/api-reference/stt/turns/websocket.md
+#
+# The models this endpoint takes are ink-2 (stable) and ink-preview (Cartesia's
+# newest, a preview that "can change without notice"), and both send the
+# same turn events, the words in the same transcript field (ink-preview adds
+# word timestamps and detected languages, which are not read), so the one
+# adapter runs either, on the same query. ink-whisper is not listed: it is
+# not a model of this endpoint but of the manual one (/stt/websocket), which
+# sends transcript deltas and wants a finalize command, and so would need a
+# reading loop of its own.
+# https://docs.cartesia.ai/build-with-cartesia/stt/latest.md
+# https://docs.cartesia.ai/build-with-cartesia/stt/older-models.md
+# https://docs.cartesia.ai/use-the-api/stt/compare-endpoints.md
+#
+# The board holds no key. The app makes the session's access token (POST
+# /access-token, the stt grant, 60 seconds: desktop/electron/ts/pure/speech-mint.ts),
+# and the socket takes it as access_token in its query, the way Cartesia
+# documents for a short-lived token, with no key header. A token call needs a key
+# Cartesia takes, makes no audio, and is none of the things Cartesia charges credits
+# for (model usage: text to speech, speech to text, infill, agents).
+# https://docs.cartesia.ai/api-reference/auth/access-token.md
+# https://docs.cartesia.ai/pricing.md
+#
+# What comes back on a failure (https://docs.cartesia.ai/use-the-api/api-errors.md):
+# an HTTP status, with JSON naming an error_code (quota_exceeded when the
+# credits have run out, concurrency_limited, ...) on a refused request or
+# handshake, and on the socket an error event with status_code and
+# error_code. 401 and 403 are a key Cartesia does not take; quota_exceeded
+# (or a 402) is no credit; a 5xx, or no answer at all, is unreachable;
+# anything else failed.
+CARTESIA_URL = "https://api.cartesia.ai"    # FACILITATOR_SPEECH_CARTESIA_URL replaces it; only tests set it
+CARTESIA_VERSION = "2026-08-14"
+# the pause, in milliseconds, after which Cartesia ends a phrase. Each phrase
+# comes back finished, with its own capital and full stop, so its least, 640,
+# cut sentences up at every short pause; about 2 seconds keeps a sentence
+# whole. Cartesia allows 640 to 11200 and defaults to 5600. A release does
+# not wait out the pause: the close command flushes the phrase being heard.
+CARTESIA_TURN_END_MS = 2000
+
+
+def _kind(status: int | None, code: str | None) -> str:
+    """The kind a provider's refusal is answered as, from its HTTP status and
+    its error code."""
+    if code == "quota_exceeded" or status == 402:
+        return "no-credit"
+    if status in (401, 403):
+        return "refused"
+    if status is None or status >= 500:
+        return "unreachable"
+    return "failed"
+
+
+async def _token(stream: Stream, source, name: str) -> str | None:
+    """The session's token from source (awaited for the provider's name), or
+    None after failing the stream with the kind the source gave: refused,
+    no-credit, unreachable, no-app or failed. A source that raises, or that
+    gives neither a token nor a kind, is failed. The token is held no longer
+    than the connect step that follows, and written nowhere."""
+    try:
+        token, kind = await source(name)
+    except asyncio.CancelledError:
+        raise
+    except Exception as error:
+        stream._fail("failed", step="token", error=type(error).__name__)
+        return None
+    if isinstance(token, str) and token:
+        return token
+    stream._fail(kind if kind in ("refused", "no-credit", "unreachable", "no-app") else "failed", step="token")
+    return None
+
+
+class Cartesia:
+    name = "cartesia"
+    title = "Cartesia"
+    # (value, name): ink-2 first, which is what the board used before there was a choice
+    models = (("ink-2", "Ink 2"), ("ink-preview", "Ink Preview"))
+
+    @staticmethod
+    def base() -> str:
+        return (os.environ.get("FACILITATOR_SPEECH_CARTESIA_URL") or CARTESIA_URL).rstrip("/")
+
+    def socket_url(self, model: str | None = None, token: str | None = None) -> str:
+        """The socket's address on a model, with the session's token in its
+        query when one is given (never logged: only the connect step has it)."""
+        base = self.base()
+        scheme, _, rest = base.partition("://")
+        return (("wss" if scheme == "https" else "ws") + "://" + rest + "/stt/turns/websocket"
+                + f"?model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
+                + f"&cartesia_version={CARTESIA_VERSION}&turn_end_timeout_ms={CARTESIA_TURN_END_MS}"
+                + (f"&access_token={urllib.parse.quote(token, safe='')}" if token else ""))
+
+    def open(self, source, model: str | None = None) -> Stream:
+        stream = Stream()
+        stream._task = asyncio.ensure_future(self._run(stream, source, model))
+        return stream
+
+    async def _run(self, stream: Stream, source, model: str | None = None) -> None:
+        connection = None
+        try:
+            token = await _token(stream, source, self.name)
+            if token is None:
+                return
+            try:
+                connection = await ws_client.connect(self.socket_url(model, token), (), timeout=CONNECT_TIMEOUT)
+            except ws_client.Refused as refused:
+                stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status,
+                             code=_error_code(refused.body))
+                return
+            except ws_client.Failed as failed:
+                stream._fail("unreachable", reason=failed.reason)
+                return
+            except ws_client.Unavailable:
+                stream._fail("failed", reason="wsproto")
+                return
+            del token
+            sending = asyncio.ensure_future(self._send(stream, connection))
+            try:
+                await self._read(stream, connection)
+            finally:
+                sending.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await sending
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            stream._fail("failed", error=type(error).__name__)
+        finally:
+            if connection is not None:
+                with contextlib.suppress(Exception):
+                    await connection.close(wait=0)
+            stream._ended()
+
+    @staticmethod
+    async def _send(stream: Stream, connection) -> None:
+        with contextlib.suppress(ws_client.WebSocketError):
+            while True:
+                item = await stream._next_out()
+                if item is FINISH:
+                    await connection.send_text('{"type": "close"}')
+                    stream.mark("sent")
+                    return
+                await connection.send_bytes(item)
+
+    @staticmethod
+    async def _read(stream: Stream, connection) -> None:
+        while True:
+            message = await connection.recv()
+            if message is None:
+                if not stream._finishing or connection.close_code not in (1000, 1005):
+                    # closed under a session nobody had finished: a dropped
+                    # connection, or Cartesia closing with an error code
+                    stream._fail("unreachable" if connection.close_code == 1006 else "failed",
+                                 close=connection.close_code)
+                return
+            if not isinstance(message, str):
+                continue
+            try:
+                event = json.loads(message)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind, text = event.get("type"), event.get("transcript")
+            if kind == "turn.update" and isinstance(text, str):
+                stream._event("update", text)
+            elif kind == "turn.end" and isinstance(text, str):
+                stream.mark("final", last=True)
+                if text.strip():
+                    stream._event("final", text)
+                else:
+                    stream._event("update", "")
+            elif kind == "error":
+                status = event.get("status_code")
+                status = status if isinstance(status, int) and not isinstance(status, bool) else None
+                code = _error_code(event)
+                stream._fail(_kind(status, code), status=status, code=code)
+                return
+
+
+# ---- AssemblyAI ----------------------------------------------------------------------
+# The v3 streaming socket, on the model the person picked (speech_model; the
+# three models it lists are below). A Turn message holds the phrase heard so
+# far in its transcript, each one replacing the one before for the same
+# turn_order; end_of_turn marks the phrase finished, and the final comes
+# formatted (turn_is_formatted always matches end_of_turn), with its own
+# capitals and punctuation, so format_turns, which is for the older Universal
+# Streaming model, is not sent. Begin, SpeechStarted and Heartbeat say nothing
+# the pages draw. When the audio is all sent the board sends ForceEndpoint,
+# which ends the phrase being heard at once with its final, then Terminate,
+# which flushes what is left and is answered by Termination, after which
+# AssemblyAI closes the socket with 1000; the board reads until Termination,
+# since closing sooner drops the last words. A session is billed for as long
+# as its socket is open, so one dropped before that (the key removed, the
+# board stopping) is sent Terminate too.
+# https://www.assemblyai.com/docs/streaming/select-the-speech-model.md
+# https://assemblyai.com/docs/streaming/api-spec/streaming-websocket.md
+# https://www.assemblyai.com/docs/streaming/message-sequence
+#
+# The models are the three AssemblyAI's documentation lists for this socket
+# (select-the-speech-model): universal-3-6-pro, the one the board used before
+# there was a choice; assemblyai-stt-3-7-realtime-agent, "the most accurate
+# model for voice agents"; and assemblyai-stt-3-7-realtime, for notetakers and
+# ambient transcription. All three take the same query, the same audio pieces,
+# the same Turn, ForceEndpoint, Terminate and Termination messages and the same
+# error codes, so the one adapter runs any of them with no change in what it
+# sends; the differences AssemblyAI documents do nothing here
+# (https://assemblyai.com/docs/streaming/turn-detection.md): manual mode, which
+# only the agent model takes, is not asked for; on assemblyai-stt-3-7-realtime a
+# ForceEndpoint sent with no turn in progress gets no reply and, as on any
+# model, Terminate ends the session, which is what the board waits for; an
+# empty final (background noise on that model, or the empty final a
+# ForceEndpoint gets on the agent model when no word was said since the last
+# final) is read as no words; and its first partial comes later (about 0.8 s
+# after speech starts). The older Universal-Streaming models are not listed:
+# AssemblyAI replaced them with assemblyai-stt-3-7-realtime, and they used
+# format_turns, which this adapter does not send.
+#
+# Audio goes in pieces of 20 to 1000 ms (50 to 100 ms recommended): a piece
+# outside that closes the session with 3007, so the audio the board is handed
+# in pieces of any size is sent on in ASSEMBLYAI_CHUNK bytes, with a last
+# piece of at least ASSEMBLYAI_CHUNK_LEAST bytes. Audio may come faster than
+# real time (a backlog once the connection opens): AssemblyAI throttles it to
+# about 1.25 times real time and ends the session with 3007 only once more than
+# five minutes of audio are buffered ahead of it, which the pages' pieces never
+# reach, so this adapter does not pace what it sends.
+#
+# The board holds no key. The app makes the session's temporary streaming token
+# (POST /v1/token on the token host, the key in Authorization, 60 seconds:
+# desktop/electron/ts/pure/speech-mint.ts), and the socket takes it as token in
+# its query, with no key header. A token call needs a key AssemblyAI takes,
+# opens no session and so sends no audio, and streaming is billed by how long a
+# session's socket is open.
+# https://assemblyai.com/docs/temporary-tokens.md
+# https://www.assemblyai.com/pricing
+#
+# What comes back on a failure
+# (https://www.assemblyai.com/docs/streaming/common-session-errors-and-closures):
+# an Error message {type, error_code, error} and then the socket closed with
+# error_code as its close code. 1008 is a connection AssemblyAI will not take:
+# "Insufficient funds" is no credit, "Too many concurrent sessions" (its limit
+# on sessions started in a minute) is failed, and every other 1008 (a missing,
+# invalid or disabled key, billing not set up) is a key it does not take.
+# 1011 and 3005 are errors of its own, so unreachable; 3006 (a message it
+# could not read or an inactivity timeout), 3007 and 3008 (a session past three
+# hours) are failed. A handshake it refuses with an HTTP status is answered as
+# Cartesia's is, and a connection that simply stops is unreachable.
+ASSEMBLYAI_STREAM_URL = "https://streaming.assemblyai.com"   # FACILITATOR_SPEECH_ASSEMBLYAI_URL replaces it; only tests set it
+ASSEMBLYAI_CHUNK = AUDIO_RATE * 2 // 10         # bytes in 100 ms of audio
+ASSEMBLYAI_CHUNK_LEAST = AUDIO_RATE * 2 // 20   # bytes in 50 ms: the shortest last piece sent
+ASSEMBLYAI_FORCE = '{"type": "ForceEndpoint"}'
+ASSEMBLYAI_TERMINATE = '{"type": "Terminate"}'
+
+
+def _assemblyai_kind(code, said) -> str:
+    """The kind an AssemblyAI close or Error message is answered as, from its
+    code and, for a 1008, the fixed words of its error."""
+    if code == 1008:
+        said = said.lower() if isinstance(said, str) else ""
+        if "insufficient funds" in said:
+            return "no-credit"
+        if "too many concurrent sessions" in said:
+            return "failed"
+        return "refused"
+    if code in (1011, 3005):
+        return "unreachable"
+    return "failed"
+
+
+class AssemblyAI:
+    name = "assemblyai"
+    title = "AssemblyAI"
+    # (value, name), the names as AssemblyAI's documentation gives them; the one the board used
+    # before there was a choice first
+    models = (("universal-3-6-pro", "Universal-3.6 Pro Realtime"),
+              ("assemblyai-stt-3-7-realtime-agent", "AssemblyAI-STT-3.7-Realtime-Agent"),
+              ("assemblyai-stt-3-7-realtime", "AssemblyAI-STT-3.7-Realtime"))
+
+    @staticmethod
+    def _host() -> str:
+        """The address of the streaming socket."""
+        return (os.environ.get("FACILITATOR_SPEECH_ASSEMBLYAI_URL") or ASSEMBLYAI_STREAM_URL).rstrip("/")
+
+    def socket_url(self, model: str | None = None, token: str | None = None) -> str:
+        """The socket's address on a model, with the session's token in its
+        query when one is given (never logged: only the connect step has it)."""
+        scheme, _, rest = self._host().partition("://")
+        return (("wss" if scheme == "https" else "ws") + "://" + rest + "/v3/ws"
+                + f"?speech_model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
+                + (f"&token={urllib.parse.quote(token, safe='')}" if token else ""))
+
+    def open(self, source, model: str | None = None) -> Stream:
+        stream = Stream()
+        stream._task = asyncio.ensure_future(self._run(stream, source, model))
+        return stream
+
+    async def _run(self, stream: Stream, source, model: str | None = None) -> None:
+        connection = None
+        told = {"terminate": False}     # whether Terminate has been sent
+        try:
+            token = await _token(stream, source, self.name)
+            if token is None:
+                return
+            try:
+                connection = await ws_client.connect(self.socket_url(model, token), (), timeout=CONNECT_TIMEOUT)
+            except ws_client.Refused as refused:
+                stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status)
+                return
+            except ws_client.Failed as failed:
+                stream._fail("unreachable", reason=failed.reason)
+                return
+            except ws_client.Unavailable:
+                stream._fail("failed", reason="wsproto")
+                return
+            del token
+            sending = asyncio.ensure_future(self._send(stream, connection, told))
+            try:
+                await self._read(stream, connection)
+            finally:
+                sending.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await sending
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            stream._fail("failed", error=type(error).__name__)
+        finally:
+            if connection is not None:
+                if not told["terminate"]:
+                    with contextlib.suppress(Exception):
+                        await connection.send_text(ASSEMBLYAI_TERMINATE)
+                with contextlib.suppress(Exception):
+                    await connection.close(wait=0)
+            stream._ended()
+
+    @staticmethod
+    async def _send(stream: Stream, connection, told: dict) -> None:
+        held = bytearray()
+        with contextlib.suppress(ws_client.WebSocketError):
+            while True:
+                item = await stream._next_out()
+                if item is FINISH:
+                    if held:
+                        await connection.send_bytes(bytes(held).ljust(ASSEMBLYAI_CHUNK_LEAST, b"\0"))
+                    await connection.send_text(ASSEMBLYAI_FORCE)
+                    told["terminate"] = True
+                    await connection.send_text(ASSEMBLYAI_TERMINATE)
+                    stream.mark("sent")
+                    return
+                held += item
+                while len(held) >= ASSEMBLYAI_CHUNK:
+                    await connection.send_bytes(bytes(held[:ASSEMBLYAI_CHUNK]))
+                    del held[:ASSEMBLYAI_CHUNK]
+
+    @staticmethod
+    async def _read(stream: Stream, connection) -> None:
+        finished = None         # the turn_order of the last phrase handed out as final
+        while True:
+            message = await connection.recv()
+            if message is None:
+                if not stream._finishing or connection.close_code not in (1000, 1005):
+                    # closed under a session nobody had finished: a dropped
+                    # connection, or AssemblyAI closing with an error code
+                    code = connection.close_code
+                    stream._fail("unreachable" if code == 1006 else _assemblyai_kind(code, None), close=code)
+                return
+            if not isinstance(message, str):
+                continue
+            try:
+                event = json.loads(message)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "Turn":
+                text, order = event.get("transcript"), event.get("turn_order")
+                if not isinstance(text, str):
+                    continue
+                if event.get("end_of_turn") is True and event.get("turn_is_formatted") is True:
+                    if order is not None and order == finished:
+                        continue        # a phrase already handed out, said again
+                    finished = order
+                    stream.mark("final", last=True)     # after the repeat check: a repeat is no new phrase
+                    if text.strip():
+                        stream._event("final", text)
+                    else:
+                        stream._event("update", "")
+                else:
+                    stream._event("update", text)
+            elif kind == "Termination":
+                stream.mark("term")
+                return
+            elif kind == "Error":
+                code = event.get("error_code")
+                code = code if isinstance(code, int) and not isinstance(code, bool) else None
+                stream._fail(_assemblyai_kind(code, event.get("error")), close=code)
+                return
+
+
+PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
+
+
+# ---- the sessions ----------------------------------------------------------------------
+# One session is one hold of the space bar or the paperclip: one connection
+# to the provider, opened at /speech/start and closed after the last words.
+# The page numbers its pieces of audio (seq, from 0) and sends each again until
+# the board has answered it, so a link that freezes for seconds loses nothing: a
+# piece that comes ahead of one still on its way is held, up to HELD_AHEAD bytes
+# of audio, and past that the missing piece is given up on. A session ends when
+# the page says so (end), the provider fails, no audio has come for IDLE_END (a
+# page that went away for good), or it has run TOTAL_END in all (a key held down
+# that nobody let go of); and every one ends when the board stops. The end waits
+# up to GAP_WAIT for the pieces before it, then up to END_WAIT for the
+# provider's last words.
+#
+# A page that keeps every piece until it is answered, and sends them in order
+# with a time limit and a resend, says so when it starts one (hold=1), and its
+# session holds: the end waits for the pieces before it for as long as audio
+# keeps coming within HOLD_END (an end that says skip, which a page sends when it
+# has given up, waits for none), the provider's last words are waited for up to
+# HOLD_LAST_WAIT, the session is ended for want of audio after HOLD_END and not
+# IDLE_END, its words are kept HOLD_END and not STALL_KEEP, and TOTAL_END caps
+# the audio it has taken, not the time it has been open (a link that carries half
+# of real time takes twice as long to carry a dictation, and the session ends as
+# a stall ends, its last words kept, never dropped). The page's own give-up is
+# inside that wait, and it is told the seconds. A session without it is
+# handled as it always was.
+#
+# A page that asks for it (audio=opus at the start) and is answered audio: "opus" sends
+# each piece as Opus packets, every packet led by its length in two bytes, in place of
+# PCM. The pieces keep their numbers and their order, and are decoded in that order, once,
+# when they are taken in order (_flush): the audio a piece stands for is counted in the
+# PCM it makes, so HELD_AHEAD, the cap and the log's bytes mean seconds of audio whatever
+# the format. A piece that cannot be decoded gives nothing and the packets after it
+# decode as they do; UNDECODED_END of them in a row end the session with the error kind
+# audio.
+#
+# A page that says which words it has (got, the highest word number it has
+# applied in unbroken order) is handed every word above it in each answer, so an
+# answer lost on the way loses no words: the page applies them by number and
+# ignores one it has. For such a page the words of an end are kept, in memory
+# only, for STALL_KEEP seconds, and an end or a piece sent again after the
+# session is gone is answered 410 {kind: ended, events, done: true} with the
+# events above its got. A page that does not say got is answered as it always
+# was.
+#
+# A session ended for want of audio is ended as a release ends it, so its
+# provider's last words are not lost with it: the provider is told no more audio
+# comes and its last words are waited for, up to END_WAIT, and kept for
+# STALL_KEEP seconds, in memory only. The page's next post on that session, an
+# audio piece or the end, whichever it makes first, is answered 410 {kind: ended}
+# with them (for a page that says got, the events above its got; for one that
+# does not, the words the page has not been handed, the whole phrase in place of
+# the faint words it shows), and so is every later one until they are let go, so
+# a lost answer does not lose them.
+
+MOST_SESSIONS = 2        # at once: the Mac and the phone
+IDLE_END = 30.0          # seconds without audio before a session is ended
+END_WAIT = 3.0           # seconds the provider is waited for at the end, for its last words
+GAP_WAIT = 8.0           # seconds /speech/end waits first for pieces still on their way
+STALL_KEEP = 30.0        # seconds the words a page may not have are kept
+HOLD_END = 120.0         # a holding session: seconds without audio before it is ended, and seconds its words are
+                         # kept. Cartesia reportedly hangs up a socket idle for about 3 minutes, and
+                         # a session that waits longer would end with its provider failing
+HOLD_LAST_WAIT = 30.0    # a holding session: seconds the provider is waited for at the end, for its last words,
+                         # in place of END_WAIT. A provider that was handed a backlog all at once (AssemblyAI
+                         # takes audio faster than real time at about 1.25 times it) is catching up when the
+                         # end comes, and answers with its last words later than usual; one that is healthy
+                         # answers in about half a second, so only a slow one is waited for
+REAP_EVERY = 1.0         # seconds between the reaper's looks
+
+
+class Session:
+    def __init__(self, sid: str, provider, box: str, stream: Stream, now: float, hold: bool = False,
+                 decoder=None) -> None:
+        self.id, self.provider, self.box, self.stream = sid, provider, box, stream
+        self.hold = hold                 # the page keeps every piece until it is answered (see above)
+        self.decoder = decoder           # turns Opus pieces into PCM, for a session that takes Opus
+        self.audio = "opus" if decoder is not None else "pcm"      # the format of the pieces the page sends
+        self.wire = 0                    # bytes of Opus taken, for a session that takes it
+        self.next = 0                    # the seq of the piece wanted next
+        self.skipped = 0                 # pieces never received, given up on
+        self.gap_ms = 0                  # how long the end waited for the pieces before it
+        self.end_seq: int | None = None  # the seq of the end, once it has come
+        self.gave_up = False             # a holding end gave up waiting for the pieces before it
+        self.held: dict[int, bytes] = {}
+        self.span: dict[int, int] = {}   # the bytes of PCM each held piece stands for
+        self.started = self.heard = now
+        self.bytes = 0
+        self.count = 0                   # events handed out, which numbers them
+        self.got: int | None = None      # the highest word number the page says it has; None for a page that does not say
+        self.unacked: list[dict] = []    # events handed out past got, repeated until the page has them
+        self.error: str | None = None
+        self.ending = False
+        self.release: asyncio.Task | None = None    # the end, while it runs
+        self.taken = asyncio.Event()     # set whenever pieces are taken in order
+
+
+class Stalled:
+    """What is kept of a session that is gone, for a page that may not have
+    all its words: the provider's last words of a session ended for want of
+    audio, once the wait for them is over (done), and for a page that says got
+    the events above it (events), of a session ended by the page's end as well
+    (released), until the keep runs out."""
+
+    def __init__(self) -> None:
+        self.words = ""
+        self.events: list[dict] = []
+        self.tracks = False              # the page said got: events, not words
+        self.released = False
+        self.done = asyncio.Event()
+        self.task: asyncio.Task | None = None
+        self.timer: asyncio.TimerHandle | None = None
+
+
+def _words(events: list[dict]) -> str:
+    """The words of events not yet handed out, as one run of text: each
+    finished phrase, then the phrase being heard when the last of them is an
+    update. Every event stands in place of the phrase heard so far, so these
+    words stand in place of the faint words a page shows."""
+    said: list[str] = []
+    heard = ""
+    for event in events:
+        text = str(event.get("text") or "").strip()
+        if event["kind"] == "final":
+            if text:
+                said.append(text)
+            heard = ""
+        else:
+            heard = text
+    if heard:
+        said.append(heard)
+    return " ".join(said)
+
+
+class Sessions:
+    """The open sessions, on the board's loop. note(level, kind, box,
+    **fields) writes a log line ("info" or "error"); refused(provider name)
+    is told when the app's token call for a session says the provider no longer
+    takes the key it holds (a refusal at the socket is not that: the token was
+    made a moment before)."""
+
+    def __init__(self, note, refused, *, most: int = MOST_SESSIONS, held_ahead: int = HELD_AHEAD,
+                 idle: float = IDLE_END, total: float = TOTAL_END, end_wait: float = END_WAIT,
+                 gap_wait: float = GAP_WAIT, reap_every: float = REAP_EVERY, keep: float = STALL_KEEP,
+                 hold_end: float = HOLD_END, hold_last_wait: float = HOLD_LAST_WAIT,
+                 clock=time.monotonic) -> None:
+        self.note, self.refused = note, refused
+        self.most, self.held_ahead, self.idle, self.total = most, held_ahead, idle, total
+        self.end_wait, self.gap_wait, self.reap_every, self.clock = end_wait, gap_wait, reap_every, clock
+        self.keep = keep
+        self.hold_end, self.hold_last_wait = hold_end, hold_last_wait
+        self.open: dict[str, Session] = {}
+        self.stalled: dict[str, Stalled] = {}
+        self._releases: set = set()
+        self._reaper: asyncio.Task | None = None
+        self._closing: set = set()
+
+    def start(self, provider, source, box: str, hold: bool = False,
+              audio: str = "pcm", model: str | None = None) -> tuple[str | None, str | None]:
+        """(the new session's id, None), or (None, busy) with MOST_SESSIONS open.
+        source: awaited by the session's own connect step for its token, as
+        (token, None) or (None, kind) (see the adapters), so each session, and
+        each connection it ever opens, asks for a token of its own.
+        model: the provider's model the session runs on (model_of), and the
+        provider's default when none is given.
+        hold: the page keeps every piece until it is answered (see above).
+        audio: "opus" when the page sends Opus packets; the session takes them
+        only if a decoder can be made, and otherwise takes PCM, which the page
+        is told (the session's audio)."""
+        if len(self.open) >= self.most:
+            return None, "busy"
+        decoder = None
+        if audio == "opus" and opus_audio is not None:
+            try:
+                decoder = opus_audio.Decoder()
+            except Exception:
+                decoder = None
+        sid = secrets.token_hex(16)
+        model = model_of(provider, model)
+        try:
+            stream = provider.open(source, model)
+        except BaseException:
+            if decoder is not None:
+                decoder.close()
+            raise
+        session = Session(sid, provider.name, box, stream, self.clock(), hold, decoder)
+        stream.on_fail = lambda kind, fields, s=session: self._failed(s, kind, fields)
+        self.open[sid] = session
+        self.note("info", "speechstart", box, provider=provider.name,
+                  **({"model": model} if model else {}),
+                  **({"audio": "opus"} if decoder is not None else {}))
+        if self._reaper is None or self._reaper.done():
+            self._reaper = asyncio.ensure_future(self._reap())
+        return sid, None
+
+    def fits(self, sid: str, body: bytes) -> bool:
+        """Whether a body is whole audio for the session it is sent to: 16-bit
+        samples (an even length) for one that takes PCM, whole length-led
+        packets for one that takes Opus. A session that is not open is answered
+        as it always is (410), whatever the body."""
+        session = self.open.get(sid)
+        if session is None:
+            return True
+        if session.decoder is not None:
+            return opus_audio.split(body) is not None
+        return len(body) % 2 == 0
+
+    async def audio(self, sid: str, seq: int, pcm: bytes, got: int | None = None) -> tuple[int, dict]:
+        """One piece of audio (PCM, or Opus packets for a session that takes
+        them), and the words heard since the last answer (got:
+        the highest word number the page has applied in unbroken order, when it
+        says; the answer then carries every word above it). For a session that is
+        gone: 410 {kind: ended}, with what is kept for the page (_gone)."""
+        session = self.open.get(sid)
+        if session is None:
+            return await self._gone(sid, got)
+        self._take(session, seq, pcm)
+        return 200, self._answer(session, got=got)
+
+    async def end(self, sid: str, seq: int, pcm: bytes, got: int | None = None,
+                  skip: bool = False) -> tuple[int, dict]:
+        """The last piece (perhaps empty), then the provider's last words,
+        waited for up to END_WAIT after the pieces before it (up to GAP_WAIT),
+        and the session closed; for a holding session, up to HOLD_LAST_WAIT after
+        the pieces before it, waited for until none has come for HOLD_END. skip:
+        nothing more comes, the pieces before it are not waited for. An end with
+        no audio for a session that has taken none frees it at once (why: skipped). An end sent
+        again while the first is still being answered waits for it and is then
+        answered from what is kept (_gone)."""
+        session = self.open.get(sid)
+        if session is None:
+            return await self._gone(sid, got)
+        if session.release is not None:
+            # the page's own repeat of an end still running: its words are
+            # the first's, handed out again from what is kept
+            await asyncio.shield(session.release)
+            return await self._gone(sid, got)
+        # an end that brings no audio, for a session that has taken none and is waiting for none
+        # (skip, or the end is the first piece: an older page's give-up), has nothing to wait for:
+        # the place is free the moment it arrives. The provider's connection, or the wait for the
+        # token under it, is cancelled in the background
+        if not pcm and session.next == 0 and not session.held and (skip or seq == 0):
+            self._drop(session, "skipped")
+            return 200, {"events": [], "done": True}
+        # the end runs in a task of its own: a page that hangs up on its end
+        # (a frozen link) and sends it again must find it finished, not cut short
+        session.release = task = asyncio.ensure_future(self._release(session, seq, pcm, got, skip))
+        self._releases.add(task)
+        task.add_done_callback(self._releases.discard)
+        return await asyncio.shield(task)
+
+    async def close_provider(self, name: str, why: str) -> None:
+        for session in [s for s in self.open.values() if s.provider == name]:
+            self._drop(session, why)
+        await self.settle()
+
+    async def close_all(self, why: str = "stop") -> None:
+        for session in list(self.open.values()):
+            self._drop(session, why)
+        for kept in self.stalled.values():
+            if kept.task is not None and not kept.task.done():
+                kept.task.cancel()
+            if kept.timer is not None:
+                kept.timer.cancel()
+        self.stalled.clear()
+        for task in list(self._releases):
+            task.cancel()
+        if self._releases:
+            await asyncio.gather(*list(self._releases), return_exceptions=True)
+        if self._reaper is not None:
+            self._reaper.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._reaper
+            self._reaper = None
+        await self.settle()
+
+    async def settle(self) -> None:
+        """Waits for the sessions being closed to finish closing."""
+        while self._closing:
+            # a task already finished is let go here, not waited for: gathering
+            # only finished tasks never yields, and the loop would spin for the
+            # callback that lets them go
+            finished = {task for task in self._closing if task.done()}
+            self._closing -= finished
+            if self._closing:
+                await asyncio.gather(*list(self._closing), return_exceptions=True)
+
+    # -- inside --------------------------------------------------------------
+
+    async def _release(self, session: Session, seq: int, pcm: bytes, got: int | None,
+                       skip: bool = False) -> tuple[int, dict]:
+        """The end, run to its answer: the last piece taken, the pieces before it
+        waited for (GAP_WAIT; a holding session's, until none has come for
+        HOLD_END, as the reaper sees it; none, when the end says skip), the
+        provider told no more audio comes and its last words waited for (END_WAIT;
+        HOLD_LAST_WAIT for a holding session), the session closed. For a page that
+        says got the events it was handed are kept, so an answer lost on the way
+        can be answered again (_gone)."""
+        session.ending = True
+        session.end_seq = seq
+        self._take(session, seq, pcm)
+        # pieces before this one still on their way get a moment to land
+        waited = self.clock()
+        if not skip:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(None if session.hold else self.gap_wait):
+                    while session.next <= seq and session.stream.failure is None and not session.gave_up:
+                        session.taken.clear()
+                        await session.taken.wait()
+        session.gap_ms = round((self.clock() - waited) * 1000)
+        self._flush_held(session)
+        began = self.clock()
+        ends = asyncio.get_running_loop().time() + self._last_wait(session)
+        session.stream.finish()
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout_at(ends):
+                await session.stream.ended.wait()
+        # how long the provider took to send its last words after the
+        # release, or that it had not sent them all when the wait ran out
+        drained = session.stream.ended.is_set()
+        drain_ms = round((self.clock() - began) * 1000)
+        answer = self._answer(session, ending=True, got=got)
+        if self.open.get(session.id) is session:
+            del self.open[session.id]
+            if session.got is not None:
+                kept = self.stalled[session.id] = Stalled()
+                kept.tracks = kept.released = True
+                kept.events = list(session.unacked)
+                self._keep(session, kept)
+                kept.done.set()
+            await self._close(session, session.error or "released", drain_ms=drain_ms,
+                              drained=None if drained else False)
+        return 200, {**answer, "done": True}
+
+    def _take(self, session: Session, seq: int, pcm: bytes) -> None:
+        session.heard = self.clock()
+        if seq < session.next or seq in session.held:
+            return      # a piece already taken, sent again
+        session.held[seq] = pcm
+        session.span[seq] = self._span(session, pcm)
+        if seq > session.next:
+            if sum(session.span.values()) <= self.held_ahead:
+                return
+            # more audio is held ahead of the missing piece than is kept: it
+            # is not coming, and the session goes on without it
+            session.skipped += min(session.held) - session.next
+            session.next = min(session.held)
+        self._flush(session)
+
+    @staticmethod
+    def _span(session: Session, piece: bytes) -> int:
+        """The bytes of PCM a piece stands for: its own length, or for Opus the
+        16-bit samples its packets hold, so a time held ahead is counted in
+        audio whatever the format."""
+        if session.decoder is None:
+            return len(piece)
+        return 2 * sum(opus_audio.samples(packet) for packet in opus_audio.split(piece) or ())
+
+    def _flush_held(self, session: Session) -> None:
+        """Every piece held behind one that never came goes on to the provider."""
+        while session.held:
+            session.skipped += min(session.held) - session.next
+            session.next = min(session.held)
+            self._flush(session)
+
+    def _last_wait(self, session: Session) -> float:
+        """Seconds the provider is waited for at the end, for its last words."""
+        return self.hold_last_wait if session.hold else self.end_wait
+
+    async def _gone(self, sid: str, got: int | None = None) -> tuple[int, dict]:
+        """The answer for a session that is not open: 410 {kind: ended}, and for
+        one whose words are kept, those it has for this page: for a page that
+        says got, the events above it (and done: true when the page's own end
+        closed the session, so its repeat is an end that was done, not a
+        connection that dropped); for one that does not, the last words its
+        provider had when the board ended the session for want of audio."""
+        kept = self.stalled.get(sid)
+        if kept is None:
+            return 410, {"kind": "ended"}
+        await kept.done.wait()
+        out: dict = {"kind": "ended"}
+        if kept.tracks:
+            events = [e for e in kept.events if e["n"] > (got or 0)]
+            if events:
+                out["events"] = events
+            if kept.released:
+                out["done"] = True
+        elif kept.words:
+            out["words"] = kept.words
+        return 410, out
+
+    def _stall(self, session: Session, why: str = "idle") -> None:
+        """No audio has come for IDLE_END (HOLD_END, for a holding session), or a
+        holding session has taken the most audio it may (why: cap): the session
+        ends as a release ends it, so that its provider's last words are asked
+        for and kept."""
+        if self.open.get(session.id) is session:
+            del self.open[session.id]
+        session.ending = True
+        kept = self.stalled[session.id] = Stalled()
+        kept.task = asyncio.ensure_future(self._finish_stalled(session, kept, why))
+        self._closing.add(kept.task)
+        kept.task.add_done_callback(self._closing.discard)
+
+    async def _finish_stalled(self, session: Session, kept: Stalled, why: str = "idle") -> None:
+        began = self.clock()
+        drained = False
+        try:
+            self._flush_held(session)
+            session.stream.finish()
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(self._last_wait(session)):
+                    await session.stream.ended.wait()
+            drained = session.stream.ended.is_set()
+            answer = self._answer(session, ending=True, got=session.got)
+            if session.got is None:
+                kept.words = _words(answer["events"])
+            else:
+                kept.tracks, kept.events = True, answer["events"]
+        finally:
+            # the words are kept from here, and let go after STALL_KEEP
+            self._keep(session, kept)
+            kept.done.set()
+            await self._close(session, why, drain_ms=round((self.clock() - began) * 1000),
+                              drained=None if drained else False)
+
+    def _keep(self, session: Session, kept: Stalled) -> None:
+        """Starts the keep of a session's words: they are let go after STALL_KEEP,
+        or HOLD_END for a holding session, whose page may keep sending its end
+        again for as long as it is willing to wait."""
+        if self.stalled.get(session.id) is kept:
+            kept.timer = asyncio.get_running_loop().call_later(
+                self.hold_end if session.hold else self.keep, self._let_go, session.id, kept)
+
+    def _let_go(self, sid: str, kept: Stalled) -> None:
+        if self.stalled.get(sid) is kept:
+            del self.stalled[sid]
+
+    def _flush(self, session: Session) -> None:
+        while session.next in session.held:
+            piece = session.held.pop(session.next)
+            session.span.pop(session.next, None)
+            session.next += 1
+            if piece and session.decoder is not None:
+                # Opus carries state from packet to packet: each piece is decoded once, here, in order
+                session.wire += len(piece)
+                piece = session.decoder.decode(opus_audio.split(piece) or [])
+                if session.decoder.streak >= UNDECODED_END:
+                    session.error = session.error or "audio"
+            if piece:
+                session.stream.send(piece)
+                session.bytes += len(piece)
+        session.taken.set()
+
+    def _drain(self, session: Session) -> list[dict]:
+        """The provider's new events, numbered in the order heard: each update
+        stands for the phrase so far, so one that follows another in this batch
+        replaces it."""
+        events: list[dict] = []
+        while True:
+            try:
+                kind, text = session.stream.events.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if kind == "error":
+                session.error = session.error or text
+            elif kind in ("update", "final"):
+                if kind == "update" and events and events[-1]["kind"] == "update":
+                    events[-1]["text"] = text       # each update holds the whole phrase so far
+                    continue
+                session.count += 1
+                events.append({"kind": kind, "text": text, "n": session.count})
+        return events
+
+    def _answer(self, session: Session, ending: bool = False, got: int | None = None) -> dict:
+        """The answer to a post: the new events, and for a page that says got,
+        every event above it (the ones handed out before and not yet had by
+        the page come again, and the page ignores a number it has). Events
+        are kept for such a page until its got passes them."""
+        events = self._drain(session)
+        if got is not None:
+            session.got = got if session.got is None else max(session.got, got)
+        if session.got is not None:
+            session.unacked = [e for e in session.unacked if e["n"] > session.got] + events
+            events = [e for e in session.unacked if e["n"] > (got if got is not None else session.got)]
+        out: dict = {"events": events}
+        if session.error:
+            out["error"] = session.error
+            if not ending and self.open.get(session.id) is session:
+                self._drop(session, session.error)
+        return out
+
+    def _failed(self, session: Session, kind: str, fields: dict) -> None:
+        # result, not kind: a field named kind would stand in for the line's own
+        self.note("error" if kind == "failed" else "info", "speechfail", session.box,
+                  provider=session.provider, result=kind, **fields)
+        if kind == "refused" and fields.get("step") == "token":
+            self.refused(session.provider)
+
+    def _drop(self, session: Session, why: str) -> None:
+        if self.open.get(session.id) is session:
+            del self.open[session.id]
+        task = asyncio.ensure_future(self._close(session, why))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    async def _close(self, session: Session, why: str, **extra) -> None:
+        if session.decoder is not None:
+            extra = {"audio": "opus", "wire": session.wire, "undecoded": session.decoder.bad or None, **extra}
+            session.decoder.close()
+        await session.stream.close()
+        extra = {**session.stream.timing(), **extra}
+        if session.hold:
+            # how long the end waited for the pieces before it, and how many never came:
+            # a study of the audio that reached the board takes the wait off the seconds
+            extra = {"hold": True, "gap_ms": session.gap_ms, "skipped": session.skipped, **extra}
+        self.note("info", "speechend", session.box, provider=session.provider,
+                  seconds=round(self.clock() - session.started, 1), bytes=session.bytes,
+                  dropped=session.stream.dropped or None, why=why,
+                  **{k: v for k, v in extra.items() if v is not None})
+
+    async def _reap(self) -> None:
+        while self.open:
+            await asyncio.sleep(self.reap_every)
+            now = self.clock()
+            for session in list(self.open.values()):
+                if session.hold:
+                    # capped by the audio it has taken, not by the time it has been open: a
+                    # link that carries half of real time takes twice as long, and the
+                    # session is ended as a stall ends it, its last words kept
+                    if not session.ending and session.bytes >= self.total * AUDIO_RATE * 2:
+                        self._stall(session, "cap")
+                    elif not session.ending and now - session.heard >= self.hold_end:
+                        self._stall(session)
+                    elif (session.ending and not session.gave_up and session.end_seq is not None
+                          and session.next <= session.end_seq and now - session.heard >= self.hold_end):
+                        # the end has waited for pieces that have not come for HOLD_END: it
+                        # goes on without them
+                        session.gave_up = True
+                        session.taken.set()
+                elif now - session.started >= self.total:
+                    self._drop(session, "cap")
+                elif not session.ending and now - session.heard >= self.idle:
+                    self._stall(session)

@@ -2,7 +2,7 @@
 
   file      profile.json is read field by field, and one that is missing,
             broken or without a name is a board the onboarding has not been
-            through; it is written whole, owner-only, beside state.json
+            through; it is written whole, readable only by this account, beside state.json
   routes    GET /profile answers every field; POST /profile sets the fields it
             names and keeps the rest, checks every field before keeping any,
             needs a name, refuses a yes with no email and lets a cleared email
@@ -234,18 +234,14 @@ class Routes(Case):
         self.call("POST", "/profile", {"work": ""})
         self.assertEqual(self.kept()["work"], None)
 
-    def test_a_write_that_still_carries_an_agent_is_taken_and_the_agent_dropped(self):
+    def test_a_write_naming_a_field_the_profile_does_not_hold_is_refused(self):
         (self.app / "profile.json").write_text(json.dumps({"name": "Ada", "agent": "Claude Code"}))
-        for agent in ("Codex", None, "", 5, "x" * 101):
+        before = self.kept()
+        for agent in ("Codex", None, ""):
             with self.subTest(agent=agent):
                 status, answer = self.call("POST", "/profile", {"work": "Notes", "agent": agent})
-                self.assertEqual((status, answer["ok"], answer["work"]), (200, True, "Notes"))
-                self.assertNotIn("agent", answer)
-                self.assertNotIn("agent", self.kept())
-        # an agent alone changes nothing the profile holds
-        self.assertEqual(self.call("POST", "/profile", {"agent": "Codex"})[0], 200)
-        self.assertEqual((self.kept()["name"], self.kept()["work"]), ("Ada", "Notes"))
-        self.assertNotIn("agent", self.kept())
+                self.assertEqual((status, answer), (400, {"error": "bad profile"}))
+                self.assertEqual(self.kept(), before)
 
     def test_every_field_is_checked_before_anything_is_kept(self):
         self.call("POST", "/profile", {"name": "Ada", "work": "Notes"})
@@ -447,14 +443,6 @@ class PostHog(Case):
         self.assertEqual(self.sets()[1:], [{"$geoip_disable": True, "$set": {"work": "Teaching"}},
                                            {"$geoip_disable": True, "$unset": ["work"]}])
 
-    def test_an_agent_a_page_from_before_sends_never_leaves(self):
-        self.sender()
-        for change in ({**ANSWERS, "agent": "Claude Code"}, {"agent": "Codex"}, {"agent": None}):
-            self.call("POST", "/profile", change)
-            self.settle()
-        self.assertEqual(len(self.net.bodies), 1)
-        self.assertNotIn("agent", json.dumps(self.net.bodies))
-
     def test_without_the_yes_nothing_leaves(self):
         self.sender()
         self.call("POST", "/profile", {**ANSWERS, "emailYes": False})
@@ -551,7 +539,7 @@ class Sample(Case):
     # tests/test_sample_project.py, and here it is the lane the route was handed
     def make(self):
         with mock.patch.object(Path, "home", classmethod(lambda cls: self.home)), \
-                mock.patch.object(S, "_sample_lane", lambda path: (200, {"ok": True, "id": "facilitator-sample"})):
+                mock.patch.object(S, "_sample_lane", lambda path, made=False: (200, {"ok": True, "id": "facilitator-sample"})):
             return self.call("POST", "/onboarding/sample", b"")
 
     def test_it_is_made_once_with_its_internal_folder_and_its_wiki(self):

@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "es2025",
+    "noEmit": true,
+    "composite": true,
+    "erasableSyntaxOnly": true,
+    "types": [],
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "useUnknownInCatchVariables": false
+  }
+}

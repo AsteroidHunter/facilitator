@@ -6,7 +6,8 @@ folder that was cloned), beside app/, which holds the program: cards, history,
 settings, profile, run.config.json, seed.json, attachments, logs, magic boxes,
 the push key, the phone's sign-in, caches, records, the server's lock and its
 .venv, and the three files of the board's own-port lock: agent.key (the
-agents' key), agent.curl (a curl config that sends it) and window-keys.json
+agents' key, made anew at every start), agent.curl (a curl config that
+sends it, and sends every call to the board's own port) and window-keys.json
 (the hashes of the window cookies). git ignores the folder.
 
 A checkout from before this kept those files at its own top, with attachments
@@ -121,6 +122,19 @@ def unfinished(clone):
             "Run facilitator update to move them into data/. Nothing was changed.")
 
 
+# in data/: left by the move into the Facilitator app (app_move.py); while it is
+# there this folder's board does not start, since the app's board holds the same cards
+APP_MARKER = ".moved-to-app.json"
+
+
+def moved_to_app(clone):
+    """(the one line,) when this folder's board was moved into the
+    Facilitator app and must not start; None otherwise. Draft words."""
+    if not (data_dir(clone) / APP_MARKER).exists():
+        return None
+    return ("This board moved into the Facilitator app. Open the app to resume working on your projects.",)
+
+
 def state(clone):
     """Where a checkout stands: "moving" (a move started and did not finish),
     "pending" (moved, the old copies not yet removed), "done" (moved and
@@ -163,7 +177,7 @@ _clonefile_fn = []
 
 def _clonefile(src, dst):
     """clonefile(2): a copy that shares the original's blocks until either is
-    written, with its own mode, owner and times. Raises OSError where the disk
+    written, with its own mode, ownership and times. Raises OSError where the disk
     or the system does not offer it."""
     if not _clonefile_fn:
         fn = None
@@ -222,6 +236,55 @@ def _write_json(path, value):
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+
+def project_named(entries):
+    """A lane list's lanes, or a seed file's items, with the field that names the
+    project said as `project` where an older version said `owner`: (the new list,
+    how many were changed). The new key stands where the old one did, so the
+    order of an entry's keys is kept. An entry that has `project` already, or
+    has no `owner`, is returned as it was."""
+    moved = []
+    count = 0
+    for entry in entries:
+        if isinstance(entry, dict) and "owner" in entry and "project" not in entry:
+            entry = {("project" if key == "owner" else key): value for key, value in entry.items()}
+            count += 1
+        moved.append(entry)
+    return moved, count
+
+
+def move_project_field(data, write=True, seed=True):
+    """The one-time move of the field that names a card's project: in
+    run.config.json each lane, and in seed.json each item, that says `owner` and
+    not `project` is rewritten to say `project`. A file is written only when
+    something in it changed, whole and with its own mode, and a file that is
+    missing or is not a JSON object with that list is left for the checks that
+    read it to report. Returns (lanes changed, items changed). With write False
+    nothing is written and the counts are what a write would change; with seed
+    False seed.json is not opened, as for a command that reads only the config.
+    Idempotent: once moved, every later call changes nothing."""
+    counts = []
+    for name, key in (("run.config.json", "lanes"), ("seed.json", "items")):
+        if name == "seed.json" and not seed:
+            counts.append(0)
+            continue
+        path = Path(os.path.realpath(Path(data) / name))
+        try:
+            value = json.loads(path.read_text())
+        except (OSError, ValueError):
+            counts.append(0)
+            continue
+        if not isinstance(value, dict) or not isinstance(value.get(key), list):
+            counts.append(0)
+            continue
+        moved, count = project_named(value[key])
+        if count and write:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            _write_json(path, {**value, key: moved})
+            os.chmod(path, mode)
+        counts.append(count)
+    return counts[0], counts[1]
 
 
 def _stop_here(point, count=0, total=0):

@@ -1,0 +1,35 @@
+#!/bin/sh
+# The facilitator command on PATH. It finds this folder through the link that
+# started it, picks a Python, and runs app/facilitator on it. The Python is
+# python3 from PATH, unless that is the /usr/bin/python3 macOS keeps without
+# Apple's developer tools (running it opens a window asking to install them),
+# and then it is this folder's own data/.venv/bin/python3.
+# The file named facilitator beside this one stays a Python file, because older
+# versions' updates run it with Python to hand over.
+self=$0
+while [ -h "$self" ]; do
+  where=$(cd "$(dirname -- "$self")" && pwd -P) || exit 1
+  next=$(readlink "$self")
+  case $next in
+    /*) self=$next ;;
+    *) self=$where/$next ;;
+  esac
+done
+folder=$(cd "$(dirname -- "$self")" && pwd -P) || exit 1
+
+python=$(command -v python3 2>/dev/null) || python=
+case $python in
+  "${FACILITATOR_MAC_STUB_DIR:-/usr/bin}"/python3)
+    if { [ -n "${FACILITATOR_MAC_STUB_DIR:-}" ] || [ "$(uname -s)" = Darwin ]; } \
+        && ! xcode-select -p >/dev/null 2>&1; then
+      python=
+    fi ;;
+esac
+if [ -z "$python" ]; then
+  python=$folder/data/.venv/bin/python3
+  if [ ! -x "$python" ]; then
+    echo "facilitator: no Python was found to run it on. Run ./install.sh in $folder, then try again." >&2
+    exit 1
+  fi
+fi
+exec "$python" "$folder/app/facilitator" "$@"

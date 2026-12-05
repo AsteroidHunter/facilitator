@@ -9,7 +9,7 @@ could once carry some.
             and a path nobody serves as "other"
   push      a signing failure is written as its exception's type
   lanes     a project's line holds neither its name nor its folder, and a
-            project lane is "project" wherever an owner is written
+            project lane is "project" wherever a lane is written
   magic     a website box's line has no host
 
 Each case plants an email, a path under /Users/, a message and a title, has the
@@ -86,7 +86,7 @@ class Case(unittest.TestCase):
         S._state.clear()
         S._state.update({
             "rev": 1, "next_bid": 2, "next_pgid": 2, "inbox": [], "projects": [], "push_subs": [],
-            "boxes": [{"id": "m1", "bucket": "meta", "title": TITLE, "owner": "facilitator", "done": False,
+            "boxes": [{"id": "m1", "bucket": "meta", "title": TITLE, "project": "facilitator", "done": False,
                        "docked": False, "parked": False, "replies": 0, "seen": 0, "pending": [],
                        "ball": "me", "ts": 1.0, "state": "new", "reply": "", "hb": 0}],
             "busy": {"facilitator": None}, "claimed": {"facilitator": []},
@@ -215,7 +215,7 @@ class Push(Case):
         S._state["push_subs"] = [{"endpoint": ENDPOINT, "keys": {}, "session": "s"}]
         auth = mock.Mock(has_session_digest=lambda digest: True)
         with mock.patch.object(S, "_BRIDGE_AUTH", auth), \
-             mock.patch.object(S, "_push_bridge_available", return_value=(True, "")), \
+             mock.patch.object(S, "_push_bridge_available", return_value=(True, "", "https://phone.example.ts.net")), \
              mock.patch.object(S, "_push_one", side_effect=RuntimeError(
                  f"Could not open file or uri for loading private key from {HOME_PATH}")):
             S._push_turn("m1")
@@ -231,18 +231,18 @@ class Lanes(Case):
             self.assertEqual(self.call("POST", "/project", "name=" + PROJECT.replace(" ", "+"),
                                        body=str(self.home).encode()), 200)
         slug = S._state["projects"][0]["id"]
-        self.assertEqual(self.call("POST", "/pages/new", "owner=" + slug), 200)
+        self.assertEqual(self.call("POST", "/pages/new", "project=" + slug), 200)
         lines = self.fresh()
         [made] = [line for line in lines if line["kind"] == "project"]
         self.assertEqual(made["projects"], 1)
         self.assertNotIn("box", made)
         self.assertNotIn("folder", made)
         [page] = [line for line in lines if line["kind"] == "page+"]
-        self.assertEqual(page["owner"], "project")
+        self.assertEqual(page["project"], "project")
         rows = [json.loads(row) for row in S.TRANSCRIPT_PATH.read_text().splitlines()]
         self.assertEqual(rows[0]["box"], slug, "the transcript row lost the lane it belongs to")
-        self.assertEqual(rows[1]["owner"], slug)
-        self.assertEqual(S._owner_word("facilitator"), "facilitator")
+        self.assertEqual(rows[1]["project"], slug)
+        self.assertEqual(S._lane_word("facilitator"), "facilitator")
 
 
 class Magic(Case):

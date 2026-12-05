@@ -4,6 +4,6 @@
   "private": true,
   "description": "The packages the tests need. Not part of the board; ./install.sh --dev installs them.",
   "dependencies": {
-    "puppeteer-core": "25.5.0"
+    "puppeteer-core": "25.18.1"
   }
 }

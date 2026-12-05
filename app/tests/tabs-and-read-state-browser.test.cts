@@ -1,0 +1,373 @@
+// The board's tab bar and its read marks, driven headless against a real
+// fixture server, on the desktop board and on the phone page: the bar draws
+// the order the board holds, a drag and a close are written back to it, an
+// outside change lands on the next poll, the phone's list stands in the
+// projects' one order, and opening a card marks it read for every device.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { after, before, test }: typeof import("node:test") = require("node:test");
+const { spawn }: typeof import("node:child_process") = require("node:child_process");
+const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { tmpdir }: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+
+const ROOT = path.resolve(__dirname, "..");
+const CHROME = process.env.CHROME_PATH ||
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const DESK = { width: 1440, height: 900 };
+const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+
+let browser: import("puppeteer-core").Browser;
+let child: OwnBoardCopyChild;
+let fixtureDir: string;
+let origin: string;
+
+const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function post(route: string, body?: string) {
+  const response = await fetch(origin + route, { method: "POST", body });
+  return { status: response.status, body: await response.json() };
+}
+
+async function state(): Promise<BoardState> {
+  return (await fetch(origin + "/state")).json();
+}
+
+async function tabs() {
+  return (await state()).tabs;
+}
+
+async function seenOf(id: string) {
+  return (await state()).boxes.find(box => box.id === id)!.seen;
+}
+
+// the board's own record, put back the way each test wants to start
+async function setTabs(order: string[], closed: string[]) {
+  const written = await post("/tabs", JSON.stringify({ order, closed }));
+  assert.equal(written.status, 200);
+}
+
+async function until(check: () => Promise<unknown>, ms = 4000) {
+  const deadline = Date.now() + ms;
+  let last;
+  while (Date.now() < deadline) {
+    last = await check();
+    if (last) return last;
+    await settle(60);
+  }
+  throw new Error("the page never got there; last answer " + JSON.stringify(last));
+}
+
+// a desktop board. each one gets its own browsing context, so what one test
+// leaves in storage is never what the next test starts from
+async function openBoard() {
+  return openPage("/", DESK);
+}
+
+// the same page at phone size, with a touch screen
+async function openPhone() {
+  return openPage("/m", PHONE);
+}
+
+async function openPage(route: string, viewport: import("puppeteer-core").Viewport) {
+  const context = await browser.createBrowserContext();
+  const page: BrowserFixturePage = await context.newPage();
+  const problems: string[] = [];
+  page.on("console", message => {
+    if (message.type() !== "error") return;
+    if (/fonts\.g(oogleapis|static)\.com/.test(message.text())) return;
+    problems.push(message.text());
+  });
+  page.on("pageerror", error => problems.push("pageerror: " + error.message));
+  await page.setViewport(viewport);
+  await page.goto(origin + route, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null, { timeout: 8000 });
+  await settle(400);
+  return { page, problems, context };
+}
+
+const barOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)", tabs => tabs.map(t => t.dataset.project));
+const listOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#projlist .projrow", rows => rows.map(t => t.dataset.project));
+const barShown: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)",
+  tabs => tabs.filter(t => t.getBoundingClientRect().width > 0).map(t => t.dataset.project));
+
+before(async () => {
+  fixtureDir = appFolder("facilitator-tabbar-");
+  const port = await freePortPair();
+  origin = `http://127.0.0.1:${port}`;
+  const source = await readFile(path.join(ROOT, "server.py"), "utf8");
+  const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
+  assert.notEqual(patched, source, "test server port was not patched");
+  await writeFile(path.join(fixtureDir, "server.py"), patched);
+  require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "page.html",
+                      "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
+                      "compose-format.js", "cm-markdown.js"]) {
+    await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
+  }
+  await mkdir(path.join(fixtureDir, "assets"));
+  for (const name of await readdir(path.join(ROOT, "assets"))) {
+    await copyFile(path.join(ROOT, "assets", name), path.join(fixtureDir, "assets", name));
+  }
+  await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
+    title: "Tab bar test",
+    items: [
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland" },
+    ],
+  }));
+
+  child = spawn("python3", [path.join(fixtureDir, "server.py")], {
+    cwd: fixtureDir,
+    env: { ...process.env, FACILITATOR_TEST_PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", chunk => { output += chunk; });
+  child.stderr.on("data", chunk => { output += chunk; });
+  const deadline = Date.now() + 5000;
+  let ready = false;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`fixture server exited:\n${output}`);
+    try {
+      if ((await fetch(origin + "/state")).ok) { ready = true; break; }
+    } catch {}
+    await settle(25);
+  }
+  if (!ready) throw new Error(`fixture server did not start:\n${output}`);
+
+  // one answered card in each lane, so the read marks have something to mark.
+  // the claim is taken and confirmed the way a real agent takes it, or the
+  // message stays queued and the card never turns to the reader's turn
+  for (const [box, project] of [["0", "facilitator"], ["1.1", "pastureland"]]) {
+    await post(`/send?box=${box}`, "a question");
+    const claim = await (await fetch(`${origin}/wait?project=${project}&timeout=5`)).json();
+    assert.equal(claim.box, box);
+    await post(`/ack?project=${project}&token=${claim.ack}`);
+    await post(`/reply?box=${box}`, "the answer on " + box);
+  }
+
+  browser = await puppeteer.launch({
+    executablePath: CHROME,
+    headless: true,
+    args: ["--disable-background-networking", "--no-first-run"],
+  });
+});
+
+after(async () => {
+  if (browser) await browser.close();
+  if (child && child.exitCode === null) {
+    child.kill("SIGTERM");
+    await new Promise(resolve => child.once("exit", resolve));
+  }
+  if (fixtureDir) await rm(path.dirname(fixtureDir), { recursive: true, force: true });
+});
+
+test("the bar draws the order the board holds, not the browser's own", async () => {
+  await setTabs(["pastureland", "facilitator"], []);
+  const { page, problems, context } = await openBoard();
+  try {
+    assert.deepEqual(await barOrder(page), ["pastureland", "facilitator"]);
+    await setTabs(["facilitator", "pastureland"], []);
+    const { page: second, problems: alsoProblems, context: alsoContext } = await openBoard();
+    try {
+      assert.deepEqual(await barOrder(second), ["facilitator", "pastureland"]);
+      assert.deepEqual(alsoProblems, []);
+    } finally {
+      await alsoContext.close();
+    }
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a tab dragged along the bar is written back to the board", async () => {
+  await setTabs(["facilitator", "pastureland"], []);
+  const { page, problems, context } = await openBoard();
+  try {
+    const boxes = await page.$$eval("#tabbar .ptab:not(.draft)", tabs =>
+      tabs.map(t => { const r = t.getBoundingClientRect(); return { project: t.dataset.project, x: r.x, y: r.y, w: r.width, h: r.height }; }));
+    const [first, second] = boxes;
+    await page.mouse.move(first.x + first.w / 2, first.y + first.h / 2);
+    await page.waitForFunction(lane => document.querySelector(`#tabbar .ptab[data-project="${lane}"]`)!.classList.contains("armed"), {}, first.project);
+    await page.mouse.down();
+    // The visible cross at press latches the desktop's reorder gesture.
+    for (let step = 1; step <= 8; step++) {
+      await page.mouse.move(first.x + first.w / 2 + (second.x + second.w - first.x - first.w / 2) * step / 8,
+                            first.y + first.h / 2);
+      await settle(20);
+    }
+    await page.mouse.up();
+    await settle(500);   // the drop glides for a quarter second before the bar repaints
+    assert.deepEqual((await tabs()).order, ["pastureland", "facilitator"]);
+    assert.deepEqual(await barOrder(page), ["pastureland", "facilitator"]);
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a tab closed on the board is written back to it", async () => {
+  await setTabs(["facilitator", "pastureland"], []);
+  const { page, problems, context } = await openBoard();
+  try {
+    await page.evaluate(() =>
+      document.querySelector<HTMLElement>('#tabbar .ptab[data-project="pastureland"] .ptabx')!.click());
+    await settle(400);
+    assert.deepEqual((await tabs()).closed, ["pastureland"]);
+    assert.deepEqual(await barShown(page), ["facilitator"]);
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a tab's close cross appears after the pointer has rested on it for 1.7 seconds", async () => {
+  await setTabs(["facilitator", "pastureland"], []);
+  const { page, problems, context } = await openBoard();
+  try {
+    assert.equal(await page.evaluate(() => TAB_DWELL), 1700);
+    const spot = await page.$eval('#tabbar .ptab[data-project="pastureland"]', t => {
+      const r = t.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    const armed = () => page.$eval('#tabbar .ptab[data-project="pastureland"]', t => t.classList.contains("armed"));
+    const shown = () => page.$eval('#tabbar .ptab[data-project="pastureland"] .ptabx',
+      x => getComputedStyle(x).visibility === "visible" && Number(getComputedStyle(x).opacity) > 0.5);
+    await page.mouse.move(spot.x, spot.y);
+    const start = Date.now();
+    await settle(1400);
+    assert.equal(await armed(), false, "the cross came before 1.4 seconds");
+    let at = null;
+    while (Date.now() - start < 2700) {
+      if (await armed()) { at = Date.now() - start; break; }
+      await settle(25);
+    }
+    assert.ok(at !== null, "the cross never came");
+    assert.ok(at >= 1650 && at <= 2200, "the cross came after " + at + "ms, not 1.7 seconds");
+    await settle(300);
+    assert.equal(await shown(), true, "the cross is armed but not drawn");
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a change made elsewhere reaches the open board on its next poll", async () => {
+  await setTabs(["facilitator", "pastureland"], []);
+  const { page, problems, context } = await openBoard();
+  try {
+    await setTabs(["pastureland", "facilitator"], []);
+    await until(async () => (await barOrder(page)).join(",") === "pastureland,facilitator");
+    await setTabs(["pastureland", "facilitator"], ["facilitator"]);
+    await until(async () => (await barShown(page)).join(",") === "pastureland");
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("opening a card marks its replies read on the board", async () => {
+  await setTabs(["facilitator", "pastureland"], []);
+  await post("/seen", JSON.stringify({ "0": 0 }));
+  const { page, problems, context } = await openBoard();
+  try {
+    assert.equal(await seenOf("0"), 0);
+    await page.evaluate(() => document.querySelector<HTMLElement>('#tiklist .trow[data-id="0"]')!.click());
+    await until(async () => (await seenOf("0")) === 1);
+    // and a read mark made elsewhere reaches this page too
+    await post("/seen", JSON.stringify({ "1.1": 1 }));
+    await until(async () => page.evaluate(() => seenReplies["1.1"] === 1));
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the phone's project list draws the board's tabs, the open project first and the saved order setting nothing", async () => {
+  await setTabs(["pastureland", "facilitator"], []);
+  const { page, problems, context } = await openPhone();
+  try {
+    assert.deepEqual(await listOrder(page), ["facilitator", "pastureland"]);
+    // and a tab the board closes leaves the phone's list on the next poll
+    await setTabs(["pastureland", "facilitator"], ["pastureland"]);
+    await until(async () => (await listOrder(page)).join(",") === "facilitator");
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("the phone's project list looks like nothing at rest, and a tap switches project and moves nothing", async () => {
+  await setTabs(["facilitator", "pastureland"], []);
+  const { page, problems, context } = await openPhone();
+  try {
+    const dressed = () => page.$$eval("#projlist .projrow", rows =>
+      rows.map(t => (t.getAttribute("style") || "") + (t.classList.contains("lifted") ? " lifted" : "")).filter(Boolean));
+    await page.tap("#projbtn");
+    await settle(400);
+    assert.deepEqual(await dressed(), [], "a row wore something at rest");
+    // a plain tap is still a tap: it switches project and moves nothing
+    const spot = await page.$eval('#projlist .projrow[data-project="pastureland"]',
+      t => { const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    await page.touchscreen.tap(spot.x, spot.y);
+    await settle(400);
+    assert.equal(await page.evaluate(() => activeProject), "pastureland");
+    assert.deepEqual((await tabs()).order, ["facilitator", "pastureland"], "a tap moved the list");
+    assert.deepEqual(await dressed(), [], "a row was left dressed after a tap");
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("a card tapped on the phone counts as read on the desktop board", async () => {
+  await setTabs(["facilitator", "pastureland"], []);
+  await post("/seen", JSON.stringify({ "0": 0 }));
+  const board = await openBoard();
+  try {
+    const bold = () => board.page.$eval('#tabbar .ptab[data-project="facilitator"]',
+      t => t.classList.contains("unread"));
+    assert.equal(await bold(), true, "an unread reply did not bold the tab");
+    const phone = await openPhone();
+    try {
+      // the phone opens on the lane's card only browsed: it is on screen but
+      // nobody has used it, so it is not read until it is tapped
+      await settle(1200);
+      assert.equal(await seenOf("0"), 0, "a card only opened on was marked read");
+      assert.equal(await bold(), true, "a card only opened on dropped the tab's bold");
+      const spot = await phone.page.$eval("article.box.sel .reply", el => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + Math.min(r.height / 2, 40) };
+      });
+      await phone.page.touchscreen.tap(spot.x, spot.y);
+      await until(async () => (await seenOf("0")) === 1);
+      assert.deepEqual(phone.problems, []);
+    } finally {
+      await phone.context.close();
+    }
+    await until(async () => (await bold()) === false);
+    assert.deepEqual(board.problems, []);
+  } finally {
+    await board.context.close();
+  }
+});
+
+test("the phone offers one app name, the board's own title", async () => {
+  const board = (await state()).title;
+  const { page, problems, context } = await openPhone();
+  try {
+    assert.equal(await page.title(), board);
+    assert.equal(await page.$eval('meta[name="apple-mobile-web-app-title"]', m => m.content), board);
+    const manifest = await page.evaluate(async () => (await (await fetch("/m-manifest.json")).json()));
+    assert.equal(manifest.name, board);
+    assert.equal(manifest.short_name, board);
+    assert.deepEqual(problems, []);
+  } finally {
+    await context.close();
+  }
+});

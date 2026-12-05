@@ -2,7 +2,7 @@
 board (server.py: LANE_QUIET, _lane_in_touch, _heard, _sweep), driven through
 the board's own application with the lane's clock in the test's hands.
 
-  silence   a card with its flag up and no /ping stays green while its lane's
+  silence   a card with its flag up stays green while its lane's
             agent asks other things, each of the lane's routes on its own,
             and goes yellow LANE_QUIET after the lane's last request, its
             deferred turn handed over and its flag taken down with it
@@ -14,8 +14,6 @@ the board's own application with the lane's clock in the test's hands.
   lanes     two lanes keep their own clocks
   door      a server's agent asking through the agent door keeps its lane in
             touch
-  ping      /ping is still answered, counts as a request and changes nothing
-            on the card; a late one does not bring a lapsed card back
   restart   a flag saved under the old heartbeat comes back on when its last
             ping was within 75 seconds and off when not, and a lane counts
             from the board's start
@@ -51,7 +49,7 @@ def _load_server():
 
 
 S = _load_server()
-remote_link = S.remote_link
+operator_link = S.operator_link
 MINUTE = 60.0
 
 # what each kind of caller puts on a request. A page is a browser: Origin on a
@@ -64,10 +62,10 @@ CURL = {"user-agent": "curl/8.7.1", "accept": "*/*"}
 
 # one request on each of an agent's lane routes, on card m1 of lane facilitator
 LANE_ASKS = [
-    ("GET", "/unread", "owner=facilitator", b""),
-    ("GET", "/fresh", "owner=facilitator", b""),
-    ("POST", "/ack", "owner=facilitator&token=none", b""),
-    ("POST", "/create", "owner=facilitator", b"A finding for later"),
+    ("GET", "/unread", "project=facilitator", b""),
+    ("GET", "/fresh", "project=facilitator", b""),
+    ("POST", "/ack", "project=facilitator&token=none", b""),
+    ("POST", "/create", "project=facilitator", b"A finding for later"),
     ("POST", "/title", "box=m1", b"Lane green"),
     ("POST", "/context", "box=m1", b"two lines of context"),
     ("POST", "/props", "box=m1&status=building&agent=claude", b""),
@@ -80,7 +78,6 @@ LANE_ASKS = [
     ("POST", "/magic/close", "box=m1", b""),
     ("POST", "/magic/reopen", "box=m1", b""),
     ("POST", "/working", "box=m1&v=1", b""),
-    ("POST", "/ping", "box=m1", b""),
     ("POST", "/reply", "box=m1", b"Still at it, here is where it stands"),
 ]
 
@@ -124,9 +121,9 @@ class Lane(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="lane-green-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "lane green", "items": [
-            {"id": "m1", "bucket": "meta", "title": "Working card", "owner": "facilitator"},
-            {"id": "m2", "bucket": "meta", "title": "Another card", "owner": "facilitator"},
-            {"id": "m3", "bucket": "meta", "title": "Demo card", "owner": "demo"},
+            {"id": "m1", "bucket": "meta", "title": "Working card", "project": "facilitator"},
+            {"id": "m2", "bucket": "meta", "title": "Another card", "project": "facilitator"},
+            {"id": "m3", "bucket": "meta", "title": "Demo card", "project": "demo"},
         ]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -143,12 +140,12 @@ class Lane(unittest.TestCase):
         S._lane_heard.clear()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo", "server": "lab"}]
-        S._register_owner("demo")
+        S._register_lane("demo")
         for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
             S._state[field].setdefault("demo", empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._save()
         self.app = S.build_app()
 
@@ -161,6 +158,33 @@ class Lane(unittest.TestCase):
             S._remote.stop()
             S._remote = None
         shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_the_lane_of_the_operators_agent_stays_alive_while_the_operator_is_connected(self):
+        """An agent of the operator's that went off after a quiet time is started again by the
+        operator on the lane's next card, so its lane is not offline while that operator polls."""
+        old = time.time() - 5000
+        S._last_wait["facilitator"] = old
+        S._last_wait["demo"] = old
+        S._state.setdefault("listeners", {}).update({"facilitator": "operator", "demo": "operator"})
+
+        def readings(connected):
+            stub = mock.Mock()
+            stub.mac_operator.return_value = {"connected": connected, "version": "10"}
+            stub.status.return_value = {}
+            stub.is_up.return_value = False     # the server the demo lane is on is not connected
+            with mock.patch.object(S, "_remote", stub), S._lock:
+                return S._agents_reading()["facilitator"], S._agents_reading()["demo"], \
+                    S._live_section()["agents"]["facilitator"]
+        mac, server, live = readings(True)
+        self.assertEqual((mac["alive"], mac["operator"], mac["offrecord"], live["alive"]), (True, True, False, True))
+        self.assertEqual((server["alive"], server["operator"]), (False, False))     # a server's lane is not this Mac's
+        # no operator connected: the lane is as quiet as it was, and the banner may say so
+        mac, _, live = readings(False)
+        self.assertEqual((mac["alive"], mac["operator"], live["alive"]), (False, False, False))
+        # a lane the operator never listened on is not held by it
+        del S._state["listeners"]["facilitator"]
+        mac, _, _ = readings(True)
+        self.assertEqual((mac["alive"], mac["operator"]), (False, False))
 
     # -- helpers
     def run_(self, coro):
@@ -201,7 +225,7 @@ class Lane(unittest.TestCase):
     def test_green_lasts_while_the_lane_asks_other_things_and_ends_ten_minutes_after_its_last(self):
         self.assertEqual(S.LANE_QUIET, 600.0)
         self.working_with_reply()
-        # nine minutes, a request a minute and never a /ping
+        # nine minutes, a request a minute
         for minute, (method, path, query, body) in enumerate(LANE_ASKS[:9], 1):
             self.later(MINUTE)
             self.agent(method, path, query, body)
@@ -214,7 +238,7 @@ class Lane(unittest.TestCase):
                          "ten minutes after the lane's last request the card did not go yellow")
         self.assertFalse(self.saved_flag(), "the flag outlived the lane going quiet")
         # the lane coming back does not bring a card back that its agent left
-        self.agent("GET", "/unread", "owner=facilitator")
+        self.agent("GET", "/unread", "project=facilitator")
         self.assertEqual(self.colour(), ("yours", False))
 
     def test_each_lane_route_on_its_own_keeps_the_lane_in_touch(self):
@@ -253,7 +277,7 @@ class Lane(unittest.TestCase):
         async def held():
             done = asyncio.Event()
             listen = asyncio.ensure_future(
-                ask(self.app, "GET", "/wait", "owner=facilitator&timeout=60&agent=claude", headers=CURL, until=done))
+                ask(self.app, "GET", "/wait", "project=facilitator&timeout=60&agent=claude", headers=CURL, until=done))
             while S._waiters["facilitator"] == 0:
                 await asyncio.sleep(0.01)
             seen = []
@@ -283,7 +307,7 @@ class Lane(unittest.TestCase):
             ("POST", "/park", "box=m1&v=0", b""),
             ("POST", "/testing", "box=m1&v=0", b""),
             ("POST", "/magic/close", "box=m1", b""),
-            ("POST", "/create", "owner=facilitator", b"A card the person made"),
+            ("POST", "/create", "project=facilitator", b"A card the person made"),
             ("POST", "/typing", "box=m1", b""),
             ("POST", "/seen", "", json.dumps({"m1": 1}).encode()),
         ]
@@ -303,8 +327,7 @@ class Lane(unittest.TestCase):
         self.working_with_reply()
         self.later(9 * MINUTE)
         # the routes an agent uses, asked with a browser's marks
-        self.page("GET", "/unread", "owner=facilitator")
-        self.page("POST", "/ping", "box=m1")
+        self.page("GET", "/unread", "project=facilitator")
         self.page("POST", "/props", "box=m1&status=x")
         self.later(MINUTE)
         self.assertEqual(self.colour()[0], "yours")
@@ -315,14 +338,14 @@ class Lane(unittest.TestCase):
         self.working_with_reply("m3")
         for _ in range(10):
             self.later(MINUTE)
-            self.agent("GET", "/unread", "owner=facilitator")
+            self.agent("GET", "/unread", "project=facilitator")
         self.assertEqual(self.colour("m1"), ("working", True), "the busy lane lost its green")
         self.assertEqual(self.colour("m3")[0], "yours", "the quiet lane kept its green on the other's requests")
         # and the other way round
         self.agent("POST", "/working", "box=m3&v=1")
         for _ in range(10):
             self.later(MINUTE)
-            self.agent("GET", "/unread", "owner=demo")
+            self.agent("GET", "/unread", "project=demo")
         self.assertEqual(self.colour("m3"), ("working", True))
         self.assertEqual(self.colour("m1")[0], "yours")
 
@@ -330,52 +353,33 @@ class Lane(unittest.TestCase):
     def test_a_servers_agent_asking_through_the_door_keeps_its_lane_in_touch(self):
         remote_dir = self.dir / "remote"
         remote_dir.mkdir()
-        server_key = remote_link.new_key()
-        remote_link.Store(remote_dir).save_servers([
+        server_key = operator_link.new_key()
+        operator_link.Store(remote_dir).save_servers([
             {"id": "lab", "name": "lab", "home": "/home/you", "top": "/home/you",
-             "key": remote_link.digest(server_key)}])
-        S._remote = remote_link.Remote(remote_dir, ROOT.parent)
+             "key": operator_link.digest(server_key)}])
+        S._remote = operator_link.Remote(remote_dir, ROOT.parent)
         S._remote.reload()
         key = S._remote.mint("demo", "lab")
-        gate = remote_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
+        gate = operator_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
 
         def door(method, path, query="", body=b""):
             # what the server's curl -K file sends: its key, and no browser marks
             headers = {"host": "board", "authorization": "Bearer " + key, **CURL}
-            return self.run_(ask(gate, method, path, query, body, headers, server=remote_link.SERVER_MARK))
+            return self.run_(ask(gate, method, path, query, body, headers, server=operator_link.SERVER_MARK))
 
         self.working_with_reply("m3", call=door)
         for _ in range(9):
             self.later(MINUTE)
-            self.assertEqual(door("GET", "/unread", "owner=demo")[0], 200)
+            self.assertEqual(door("GET", "/unread", "project=demo")[0], 200)
             self.assertEqual(self.colour("m3"), ("working", True))
         self.later(9 * MINUTE)
-        self.assertEqual(door("GET", "/fresh", "owner=demo")[0], 200)
+        self.assertEqual(door("GET", "/fresh", "project=demo")[0], 200)
         self.later(9 * MINUTE)
         self.assertEqual(self.colour("m3"), ("working", True), "a request through the door did not count")
         self.later(MINUTE)
         self.assertEqual(self.colour("m3")[0], "yours")
         # the facilitator lane on the Mac was never heard from the door
         self.assertEqual(S._lane_heard.get("facilitator"), None)
-
-    # -- ping
-    def test_ping_is_still_answered_and_only_counts_as_a_request(self):
-        self.working_with_reply()
-        rev = json.loads(S.STATE_PATH.read_text())["rev"]
-        for _ in range(15):
-            self.later(MINUTE)
-            self.assertEqual(self.agent("POST", "/ping", "box=m1"), (200, {"ok": True, "bg": True}))
-        self.assertEqual(json.loads(S.STATE_PATH.read_text())["rev"], rev, "a ping saved the board")
-        self.assertEqual(self.colour(), ("working", True), "pings no longer keep an old agent's card green")
-        self.later(10 * MINUTE)
-        self.assertEqual(self.colour()[0], "yours")
-        # a late ping is a request like any other: it finds the flag gone
-        self.assertEqual(self.agent("POST", "/ping", "box=m1"), (200, {"ok": True, "bg": False}))
-        self.assertEqual(self.colour(), ("yours", False))
-        self.assertEqual(self.agent("POST", "/ping", "box=nope")[0], 400)
-        # raising the flag again is what turns it green
-        self.agent("POST", "/working", "box=m1&v=1")
-        self.assertEqual(self.colour(), ("working", True))
 
     # -- restart
     def test_a_flag_saved_under_the_old_heartbeat_and_a_lane_counted_from_the_start(self):
@@ -409,7 +413,7 @@ class Lane(unittest.TestCase):
 
 class Marks(unittest.TestCase):
     def test_which_requests_are_an_agents(self):
-        agent, door = S._agent_request, remote_link.SERVER_MARK
+        agent, door = S._agent_request, operator_link.SERVER_MARK
         self.assertTrue(agent(scope_of("GET", "/unread", headers=CURL)), "curl")
         self.assertTrue(agent(scope_of("POST", "/reply", headers={"user-agent": "Python-urllib/3.14"})), "onboard.py")
         self.assertTrue(agent(scope_of("POST", "/reply", headers={"sec-fetch-mode": "cors", "user-agent": "node"})),

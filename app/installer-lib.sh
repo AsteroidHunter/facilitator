@@ -49,20 +49,25 @@ banner() {
 
 # about: what Facilitator is, in the two short paragraphs under the banner.
 about() {
+  # in the app's window the box begins with the first paragraph
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" != 1 ]; then printf '\n'; fi
+  para 'Facilitator is an opinionated and minimalist interface for' \
+    'interacting with Claude Code or Codex.'
   printf '\n'
-  say 'Facilitator is an opinionated and minimalist interface for'
-  say 'interacting with claude or codex on the terminal.'
-  printf '\n'
-  say "Facilitator's UI is designed to help you ship more by atomizing your"
-  say 'builds and orchestrating several subagents.'
+  para "Facilitator's UI is designed to help you ship more by atomizing your" \
+    'builds and orchestrating several subagents.'
 }
 
 # True right after a section title: its blank line is already printed, so a
 # stop message does not add a second one.
 FRESH=0
+# section <title> [first]: a title with its underline, after a blank line unless it is the first thing in the box
 section() {
   local title="$1" underline="" i=0
-  printf '\n%s%s%s\n' "$BOLD" "$title" "$RESET"
+  # in the app's phone box (phone-setup.sh) the sub-steps of the Mobile app step are not numbered: "3.1 Tailscale" reads "Tailscale"
+  if [ "${FACILITATOR_PHONE_SETUP:-}" = 1 ]; then title="${title#[0-9].[0-9] }"; fi
+  if [ "${2:-}" != first ]; then printf '\n'; fi
+  printf '%s%s%s\n' "$BOLD" "$title" "$RESET"
   while [ "$i" -lt "${#title}" ]; do
     underline="${underline}─"
     i=$((i+1))
@@ -73,6 +78,16 @@ section() {
 ok() { FRESH=0; printf '%s✓%s %s\n' "$GREEN" "$RESET" "$1"; }
 skipped() { FRESH=0; printf '%s⊘%s %s\n' "$DIM" "$RESET" "$1"; }
 say() { FRESH=0; printf '%s\n' "$1"; }
+# para <line> [line ...]: a paragraph that a terminal shows as the lines given. In the app's
+# window the lines are one, which the window breaks at the width of its box.
+para() {
+  FRESH=0
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ]; then
+    printf '%s\n' "$*"
+  else
+    printf '%s\n' "$@"
+  fi
+}
 
 # Single-key questions. A key that is not an answer is ignored. The terminal
 # is put back whatever ends the run.
@@ -93,9 +108,13 @@ trap 'restore_tty; printf "\nExiting facilitator %s.\n" "$EXIT_NAME"; exit 130' 
 # ask_key <valid keys> <prompt>: the key goes in REPLY. Fails when the input
 # ends before a key arrives.
 ask_key() {
-  local valid="$1" key
+  local valid="$1" key prompt="$2" nb=$'\xc2\xa0' yn='(y / n)'
+  local kept="(y${nb}/${nb}n)"
+  # in the app's window "(y / n)" is kept whole: its spaces are no-break spaces, so the
+  # window does not break the line inside it
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" = 1 ]; then prompt="${prompt//"$yn"/$kept}"; fi
   TTY_STATE="$(stty -g 2>/dev/null)" || TTY_STATE=''
-  printf '%s' "$2"
+  printf '%s' "$prompt"
   while true; do
     if ! IFS= read -rsn1 key; then
       restore_tty
@@ -128,15 +147,15 @@ press_any_key() {
 
 phone_client() {
   local later=0
-  say 'The phone client puts your board on your phone, over Tailscale and'
-  say 'behind an app password.'
+  para 'The phone client puts your board on your phone, over Tailscale and' \
+    'behind an app password.'
   printf '\n'
   ask_key yn 'Would you like to use the phone client? (y / n) ' || return 1
   [ "$REPLY" = y ] || return 0
 
-  section '4.1 Tailscale'
-  say 'Tailscale connects your phone to the board on your Mac privately,'
-  say 'without opening it to the internet. It is free.'
+  section '3.1 Tailscale'
+  para 'Tailscale connects your phone to the board on your Mac privately,' \
+    'without opening it to the internet. It is free.'
   printf '\n'
   ask_key yn 'Is Tailscale installed on both your devices? (y / n) ' || return 1
   if [ "$REPLY" = n ]; then
@@ -150,8 +169,9 @@ phone_client() {
       press_any_key 'Once installed, press any key.' || return 1
     else
       later=1
-      printf '\nThe phone client needs Tailscale on your Mac and your phone, with\n'
-      printf 'HTTPS certificates switched on for your Tailscale account.\n'
+      printf '\n'
+      para 'The phone client needs Tailscale on your Mac and your phone, with' \
+        'HTTPS certificates switched on for your Tailscale account.'
     fi
   fi
   if [ "$later" -eq 0 ]; then
@@ -165,14 +185,15 @@ phone_client() {
     fi
   fi
 
-  section '4.2 App password'
+  section '3.2 App password'
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _password-setup || exit 1
 }
 
 # The installer's "Mobile app" step, whole: its title, the phone client
 # questions, and the one line it ends on when there is nobody to ask.
 mobile_app() {
-  section '4. Mobile app'
+  # in the app's phone box the title has no step number and no blank line above it: it is the first thing there
+  if [ "${1:-}" = phone ]; then section 'Mobile app' first; else section '3. Mobile app'; fi
   if [ ! -t 0 ]; then
     skipped 'Skipped the phone client: there is no interactive terminal.'
   elif ! phone_client; then
@@ -184,7 +205,14 @@ mobile_app() {
 # only the step above.
 bridge_setup() {
   EXIT_NAME='bridge setup'
-  banner
-  about
-  mobile_app
+  # in the app's window (phone-setup.sh, install.sh) the logo above the box is the banner
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" != 1 ]; then banner; fi
+  if [ "${FACILITATOR_PHONE_SETUP:-}" = 1 ]; then
+    # the app's phone box (phone-setup.sh) holds this step and nothing else: no intro about Facilitator, and
+    # a title with no step number, since there are no steps 1 and 2 before it
+    mobile_app phone
+  else
+    about
+    mobile_app
+  fi
 }

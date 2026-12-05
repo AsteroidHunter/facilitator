@@ -1,27 +1,42 @@
 # Third-Party Notices
 
-`app/cm-markdown.js` is a prebuilt bundle of the CodeMirror 6 editor, built
-outside this repository from the packages listed below. Each is distributed
-under the MIT License, whose text and copyright notices follow.
+`app/cm-markdown.js` is a prebuilt bundle of the CodeMirror 6 editor, built in
+this repository by `tools/typescript/cm-markdown.mts` from the packages listed
+below, at the exact versions `tools/typescript/package.json` pins. Each is
+distributed under the MIT License, whose text and copyright notices follow.
 
 ## Bundled packages
 
-| Package | Version |
-| --- | --- |
-| @codemirror/state | 6.7.1 |
-| @codemirror/view | 6.43.9 |
-| @codemirror/commands | 6.11.0 |
-| @codemirror/language | 6.12.4 |
-| @codemirror/lang-markdown | 6.5.2 |
-| @codemirror/search | 6.7.1 |
-| @codemirror/autocomplete | 6.20.3 |
-| codemirror | 6.0.2 |
-| codemirror-live-markdown | 0.5.1-alpha.1 |
+| Package | Version | Licence |
+| --- | --- | --- |
+| @codemirror/state | 6.7.1 | MIT |
+| @codemirror/view | 6.43.9 | MIT |
+| @codemirror/commands | 6.11.0 | MIT |
+| @codemirror/language | 6.12.4 | MIT |
+| @codemirror/lang-markdown | 6.5.2 | MIT |
+| @codemirror/lang-css | 6.3.1 | MIT |
+| @codemirror/lang-html | 6.4.12 | MIT |
+| @codemirror/lang-javascript | 6.2.5 | MIT |
+| @codemirror/search | 6.7.1 | MIT |
+| @codemirror/autocomplete | 6.20.3 | MIT |
+| @lezer/common | 1.5.2 | MIT |
+| @lezer/css | 1.3.6 | MIT |
+| @lezer/highlight | 1.2.3 | MIT |
+| @lezer/html | 1.3.13 | MIT |
+| @lezer/javascript | 1.5.4 | MIT |
+| @lezer/lr | 1.4.10 | MIT |
+| @lezer/markdown | 1.7.2 | MIT |
+| @marijn/find-cluster-break | 1.0.4 | MIT |
+| crelt | 1.0.7 | MIT |
+| style-mod | 4.1.3 | MIT |
+| w3c-keyname | 2.2.8 | MIT |
+| codemirror-live-markdown | 0.5.1-alpha.1 | MIT |
 
 ## Copyright notices
 
-- CodeMirror (`@codemirror/*` and `codemirror`): Copyright (C) 2018 by Marijn
-  Haverbeke and others.
+- CodeMirror (`@codemirror/*`) and the packages it is built on (`@lezer/*`,
+  `crelt`, `style-mod`, `w3c-keyname`, `@marijn/find-cluster-break`):
+  Copyright (C) 2018 by Marijn Haverbeke and others.
 - `codemirror-live-markdown`: Copyright (C) the codemirror-live-markdown
   authors.
 
@@ -54,10 +69,10 @@ each package's `dist/` folder as published on npm.
 
 | Package | Version |
 | --- | --- |
-| d3-dispatch | 3.0.1 |
-| d3-quadtree | 3.0.1 |
-| d3-timer | 3.0.1 |
-| d3-force | 3.0.0 |
+| d3-dispatch | 3.0.2 |
+| d3-quadtree | 3.0.2 |
+| d3-timer | 3.0.2 |
+| d3-force | 3.0.1 |
 
 Source: `https://github.com/d3/d3-force` and the other three under
 `https://github.com/d3`. All four are distributed under the ISC License,
@@ -65,7 +80,7 @@ with the same text:
 
 ### ISC License (d3)
 
-Copyright 2010-2021 Mike Bostock
+Copyright 2010-2026 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -108,6 +123,14 @@ like the bar's other icons. It was copied from `icons/waypoints.svg` on Lucide's
 main branch on 2026-10-18; it is not part of Feather's set either, so it is
 covered by the same ISC License.
 
+The board restarting screen, on the Mac board and the phone, draws Lucide's
+`rotate-cw` the same way (inline static SVG path data, geometry unchanged, a 2
+stroke at the words' size, the `COVER_ICONS` constant in `app/card-logic.js`). It
+was copied from `icons/rotate-cw.svg` at commit
+`55782beff3a0133df79c417eb68f96e8f19e2404` of `https://github.com/lucide-icons/lucide`
+on 2026-11-13; it is not part of Feather's set either, so it is covered by the
+same ISC License.
+
 ### ISC License
 
 Copyright (c) 2026 Lucide Icons and Contributors
@@ -141,6 +164,20 @@ at 14px with a 2 stroke.
 Feather is distributed under the MIT License, whose text is given above, with
 this copyright notice: Copyright (c) 2013-2017 Cole Bemis.
 
+## Phosphor icons
+
+The microphone that takes the paperclip's place while a reply box listens, and
+the small microphone before a message sent with dictated words, are Phosphor's
+`microphone` in its fill weight. `app/index.html` and `app/m.html` embed its
+path as inline static SVG path data (the record button's `--micshape`), and
+`app/card-tokens.css` embeds it the same way for the message's mark; the
+geometry is unchanged. No package is installed and nothing is fetched at
+runtime. It was copied from `assets/fill/microphone-fill.svg` on the main branch
+of `https://github.com/phosphor-icons/core` on 2026-11-14.
+
+Phosphor is distributed under the MIT License, whose text is given above, with
+this copyright notice: Copyright (c) 2023 Phosphor Icons.
+
 ## Inter
 
 The chart picture the home page saves (`app/home-widgets.js`) carries the latin
@@ -150,6 +187,24 @@ constant, a base64 WOFF2 file taken unchanged from Google Fonts (version 20,
 picture are drawn in Inter without the network. Inter is Copyright (c) 2016 The
 Inter Project Authors (`https://github.com/rsms/inter`) and is licensed under the
 SIL Open Font License, Version 1.1, `https://openfontlicense.org`.
+
+## Web fonts
+
+The pages are set in Newsreader, IBM Plex Sans, IBM Plex Mono and Inter, served
+from `app/fonts/` so no page asks another site for a typeface; the terminal
+panel carries its own copies of the IBM Plex files in
+`desktop/shared/terminal/fonts/`. The files are the WOFF2 files Google Fonts
+sends for these families, unchanged, and `app/fonts/README` gives each file's
+address and SHA-256. All four families are licensed under the SIL Open Font
+License, Version 1.1, `https://openfontlicense.org`, whose text is in
+`app/fonts/OFL-Inter.txt`, `app/fonts/OFL-Newsreader.txt` and
+`app/fonts/OFL-IBM-Plex.txt`, with these copyright notices:
+
+- Inter: Copyright 2020 The Inter Project Authors (`https://github.com/rsms/inter`).
+- Newsreader: Copyright 2020 The Newsreader Project Authors
+  (`http://github.com/productiontype/Newsreader`).
+- IBM Plex Sans and IBM Plex Mono: Copyright 2017 IBM Corp. with Reserved Font
+  Name "Plex".
 
 ## List of Dirty, Naughty, Obscene, and Otherwise Bad Words
 

@@ -1,0 +1,14 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "moduleDetection": "force",
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-driver-tests.tsbuildinfo"
+  },
+  "include": ["*.cts", "helpers/*.cts", "types/driver.d.ts"]
+}

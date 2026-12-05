@@ -12,6 +12,9 @@ source, so a later change that brings one back fails here.
   questions the board asks a server's link three fixed questions and the link
             answers those three and nothing else; the server side runs no
             shell and evaluates nothing it is sent
+  agents    a server's operator starts only the agents in its own table: what
+            the board names for a lane is its id, folder, project, time and
+            trust, never a program or a command
 
     python3 -B -m unittest tests/test_no_server_login.py
 """
@@ -25,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 CLONE = APP.parent
 SKILL = CLONE / ".agents" / "skills" / "facilitator"
+OPERATOR = APP / "agent_operator"
 sys.path.insert(0, str(APP))
 
 
@@ -32,7 +36,7 @@ def sources():
     """Every file here that can start a program: the board's Python, the
     command, the installers and the skill's scripts."""
     found = sorted(APP.glob("*.py")) + [APP / "facilitator"] + sorted(CLONE.glob("*.sh")) \
-        + sorted(APP.glob("*.sh")) + sorted(SKILL.rglob("*.py"))
+        + sorted(APP.glob("*.sh")) + sorted(SKILL.rglob("*.py")) + sorted(OPERATOR.glob("*.py"))
     return [p for p in found if p.is_file()]
 
 
@@ -51,6 +55,15 @@ def code_lines(path):
     return out
 
 
+def load_operator_module(name):
+    """A program of the server side, loaded from its file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("operator_side_" + name, OPERATOR / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 LOGIN_PROGRAMS = ("ssh", "scp", "sftp", "rsync", "sshpass", "autossh", "mosh", "telnet", "rsh", "rlogin", "plink",
                   "ssh-agent", "ssh-add", "ssh-keygen", "ssh-copy-id", "ssh-keyscan")
 PROGRAM = re.compile(r"""["'](?:/usr/bin/|/bin/|/usr/local/bin/|/opt/homebrew/bin/)?(%s)["']"""
@@ -64,12 +77,16 @@ SSH_SETUP = re.compile(r"BatchMode|ControlMaster|ControlPath|ControlPersist|Prox
 
 
 # The one login program named, and the one line it is named on: `facilitator
-# update` finds ssh-keygen and hands it to git as the checker of release
+# update` (and the release job's `_release-check`) finds ssh-keygen and hands it to git as the checker of release
 # signatures (gpg.ssh.program, for git verify-commit), which reads a signature
 # and a list of keys and logs in to nothing. test_ssh_keygen_only_checks_signatures
 # holds it to that.
 SIGNATURE_CHECKER = ("app/facilitator", 'keygen = "/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) '
                      'else shutil.which("ssh-keygen")')
+# a word, not a program: the operator's list of the fronts a secret's name may have (ssh in sshkey), which it
+# masks in a blocked step's command (44ce81de)
+KEY_WORDS = ("app/agent_operator/steps.py", '_KEY_FRONTS = ("api", "access", "private", "secret", "auth", "license", '
+             '"ssh", "signing", "encryption", "master",')
 
 
 class NoLogin(unittest.TestCase):
@@ -83,11 +100,11 @@ class NoLogin(unittest.TestCase):
 
     def test_the_sources_are_all_read(self):
         names = {p.name for p in sources()}
-        for name in ("server.py", "remote_link.py", "facilitator", "install.sh", "onboard.py", "link.py", "pair.py"):
+        for name in ("server.py", "operator_link.py", "facilitator", "install.sh", "onboard.py", "agent_operator.py", "folders.py", "board.py", "pair.py"):
             self.assertIn(name, names)
 
     def test_no_login_program_is_started(self):
-        self.assert_none(PROGRAM, sources(), "a login program named in a command line", allowed={SIGNATURE_CHECKER})
+        self.assert_none(PROGRAM, sources(), "a login program named in a command line", allowed={SIGNATURE_CHECKER, KEY_WORDS})
         shells = [p for p in sources() if p.suffix == ".sh"]
         self.assert_none(SHELL_PROGRAM, shells, "a login program run by a shell script")
 
@@ -100,8 +117,13 @@ class NoLogin(unittest.TestCase):
             "def newest_signed(before, tip, signers, keygen):",
             'fixed = ["gpg.format=ssh", f"gpg.ssh.allowedSignersFile={listed}", f"gpg.ssh.program={keygen}",',
             SIGNATURE_CHECKER[1],
+            "return keygen",
+            "keygen = find_keygen()",
             "if not keygen:",
             "taken, waiting = newest_signed(before, tip, signers, keygen)",
+            "keygen = find_keygen()",
+            "if not keygen:",
+            "taken, _ = newest_signed(base, commit, signers, keygen)",
         ])
         self.assertIn('if run_git(*check, "verify-commit", commit).returncode == 0:', cli.read_text())
 
@@ -119,28 +141,61 @@ class NoLogin(unittest.TestCase):
 
     def test_the_three_questions_and_no_others(self):
         import importlib.util
-        import remote_link
-        self.assertEqual(remote_link.OPS, frozenset({"dirs", "mkdir", "describe"}))
-        spec = importlib.util.spec_from_file_location("link_for_the_grep", SKILL / "scripts" / "link.py")
-        link = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(link)
-        self.assertEqual(set(link.OPS), set(remote_link.OPS))
+        import operator_link
+        self.assertEqual(operator_link.OPS, frozenset({"dirs", "mkdir", "describe"}))
+        spec = importlib.util.spec_from_file_location("folders_for_the_grep", OPERATOR / "folders.py")
+        folders = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(folders)
+        self.assertEqual(set(folders.OPS), set(operator_link.OPS))
+
+    def test_the_operator_waits_at_least_as_long_as_the_board_holds_a_poll(self):
+        # the board holds a poll for HOLD seconds at most (operator_link.py) and the operator gives each
+        # poll HOLD + SLACK seconds to come back (board.py): the two programs cannot import each other,
+        # so each writes the hold, and a hold longer than the operator waits would time every poll out
+        import operator_link
+        board = load_operator_module("board")
+        self.assertEqual(operator_link.HOLD, board.HOLD)
+        self.assertLess(operator_link.HOLD, board.HOLD + board.SLACK)
+
+    def test_both_sides_check_a_challenge_by_the_same_shape(self):
+        # the board hands out a challenge, and the operator and the setup program refuse any that is not
+        # shaped as the board makes it: three copies of one pattern, which must stay the same
+        import operator_link
+        board = load_operator_module("board")
+        pair = load_operator_module("pair")
+        for side in (board, pair):
+            self.assertEqual((side.CHALLENGE_SHAPE.pattern, side.CHALLENGE_SHAPE.flags),
+                             (operator_link.CHALLENGE_SHAPE.pattern, operator_link.CHALLENGE_SHAPE.flags))
 
     def test_the_server_side_runs_no_shell_and_evaluates_nothing(self):
-        server_side = [SKILL / "scripts" / name for name in ("link.py", "pair.py", "onboard.py", "magic.py")]
+        server_side = [OPERATOR / "agent_operator.py", OPERATOR / "board.py", OPERATOR / "folders.py", OPERATOR / "pair.py",
+                       OPERATOR / "door.py"] \
+            + [SKILL / "scripts" / name for name in ("onboard.py", "magic.py")]
         self.assert_none(re.compile(r"shell\s*=\s*True|os\.system|os\.popen|\beval\(|\bexec\(|pickle|marshal"
                                     r"|__import__|importlib"), server_side, "a shell or an evaluation")
         # the magic box's command only asks the door
         self.assert_none(re.compile(r"\bsubprocess\b|\bos\.exec|\bos\.spawn"), [SKILL / "scripts" / "magic.py"],
                          "a program started")
-        # the link starts no program but itself, and asks git nothing: a
+        # the operator starts no program but itself, and asks git nothing: a
         # repository is found by reading what git keeps
-        link = (SKILL / "scripts" / "link.py").read_text()
+        operator = (OPERATOR / "agent_operator.py").read_text()
         starts = re.compile(r"subprocess\.(?:run|Popen|call|check_call|check_output|getoutput|getstatusoutput)\b")
-        started = [line.strip() for n, line in code_lines(SKILL / "scripts" / "link.py") if starts.search(line)]
+        started = [line.strip() for n, line in code_lines(OPERATOR / "agent_operator.py") if starts.search(line)]
         self.assertEqual(len(started), 1, started)
-        self.assertIn("subprocess.Popen([sys.executable, \"-B\", str(Path(__file__).resolve()), \"run\"]", started[0])
-        self.assertIsNone(re.search(r"\[\s*[\"']git[\"']", link), "the link runs git")
+        self.assertIn("subprocess.Popen([sys.executable, \"-B\", str(Path(__file__).resolve()), *folder, word]",
+                      started[0])
+        self.assertIsNone(re.search(r"\[\s*[\"']git[\"']", operator), "the operator runs git")
+        # the lanes' keys at the door start no program at all
+        self.assert_none(starts, [OPERATOR / "door.py"], "a program started for a lane's key")
+
+    def test_a_server_starts_only_the_agents_of_its_own_table(self):
+        # what the board names for a wanted lane, as Lanes.want reads it: nothing in it says what to run
+        source = (OPERATOR / "lanes.py").read_text()
+        want = source[source.index("    def want(self, wanted):"):source.index("    def _autostart(")]
+        self.assertEqual(set(re.findall(r"item\.get\(\"(\w+)\"\)", want)),
+                         {"lane", "folder", "project", "since", "trusted"})
+        # and the program comes from the operator's own table (agents.KNOWN, or a test's), looked up by name
+        self.assertIn("agents.launch_from(self.agent, table,", source)
 
 
 if __name__ == "__main__":

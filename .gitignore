@@ -60,3 +60,17 @@ __pycache__/
 /.facilitator-statusline.tmp
 /.facilitator-updates.json
 /.facilitator-updates.tmp
+
+# the Electron app: its packages, the Electron download cache and build output
+/desktop/electron/node_modules/
+/desktop/electron/.cache/
+/desktop/electron/out/
+# the shared icon build
+/desktop/shared/build/
+
+# the TypeScript tools' packages, a development install of their own, and what the
+# type checker keeps between runs
+/tools/typescript/node_modules/
+*.tsbuildinfo
+# the build's tests make their scratch pages and sources here, and remove them
+/tools/typescript/.scratch/

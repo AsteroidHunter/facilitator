@@ -1,0 +1,29 @@
+{
+  "name": "facilitator-electron",
+  "productName": "Facilitator",
+  "version": "0.3.77",
+  "description": "The Facilitator board in a Mac app of its own, drawn by Electron.",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "fetch-electron": "node scripts/fetch-electron.mjs",
+    "dev": "node scripts/dev.mjs",
+    "test:unit": "node scripts/pty.mjs && node --test --test-concurrency=1 \"tests/unit/*.test.cts\"",
+    "test": "node scripts/run-tests.mjs",
+    "test:dev": "node scripts/run-tests.mjs --dev",
+    "build:test": "node scripts/build.mjs test",
+    "build:release": "node scripts/build.mjs release",
+    "build:uno": "node scripts/build.mjs uno",
+    "release": "node scripts/release.mjs"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "@electron/osx-sign": "2.7.2",
+    "@electron/packager": "20.3.0",
+    "electron": "44.11.6",
+    "playwright-core": "1.63.0"
+  },
+  "dependencies": {
+    "node-pty": "1.1.0"
+  }
+}

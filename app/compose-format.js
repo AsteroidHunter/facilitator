@@ -185,20 +185,17 @@
   // positions stay intact. The column is the marker plus one ch.
   const MARK_STEP = 1;
 
-  // How much of a line the angles of a top level quote take, for the arithmetic
-  // an item's column is worked out with: the item's own indent begins after
-  // them. Where the angles are DRAWN is a different question, and the parse
-  // answers that one, by its own QuoteMark nodes; see the walk below.
-  const QUOTE_ANGLES = /^[ \t]*(?:>[ \t]?)+/;
-  function quoteWidth(text) {
-    const angles = QUOTE_ANGLES.exec(text);
-    return angles ? angles[0].length : 0;
-  }
-
   // a run of the document's own characters given an exact width. the width is
   // written on the span because it is different on every line
   function box(D, cls, width) {
     return D.mark({ class: cls, attributes: { style: "--cf-w:" + width + "ch" } });
+  }
+
+  // Whether the sent card makes a link of this address: the card's own
+  // renderer is asked (CardMarkdown.safeLinkTarget), on any page that has it
+  function linkable(target) {
+    const card = (globalThis).CardMarkdown;
+    return !card || card.safeLinkTarget(target) != null;
   }
 
   // The one walk over the tree, collecting what to draw. Written as a state
@@ -251,6 +248,7 @@
       // inside it that stays on one line is still drawn
       const oneLine = (from, to) => doc.lineAt(from).number === doc.lineAt(to).number;
       const heading = new Map();   // line number -> its heading's level
+      const fenced = new Map();   // line number -> how it stands in its block of code
       C.syntaxTree(state).iterate({
         enter: node => {
           if (INLINE[node.name]) {
@@ -271,12 +269,29 @@
           if (node.name === "Link") {
             const marks = node.node.getChildren("LinkMark");
             if (marks.length < 4 || !node.node.getChild("URL") || !oneLine(node.from, node.to)) return;
+            // the card links only an address it trusts and shows any other link
+            // as the characters it was typed as, words and all, so this does too
+            const target = doc.sliceString(marks[2].to, marks[marks.length - 1].from);
+            if (!linkable(target)) return false;
             if (marks[1].from > marks[0].to) out.push(link.range(marks[0].to, marks[1].from));
             if (!hot(node.from, node.to)) {
               out.push(hide.range(node.from, marks[0].to));
               out.push(hide.range(marks[1].from, node.to));
             }
             return;   // the walk carries on inside it, so its words still format
+          }
+          // An address in angle brackets is drawn as a link and its brackets
+          // come back while the caret touches it, for an address the card
+          // links; any other stays as typed, brackets and all, as there
+          if (node.name === "Autolink") {
+            const marks = node.node.getChildren("LinkMark"), url = node.node.getChild("URL");
+            if (marks.length < 2 || !url || !linkable(doc.sliceString(url.from, url.to))) return false;
+            out.push(link.range(url.from, url.to));
+            if (!hot(node.from, node.to)) {
+              out.push(hide.range(marks[0].from, marks[0].to));
+              out.push(hide.range(marks[marks.length - 1].from, marks[marks.length - 1].to));
+            }
+            return false;
           }
           if (node.name === "URL") {
             // an address inside a link over a line break is a bare one, as
@@ -305,13 +320,42 @@
             const gap = /^[ \t]+/.exec(line.text.slice(mark.to - line.from));
             if (!gap) return;
             heading.set(line.number, +node.name.slice(-1));
-            if (!hot(line.from, line.to)) out.push(hide.range(mark.from, mark.to + gap[0].length));
+            if (hot(line.from, line.to)) return;
+            const words = mark.to + gap[0].length;
+            out.push(hide.range(mark.from, words));
+            // a closing run of hashes, which the card leaves out, goes with the
+            // spaces in front of it and after it
+            const closing = node.node.lastChild;
+            if (closing && closing !== mark && closing.name === "HeaderMark" && closing.from >= words) {
+              let from = closing.from;
+              while (from > words && /[ \t]/.test(doc.sliceString(from - 1, from))) from--;
+              out.push(hide.range(from, line.to));
+            }
             return;
           }
           if (node.name === "Blockquote") {
             const first = doc.lineAt(node.from).number, last = doc.lineAt(node.to).number;
             for (let n = first; n <= last; n++) quote.set(n, (quote.get(n) || 0) + 1);
             return;   // the walk carries on inside it, so quoted words still format
+          }
+          // A block of code is drawn as the card draws one: its lines in the
+          // card's face on the card's tint. A fence line is hidden while the
+          // caret is off it, and its characters come back when the caret is
+          // on it, as in Obsidian. Nothing inside is parsed as Markdown, so the
+          // walk finds only the fence's marks and a quote's angles in it.
+          if (node.name === "FencedCode") {
+            const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
+            const marks = node.node.getChildren("CodeMark");
+            const closing = marks.length > 1 ? marks[marks.length - 1] : null;
+            const close = closing && doc.lineAt(closing.from).number > first.number ? closing : null;
+            for (let n = first.number; n <= last.number; n++)
+              fenced.set(n, { first: n === first.number, last: n === last.number });
+            const fence = (line, from) => {
+              if (from < line.to && !hot(line.from, line.to)) out.push(hide.range(from, line.to));
+            };
+            if (marks.length) fence(first, marks[0].from);
+            if (close) fence(last, close.from);
+            return;
           }
           if (node.name === "QuoteMark") {
             // Where a line's quote markers actually stand, taken from the parse
@@ -325,13 +369,18 @@
             const line = doc.lineAt(node.from);
             let from = node.from, to = node.to;
             // The one space the marker owns, and the whole of what makes it a
-            // marker to look at. An angle with an ordinary space after it is
-            // finished being typed and is markup; an angle with anything else
-            // after it, or with nothing at all, is a character the reader has
-            // put there and is still being written. An unfinished nested
-            // angle stays visible inside any already completed outer quote.
-            const live = line.text[to - line.from] === " ";
-            if (live) to++;
+            // marker to look at. An angle with an ordinary space after it, or
+            // with words straight after it (">hi", which the card quotes as
+            // well), is finished being typed and is markup; an angle with
+            // another angle after it, or with nothing at all, is a character
+            // the reader has put there and is still being written, unless it
+            // stands alone between two quoted lines (bridgesQuote). An
+            // unfinished nested angle stays visible inside any already
+            // completed outer quote.
+            const after = line.text[to - line.from];
+            const live = after === " " || (after !== undefined && after !== ">") ||
+              (after === undefined && bridgesQuote(doc, line.number));
+            if (after === " ") to++;
             // and the indent it stands on, when that indent is the line's own
             // and not room another marker has already been given
             while (from > line.from && /[ \t]/.test(line.text[from - 1 - line.from])) from--;
@@ -382,9 +431,15 @@
             const text = mark.to + 1;
             // the marker and its separator, given the column they stand for.
             // a dash, a star or a plus is a bullet and wears a round marker; a
-            // number is the list's own and keeps standing as it is
+            // number is the list's own and keeps standing as it is. A bullet
+            // wears the marker the card gives its depth: a disc at the top, a
+            // circle one list down and a square below that, counting every list
+            // above it, numbered ones too
             const dot = /^[-*+]$/.test(source);
-            headBox(line, dot ? "cf-col cf-mark cf-bullet" : "cf-col cf-mark",
+            let depth = 0;
+            for (let up = list.parent; up; up = up.parent) if (up.name === "ListItem") depth++;
+            const shape = depth === 1 ? " cf-bullet2" : depth > 1 ? " cf-bullet3" : "";
+            headBox(line, dot ? "cf-col cf-mark cf-bullet" + shape : "cf-col cf-mark",
                     widest + MARK_STEP, mark.from, text);
             // and the line's own indent, which is spaces, and spaces are
             // narrower than the level they are written for. it starts past any
@@ -399,8 +454,13 @@
             // line without an angle of its own, as the card draws it
             let quoted = false;
             for (let up = list.parent; up && !quoted; up = up.parent) quoted = up.name === "Blockquote";
+            // and where the card ends it: a line with no marker that is not
+            // indented past the item's own marker is a paragraph of its own,
+            // which CommonMark would have carried on into the item
+            const quoteLen = QUOTE_HEAD.exec(line.text)[0].length, markCol = mark.from - line.from - quoteLen;
             for (let n = line.number; n <= last; n++) {
               if (quoted && n > line.number && !/^ {0,3}>/.test(doc.line(n).text)) break;
+              if (n > line.number && !isBlank(doc.line(n).text) && !indentedPast(doc.line(n).text, markCol, quoteLen > 0)) break;
               hang.set(n, Math.max(hang.get(n) || 0, column));
             }
             return;
@@ -422,9 +482,11 @@
 
       // one line decoration per line the walk marked, and the quote angles
       // taken off every line that is drawn as a quote
-      for (const n of new Set([...quote.keys(), ...hang.keys(), ...heading.keys()])) {
+      for (const n of new Set([...quote.keys(), ...hang.keys(), ...heading.keys(), ...fenced.keys()])) {
         const line = doc.line(n), classes = [], attributes = {};
         if (heading.has(n)) classes.push("cf-h" + heading.get(n));
+        const block = fenced.get(n);
+        if (block) classes.push("cf-codeblock" + (block.first ? " cf-codefirst" : "") + (block.last ? " cf-codelast" : ""));
         if (hang.has(n)) {
           classes.push("cf-li");
           // a line further down an item starts on the item's column as well,
@@ -534,12 +596,34 @@
       ".cm-content": { padding: "0" },
       ".cm-line": { padding: "0" },
       ".cf-em": { fontStyle: "italic" },
+      // an empty row that is listening shows the words heard, not its line
+      // (listenLayer below)
+      ".cm-line:has(.cf-faint) .cm-placeholder": { display: "none" },
       ".cf-strong": { fontWeight: "650" },
       ".cf-strike": { textDecoration: "line-through" },
-      // a code span, a link and a heading, at the card's own sizes and faces
-      ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "var(--paper, #F2EFE8)",
-                    borderRadius: "var(--sq, 3px)" },
+      // a code span, a link and a heading, at the card's own sizes and faces.
+      // The code's tint is its own, the board's paper: the phone page paints
+      // its paper white, the colour of the row, where a span on it would
+      // change only its face. A span that wraps carries its round corners
+      // onto each of its lines
+      ".cf-code": { fontFamily: "var(--mono, ui-monospace, monospace)", background: "#F5F4F1",
+                    borderRadius: "var(--sq, 3px)", WebkitBoxDecorationBreak: "clone", boxDecorationBreak: "clone" },
       ".cf-link": { textDecoration: "underline", textUnderlineOffset: "2px" },
+      // a block of code, in the face and on the tint the card gives one, and at
+      // the size the card's own code takes, which follows the text size (--ts).
+      // The room the card keeps at each side is a border of the tint's own colour,
+      // so the padding a quote or an item puts on its lines is left alone
+      ".cf-codeblock": {
+        fontFamily: "var(--mono, ui-monospace, monospace)", fontSize: "calc(12.5 * var(--u, 1px) * var(--ts, 1))",
+        lineHeight: "1.5", background: "#EFF1F4",
+        borderLeft: "calc(12 * var(--u, 1px)) solid #EFF1F4", borderRight: "calc(12 * var(--u, 1px)) solid #EFF1F4",
+      },
+      ".cf-codefirst": {
+        borderTopLeftRadius: "calc(8 * var(--u, 1px))", borderTopRightRadius: "calc(8 * var(--u, 1px))",
+      },
+      ".cf-codelast": {
+        borderBottomLeftRadius: "calc(8 * var(--u, 1px))", borderBottomRightRadius: "calc(8 * var(--u, 1px))",
+      },
       ".cf-h1": { fontSize: "1.55em", fontWeight: "650" },
       ".cf-h2": { fontSize: "1.35em", fontWeight: "650" },
       ".cf-h3": { fontSize: "1.2em", fontWeight: "650" },
@@ -569,6 +653,23 @@
       ".cf-bullet::before": {
         content: '"\\2022"', position: "absolute", left: "0", right: "0",
         textAlign: "center", textIndent: "0", WebkitTextFillColor: "currentColor",
+      },
+      // a nested bullet's circle and a deeper one's square, as the card draws them.
+      // the circle is the disc's own glyph with its fill taken out and an outline
+      // put on it, because the face's hollow bullet is nearly twice as wide as its
+      // filled one; this way it stands where the disc stands and as large as it
+      ".cf-bullet2::before": {
+        content: '"\\2022"', WebkitTextFillColor: "transparent", WebkitTextStroke: ".04em currentColor",
+      },
+      // the square is drawn, not typed: the face has no square, so a glyph would
+      // come from whichever font the machine falls back to, larger than the disc
+      // and a little lower. it is a one-em box shrunk to the disc's size with a
+      // transform, which paints between pixels as the disc's edges do where a
+      // sized box would snap to whole ones, and its centre is the line's middle
+      // plus the little the disc stands below it
+      ".cf-bullet3::before": {
+        content: '""', left: "50%", right: "auto", top: "0", width: "1em", height: "1em",
+        transform: "translate(-50%, calc(.5lh + .005em - 50%)) scale(.2425)", background: "currentColor",
       },
       // the item's own text column. the pull is what stands in front of the
       // first line's words, which is the column on a line that carries a marker
@@ -619,7 +720,8 @@
   //     inside a block of code nothing is carried;
   //   - an item with nothing typed in it ends the list, or moves out a level
   //     when it is nested, and an empty quoted line ends the quote;
-  //   - the spaces before the caret are not kept, but a marker keeps its own;
+  //   - the spaces either side of the caret are not kept, but a marker keeps
+  //     its own;
   //   - picked words make way for the new line, which is read off the line as
   //     it stands.
   // A new numbered item moves the numbers after it on, and an item leaving a
@@ -627,16 +729,53 @@
   // written all in ones is left the way it was written.
 
   // A quote's angles at the head of a line, the last of them finished by its
-  // space, which is where a quote begins in this row
-  const QUOTED = /^ {0,3}(?:>[ \t]?)*>[ \t]/;
+  // space or by words straight after it (">hi" is a quote in the card), which
+  // is where a quote begins in this row. An angle that has another angle right
+  // after it, or nothing at all, is not finished yet.
+  const QUOTED = /^ {0,3}(?:>[ \t]?)*>(?:[ \t]|(?=[^>]))/;
+  const BARE_ANGLES = /^ {0,3}(?:>[ \t]?)*>$/;
   const ANGLE = / {0,3}>( ?)/y;
+  // the quote angles at the head of a line, finished or not
+  const QUOTE_HEAD = /^(?: {0,3}>[ \t]?)*/;
+  // Whether a line holds only blanks, and whether its first word stands further in
+  // than a column, counted from after the quote's angles when the item it is a
+  // line of stands in a quote, with a tab as four
+  const isBlank = (text) => !/\S/.test(text);
+  function indentedPast(text, col, quoted) {
+    const rest = quoted ? text.slice(QUOTE_HEAD.exec(text)[0].length) : text;
+    let width = 0;
+    for (const ch of /^[ \t]*/.exec(rest)[0]) width += ch === "\t" ? 4 - (width % 4) : 1;
+    return width > col;
+  }
+  // Whether a line of angles with nothing after them is the blank line between
+  // two paragraphs of a quote ("> a", ">", "> b"): it has to have a quoted line
+  // above it and one below it, with only other such lines in between. Anywhere
+  // else it is a character still being typed.
+  function bridgesQuote(doc, number) {
+    if (!BARE_ANGLES.test(doc.line(number).text)) return false;
+    const quoted = (step) => {
+      for (let n = number + step; n >= 1 && n <= doc.lines; n += step) {
+        const text = doc.line(n).text;
+        if (!BARE_ANGLES.test(text)) return QUOTED.test(text);
+      }
+      return false;
+    };
+    return quoted(-1) && quoted(1);
+  }
+  // How much of a line its finished quote angles take, their space included,
+  // or 0 when it carries none
+  function quoteHead(doc, number) {
+    const text = doc.line(number).text, done = QUOTED.exec(text);
+    if (done) return done[0].length;
+    return bridgesQuote(doc, number) ? text.length : 0;
+  }
 
   // The containers in front of a position, each with where its marker starts
   // and ends, its space included, on its own first line. Null inside code,
   // where a dash, a number or an angle is the code's own character.
   function containers(C, state, pos) {
     const doc = state.doc, line = doc.lineAt(pos), quotes = [], items = [];
-    const live = QUOTED.exec(line.text), liveTo = live ? live[0].length : 0;
+    const liveTo = quoteHead(doc, line.number);
     for (let at = 0;;) {
       ANGLE.lastIndex = at;
       const m = ANGLE.exec(line.text);
@@ -649,6 +788,10 @@
       if (node.name === "FencedCode" || node.name === "CodeBlock") return null;
       if (node.name !== "ListItem") continue;
       const first = doc.lineAt(node.from), at = node.from - first.from;
+      // a line the parse carries on into the item that the card does not is
+      // an ordinary line, and so it is here
+      const head = QUOTE_HEAD.exec(first.text)[0].length;
+      if (first.number !== line.number && !isBlank(line.text) && !indentedPast(line.text, at - head, head > 0)) continue;
       // a marker still waiting for its space is the character it was typed as
       const m = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)/.exec(first.text.slice(at));
       if (m) items.unshift({ item: node, own: first.from === line.from, from: at, to: at + m[0].length,
@@ -672,14 +815,26 @@
   // the numbers after a numbered item, counted on from where it now stands:
   // offset 0 for a new item after it, -2 for the item itself leaving the list
   function renumber(state, c, offset, changes) {
-    let count = c.number;
-    for (let next = c.item.nextSibling; next; next = next.nextSibling) {
+    countOn(state, c.item, c.number, c.number + 1 + offset, changes);
+  }
+  // A numbered item's number and where its digits stand, or null for a bullet
+  function numberOf(state, item) {
+    const mark = item && item.firstChild;
+    const digits = mark && mark.name === "ListMark" && /^\d+/.exec(state.sliceDoc(mark.from, mark.to));
+    return digits ? { value: +digits[0], from: mark.from, to: mark.from + digits[0].length } : null;
+  }
+  // The items after a numbered one that count on from its number, `was`, one
+  // by one, written counting on from `now` instead. The count stops at the
+  // first item that does not count on, so a list written all in ones keeps
+  // its ones.
+  function countOn(state, item, was, now, changes) {
+    for (let next = item.nextSibling; next; next = next.nextSibling) {
       if (next.name !== "ListItem") continue;
-      const mark = next.firstChild;
-      const digits = mark && mark.name === "ListMark" && /^\d+/.exec(state.sliceDoc(mark.from, mark.to));
-      if (!digits || +digits[0] !== count + 1 || count + 2 + offset > 999999999) return;
-      count++;
-      changes.push({ from: mark.from, to: mark.from + digits[0].length, insert: String(count + 1 + offset) });
+      const own = numberOf(state, next);
+      if (!own || own.value !== was + 1 || now + 1 > 999999999) return;
+      was++;
+      now++;
+      changes.push({ from: own.from, to: own.to, insert: String(now) });
     }
   }
 
@@ -728,12 +883,15 @@
     if (!inside || /^[\s\d.)\-+*>]*/.exec(line.text)[0].length >= d.to)
       for (let f = 0, last = c.length - 1; f <= last; f++)
         head += f === last && !inside ? marker(c[f]) : blank(c[f], f < last ? c[f + 1].from - head.length : null);
-    let g = pos;
+    let g = pos, e = end;
     if (!picked) {
       const floor = line.from + (inside ? 0 : d.to);
       while (g > floor && /\s/.test(state.sliceDoc(g - 1, g))) g--;
+      // and the ones after it, which would stand between the new marker and
+      // the words it carries down
+      while (e < line.to && /[ \t]/.test(state.sliceDoc(e, e + 1))) e++;
     }
-    const changes = [{ from: g, to: end, insert: "\n" + head }];
+    const changes = [{ from: g, to: e, insert: "\n" + head }];
     if (d.own && d.number != null && end <= line.to) renumber(state, d, 0, changes);
     return { changes, selection: { anchor: g + 1 + head.length }, carries: head !== "" };
   }
@@ -811,12 +969,14 @@
   // The editor reaches a shifted bracket under its unshifted name, and outside
   // a Mac its stock keymap has control+shift+\ for the matching bracket, which
   // this shadows; they are claimed so no editor update can take them either.
+  // Control+Shift+P pins or unpins the card; on a Mac the stock keymap has it
+  // extend the selection up a line, which this shadows.
   // Control+Option with Up or Down steps between the card's title, response and
   // row (cardPlace in card-logic.js); outside a Mac the stock keymap adds a caret
   // above or below on it, which this shadows.
   const PAGE_CHORDS = ["Shift-Ctrl-ArrowUp", "Shift-Ctrl-ArrowDown",
                        "Shift-Ctrl-ArrowLeft", "Shift-Ctrl-ArrowRight",
-                       "Shift-Ctrl-[", "Shift-Ctrl-]", "Shift-Ctrl-\\",
+                       "Shift-Ctrl-[", "Shift-Ctrl-]", "Shift-Ctrl-\\", "Shift-Ctrl-p",
                        "Alt-Ctrl-ArrowUp", "Alt-Ctrl-ArrowDown"]
     .map(key => ({ key, run: () => true }));
 
@@ -907,18 +1067,33 @@
     };
   }
 
-  // ---- Backspace after a marker ---------------------------------------------
-  // The pack's own Backspace, which takes a list marker or a quote's angle off
-  // whole when the caret stands right after it (deleteMarkupBackward). Its
-  // keymap is left out of this row for the sake of its return key, so its
-  // Backspace is taken from that keymap and put in the row's own.
-  let markupBack = null;
-  function deleteMarkupBackward(C) {
-    if (markupBack) return markupBack;
-    const probe = C.EditorState.create({ extensions: C.markdown() });
-    for (const set of probe.facet(C.keymap))
-      for (const binding of set) if (binding.key === "Backspace" && !markupBack) markupBack = binding.run;
-    return markupBack || (() => false);
+  // ---- Backspace is one character ---------------------------------------------
+  // A marker is taken off a character at a time, as a quote's angle and a
+  // heading's hash are: "- " becomes "-" and then nothing, "3. " becomes "3."
+  // and "3" and nothing, a nested item the same, with no marker taken whole and
+  // no list marker turned into the spaces that hold a line inside the item
+  // above. What is left of the marker is plain text until it is gone.
+  //
+  // Two things the editor's own Backspace would take more than one character
+  // for are the exceptions. It takes a whole indent unit when only blanks
+  // stand before the caret, and it steps over a quote's hidden angles whole.
+  // Here a nested item's blanks, and the one character before a quote's
+  // hidden angles, are taken singly too. Everywhere else the editor's own
+  // Backspace is left to do what it does.
+  function deleteOne(view) {
+    const state = view.state, range = state.selection.main;
+    if (state.selection.ranges.length > 1 || !range.empty) return false;
+    const line = state.doc.lineAt(range.head);
+    if (range.head === line.from) return false;
+    let afterAngles = false;
+    state.field(layerExtension).atoms.between(range.head, range.head, (from, to) => { if (to === range.head) afterAngles = true; });
+    if (!afterAngles && /[^ \t]/.test(line.text.slice(0, range.head - line.from))) return false;
+    view.dispatch(state.update({
+      changes: { from: range.head - 1, to: range.head },
+      scrollIntoView: true,
+      userEvent: "delete.backward",
+    }));
+    return true;
   }
 
   // ---- deleting to the row's edge -------------------------------------------
@@ -929,7 +1104,7 @@
   // lone backtick in the row. Markup hidden at the edge goes with the words
   // here. A quote's angles stay: they are the quote, and not words in it. A
   // pick is the editor's to delete.
-  function deleteToRowEdge(C, view, forward) {
+  function deleteToRowEdge(view, forward) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
     const line = state.doc.lineAt(range.head), drawn = state.field(layerExtension).deco;
@@ -960,10 +1135,18 @@
   // ---- Tab in a list ---------------------------------------------------------
   // Tab nests a list item under the one above it and Shift+Tab brings it back
   // out a level, as in Obsidian, on every line of the pick that has a marker
-  // of its own. The nesting is written in spaces as wide as the marker above,
-  // or the item's own with nothing above it, which the parser and the card
-  // read as the next level down. On a line with no marker the key is left to
-  // the page, whose Tab steps out of the box (cardTab in card-logic.js).
+  // of its own, one line after another. The nesting is written in spaces as
+  // wide as the marker above, which the parser and the card read as the next
+  // level down. A first item has no item above it to go under, so Tab leaves
+  // it where it is, as Shift+Tab leaves an item at the margin. On a line with
+  // no marker the key is left to the page, whose Tab steps out of the box
+  // (cardTab in card-logic.js).
+  //
+  // A numbered item is numbered where it lands, as the card will number it:
+  // going in, it starts the list under the item above at 1, or counts on in
+  // the one already there; coming out, it counts on from the item it came out
+  // of. The items it leaves behind and the ones after it count on to match,
+  // for the lists that count up one by one (renumber).
   const MARKER = /^(?:\d{1,9}[.)]|[-+*])[ \t]+/;
   function markerWidth(state, node) {
     const found = MARKER.exec(state.sliceDoc(node.from, state.doc.lineAt(node.from).to));
@@ -981,30 +1164,231 @@
     } });
     return found;
   }
-  function listIndent(C, view, outward) {
-    const state = view.state, doc = state.doc, range = state.selection.main, changes = [];
-    let listed = false;
-    for (let n = doc.lineAt(range.from).number, last = doc.lineAt(range.to).number; n <= last; n++) {
-      const line = doc.line(n), item = ownItem(C, state, line);
-      if (!item) continue;
-      listed = true;
-      if (!outward) {
-        // after the quote's angles, where the item's own indent starts
-        const at = line.from + /^(?: {0,3}> ?)*/.exec(line.text)[0].length;
-        const above = item.prevSibling && item.prevSibling.name === "ListItem" ? item.prevSibling : null;
-        changes.push({ from: at, insert: " ".repeat((above && markerWidth(state, above)) || markerWidth(state, item)) });
-        continue;
+  // the delimiter after a numbered item's digits, a full stop or a bracket
+  function delimiterOf(state, item) {
+    const own = numberOf(state, item);
+    return own ? state.sliceDoc(own.to, own.to + 1) : null;
+  }
+  // a list written all in one number, as "1." on every item: it is left so
+  function oneNumber(state, list) {
+    const values = list.getChildren("ListItem").map(item => numberOf(state, item));
+    return values.length > 1 && values.every(own => own && own.value === values[0].value);
+  }
+  // The node before this one, or the last one inside it, past the angles a
+  // quote puts between the lines of a list
+  function before(node) {
+    while (node && node.name === "QuoteMark") node = node.prevSibling;
+    return node;
+  }
+  // The changes one line's Tab or Shift+Tab makes, read off the state as the
+  // lines before it in the pick have left it
+  function lineIndent(C, state, line, outward) {
+    const item = ownItem(C, state, line);
+    if (!item) return null;
+    const changes = [], own = numberOf(state, item);
+    if (!outward) {
+      const above = before(item.prevSibling);
+      if (!above || above.name !== "ListItem") return changes;   // a first item has nothing to go under
+      // after the quote's angles, where the item's own indent starts
+      const at = line.from + /^(?: {0,3}> ?)*/.exec(line.text)[0].length;
+      changes.push({ from: at, to: at, insert: " ".repeat(markerWidth(state, above)) });
+      if (own) {
+        // the list it leaves counts on without it, and it starts the list under
+        // the item above at 1, or counts on at the end of the one there
+        countOn(state, item, own.value, own.value - 1, changes);
+        const under = before(above.lastChild);
+        const last = under && under.name === "OrderedList" ? before(under.lastChild) : null;
+        const joined = last && delimiterOf(state, last) === delimiterOf(state, item) ? numberOf(state, last) : null;
+        const value = !joined ? 1 : oneNumber(state, under) ? joined.value : joined.value + 1;
+        if (value !== own.value) changes.push({ from: own.from, to: own.to, insert: String(value) });
       }
-      const parent = item.parent && item.parent.parent;
-      if (!parent || parent.name !== "ListItem") continue;
-      const from = line.from + (parent.from - doc.lineAt(parent.from).from);
-      if (from < item.from) changes.push({ from, to: item.from });
+      return changes;
+    }
+    const parent = item.parent && item.parent.parent;
+    if (!parent || parent.name !== "ListItem") return changes;
+    const from = line.from + (parent.from - state.doc.lineAt(parent.from).from);
+    if (from >= item.from) return changes;
+    changes.push({ from, to: item.from, insert: "" });
+    if (own) {
+      // the items after it in its list are under it now and start at 1, and it
+      // counts on from the item it came out of, as do the ones after that
+      countOn(state, item, own.value, 0, changes);
+      const up = numberOf(state, parent);
+      if (up && delimiterOf(state, parent) === delimiterOf(state, item)) {
+        const ones = oneNumber(state, parent.parent);
+        const value = ones ? up.value : Math.min(up.value + 1, 999999999);
+        if (value !== own.value) changes.push({ from: own.from, to: own.to, insert: String(value) });
+        if (!ones) countOn(state, parent, up.value, value, changes);
+      }
+    }
+    return changes;
+  }
+  function listIndent(C, view, outward) {
+    const range = view.state.selection.main;
+    let state = view.state, all = null, listed = false;
+    for (let n = state.doc.lineAt(range.from).number, last = state.doc.lineAt(range.to).number; n <= last; n++) {
+      const changes = lineIndent(C, state, state.doc.line(n), outward);
+      if (!changes) continue;
+      listed = true;
+      if (!changes.length) continue;
+      const set = state.changes(changes);
+      all = all ? all.compose(set) : set;
+      state = state.update({ changes: set }).state;
     }
     if (!listed) return false;
-    if (!changes.length) return true;   // an item at the margin has nowhere further out to go
+    if (!all) return true;   // nothing above to go under, or nowhere further out to go
+    view.dispatch({ changes: all, selection: { anchor: all.mapPos(range.anchor, 1), head: all.mapPos(range.head, 1) },
+                    scrollIntoView: true, userEvent: outward ? "delete.dedent" : "input.indent" });
+    return true;
+  }
+
+  // ---- Tab in a block of code ------------------------------------------------
+  // Inside a fenced block of code Tab indents and Shift+Tab outdents, and the
+  // key stays in the row. With nothing picked Tab puts spaces at the caret, up to
+  // the next stop; with words picked it indents every line of the pick. Spaces
+  // show the same in the card, whatever a tab would be worth there. A fence's
+  // own lines are not code and leave the key to the page. A block that stands
+  // inside an item or a quote keeps what holds it there: the quote's angles, and
+  // the blanks its fence stands on, are never taken off.
+  const CODE_STEP = 4;
+  // the lines of every block of code that are its code, each with how many
+  // blanks the block's fence stands on after the quote's angles
+  function codeLines(C, state) {
+    const found = new Map(), doc = state.doc;
+    C.syntaxTree(state).iterate({ enter: node => {
+      if (node.name !== "FencedCode") return;
+      const first = doc.lineAt(node.from), last = doc.lineAt(node.to);
+      const marks = node.node.getChildren("CodeMark");
+      if (!marks.length) return;
+      const closed = marks.length > 1 && doc.lineAt(marks[marks.length - 1].from).number > first.number;
+      const floor = marks[0].from - first.from - QUOTE_HEAD.exec(first.text)[0].length;
+      for (let n = first.number + 1; n <= last.number - (closed ? 1 : 0); n++) found.set(n, floor);
+    } });
+    return found;
+  }
+  function codeIndent(C, view, outward) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    const code = codeLines(C, state);
+    const first = doc.lineAt(range.from).number;
+    let last = doc.lineAt(range.to).number;
+    // a pick that ends at the head of a line does not take that line
+    if (last > first && doc.lineAt(range.to).from === range.to) last--;
+    for (let n = first; n <= last; n++) if (!code.has(n)) return false;
+    const changes = [];
+    if (!outward && range.empty) {
+      const line = doc.line(first), col = range.head - line.from - QUOTE_HEAD.exec(line.text)[0].length;
+      const pad = " ".repeat(CODE_STEP - (Math.max(col, 0) % CODE_STEP));
+      view.dispatch({ changes: { from: range.head, insert: pad }, selection: { anchor: range.head + pad.length },
+                      scrollIntoView: true, userEvent: "input.indent" });
+      return true;
+    }
+    for (let n = first; n <= last; n++) {
+      const line = doc.line(n), head = line.from + QUOTE_HEAD.exec(line.text)[0].length;
+      const rest = line.text.slice(head - line.from), floor = code.get(n);
+      if (!outward) {
+        if (/\S/.test(rest) || first === last) changes.push({ from: head, to: head, insert: " ".repeat(CODE_STEP) });
+        continue;
+      }
+      const blanks = /^[ \t]*/.exec(rest)[0];
+      let drop = 0;
+      while (drop < CODE_STEP && floor + drop < blanks.length && blanks[floor + drop] === " ") drop++;
+      if (!drop && floor < blanks.length && blanks[floor] === "\t") drop = 1;
+      if (drop) changes.push({ from: head + floor, to: head + floor + drop, insert: "" });
+    }
+    if (!changes.length) return true;   // nothing to take off, and the key stays in the row
     const set = state.changes(changes);
     view.dispatch({ changes: set, selection: { anchor: set.mapPos(range.anchor, 1), head: set.mapPos(range.head, 1) },
                     scrollIntoView: true, userEvent: outward ? "delete.dedent" : "input.indent" });
+    return true;
+  }
+
+  // ---- bold, italic and a link from the keyboard --------------------------------
+  // Command with B wraps the picked words in two stars, with I in one, and with
+  // K makes them the words of a link whose address is typed next, as in
+  // Obsidian. Pressed again over words that are already wrapped it takes the
+  // stars off. A pick over several lines is wrapped a line at a time, since the
+  // card draws a span inside one line and not over a line break, and the
+  // blanks at either end of a line and a line's own list or quote marker stay
+  // outside the stars. With nothing picked the pair goes in with the caret
+  // between: "**|**", "*|*", "[|]()".
+  const STARS = /\*+$/;
+  const LINE_MARKS = /^(?: {0,3}>[ \t]?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:#{1,6}[ \t]+)?/;
+  // whether a run of this many stars on either side of words includes this mark:
+  // two stars are bold, one is italic, and three are both
+  function starred(run, mark) {
+    return mark.length === 2 ? run >= 2 : run % 2 === 1;
+  }
+  function starsBefore(state, at) {
+    const line = state.doc.lineAt(at), run = STARS.exec(line.text.slice(0, at - line.from));
+    return run ? run[0].length : 0;
+  }
+  function starsAfter(state, at) {
+    const line = state.doc.lineAt(at), run = /^\*+/.exec(line.text.slice(at - line.from));
+    return run ? run[0].length : 0;
+  }
+  function markWords(view, mark) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    const width = mark.length, changes = [];
+    if (range.empty) {
+      const run = Math.min(starsBefore(state, range.head), starsAfter(state, range.head));
+      if (starred(run, mark)) {
+        changes.push({ from: range.head - width, to: range.head, insert: "" }, { from: range.head, to: range.head + width, insert: "" });
+        view.dispatch({ changes, selection: { anchor: range.head - width }, scrollIntoView: true, userEvent: "input" });
+      } else {
+        view.dispatch({ changes: { from: range.head, insert: mark + mark }, selection: { anchor: range.head + width },
+                        scrollIntoView: true, userEvent: "input" });
+      }
+      return true;
+    }
+    // each line's words: the pick on that line, less its blanks and its markers
+    const spans = [];
+    for (let n = doc.lineAt(range.from).number, last = doc.lineAt(range.to).number; n <= last; n++) {
+      const line = doc.line(n);
+      let from = Math.max(range.from, line.from), to = Math.min(range.to, line.to);
+      if (from === line.from) from += LINE_MARKS.exec(line.text)[0].length;
+      while (from < to && /[ \t]/.test(doc.sliceString(from, from + 1))) from++;
+      while (to > from && /[ \t]/.test(doc.sliceString(to - 1, to))) to--;
+      if (to <= from) continue;
+      const text = doc.sliceString(from, to);
+      const outside = starred(Math.min(starsBefore(state, from), starsAfter(state, to)), mark);
+      const lead = /^\*+/.exec(text), tail = STARS.exec(text);
+      const inner = starred(Math.min(lead ? lead[0].length : 0, tail ? tail[0].length : 0, Math.floor(text.length / 2)), mark);
+      spans.push({ from, to, wrapped: outside || inner, inside: !outside && inner });
+    }
+    if (!spans.length) return true;
+    const off = spans.every(span => span.wrapped);
+    for (const span of spans) {
+      if (off) {
+        const at = span.inside ? [span.from, span.to - width] : [span.from - width, span.to];
+        changes.push({ from: at[0], to: at[0] + width, insert: "" }, { from: at[1], to: at[1] + width, insert: "" });
+      } else if (!span.wrapped) {
+        changes.push({ from: span.from, to: span.from, insert: mark }, { from: span.to, to: span.to, insert: mark });
+      }
+    }
+    const set = state.changes(changes), back = range.anchor > range.head;
+    const from = set.mapPos(range.from, 1), to = set.mapPos(range.to, -1);
+    view.dispatch({ changes: set, selection: back ? { anchor: to, head: from } : { anchor: from, head: to },
+                    scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
+  function linkWords(view) {
+    const state = view.state, doc = state.doc, range = state.selection.main;
+    if (state.selection.ranges.length > 1) return false;
+    if (range.empty) {
+      view.dispatch({ changes: { from: range.head, insert: "[]()" }, selection: { anchor: range.head + 1 },
+                      scrollIntoView: true, userEvent: "input" });
+      return true;
+    }
+    // a link is drawn inside one line, so a pick over several is left as it is
+    let { from, to } = range;
+    if (doc.lineAt(from).number !== doc.lineAt(to).number) return true;
+    while (from < to && /[ \t]/.test(doc.sliceString(from, from + 1))) from++;
+    while (to > from && /[ \t]/.test(doc.sliceString(to - 1, to))) to--;
+    if (to <= from) return true;
+    view.dispatch({ changes: [{ from, insert: "[" }, { from: to, insert: "]()" }], selection: { anchor: to + 3 },
+                    scrollIntoView: true, userEvent: "input" });
     return true;
   }
 
@@ -1094,15 +1478,62 @@
     const text = blocks(body.childNodes, false);
     return formatted && text ? text : null;
   }
-  function pasteMarkdown(event, view) {
+  // Lines pasted into a quote stay in it: every line after the first is given
+  // the angles the caret's line starts with, so the quote goes on as deep as it
+  // was and its paragraphs stay inside it. Null when the caret is in no quote.
+  function quotedPaste(state, text) {
+    const range = state.selection.main, line = state.doc.lineAt(range.from);
+    const head = quoteHead(state.doc, line.number);
+    if (!head || range.from - line.from < head || !text.includes("\n")) return null;
+    const angles = line.text.slice(0, head);
+    return text.split("\n").map((part, at) => (at ? angles + part : part)).join("\n");
+  }
+  // Plain lines pasted at the head of a list item's words make an item each, as
+  // typing them with a new line between would: the first goes in where the caret
+  // is, and every other line has the marker a new line would carry, counting on
+  // in a numbered list (the items after it follow). A blank line makes no item.
+  // Lines that bring markers of their own are pasted as they are. Null when the
+  // caret is not past an item's own marker, or the paste is one line.
+  const LISTED = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+  function listPaste(C, state, text) {
+    if (!text.includes("\n")) return null;
+    const range = state.selection.main, found = containers(C, state, range.from);
+    const item = found && found.items.find(it => it.own);
+    if (!found || !item || range.from - found.line.from < item.to || range.to > found.line.to) return null;
+    const parts = text.split("\n").filter(part => part.trim());
+    if (parts.length < 2 || parts.some(part => LISTED.test(part))) return null;
+    const head = found.line.text.slice(0, item.from);
+    const mark = (n) => (item.number == null ? item.mark : String(Math.min(item.number + n, 999999999)) + item.mark) + item.space;
+    const insert = parts[0] + parts.slice(1).map((part, n) => "\n" + head + mark(n + 1) + part).join("");
+    const changes = [{ from: range.from, to: range.to, insert }];
+    if (item.number != null) countOn(state, item.item, item.number, item.number + parts.length - 1, changes);
+    return { changes, selection: { anchor: range.from + insert.length } };
+  }
+  // The change plain pasted words make: one item a line in a list item, every
+  // line inside a quote, or null when the editor is to paste them as they are
+  function pasteChange(C, state, words) {
+    const listed = listPaste(C, state, words);
+    if (listed) return listed;
+    const quoted = quotedPaste(state, words), range = state.selection.main;
+    return quoted == null ? null
+      : { changes: { from: range.from, to: range.to, insert: quoted }, selection: { anchor: range.from + quoted.length } };
+  }
+  function pasteMarkdown(C, event, view) {
     const data = event.clipboardData;
     if (!data || (data.files && data.files.length)) return false;
     const html = data.getData("text/html");
-    if (!html) return false;
     let text = null;
-    try { text = htmlMarkdown(html); } catch (error) { text = null; }
-    if (text == null) return false;
-    view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+    if (html) {
+      try { text = htmlMarkdown(html); } catch (error) { text = null; }
+    }
+    // plain words are the editor's own to paste, but in a list item or a quote
+    if (text == null) {
+      const made = pasteChange(C, view.state, data.getData("text/plain").replace(/\r\n?/g, "\n"));
+      if (!made) return false;
+      view.dispatch(view.state.update({ ...made, userEvent: "input.paste", scrollIntoView: true }));
+      return true;
+    }
+    view.dispatch(view.state.replaceSelection(quotedPaste(view.state, text) ?? text), { userEvent: "input.paste", scrollIntoView: true });
     return true;
   }
 
@@ -1111,11 +1542,15 @@
     const keys = [
       ...PAGE_CHORDS,
       ...C.historyKeymap,
-      { key: "Backspace", run: deleteMarkupBackward(C) },
+      { key: "Backspace", run: deleteOne, shift: deleteOne },
       { key: "Backspace", run: deleteEmojiBackward, shift: deleteEmojiBackward },
-      { key: "Tab", run: view => listIndent(C, view, false), shift: view => listIndent(C, view, true) },
-      { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },
-      { mac: "Mod-Delete", run: view => deleteToRowEdge(C, view, true) },
+      { key: "Tab", run: view => codeIndent(C, view, false) || listIndent(C, view, false),
+        shift: view => codeIndent(C, view, true) || listIndent(C, view, true) },
+      { key: "Mod-b", run: view => markWords(view, "**") },
+      { key: "Mod-i", run: view => markWords(view, "*") },
+      { key: "Mod-k", run: linkWords },
+      { mac: "Mod-Backspace", run: view => deleteToRowEdge(view, false) },
+      { mac: "Mod-Delete", run: view => deleteToRowEdge(view, true) },
       { key: "Alt-ArrowUp", run: view => paragraphEdge(view, false), shift: view => paragraphStep(view, false) },
       { key: "Alt-ArrowDown", run: view => paragraphEdge(view, true), shift: view => paragraphStep(view, true) },
       // The editor's stock return bindings are not among the two things that
@@ -1143,7 +1578,7 @@
       // return goes on carrying a quote or a list down and ends a list once;
       // on a line with neither it makes one line and no more.
       C.EditorView.domEventHandlers({
-        paste: pasteMarkdown,
+        paste: (event, view) => pasteMarkdown(C, event, view),
         // A character typed with the caret between a quote's hidden angles,
         // or over a pick that starts or ends at them, goes in where the
         // editor's own caret is. The browser can only stand its caret beside
@@ -1187,6 +1622,7 @@
       }),
       C.keymap.of(keys),
       layer(C),
+      listenLayer(C),
       theme(C),
       // asked each time the editor draws its placeholder, so the row shows the
       // page's line as it is then
@@ -1199,6 +1635,9 @@
       C.EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
         field.edited = true;
+        // the words speech to text put in the row, carried through the change
+        if (spoken.has(field.ta))
+          spokenEdit(field.ta, update.startState.doc.toString(), update.changes, update.state.doc.toString());
         const reader = update.transactions.some(tr => READER_EDITS.some(kind => tr.isUserEvent(kind)));
         // the page is told inside the editor's own update, so anything it does
         // in answer must not reach back into the editor's measuring
@@ -1699,6 +2138,7 @@
       placeholder: typeof opts.placeholder === "function" ? opts.placeholder : null,
       newline: typeof opts.newline === "function" ? opts.newline : event => event.shiftKey,
       enterTrace: typeof opts.enterTrace === "function" ? opts.enterTrace : null,
+      heard: typeof opts.heard === "function" ? opts.heard : null,
       // one place a page is told the words changed, whichever face is on;
       // reader says the reader changed them in the editor
       changed(reader) {
@@ -1788,9 +2228,41 @@
       },
     };
     trackListeners(field);
+    // the plain field's own changes, carried through the words speech to text
+    // put in it (spokenSeen). these are put on the field itself, so they never
+    // move to the editor, which hands its changes over in its own update. before
+    // each change the record is brought up to the words the field holds then,
+    // as the editor does: a page that emptied the field or wrote a draft into it
+    // told nobody, and the change is read against what was there before it
+    if (typeof Element === "function" && ta instanceof Element) {
+      Element.prototype.addEventListener.call(ta, "beforeinput", () => {
+        if (!field.view && spoken.has(ta)) spokenSeen(ta, hostText(field), null);
+      }, true);
+      Element.prototype.addEventListener.call(ta, "input", () => {
+        if (!field.view && spoken.has(ta)) spokenSeen(ta, hostText(field), field.ta.selectionEnd ?? null);
+      }, true);
+    }
     fields.add(field);
     applyMode(field);
     return field;
+  }
+
+  // ---- what a send takes from the row ---------------------------------------
+  // The end of the words is trimmed, and blank lines at the start, but not the
+  // first line's own indent: four spaces there are a block of code. A marker a
+  // new line carried down under a list item or a quote line and nothing was
+  // typed after (a lone "-", "3." or ">") is the end of the words too, and is
+  // not sent as a stray line of its own. Whichever face the row is wearing.
+  const EMPTY_MARKER = /^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d{1,9}[.)])?$/;
+  const MARKED_LINE = /^[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])/;
+  function outgoing(text) {
+    const lines = String(text == null ? "" : text).replace(/\s+$/, "").replace(/^(?:[ \t]*\n)+/, "").split("\n");
+    while (lines.length > 1 && /\S/.test(lines[lines.length - 1]) && EMPTY_MARKER.test(lines[lines.length - 1]) &&
+           MARKED_LINE.test(lines[lines.length - 2])) {
+      lines.pop();
+      lines[lines.length - 1] = lines[lines.length - 1].replace(/\s+$/, "");
+    }
+    return lines.join("\n");
   }
 
   // The handle a row was attached with, for a caller holding only the field.
@@ -1814,14 +2286,580 @@
     return !!event && (event.isTrusted || readerInputs.has(event));
   }
 
+  // ---- the words heard while a row listens ------------------------------------
+  // Speech to text (dictation.js) shows the words heard so far in the phrase
+  // faint at the row's caret, and puts each finished phrase into the row as
+  // words the reader put there (insertWords). The faint words are never part of
+  // the row's text: what the row holds, sends and keeps as a draft is only what
+  // has landed. listening() is handed the words and how loud the microphone
+  // hears them, or null once the row stops listening; only the words are drawn.
+  const FAINT = 0.45;   // the share of the row's own ink the words heard so far are drawn in
+
+  // the words as they will land after the text before them: a phrase after a
+  // word stands a space apart from it, as insertWords puts it in
+  function spaced(before, words) {
+    return before && !/\s$/.test(before) ? " " + words : words;
+  }
+
+  // In the editor the words are a widget standing at the caret, after it, so the
+  // caret stays where typing would land. They follow the caret and are gone
+  // with the next state written into the row.
+  let listenField = null;
+  let listenEffect = null;
+  function listenLayer(C) {
+    if (listenField) return listenField;
+    const set = listenEffect = C.StateEffect.define();
+    class Faint extends C.WidgetType {
+      constructor(words) {
+        super();
+        this.words = words;
+      }
+      eq(other) { return other.words === this.words; }
+      toDOM() {
+        const span = document.createElement("span");
+        span.className = "cf-faint";
+        span.style.opacity = String(FAINT);
+        span.setAttribute("aria-hidden", "true");
+        span.textContent = this.words;
+        return span;
+      }
+      ignoreEvent() { return true; }
+    }
+    const draw = (state, words) => {
+      if (!words) return C.Decoration.none;
+      const at = state.selection.main.head;
+      const shown = spaced(state.doc.sliceString(Math.max(0, at - 1), at), words);
+      return C.Decoration.set([C.Decoration.widget({ widget: new Faint(shown), side: 1 }).range(at)]);
+    };
+    listenField = C.StateField.define({
+      create: () => ({ words: null, deco: C.Decoration.none }),
+      update(value, tr) {
+        let words = value.words;
+        for (const effect of tr.effects) if (effect.is(set)) words = effect.value;
+        // a row that is not listening keeps its empty drawing through every change
+        if (words === value.words && (words === null || (!tr.docChanged && !tr.selection))) return value;
+        return { words, deco: draw(tr.state, words) };
+      },
+      provide: field => C.EditorView.decorations.from(field, value => value.deco),
+    });
+    return listenField;
+  }
+
+  // In the plain field the words cannot stand inside the text, so a layer is
+  // laid exactly over the field drawing the text before the caret, the words
+  // and the text after them, measured as the field is, while the field's own
+  // words go out of sight under it. The field's caret stays its own. The layer
+  // follows the field's box, scroll and transform on every frame while it is
+  // up, scrolling on past the field's own scroll where the words need it
+  // (scrollShade), and is gone with the words.
+  const SHADE_COPY = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontVariant",
+    "fontKerning", "fontFeatureSettings", "fontVariationSettings", "lineHeight", "letterSpacing",
+    "wordSpacing", "textTransform", "textIndent", "textAlign", "direction", "tabSize", "whiteSpace",
+    "overflowWrap", "wordBreak", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+    "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "boxSizing", "color",
+    "transform", "transformOrigin"];
+  const shades = new Map();
+  function shadeOn(ta, words) {
+    const held = shades.get(ta);
+    if (held) { held.words = words; drawShade(held); return; }
+    const el = document.createElement("div");
+    el.className = "cfshade";
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText = "position:absolute;left:0;top:0;margin:0;overflow:hidden;pointer-events:none;" +
+      "background:transparent;border-style:solid;border-color:transparent";
+    const shade = { el, ta, words, fill: ta.style.getPropertyValue("-webkit-text-fill-color"),
+                                  caret: ta.style.getPropertyValue("caret-color"), frame: 0, drawn: "",
+                                  faint: null, apart: false };
+    shades.set(ta, shade);
+    ta.style.setProperty("-webkit-text-fill-color", "transparent");
+    const follow = () => {
+      shade.frame = requestAnimationFrame(follow);
+      drawShade(shade);
+    };
+    follow();
+  }
+  // the field's words cut at its caret, and the heard words as they stand there
+  function shadeParts(shade) {
+    const ta = shade.ta, value = ta.value || "";
+    const at = ta.selectionEnd == null ? value.length : Math.min(ta.selectionEnd, value.length);
+    const before = value.slice(0, at);
+    return { before, words: spaced(before, shade.words), after: value.slice(at) };
+  }
+  function drawShade(shade) {
+    const ta = shade.ta, el = shade.el, parent = ta.parentElement;
+    if (!parent || !ta.offsetParent) { el.remove(); return; }
+    if (el.parentElement !== parent) parent.appendChild(el);
+    const cs = getComputedStyle(ta);
+    for (const name of SHADE_COPY) el.style[name] = cs[name];
+    // the room the field's scrollbar takes is not the words'
+    const gutter = Math.max(0, ta.offsetWidth - ta.clientWidth -
+      (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0));
+    el.style.width = Math.max(0, (parseFloat(cs.width) || 0) - gutter) + "px";
+    el.style.height = cs.height;
+    // put where the field is laid out, whichever element the layer is placed in
+    const left = parseFloat(el.style.left) || 0, top = parseFloat(el.style.top) || 0;
+    el.style.left = (left + ta.offsetLeft - el.offsetLeft) + "px";
+    el.style.top = (top + ta.offsetTop - el.offsetTop) + "px";
+    const { before, words, after } = shadeParts(shade);
+    const drawn = before + "\u0000" + words + "\u0000" + after;
+    if (drawn !== shade.drawn) {
+      shade.drawn = drawn;
+      const faint = document.createElement("span");
+      faint.className = "cf-faint";
+      faint.style.opacity = String(FAINT);
+      faint.textContent = words;
+      shade.faint = faint;
+      // a last empty line counts, as it does in the field
+      el.replaceChildren(document.createTextNode(before), faint, document.createTextNode(after + "\u200b"));
+    }
+    scrollShade(shade);
+  }
+  // The layer's scroll: the field's own, and further on past the field's reach.
+  // The field's scroll height leaves the heard words out, so once they run past
+  // the last line the field can scroll to, a layer that only followed the field
+  // cut them off at the box's foot, the newest line first, and with the field at
+  // its cap the words could go on under the foot out of sight. The layer then
+  // scrolls on by itself until the last line of the heard words, with the box's
+  // foot padding under it, is in view, where the field's own last line stands
+  // once the words land and the page brings the row's foot with it. While the
+  // layer stands scrolled past the field the field's caret is hidden: the field
+  // draws it at its own scroll, which is no longer the scroll its words show at
+  function scrollShade(shade) {
+    const ta = shade.ta, el = shade.el, faint = shade.faint;
+    el.scrollTop = ta.scrollTop;
+    el.scrollLeft = ta.scrollLeft;
+    const pieces = faint && faint.parentNode === el ? faint.getClientRects() : null;
+    const last = pieces && pieces.length ? pieces[pieces.length - 1] : null;
+    if (last) {
+      const cs = getComputedStyle(el), box = el.getBoundingClientRect();
+      const lh = parseFloat(cs.lineHeight) || 0;
+      const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+      // the screen's pixels to the layer's own, where the page draws the row scaled
+      const scale = el.offsetHeight ? box.height / el.offsetHeight : 1;
+      // the middle of the words' last piece in the layer's scrolled pixels, and
+      // the foot of the line it stands on
+      const mid = ((last.top + last.bottom) / 2 - box.top) / scale - el.clientTop + el.scrollTop;
+      const foot = lh ? pt + (Math.floor((mid - pt) / lh) + 1) * lh : mid;
+      const want = foot + pb - el.clientHeight;
+      if (want > el.scrollTop + 0.5) el.scrollTop = want;
+    }
+    const apart = Math.abs(el.scrollTop - ta.scrollTop) > 0.5;
+    if (apart === shade.apart) return;
+    shade.apart = apart;
+    if (apart) ta.style.setProperty("caret-color", "transparent");
+    else caretBack(shade);
+  }
+  function caretBack(shade) {
+    if (shade.caret) shade.ta.style.setProperty("caret-color", shade.caret);
+    else shade.ta.style.removeProperty("caret-color");
+  }
+  function shadeOff(ta) {
+    const shade = shades.get(ta);
+    if (!shade) return;
+    shades.delete(ta);
+    cancelAnimationFrame(shade.frame);
+    shade.el.remove();
+    if (shade.fill) ta.style.setProperty("-webkit-text-fill-color", shade.fill);
+    else ta.style.removeProperty("-webkit-text-fill-color");
+    if (shade.apart) caretBack(shade);
+  }
+
+  // ---- the words speech to text put in a row ----------------------------------
+  // Which of the row's characters came from speech to text (insertWords), so a
+  // page can tell at a send whether the message still holds any of them
+  // (dictated). They are kept as spans of the row's words, and every change made
+  // to the words since is carried through them: characters deleted or typed
+  // over leave their span, words typed inside a span are not part of it, and
+  // words before a span move it along. The editor hands over each change it
+  // makes (spokenEdit); the plain field's is read off its words before and
+  // after each input (spokenSeen), with the caret standing at the end of what
+  // changed, as typing, a paste or a deletion leaves it. A write of the page's
+  // that tells nobody, a send emptying the row or a draft put back, is read the
+  // same way, before the next change and at the next look at the row. The spans
+  // live as long as the page: a draft put back after a reload carries none.
+  const spoken = new WeakMap();
+
+  // the spans once [from, to) of the words is replaced by `length` new characters
+  function spokenCut(spans, from, to, length) {
+    const shift = length - (to - from), out = [];
+    const keep = (a, b) => { if (b > a) out.push([a, b]); };
+    for (const [a, b] of spans) {
+      if (b <= from) keep(a, b);
+      else if (a >= to) keep(a + shift, b + shift);
+      else {
+        keep(a, from);
+        keep(from + length, b + shift);
+      }
+    }
+    return out;
+  }
+
+  // the one change that turns the words `was` into `now`: the part of `was` it
+  // replaced, [from, to), and how many characters it put in their place. caret,
+  // where known, is where the caret stands after the change, the end of what
+  // was put in: the words after it are untouched, which places a change made
+  // among repeated characters where it was made
+  function spokenChange(was, now, caret) {
+    const most = Math.min(was.length, now.length);
+    const endMost = caret == null ? most : Math.max(0, Math.min(most, now.length - caret));
+    let end = 0, start = 0;
+    while (end < endMost && was[was.length - 1 - end] === now[now.length - 1 - end]) end++;
+    while (start < most - end && was[start] === now[start]) start++;
+    return { from: start, to: was.length - end, length: now.length - end - start };
+  }
+
+  // the row's record brought up to the words it holds now, or null once none of
+  // the words it holds came from speech to text
+  function spokenSeen(host, now, caret) {
+    const rec = spoken.get(host);
+    if (!rec) return null;
+    if (rec.text !== now) {
+      const change = spokenChange(rec.text, now, caret);
+      rec.spans = spokenCut(rec.spans, change.from, change.to, change.length);
+      rec.text = now;
+    }
+    if (rec.spans.length) return rec;
+    spoken.delete(host);
+    return null;
+  }
+
+  // a change the editor made, carried through the spans exactly: each of its
+  // pieces from the last to the first, so each is read where it stands
+  function spokenEdit(host, before, changes, after) {
+    const rec = spokenSeen(host, before, null);
+    if (!rec) return;
+    const steps = [];
+    changes.iterChanges((fromA, toA, fromB, toB) => { steps.push([fromA, toA, toB - fromB]); });
+    for (let i = steps.length - 1; i >= 0; i--) rec.spans = spokenCut(rec.spans, ...steps[i]);
+    rec.text = after;
+    spokenSeen(host, after, null);
+  }
+
+  // the row as dictated reads it: the element its record is kept by, which is
+  // the field whichever face it wears, its words and its caret
+  function spokenRow(ta) {
+    const field = fieldOf(ta);
+    if (field && field.view) {
+      const state = field.view.state;
+      return { host: field.ta, text: state.doc.toString(), caret: state.selection.main.head };
+    }
+    const el = (field ? field.ta : ta);
+    if (!el || typeof el.value !== "string") return null;
+    return { host: el, text: el.value, caret: el.selectionEnd == null ? null : el.selectionEnd };
+  }
+
+  // the spans of a row about to take a phrase, as they stand now
+  function spokenBefore(host, text, caret) {
+    const rec = spokenSeen(host, text, caret);
+    return rec ? rec.spans.slice() : [];
+  }
+
+  // the phrase landed: `insert` put in at `at` over the spans as they stood, the
+  // words of it, `length` characters at its end, a span of their own. Words that
+  // did not land as they were put in are left out rather than guessed at
+  function spokenPut(host, spans, at, insert, length, text) {
+    if (text.slice(at, at + insert.length) !== insert) { spokenSeen(host, text, null); return; }
+    const out = spokenCut(spans, at, at, insert.length);
+    const span = [at + insert.length - length, at + insert.length];
+    const after = out.findIndex(([a]) => a >= span[1]);
+    out.splice(after < 0 ? out.length : after, 0, span);
+    spoken.set(host, { text, spans: out });
+  }
+
+  // Whether words speech to text put in the row (insertWords) are still in it:
+  // any character of theirs but a space, through every change made since,
+  // whichever face the row is wearing.
+  function dictated(ta) {
+    const row = spokenRow(ta);
+    if (!row) return false;
+    const rec = spokenSeen(row.host, row.text, row.caret);
+    return !!rec && rec.spans.some(([a, b]) => /\S/.test(rec.text.slice(a, b)));
+  }
+
+  // The place the first words speech to text put in a row stand at, among the
+  // row's own words as they are now: the first character of the earliest span
+  // that is not a space, or -1 when the row holds none. Speech to text sets a
+  // space before its words when the character before is not one (spaced), so
+  // this is the start of a word, never the middle of one, whatever was typed,
+  // pasted or attached before it.
+  function dictatedAt(ta) {
+    const row = spokenRow(ta);
+    if (!row) return -1;
+    const rec = spokenSeen(row.host, row.text, row.caret);
+    if (!rec) return -1;
+    let first = -1;
+    for (const [a, b] of rec.spans) {
+      const word = /\S/.exec(rec.text.slice(a, b));
+      if (word && (first < 0 || a + word.index < first)) first = a + word.index;
+    }
+    return first;
+  }
+
+  // Where a place `at` among the words of `text` stands in what a send takes of
+  // them (outgoing), which cuts the blank lines before the first line and the
+  // ends after the last, or -1 when the place is gone with them
+  function outgoingAt(text, at) {
+    const kept = String(text == null ? "" : text).replace(/\s+$/, "");
+    const cut = kept.length - kept.replace(/^(?:[ \t]*\n)+/, "").length;
+    const place = at - cut;
+    return Number.isFinite(at) && place >= 0 && place < outgoing(text).length ? place : -1;
+  }
+
+  // Where the dictation begins in the words a send takes of the row now
+  // (outgoing): the index of the first character of the words speech to text
+  // put in the row that is not a space, or -1 when the row holds none. The
+  // pages post it beside the yes or no of dictated, and the bubble puts its
+  // microphone there
+  function dictatedFrom(ta) {
+    const row = spokenRow(ta);
+    const at = dictatedAt(ta);
+    return row && at >= 0 ? outgoingAt(row.text, at) : -1;
+  }
+
+  // The words heard so far at the row's caret, or null to clear them,
+  // whichever face the row is wearing. The focus is never moved. A page that
+  // sizes the row to its words is told each time they change (heard), since
+  // the faint words take room in the row as typed words do
+  function listening(ta, state) {
+    const field = fieldOf(ta);
+    const el = (field ? field.ta : ta);
+    const words = state ? String(state.words || "") : null;
+    if (field && field.view) {
+      if (el) shadeOff(el);
+      if (listenEffect) field.view.dispatch({ effects: listenEffect.of(words) });
+    } else {
+      if (!el || typeof el.value !== "string") return;
+      if (words) shadeOn(el, words);
+      else shadeOff(el);
+    }
+    if (field && field.heard) { try { field.heard(); } catch (_) {} }
+  }
+
+  // The row's words as it draws them: while it listens, the words heard so far
+  // stand at the caret, a space apart from a word before them. What a page
+  // that sizes the row to its words measures
+  function shownText(ta) {
+    const field = fieldOf(ta);
+    const el = (field ? field.ta : ta);
+    if (field && field.view) {
+      const state = field.view.state, text = state.doc.toString();
+      const listen = listenField ? state.field(listenField, false) : null;
+      if (!listen || !listen.words) return text;
+      const at = state.selection.main.head;
+      return text.slice(0, at) + spaced(text.slice(0, at), listen.words) + text.slice(at);
+    }
+    if (!el || typeof el.value !== "string") return "";
+    const shade = shades.get(el);
+    if (!shade) return el.value;
+    const { before, words, after } = shadeParts(shade);
+    return before + words + after;
+  }
+
+  // The height the plain row's words take as it draws them, the words heard so
+  // far included, for a page that sizes the row to its scroll height, which
+  // leaves them out: they stand on the layer and not in the field. 0 when the
+  // row has no layer; the editor draws them among its own lines
+  function heardHeight(ta) {
+    const field = fieldOf(ta);
+    const el = (field ? field.ta : ta);
+    const shade = el ? shades.get(el) : null;
+    if (!shade) return 0;
+    // the layer is brought up to the field's words, which may have moved since
+    // its last frame, and read at the height its words need
+    drawShade(shade);
+    const held = shade.el.style.height;
+    shade.el.style.height = "auto";
+    const want = shade.el.scrollHeight;
+    shade.el.style.height = held;
+    // the layer let go of its scroll at its full height, and is given it back
+    scrollShade(shade);
+    return want;
+  }
+
+  // The scroll the plain row's words are drawn at: while it listens, the
+  // layer's, which runs on past the field's own once the words heard so far go
+  // past the field's reach (scrollShade); any other time the field's own. For
+  // a page that draws a caret of its own over the field, so the caret stands
+  // where the words do
+  function drawnScroll(ta) {
+    const el = ta;
+    const shade = el ? shades.get(el) : null;
+    return shade ? shade.el.scrollTop : (el && el.scrollTop) || 0;
+  }
+
+  // The input event the plain field is told a change with when the browser has
+  // not told it: the reader's own change, as readerInput reads it.
+  function readerChange(el) {
+    const event = new Event("input", { bubbles: true });
+    readerInputs.add(event);
+    el.dispatchEvent(event);
+  }
+
+  // Where the row's caret is, and the row's own words before it (never the faint
+  // words, which are not part of them), whichever face the row is wearing: a place
+  // a phrase can be put at later (insertWords), which is still that place only
+  // while the words before it are as they were. null for a row with no words to
+  // read
+  function placeOf(ta) {
+    const field = fieldOf(ta);
+    if (field && field.view) {
+      const state = field.view.state, at = state.selection.main.to;
+      return { at, before: state.doc.sliceString(0, at) };
+    }
+    const el = (field ? field.ta : ta);
+    if (!el || typeof el.value !== "string") return null;
+    const at = el.selectionEnd == null ? el.value.length : Math.min(el.selectionEnd, el.value.length);
+    return { at, before: el.value.slice(0, at) };
+  }
+
+  // The browser's own typing (execCommand) answers with input events it made itself, as it does
+  // for a key. A page held behind a cover (coverHold in card-logic.js) takes such an event for the
+  // person's and keeps it from the page, so what the page types itself, the last words a listening
+  // heard, goes through it as the page's own.
+  function ownTyping(type) {
+    const own = (globalThis).holdOwn;
+    return own ? own(type) : type();
+  }
+
+  // A phrase heard, put into the row at its caret, or where the caret last
+  // stood in it, and set a space apart from a word before it. It goes in as the
+  // reader's own change: undo takes it back, and the page hears it as typing,
+  // so the draft keeps it and the card is held back from the agents. Nothing
+  // is focused, so no keyboard comes up for it.
+  // Given a place (placeOf, or what a phrase put in before answered), the phrase goes
+  // in there while the row's words before it are still the words the place was made
+  // from, and at the caret when they are not: a phrase heard after the reader typed
+  // after the words before it still lands right after them. A phrase put in away
+  // from the caret leaves the caret where the reader has it, and the plain field's
+  // undo does not take it back (its text is written, not typed).
+  // Answers the place at the end of the phrase (its end and the words before it), or false
+  // when nothing was put in.
+  function insertWords(ta, text, place) {
+    const words = String(text == null ? "" : text).trim();
+    const field = fieldOf(ta);
+    if (!words) return false;
+    if (field && field.view) {
+      const view = field.view, doc = view.state.doc.toString(), caret = view.state.selection.main.to;
+      const at = place && place.at <= doc.length && doc.slice(0, place.at) === place.before ? place.at : caret;
+      const insert = spaced(doc.slice(Math.max(0, at - 1), at), words);
+      const spans = spokenBefore(field.ta, doc, view.state.selection.main.head);
+      // no scroll of its own: the page brings the caret's line into view on the
+      // input the change sends it, as it does for typed words
+      if (at === caret)
+        view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length },
+                        userEvent: "input.dictate" });
+      // elsewhere: no selection is given, so the editor carries the caret through the change
+      else view.dispatch({ changes: { from: at, insert }, userEvent: "input.dictate" });
+      const now = view.state.doc.toString();
+      spokenPut(field.ta, spans, at, insert, words.length, now);
+      return { at: at + insert.length, before: now.slice(0, at + insert.length) };
+    }
+    const el = (field ? field.ta : ta);
+    if (!el || typeof el.value !== "string" || typeof el.setRangeText !== "function") return false;
+    const caret = el.selectionEnd == null ? el.value.length : el.selectionEnd;
+    const at = place && place.at <= el.value.length && el.value.slice(0, place.at) === place.before ? place.at : caret;
+    const insert = spaced(el.value.slice(0, at), words);
+    const spans = spokenBefore(el, el.value, caret);
+    const after = () => ({ at: at + insert.length, before: el.value.slice(0, at + insert.length) });
+    if (at !== caret) {
+      // away from the caret: written into the words, the caret and the selection carried
+      // through the change (the field's typing, execCommand, can only insert at the selection)
+      el.setRangeText(insert, at, at, "preserve");
+      spokenPut(el, spans, at, insert, words.length, el.value);
+      readerChange(el);
+      return after();
+    }
+    if (document.activeElement === el) {
+      // with the caret in it, the field's own typing: its undo and its input
+      el.setSelectionRange(at, at);
+      let done = false;
+      try { done = ownTyping(() => document.execCommand("insertText", false, insert)); } catch (error) {}
+      if (done) { spokenPut(el, spans, at, insert, words.length, el.value); return after(); }
+    }
+    el.setRangeText(insert, at, at, "end");
+    spokenPut(el, spans, at, insert, words.length, el.value);
+    readerChange(el);
+    return after();
+  }
+
+  // Where insertWords would put a phrase in the row now: its caret, in the
+  // words as sendable text reads them
+  function caretOf(ta) {
+    const field = fieldOf(ta);
+    if (field && field.view) return field.view.state.selection.main.to;
+    const el = (field ? field.ta : ta);
+    if (!el || typeof el.value !== "string") return 0;
+    return el.selectionEnd == null ? el.value.length : Math.min(el.selectionEnd, el.value.length);
+  }
+
+  // The row's words `text` as they would read once a phrase had landed at `at`,
+  // exactly as insertWords puts it in: a space apart from a word before it. A
+  // send that took the row's words and is waiting for a phrase puts it together
+  // with this, so the message is what the row would have held
+  function withWords(text, at, words) {
+    const kept = String(text == null ? "" : text), phrase = String(words == null ? "" : words).trim();
+    if (!phrase) return kept;
+    const here = Math.max(0, Math.min(Number.isFinite(at) ? at : kept.length, kept.length));
+    return kept.slice(0, here) + spaced(kept.slice(0, here), phrase) + kept.slice(here);
+  }
+
+  // Where the dictation begins in the message a send held for its last words
+  // makes (withWords, then outgoing): `from` is the place of the row's first
+  // spoken character among the words as the row held them (dictatedAt), or -1
+  // for none, and the phrase that came lands at `at`. The earlier of the two
+  // wins, a phrase landing before the spoken words moving them along; -1 when
+  // neither holds a character that is not a space
+  function wordsFrom(text, at, words, from) {
+    const kept = String(text == null ? "" : text), phrase = String(words == null ? "" : words).trim();
+    const whole = withWords(kept, at, words), grew = whole.length - kept.length;
+    const here = Math.max(0, Math.min(Number.isFinite(at) ? at : kept.length, kept.length));
+    let first = from >= 0 ? (phrase && from >= here ? from + grew : from) : -1;
+    if (phrase) {
+      const start = here + grew - phrase.length;
+      if (first < 0 || start < first) first = start;
+    }
+    return first < 0 ? -1 : outgoingAt(whole, first);
+  }
+
+  // The characters just before the caret taken back, when they are still the
+  // ones given: the space a held space bar typed before it became a hold.
+  function unType(ta, ch) {
+    const field = fieldOf(ta);
+    if (!ch) return false;
+    if (field && field.view) {
+      const view = field.view, pick = view.state.selection.main, at = pick.head;
+      if (!pick.empty || at < ch.length || view.state.doc.sliceString(at - ch.length, at) !== ch) return false;
+      view.dispatch({ changes: { from: at - ch.length, to: at }, userEvent: "delete.dictate" });
+      return true;
+    }
+    const el = (field ? field.ta : ta);
+    if (!el || typeof el.value !== "string" || typeof el.setRangeText !== "function") return false;
+    const at = el.selectionEnd;
+    if (at == null || el.selectionStart !== at || el.value.slice(at - ch.length, at) !== ch || at < ch.length)
+      return false;
+    if (document.activeElement === el && ch.length === 1) {
+      let done = false;
+      try { done = ownTyping(() => document.execCommand("delete")); } catch (error) {}
+      if (done) return true;
+    }
+    el.setRangeText("", at - ch.length, at, "end");
+    readerChange(el);
+    return true;
+  }
+
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available,
+    settled, available, outgoing, listening, shownText, heardHeight, drawnScroll, insertWords, placeOf, caretOf, withWords, unType, dictated,
+    dictatedAt, dictatedFrom, outgoingAt, wordsFrom,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,
     // the state a composer's editor is created with, so a check can read the
-    // keymap a composer really carries without a page around it
+    // keymap a composer really carries without a page around it, and the
+    // change its new line makes on a state
     freshState,
+    newlineChange,
+    // and the change plain pasted words make on a state
+    pasteChange,
   };
 });

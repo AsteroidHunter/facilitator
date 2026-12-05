@@ -1,0 +1,14 @@
+{
+  "extends": "../../../tools/typescript/tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2025", "dom", "dom.iterable"],
+    "module": "preserve",
+    "types": [],
+    "strict": true,
+    "noImplicitAny": true,
+    "useUnknownInCatchVariables": false,
+    "noImplicitOverride": true,
+    "tsBuildInfoFile": "../../../tools/typescript/.tsbuildinfo/electron-renderer.tsbuildinfo"
+  },
+  "include": ["setup/setup.ts", "setup/sign-in-box.ts", "types/setup-page.d.ts", "status/status.ts", "../../shared/ts/types/bridges.d.ts"]
+}

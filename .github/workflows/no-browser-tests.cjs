@@ -1,7 +1,7 @@
 // Print the test files in app/tests that need no browser, one path per line
 // from the top of the checkout, for .github/workflows/tests.yml.
 //
-//   node .github/workflows/no-browser-tests.cjs node     *.test.cjs and *.test.mjs
+//   node .github/workflows/no-browser-tests.cjs node     *.test.cjs, *.test.mjs, *.test.cts and *.test.mts
 //   node .github/workflows/no-browser-tests.cjs python   test_*.py
 //
 // A file needs a browser when it loads puppeteer-core, names port 9222 (the
@@ -18,7 +18,7 @@ const TESTS = path.join(TOP, "app", "tests");
 const BROWSER = /require\(\s*["']puppeteer-core["']\s*\)|from\s*["']puppeteer-core["']|import\(\s*["']puppeteer-core["']\s*\)|\b9222\b/;
 const LOCAL = /(?:require\(|import\(|from)\s*["']\.\/([^"']+)["']/g;
 const KINDS = {
-  node: (name) => /\.test\.(cjs|mjs)$/.test(name),
+  node: (name) => /\.test\.(cjs|mjs|cts|mts)$/.test(name),
   python: (name) => /^test_.*\.py$/.test(name),
 };
 
@@ -28,12 +28,13 @@ if (!kind) {
   process.exit(2);
 }
 
-const files = new Set(fs.readdirSync(TESTS).filter((name) => /\.(cjs|mjs|js|py)$/.test(name)));
+const files = new Set(fs.readdirSync(TESTS).filter((name) => /\.(cjs|mjs|cts|mts|js|py)$/.test(name)));
 const text = new Map([...files].map((name) => [name, fs.readFileSync(path.join(TESTS, name), "utf8")]));
 // the helpers each file loads with require("./x"), import("./x") or from "./x"
 const loads = new Map([...files].map((name) => [name,
   [...text.get(name).matchAll(LOCAL)]
-    .map((match) => [match[1], `${match[1]}.cjs`, `${match[1]}.js`, `${match[1]}.mjs`].find((n) => files.has(n)))
+    .map((match) => [match[1], `${match[1]}.cjs`, `${match[1]}.js`, `${match[1]}.mjs`, `${match[1]}.cts`, `${match[1]}.mts`]
+      .find((n) => files.has(n)))
     .filter(Boolean)]));
 
 // Start from the files that use a browser themselves, then add every file that
