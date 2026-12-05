@@ -579,7 +579,8 @@ class TerminalPanel {
     if (this.answers) {
       ok = this.answers.length ? this.answers.shift() === "terminate" : false;
     } else {
-      if (!this.win.isDestroyed() && !this.win.isVisible()) this.present();
+      // a window see-through while it leaves full screen to close (board-window.js) is put up as a hidden one is
+      if (!this.win.isDestroyed() && (!this.win.isVisible() || this.win.getOpacity() < 1)) this.present();
       const quitting = why === "quit";
       const options: Electron.MessageBoxOptions = {
         type: "warning",
