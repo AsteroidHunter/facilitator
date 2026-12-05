@@ -5031,6 +5031,15 @@ def remove_operator_node():
         ok("Removed the copy of Node the app made for your agents.")
 
 
+def remove_coauthor_hooks():
+    """The hooks folder the operator made for the co-author line on its agents'
+    commits (agent_operator/coauthor.py), which goes whatever is asked about the
+    data, as the copy of Node does: the operator made it, and the agents that
+    pointed git at it are stopped by now. No project holds anything of it."""
+    if remove_path(OPERATOR_FOLDER / "coauthor-hooks"):
+        ok("Removed the hooks folder that put the co-author line on your agents' commits.")
+
+
 def remove_build_node():
     """The pinned Node this command downloaded into data/build-node for builds,
     checks and tests (pinned_tools), which goes whatever is asked about the data,
@@ -5066,6 +5075,7 @@ def cmd_uninstall(args):
     import shell_integration
     remove_shell_integration(shell_integration)
     remove_operator_node()
+    remove_coauthor_hooks()
     remove_build_node()
     remove_install_artifacts(owned, keep)
 
@@ -5291,6 +5301,7 @@ def cmd_cleanup(args):
                     + shlex.quote(str(HERE / "facilitator")) + " cleanup")
     remove_shell_integration(shell_integration)
     remove_operator_node()
+    remove_coauthor_hooks()
     remove_build_node()
     # only what a record names: in the app's board folder the rest is the app's, not
     # an install's, and data/.venv goes below whatever the record says
