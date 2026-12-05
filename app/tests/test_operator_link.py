@@ -539,6 +539,60 @@ class Questions(Board):
         self.assertLess(time.monotonic() - began, 2)
 
 
+class StreamQuestion(Board):
+    """The board's question to this Mac's operator for the stream's sentence (Remote.stream_line), answered on a later poll."""
+
+    def poll_of(self, answers=None, hold=operator_link.HOLD, version=operator_link.STREAM_VERSION):
+        async def one():
+            return await self.remote.poll_mac(answers or [], asyncio.Event(), hold, str(version))
+        return self.loop.run(one())
+
+    def ask(self, packet="Work is running on 1 card: [[A]].", answer=None, **told):
+        held = self.poll_of(**told)
+        time.sleep(0.2)
+        got = {}
+        asker = threading.Thread(target=lambda: got.update(r=self.remote.stream_line(packet)))
+        asker.start()
+        asks = held.result(timeout=5)
+        if answer is not None:
+            self.poll_of([{**answer, "id": asks[0]["id"]}], hold=0).result(timeout=5)
+        asker.join(timeout=5)
+        return asks, got.get("r")
+
+    def test_the_packet_reaches_the_poll_and_the_sentence_comes_back(self):
+        asks, said = self.ask(answer={"answer": {"text": "[[A]] finished.", "extra": 1}})
+        self.assertEqual([(a["op"], a["args"]) for a in asks], [("stream-line", ["Work is running on 1 card: [[A]]."])])
+        self.assertEqual(said, (200, {"text": "[[A]] finished."}))
+
+    def test_an_error_or_an_answer_out_of_shape_is_no_sentence(self):
+        for answer, want in (({"error": "the stream's sentence could not be written"},
+                              (400, {"error": "the stream's sentence could not be written"})),
+                             ({"answer": {"text": 5}}, (400, {"error": "the operator's answer could not be read"})),
+                             ({"answer": {"text": "x" * 3000}}, (400, {"error": "the operator's answer could not be read"})),
+                             ({"answer": "text"}, (400, {"error": "the operator's answer could not be read"}))):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.ask(answer=answer)[1], want)
+
+    def test_an_operator_older_than_the_question_or_not_heard_from_is_never_asked(self):
+        status, said = self.remote.stream_line("a packet")
+        self.assertEqual(status, 400, said)
+        held = self.poll_of(version=operator_link.STREAM_VERSION - 1)
+        time.sleep(0.2)
+        status, said = self.remote.stream_line("a packet")
+        self.assertEqual(status, 400)
+        self.assertIn("older", said["error"])
+        self.assertEqual(held.result(timeout=15), [])
+
+    def test_a_packet_that_is_empty_or_too_long_is_not_sent(self):
+        for packet in ("", None, "x" * (operator_link.STREAM_PACKET_MAX + 1)):
+            self.assertEqual(self.remote.stream_line(packet)[0], 400)
+
+    def test_the_version_that_answers_it(self):
+        self.assertFalse(operator_link.writes_streams(None))
+        self.assertFalse(operator_link.writes_streams(str(operator_link.STREAM_VERSION - 1)))
+        self.assertTrue(operator_link.writes_streams(str(operator_link.STREAM_VERSION)))
+
+
 class WorkerMoves(Board):
     """The agent's call to move a running worker, put to the operator of the lane's machine over its poll."""
 

@@ -201,35 +201,40 @@ class Explainer:
             job.finish(text)
 
     def _call(self, step, folder):
+        return self._run_model(prompt_text(self.board, self.prompt), message(step, folder, self.home), "explanation")
+
+    def _run_model(self, system, words, what):
+        """One call of Claude Code with no tools and no saved session: the system prompt and the one
+        message in, the text Claude Haiku 5.5 wrote out, or None. what names the call in the log."""
         if self.program is None:
             return None
         why = self._signed_in()
         if why is not None:
-            self.note("explanation skipped: Claude Code is not signed in with a Claude plan")
+            self.note("%s skipped: Claude Code is not signed in with a Claude plan" % what)
             return None
         empty = self.folder / "empty"
         empty.mkdir(parents=True, exist_ok=True)
         try:
-            proc = subprocess.Popen([self.program, *FLAGS, "--system-prompt", prompt_text(self.board, self.prompt)],
+            proc = subprocess.Popen([self.program, *FLAGS, "--system-prompt", system],
                                     env=acp.clean_environment(None, self._environ), cwd=str(empty),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     start_new_session=True)
         except OSError as problem:
-            self.note("explanation failed: the program did not start (%s)" % (problem.strerror or type(problem).__name__))
+            self.note("%s failed: the program did not start (%s)" % (what, problem.strerror or type(problem).__name__))
             return None
         try:
-            out, _ = proc.communicate(message(step, folder, self.home).encode("utf-8"), timeout=self.seconds)
+            out, _ = proc.communicate(words.encode("utf-8"), timeout=self.seconds)
         except subprocess.TimeoutExpired:
             self._kill(proc)
-            self.note("explanation failed: no answer within %d seconds" % self.seconds)
+            self.note("%s failed: no answer within %d seconds" % (what, self.seconds))
             return None
         text, models = answer_of(out)
         if text is None:
-            self.note("explanation failed: no usable answer (exit %s)" % proc.returncode)
+            self.note("%s failed: no usable answer (exit %s)" % (what, proc.returncode))
             return None
         if not from_haiku(models):
-            self.note("explanation dropped: the answer came from %s, not %s" % (
-                ", ".join(name[:60] for name in models[:3]) or "an unnamed model", MODEL))
+            self.note("%s dropped: the answer came from %s, not %s" % (
+                what, ", ".join(name[:60] for name in models[:3]) or "an unnamed model", MODEL))
             return None
         return text
 
@@ -247,3 +252,31 @@ class Explainer:
             except subprocess.TimeoutExpired:
                 continue
         proc.communicate()
+
+
+STREAM_PROMPT_FILE = HERE / "stream-prompt.txt"
+STREAM_SECONDS = 90     # a stream update's call is killed after this
+STREAM_FOLDER = "stream"
+
+
+class StreamWriter(Explainer):
+    """The stream's one sentence (streams.py on the board): the same call as the explanation of a step,
+    on the same sign-in and with the same limits, with its own prompt, its own empty folder and a
+    message that is the board's packet of fact lines. Nothing is remembered between calls: the packet
+    carries the earlier updates. write(packet) gives the sentence, or None for any failure; the caller
+    waits for it on a thread of its own."""
+
+    def __init__(self, program, folder, note=None, signed_in=None, environ=None, seconds=STREAM_SECONDS,
+                 prompt=STREAM_PROMPT_FILE):
+        super().__init__(program, folder, board="127.0.0.1:8877", note=note, signed_in=signed_in,
+                         environ=environ, seconds=seconds, running=1, prompt=prompt)
+        self.folder = Path(folder) / STREAM_FOLDER
+
+    def write(self, packet):
+        try:
+            with self._slots:
+                system = Path(self.prompt).read_text(encoding="utf-8").strip() + "\n"
+                return self._run_model(system, packet, "stream update")
+        except Exception as problem:
+            self.note("stream update failed: %s" % type(problem).__name__)
+            return None
