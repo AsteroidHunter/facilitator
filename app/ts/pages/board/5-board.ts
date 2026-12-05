@@ -3593,6 +3593,10 @@ async function doSend(id: string, opts: DeskSendOpts){
       press.dictated, { viaFrom: press.from });
     composeMark(item);   // no words, taken back or refused, it steps the line back
     item.held = true;   // not tried until its last words are in
+    if (/\S/.test(press.text)){
+      item.late = true;   // its bubble says so (Transcribing, sentSign)
+      dictation.sentOut(to);   // and the record button's ring stops, the paperclip dimmed until they land
+    }
     motion?.play();
     if (came !== null) finish(came);
     return;
@@ -8805,6 +8809,10 @@ function renderMiniCards(state: BoardReading){
                 "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
               composeMark(item);   // no words, taken back or refused, it steps the line back
               item.held = true;   // not tried until its last words are in
+              if (/\S/.test(press.text)){
+                item.late = true;   // its bubble says so (Transcribing, sentSign)
+                dictation.sentOut(to);
+              }
               motion?.play();
               if (came !== null) finish(came);
             }
