@@ -11,14 +11,18 @@ const REST = 1 - SINK;
 // the figures a test needs for a screen of this size
 function restAt(width: number, height: number) {
   const stepX = width * SINK / 2, stepY = height * SINK / 2;
+  // the row's sizes are shares of the screen's width, held at the widest phone's, 440 (m.html, --sw)
+  const sw = Math.min(width, 440);
+  const dockH = sw * 0.128, dockBot = sw * 0.04, dockAbove = sw * 0.0265;
   return {
     stepX, stepY,
     inset: 6 * REST,              // the card's thin margin from an edge
-    // the row of buttons' foot off the screen's bottom: its buttons are 93% of 48 and it stands
-    // centred between the card's foot (1px over the band's top) and the screen's edge
-    dockFoot: (stepY + 1) / 2 + (68 - 48 * 0.93) / 2 * REST,
+    // the row of buttons' foot off the screen's bottom: 4% of the screen's width; its buttons are
+    // 12.8% of the width and the card's foot (1px over the band's top) stands 2.65% over its top
+    dockFoot: dockBot,
+    dockH, dockGap: sw * 0.02, dockAbove,
     dockSide: stepX + 16 * REST,  // the row's side off the screen's edge
-    band: stepY + 68 * REST,      // the card's foot off the screen's bottom: the row's band of 68
+    band: dockBot + dockH + dockAbove - 1,   // the card's foot off the screen's bottom less that 1px: the row's band
   };
 }
 

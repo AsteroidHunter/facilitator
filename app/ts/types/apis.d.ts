@@ -1186,6 +1186,9 @@ interface DictationWiring {
   heard(target: DictationTarget): string;
   wait(target: DictationTarget, go: (words: string) => void): boolean;
   held(box: string): boolean;
+  // a send pressed while the last words are coming has drawn its bubble: the card's record
+  // button stops its ring and shows the paperclip dimmed until the words have landed
+  sentOut(target: DictationTarget): void;
   use(provider: string): void;
 }
 // GET /speech's answer: the provider in use and each provider with whether a key is

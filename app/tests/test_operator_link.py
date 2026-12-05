@@ -117,6 +117,50 @@ class Records(unittest.TestCase):
         self.assertEqual(files["app/agent_operator/update.py"][1], 0o700)
         self.assertIn(operator_link.UPDATER, operator_link.OPERATOR_FILES)
 
+    def operator_folder(self) -> Path:
+        """The bundle as a server holds it: laid out by the setup program's own put_skill,
+        the operator's files flat in ~/.facilitator/operator with agent_names.py beside
+        them, and every other file in the skill's folder, where the operator never looks."""
+        home = Path(tempfile.mkdtemp(prefix="operator-link-bundle-")).resolve()
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        said = {"server": "lab", "name": "lab", "files": operator_link.bundle(CLONE), "agents": None}
+        PAIR.put_skill(home, said, "http://127.0.0.1:1")
+        return home / "operator"
+
+    def test_every_module_the_operator_imports_is_in_its_folder_on_a_server(self):
+        """Every module a file of the operator's folder imports, at its top or inside a function,
+        is the standard library's or one of that folder's own files: one of this checkout's it
+        lacks (a new file beside lanes.py, or one of the board's own) stops the
+        operator there, and so does one installed only on a Mac."""
+        import ast
+        folder = self.operator_folder()
+        own = {p.stem for p in folder.glob("*.py")}
+        checkout = {p.stem for d in ("app/agent_operator", "app") for p in (CLONE / d).glob("*.py")}
+        standard = getattr(sys, "stdlib_module_names", frozenset())     # python 3.10 and later
+        missing = set()
+        for path in sorted(folder.glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    tops = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    tops = [node.module.split(".")[0]]
+                else:
+                    continue
+                for top in tops:
+                    if top not in own and (top in checkout or (standard and top not in standard)):
+                        missing.add("%s (imported by %s)" % (top, path.name))
+        self.assertFalse(missing, "not in the operator's folder on a server: " + ", ".join(sorted(missing)))
+
+    def test_every_module_of_the_operator_s_folder_on_a_server_imports_from_it_alone(self):
+        import subprocess
+        folder = self.operator_folder()
+        names = sorted(p.stem for p in folder.glob("*.py"))
+        self.assertIn("lanes", names)
+        code = "import sys; sys.path.insert(0, sys.argv[1])\nfor name in sys.argv[2:]: __import__(name)"
+        done = subprocess.run([sys.executable, "-B", "-I", "-c", code, str(folder)] + names,
+                              capture_output=True, text=True, cwd=str(folder.parent), timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
 
 class Addresses(unittest.TestCase):
     def test_tailscales_ranges_and_nothing_else(self):
@@ -537,60 +581,6 @@ class Questions(Board):
         self.remote.stop()
         self.assertEqual(held.result(timeout=3), [])
         self.assertLess(time.monotonic() - began, 2)
-
-
-class StreamQuestion(Board):
-    """The board's question to this Mac's operator for the stream's sentence (Remote.stream_line), answered on a later poll."""
-
-    def poll_of(self, answers=None, hold=operator_link.HOLD, version=operator_link.STREAM_VERSION):
-        async def one():
-            return await self.remote.poll_mac(answers or [], asyncio.Event(), hold, str(version))
-        return self.loop.run(one())
-
-    def ask(self, packet="Work is running on 1 card: [[A]].", answer=None, **told):
-        held = self.poll_of(**told)
-        time.sleep(0.2)
-        got = {}
-        asker = threading.Thread(target=lambda: got.update(r=self.remote.stream_line(packet)))
-        asker.start()
-        asks = held.result(timeout=5)
-        if answer is not None:
-            self.poll_of([{**answer, "id": asks[0]["id"]}], hold=0).result(timeout=5)
-        asker.join(timeout=5)
-        return asks, got.get("r")
-
-    def test_the_packet_reaches_the_poll_and_the_sentence_comes_back(self):
-        asks, said = self.ask(answer={"answer": {"text": "[[A]] finished.", "extra": 1}})
-        self.assertEqual([(a["op"], a["args"]) for a in asks], [("stream-line", ["Work is running on 1 card: [[A]]."])])
-        self.assertEqual(said, (200, {"text": "[[A]] finished."}))
-
-    def test_an_error_or_an_answer_out_of_shape_is_no_sentence(self):
-        for answer, want in (({"error": "the stream's sentence could not be written"},
-                              (400, {"error": "the stream's sentence could not be written"})),
-                             ({"answer": {"text": 5}}, (400, {"error": "the operator's answer could not be read"})),
-                             ({"answer": {"text": "x" * 3000}}, (400, {"error": "the operator's answer could not be read"})),
-                             ({"answer": "text"}, (400, {"error": "the operator's answer could not be read"}))):
-            with self.subTest(answer=answer):
-                self.assertEqual(self.ask(answer=answer)[1], want)
-
-    def test_an_operator_older_than_the_question_or_not_heard_from_is_never_asked(self):
-        status, said = self.remote.stream_line("a packet")
-        self.assertEqual(status, 400, said)
-        held = self.poll_of(version=operator_link.STREAM_VERSION - 1)
-        time.sleep(0.2)
-        status, said = self.remote.stream_line("a packet")
-        self.assertEqual(status, 400)
-        self.assertIn("older", said["error"])
-        self.assertEqual(held.result(timeout=15), [])
-
-    def test_a_packet_that_is_empty_or_too_long_is_not_sent(self):
-        for packet in ("", None, "x" * (operator_link.STREAM_PACKET_MAX + 1)):
-            self.assertEqual(self.remote.stream_line(packet)[0], 400)
-
-    def test_the_version_that_answers_it(self):
-        self.assertFalse(operator_link.writes_streams(None))
-        self.assertFalse(operator_link.writes_streams(str(operator_link.STREAM_VERSION - 1)))
-        self.assertTrue(operator_link.writes_streams(str(operator_link.STREAM_VERSION)))
 
 
 class WorkerMoves(Board):

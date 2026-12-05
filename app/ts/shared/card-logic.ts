@@ -937,8 +937,10 @@ function boxSeen(box: HTMLElement, parts: BoxParts): BoxSeen {
   const c = cut || { t: px(cs.borderTopWidth), r: px(cs.borderRightWidth), b: px(cs.borderBottomWidth), l: px(cs.borderLeftWidth),
     round: Math.max(0, px(cs.borderTopLeftRadius) - px(cs.borderTopWidth)) };
   const look = casting ? cast.filter : boxLook(cs);
+  // on its way the box is whole and its veil draws its strength (boxGlide)
+  const veiled = !!parts.veil && getComputedStyle(parts.veil).display !== "none";
   const seen: BoxSeen = { box: { x: r.left + c.l * k, y: r.top + c.t * k, w: r.width - (c.l + c.r) * k, h: r.height - (c.t + c.b) * k },
-    round: c.round, look, outline: look === "none" ? 0 : casting ? px(cast.opacity) : 1, opacity: cs.opacity, parts: new Map(),
+    round: c.round, look, outline: look === "none" ? 0 : casting ? px(cast.opacity) : 1, opacity: veiled ? String(+cs.opacity * (1 - +getComputedStyle(parts.veil!).opacity)) : cs.opacity, parts: new Map(),
     picture: parts.picture && boxPictureRect(parts.picture) };
   for (const el of parts.moves){
     const p = el.getBoundingClientRect();
@@ -1023,8 +1025,13 @@ function boxGlide(box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen 
   // box's top left corner) is not moved at all
   const a = frame(from), b = frame(end), held = { ...time, fill: "forwards" as const }, still = "translate(0px, 0px)";
   const ends: Keyframe[] = [{ ...a.get(box), opacity: from.opacity }, { ...b.get(box), opacity: end.opacity }];
+  // with a veil (parts.veil) the box itself is whole at both ends, and its strength is the veil's: a
+  // cover of the board's own colour eased from how faint it was to how faint it lands, so the box is
+  // never see-through on the way
+  const veil = parts.veil, solid: Keyframe[] = veil ? ends.map(k => ({ ...k, opacity: 1 })) : ends;
   const moves = [...a.keys()].filter(part => part === box || a.get(part)!.transform !== still || b.get(part)!.transform !== still)
-    .map(part => part.animate(part === box ? ends : [a.get(part)!, b.get(part)!], held));
+    .map(part => part.animate(part === box ? solid : [a.get(part)!, b.get(part)!], held));
+  if (veil) moves.push(veil.animate([{ opacity: 1 - +from.opacity }, { opacity: 1 - +end.opacity }], held));
   const cast = parts.cast, copy = cast && cast.firstElementChild instanceof HTMLElement ? cast.firstElementChild : null;
   if (cast && copy){
     const c = cast.getBoundingClientRect();
@@ -7284,11 +7291,41 @@ function sentTyped(panel: AnsweredPanel){
   for (const { row, kept } of swaps) row.replaceChildren(...kept);
   return { rect, copy };
 }
-function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
+// the last words of a dictation that were still coming when the message was sent (late): the words
+// that are new do not roll up from below, as a changed word does. they wait until the bubble is
+// SENT_LATE_AT of the way to its new size, and then fade in and rise SENT_LATE_RISE px over
+// SENT_LATE_MS on the card's gentle curve, the board's own print motion. a change that has no
+// late words rolls as it always did
+const SENT_LATE_AT = .7;
+const SENT_LATE_MS = 380;
+const SENT_LATE_RISE = 6;
+const SENT_LATE_EASE = "cubic-bezier(.42,.06,.38,1)";
+// how long a change lasts, in ms, once its late words are in as well: the change's own length,
+// or the wait and the fade of the words, whichever ends last
+function sentLateTotal(length: number, late?: boolean){
+  return late ? Math.max(length, Math.round(length * SENT_LATE_AT) + SENT_LATE_MS) : length;
+}
+// a word by its letters and digits alone, in lower case: what the speech to text may change in a word it has
+// heard (a capital, a comma) leaves it the same word (sentRoll, for the words that came late)
+function sentWordKey(text: string){ return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") || text; }
+function sentRoll(was: HTMLElement, now: HTMLElement, length: number, late?: boolean){
   const runs: Animation[] = [];
+  const total = sentLateTotal(length, late), lateAt = Math.round(length * SENT_LATE_AT);
   const go = (node: Element, keys: Keyframe[]) => {
     if (typeof node.animate !== "function") return;
     const run = node.animate(keys, { duration:length, easing:SENT_SWAP_EASE, fill:"both" });
+    run.id = "reword";
+    runs.push(run);
+  };
+  // a late word's entrance: opacity and the node's own translate, which run beside its transform
+  // (the roll's slide), over the whole change, still until lateAt
+  const come = (node: Element) => {
+    if (typeof node.animate !== "function") return;
+    const hold = lateAt / total;
+    const run = node.animate([
+      { opacity:0, translate:"0px " + SENT_LATE_RISE + "px", offset:0 },
+      { opacity:0, translate:"0px " + SENT_LATE_RISE + "px", offset:hold, easing:SENT_LATE_EASE },
+      { opacity:1, translate:"0px 0px", offset:1 }], { duration:total, easing:"linear", fill:"both" });
     run.id = "reword";
     runs.push(run);
   };
@@ -7340,6 +7377,21 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     };
     const way = Math.max(tall(was), tall(now));
     const stackOf: (copy: HTMLElement) => HTMLElement = copy => copy.querySelector<HTMLElement>(".answstack") || copy;
+    if (late){
+      // a change this page cannot lay out word by word: the stack as it was gives way to the one
+      // that stands, which fades and rises in when its time comes
+      const hold = lateAt / total, gone = stackOf(was);
+      if (typeof gone.animate === "function"){
+        const run = gone.animate([{ opacity:1, offset:0 }, { opacity:1, offset:hold }, { opacity:0, offset:Math.min(1, (lateAt + SENT_LATE_MS / 2) / total) }, { opacity:0, offset:1 }],
+          { duration:total, easing:"linear", fill:"both" });
+        run.id = "reword";
+        runs.push(run);
+      }
+      come(stackOf(now));
+      const foot = was.querySelector<HTMLElement>(".answfoot");
+      if (foot) foot.style.visibility = "hidden";
+      return { runs, total };
+    }
     // a long message's column runs on past its cut: moved up by the cut's
     // height alone, its lines past the cut came up into the cut over the words
     // coming in, and stood there for the rest of the change. the column going
@@ -7387,11 +7439,38 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
   while (head < n && head < m && a[head].text === b[head].text) head++;
   while (foot < n - head && foot < m - head && a[n - 1 - foot].text === b[m - 1 - foot].text) foot++;
   const pairs: [SentRollWord | null, SentRollWord | null][] = [];
-  for (let i = 0; i < head; i++) pairs.push([a[i], b[i]]);
-  const changedA = a.slice(head, n - foot), changedB = b.slice(head, m - foot);
-  if (changedA.length === changedB.length) changedA.forEach((one, i) => pairs.push([one, changedB[i]]));
-  else pairs.push(...changedA.map<[SentRollWord, null]>(one => [one, null]), ...changedB.map<[null, SentRollWord]>(one => [null, one]));
-  for (let i = foot - 1; i >= 0; i--) pairs.push([a[n - 1 - i], b[m - 1 - i]]);
+  // the words that went and the words that came between two words that match: as many of one as the
+  // other, each one a changed word; otherwise the words that went, then the words that came
+  const gap = (lost: SentRollWord[], came: SentRollWord[]) => {
+    if (lost.length === came.length) lost.forEach((one, i) => pairs.push([one, came[i]]));
+    else pairs.push(...lost.map<[SentRollWord, null]>(one => [one, null]), ...came.map<[null, SentRollWord]>(one => [null, one]));
+  };
+  if (late){
+    // the words the dictation brought late are the ones left over once the words that stood are matched to
+    // theirs, whatever the speech to text made of the early words meanwhile (a capital, a comma): the
+    // words that match by their letters alone are the same words, so a changed one rolls and one that did
+    // not change slides, and the words that match none are the new ones. the match is the longest run in order
+    const same = (p: SentRollWord, q: SentRollWord) => sentWordKey(p.text) === sentWordKey(q.text);
+    const table = Array.from({ length:n + 1 }, () => new Array<number>(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        table[i][j] = same(a[i], b[j]) ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+    let lost: SentRollWord[] = [], came: SentRollWord[] = [];
+    for (let i = 0, j = 0; i < n || j < m;){
+      if (i < n && j < m && same(a[i], b[j])){
+        gap(lost, came);
+        lost = []; came = [];
+        pairs.push([a[i], b[j]]);
+        i++; j++;
+      } else if (j >= m || (i < n && table[i + 1][j] >= table[i][j + 1])) lost.push(a[i++]);
+      else came.push(b[j++]);
+    }
+    gap(lost, came);
+  } else {
+    for (let i = 0; i < head; i++) pairs.push([a[i], b[i]]);
+    gap(a.slice(head, n - foot), b.slice(head, m - foot));
+    for (let i = foot - 1; i >= 0; i--) pairs.push([a[n - 1 - i], b[m - 1 - i]]);
+  }
   // where a node stands in its copy and how big it is, in the copy's own px,
   // and the copy's cut
   const placer: (copy: HTMLElement) => SentRollPlace = copy => {
@@ -7544,16 +7623,20 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     // the whole box and taking the slide off the words in it again, so
     // nothing is cut at its left, where the words begin a lead in from where
     // the box began
+    const fades = !!late && !!item.in && !item.out;   // a late word that is new: no roll
     const box = item.box!, reach = [0, 1].map(f => left(f) + Math.max(0, edge(f) - left(f)));
     const lo = Math.min(left(0), left(1)), room = Math.max(...reach) - lo + 2;
     const slid = reach.map(end => end - room - lo);
     Object.assign(box.style, { left:px(lo - item.set!.x), top:px(line.top - item.set!.y), width:px(room), height:px(line.height) });
     go(box, slid.map(x => ({ transform:"translateX(" + px(x) + ")" })));
     for (const one of item.spans!){
-      const y = one.word.box.y - line.top - one.dy!, by = one.side === "out" ? [0, -line.height] : [line.height, 0];
+      const y = one.word.box.y - line.top - one.dy!, by = fades ? [0, 0] : one.side === "out" ? [0, -line.height] : [line.height, 0];
       Object.assign(one.span.style, { left:px(lead - one.dx!), top:px(y) });
       go(one.span, [0, 1].map(f => ({ transform:"translate(" + px(left(f) - lo - slid[f]) + "," + px(by[f]) + ")" })));
+      if (fades) come(one.span);
     }
+    // the late word rises 6px inside its box, which the roll cuts at its edges: it is let out
+    if (fades) box.style.overflow = "visible";
   }
   was.style.visibility = "hidden";
   for (const item of slides){
@@ -7561,7 +7644,7 @@ function sentRoll(was: HTMLElement, now: HTMLElement, length: number){
     Object.assign(one.style, { left:px(to.x - item.set!.x - item.glyph!.x), top:px(to.y - item.set!.y - item.glyph!.y) });
     go(one, [{ transform:"translate(" + px(dx) + "," + px(dy) + ")" }, { transform:"translate(0px,0px)" }]);
   }
-  return { runs, total:length };
+  return { runs, total };
 }
 function sentMotionVisible(node: HTMLElement | null | undefined){
   if (!node || !node.isConnected) return false;
@@ -7748,6 +7831,8 @@ function armSentMotion(el: Partial<CardParts>){
     const stillFlying = [...flights].some(flight => flight.panel === landedPanel);
     if (landedPanel && !stillFlying){
       landedPanel.classList.remove("sentflight");
+      // a bubble waiting for the last words starts the clock of its sign now (sentSign)
+      if (landedPanel.sentMsgs && landedPanel.sentMsgs.some(m => m.late)) sentMarks(landedPanel, landedPanel.sentMsgs, true);
       // An ACK can land during the flight. Its reserved seat never moves, and
       // the word takes its own gentle entrance once the bubble is visible,
       // unless the bubble is waiting to join the one above it, whose word
@@ -8002,7 +8087,7 @@ function armSentMotion(el: Partial<CardParts>){
       // to the other on the same curve and length (sentRoll). a change still
       // going when another comes lands first
       let shown = asTyped ? asTyped.copy : targetCopy;
-      motion.reword = () => {
+      motion.reword = late => {
         if (done) return;
         const clock = flying[0];
         const ms = clock && typeof clock.currentTime === "number" ? Math.max(0, clock.currentTime) : held;
@@ -8022,7 +8107,7 @@ function armSentMotion(el: Partial<CardParts>){
         const copyCut = copy.querySelector(".answclip");
         if (copyCut) copyCut.style.setProperty("--answ-fill", grey);
         incoming.appendChild(copy);
-        const ink = sentRoll(shown, copy, swap.length);
+        const ink = sentRoll(shown, copy, swap.length, late);
         seat.swap = swap;
         end = Math.max(SENT_FLIGHT_MS, Math.ceil(ms + ink.total));
         inked = ink.runs;
@@ -8415,6 +8500,7 @@ function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated
   }
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
+  const first = sentBlank(item);   // pressed before any of its words had come: no bubble yet
   item.text = text;
   item.route = route;
   if (saved !== null) item.saved = saved; else delete item.saved;
@@ -8424,9 +8510,25 @@ function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated
   delete item.held;
   // a send that waited on its files has them in its words now (outboxPage.ready)
   delete item.pend;
-  syncSent(el, el.sentItems!);
+  // the last words of the dictation are in: the bubble takes them as fading words (sentReword) while
+  // it is drawn, and the sign that said they were coming has nothing left to wait for
+  const came = !!item.late;
+  delete item.late;
+  if (came) item.lateIn = true;
+  try { syncSent(el, el.sentItems!); } finally { delete item.lateIn; }
+  if (first) sentArrived(el, item.op);
   draftSave(draftCardOf(el));
   return true;
+}
+// a held send pressed before any of its words had come had no bubble while it waited (the record
+// button's ring turning on was the only sign): the bubble first drawn when they come rises in with
+// the board's own arrival motion (arriveSent, a fade and a rise), as a bubble no flight carries does,
+// rather than standing there at once. op names the message; a bubble it joined, holding others, is
+// left as it is
+function sentArrived(el: Partial<CardParts>, op: string | undefined){
+  if (!op) return;
+  const panel = sentPanels(el).find(one => (one.sentMsgs || []).length === 1 && one.sentMsgs![0].op === op);
+  if (panel && !panel.classList.contains("sentflight")) arriveSent(panel);
 }
 // a held send whose finished message is empty: the bubble is taken away and nothing is sent
 function sentAway(el: Partial<CardParts>, item: SentItem){
@@ -8707,10 +8809,62 @@ function sentTagOf(shown: PanelMessage[]){
 // the panel's one mark, and whether every message in it is still unsaved by the
 // board. live is a panel that was standing before this reading
 function sentMarks(panel: AnsweredPanel, shown: PanelMessage[], live: boolean){
-  const tag = sentTagOf(shown);
+  const tag = sentSign(panel, shown, sentTagOf(shown));
   setMark(panel, tag, live);
   panel.classList.toggle("undelivered", shown.every(sentUndelivered));
-  panel.setAttribute("aria-label", "your messages waiting for a reply" + (tag ? ", " + tag.toLowerCase() : ""));
+  panel.setAttribute("aria-label", "your messages waiting for a reply" +
+    (tag === SENT_SIGN ? ", " + SENT_SIGN_LABEL : tag ? ", " + tag.toLowerCase() : ""));
+}
+
+// ---- the sign for the last words still coming ----------------------------------------
+// a message sent while speech to text still had the last words of the dictation to bring is drawn
+// at the press with the words so far and waits for them (item.held, the phone's op.hold; late on
+// the bubble's message). the wait shows where the mark stands: once the bubble has landed and
+// its words are still missing SENT_SIGN_AFTER_MS later, the sign "Transcribing ..." stands in the
+// slot where Delivered will, coming in as a word does (setMark). once on show it stays at least
+// SENT_SIGN_LEAST_MS, so it never flashes, and it holds until the board has saved the message,
+// when it gives way to Delivered as any mark gives way to the next. a wait shorter than the first
+// shows nothing new. the word is "Transcribing", then a real no-break space, then three dots that
+// stand still: one line on the Mac and on the phone, never wrapped apart
+const SENT_SIGN_WORD = "Transcribing";
+const SENT_SIGN = SENT_SIGN_WORD + "\u00a0...";
+const SENT_SIGN_LABEL = "getting your last words";
+const SENT_SIGN_AFTER_MS = 300;
+const SENT_SIGN_LEAST_MS = 500;
+// the mark a bubble wears now: the sign while it is due or still held, else the board's word (real).
+// it is worked out again when its time comes (signTimer)
+function sentSign(panel: AnsweredPanel, shown: PanelMessage[], real: string){
+  const clear = () => { if (panel.signTimer){ clearTimeout(panel.signTimer); panel.signTimer = 0; } };
+  const again = (ms: number) => {
+    clear();
+    panel.signTimer = setTimeout(() => {
+      panel.signTimer = 0;
+      if (panel.isConnected && panel.sentMsgs) sentMarks(panel, panel.sentMsgs, true);
+    }, Math.max(0, Math.ceil(ms)) + 5) as unknown as number;
+  };
+  const waiting = shown.some(m => m.late);
+  const now = Date.now();
+  if (panel.signAt !== undefined){
+    // on show: kept while the words are coming, for its least time, and while the board has not
+    // saved the message (a message that is not getting through drops it: its row says so)
+    if (waiting) return SENT_SIGN;
+    const left = panel.signAt + SENT_SIGN_LEAST_MS - now;
+    if (left > 0){ again(left); return SENT_SIGN; }
+    if (!real && !shown.some(m => m.badge)) { clear(); return SENT_SIGN; }
+    clear();
+    panel.signAt = undefined;
+    panel.signLand = undefined;
+    return real;
+  }
+  if (!waiting){ clear(); panel.signLand = undefined; return real; }
+  // its clock starts when the bubble is on the seat, not while it flies
+  if (panel.classList.contains("sentflight")) return real;
+  if (panel.signLand === undefined) panel.signLand = now;
+  const wait = panel.signLand + SENT_SIGN_AFTER_MS - now;
+  if (wait > 0){ again(wait); return real; }
+  clear();
+  panel.signAt = now;
+  return SENT_SIGN;
 }
 
 // the press on a badge's arrow or cross. the page says what each does to the
@@ -8858,7 +9012,7 @@ function sentDropPanel(panel: AnsweredPanel){
 // state, the badge, the stage, the sender of each and how it came
 function sentKeyOf(msgs: PanelMessage[]){
   return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m),
-    refsKey(m.refs), sentVia(m), answeredFrom(m), m.pend ? outboxKey(m.pend) : ""]));
+    refsKey(m.refs), sentVia(m), answeredFrom(m), m.pend ? outboxKey(m.pend) : "", m.late ? 1 : 0]));
 }
 function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?: boolean){
   if (!el || !el.sentwrap) return;
@@ -8962,7 +9116,9 @@ function sentRewording(el: Partial<CardParts>, panel: SentBubble){
 // bubble counts as busy until it is itself again (sentBusy), the frame after
 // the change's last, or at once when something lands it first (sentRewording)
 function sentReword(el: Partial<CardParts>, panel: SentBubble, was: SentRewordFrom){
-  if (was.flight){ was.flight.reword!(); return; }
+  // the last words of a dictation that came after the send: they fade in rather than roll (sentRoll)
+  const late = (panel.sentMsgs || []).some(m => m.lateIn);
+  if (was.flight){ was.flight.reword!(late); return; }
   const now = panel.getBoundingClientRect(), s = sentExactScale(panel, now);
   const from = { left:(was.rect.left - now.left) / s.x, top:(was.rect.top - now.top) / s.y,
     width:was.rect.width / s.x, height:was.rect.height / s.y };
@@ -8998,7 +9154,7 @@ function sentReword(el: Partial<CardParts>, panel: SentBubble, was: SentRewordFr
   for (const [part] of hid) part.style.visibility = "hidden";
   panel.style.setProperty("background", "transparent");
   panel.appendChild(layer);
-  const ink = sentRoll(was.copy, copy, length);
+  const ink = sentRoll(was.copy, copy, length, late);
   const timing: KeyframeAnimationOptions = { duration:length, easing:SENT_SWAP_EASE, fill:"both" };
   const runs = [...box.clips, box.ground].map((node, n) =>
     node.animate([{ transform:sentShift(box.layers(from)[n]) }, { transform:sentShift(box.layers(to)[n]) }], timing));
@@ -9032,7 +9188,8 @@ function sentReword(el: Partial<CardParts>, panel: SentBubble, was: SentRewordFr
   // has more places than that can stop a hair short of it: there the time
   // alone never reached the end, and the layer stood over the bubble for good.
   // a run that has finished has ended
-  const clock = runs[0];
+  // the run that lasts longest is the clock: a late word's entrance runs on after the box has eased
+  const clock = ink.total > length ? ink.runs.find(one => one.effect && one.effect.getTiming().duration === ink.total) || runs[0] : runs[0];
   const step = () => {
     raf = 0;
     if (over) return;
@@ -15985,6 +16142,11 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     else if (hooks.tall && e.data.startsWith(run.word + " trail ")){
       const [kind, mods] = e.data.slice(run.word.length + 7).split(" ");
       if (hooks.trail) hooks.trail(kind, mods || "");
+    }
+    // and that it has drawn itself at a new size (MagicBox.pageDoc, PAGE_DRAWN): its window's width and height
+    else if (hooks.sized && e.data.startsWith(run.word + " drawn ")){
+      const [w, h] = e.data.slice(run.word.length + 7).split("x").map(Number);
+      if (hooks.drawn && w > 0 && h > 0) hooks.drawn(w, h);
     }
     else if ((hooks.sized || hooks.tall) && e.data.startsWith(run.word + " ")){
       const tall = Math.ceil(+e.data.slice(run.word.length + 1));
