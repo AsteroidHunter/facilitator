@@ -1046,7 +1046,8 @@ function sentOf(el: CardParts, id: string){
     if (onBoard.has(op.id)) continue;
     // a send whose files are still on their way shows them under its words (answeredPending)
     const pend = op.waitFiles ? outboxOf(op.id) : null;
-    batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
+    batch.push({ text: op.text, ...(op.hold && op.coming && /\S/.test(op.text) ? { late: true } : {}), ...(op.lateIn ? { lateIn: true } : {}),
+      ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
       ...(op.via === "dictation" ? { via: op.via, ...opPlace(op) } : {}), ...(pend ? { pend } : {}) });
   }
@@ -1304,8 +1305,9 @@ function loadOps(){
       renamed = true;
     }
     // a send made at the press while speech to text still had the last words to bring: the listening
-    // is gone with the page, so it goes with the words it holds, the faint ones included
-    if (op.kind === "send") delete op.hold;
+    // is gone with the page, so it goes with the words it holds, the faint ones included (and no
+    // words of its own are coming any more)
+    if (op.kind === "send"){ delete op.hold; delete op.coming; }
     // only the board can call a send not sent. a record marked failed for any
     // other reason, a horizon or a full store under an earlier page, is a send
     // whose outcome is unknown, and an absent receipt does not prove it never
@@ -1955,12 +1957,14 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const files = trayMessage(el, "");
     const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"), files ? files.length + 2 : 0);
     const grey = phoneDictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey, phoneDictation.pending(to));
+    // its own last words are still coming, not only an earlier send's it waits behind
+    const coming = phoneDictation.pending(to);
+    const press = wordsHeldMessage(held, grey, coming);
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const saved = sentCurseFree(press.text);
     const refs = sentRefsFor(saved !== null ? saved : press.text, id);
-    const op = mintOp("send", { box: id, text: press.text, hold: true, ...(saved !== null ? { saved } : {}),
+    const op = mintOp("send", { box: id, text: press.text, hold: true, ...(coming ? { coming: true } : {}), ...(saved !== null ? { saved } : {}),
       ...(refs ? { refs } : {}), ...(press.dictated ? { via: "dictation" as const, ...sentPlaceOf(press.text, saved, press.from) } : {}) });
     if (!op){
       // the store is full: nothing is taken. the words stay in the row, the faint ones and the
@@ -1976,6 +1980,9 @@ function doSend(id: string, opts?: PhoneSendOpts){
     // armed while the row and its faint words still show, played once the bubble stands
     const motion = /\S/.test(press.text) ? armSentMotion(el) : null;
     phoneDictation.wait(to, words => { fillHeldSend(op, held, words, place); });
+    // its bubble says the last words are coming (Transcribing, sentSign), and the record button's
+    // ring stops, the paperclip dimmed until they land: only where a bubble is drawn
+    if (coming && /\S/.test(press.text)) phoneDictation.sentOut(to);
     el.ta.value = "";
     composeTurn(id, el, op);   // a send gives the empty box its next line
     trayTake(el);       // the files that went leave the tray with the words
@@ -2056,6 +2063,10 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
     runOps(laneOf(op));
     return;
   }
+  // its own words were late: drawn at the press, and still coming then (the bubble's sign)
+  const came = !!op.hold && !!op.coming && /\S/.test(op.text);
+  // pressed before any of its words had come: it had no bubble, and the one it gets now rises in
+  const first = !/\S/.test(op.text);
   const saved = sentCurseFree(said.text);
   const refs = sentRefsFor(saved !== null ? saved : said.text, id);
   op.text = said.text;
@@ -2068,9 +2079,14 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
   op.reopen = !stays && boxDone(id);
   if (stays) op.stay = true;
   delete op.hold;
+  delete op.coming;
   saveOps();
+  // the words that came after the send fade in when the bubble draws them (sentReword), as on the
+  // board; the flag is the draw's own, never saved
+  if (came) op.lateIn = true;
   const own = els[id];
-  if (own) drawSent(own, id);
+  try { if (own) drawSent(own, id); } finally { delete op.lateIn; }
+  if (own && first) sentArrived(own, op.id);
   runOps(laneOf(op));
 }
 // why the operations were last woken: the network coming back or the app coming to the
