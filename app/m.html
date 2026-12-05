@@ -582,12 +582,11 @@
     --drawer-ms:.55s;
     --drawer-tap:cubic-bezier(.445,.05,.55,.95);
     --drawer-drag:cubic-bezier(.215,.61,.355,1);
-    /* the row of buttons along the bottom (#dock), laid where iOS 26 draws the
-       bar a paired keyboard brings up: a 48px pill whose foot is 10px off the
-       screen's bottom edge, 16px in from each side, 20px on the two widest
-       phones. --dock-band is the whole band that bar takes from the page, the
-       pill and the 10px over and under it, and the card's foot stands on it. the
-       figures are full size; the page keeps --rest of them */
+    /* the row of buttons along the bottom (#dock), in the band iOS 26 gives the
+       bar a paired keyboard brings up, 16px in from each side, 20px on the two
+       widest phones. its own sizes are shares of the screen's width (--sw,
+       below). --dock-band is the band it takes from the page, the row and the
+       room over and under it, and the card's foot stands on it */
   }
   /* the board's own measures, as lengths in --u, one pixel of the page. on the
      page and the project list, which stand at --rest of full size, --u is
@@ -599,10 +598,21 @@
     --pad-x:calc(18 * var(--u));
     --sp-xs:calc(4 * var(--u)); --sp-s:calc(8 * var(--u)); --sp-x:calc(10 * var(--u));
     --titleair:calc(var(--pad-x)*2/3);
-    --dock-k:.93;   /* the buttons stand at this share of the old 48 unit size; the band stays 68 units, the row centred in it */
-    --dock-h:calc(48 * var(--dock-k) * var(--u)); --dock-foot:calc((68 - 48 * var(--dock-k)) / 2 * var(--u));
-    --dock-side:calc(16 * var(--u)); --dock-gap:calc(8 * var(--u));
-    --dock-band:calc(var(--dock-h) + 2 * var(--dock-foot));
+    /* the row's sizes are shares of the screen's width (--sw, the width of a phone, held at the widest phone's, 440), so
+       they hold on every phone: the circles and the capsule 12.8%, the gap 2%, the row 4% up from the screen's
+       foot and 2.65% under the card, the icons 49.5% of a circle, the capsule's words 33.5% of its height.
+       --dock-g is the page's own foot off the screen's. the row's foot (--dock-foot) is worked back from its
+       4% with the half of --dock-g and the 1px the page's rule below takes off, and --dock-band, the band the
+       card's foot stands on, is the row, its 4% and 2.65% and that 1px, less --dock-g */
+    --sw:min(100vw, 440px);
+    --dock-h:calc(var(--sw) * .128); --dock-gap:calc(var(--sw) * .02);
+    --dock-g:calc(var(--sink) / 2 * var(--shell-h, 100vh));
+    --dock-bot:calc(var(--sw) * .04); --dock-above:calc(var(--sw) * .0265);
+    --dock-foot:calc(var(--dock-bot) - var(--dock-g) / 2 - .5px);
+    --dock-ramp:calc(var(--dock-above) * .76);   /* the depth the bed's top edge fades over */
+    --dock-icon:calc(var(--dock-h) * .495); --dock-text:calc(var(--dock-h) * .335);
+    --dock-side:calc(16 * var(--u));
+    --dock-band:calc(var(--dock-bot) + var(--dock-h) + var(--dock-above) - var(--dock-g) - 1px);
   }
   @media (min-width:420px){ :root, #page, #projmenu{--dock-side:calc(20 * var(--u))} }
   /* the search Command + F opens is the Mac board's own (card-tokens.css), set apart on this page by
@@ -879,17 +889,17 @@
     content:""; top:0; bottom:0;
     -webkit-mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
-      rgba(0,0,0,.35) calc(var(--dock-foot)*.38),
-      rgba(0,0,0,.80) calc(var(--dock-foot)*.72),
-      rgba(0,0,0,1) var(--dock-foot));
+      rgba(0,0,0,.35) calc(var(--dock-ramp)*.38),
+      rgba(0,0,0,.80) calc(var(--dock-ramp)*.72),
+      rgba(0,0,0,1) var(--dock-ramp));
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
-      rgba(0,0,0,.35) calc(var(--dock-foot)*.38),
-      rgba(0,0,0,.80) calc(var(--dock-foot)*.72),
-      rgba(0,0,0,1) var(--dock-foot));
+      rgba(0,0,0,.35) calc(var(--dock-ramp)*.38),
+      rgba(0,0,0,.80) calc(var(--dock-ramp)*.72),
+      rgba(0,0,0,1) var(--dock-ramp));
   }
   #dockbed > i{
-    bottom:calc(100% - var(--dock-foot)); height:calc(var(--bed-air) + var(--bed-fade));
+    bottom:calc(100% - var(--dock-ramp)); height:calc(var(--bed-air) + var(--bed-fade));
     -webkit-mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,.35) calc(var(--bed-fade)*.38),
@@ -900,7 +910,7 @@
       rgba(0,0,0,.35) calc(var(--bed-fade)*.38),
       rgba(0,0,0,.80) calc(var(--bed-fade)*.72),
       rgba(0,0,0,1) var(--bed-fade));
-    transform:translateY(calc(var(--bed-air) + var(--bed-fade) - var(--dock-foot)));
+    transform:translateY(calc(var(--bed-air) + var(--bed-fade) - var(--dock-ramp)));
     transition:transform var(--bed-ms) ease-in calc(var(--drawer-ms) - var(--bed-ms));
   }
   body.listout #dockbed > i{transform:none; transition:transform var(--bed-ms) ease-out}
@@ -964,14 +974,14 @@
   #dock .dockbtn.pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
     transition:transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
   /* the open project's name, or Home, centred, cut short with an ellipsis. its
-     words and side room shrink with the button, at --dock-k of the old 15 and 16 */
-  #dock #projbtn{flex:1 1 auto; min-width:0; padding:0 calc(16 * var(--dock-k) * var(--u));
-    font:500 calc(15 * var(--dock-k) * var(--u))/1.2 var(--sans)}
+     words are --dock-text, 33.5% of the capsule's height, and its side room 16 of their 15 */
+  #dock #projbtn{flex:1 1 auto; min-width:0; padding:0 calc(var(--dock-text) * 16 / 15);
+    font:500 var(--dock-text)/1.2 var(--sans)}
   #projname{flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   /* while Home is up the capsule reads Home with the board's house before the
-     word, an icon in a label: as tall as the text, in its colour, and 6 units
-     from the word, both at --dock-k. the house is hidden over a project's name */
-  #dock #projico{display:none; flex:none; width:calc(15 * var(--dock-k) * var(--u)); height:calc(15 * var(--dock-k) * var(--u)); margin-right:calc(6 * var(--dock-k) * var(--u))}
+     word, an icon in a label: as tall as the text, in its colour, and 6 of the
+     text's 15 from the word. the house is hidden over a project's name */
+  #dock #projico{display:none; flex:none; width:var(--dock-text); height:var(--dock-text); margin-right:calc(var(--dock-text) * 6 / 15)}
   body.home #dock #projico{display:block}
   /* the capsule's press keeps its own whiter face and the grow and settle a
      tap on it has always shown, and lets go over the same .5s. a finger held on
@@ -1085,12 +1095,13 @@
      the middle of the screen, and as wide as the wider of the two lines, so the
      pair of them stand in the middle of it however long the second is */
   #serverdown .retry{height:0; overflow:visible; white-space:nowrap}
-  /* the card spinner's mark, turn and fade (card-tokens.css .cardspin, and
-     Home's refresh marker), written out because this screen has no sheet */
+  /* the card spinner's mark, frames and fade (card-tokens.css .cardspin, and the update
+     panel's .up-spin): its four frames one after another, here 200ms each, so a whole
+     turn is downRetry's TURN_MS. written out because this screen has no sheet */
   #serverdown .spin{opacity:0}
   #serverdown .spin::before{content:"|"; display:block; font:600 1em/1em var(--mono); text-align:center;
-    animation:downturn .8s steps(4) infinite}
-  @keyframes downturn{to{transform:rotate(180deg)}}
+    animation:downturn .8s steps(1) infinite}
+  @keyframes downturn{0%{content:"|"} 25%{content:"/"} 50%{content:"-"} 75%{content:"\\"}}
   #serverdown .in, #serverdown .spin{transition:opacity .26s cubic-bezier(.42,.06,.38,1)}
   #serverdown .trying .in{opacity:0}
   #serverdown .trying .spin{opacity:1}
@@ -1797,11 +1808,11 @@
   /* the marks the page draws, sized in --u like everything else. their markup
      carries real-pixel sizes, which these rules override. only a button's own icon
      (> svg): the Settings gear, drawn in the squid's box, keeps its --gear-ink size */
-  #dock .dockbtn:not(#projbtn) > svg{width:calc(22 * var(--dock-k) * var(--u)); height:calc(22 * var(--dock-k) * var(--u))}
+  #dock .dockbtn:not(#projbtn) > svg{width:var(--dock-icon); height:var(--dock-icon)}
   /* Embedded from assets/squid-logo-grid.txt by tools/squid-logo/build_logo.py: the squid's
      own bounds drawn at 123 by 120, flat colours. Enough pixels for the 30-unit mark at 3x. */
-  #dock #setbtn{--gear-ink:calc(14.57 * var(--dock-k) * var(--u))}   /* the gear's drawn width: the 14.3 (on a 375 wide screen) the round buttons' icons beside it are drawn at */
-  #dock .squidmark{display:block; height:calc(30 * var(--dock-k) * var(--u)); aspect-ratio:123 / 120; overflow:hidden; flex:none}
+  #dock #setbtn{--gear-ink:calc(var(--dock-icon) * 14.57 / 22)}   /* the gear's drawn width: the 15.7 (on a 375 wide screen) the round buttons' icons beside it are drawn at */
+  #dock .squidmark{display:block; height:calc(var(--dock-icon) * 30 / 22); aspect-ratio:123 / 120; overflow:hidden; flex:none}
   #dock .squidmark img{display:block; width:100%; height:100%}
   .projrow svg{width:calc(15 * var(--u)); height:calc(15 * var(--u))}
   .projrow .pcheck{width:calc(16 * var(--u)); height:calc(16 * var(--u))}
@@ -9631,12 +9642,10 @@ function syncDock(obstructed, lifting, inset){
   placeDock();
 }
 function placeDock(){
-  // the band is the row's height, its foot twice over and the page's own foot, read once
-  // (the row steps down by half the page's foot less the card's 1px, so the foot twice over is
-  // what it is there plus the page's foot less that 1px)
+  // the band is the bed's own band (the row, its room over and under it) and the page's own foot, read once
   if (!dockBand){
     const foot = parseFloat(getComputedStyle(page).bottom) || 0;
-    dockBand = dockEl.offsetHeight + 2 * (parseFloat(getComputedStyle(dockEl).bottom) || 0) + (foot - 1) + foot;
+    dockBand = document.getElementById("dockbed").offsetHeight + foot;
   }
   const rise = dockAway && dockHidden ? Math.max(0, Math.round(dockInset - dockBand)) : 0;
   if (rise === dockRise) return;
