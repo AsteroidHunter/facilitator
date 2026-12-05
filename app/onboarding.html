@@ -214,9 +214,10 @@
 
   /* the card's own top bar, as the board's reads it (index.html): the close cross, the
      defer chip, the cloud and the sun from its left edge, the reply history at its right
-     end, and the one gap between the marks the board's own rules hold (--gap-ink) */
+     end, and the one gap between the marks the board's own rules hold (--gap-ink), and the
+     corner a hovered or pressed square wears (--bar-corner, the board's reasons) */
   :root{
-    --bar-sq:24px;
+    --bar-sq:24px; --bar-corner:calc(var(--card-corner) * 24 / 28);
     --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px;
     --histpos-room:2px; --pathline-h:15px;
   }
@@ -251,7 +252,7 @@
     transition:opacity .26s var(--gentle), transform .26s var(--gentle), visibility 0s;
   }
   body.focus .box.sel .histbtn{
-    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
+    flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--bar-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer;
   }
   body.focus .box.sel .histbtn:hover,
@@ -266,7 +267,7 @@
   /* the four chips */
   body.focus .box.sel .xbtn{
     grid-area:cross; position:relative; top:auto; right:auto; left:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--bar-corner);
     background:var(--card); font-size:0; padding:0; border:none;
   }
   body.focus .box.sel .xbtn::before, body.focus .box.sel .xbtn::after{
@@ -278,7 +279,7 @@
   body.focus .box.sel .xbtn:hover{background:color-mix(in srgb, #000 var(--press), var(--card))}
   body.focus .box.sel .arcbtn, body.focus .box.sel .sunbtn, body.focus .box.sel .dockbtn{
     position:relative; top:auto; right:auto;
-    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--card-corner);
+    width:var(--bar-sq); height:var(--bar-sq); border-radius:var(--bar-corner);
     background:var(--card); color:var(--bar-ink); border:none; padding:0;
     display:inline-flex; align-items:center; justify-content:center;
   }
