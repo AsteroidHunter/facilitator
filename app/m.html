@@ -1303,7 +1303,7 @@
      arrow's drawn edge as far from the right edge as the cross's drawn edge stands
      from the left, and that is --edge-share (3.5%) of the card's width, --bar-w
      below (the bar is the card's width, so a share of it) */
-  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u))}
+  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u)); --bar-corner:calc(var(--bar-sq) / 4)}
   /* the bar is a grid of five columns, the four chips (cross, moon, cloud, sun) and
      then the history control, so the working spinner can stand in its own section's
      cell and share its centre by construction. the last column takes the room that is
@@ -1328,7 +1328,7 @@
     font:calc(11.5 * var(--u)) var(--mono); color:var(--sub); white-space:nowrap; visibility:hidden}
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
-  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
+  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--bar-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer}
   .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
   .histbtn:disabled{opacity:.4}
@@ -1344,7 +1344,7 @@
      shared card-logic.js, where the small cards size the same glyph by them,
      and the moon's are not written at all */
   .sunbtn, .dockbtn, .arcbtn, .xbtn{
-    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--card-corner);
+    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--bar-corner);
     background:var(--card); color:var(--bar-ink); position:relative; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center;
   }

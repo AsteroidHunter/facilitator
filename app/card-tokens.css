@@ -76,9 +76,9 @@
      its top and bottom rows (the cross, the chips, the arrows, the paperclip, the
      send square): one value, so a seat's corner is the card's own corner. the phone
      page draws it again at its own size, --card-round times --rest, like every other
-     length there. the desktop's top row squares are 24px, where the full corner
-     would draw a circle, so they wear it at the phone square's share (--bar-corner,
-     index.html) */
+     length there. the top row's squares (24px on the desktop, 28 units on the phone)
+     are too small for the full corner, which would draw a circle, so they wear a
+     quarter of their own side (--bar-corner, index.html and m.html) */
   --card-corner:var(--card-round);
   --bar-ink:#3E372E; --seen-ink:#635B4F;
   --sheet:0 0px 20px 0px rgba(0,0,0,.14);

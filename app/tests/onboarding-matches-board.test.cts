@@ -21,9 +21,9 @@ test("every seat on the card's rows wears the card's own corner, not the 4px inn
   assert.doesNotMatch(OB, /border-radius:var\(--sq\)/);
   assert.match(OB, /\.sendbtn\{[^}]*border-radius:var\(--card-corner\) !important/);
   assert.equal((OB.match(/border-radius:var\(--card-corner\)/g) || []).length >= 3, true);
-  // the top row's squares (the arrows, the cross and the chips) wear it at the board's share, so a
-  // hovered square is the board's rounded square and not a circle
-  const share = /--bar-corner:calc\(var\(--card-corner\) \* 24 \/ 28\);/;
+  // the top row's squares (the arrows, the cross and the chips) wear a quarter of their own side, so a
+  // hovered square is a square with softened corners and not a near circle
+  const share = /--bar-corner:calc\(var\(--bar-sq\) \/ 4\);/;
   assert.match(BOARD, share);
   assert.match(OB, share);
   assert.equal((OB.match(/border-radius:var\(--bar-corner\)/g) || []).length, 3);
