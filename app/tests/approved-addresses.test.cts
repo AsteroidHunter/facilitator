@@ -141,7 +141,7 @@ test("a list the board did not take goes back with a word, and show draws what t
   assert.deepEqual(plain(page.names()), []);
 });
 
-test("the row stands alone in its own Experimental section, above Bin on the Mac and after Improvements on the phone", () => {
+test("the row leads its own Experimental section, above Bin on the Mac and after Improvements on the phone", () => {
   assert.equal(isSetting("approvedaddresses"), true);
   const sections = (page: string) => [...page.matchAll(/<div data-section="([^"]+)" data-label="([^"]+)">/g)]
     .map((m, i, all) => ({ id: m[1], label: m[2], html: page.slice(m.index, i + 1 < all.length ? all[i + 1].index : undefined) }));
@@ -152,7 +152,10 @@ test("the row stands alone in its own Experimental section, above Bin on the Mac
     assert.equal(found[at].label, "Experimental", name);
     assert.deepEqual([found[at - 1].id, found[at + 1].id], [after, before], name);
     const experimental = found[at].html;
-    assert.equal([...experimental.matchAll(/<div class="setrow[^"]*"/g)].length, 1, name + ": Experimental holds more than the one row");
+    // its rows: this one, then "Credit Facilitator on commits" (coauthor-switch.test.cts)
+    const rows = [...experimental.matchAll(/<div class="setrow[^"]*"/g)];
+    assert.equal(rows.length, 2, name + ": Experimental holds more than its two rows");
+    assert.match(rows[0][0], /setapproved/, name + ": Approved addresses is not the first row");
     assert.match(experimental, /<span>Approved addresses<\/span>/, name);
     assert.match(experimental, /<small class="sethelp">Private https sites the box may show, like ones on your tailnet\.<\/small>/, name);
     assert.match(experimental, /placeholder="https:\/\/bob\.ts\.net"/, name);

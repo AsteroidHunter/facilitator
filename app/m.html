@@ -1298,12 +1298,14 @@
      the spinner's own size). --bar-gap is the gap between neighbouring
      squares, its own value and never worked out from the square: with the squares
      it makes one step from each seat to the next, and card-tokens.css turns that
-     step into --gap-ink, the one gap between the drawn edges of neighbouring marks.
+     step into --gap-ink, the one gap between the seen edges of neighbouring marks
+     (5.34 for the reasons the desktop's 5.83px has, index.html). --bar-corner is
+     the corner a pressed square wears, a quarter of its side, as on the desktop.
      the bar's right padding is --hist-edge (card-tokens.css), which stands the up
      arrow's drawn edge as far from the right edge as the cross's drawn edge stands
      from the left, and that is --edge-share (3.5%) of the card's width, --bar-w
      below (the bar is the card's width, so a share of it) */
-  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u))}
+  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.34 * var(--u)); --bar-corner:calc(var(--bar-sq) / 4)}
   /* the bar is a grid of five columns, the four chips (cross, moon, cloud, sun) and
      then the history control, so the working spinner can stand in its own section's
      cell and share its centre by construction. the last column takes the room that is
@@ -1317,7 +1319,7 @@
     column-gap:0;
     --gap-ink:calc(var(--bar-sq) + var(--bar-gap) + var(--clock-k) * var(--mark-u));
     height:var(--cardbar-h);
-    padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
+    padding:0 var(--hist-edge) 0 var(--pad-l);
     background:var(--card);
     /* no line under the bar (20261202: the card is a clean sheet) */
   }
@@ -1328,7 +1330,7 @@
     font:calc(11.5 * var(--u)) var(--mono); color:var(--sub); white-space:nowrap; visibility:hidden}
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
-  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--card-corner);
+  .histbtn{flex:none; width:var(--hist-cell); height:var(--hist-cell); padding:0; border:none; border-radius:var(--bar-corner);
     background:var(--card); color:var(--bar-ink); display:grid; place-items:center; cursor:pointer}
   .histbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
   .histbtn:disabled{opacity:.4}
@@ -1344,7 +1346,7 @@
      shared card-logic.js, where the small cards size the same glyph by them,
      and the moon's are not written at all */
   .sunbtn, .dockbtn, .arcbtn, .xbtn{
-    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--card-corner);
+    width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--bar-corner);
     background:var(--card); color:var(--bar-ink); position:relative; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center;
   }
@@ -2825,6 +2827,11 @@ for (const type of ["gesturestart", "gesturechange"])
             <input type="text" id="setapprovedin" class="setfield" placeholder="https://bob.ts.net" inputmode="url" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
             <button type="button" id="setapprovedadd" class="sp-btn">Add</button>
           </div>
+        </div>
+        <div class="setrow">
+          <label class="setlabel" for="setcoauthor"><span>Credit Facilitator on commits</span>
+            <small class="sethelp">New commits your agents make name facilitator.build as co-author. Nothing is added to your project files.</small></label>
+          <input type="checkbox" role="switch" id="setcoauthor" checked>
         </div>
       </div>
       <div data-section="diagnostics" data-label="Diagnostics">
@@ -10758,6 +10765,29 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
       .then(answer => ({ line: updateLookLine(answer) })),
   });
   document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", () => { updateNow.reset(); read(); });
+  read();
+}
+// whether the operator's agents put the facilitator.build co-author line on their new commits (coauthor.py of the
+// operator): the board's coauthor setting, "0" when off, like the usage switch above, read from the board when the
+// page starts and again when the Experimental section opens, and a flip goes straight back to the board; one the
+// board does not take flips back
+{
+  const credit = document.getElementById("setcoauthor");
+  let asked = 0;
+  const shown = answer => { if (answer && answer.values) credit.checked = answer.values.coauthor !== "0"; };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  credit.addEventListener("change", () => {
+    const on = credit.checked, mine = ++asked;
+    fetch("/settings", { method: "POST", body: JSON.stringify({ coauthor: on ? null : "0" }) })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(answer => { if (mine === asked) shown(answer); },
+            () => { if (mine === asked) credit.checked = !on; });
+  });
+  document.querySelector('#setpage .sp-item[data-section="experimental"]')?.addEventListener("click", read);
   read();
 }
 // the daily usage counts: the one switch here that is the board's setting and
