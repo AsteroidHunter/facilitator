@@ -60,11 +60,10 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .hidden{display:none!important}
 
 /* ======================= the landing page ======================= */
-#design{position:relative; width:100%; min-height:100vh; background:#fff; color:var(--ink); font-family:var(--sf)}
-.pg{min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:64px 0; font-family:var(--sf)}
-/* from 700px wide up the logo, card, button and link stand as one block in the middle of the window, as far from the top as from the foot,
-   and the same 64px at both ends once the window is too short for it; the phone layout below 700px starts at the top as it always did */
-@media (min-width:700px){.pg{justify-content:center}}
+#design{position:relative; width:100%; min-height:100vh; min-height:100dvh; background:#fff; color:var(--ink); font-family:var(--sf)}
+.pg{min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px 0; font-family:var(--sf)}
+/* the logo, card, button and link stand as one block in the middle of every screen, phone included (dvh = the part Safari shows), as far from the top as from the foot;
+   only a screen too short for the block scrolls, with the same 16px at both ends */
 .ident{display:flex; align-items:center; gap:12px; margin:0 0 30px; flex:none}
 .ident img{display:block; width:56px; height:56px; image-rendering:auto}
 .ident b{display:block; font:700 24px/1.1 var(--sf); letter-spacing:-.01em}
@@ -225,7 +224,6 @@ body.solo .veil{position:fixed}
 .cta-wrap, .gh{--cg:25.92px}
 .cta{--bw:267.84px; --bh:41.04px; --bt:15.6px}
 @media (max-width:699.98px){
-  .pg{padding-top:22px; padding-bottom:36px}
   .ident{margin-bottom:18px; gap:10px}
   .ident img{width:46px; height:46px}
   .ident b{font-size:21px}
