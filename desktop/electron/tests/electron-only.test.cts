@@ -261,6 +261,7 @@ test("4.16: Close in full screen, ten times: the window leaves full screen and h
     try {
       const began = Date.now();
       app = await h.launchApp(info);
+      await h.muteBoard(app);
       const board = await h.boardPage(app, info.origin, 60000);
       await h.usable(info, "launch", began, 60000);
       const pid = app.process().pid;
@@ -279,6 +280,7 @@ test("4.16: Close in full screen, ten times: the window leaves full screen and h
 
       for (let n = 1; n <= CLOSES; n++) {
         let since = h.logLines(info).length;
+        await h.startTimeline(app);
         const closed = await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
         // a second press while the window is still leaving full screen does nothing more
         await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
@@ -288,7 +290,8 @@ test("4.16: Close in full screen, ten times: the window leaves full screen and h
         await h.sleep(700);
         const listed = h.windowsOnScreen(pid);
         const record: any = { n, hiddenMs: Date.parse(hidden.ts) - closed.t, facts, onScreen: listed,
-                         lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen") };
+                         lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen"),
+                         timeline: await h.takeTimeline(app) };
         out.closes.push(record);
         assert.ok(record.hiddenMs <= 3000, `close ${n}: hidden after ${record.hiddenMs} ms`);
         assert.equal(facts.fullScreen, false, `close ${n}`);
@@ -325,6 +328,15 @@ test("4.16: Close in full screen, ten times: the window leaves full screen and h
       assert.equal(out.draft, draft);
       await h.capture(app, path.join(shots, "4.16-after-reopen.png"));
       await h.setFullScreen(app, info, false);
+      // the last read before the quit, with the window closed: a picture any close left stays
+      // until the app quits, so this read catches one whose own read came too early
+      const since = h.logLines(info).length;
+      await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
+      await h.waitForLog(info, l => l.kind === "window" && l.event === "hidden", 5000, since);
+      await h.sleep(700);
+      out.lastRead = h.windowsOnScreen(pid);
+      assert.deepEqual(out.lastRead.windows, [], "the Mac lists a window of the app on the screen before the quit: " +
+                       JSON.stringify(out.lastRead.all));
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "electron-only-4.16");
