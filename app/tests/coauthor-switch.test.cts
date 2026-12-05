@@ -1,5 +1,5 @@
-// The co-author switch: Settings, General, "Credit Facilitator on commits", on by default, on the Mac's page and in
-// the phone's drawer. It is the board's coauthor setting ("0" when off), kept like the usage counts switch, refused to
+// The co-author switch: Settings, Experimental, "Credit Facilitator on commits", on by default, on the Mac's page and
+// in the phone's drawer. It is the board's coauthor setting ("0" when off), kept like the usage counts switch, refused to
 // an agent, and sent to the operators in each poll (coauthor.py in agent_operator keeps the line off the commits of
 // the agents it starts when it says 0). Static: the pages, the server and the operator are read as text.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -19,19 +19,19 @@ const SETTINGS_DOC = readFileSync(path.join(ROOT, "..", "docs", "settings.md"), 
 
 const ROW = /<div class="setrow">\s*<label class="setlabel" for="setcoauthor"><span>Credit Facilitator on commits<\/span>\s*<small class="sethelp">New commits your agents make name facilitator\.build as co-author\. Nothing is added to your project files\.<\/small><\/label>\s*<input type="checkbox" role="switch" id="setcoauthor" checked>\s*<\/div>/;
 
-function general(page: string) {
-  const at = page.indexOf('data-section="general"');
-  return page.slice(at, page.indexOf('data-section="profile"', at));
+function section(page: string, id: string) {
+  const at = page.indexOf(`<div data-section="${id}"`);
+  return page.slice(at, page.indexOf("<div data-section=", at + 1));
 }
 
 for (const [name, page] of [["Mac", MAC], ["phone", PHONE]] as const) {
-  test(`the ${name} settings hold the switch in General, on, between the updates row and Version`, () => {
-    const section = general(page);
-    assert.match(section, ROW);
-    assert.ok(section.indexOf('id="setupdates"') < section.indexOf('id="setcoauthor"'));
-    assert.ok(section.indexOf('id="setcoauthor"') < section.indexOf('id="setcheckrow"'));
+  test(`the ${name} settings hold the switch in Experimental, on, after Approved addresses, and General does not`, () => {
+    const experimental = section(page, "experimental");
+    assert.match(experimental, ROW);
+    assert.ok(experimental.indexOf('id="setapprovedadd"') < experimental.indexOf('id="setcoauthor"'));
     assert.equal(page.split('id="setcoauthor"').length, 2, "the switch stands more than once");
-    assert.doesNotMatch(section, /#432BFF|—/);
+    assert.doesNotMatch(section(page, "general"), /setcoauthor/);
+    assert.doesNotMatch(experimental, /#432BFF|—/);
   });
 }
 
@@ -42,6 +42,8 @@ test("the setting is one of the board's, on the Mac page and the phone's drawer 
   assert.match(MAC, /settingsStore\.setItem\("coauthor", "0"\)/);
   assert.match(PHONE, /answer\.values\.coauthor !== "0"/);
   assert.match(PHONE, /JSON\.stringify\(\{ coauthor: on \? null : "0" \}\)/);
+  // the phone reads it again when Experimental opens
+  assert.match(PHONE, /const credit = [^]*?sp-item\[data-section="experimental"\]'\)\?\.addEventListener\("click", read\);/);
 });
 
 test("the server keeps it, refuses an agent's change and sends it in every poll, to this Mac's operator and each server's", () => {

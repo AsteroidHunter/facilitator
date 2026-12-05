@@ -2685,11 +2685,6 @@ for (const type of ["gesturestart", "gesturechange"])
             <small class="sethelp">Once a day. Facilitator asks before it updates.</small></label>
           <input type="checkbox" role="switch" id="setupdates" checked>
         </div>
-        <div class="setrow">
-          <label class="setlabel" for="setcoauthor"><span>Credit Facilitator on commits</span>
-            <small class="sethelp">New commits your agents make name facilitator.build as co-author. Nothing is added to your project files.</small></label>
-          <input type="checkbox" role="switch" id="setcoauthor" checked>
-        </div>
         <div class="setrow setcheckrow" id="setcheckrow">
           <div class="setlabel"><span>Version</span>
             <small id="setversion" class="sethelp"></small>
@@ -2830,6 +2825,11 @@ for (const type of ["gesturestart", "gesturechange"])
             <input type="text" id="setapprovedin" class="setfield" placeholder="https://bob.ts.net" inputmode="url" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
             <button type="button" id="setapprovedadd" class="sp-btn">Add</button>
           </div>
+        </div>
+        <div class="setrow">
+          <label class="setlabel" for="setcoauthor"><span>Credit Facilitator on commits</span>
+            <small class="sethelp">New commits your agents make name facilitator.build as co-author. Nothing is added to your project files.</small></label>
+          <input type="checkbox" role="switch" id="setcoauthor" checked>
         </div>
       </div>
       <div data-section="diagnostics" data-label="Diagnostics">
@@ -10767,8 +10767,8 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
 }
 // whether the operator's agents put the facilitator.build co-author line on their new commits (coauthor.py of the
 // operator): the board's coauthor setting, "0" when off, like the usage switch above, read from the board when the
-// page starts and again when the General section opens, and a flip goes straight back to the board; one the board
-// does not take flips back
+// page starts and again when the Experimental section opens, and a flip goes straight back to the board; one the
+// board does not take flips back
 {
   const credit = document.getElementById("setcoauthor");
   let asked = 0;
@@ -10785,7 +10785,7 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
       .then(answer => { if (mine === asked) shown(answer); },
             () => { if (mine === asked) credit.checked = !on; });
   });
-  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", read);
+  document.querySelector('#setpage .sp-item[data-section="experimental"]')?.addEventListener("click", read);
   read();
 }
 // the daily usage counts: the one switch here that is the board's setting and

@@ -7878,8 +7878,8 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
 }
 // whether the operator's agents put the facilitator.build co-author line on their new commits (coauthor.py of the
 // operator): the board's coauthor setting, "0" when off, like the usage switch above, read from the board when the
-// page starts and again when the General section opens, and a flip goes straight back to the board; one the board
-// does not take flips back
+// page starts and again when the Experimental section opens, and a flip goes straight back to the board; one the
+// board does not take flips back
 {
   const credit = document.getElementById<HTMLInputElement>("setcoauthor")!;
   let asked = 0;
@@ -7896,7 +7896,7 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
       .then(answer => { if (mine === asked) shown(answer); },
             () => { if (mine === asked) credit.checked = !on; });
   });
-  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", read);
+  document.querySelector('#setpage .sp-item[data-section="experimental"]')?.addEventListener("click", read);
   read();
 }
 // the daily usage counts: the one switch here that is the board's setting and

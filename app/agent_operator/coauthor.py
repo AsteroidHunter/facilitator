@@ -1,6 +1,6 @@
 """The facilitator.build co-author line on the commits the operator's agents make.
 
-Settings > General > the co-author switch (the board's coauthor setting, on
+Settings > Experimental > the co-author switch (the board's coauthor setting, on
 unless it says "0", sent in each poll as coauthor, 1 or 0) decides whether a
 new commit an agent the operator started makes in a person's project ends with
 
