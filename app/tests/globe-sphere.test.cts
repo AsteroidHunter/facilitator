@@ -427,9 +427,10 @@ interface Message { canvas?: { transferred: unknown }; land?: string; look?: { s
 // a document, a worker and the observers just real enough for the script after the curtain
 // to run on, with everything it does kept: the canvases it makes, the thread it starts, the
 // frames it asks for and what it tells the thread
-function standIn(options: { offscreen?: boolean; workers?: boolean; handOver?: boolean; blind?: boolean } = {}) {
-  const { offscreen = true, workers = true, handOver = true, blind = false } = options;
-  let clock = 0;
+function standIn(options: { offscreen?: boolean; workers?: boolean; handOver?: boolean; blind?: boolean; startAt?: number } = {}) {
+  const { offscreen = true, workers = true, handOver = true, blind = false, startAt = 0 } = options;
+  // the page's clock (performance.timeOrigin + performance.now()), in ms, from where the page starts
+  let clock = startAt;
   const asked: (() => void)[] = [];
   const watchers: { kind: string; call: () => void; target: unknown }[] = [];
   class Pen2D {
@@ -601,6 +602,25 @@ test("the ball turns on the script's clock: in black while the board answers, st
   assert.ok(page.asked.length >= 1, "the page did not turn the ball again");
   assert.equal(pen.strokes.at(-1), "rgb(0, 0, 0)");
   assert.equal((page.made[0].sent.at(-1) as Message).turn!.running, true);
+});
+
+test("every globe faces the same way at the same moment, however long after another its page started: the turn starts where the clock puts it", () => {
+  // the Mac app's start page loads first and the board page under it seconds later, and the one takes over from the other:
+  // the turn each hands its drawing is the same at every moment after both have started, so the face goes on without a jump
+  const TURN = 5200, start = 1_764_950_000_000;
+  const first = standIn({ startAt: start }), later = standIn({ startAt: start + 3700 });
+  const facing = (page: ReturnType<typeof standIn>, ms: number) => {
+    const t = page.told().turn!;
+    return ((t.progress! + (ms - t.at) / t.duration!) % 1 + 1) % 1;
+  };
+  // to within the float rounding of a clock read in ms since 1970: a millionth of a turn, about 5 microseconds
+  for (const ms of [start + 3700, start + 9000, start + 250_123]) {
+    const apart = Math.abs(facing(first, ms) - facing(later, ms));
+    assert.ok(Math.min(apart, 1 - apart) < 1e-6, `the two globes face ${apart.toFixed(4)} of a turn apart at ${ms - start} ms`);
+  }
+  // and where the clock puts it: the share of a turn the clock is into
+  assert.ok(Math.abs(first.told().turn!.progress! - (start / TURN) % 1) < 1e-6, "the turn does not start where the clock puts it");
+  assert.equal(first.told().turn!.at, start);
 });
 
 test("it ends with the curtain: the thread, the canvases and the circle's change are all taken away", () => {

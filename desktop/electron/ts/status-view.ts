@@ -10,9 +10,10 @@
 // can carry a report, which the page's "Report to developer" sends from the app itself
 // (failure-report.js): the page asks to see it and to send it, and the report is the one
 // shown with the error, never one from the page.
-// the first-open setup screen is below this view once the board starts after it (raise(), so
-// that the globe is what the window shows), and an error is told to the window (onError)
-// once its page has loaded, so that the setup screen can go and the error is seen
+// the first-open setup screen is laid over this view: it fades in over the globe, and out
+// again over it once the board starts after the setup, staying, clear, until the board's
+// page has drawn; an error is told to the window (onError) once its page has loaded, so
+// that the setup screen can go and the error is seen
 const path: typeof import("node:path") = require("node:path");
 const { WebContentsView, app, ipcMain }: typeof import("electron") = require("electron");
 const { PAPER }: import("./pure/window-options").Api = require("./pure/window-options");
@@ -99,13 +100,6 @@ class StatusView {
     const loaded = this.view.webContents.loadFile(PAGE, { query }).catch(() => {});
     if (state === "error") loaded.then(() => this.onError());
     return loaded;
-  }
-
-  // over every other view of the window: the globe is what the person sees while the board starts after the
-  // first-open setup, whose screen stays below it (the setup screen's own end, release(), takes it away)
-  raise() {
-    if (!this.view || this.win.isDestroyed()) return;
-    try { this.win.contentView.addChildView(this.view); } catch (e) { /* the window is gone */ }
   }
 
   hide() {

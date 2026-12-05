@@ -132,7 +132,7 @@ test("a board the setup moved in asks for home at its first page, and the pages 
     const pages: string[] = [];
     const c = vm.createContext({
       origin: "http://127.0.0.1:8877", homeOnce: false, leaving: false, lockRetries: 1, config: { folder: "/board" },
-      path, JSON, Date, Error, String, fs: { existsSync: () => moved, writeFileSync() {} }, log() {}, status: { raise() {} },
+      path, JSON, Date, Error, String, fs: { existsSync: () => moved, writeFileSync() {} }, log() {},
       startBoard() { pages.push(vm.runInContext("boardPage()", c)); },
     });
     vm.runInContext(between("function boardPage() {", "// the board's lock turned the window away"), c);
@@ -192,7 +192,9 @@ async function notStarted() {
   const calls: string[] = [];
   const bridge = { start: () => calls.push("start"), write() {}, resize() {}, again: () => calls.push("again"),
                    reload: () => calls.push("reload"), open: (url: string) => calls.push("open " + url), on() {} };
+  const root = { classList: fakeClasses() };
   const document = {
+    documentElement: root,
     getElementById: (id: string) => els[id],
     createElement: (tag: string) => fakeElement(tag),
     head: { appendChild: (script: any) => setTimeout(() => script.onerror()) },
@@ -202,11 +204,13 @@ async function notStarted() {
     window: { facilitatorSetup: bridge }, Promise, Error,
   });
   await new Promise(done => setTimeout(done, 20));
-  return { boxwrap, els, calls };
+  return { boxwrap, els, calls, root };
 }
 
 test("a setup page that could not start shows its line with the window's Try again under it, which loads the page again", async () => {
-  const { boxwrap, els, calls } = await notStarted();
+  const { boxwrap, els, calls, root } = await notStarted();
+  // the page fades in with them, as it does once its box has its size: a page that could not start is never left clear
+  assert.deepEqual([...root.classList.names], ["in"]);
   // the box, then the line, then the button: the button stays where a stopped installer shows it
   assert.deepEqual(boxwrap.map(el => el.id), ["term", "notstarted", "action"]);
   assert.equal(boxwrap[1].textContent, "The setup could not start.");
@@ -367,7 +371,8 @@ test("with nothing left to sign in to, the ready lines are written and the board
   view.exited(7, 4, 0);
   await tick(30);
   assert.equal(asked.length, 1);
-  assert.deepEqual(sent.map(m => m.type), ["data"]);
+  // the ready lines, and then, as the board starts, the page is told to fade out over the startup globe
+  assert.deepEqual(sent.map(m => m.type), ["data", "board-starts"]);
   assert.equal((sent[0] as { text: string }).text, "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board\r\n");
   await tick(30);
   assert.deepEqual(done, ["done"]);
@@ -704,7 +709,8 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
   const win: Fake = { innerWidth: width, innerHeight: height, facilitatorSetup: null, setTimeout, clearTimeout };
   const resizes: Function[] = [];
   const observers: { callback: Function; element: Fake }[] = [];
-  const root: Fake = { vars: {} as Record<string, string>, style: { setProperty(name: string, value: string) { root.vars[name] = value; } } };
+  const root: Fake = { vars: {} as Record<string, string>, style: { setProperty(name: string, value: string) { root.vars[name] = value; } },
+                       classList: fakeClasses() };
   const terms: Fake[] = [];
   const calls: { name: string; args: unknown[] }[] = [];
   let listen: (message: unknown) => void = () => {};
@@ -831,6 +837,27 @@ test("the layout constants the app hands over become CSS variables before anythi
   // and the app hands the page the same object, as a query
   const view = fs.readFileSync(path.join(SRC, "setup-view.js"), "utf8");
   assert.match(view, /layout: JSON\.stringify\(SIGN_IN_LAYOUT\)/);
+});
+
+test("the first-open screen fades in over the startup globe once its box has its size, and out again over it when the board starts, never put away by its page", async () => {
+  const p = await signPage();
+  // the box has its size and the installer is asked to start: the page has faded in (setup.css: clear until .in)
+  assert.deepEqual([...p.root.classList.names], ["in"]);
+  assert.equal(p.named("start").length, 1);
+  // the installer's lines, then the board starts: the page fades out where it is, with its last lines, and asks the app nothing
+  p.send({ type: "data", text: "Starting the board\r\n" });
+  const asked = p.calls.length;
+  p.send({ type: "board-starts" });
+  assert.equal(p.root.classList.contains("in"), false, "the page did not begin to fade out");
+  assert.equal(p.calls.length, asked, "the page asked the app for something as it faded out");
+  assert.match(p.shown(p.install), /Starting the board\r\n$/, "the box's last lines were changed as it faded out");
+  // the sheet: every mode's page is clear until .in, on first run's own fade (--fade-ms, linear), and its paper is the stage's,
+  // since the window's own background is drawn whole at every opacity of the page
+  const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
+  assert.match(css, /\nhtml\{opacity:0; transition:opacity var\(--fade-ms\) linear\}\nhtml\.in\{opacity:1\}\n/);
+  assert.match(css, /\nhtml, body\{background:transparent\}\n/);
+  assert.match(css, /\n#stage\{[^}]*background:var\(--paper\)\}/);
+  assert.doesNotMatch(css, /\nbody\{[^}]*background/, "the body's paper would be drawn whole under a fading page");
 });
 
 test("the app's second box is made at its first signin-open, takes the focus, and the program is started only once the slide has ended", async () => {

@@ -565,10 +565,10 @@ function run() {
 
   // the person's setup has not run (data/.facilitator-app-setup.json is missing): the board
   // is not started. the setup view lays the installer's box over the status view's
-  // startup globe; the installer runs the setup's steps, or, for a board set up
-  // earlier in an older cloned Facilitator, the steps that move it in. when it ends well
-  // the setup is written down and the board starts, and the globe is raised over the
-  // box, so that the window is turning while the board starts and its page loads
+  // startup globe, and its page fades in over it; the installer runs the setup's steps, or,
+  // for a board set up earlier in an older cloned Facilitator, the steps that move it in. when
+  // it ends well the setup is written down and the board starts, and the page fades out over
+  // the globe, so that the window is turning while the board starts and its page loads
   function onSetupNeeded() {
     log({ kind: "setup", event: "needed", folder: config.folder });
     setupView().show().catch(() => {});
@@ -617,9 +617,6 @@ function run() {
     }
     log({ kind: "setup", event: "done", moved });
     if (moved) homeOnce = true;
-    // the box's last lines would sit still for as long as the board takes: the globe is raised over the box, which stays
-    // below it, to go when the board's page has drawn or an error has to be seen (setup-view.js release)
-    status!.raise();
     startBoard();
   }
 
@@ -1134,7 +1131,8 @@ function run() {
       why: leaveWhy,
       ask: () => quitQuestions(quitStart).leave,
     });
-    // an error the status view shows is seen at once: the first-open setup screen, which stays below it while the board starts, goes
+    // an error the status view shows is seen at once: the first-open setup screen, which stays over it (faded out) while the board
+    // starts, goes
     status = new StatusView(w, reports, () => { if (setup) setup.release("error"); });
     // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
     // run never pops it up
@@ -1215,8 +1213,9 @@ function run() {
       probe: () => usableText,
       log,
       onUsable: () => {
-        // the first-open setup screen stays below the status view's globe until the board's page has drawn, which is now:
-        // it goes first, and the globe next, which leaves the window the board's page and its own curtain's fade
+        // the first-open setup screen, faded out over the status view's globe since the board started, stays until the board's
+        // page has drawn, which is now: it goes first, and the globe next, which leaves the window the board's page and its own
+        // curtain's fade
         if (setup) setup.release("drawn");
         if (status!.state === "starting") status!.hide();
         // focusing the page focuses its window, which can make the app the active one
