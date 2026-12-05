@@ -424,9 +424,13 @@ test("just before zero the count fades and the card spinner fades in, held still
     const glyph = rule("#serverdown .spin::before");
     assert.equal(glyph.get("content"), JSON.stringify(firstFrame), `${name}: the mark is not the card spinner's`);
     assert.match(glyph.get("font")!, /^600 1em\/1em var\(--mono\)$/);
-    assert.equal(glyph.get("animation"), "downturn .8s steps(4) infinite");
+    assert.equal(glyph.get("animation"), "downturn .8s steps(1) infinite");
     assert.equal(Math.round(parseFloat(glyph.get("animation")!.split(" ")[1]) * 1000), turn, `${name}: a whole turn is not TURN_MS`);
-    assert.equal(rule("to", "@keyframes downturn").get("transform"), "rotate(180deg)");
+    // one spinner on every waiting screen: the card spinner's four frames in turn (SPIN_FRAMES), as the
+    // restart cover and the update panel draw them, and no bar turned on its side by a rotation
+    const frames: string[] = JSON.parse(logic.match(/const SPIN_FRAMES = (\[[^\]]*\])/)![1]);
+    frames.forEach((frame, n) => assert.equal(rule(`${n * 25}%`, "@keyframes downturn").get("content"), JSON.stringify(frame), `${name}: frame ${n} is not the card spinner's`));
+    assert.equal(rules.some(r => r.within === "@keyframes downturn" && r.decls.has("transform")), false, `${name}: the mark is turned, not drawn in frames`);
     assert.match(home, /\.tk-refresh\.on::before\{animation:tk-refresh-turn \.8s steps\(4\) infinite\}/, "Home's marker turns differently now");
     assert.match(home, /@keyframes tk-refresh-turn\{to\{transform:rotate\(180deg\)\}\}/);
     // reduced motion: a still mark, and the words simply change
