@@ -69,6 +69,9 @@ interface BoxParts {
   picture: HTMLImageElement | null;
   rides: HTMLElement[];
   cast?: HTMLElement | null;
+  // the cover that draws the box's strength on the way, where the box is whole (boxGlide): the
+  // Mac's, none on the phone
+  veil?: HTMLElement | null;
 }
 // a magic box as it is drawn on the screen (boxSeen): its inside's rectangle (within its
 // edge line), the radius of that inside's corners in its own pixels, its outline (its
@@ -146,6 +149,11 @@ interface AnsweredPanel extends HTMLDivElement {
   // numbered (setMark, showMark)
   markHeld?: boolean;
   markRun?: number;
+  // the sign for the last words still coming (sentSign): when its clock started (the bubble on
+  // its seat), when it came on show, and the timer that works the mark out again
+  signLand?: number;
+  signAt?: number;
+  signTimer?: number;
   // a landed bubble's change to its saved words, while it runs (sentReword)
   sentReword?: SentRewordRun | null;
 }
@@ -194,6 +202,11 @@ interface SentItem {
   // drawn at the press with the words as they stood while speech to text still had the last
   // words to bring, and not yet tried (sentFill gives it its finished words)
   held?: boolean;
+  // the dictated words of a send held the same way are still coming (the Transcribing sign shows
+  // while it is set, sentSign), cleared when they land; lateIn is set while the page draws the bubble
+  // with them, so the words that are new fade in rather than roll (sentReword)
+  late?: boolean;
+  lateIn?: boolean;
   // a send that waited on its files (outboxStart): the record whose files its row shows
   // under the words until they are in, and whether the record is kept until the board has
   // the message, so the draft keeps nothing of it
@@ -639,6 +652,8 @@ interface MagicHooks {
   back?: () => void;
   create?: () => void;
   escape?: () => void;
+  // the page shown has drawn itself at a new size, its window's width and height (the Mac's)
+  drawn?: (width: number, height: number) => void;
   key?: (key: ScrollKey) => void;
   heard?: (tall: number, width: number) => void;
   pageHeight?: (width: number) => number;
@@ -935,7 +950,7 @@ interface SentMotion {
   panel: AnsweredPanel | null;
   play(): void;
   // other saved words, taken while the flight is in the air (sentReword)
-  reword?: () => void;
+  reword?: (late?: boolean) => void;
 }
 
 // a box in the viewport's pixels: its left and top, its width and height (sentMorphBox and
