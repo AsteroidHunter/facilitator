@@ -473,6 +473,18 @@ test("a section chip, the moon and the cross ask first; back to Doing never asks
   assert.equal(docked.ctx.clusterAskUp(), false);
 });
 
+// the box is built by a global function of card-logic.js: a page script declaring one of the same name would replace
+// it on that page and break the question there
+test("no page script declares a global function card-logic.js declares", () => {
+  const tops = (src: string) => new Set(Array.from(src.matchAll(/^function\s+([\w$]+)/gm), m => m[1]));
+  const logic = tops(LOGIC);
+  assert.ok(logic.has("glassAsk") && logic.has("askClusterMove"));
+  for (const file of ["index.html", "m.html"]){
+    const own = tops(fs.readFileSync(path.join(__dirname, "..", file), "utf8"));
+    assert.deepEqual([...own].filter(n => logic.has(n)), [], file + " declares card-logic.js's own function again");
+  }
+});
+
 // ---- the page's count is the board's move ----------------------------------------------
 let board: BoardFixture;
 before(async () => { board = await startBoard({ seed: { title: "cluster moves", items: [

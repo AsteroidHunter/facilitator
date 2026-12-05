@@ -17595,15 +17595,15 @@ const PHONE_ASK_WORDS = {
 // yes. keys stay in the pop-up: Escape is Not now, Enter is Open installer (an Enter a held key repeats, or typed into
 // the Not now button, is not), and nothing reaches the board behind it; focus cannot wander onto the board behind it
 function phoneAsk(host){
-  return askBox(host, { id: "pa", title: PHONE_ASK_WORDS.title, text: PHONE_ASK_WORDS.text, line: PHONE_ASK_WORDS.line,
-                        no: PHONE_ASK_WORDS.no, yes: PHONE_ASK_WORDS.yes });
+  return glassAsk(host, { id: "pa", title: PHONE_ASK_WORDS.title, text: PHONE_ASK_WORDS.text, line: PHONE_ASK_WORDS.line,
+                          no: PHONE_ASK_WORDS.no, yes: PHONE_ASK_WORDS.yes });
 }
 // the update box's yes or no pop-up, shared by the phone's setup question and the question before a card is moved
 // with the cards under it (askClusterMove): the veil, the white glass box, a title, an optional explanation, the
 // question line and the two buttons. ids come from the prefix. outside: a click or tap on the veil itself, outside
 // the box, is No. plainEnter: Enter with Control, Command, Option or Shift is swallowed, not Yes, and the rest of an
 // Enter held down after it said Yes reaches nothing
-function askBox(host, opts){
+function glassAsk(host, opts){
   const veil = h("div", "qn-veil sp-veil up-veil" + (opts.veil ? " " + opts.veil : ""));
   veil.setAttribute("aria-hidden", "true");
   // the box fades in and out with its veil, as the settings page does (.pa-box in card-tokens.css)
@@ -17715,8 +17715,8 @@ function askClusterMove(id, section, go){
   if (!riders.length) return go();
   if (clusterAskUp()) return Promise.resolve();
   if (!clusterAsk){
-    clusterAsk = askBox(document.body, { id: "cm", title: "", line: CLUSTER_ASK_WORDS.line, no: CLUSTER_ASK_WORDS.no,
-                                         yes: CLUSTER_ASK_WORDS.yes, veil: "cm-veil", box: "cm-box", outside: true, plainEnter: true });
+    clusterAsk = glassAsk(document.body, { id: "cm", title: "", line: CLUSTER_ASK_WORDS.line, no: CLUSTER_ASK_WORDS.no,
+                                           yes: CLUSTER_ASK_WORDS.yes, veil: "cm-veil", box: "cm-box", outside: true, plainEnter: true });
   }
   const b = lastState?.boxes.find(x => x.id === id);
   clusterAsk.retitle(clusterAskWords(omniCardTitle(b?.title), riders.length, section));
