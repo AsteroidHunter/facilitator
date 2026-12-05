@@ -1,12 +1,14 @@
 // the board window's red button (ts/board-window.ts), with no window on any screen: a
 // stand-in electron and a stand-in window that works as electron's does where it
 // matters here. a close hides the window and keeps the page; from full screen it goes
-// see-through, leaves full screen, and hides one turn after leave-full-screen, once.
-// a press during the exit does nothing more, a dock click during it wins, the 2 second
-// backstop never hides (only leave-full-screen says the exit is over), and a question
-// asked during the exit puts the window up first. a hide in the middle of an exit (or
-// while full screen) is the one thing the stand-in marks as a dead full-screen image,
-// and no case may end with one
+// see-through, leaves full screen, and then waits, looking each frame, until macOS has
+// finished its exit and put the window back (the window reads as shown again); only
+// then it hides, once. a press during the exit or the wait does nothing more, a dock
+// click during either wins, the 2 second backstop never hides (only leave-full-screen
+// and then the window reading as shown say the exit is over), and a question asked
+// during the exit puts the window up first. a hide before macOS has put the window
+// back (in the middle of an exit, or while full screen) is the one thing the stand-in
+// marks as a dead full-screen image, and no case may end with one
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { EventEmitter }: typeof import("node:events") = require("node:events");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -15,17 +17,22 @@ const path: typeof import("node:path") = require("node:path");
 const { after, test }: typeof import("node:test") = require("node:test");
 
 const WORK_AREA = { x: 0, y: 25, width: 1512, height: 945 };
+const FRAME = 16;   // the code looks at the window once a frame after leave-full-screen
 
 // electron's window as the close logic meets it. setFullScreen(false) starts an exit that
-// only finishExit() ends, as macOS ends it, with leave-full-screen emitted at once
-// inside; a change asked for during an exit is queued, as NativeWindowMac::SetFullScreen
-// does (electron 44.11.6); maskClearsAtStart makes isFullScreen() read false from the
-// start of the exit, the other way the style mask could behave
+// finishExit() ends, as macOS ends it, with leave-full-screen emitted at once inside; the
+// real window is off the screen (isVisible() reads false) while macOS shows its picture of
+// it, and putBack() is macOS's last step, which comes after that event and puts the real
+// window back; a hide before it is the dead picture. a change asked for during an exit is
+// queued, as NativeWindowMac::SetFullScreen does (electron 44.11.6); maskClearsAtStart
+// makes isFullScreen() read false from the start of the exit, the other way the style
+// mask could behave
 class FakeWindow extends EventEmitter {
   static last: FakeWindow | null = null;
   calls: string[] = [];
   fullScreen = false;
   exiting = false;
+  takenOff = false;
   queuedEnter = false;
   maskClearsAtStart = false;
   opacity = 1;
@@ -46,7 +53,7 @@ class FakeWindow extends EventEmitter {
   isDestroyed() { return this.destroyedAlready; }
   isFullScreen() { return this.fullScreen; }
   isMinimized() { return false; }
-  isVisible() { return this.shown; }
+  isVisible() { return this.shown && !this.takenOff; }
   getOpacity() { return this.opacity; }
   isFocused() { return true; }
   restore() {}
@@ -70,6 +77,7 @@ class FakeWindow extends EventEmitter {
     if (on === this.fullScreen) return;
     if (!on) {
       this.exiting = true;
+      this.takenOff = true;
       if (this.maskClearsAtStart) this.fullScreen = false;
     } else {
       this.fullScreen = true;
@@ -80,10 +88,13 @@ class FakeWindow extends EventEmitter {
   showInactive() { this.calls.push("showInactive"); this.shown = true; }
   hide() {
     this.calls.push("hide");
-    if (this.exiting || this.fullScreen) this.deadImage = true;
+    if (this.exiting || this.fullScreen || this.takenOff) this.deadImage = true;
     this.shown = false;
   }
-  // macOS ends the exit: the window is out of full screen and the event is told
+  // macOS's last step: the real window is put back and its picture of it is removed
+  putBack() { this.takenOff = false; }
+  // macOS ends the exit: the window is out of full screen and the event is told, from
+  // inside the step that goes on to put the window back (putBack())
   finishExit() {
     this.exiting = false;
     this.fullScreen = false;
@@ -170,7 +181,7 @@ test("a plain close, outside full screen, hides at once and touches nothing else
   assert.deepEqual(win.calls.filter(c => c.startsWith("setFullScreen")), [], "a plain window is never sent to full screen");
 });
 
-test("a close in full screen goes see-through, leaves full screen, and hides one turn after leave-full-screen", t => {
+test("a close in full screen goes see-through, leaves full screen, and hides only once macOS has put the window back", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { board, win, events, errors } = inFullScreen();
   assert.equal(win.press(), true);
@@ -184,8 +195,16 @@ test("a close in full screen goes see-through, leaves full screen, and hides one
   win.finishExit();
   assert.equal(win.calls.includes("hide"), false, "nor inside leave-full-screen itself");
   t.mock.timers.tick(0);
+  assert.equal(win.calls.includes("hide"), false, "nor one turn later: the window is not back yet");
+  t.mock.timers.tick(FRAME * 3);
+  assert.equal(win.calls.includes("hide"), false, "nor on the frames after, while the window reads as not shown");
+  assert.equal(win.isVisible(), false);
+  assert.equal(board.leaving, true, "still waiting: a press still does nothing");
+  win.putBack();
+  assert.equal(win.calls.includes("hide"), false, "macOS's step itself does not hide it either");
+  t.mock.timers.tick(FRAME);
   assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false", "hide", "setOpacity 1"],
-                   "hidden one turn later, then the opacity is back");
+                   "hidden at the first frame the window reads as shown again, then the opacity is back");
   assert.equal(win.opacity, 1);
   assert.equal(win.shown, false);
   assert.equal(win.deadImage, false);
@@ -203,7 +222,8 @@ test("the saved place still says full screen while the close is under way, and a
   const { board, win, state, events, folder } = inFullScreen();
   win.press();
   win.finishExit();
-  t.mock.timers.tick(0);
+  win.putBack();
+  t.mock.timers.tick(FRAME);
   board.saveNow();
   assert.equal(JSON.parse(fs.readFileSync(path.join(folder, "window-state.json"), "utf8")).fullScreen, true,
                "the reopen's full screen is what is saved");
@@ -231,7 +251,8 @@ test("a second press during the exit does nothing more, whether the window still
     assert.equal(board.leaving, true);
     assert.deepEqual(events(), ["closed-from-full-screen"], "no second closed-from-full-screen line");
     win.finishExit();
-    t.mock.timers.tick(0);
+    win.putBack();
+    t.mock.timers.tick(FRAME);
     assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"], `early=${early}: hidden exactly once`);
     assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
     assert.deepEqual(errors(), []);
@@ -241,16 +262,171 @@ test("a second press during the exit does nothing more, whether the window still
   }
 });
 
-test("a press between leave-full-screen and the delayed hide (a Command + W electron held for the exit) does nothing more", t => {
+test("a press between leave-full-screen and the hide (a Command + W electron held for the exit) does nothing more", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { win, events } = inFullScreen();
   win.press();
   win.finishExit();
   assert.equal(win.press(), true, "electron answers a held close right after leave-full-screen");
-  t.mock.timers.tick(0);
+  assert.equal(win.deadImage, false);
+  win.putBack();
+  t.mock.timers.tick(FRAME);
   assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"]);
   assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
   assert.equal(win.deadImage, false);
+});
+
+test("macOS has finished early, the window already back when the event comes: hidden at the first frame, never inside the event", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { board, win, events, errors } = inFullScreen();
+  win.press();
+  win.finishExit();
+  win.putBack();
+  assert.equal(win.isVisible(), true, "the window reads as shown again");
+  assert.equal(win.calls.includes("hide"), false, "nothing is hidden inside the event");
+  t.mock.timers.tick(0);
+  assert.equal(win.calls.includes("hide"), false, "nor one turn later: the first look is a frame after the event");
+  t.mock.timers.tick(FRAME - 1);
+  assert.equal(win.calls.includes("hide"), false);
+  t.mock.timers.tick(1);
+  assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false", "hide", "setOpacity 1"]);
+  assert.equal(win.deadImage, false);
+  assert.equal(board.leaving, false);
+  assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
+  assert.deepEqual(errors(), []);
+  t.mock.timers.tick(10000);
+  assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"], "hidden once, and the backstop is gone");
+});
+
+test("macOS finishes late: the window waits, frame after frame, and is hidden at the frame after the window is back, within the 2 seconds", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const putBackAt of [100, 600, 1900]) {
+    const { board, win, events, errors } = inFullScreen();
+    win.press();
+    t.mock.timers.tick(50);
+    win.finishExit();
+    t.mock.timers.tick(putBackAt - 50);
+    assert.equal(win.calls.includes("hide"), false, `put back at ${putBackAt}: nothing hidden while the window reads as not shown`);
+    assert.equal(win.opacity, 0, "still see-through");
+    assert.equal(board.leaving, true);
+    win.putBack();
+    t.mock.timers.tick(FRAME);
+    assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"], `put back at ${putBackAt}: hidden at the next frame`);
+    assert.equal(win.deadImage, false);
+    assert.equal(win.opacity, 1);
+    assert.equal(win.shown, false);
+    assert.equal(board.leaving, false);
+    assert.equal(board.hiddenByClose, true);
+    assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
+    assert.deepEqual(errors(), []);
+    t.mock.timers.tick(10000);
+    assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"], "the backstop is gone");
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+  }
+});
+
+test("the exit ends but macOS never puts the window back: at the 2 second backstop nothing is hidden, an error line is written, and a dock click reopens it", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { board, win, state, events, errors } = inFullScreen();
+  win.press();
+  t.mock.timers.tick(100);
+  win.finishExit();
+  t.mock.timers.tick(1899);
+  assert.equal(win.calls.includes("hide"), false, "waiting, a frame at a time");
+  assert.equal(board.leaving, true);
+  t.mock.timers.tick(1);
+  assert.equal(win.calls.includes("hide"), false, "the backstop never hides");
+  assert.equal(win.deadImage, false);
+  assert.equal(win.opacity, 1, "nothing is left see-through");
+  assert.equal(board.leaving, false);
+  assert.equal(errors().length, 1);
+  assert.equal(errors()[0].event, "hide-from-full-screen-failed");
+  assert.equal(errors()[0].exited, true);
+  assert.equal(errors()[0].visible, false);
+  assert.equal(errors()[0].full_screen, false);
+  // the window is not on the screen, so it stays a closed window: a dock click is what puts it up, in full screen
+  assert.equal(board.hiddenByClose, true);
+  assert.equal(board.needsReopen(), true);
+  assert.equal(board.reenterFullScreen, true);
+  t.mock.timers.tick(10000);
+  assert.equal(win.calls.includes("hide"), false, "no timer is left to do more");
+  win.putBack();
+  win.calls.length = 0;
+  board.reopen("activate");
+  assert.deepEqual(win.calls, ["setOpacity 1", "show", "setFullScreen true"]);
+  assert.equal(win.fullScreen, true);
+  assert.equal(state.reopened, 1);
+  assert.deepEqual(events(), ["closed-from-full-screen", "hide-from-full-screen-failed", "reopened"]);
+});
+
+test("presses during the wait after leave-full-screen do nothing more, and the window is hidden once", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { board, win, events, errors } = inFullScreen();
+  win.press();
+  win.finishExit();
+  t.mock.timers.tick(FRAME * 2);
+  const after = win.calls.slice();
+  assert.equal(win.press(), true, "the close is still prevented");
+  assert.equal(win.press(), true);
+  t.mock.timers.tick(FRAME * 2);
+  assert.equal(win.press(), true);
+  assert.deepEqual(win.calls, after, "no second exit, no hide, no opacity change");
+  assert.equal(win.deadImage, false);
+  assert.equal(board.leaving, true);
+  assert.deepEqual(events(), ["closed-from-full-screen"], "no second closed-from-full-screen line");
+  win.putBack();
+  t.mock.timers.tick(FRAME);
+  assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"], "hidden exactly once");
+  assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
+  assert.equal(win.deadImage, false);
+  t.mock.timers.tick(10000);
+  assert.deepEqual(errors(), []);
+  assert.equal(win.opacity, 1);
+});
+
+test("a dock click during the wait wins: the window is shown at full opacity, back in full screen, and nothing is hidden", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { board, win, state, events, errors } = inFullScreen();
+  win.press();
+  win.finishExit();
+  t.mock.timers.tick(FRAME * 2);
+  assert.equal(win.isVisible(), false, "macOS has not put the window back yet");
+  assert.equal(board.needsReopen(), true);
+  board.reopen("activate");
+  assert.equal(win.opacity, 1);
+  assert.equal(win.shown, true);
+  assert.equal(board.hiddenByClose, false);
+  assert.equal(state.reopened, 1);
+  assert.equal(win.fullScreen, true, "the exit is over, so the reopen's full screen runs at once");
+  win.putBack();
+  t.mock.timers.tick(FRAME * 3);
+  t.mock.timers.tick(10000);
+  assert.equal(win.calls.includes("hide"), false, "the wait ended without hiding");
+  assert.equal(win.shown, true);
+  assert.equal(win.opacity, 1);
+  assert.equal(win.deadImage, false);
+  assert.equal(board.leaving, false);
+  assert.equal(board.needsReopen(), false);
+  assert.deepEqual(events(), ["closed-from-full-screen", "reopened"]);
+  assert.deepEqual(errors(), []);
+  // and a red button after that is a close from full screen again
+  win.calls.length = 0;
+  assert.equal(win.press(), true);
+  assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false"]);
+});
+
+test("a window destroyed during the wait after leave-full-screen is left alone: no hide, no error", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { board, win, errors } = inFullScreen();
+  win.press();
+  win.finishExit();
+  t.mock.timers.tick(FRAME);
+  win.destroyedAlready = true;
+  t.mock.timers.tick(5000);
+  assert.deepEqual(errors(), []);
+  assert.equal(win.calls.includes("hide"), false);
+  assert.equal(board.leaving, false);
 });
 
 test("a slow exit hitting the 2 second backstop leaves the window up, in full opacity, with an error line, and a later press works", t => {
@@ -272,9 +448,11 @@ test("a slow exit hitting the 2 second backstop leaves the window up, in full op
   assert.equal(errors()[0].kind, "window");
   assert.equal(errors()[0].exited, false);
   assert.equal(errors()[0].full_screen, true);
+  assert.equal(errors()[0].visible, false, "macOS had not put the window back either");
   assert.equal(events().includes("hidden"), false);
   // the exit lands late: the window is on the desktop, still shown, and nothing hides it behind the person's back
   win.finishExit();
+  win.putBack();
   t.mock.timers.tick(5000);
   assert.equal(win.shown, true);
   assert.equal(win.opacity, 1);
@@ -299,7 +477,8 @@ test("a later press after the backstop gave up works even while the window is st
   assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false"]);
   assert.equal(board.leaving, true);
   win.finishExit();
-  t.mock.timers.tick(0);
+  win.putBack();
+  t.mock.timers.tick(FRAME);
   assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false", "hide", "setOpacity 1"]);
   assert.equal(win.deadImage, false);
   assert.equal(events().filter(e => e === "hidden").length, 1);
@@ -335,6 +514,7 @@ test("the backstop never hides, even a window that no longer reads full screen: 
   assert.equal(errors()[0].full_screen, false);
   // the slow exit lands: the window is on the desktop, shown, and the next press is a plain close
   win.finishExit();
+  win.putBack();
   t.mock.timers.tick(5000);
   assert.equal(win.calls.includes("hide"), false);
   assert.equal(win.press(), true);
@@ -354,6 +534,7 @@ test("a dock click during the exit wins: the window is shown at full opacity, no
   assert.equal(board.hiddenByClose, false);
   assert.equal(state.reopened, 1, "the reopen clock starts at the showing");
   win.finishExit();
+  win.putBack();
   t.mock.timers.tick(0);
   t.mock.timers.tick(10000);
   assert.equal(win.calls.includes("hide"), false, "the pending hide did not fire after the reopen");
@@ -380,7 +561,8 @@ test("a dock click during the exit, then a red button press before the exit ends
   assert.equal(win.press(), true);
   assert.deepEqual(win.calls, after, "the exit is still under way: no hide in the middle of it");
   win.finishExit();
-  t.mock.timers.tick(0);
+  win.putBack();
+  t.mock.timers.tick(FRAME);
   assert.equal(win.deadImage, false);
   assert.equal(win.shown, true, "it is back up in full screen; one more press then closes it");
   assert.equal(win.fullScreen, true);
@@ -391,7 +573,8 @@ test("a reopen after a finished close from full screen returns to full screen at
   const { board, win, state, events } = inFullScreen();
   win.press();
   win.finishExit();
-  t.mock.timers.tick(0);
+  win.putBack();
+  t.mock.timers.tick(FRAME);
   assert.equal(win.shown, false);
   board.reopen("second-instance");
   assert.equal(win.shown, true);
@@ -444,6 +627,7 @@ test("a question asked during the exit (a Command + Q right after the red button
   assert.equal(board.hiddenByClose, false);
   assert.equal(state.reopened, 1);
   win.finishExit();
+  win.putBack();
   t.mock.timers.tick(0);
   t.mock.timers.tick(5000);
   assert.equal(win.calls.includes("hide"), false, "the pending hide does not take the window, or its question, away");
