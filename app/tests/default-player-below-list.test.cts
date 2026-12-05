@@ -54,9 +54,11 @@ const cardBottom = (frac("frame-y") + frac("frame-h")) * STAGE_H;
 test("the default player starts one star row below the default list", () => {
   assert.ok(playerTop > listBottom, `player top ${playerTop} is not below list bottom ${listBottom}`);
   near(playerTop - listBottom, PITCH, "the list-to-player gap");
-  // the list's own scroll area runs a little past its box foot (--list-air)
-  const air = Number(/--list-air:(\d+)px/.exec(HTML)![1]);
-  assert.ok(playerTop - listBottom > air, "the gap clears the list's overhang");
+  // the list's own scroll area runs a little past its box foot (--list-air), and its last 15px
+  // (--shade-room) are only room for the open ticket's shade: the player, which comes after the
+  // list in the page, is drawn over those, so it is the rest that the gap has to clear
+  const air = Number(/--list-air:(\d+)px/.exec(HTML)![1]), room = Number(/--shade-room:(\d+)px/.exec(HTML)![1]);
+  assert.ok(playerTop - listBottom > air - room, "the gap clears the list's overhang");
 });
 
 test("the default player is on star lines, whole rows tall, and keeps its width and left edge", () => {

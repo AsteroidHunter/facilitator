@@ -295,19 +295,21 @@ test("the phone's screen is the installer's on the whole window, faded in over t
   await shown;
   await Promise.resolve();
   assert.equal(phone.counts.boxFocused, 1, "the board had the keys; the screen takes them for the questions");
-  // the paper is the page's own (setup.css): the stage's, under the logo and the box, from the moment the page has faded in
+  // the paper is the page's own (setup.css): the stage's, under the logo and the box, from the moment the page has faded in. the
+  // first-open screen's page is the same (it fades in over the startup globe), so the rules are every mode's
   const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
-  assert.match(css, /html\.phone\{opacity:0; transition:opacity var\(--fade-ms\) linear\}/);
-  assert.match(css, /html\.phone\.in\{opacity:1\}/);
-  assert.match(css, /html\.phone, html\.phone body\{background:transparent\}/);
-  assert.match(css, /html\.phone #stage\{background:var\(--paper\)\}/);
-  // the first-open installer is as it was: on the paper of its own view, laid over the window at once, the keys left where they were
+  assert.match(css, /\nhtml\{opacity:0; transition:opacity var\(--fade-ms\) linear\}/);
+  assert.match(css, /\nhtml\.in\{opacity:1\}/);
+  assert.match(css, /\nhtml, body\{background:transparent\}/);
+  assert.match(css, /\n#stage\{[^}]*background:var\(--paper\)\}/);
+  // the first-open installer's view is clear too, so the startup globe under it shows through its page as the page fades in and
+  // out; it is laid over the window at once, the keys left where they were
   const installer = harness();
   await installer.view.show();
   await Promise.resolve();
-  assert.deepEqual(installer.colours, [require("../../src/pure/window-options").PAPER]);
+  assert.deepEqual(installer.colours, ["#00000000"]);
   assert.equal(installer.counts.added, 1);
-  assert.equal(installer.counts.boxFocused, 0, "the first-open installer is as it was");
+  assert.equal(installer.counts.boxFocused, 0, "the first-open installer took the keys");
 });
 
 test("a phone's page that does not load is never laid over the board unseen: the box is put away and the board has its keys", async () => {

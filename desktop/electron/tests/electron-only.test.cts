@@ -1,5 +1,6 @@
 // the electron-only checks: 4.15 (the security read-back), 4.16 (closing from full
-// screen), 4.18 (the hook's process list against electron's own) and 5.12 (a) to
+// screen ten times, each close checked against the Mac's own list of the app's windows
+// on the screen), 4.18 (the hook's process list against electron's own) and 5.12 (a) to
 // (g). closing from full screen and quitting from it need native full screen, which a
 // background run never enters, so those two are skipped there
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -245,49 +246,97 @@ test("5.12 (e): a crashed board page shows its sentence, and Try again brings th
     }
   });
 
-test("4.16: Close in full screen leaves it and hides; reopen returns to full screen with the draft",
-  { timeout: 180000, skip: h.FULL_SCREEN_SKIP },
+// each close from full screen is checked against the Mac's own list of windows on the screen
+// for the app's process: a close that hides the window before macOS has finished its exit leaves
+// macOS's picture of the window on the desktop, which no electron call reports and which
+// ignores the red button, so the app's log and the window's own facts pass even then
+const CLOSES = 10;
+test("4.16: Close in full screen, ten times: the window leaves full screen and hides, the Mac lists no window of the app on the screen after each close, a second press changes nothing; reopen returns to full screen with the draft",
+  { timeout: 420000, skip: h.FULL_SCREEN_SKIP },
   async () => {
     const info = makeFixture();
     let app;
-    const out: any = (found.closeFromFullScreen = {});
+    const out: any = (found.closeFromFullScreen = { closes: [] });
     const shots = h.evidenceDir("electron-only");
     try {
       const began = Date.now();
       app = await h.launchApp(info);
+      await h.muteBoard(app);
       const board = await h.boardPage(app, info.origin, 60000);
       await h.usable(info, "launch", began, 60000);
+      const pid = app.process().pid;
       const draft = "Draft kept through a full-screen close";
       await typeDraft(board, "0", draft);
       out.session = await h.sessionState(app);
       await h.setFullScreen(app, info, true);
       await h.capture(app, path.join(shots, "4.16-before-close.png"));
-
-      let since = h.logLines(info).length;
+      // the control: while the window is up in full screen the Mac's list shows it, so a list that
+      // cannot be read, or reads empty for another reason, fails here and not as ten empty closes
+      out.before = h.windowsOnScreen(pid);
+      assert.ok(out.before.windows.length >= 1, "the Mac's list shows no window of the app while it is in full screen: " +
+                JSON.stringify(out.before.all));
       const { command, reopen } = await hook();
-      const closed = await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
-      const hidden = await h.waitForLog(info, l => l.kind === "window" && l.event === "hidden", 5000, since);
-      const facts = await h.windowFacts(app);
-      out.closed = { t: closed.t, hiddenMs: Date.parse(hidden.ts) - closed.t, facts,
-                     lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen") };
-      assert.ok(out.closed.hiddenMs <= 3000, `hidden after ${out.closed.hiddenMs} ms`);
-      assert.equal(facts.fullScreen, false);
-      assert.equal(facts.visible, false);
-      assert.ok(out.closed.lines.some(l => l.event === "closed-from-full-screen"));
+      const first = h.logLines(info).length;
 
-      since = h.logLines(info).length;
-      const again = h.DEV ? await h.secondLaunch(info) : await reopen({ profile: info.env.FACILITATOR_APP_PROFILE, bundle: h.bundle() });
-      const line = await h.usable(info, "reopen", again.t, 60000);
-      await h.waitForLog(info, l => l.kind === "fullscreen" && l.entered === true, 15000, since);
-      const back = await h.windowFacts(app);
-      out.reopened = { usableMs: line.epoch_ms - again.t, facts: back, draft: await board.evaluate(() => els["0"].ta.value),
-                       lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen") };
-      assert.equal(back.fullScreen, true);
-      assert.equal(back.visible, true);
-      assert.equal(out.reopened.draft, draft);
-      assert.ok(out.reopened.lines.some(l => l.event === "reopened"));
+      for (let n = 1; n <= CLOSES; n++) {
+        let since = h.logLines(info).length;
+        await h.startTimeline(app);
+        const closed = await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
+        // a second press while the window is still leaving full screen does nothing more
+        await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
+        const hidden = await h.waitForLog(info, l => l.kind === "window" && l.event === "hidden", 5000, since);
+        const facts = await h.windowFacts(app);
+        // macOS removes its exit picture right after the exit's last step; a left-behind one stays until the app quits
+        await h.sleep(700);
+        const listed = h.windowsOnScreen(pid);
+        const record: any = { n, hiddenMs: Date.parse(hidden.ts) - closed.t, facts, onScreen: listed,
+                         lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen"),
+                         timeline: await h.takeTimeline(app) };
+        out.closes.push(record);
+        assert.ok(record.hiddenMs <= 3000, `close ${n}: hidden after ${record.hiddenMs} ms`);
+        assert.equal(facts.fullScreen, false, `close ${n}`);
+        assert.equal(facts.visible, false, `close ${n}`);
+        assert.equal(facts.opacity, 1, `close ${n}: hidden at full opacity, never left see-through`);
+        assert.ok(record.lines.some(l => l.event === "closed-from-full-screen"), `close ${n}`);
+        assert.deepEqual(listed.windows, [], `close ${n}: the Mac lists a window of the app on the screen after the close ` +
+                         "(a dead picture of the window): " + JSON.stringify(listed.all));
+
+        since = h.logLines(info).length;
+        const again = h.DEV ? await h.secondLaunch(info) : await reopen({ profile: info.env.FACILITATOR_APP_PROFILE, bundle: h.bundle() });
+        const line = await h.usable(info, "reopen", again.t, 60000);
+        await h.waitForLog(info, l => l.kind === "fullscreen" && l.entered === true, 15000, since);
+        const back = await h.windowFacts(app);
+        record.reopened = { usableMs: line.epoch_ms - again.t, facts: back,
+                            lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen") };
+        assert.equal(back.fullScreen, true, `reopen ${n}`);
+        assert.equal(back.visible, true, `reopen ${n}`);
+        assert.equal(back.opacity, 1, `reopen ${n}`);
+        assert.ok(record.reopened.lines.some(l => l.event === "reopened"), `reopen ${n}`);
+      }
+
+      // past the 2 second backstop: ten exits and ten hides, and no error line from the backstop
+      await h.sleep(2500);
+      const windowLines = h.logLines(info).slice(first).filter(l => l.kind === "window");
+      assert.equal(windowLines.filter(l => l.event === "closed-from-full-screen").length, CLOSES);
+      assert.equal(windowLines.filter(l => l.event === "hidden").length, CLOSES);
+      assert.equal(windowLines.some(l => l.event === "hide-from-full-screen-failed"), false);
+      // and with the window back up in full screen after the last reopen, the list still shows it (the control again)
+      out.after = h.windowsOnScreen(pid);
+      assert.ok(out.after.windows.length >= 1, "the Mac's list shows no window of the app after the last reopen: " +
+                JSON.stringify(out.after.all));
+      out.draft = await board.evaluate(() => els["0"].ta.value);
+      assert.equal(out.draft, draft);
       await h.capture(app, path.join(shots, "4.16-after-reopen.png"));
       await h.setFullScreen(app, info, false);
+      // the last read before the quit, with the window closed: a picture any close left stays
+      // until the app quits, so this read catches one whose own read came too early
+      const since = h.logLines(info).length;
+      await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
+      await h.waitForLog(info, l => l.kind === "window" && l.event === "hidden", 5000, since);
+      await h.sleep(700);
+      out.lastRead = h.windowsOnScreen(pid);
+      assert.deepEqual(out.lastRead.windows, [], "the Mac lists a window of the app on the screen before the quit: " +
+                       JSON.stringify(out.lastRead.all));
     } finally {
       await h.closeApp(app, info);
       h.copyEvidence(info, "electron-only-4.16");

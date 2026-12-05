@@ -198,9 +198,12 @@
     let drawn = false, refused = false, blind = false;
     const now = () => performance.timeOrigin + performance.now();
     // the turn: one revolution in TURN_MS, going on from where it was, and stopped while
-    // a reading has failed (.down). its clock is kept here and handed on to the drawing
+    // a reading has failed (.down). its clock is kept here and handed on to the drawing.
+    // it starts where the clock puts it, so every globe on one computer faces the same
+    // way at the same moment: the Mac app's start page and the board page under it show
+    // one face, and the one that takes over goes on from it without a jump
     const TURN_MS = 5200;
-    let spun = 0, since = now(), going = !curtain.classList.contains("down");
+    let since = now(), spun = (since / TURN_MS) % 1, going = !curtain.classList.contains("down");
     const turned = () => going ? (spun + (now() - since) / TURN_MS) % 1 : spun;
     const turn = () => ({ progress: turned(), duration: TURN_MS, running: going, at: now() });
     const look = (canvas) => {
@@ -2165,6 +2168,10 @@
      list, so an edge with nothing past it stays at full ink and a section that
      fits wears no fade at all. a mask does not scroll with the rows.
      scroll-padding keeps a row that is scrolled into view clear of both ramps.
+     the foot's ramp is at least --foot-fade (8) deep, which the 17 of padding under the last
+     ticket leaves clear of every ticket: the open last ticket's shade (--lift reaches 24) is cut by this
+     section's foot, and in the ramp it dissolves where it ended in a straight line (20261205). nothing
+     moves; a ramp already deeper, as the section can still scroll, is the one it was
      a section is as tall as its rows, gaps and padding, and never taller than
      the list, so what the list has spare under it is the list's height less
      the section's, which is all the card's drop needs to know (listSlack).
@@ -2179,23 +2186,24 @@
             calc(var(--list-air) + var(--edge-drawn) + 10 * var(--u))
             calc(var(--list-side) + var(--tik-inset-l));
     scroll-padding-block:var(--listfade);
+    --foot-fade:max(var(--downband, 0px), calc(8 * var(--u)));
     -webkit-mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
       rgba(0,0,0,1) var(--upband, 0px),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,1) calc(100% - var(--foot-fade)),
+      rgba(0,0,0,.80) calc(100% - var(--foot-fade)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--foot-fade)*.38),
       rgba(0,0,0,0) 100%);
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
       rgba(0,0,0,1) var(--upband, 0px),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,1) calc(100% - var(--foot-fade)),
+      rgba(0,0,0,.80) calc(100% - var(--foot-fade)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--foot-fade)*.38),
       rgba(0,0,0,0) 100%)}
   /* a ticket is a fixed 52 tall and as wide as its section, so nothing inside
      it can change its size, and it is contained in size and layout to say so.
@@ -2271,9 +2279,9 @@
       rgba(0,0,0,.35) calc(var(--pins-head) + var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--pins-head) + var(--upband, 0px)*.72),
       rgba(0,0,0,1) calc(var(--pins-head) + var(--upband, 0px)),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,1) calc(100% - var(--foot-fade)),
+      rgba(0,0,0,.80) calc(100% - var(--foot-fade)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--foot-fade)*.38),
       rgba(0,0,0,0) 100%);
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
@@ -2281,9 +2289,9 @@
       rgba(0,0,0,.35) calc(var(--pins-head) + var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--pins-head) + var(--upband, 0px)*.72),
       rgba(0,0,0,1) calc(var(--pins-head) + var(--upband, 0px)),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,1) calc(100% - var(--foot-fade)),
+      rgba(0,0,0,.80) calc(100% - var(--foot-fade)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--foot-fade)*.38),
       rgba(0,0,0,0) 100%)}
   #tikpins.on{
     display:flex; flex-direction:column; flex:none; position:relative; z-index:1;
@@ -6170,8 +6178,10 @@ function watchPinStrip(strip){
 // where there is no room under), as a long press does in the apps the phone's rows are drawn
 // after. a finger that moves further than PIN_SLOP, or lifts, before PIN_PRESS_MS is a tap or a
 // scroll and gets nothing. the finger's lift then closes nothing and picks nothing: the click it
-// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing
+// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing. a tap on the pin
+// a pinned ticket wears unpins the card, as a click on it does on the Mac (pinTapRow, below)
 const PIN_PRESS_MS = 480, PIN_SLOP = 10;
+const PIN_TAP_SLOP = 3;   // a tap a little above or below a pinned row's pin box still unpins: the gap between two rows is its own
 let pinPress = null;
 let pinMenu = null;
 function pinPressEnd(){
@@ -6187,6 +6197,19 @@ function pinMenuShut(){
 function pinRowAt(target){
   const row = (target)?.closest?.("#tiklist .trow");
   return row && row.dataset.id && !row.classList.contains("donec") ? row : null;
+}
+// the pinned ticket whose pin a tap fell on, or null. the pin stands in the paper left of its ticket, outside
+// the row's own box, and its .pinmark takes no touch (card-tokens.css), so a tap there lands on the list, not
+// on the row: it is found by where it fell. the pin is 12.5 px, so the whole of the .pinmark's box, from the
+// screen's edge to the ticket's, the row's height and a little more, is the place a thumb can hit. a question
+// card shows no pin (its .pinmark is not drawn, so it has no box), and an unpinned ticket shows none either
+function pinTapRow(x, y){
+  for (const row of document.querySelectorAll("#tiklist .trow.pinned")){
+    if (!row.dataset.id) continue;
+    const box = row.querySelector(":scope > .pinmark")?.getBoundingClientRect();
+    if (box && box.width > 0 && x >= box.left && x <= box.right && y >= box.top - PIN_TAP_SLOP && y <= box.bottom + PIN_TAP_SLOP) return row;
+  }
+  return null;
 }
 function pinMenuOpen(row){
   pinMenuShut();
@@ -11467,6 +11490,17 @@ if (macHost) {
     pinPressEnd();
     if (!pinMenu) pinMenuOpen(row);
   });
+  // a tap on the pin of a pinned ticket unpins its card, whichever section the list is on, and opens nothing: the
+  // click is taken before the row's own, as the Mac's is (5-board.ts). a tap anywhere else on the ticket opens
+  // the card as it did, and a tap on the paper beside an unpinned ticket does nothing
+  list?.addEventListener("click", e => {
+    if (e.button !== 0) return;
+    const row = pinTapRow(e.clientX, e.clientY);
+    if (!row) return;
+    e.stopPropagation(); e.preventDefault();
+    pinMenuShut();
+    togglePin(row.dataset.id);
+  }, true);
   addEventListener("keydown", e => {
     if (e.key !== "Escape" || !pinMenu) return;
     e.preventDefault(); e.stopPropagation();

@@ -648,7 +648,7 @@ class StepsTest(unittest.TestCase):
                             "[Errno 13] Permission denied: '/old/facilitator'")):
             with mock.patch.object(app_move.subprocess, "run", side_effect=error):
                 with self.assertRaises(app_move.Refused) as caught:
-                    app_move._stop_old_board(self.f.old)
+                    app_move._stop_old_board(self.f.old, self.f.board)
             self.assertEqual((caught.exception.headline, caught.exception.raw, caught.exception.code),
                              ("Could not stop your old board.", raw, 1))
             self.assertNotIn("Expired", caught.exception.raw)

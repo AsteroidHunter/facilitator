@@ -226,6 +226,8 @@ test("the box runs the installer, answers y and n as Terminal does, then the boa
       await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.url.startsWith(info.origin + "/"), 120000, 250);
       assert.equal(h.listenerPids(info.port).length, 1);
       await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.status.state === "none", 60000, 250);
+      // the box stayed over the window while the board started, and goes once the board's page has drawn
+      await h.waitFor(() => state(info), f => f.shown === false, 60000, 250);
       // the installer's own work landed in the fixture's home only
       assert.ok(fs.existsSync(path.join(info.env.HOME, ".local", "share", "facilitator", "bin", "facilitator")));
     } finally {

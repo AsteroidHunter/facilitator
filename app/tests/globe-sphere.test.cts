@@ -1,5 +1,6 @@
 // The ball on the startup globe the board and the phone draw. The Mac board's curtain
-// (index.html) and the phone's (m.html) are the same globe: a circle with a face drawn in
+// (index.html), the phone's (m.html) and the Mac app's start page's (the status page, which shows
+// the globe while the board starts) are the same globe: a circle with a face drawn in
 // it as a ball: the coastline put on a sphere and seen straight on, the far half hidden,
 // turning on an axis tilted 17.12 degrees and leaning 59 degrees of the way from
 // sideways toward the viewer, the rim shaded from the upper left, the coastline thinner
@@ -17,7 +18,8 @@ const vm: typeof import("node:vm") = require("node:vm");
 const { test }: typeof import("node:test") = require("node:test");
 
 const ROOT: string = path.resolve(__dirname, "..");
-const PAGES: string[] = ["index.html", "m.html"];
+const STATUS = path.join("..", "desktop", "electron", "src", "status", "status.html");
+const PAGES: string[] = ["index.html", "m.html", STATUS];
 const RAD = Math.PI / 180;
 const TILT = 17.12, LEAN = 59;          // degrees: from upright, and from sideways toward the viewer
 const BANDS = [0.44, 0.58, 0.72, 0.86, 1];   // each band's share of the coastline's width, rim first
@@ -85,9 +87,14 @@ for (const page of PAGES) {
   });
 }
 
-test("the board's curtain and the phone's are followed by the same face script", () => {
+test("the board's curtain, the phone's and the app's start page's are followed by the same face script", () => {
   const board = fs.readFileSync(path.join(ROOT, "index.html"), "utf8"), phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const start = fs.readFileSync(path.join(ROOT, STATUS), "utf8");
   const mac = curtainOf("index.html").after, own = curtainOf("m.html").after;
+  // the app's start page carries the board's curtain and the script after it as they stand
+  assert.equal(curtainOf(STATUS).after, mac, "the start page's face script is not the board's");
+  assert.equal(curtainOf(STATUS).curtain, curtainOf("index.html").curtain, "the start page's curtain is not the board's");
+  assert.equal(inlineScripts(start).filter(s => s.includes("function faceWorker(here){")).length, 1);
   // the phone's script after the curtain sets the screen's height first, then the face
   assert.ok(mac.includes("function faceWorker(here){"), "the board's curtain script draws no face");
   assert.ok(own.endsWith(mac), "the phone's curtain script does not end with the board's");
@@ -420,9 +427,10 @@ interface Message { canvas?: { transferred: unknown }; land?: string; look?: { s
 // a document, a worker and the observers just real enough for the script after the curtain
 // to run on, with everything it does kept: the canvases it makes, the thread it starts, the
 // frames it asks for and what it tells the thread
-function standIn(options: { offscreen?: boolean; workers?: boolean; handOver?: boolean; blind?: boolean } = {}) {
-  const { offscreen = true, workers = true, handOver = true, blind = false } = options;
-  let clock = 0;
+function standIn(options: { offscreen?: boolean; workers?: boolean; handOver?: boolean; blind?: boolean; startAt?: number } = {}) {
+  const { offscreen = true, workers = true, handOver = true, blind = false, startAt = 0 } = options;
+  // the page's clock (performance.timeOrigin + performance.now()), in ms, from where the page starts
+  let clock = startAt;
   const asked: (() => void)[] = [];
   const watchers: { kind: string; call: () => void; target: unknown }[] = [];
   class Pen2D {
@@ -594,6 +602,25 @@ test("the ball turns on the script's clock: in black while the board answers, st
   assert.ok(page.asked.length >= 1, "the page did not turn the ball again");
   assert.equal(pen.strokes.at(-1), "rgb(0, 0, 0)");
   assert.equal((page.made[0].sent.at(-1) as Message).turn!.running, true);
+});
+
+test("every globe faces the same way at the same moment, however long after another its page started: the turn starts where the clock puts it", () => {
+  // the Mac app's start page loads first and the board page under it seconds later, and the one takes over from the other:
+  // the turn each hands its drawing is the same at every moment after both have started, so the face goes on without a jump
+  const TURN = 5200, start = 1_764_950_000_000;
+  const first = standIn({ startAt: start }), later = standIn({ startAt: start + 3700 });
+  const facing = (page: ReturnType<typeof standIn>, ms: number) => {
+    const t = page.told().turn!;
+    return ((t.progress! + (ms - t.at) / t.duration!) % 1 + 1) % 1;
+  };
+  // to within the float rounding of a clock read in ms since 1970: a millionth of a turn, about 5 microseconds
+  for (const ms of [start + 3700, start + 9000, start + 250_123]) {
+    const apart = Math.abs(facing(first, ms) - facing(later, ms));
+    assert.ok(Math.min(apart, 1 - apart) < 1e-6, `the two globes face ${apart.toFixed(4)} of a turn apart at ${ms - start} ms`);
+  }
+  // and where the clock puts it: the share of a turn the clock is into
+  assert.ok(Math.abs(first.told().turn!.progress! - (start / TURN) % 1) < 1e-6, "the turn does not start where the clock puts it");
+  assert.equal(first.told().turn!.at, start);
 });
 
 test("it ends with the curtain: the thread, the canvases and the circle's change are all taken away", () => {
