@@ -2723,12 +2723,6 @@ try:
     import opus_audio
 except ImportError:
     opus_audio = None
-# streams v0 (streams.py): timed one-sentence updates posted quietly on a stream card. A copy of the board
-# without the file posts none
-try:
-    import streams
-except ImportError:
-    streams = None
 # Facilitator Uno's shared names (uno.py): a Uno board never looks for an update. A
 # copy of the board without the file, as the tests' fixtures make, is no Uno board
 try:
@@ -8953,8 +8947,6 @@ def _turn_to_you(b: dict) -> bool:
         b["ball"] = "me"
     if _state.get("push_subs") and (not lands or _settled_reply_notifies(b)):
         _push_due.append(b["id"])
-    if not lands:
-        _stream_v0_see("waits", {"title": b.get("title", "")}, b.get("project", "facilitator"), b["id"])
     return lands
 
 
@@ -16897,196 +16889,6 @@ def _schedule_wait() -> bool:
     return _STOPPING.is_set()
 
 
-# ---- streams v0: a timed update, posted quietly --------------------------------------------
-# The stream card is the card titled streams-v0 in a project of streams.LANES. The board keeps a plain
-# fact line for each worker that starts or ends, card that turns to the person, merge and card done
-# (_stream_v0_see, no model), and at the time the tier allows (streams.due: 30 minutes while three or more
-# cards have work running, 60 while one or two do, none while none does) the clock thread (_stream_v0_clock)
-# asks this Mac's operator for one sentence about the lines (operator_link.Remote.stream_line: one call of
-# Claude Code on the person's own sign-in) and posts it on the stream card (_stream_v0_post). The post
-# is a reply that leaves the card as it is: no push, no chime, no turn handed to the person, no card
-# linked. A test of a copy board sets FACILITATOR_TEST_STREAM=fake, which writes the sentence from the
-# packet with no model, and FACILITATOR_TEST_STREAM_SPEED=N, which divides the gaps by N.
-STREAM_V0_EVERY = 30.0         # seconds between the clock's looks
-STREAM_V0_RETRY = 300.0        # seconds a failed call waits before the next
-_stream_v0_retry_at = 0.0      # runtime only: no call before this time
-_stream_v0_calling = False     # runtime only: a call is out
-
-
-def _stream_v0_card():
-    """The stream card, or None. Callers hold _lock."""
-    if streams is None:
-        return None
-    return next((b for b in _state["boxes"] if b.get("title") == streams.TITLE
-                 and b.get("project", "facilitator") in streams.LANES), None)
-
-
-def _stream_v0_state() -> dict:
-    """The record of the stream (streams.fresh), kept in the board's state. Callers hold _lock."""
-    kept = _state.get("streams")
-    if not isinstance(kept, dict) or set(kept) != set(streams.fresh()):
-        kept = _state["streams"] = streams.clean(kept)
-    return kept
-
-
-def _stream_v0_see(kind: str, data: dict, lane: str, bid: str = "") -> None:
-    """A fact line for a thing that happened, kept for the next update. Nothing happens for a thing that
-    makes no line, while no card is the stream, and for the stream card's own doings. A failure here is
-    written down and goes no further: the event, the turn or the merge that called it goes on. Callers
-    hold _lock."""
-    if streams is None:
-        return
-    try:
-        words = streams.fact(kind, data)
-        if words is None:
-            return
-        card = _stream_v0_card()
-        if card is None or (bid and bid == card["id"]) or data.get("title") == streams.TITLE:
-            return
-        streams.add_line(_stream_v0_state(), _sched_now(), words)
-    except Exception as error:
-        _side_effect_failure("stream", bid, outcome="failed", reason=type(error).__name__)
-
-
-def _stream_v0_running(card: dict) -> list:
-    """The titles of the cards that have work running, the stream card left out. Callers hold _lock."""
-    return [b.get("title", "") for b in _state["boxes"] if b is not card and _green_now(b)]
-
-
-def _stream_v0_held(box: dict) -> bool:
-    """Whether the stream card takes no update now: its lane holds it, words wait on it, or a reply on it
-    has not been read, which an update would cover. Callers hold _lock."""
-    return (_state["busy"].get(box.get("project", "facilitator")) == box["id"] or _waiting(box)
-            or box.get("seen", 0) < box.get("replies", 0))
-
-
-def _stream_v0_post(bid: str, text: str, now: float) -> bool:
-    """The update as a reply on the stream card, and nothing else: the card's reply counts and words move
-    as a reply's do, the reader's read count with them, so no unread mark rises; it answers none of the
-    person's messages, so none is shown above it; the turn, the colour, the push, the chime and the links
-    are left as they were. False, with nothing posted, while the card is held (_stream_v0_held). Callers
-    hold _lock and save."""
-    box = _box(bid)
-    if box is None or _stream_v0_held(box):
-        return False
-    refs = {t: i for t, i in _card_refs(box, text).items() if i}
-    _set_reply_variants(box, text, text)
-    if refs:
-        box["reply_refs"] = refs
-    else:
-        box.pop("reply_refs", None)
-    box.pop("reply_steps", None)
-    box.pop("reply_report", None)
-    box["replies"] += 1
-    box["full_replies"] = box.get("full_replies", 0) + 1
-    box["seen"] = box["replies"]
-    box["answered"] = []
-    box["reply_kind"] = "agent"
-    box["agent_ts"] = now
-    box["reply_id"] = _next_reply_id(bid)
-    box["reply_ts"] = now
-    _log("agent", bid, text, reply_full=text, reply_short=text, reply_variants_version=REPLY_VARIANTS_VERSION,
-         reply_id=box["reply_id"], reply_ts=now, answered=[], agent_kind="other",
-         **({"reply_refs": refs} if refs else {}))
-    return True
-
-
-def _stream_v0_fake(packet: str):
-    """The copy board's stand-in for the model (FACILITATOR_TEST_STREAM=fake): one plain sentence made from the
-    packet's facts, so a run shows what was asked without a call."""
-    lines = [x[2:].rstrip(".") for x in packet.splitlines() if x.startswith("- ") and "(" in x and x.rstrip().endswith("ago)")
-             or x.startswith("- ") and x.rstrip().endswith("(just now)")]
-    lines = [x.rsplit(" (", 1)[0] for x in lines]
-    return ("Fake update: %d thing%s happened. %s." % (len(lines), "" if len(lines) == 1 else "s", "; ".join(lines[:3]))
-            if lines else "nothing")
-
-
-def _stream_v0_write(packet: str):
-    """The sentence for a packet, or None when it could not be written. Waits for the call: no lock held."""
-    if os.environ.get("FACILITATOR_TEST_STREAM") == "fake":
-        return _stream_v0_fake(packet)
-    remote = _remote
-    if remote is None or not hasattr(remote, "stream_line"):
-        return None
-    status, said = remote.stream_line(packet)
-    return said.get("text") if status == 200 and isinstance(said, dict) else None
-
-
-def _stream_v0_tick(now: float | None = None) -> str:
-    """One look of the stream's clock. Returns what it did, for a test: "off" (no stream card), "none"
-    (no work runs), "wait" (not due, or a call out), "posted", "nothing" (the model had nothing to say),
-    "failed" (no sentence, tried again later) or "held" (_stream_v0_held: no call, tried again at the next
-    look)."""
-    global _stream_v0_calling, _stream_v0_retry_at
-    if streams is None:
-        return "off"
-    now = _sched_now() if now is None else now
-    speed = float(os.environ.get("FACILITATOR_TEST_STREAM_SPEED") or 1)
-    with _lock:
-        card = _stream_v0_card()
-        if card is None:
-            return "off"
-        state = _stream_v0_state()
-        titles = _stream_v0_running(card)
-        was = state["since"]
-        streams.look(state, now, len(titles))
-        if state["since"] != was:
-            _save()
-        if not titles:
-            return "none"
-        if _stream_v0_calling or now < _stream_v0_retry_at:
-            return "wait"
-        if not streams.due(state, now, len(titles), speed):
-            return "wait"
-        if _stream_v0_held(card):
-            return "held"
-        asked = streams.packet(state, now, titles)
-        bid, _stream_v0_calling = card["id"], True
-    try:
-        text = _stream_v0_write(asked)
-    except Exception:
-        text = None
-    finally:
-        _stream_v0_calling = False
-    with _lock:
-        card = _box(bid)
-        if card is None:
-            return "failed"
-        state = _stream_v0_state()
-        if text is None:
-            _stream_v0_retry_at = now + STREAM_V0_RETRY / speed
-            _info("stream", outcome="failed")
-            return "failed"
-        said = streams.sentence(text, {b.get("title", "") for b in _state["boxes"]})
-        if said is None:
-            streams.passed(state, now, now)
-            _save()
-            _info("stream", outcome="nothing")
-            return "nothing"
-        if not _stream_v0_post(bid, said, now):
-            return "held"
-        streams.posted(state, now, said, now)
-        _save()
-        _info("stream", outcome="posted", length=len(said), lines=asked.count("\n- "))
-        return "posted"
-
-
-def _stream_v0_clock() -> None:
-    """The stream's thread, from the start until the stop: a look every STREAM_V0_EVERY seconds. A look that
-    fails is written down once for each kind of failure and the thread goes on."""
-    said: set = set()
-    speed = float(os.environ.get("FACILITATOR_TEST_STREAM_SPEED") or 1)
-    while True:
-        try:
-            _stream_v0_tick()
-        except Exception as error:
-            if type(error).__name__ not in said:
-                said.add(type(error).__name__)
-                _error("stream", outcome="failed", **_crash_fields(error))
-        if _STOPPING.wait(STREAM_V0_EVERY / speed):
-            return
-
-
 def _schedule_clock() -> None:
     """The schedules' thread, from the start until the stop: a look as the board
     starts, then one every SCHEDULE_CHECK_EVERY seconds. A look that fails is
@@ -17630,7 +17432,6 @@ def _event_make(kind: str, subject: str, data: dict, lane: str, actor: str | Non
              "time": _sched_iso(_sched_now() if ts is None else ts), "lane": lane,
              "actor": actor, "chain": chain, "data": data}
     _events_due.append(event)
-    _stream_v0_see(kind, data, lane)
     return event
 
 
@@ -27955,7 +27756,6 @@ def main() -> None:
         threading.Thread(target=_board_clock, name="board-clock", daemon=True).start()
         threading.Thread(target=_folder_watch, name="folder-watch", daemon=True).start()
         threading.Thread(target=_schedule_clock, name="schedule-clock", daemon=True).start()
-        threading.Thread(target=_stream_v0_clock, name="stream-clock", daemon=True).start()
         threading.Thread(target=_push_late_clock, name="push-late", daemon=True).start()
         if _serve_hold is not None:
             threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()
