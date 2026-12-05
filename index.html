@@ -366,6 +366,7 @@ body.solo .veil{position:fixed}
   /* the card keeps the height it has without the photo; the words scroll inside it.
      On a phone the words stand 24px (as drawn) from each side of the card, so --padx is 24px divided by the group's scale, and the card's height is measured with that width */
   const PHONE_PAD = 24;
+  const PEEK = 0.075;   /* the share of the photo's height that shows inside the card at rest */
   const isPhone = () => !!(window.matchMedia && matchMedia("(max-width:699.98px)").matches);
   function setPad(k) { if (isPhone()) card.style.setProperty("--padx", (PHONE_PAD / k) + "px"); else card.style.removeProperty("--padx"); }
   const widthScale = () => 0.9 * (document.documentElement.clientWidth || innerWidth) / $("#grp").offsetWidth;
@@ -383,20 +384,22 @@ body.solo .veil{position:fixed}
     design.classList.remove("design-in");
     const hgt = parseFloat(getComputedStyle(card).height);
     design.classList.add("design-in");
-    card.style.setProperty("--ch", hgt + "px");
+    /* at rest the card shows the top 7.5 percent of the photo under the last word, so it stands that much longer than the words (the photo's height is 0 until it loads, then this runs again) */
+    const peek = PEEK * ($("#inimg").offsetHeight || 0);
+    card.style.setProperty("--ch", (hgt + peek) + "px");
     rep.scrollTop = 0; bands();
     const inph = $("#inph"); inph.style.removeProperty("margin-top");
     scaleGroup();
     const k1 = parseFloat(grp.style.getPropertyValue("--k")) || 1;
     if (isPhone() && !again && Math.abs(k1 - k0) > 0.001) { fixHeight(true); return; }
     const rr = rep.getBoundingClientRect(), sc = rr.height / rep.offsetHeight || 1;
-    const top = (inph.getBoundingClientRect().top - rr.top) / sc, need = rep.clientHeight - top;
+    const top = (inph.getBoundingClientRect().top - rr.top) / sc, need = rep.clientHeight - peek - top;
     if (need > 0) inph.style.marginTop = (parseFloat(getComputedStyle(inph).marginTop) + need + 4) + "px";
     /* the photo stands no further under the last word than the points stand from each other (only ever closer, never farther) */
     const g = gaps(sc);
     if (isPhone() ? g.last > g.between + 0.5 : Math.abs(g.last - g.between) > 0.1) inph.style.marginTop = (Math.max(parseFloat(getComputedStyle(inph).marginTop), parseFloat(getComputedStyle($(".rep .pts")).marginBottom)) + g.between - g.last) + "px";   /* the photo's margin and the list's meet, the larger one counts */
-    /* on a Mac, the card ends where the photo starts (as a phone's does), so none of the photo shows at rest */
-    const rr2 = rep.getBoundingClientRect(), shows = rep.clientHeight - (inph.getBoundingClientRect().top - rr2.top) / sc;
+    /* on a Mac, the card ends exactly the peek below the photo's top (a phone's stands there already) */
+    const rr2 = rep.getBoundingClientRect(), shows = rep.clientHeight - (inph.getBoundingClientRect().top - rr2.top) / sc - peek;
     if (!isPhone() && Math.abs(shows) > 0.1) { card.style.setProperty("--ch", (parseFloat(card.style.getPropertyValue("--ch")) - shows) + "px"); scaleGroup(); }
     bands();
   }
