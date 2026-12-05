@@ -478,6 +478,64 @@ test("phone: a tap on Pin straight after the finger that held the ticket lifts i
   await close({ page });
 });
 
+test("phone: a tap on the pin of a pinned ticket unpins it, as a click does on the Mac, and a tap elsewhere on the ticket or by an unpinned ticket does what it did", async () => {
+  await unpinAll();
+  for (const name of ["Charlie card", "Delta card"]) { await api(`/pin?box=${cards[name]}&v=1`); await settle(30); }
+  const { page, cdp } = await phone();
+  await stripShown(page, ["Charlie card", "Delta card"]);
+  const touch = (type: "touchStart" | "touchEnd", x = 0, y = 0) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const tap = async (x: number, y: number) => { await touch("touchStart", x, y); await settle(60); await touch("touchEnd"); await settle(500); };
+  // the box the ticket's pin stands in, in the paper left of it, and the ticket's title
+  const box = (title: string) => page.evaluate((title: string) => {
+    const row = [...document.querySelectorAll<HTMLElement>("#tiklist .trow")].find(r => r.querySelector(".ttl")!.textContent === title)!;
+    const m = row.querySelector(".pinmark")!.getBoundingClientRect(), t = row.getBoundingClientRect();
+    const size = parseFloat(getComputedStyle(row.querySelector(".pinmark")!, "::before").width);
+    return { left: m.left, right: m.right, mid: (m.top + m.bottom) / 2, width: m.width, pinMid: m.left + m.width / 2, size, title: { x: t.left + 60, y: t.top + t.height / 3 } };
+  }, title);
+  const shown = () => page.evaluate(() => document.querySelector(".box.sel .title")!.textContent);
+  await settle(400);
+  const first = await shown();
+  // the pin is 12.5 px, and the tap is taken in the whole of the box it stands in: a thumb's
+  let at = await box("Charlie card");
+  assert.ok(at.width >= 24, "a place a thumb can hit, not the pin's own 12.5 px: " + at.width);
+  assert.ok(Math.abs(at.pinMid - (at.left + at.width / 2)) < 1, "the drawn pin is centred in it");
+  // the paper by an unpinned ticket shows no pin, and a tap there does nothing
+  const bravo = await pinSpot(page, "Bravo card");
+  const paper = await box("Bravo card");
+  await tap(paper.pinMid, paper.mid);
+  assert.deepEqual(await pins().then(ids => ids.length), 2, "nothing was pinned");
+  assert.equal(await shown(), first, "and no card opened");
+  await stripShown(page, ["Charlie card", "Delta card"]);
+  // a tap on a ticket opens its card and leaves the pin, a pinned ticket's too
+  await tap(bravo.title.x, bravo.title.y);
+  assert.equal(await shown(), "Bravo card", "a tap on a ticket opens the card");
+  at = await box("Charlie card");
+  await tap(at.title.x, at.title.y);
+  assert.equal(await shown(), "Charlie card", "a tap on a pinned ticket opens its card");
+  assert.deepEqual(await pinnedNames(), ["Charlie card", "Delta card"], "and leaves its pin");
+  // a tap on the pinned ticket's pin: unpinned, back in its section, and the open card is the one that was open
+  at = await box("Delta card");
+  await tap(at.pinMid, at.mid);
+  await stripShown(page, ["Charlie card"]);
+  assert.deepEqual(await pinnedNames(), ["Charlie card"], "the board holds it");
+  assert.ok((await listTitles(page)).includes("Delta card"), "it is back in its section");
+  assert.equal(await shown(), "Charlie card", "the tap opened no card");
+  // the edges of the box take it too, the way a thumb that is not quite on the pin lands
+  at = await box("Charlie card");
+  await tap(at.left + 3, at.mid);
+  await stripShown(page, []);
+  assert.deepEqual(await pins(), []);
+  assert.equal(await shown(), "Charlie card", "and opened no card");
+  // a pinned ticket in a section other than Doing is unpinned the same way
+  await api(`/pin?box=${cards["Golf docked"]}&v=1`);
+  await stripShown(page, ["Golf docked"]);
+  at = await box("Golf docked");
+  await tap(at.pinMid, at.mid);
+  await stripShown(page, []);
+  assert.deepEqual(await pins(), []);
+  await close({ page });
+});
+
 test("phone: the open card's top bar has no pin, only the history control and the four chips", async () => {
   await unpinAll();
   const { page } = await phone();
