@@ -4,7 +4,7 @@ GitHub release tagged `updates`, without a moment in which an installed app
 reads an update file that points at a zip that is missing or is the wrong one.
 
     replace_updates.py --repo ACCOUNT/NAME --dir FOLDER --sums FILE \
-        --zip NAME [--zip NAME] --feed NAME [--feed NAME] [--target COMMIT]
+        --zip NAME [--zip NAME] --feed NAME [--feed NAME]
 
 FOLDER holds the files; FILE is the build's own SHA-256 list ("<hash>  <name>"
 per line, what `shasum -a 256` writes). GitHub deletes a same-named file before
@@ -93,9 +93,13 @@ class Hub:
             return None
         raise Stop(f"the release tagged {UPDATE_TAG} could not be read: {done.stderr.strip()[-300:]}")
 
-    def create(self, target):
+    def create(self):
+        # No target_commitish on purpose: GitHub refuses the job's own token a release whose named
+        # commit changes workflow files against the default branch. With none named it checks the
+        # default branch's head. The app reads this release's files by address, so its commit
+        # does not matter.
         self._run("api", "-X", "POST", f"repos/{self.repo}/releases", "-f", f"tag_name={UPDATE_TAG}",
-                  "-f", f"target_commitish={target}", "-f", f"name={UPDATE_TAG}", "-f", "body=",
+                  "-f", f"name={UPDATE_TAG}", "-f", "body=",
                   "-F", "draft=false", "-F", "prerelease=true", "-f", "make_latest=false")
 
     def upload(self, path):
@@ -224,7 +228,7 @@ def check(hub, repo, name, want, sleep):
     raise Stop(f"{name} on the release is not what the build made: {problem}")
 
 
-def run(repo, folder, sums_file, zips, feeds, target, hub=None, event=None, sleep=time.sleep):
+def run(repo, folder, sums_file, zips, feeds, hub=None, event=None, sleep=time.sleep):
     event = os.environ.get("GITHUB_EVENT_NAME", "") if event is None else event
     if event != "push":
         raise Stop(f"refusing to touch the release tagged {UPDATE_TAG}: this is not a push to a tag ({event or 'no event'})")
@@ -233,7 +237,7 @@ def run(repo, folder, sums_file, zips, feeds, target, hub=None, event=None, slee
     prepare(repo, folder, sums, zips, feeds)
     release = hub.release()
     if release is None:
-        hub.create(target)
+        hub.create()
         release = hub.release()
     if release is None or release.get("draft") or not release.get("prerelease"):
         raise Stop(f"the release tagged {UPDATE_TAG} must exist as a published pre-release")
@@ -252,10 +256,9 @@ def main(argv=None):
     parser.add_argument("--sums", required=True)
     parser.add_argument("--zip", action="append", default=[])
     parser.add_argument("--feed", action="append", default=[])
-    parser.add_argument("--target", default=os.environ.get("GITHUB_SHA", ""))
     args = parser.parse_args(argv)
     try:
-        run(args.repo, args.dir, args.sums, args.zip, args.feed, args.target)
+        run(args.repo, args.dir, args.sums, args.zip, args.feed)
     except Stop as stop:
         print(f"::error::{stop}", file=sys.stderr)
         return 1
