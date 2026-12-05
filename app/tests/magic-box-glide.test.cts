@@ -169,19 +169,70 @@ test("a box landing with no outline (the phone's, on the whole screen) keeps the
 test("both pages glide a box showing a picture, with its cast between the shade and the box, and take the outline off as it lands", () => {
   const board = read("index.html"), phone = read("m.html");
   // the board
-  assert.match(board, /if \(boxGlides\(parts\)\) \[move, \.\.\.MB\.moveParts\] = boxGlide\(MB\.el, parts, from\.seen, to \|\| null, time\);/);
-  assert.match(board, /return \{ \.\.\.MB\.view\.parts\(\), cast: MB\.cast \};/);
-  assert.match(board, /function magicMoveOff\(\)\{[\s\S]*?if \(MB\.cast\) MB\.cast\.style\.filter = "";/);
+  assert.match(board, /if \(magicGlides\(parts\)\) \[move, \.\.\.MB\.moveParts\] = boxGlide\(MB\.el, parts, from\.seen, to \|\| null, time\);/);
+  assert.match(board, /return \{ \.\.\.MB\.view\.parts\(\), cast: MB\.cast, veil: MB\.veil \};/);
+  assert.match(board, /function magicMoveOff\(keep\)\{[\s\S]*?if \(MB\.cast\) MB\.cast\.style\.filter = "";/);
   const shade = board.indexOf('<div id="mbshade"'), cast = board.indexOf('<div id="mbcast" aria-hidden="true"><div></div></div>');
   assert.ok(shade > 0 && cast > shade && cast < board.indexOf('<section id="magicbox"'), "the cast between the shade and the box");
   assert.match(board, /body\.focus #mbcast\{display:block; position:fixed; inset:0; z-index:61; pointer-events:none\}/);
   assert.match(board, /#mbcast > div\{position:absolute; background:var\(--card\); opacity:0\}/);
-  // where the box lands beside the card is read as it will stand there, the keys back where they were
-  assert.match(board, /magicFocusBack\(\);[\s\S]{0,400}?to = boxLanded\(MB\.el, parts\);\s*Object\.assign\(s, big\);/);
+  // where the box lands beside the card is read as it will stand there, the keys back where they were,
+  // with its page's size there in the same read
+  assert.match(board, /magicFocusBack\(\);[\s\S]{0,600}?to = boxLanded\(MB\.el, parts\);\s*land = magicPageLand\(\);\s*Object\.assign\(s, big\);/);
   // the phone
   assert.match(phone, /\[move, \.\.\.parts\] = boxGlide\(PB\.el, phoneMagicParts\(\), from\.seen, to, time\);/);
   assert.match(phone, /if \(!was \|\| PB\.view\.waiting\(\) \|\| boxGlides\(phoneMagicParts\(\)\)\) PB\.el\.classList\.add\("full"\);/);
   assert.match(phone, /if \(cast && !cast\.matches\(":popover-open"\)\) cast\.showPopover\(\);\s*PB\.el\.showPopover\(\);/);
   assert.match(phone, /function phoneMagicMoveOff\(moves\)\{\s*for \(const a of moves\) a\.cancel\(\);\s*if \(PB\.cast\) PB\.cast\.style\.filter = "";/);
   assert.match(phone, /#mbcast > div\{position:absolute; background:var\(--card\); opacity:0\}/);
+});
+
+test("with a veil the box is whole at both ends and the veil draws its strength; with none (the phone's) the keyframes are as they were", () => {
+  const { api, Element } = glide();
+  const edge = { borderTopWidth: "0.5px", borderRightWidth: "0.5px", borderBottomWidth: "0.5px", borderLeftWidth: "0.5px" };
+  const mk = () => {
+    const box = part("box", { x: 0, y: 0, w: 0, h: 0 }, { ...edge, borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px", boxShadow: RAISED, opacity: "1", clipPath: "none" });
+    const bar = part("box/bar", box.rect), close = part("box/bar/close", box.rect), grow = part("box/bar/grow", box.rect);
+    const picture = part("box/picture", box.rect, { objectFit: "contain" });
+    Object.assign(picture, { naturalWidth: 800, naturalHeight: 400 });
+    const copy = part("cast/copy", box.rect, {}, Element.prototype), cast = part("cast", { x: 0, y: 0, w: 1440, h: 900 }, { filter: "none", opacity: "1" });
+    const veil = part("box/veil", box.rect, { display: "none" });
+    cast.firstElementChild = copy;
+    return { box, copy, veil, all: { bar, close, grow, picture }, parts: { moves: [bar, close, grow], picture, rides: [], cast } };
+  };
+  const run = (faint: boolean, veiled: boolean, back: boolean) => {
+    const m = mk(), big = { x: 100, y: 50, w: 1000, h: 700 }, small = { x: 1300, y: 160, w: 400, h: 300 };
+    laidOut(m.box, m.all, back ? big : small, 0.5);
+    const from = api.boxSeen(m.box, m.parts);
+    from.opacity = back ? "1" : faint ? "0.6" : "1";
+    laidOut(m.box, m.all, back ? small : big, 0.5);
+    m.box.css.opacity = back ? (faint ? "0.6" : "1") : "1";
+    const parts = veiled ? { ...m.parts, veil: m.veil } : m.parts;
+    api.boxGlide(m.box, parts, from, null, { duration: 300, easing: "ease" });
+    return m;
+  };
+  // a faint box expanding: whole all the way, its veil going from 0.4 to nothing, its cast's copy still easing its strength
+  let m = run(true, true, false);
+  assert.deepEqual(m.box.played[0].keys.map(k => k.opacity), [1, 1]);
+  assert.deepEqual(m.veil.played[0].keys, [{ opacity: 0.4 }, { opacity: 0 }]);
+  assert.deepEqual(m.veil.played[0].opts, { duration: 300, easing: "ease", fill: "forwards" });
+  assert.deepEqual(m.copy.played[0].keys.map(k => k.opacity), ["0.6", "1"]);
+  // closing to faint: the veil comes up to 0.4 as it lands, so nothing is left to fade
+  m = run(true, true, true);
+  assert.deepEqual(m.box.played[0].keys.map(k => k.opacity), [1, 1]);
+  assert.deepEqual(m.veil.played[0].keys, [{ opacity: 0 }, { opacity: 0.4 }]);
+  assert.deepEqual(m.copy.played[0].keys.map(k => k.opacity), ["1", "0.6"]);
+  // a held box: no veil at either end
+  m = run(false, true, true);
+  assert.deepEqual(m.veil.played[0].keys, [{ opacity: 0 }, { opacity: 0 }]);
+  // with no veil the box's own keyframes carry the strength as they did
+  m = run(true, false, false);
+  assert.deepEqual(m.box.played[0].keys.map(k => k.opacity), ["0.6", "1"]);
+  assert.equal(m.veil.played.length, 0);
+  // the wiring: the veil is a child of the box, over its body, shown only while it moves, in the board's colour; the phone has none
+  const board = read("index.html"), logic = read("card-logic.js");
+  assert.match(board, /#magicbox > \.mbveil\{display:none; position:absolute; inset:0; z-index:9; border-radius:inherit; pointer-events:none;\s*background:var\(--paper\); opacity:0\}/);
+  assert.match(board, /#magicbox\.moving > \.mbveil\{display:block\}/);
+  assert.match(logic, /const veil = parts\.veil, solid = veil \? ends\.map/);
+  assert.doesNotMatch(read("m.html"), /mbveil|veil:/);
 });
