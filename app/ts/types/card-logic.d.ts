@@ -2050,4 +2050,9 @@ interface NoticeShown extends NoticeAsk {
   timer: number;
   gone: number;
   leaving: boolean;
+  // held under a pointer or finger: its time to hide waits (left, ms) and carries on at let go
+  held: boolean;
+  left: number;
+  // when its time to hide runs out, as Date.now() says
+  due: number;
 }
