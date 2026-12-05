@@ -42,7 +42,8 @@ class LeaveQuestion {
     } else if (this.answers) {
       leave = this.answers.length ? this.answers.shift() === "leave" : false;
     } else {
-      if (!this.win.isDestroyed() && !this.win.isVisible()) this.present();
+      // a window see-through while it leaves full screen to close (board-window.js) is put up as a hidden one is
+      if (!this.win.isDestroyed() && (!this.win.isVisible() || this.win.getOpacity() < 1)) this.present();
       leave = this.win.isDestroyed() ? dialog.showMessageBoxSync(QUESTION) === 0
                                      : dialog.showMessageBoxSync(this.win, QUESTION) === 0;
     }
