@@ -427,7 +427,8 @@
    on the row the pointer is over (a ticket in Done never wears one: its bin is what
    shows in that paper), and darker while the pointer is on it itself (.pinhot, set by
    the list's own pointer script, which also finds a press on it): a press there pins
-   or unpins. The phone has no pointer: its rows take a long press instead. --pin-op is
+   or unpins. The phone has no pointer: a tap on the pin of a pinned row unpins it (6-phone.ts finds the tap
+   by where it fell, since the pin takes no touch itself), and a long press offers Pin or Unpin. --pin-op is
    how strong it draws on a pinned row, --pin-hover on the row under the pointer. */
 :root{
   --pin-op:.75; --pin-hover:.4; --pin-size:12.5px; --pin-gap:8px;
