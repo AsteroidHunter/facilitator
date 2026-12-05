@@ -3321,7 +3321,6 @@
     body.pagewarn #pagewarn{animation:none}
     #pagepill .pageadd, #pagepill .pdot{transition:none}
     body.focus #stage{transition:none}
-    body.focus #dateline{transition:none}
   }
 
   /* a blank page: the project is still the project, but its board is not on
@@ -3583,11 +3582,8 @@
   /* San Francisco's figures are not all one width, so the time's are set even (tabular-nums): the
      line keeps its width and the day beside it its place as the seconds tick */
   body.focus #dateline{flex:none; display:flex; align-items:center; height:32px; white-space:nowrap;
-    font-variant-numeric:tabular-nums; transition:opacity .18s ease, visibility .18s ease}
+    font-variant-numeric:tabular-nums}
   body.focus #dl-day{margin-left:.9em}
-  /* the line stays on the home page; a blank page and a new tab choosing its
-     folder show none of it, and it goes and comes on the stage's own fade */
-  body.focus:is(.pageblank, .choosing) #dateline{visibility:hidden; opacity:0}
   /* the search bar, the speaker, the bug, the phone (in the Facilitator app
      only, where it stands) and the squid stand the house's gap to the pill
      apart, 11px of box that draws as 10px (#tabrow's gap): the bar's own 8px
