@@ -144,13 +144,13 @@ test("what moves for the drawers is a transform or an opacity, and no script car
   // raised as soon as the list is out, lowered over the last of the run home
   assert.equal(rulesFor(/#dockbed::after/).length, 0, "the row's bed draws a shadow along its edge");
   const sheet = rulesFor(/^#dockbed > i$/).map(r => r.body).join(";");
-  assert.match(sheet, /transform:translateY\(calc\(var\(--bed-air\) \+ var\(--bed-fade\) - var\(--dock-foot\)\)\)/,
+  assert.match(sheet, /transform:translateY\(calc\(var\(--bed-air\) \+ var\(--bed-fade\) - var\(--dock-ramp\)\)\)/,
     "the second sheet does not rest with its top on the card's foot");
   assert.match(sheet, /transition:transform var\(--bed-ms\) ease-in calc\(var\(--drawer-ms\) - var\(--bed-ms\)\)/,
     "the second sheet does not wait for the card to come home");
   assert.match(rulesFor(/^body\.listout #dockbed > i$/).map(r => r.body).join(";"), /transform:none; transition:transform var\(--bed-ms\) ease-out/);
   const bed = rulesFor(/^#dockbed::before$/).map(r => r.body).join(";");
-  assert.match(bed, /rgba\(0,0,0,1\) var\(--dock-foot\)\)/, "the paper is not whole from the buttons' tops down");
+  assert.match(bed, /rgba\(0,0,0,1\) var\(--dock-ramp\)\)/, "the paper is not whole from the buttons' tops down");
   // the script writes a fraction and nothing about size or place
   const paint = MENUS.slice(MENUS.indexOf("function paintMenu(panel, v){"), MENUS.indexOf("function dismissEditor(){"));
   assert.doesNotMatch(paint, /style\.(left|top|right|bottom|width|height)\b|style\.setProperty\("(left|top|right|bottom|width|height)"/,

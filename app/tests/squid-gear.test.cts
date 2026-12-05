@@ -395,9 +395,9 @@ test("each page holds its own old gear drawing in a template, outside the button
   assert.match(TOKENS, /#setbtn \.squidmark\.gear img\{opacity:0\}\n#setbtn \.squidmark\.gear \.gearmark\{opacity:1\}/);
   assert.match(TOKENS, /#setbtn \.squidmark\.gearsnap img, #setbtn \.squidmark\.gearsnap \.gearmark\{transition:none\}/);
   assert.doesNotMatch(TOKENS, /squid-spin|rotateY/);
-  // the gear's drawn size is each page's own: the icons beside it (12.5 px on the Mac, 14.3 on the phone)
+  // the gear's drawn size is each page's own: the icons beside it (12.5 px on the Mac, 15.7 on a 375 wide phone)
   assert.match(BOARD, /#setbtn\{--gear-ink:12\.55px\}/);
-  assert.match(PHONE, /#dock #setbtn\{--gear-ink:calc\(14\.57 \* var\(--dock-k\) \* var\(--u\)\)\}/);
+  assert.match(PHONE, /#dock #setbtn\{--gear-ink:calc\(var\(--dock-icon\) \* 14\.57 \/ 22\)\}/);
   // both pages stop every transition under reduced motion (`*{transition:none !important}`); the crossfade is let through
   assert.match(BOARD, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/);
   assert.match(PHONE, /\*, \*::before, \*::after\{animation:none !important; transition:none !important\}/);
