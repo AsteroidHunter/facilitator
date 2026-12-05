@@ -9688,7 +9688,8 @@ class Lanes:
         already kept ends the conversation for it, as hand_off ends one
         (_doc_ended). Otherwise the conversation writes the switch doc
         (Orchestrator.write_switch_doc) and ends for it, the record saying fresh
-        due, so the lane's next card starts the other agent from it. When it
+        due, so the poll starts the other agent from it with no card
+        (carry_handoffs), or the lane's next card does if it comes first. When it
         cannot write it, for any reason but its own plan's usage-limit error,
         the record names the setting (no_doc_for) and the switch is moved_off's:
         the other agent starts at the lane's next card with no doc, so a switch
