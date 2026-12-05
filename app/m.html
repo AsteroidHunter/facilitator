@@ -1790,8 +1790,9 @@
   .sentwrap .cardmd .shotwrap, .answwrap .cardmd .shotwrap{margin-left:0}
 
   /* the marks the page draws, sized in --u like everything else. their markup
-     carries real-pixel sizes, which these rules override */
-  #dock .dockbtn:not(#projbtn) svg{width:calc(22 * var(--dock-k) * var(--u)); height:calc(22 * var(--dock-k) * var(--u))}
+     carries real-pixel sizes, which these rules override. only a button's own icon
+     (> svg): the Settings gear, drawn in the squid's box, keeps its --gear-ink size */
+  #dock .dockbtn:not(#projbtn) > svg{width:calc(22 * var(--dock-k) * var(--u)); height:calc(22 * var(--dock-k) * var(--u))}
   /* Embedded from assets/squid-logo-grid.txt by tools/squid-logo/build_logo.py: the squid's
      own bounds drawn at 123 by 120, flat colours. Enough pixels for the 30-unit mark at 3x. */
   #dock #setbtn{--gear-ink:calc(14.57 * var(--dock-k) * var(--u))}   /* the gear's drawn width: the 14.3 (on a 375 wide screen) the round buttons' icons beside it are drawn at */
@@ -5777,7 +5778,7 @@ function paintPhonePane(pane, pool, view, touch){
   let kept = phonePanes.get(pane);
   if (!kept){ kept = { rows: new Map(), none: null }; phonePanes.set(pane, kept); }
   const rows = kept.rows;
-  const shape = view === "todo" ? questionRows(pool) : null;
+  const shape = questionRows(pool, view);
   let keep = null, spin = false;
   // rows come and go and change places, and the scroll position stays where it was
   const shift = () => { touch(); if (keep == null) keep = pane.scrollTop; };
