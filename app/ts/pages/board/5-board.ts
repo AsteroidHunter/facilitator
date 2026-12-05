@@ -11684,6 +11684,10 @@ activityStart();
   // phone's drawer show the same choice
   const usage = document.getElementById<HTMLInputElement>("setusage")!;
   const sharing = () => settingsStore.getItem("usagecounts") !== "0";
+  // whether the operator's agents put the facilitator.build co-author line on their new commits
+  // (coauthor.py of the operator): the board's coauthor setting, on unless it says "0"
+  const coauthor = document.getElementById<HTMLInputElement>("setcoauthor")!;
+  const crediting = () => settingsStore.getItem("coauthor") !== "0";
   // whether the board looks for updates and asks about them (the update in
   // server.py): the board's updatecheck setting, on unless it says "0"
   const updateCheck = document.getElementById<HTMLInputElement>("setupdates")!;
@@ -11968,6 +11972,7 @@ activityStart();
       btn.setAttribute("aria-expanded", "true");
       format.checked = ComposeFormat.enabled();
       usage.checked = sharing();
+      coauthor.checked = crediting();
       updateCheck.checked = checking();
       updateNow.reset();
       appLogin.read();
@@ -11998,6 +12003,12 @@ activityStart();
     if (usage.checked) settingsStore.removeItem("usagecounts");
     else settingsStore.setItem("usagecounts", "0");
   });
+  coauthor.checked = crediting();
+  coauthor.addEventListener("change", () => {
+    if (coauthor.checked) settingsStore.removeItem("coauthor");
+    else settingsStore.setItem("coauthor", "0");
+  });
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("coauthor")) coauthor.checked = crediting(); });
   updateCheck.checked = checking();
   updateCheck.addEventListener("change", () => {
     if (updateCheck.checked) settingsStore.removeItem("updatecheck");
