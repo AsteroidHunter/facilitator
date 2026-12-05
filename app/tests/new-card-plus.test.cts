@@ -133,7 +133,7 @@ test("the plus stands on the list's real foot, with no line there, as far under 
   // a seat of no height that takes the gap back, so it adds nothing to the column
   const foot = rule(MAC, "  body.focus #tikfoot{");
   assert.match(foot, /height:0;/);
-  assert.match(foot, /margin:calc\(\(var\(--line-gap\) \+ 1px\) \* -1\) var\(--tik-inset-r\) 0 var\(--tik-inset-l\)$/);
+  assert.match(foot, /margin:calc\(\(var\(--line-gap\) \+ 1px\) \* -1\) var\(--tik-inset-r\) 0 var\(--tik-inset-l\); top:var\(--tik-grow, 0px\)$/, "it stands the reach of a list with many pins lower (--tik-grow), by position, so it still adds nothing to the column");
   assert.doesNotMatch(MAC, /#tikfoot::(before|after)/, "the thin line is not drawn");
   // 20261017: the top of the ink is 1.27 of a ticket gap (--tik-gap, the
   // rows' own), 8px, under the list's visible foot, and the list's foot is 9px
