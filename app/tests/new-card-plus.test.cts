@@ -40,7 +40,7 @@ test("the plus's click is the function Command + T's action calls", () => {
   const clicks = f.plus.listeners.filter(l => l.type === "click");
   assert.equal(clicks.length, 1);
   assert.equal(clicks[0].fn, f.ctx.newCardHere, "the plus listens with newCardHere itself");
-  const create = between(MAC, "  create(e){\n    e.preventDefault();\n    newCardHere();", "},");
+  const create = between(MAC, "  create(e){\n    e.preventDefault();\n    newCardHere(e);", "},");
   assert.ok(create, "the board's Command + T action calls newCardHere");
   assert.equal((MAC.match(/newCard\(activeProject, /g) || []).length, 1, "the open project's new card is made in one place");
 });

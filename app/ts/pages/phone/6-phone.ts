@@ -175,33 +175,57 @@ function phoneBoxSounds(on: boolean){ phoneAudio.box(on); }
 // no further
 const signoutAsk = document.getElementById("signoutask")!;
 let signoutAskTimer = 0;
-function askSignOut(){
+// the same question box asks the settings page's questions (askPhone): its words and its yes button's word
+// are put back as the log out question's when it is put away, Cancel and Escape answer false and the yes
+// button true. no button holds the focus to begin with, so an Enter does nothing until one is chosen
+let signoutAnswer: ((ok: boolean) => void) | null = null;
+const signoutWords = { copy: "", yes: "" };
+function askPhone(question: string, yes: string){
+  return new Promise<boolean>(resolve => {
+    if (signoutAnswer || !signoutAsk.hidden){ resolve(false); return; }
+    const copy = document.getElementById("signoutaskcopy")!, yesButton = document.getElementById("signoutyes")!;
+    signoutWords.copy = copy.textContent!; signoutWords.yes = yesButton.textContent!;
+    copy.textContent = question; yesButton.textContent = yes;
+    signoutAnswer = resolve;
+    askSignOut(false);
+  });
+}
+function askSignOut(buttons = true){
   clearTimeout(signoutAskTimer);
   signoutAsk.classList.remove("leaving");
   signoutAsk.hidden = false;
   signoutAsk.classList.add("entering");
   void signoutAsk.offsetWidth;   // drawn once at the start, so the settle runs from it
   signoutAsk.classList.remove("entering");
-  document.getElementById("signoutno")!.focus({ preventScroll: true });
+  if (buttons) document.getElementById("signoutno")!.focus({ preventScroll: true });
+  else signoutAsk.querySelector<HTMLElement>(".ask-card")!.focus({ preventScroll: true });
 }
-function putSignOutAskAway(then?: () => void){
+function putSignOutAskAway(then?: () => void, yes = false){
   clearTimeout(signoutAskTimer);
   signoutAsk.classList.add("leaving");
   signoutAskTimer = setTimeout(() => {
     signoutAsk.hidden = true;
     signoutAsk.classList.remove("leaving");
-    if (then) then();
+    const answer = signoutAnswer;
+    if (answer){
+      signoutAnswer = null;
+      document.getElementById("signoutaskcopy")!.textContent = signoutWords.copy;
+      document.getElementById("signoutyes")!.textContent = signoutWords.yes;
+      answer(yes);
+    } else if (then) then();
     else document.getElementById("signout")!.focus({ preventScroll: true });
   }, 200);
 }
-document.getElementById("signout")!.addEventListener("click", askSignOut);
+document.getElementById("signout")!.addEventListener("click", () => askSignOut());
 document.getElementById("signoutno")!.addEventListener("click", () => putSignOutAskAway());
-document.getElementById("signoutyes")!.addEventListener("click", () => putSignOutAskAway(signOut));
+document.getElementById("signoutyes")!.addEventListener("click", () => putSignOutAskAway(signOut, true));
 for (const type of ["touchstart", "mousedown"])
   signoutAsk.addEventListener(type, e => e.stopPropagation(), { passive: true });
 signoutAsk.addEventListener("keydown", e => {
   e.stopPropagation();
   if (e.key === "Escape"){ e.preventDefault(); putSignOutAskAway(); }
+  // a question with no button chosen yet: Enter is nobody's answer
+  else if (e.key === "Enter" && signoutAnswer && !(e.target as Element).closest("button")) e.preventDefault();
 });
 // the size of the words (Settings, Appearance, Text size): this phone's own, kept
 // in its storage, and worn from the page's first lines. When the Mac's narrow view
@@ -484,10 +508,10 @@ function makeBox(b: PhoneBox){
   const arc = h("button", "arcbtn");
   arc.type = "button"; arc.title = "defer to the deferred tab\n" + SECTION_KEY_HINTS.deferred; arc.setAttribute("aria-label", "defer");
   arc.innerHTML = MOON_ICON;
-  arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc)) toggleFlag(b.id, "park"); });
+  arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc) && !chipHeld()) toggleFlag(b.id, "park"); });
   const x = h("button", "xbtn");
   x.type = "button"; x.title = "done (an empty card is removed instead)\n" + SECTION_KEY_HINTS.done; x.setAttribute("aria-label", "done");
-  x.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(x)) closeCard(b.id); });
+  x.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(x) && !chipHeld()) closeCard(b.id); });
   // the bar reads, from its left edge, the cross, the moon, the cloud and the sun,
   // then the reply history at the right end; the keyboard goes in that order
   const sun = sunChip("sunbtn", b.id);
@@ -2102,7 +2126,7 @@ function handOffTitleCatch(el: CardParts | null){
 function createCard(e?: Event){
   const trace = tracePhone("begin", "create");
   if (homeOpen || !validProjects.has(activeProject) || (e && (e as KeyboardEvent).repeat)){ endPhoneTrace(trace); return; }
-  const op = mintOp("create", { project: activeProject, src: e && e.type === "click" ? "phone-plus" : "phone-key" });
+  const op = mintOp("create", { project: activeProject, src: (e && e.type === "click" ? "phone-plus" : "phone-key") + createKeys(e) });
   if (!op){ drawerNote("No card can be made while fifty messages are still unconfirmed on this phone"); endPhoneTrace(trace, { outcome: "failed" }); return; }
   catchTitle();   // still inside the tap: the keyboard comes up on a field that is already here
   tracePhone("note", "operation", { op: op.id, outcome: "minted" });
@@ -7093,11 +7117,13 @@ const phoneShortcutActions: ShortcutActions = {
   cardsDrawer(e){ toggleMenuKey(e, tickets); },
   navigate(e, shortcut){
     e.preventDefault();
+    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, phoneShortcutTyping(e.target));
   },
   plainNavigate(e, shortcut){
     if (phoneShortcutTyping(e.target)) return;
     e.preventDefault();
+    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, false);
   },
   history(e, shortcut){
@@ -7115,7 +7141,7 @@ const phoneShortcutActions: ShortcutActions = {
   },
   create(e){
     e.preventDefault();
-    createCard();
+    createCard(e);
   },
   // command+0 in the installed app: the Home row's press, as the Mac board's key
   // does, typing or not. a Safari tab leaves the key alone, since Safari on iPad
@@ -7201,10 +7227,6 @@ const phoneShortcutActions: ShortcutActions = {
     if (!el || !sectionChordSource(e.target, el)) return;
     phoneSectionMove(e, shortcut.value);
   },
-  sectionKey(e, shortcut){
-    if (phoneShortcutTyping(e.target)) return;
-    phoneSectionMove(e, shortcut.value);
-  },
   responseScroll(e){
     responseScrollKey(e, phoneResponseCard);
   },
@@ -7274,6 +7296,7 @@ const menuShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     if (!drawerOpen()) return;
     e.preventDefault();
+    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, false);
     drawerRows().find(r => r.dataset.id === selectedId)?.scrollIntoView({ block: "nearest" });
   },
@@ -7295,6 +7318,7 @@ const menuShortcutActions: ShortcutActions = {
   drawerWalk(e, shortcut){
     if (!drawerOpen() || phoneShortcutTyping(e.target)) return;
     e.preventDefault();
+    if (e.repeat) return;   // a held key moves one card
     // the pinned strip's rows first, then the section's, as the list shows them
     const strip = document.getElementById("tikpins");
     const rows = [...(strip ? strip.querySelectorAll<HTMLElement>(".trow") : []), ...drawerRows()];
@@ -7419,8 +7443,17 @@ document.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("tou
     }, { capture: true, passive: true });
 }
 
+// a printable key typed with the caret in no box goes into the card's reply box, and the key itself
+// types there: the focus moves before the key is acted on (the board's own rule, boardTypedKey).
+// a field, a list or a dialog keeps its own keys (cardTabOwned)
+function phoneTypedKey(e: KeyboardEvent){
+  const target = e.target as HTMLElement | null;
+  if (!typedKey(e) || cardTabOwned(target) || !phoneResponseCard()) return;
+  chooseShown();
+  els[selectedId!].ta.focus({ preventScroll: true });
+}
 addEventListener("keydown", e => {
-  dispatchCardShortcut(e, homeOpen ? homeShortcutActions : phoneShortcutActions);
+  if (!dispatchCardShortcut(e, homeOpen ? homeShortcutActions : phoneShortcutActions) && !homeOpen) phoneTypedKey(e);
 });
 // Tab with the focus nowhere, or on a button outside the card, goes to the text box of
 // the card on screen (cardTabAway), whenever nothing else is up over it: after a load, a
@@ -7753,6 +7786,7 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
     input: document.getElementById<HTMLInputElement>("setspeechkey")!,
     add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
     remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
+    ask: askPhone,
     note: document.getElementById("setspeechnote")!,
     help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
     pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),

@@ -172,7 +172,6 @@ test('done chord uses physical Backspace and Delete; plain deletion never moves 
   for (const code of ['Backspace', 'Delete']) {
     for (const key of [code, 'Unidentified']) assert.equal(ctx.sectionChordOf({ code, key }), 'done');
     assert.equal(ctx.sectionChordOf({ key: code }), 'done');
-    assert.equal(ctx.sectionKeyOf({ code, key: code }), null);
     assert.equal(ctx.cardShortcut({ code, key: code }), null);
     assert.equal(ctx.cardShortcut({ code, key: code, ctrlKey: true, shiftKey: true }).value, 'done');
   }

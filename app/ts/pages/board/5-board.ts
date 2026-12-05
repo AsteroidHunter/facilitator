@@ -957,8 +957,15 @@ function closeTab(lane: string){
   const open = rowsOf(lastState);
   if (open.length < 2) return;   // the last project stays: the board must always have a lane to sit on
   const rec: BoardTabs = tabRecord(lastState);
+  const was = { order: rec.order.slice(), closed: rec.closed.slice() }, wasOpen = activeProject === lane;
   writeTabs({ order: rec.order.length ? rec.order : allRowsOf(lastState),
               closed: [...rec.closed, lane] });
+  // the notice's Undo puts the tabs back as they were, and the project on screen if it was the one closed
+  showNotice("Project closed", { kind: "ok", source: "bar", undo: () => {
+    writeTabs(was);
+    if (wasOpen) setTab(lane);
+    if (lastState) renderTabs(lastState);
+  } });
   // the open project was closed: the board takes the one after it in the
   // list, or the one before it at the end. closed from home, home stays up
   if (activeProject === lane){
@@ -1567,7 +1574,7 @@ document.addEventListener("DOMContentLoaded", () => {
 // tasks are all somewhere else and are not touched by any of this.
 const pageKey: (lane: string) => string = lane => "activepage." + lane;
 let pageMenu: { pid: string; dot: HTMLElement | null } | null = null;     // {pid, dot} while the right-click menu is open
-let pageWarn: { pid: string; project: string; from: Element | null } | null = null;     // {pid, project, from} while the confirmation is up
+let pageWarn: { pid: string; project: string; from: Element | null; answer?: (ok: boolean) => void } | null = null;     // {pid, project, from} while the confirmation is up
 let pageBusy = false;    // one create or one delete at a time
 // the settings page is up, and covers the board the same way (see settings, near
 // the end of this script)
@@ -1741,25 +1748,50 @@ function openPageWarn(pid: string, from: Element | null){
   document.body.classList.add("pagewarn");
   document.getElementById("pagewarnno")!.focus();
 }
+// the same window asks a question of the settings page (askBox): its words, its yes button's word and no
+// second line, put back as the page's own when it is shut. Cancel and Escape answer false, the yes button true.
+// no button holds the focus to begin with, so an Enter does nothing until one is chosen (Tab, or a press)
+const pageWarnWords = { q: "", kept: "", yes: "" };
+function askBox(question: string, yes: string){
+  return new Promise<boolean>(resolve => {
+    if (pageWarn){ resolve(false); return; }
+    const q = document.getElementById("pagewarnq")!, kept = document.getElementById("pagewarnkept")!;
+    const yesButton = document.getElementById("pagewarnyes")!;
+    pageWarnWords.q = q.textContent!; pageWarnWords.kept = kept.textContent!; pageWarnWords.yes = yesButton.textContent!;
+    q.textContent = question; kept.textContent = ""; kept.hidden = true; yesButton.textContent = yes;
+    pageWarn = { pid: "", project: activeProject!, from: document.activeElement !== document.body ? document.activeElement : null, answer: resolve };
+    document.body.classList.add("pagewarn");
+    document.getElementById("pagewarnbox")!.focus();
+  });
+}
 // cancelling and confirming both end here; nothing is changed on the way out
-function shutPageWarn(){
+function shutPageWarn(yes = false){
   if (!pageWarn) return;
-  const back = pageWarn.from;
+  const back = pageWarn.from, answer = pageWarn.answer;
+  if (answer){
+    document.getElementById("pagewarnq")!.textContent = pageWarnWords.q;
+    const kept = document.getElementById("pagewarnkept")!;
+    kept.textContent = pageWarnWords.kept; kept.hidden = false;
+    document.getElementById("pagewarnyes")!.textContent = pageWarnWords.yes;
+  }
   pageWarn = null;
+  answer?.(yes);
   document.body.classList.remove("pagewarn");
   if (back && back.isConnected && typeof back.focus === "function") back.focus();
   else document.querySelector("#pagepill .pageadd")?.focus();
 }
 document.getElementById("pagewarnno")!.addEventListener("click", () => shutPageWarn());
 document.getElementById("pagewarnyes")!.addEventListener("click", async () => {
-  const pid = pageWarn && pageWarn.pid;
-  shutPageWarn();
-  if (pid) await dropPage(pid);
+  const pid = pageWarn && pageWarn.pid, asking = !!(pageWarn && pageWarn.answer);
+  shutPageWarn(true);   // a question from the settings page gets its yes and its own words back
+  if (!asking && pid) await dropPage(pid);
 });
 // the keys while it is up: Escape is cancel, and Tab cannot leave the two
 // buttons, so the keyboard cannot wander into a board nobody can see
 document.getElementById("pagewarn")!.addEventListener("keydown", e => {
   if (e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); shutPageWarn(); return; }
+  // a question with no button chosen yet: Enter is nobody's answer
+  if (e.key === "Enter" && !(e.target as Element).closest("button")){ e.preventDefault(); e.stopPropagation(); return; }
   if (e.key !== "Tab") return;
   const stops = [document.getElementById("pagewarnno")!, document.getElementById("pagewarnyes")!];
   const at = stops.indexOf(document.activeElement as HTMLElement);
@@ -1850,7 +1882,7 @@ function renderPages(state: BoardReading){
   const cur = curPage(state, activeProject!);
   // a page removed in another window takes its menu and its question with it
   if (pageMenu && !row.some(p => p.id === pageMenu!.pid)) shutPageMenu();
-  if (pageWarn && (pageWarn.project !== activeProject || !row.some(p => p.id === pageWarn!.pid)))
+  if (pageWarn && !pageWarn.answer && (pageWarn.project !== activeProject || !row.some(p => p.id === pageWarn!.pid)))
     shutPageWarn();
   const blank = !onBoardPage(state);
   if (blank && editMode) setEditMode(false);   // there is no board here to arrange
@@ -2702,7 +2734,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     x.dataset.tip = SECTION_CHIP_TIPS.done;
     x.addEventListener("click", e => {
       e.stopPropagation();
-      if (chipOff(x)) return;   // a done card: the cross has nothing left to do
+      if (chipOff(x) || chipHeld()) return;   // a done card: the cross has nothing left to do; a card just hopped in is not the press's
       // dismiss this card from the center and its ticket from the list at once,
       // and jump to the next ongoing chat, so no extra click is needed
       boardCloseCard(b.id);
@@ -2726,7 +2758,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     arc.setAttribute("aria-label", "defer to the deferred tab");
     arc.dataset.tip = SECTION_CHIP_TIPS.deferred;
     arc.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
-    arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc)) toggleFlag(b.id, "park"); });
+    arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc) && !chipHeld()) toggleFlag(b.id, "park"); });
     // the bar reads, from its left edge, the cross, the moon, the cloud and the
     // sun, the four sections in order from the last to the first, then the reply
     // history at the right end; the keyboard goes through them in that order
@@ -3270,7 +3302,7 @@ function createRefused(r: { error?: unknown } | null){
 // in the same place and with the same focus
 function newCardHere(e?: Event){
   if (!projectReady || draft) return;
-  newCard(activeProject!, e && e.type === "click" ? "mac-plus" : "mac-key");
+  newCard(activeProject!, (e && e.type === "click" ? "mac-plus" : "mac-key") + createKeys(e));
 }
 const tikNew = document.getElementById("tiknew")!;
 tikNew.innerHTML = PLUS_ICON;
@@ -8480,10 +8512,10 @@ function miniStep(dir: number, opts?: { focus?: boolean }){
   if (miniId !== from) releaseHeldOrder();
 }
 let miniEditPending: string | null = null;   // name the card as soon as it has been drawn
-function miniCreate(){
+function miniCreate(e?: Event){
   if (!projectReady) return;
   // the card opens at once, as the large card's does (newCard)
-  newCard("facilitator", "mac-small-card-key", true);
+  newCard("facilitator", "mac-small-card-key" + createKeys(e), true);
 }
 // renaming in place, the same shape as the large card's: a click edits where you
 // click, arriving any other way selects the whole name, Enter drops into the
@@ -8550,17 +8582,19 @@ addEventListener<"mousedown", Targeted<MouseEvent, MaybeElement>>("mousedown", e
 const miniShortcutActions: ShortcutActions = {
   create(e){
     e.preventDefault(); e.stopPropagation();
-    miniCreate();
+    miniCreate(e);
   },
   navigate(e, shortcut){
     const t = document.activeElement;
     const typing = cardShortcutEditing(t);
     e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return;   // a held key moves one card
     miniStep(shortcut.value, { focus: typing });
   },
   plainNavigate(e, shortcut){
     if (cardShortcutEditing(e.target)) return;
     e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return;   // a held key moves one card
     miniStep(shortcut.value);
   },
   // the section keys move the card the small card is showing, as its chips
@@ -8568,10 +8602,6 @@ const miniShortcutActions: ShortcutActions = {
   sectionChord(e, shortcut){
     const el = miniId && miniEls[miniId];
     if (!el || !sectionChordSource(e.target, { ta: el.ta, titleEl: el.title })) return;
-    miniSectionMove(e, shortcut.value);
-  },
-  sectionKey(e, shortcut){
-    if (cardShortcutEditing(e.target)) return;
     miniSectionMove(e, shortcut.value);
   },
   // control+shift+p pins the card the small card is showing, or unpins it, as
@@ -10473,11 +10503,13 @@ const boardShortcutTyping = cardShortcutEditing;
 const boardShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     e.preventDefault();
+    if (e.repeat) return;   // a held key moves one card
     nav(shortcut.value, 0, { focus: true });
   },
   plainNavigate(e, shortcut){
     if (boardShortcutTyping(e.target)) return;
     e.preventDefault();
+    if (e.repeat) return;   // a held key moves one card
     nav(shortcut.value, 0);
   },
   history(e, shortcut){
@@ -10512,7 +10544,7 @@ const boardShortcutActions: ShortcutActions = {
   },
   create(e){
     e.preventDefault();
-    newCardHere();
+    newCardHere(e);
   },
   // command+1 to 9: the projects in the pill's list, in its order
   tab(e, shortcut){
@@ -10600,10 +10632,6 @@ const boardShortcutActions: ShortcutActions = {
     if (!el || !sectionChordSource(e.target, el)) return;
     boardSectionMove(e, shortcut.value);
   },
-  sectionKey(e, shortcut){
-    if (boardShortcutTyping(e.target)) return;
-    boardSectionMove(e, shortcut.value);
-  },
   // control+shift+' and ; choose the next or previous section as a tap on its
   // name does. They stop at Doing and Done, and come from where the section
   // chords may come from. With the list put away its names are not there to
@@ -10635,13 +10663,24 @@ const boardTabKeys: ShortcutActions = {
   },
 };
 
+// a printable key typed with the caret in no box (after a click on a ticket, a close or Escape) goes
+// into the card's typing box, and the key itself types there: the focus moves before the key is
+// acted on, so the letter lands in the box. [, ] and \ are letters here, they never move a card.
+// a field, a list or a dialog keeps its own keys (cardTabOwned, as for Tab), and so does an open
+// menu: the project list and the pin menu, as the page menu does (boardKeysLive)
+function boardTypedKey(e: KeyboardEvent){
+  const target = e.target as HTMLElement | null;
+  if (!typedKey(e) || draft || cardTabOwned(target) || projOpen() || pinMenuId != null || !boardResponseCard()) return;
+  chooseShown();
+  els[selectedId!].ta.focus({ preventScroll: true });
+}
 addEventListener("keydown", e => {
   if (!FOCUS) return;
   // the board's commands belong to the board: Home, a blank page and the new
   // project page have no cards for them to walk, close or create on, and while
   // the confirmation window is up the keys are its own
   if (!boardKeysLive()){ dispatchCardShortcut(e, boardTabKeys); return; }
-  dispatchCardShortcut(e, boardShortcutActions);
+  if (!dispatchCardShortcut(e, boardShortcutActions)) boardTypedKey(e);
 });
 // Tab with the focus nowhere, or on a button outside the card, goes to the text box of
 // the card on screen (cardTabAway), whenever that card holds the board's keys: after a
@@ -11669,6 +11708,7 @@ activityStart();
     input: document.getElementById<HTMLInputElement>("setspeechkey")!,
     add: document.getElementById<HTMLButtonElement>("setspeechadd")!,
     remove: document.getElementById<HTMLButtonElement>("setspeechremove")!,
+    ask: askBox,
     note: document.getElementById("setspeechnote")!,
     help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
     pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),

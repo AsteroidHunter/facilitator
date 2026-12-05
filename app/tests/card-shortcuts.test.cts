@@ -101,8 +101,8 @@ test("mini scope exposes only its established command subset", async () => {
   // the section keys move the small card's own card as well
   assert.deepEqual(plain(resolve(event("}", { ctrlKey: true, shiftKey: true, code: "BracketRight" }), "mini")),
     { action: "sectionChord", value: "docked" });
-  assert.deepEqual(plain(resolve(event("\\", { code: "Backslash" }), "mini")),
-    { action: "sectionKey", value: "deferred" });
+  // and the same three keys with no control are the small card's typing, never a move
+  assert.equal(resolve(event("\\", { code: "Backslash" }), "mini"), null);
   // and so does the pin key, typing or not, whatever the editor did with the event first
   assert.deepEqual(plain(resolve(event("P", { ...CHORD, code: "KeyP" }), "mini")), { action: "pin", value: true });
   assert.deepEqual(plain(resolve(event("P", { ...CHORD, code: "KeyP", defaultPrevented: true }), "mini")),
@@ -204,11 +204,22 @@ test("the phone diagnostic marker has one exact chord and leaves other scopes an
 test("editing flags do not add exclusions to recognized commands", async () => {
   const { resolve } = await shortcuts();
   assert.deepEqual(plain(resolve(event("t", {
-    metaKey: true, defaultPrevented: true, isComposing: true, repeat: true,
+    metaKey: true, defaultPrevented: true, isComposing: true,
   }))), { action: "create", value: true });
   assert.deepEqual(plain(resolve(event("Escape", {
     metaKey: true, ctrlKey: true, shiftKey: true, altKey: true,
   }))), { action: "escape", value: true });
+});
+
+test("the new card key is command T alone: no shift, and not a held key's repeats", async () => {
+  const { resolve } = await shortcuts();
+  assert.deepEqual(plain(resolve(event("t", { metaKey: true, code: "KeyT" }))), { action: "create", value: true });
+  assert.deepEqual(plain(resolve(event("t", { metaKey: true, code: "KeyT" }), "mini")), { action: "create", value: true });
+  for (const scope of ["card", "mini"]) {
+    assert.equal(resolve(event("T", { metaKey: true, shiftKey: true, code: "KeyT" }), scope), null, "command shift T made a card");
+    assert.equal(resolve(event("t", { metaKey: true, repeat: true, code: "KeyT" }), scope), null, "a held command T made a card");
+    assert.equal(resolve(event("T", { metaKey: true, shiftKey: true, repeat: true, code: "KeyT" }), scope), null);
+  }
 });
 
 test("dispatch calls only a supported action and leaves policy to it", async () => {
@@ -281,16 +292,12 @@ test("command shift with \\ is no command, and never a section", async () => {
   assert.equal(resolve(event("|", { metaKey: true, ctrlKey: true, shiftKey: true, code: "Backslash" })), null);
 });
 
-test("[, ] and \\ alone name the three sections, by the character they type", async () => {
+test("[, ] and \\ alone name nothing: they are typing, and move no card", async () => {
   const { resolve } = await shortcuts();
-  for (const { code, key, section } of SECTION_KEYS) {
-    const want = { action: "sectionKey", value: section };
-    assert.deepEqual(plain(resolve(event(key, { code }))), want, key);
-    assert.deepEqual(plain(resolve(event(key))), want, `${key} without a code`);
-    for (const over of [{ repeat: true }, { isComposing: true }, { defaultPrevented: true },
-                        { ctrlKey: true }, { metaKey: true }]) {
-      assert.equal(resolve(event(key, { code, ...over })), null, `${key} with ${Object.keys(over)}`);
-    }
+  for (const { code, key } of SECTION_KEYS) {
+    assert.equal(resolve(event(key, { code })), null, key);
+    assert.equal(resolve(event(key)), null, `${key} without a code`);
+    assert.equal(resolve(event(key, { code }), "mini"), null, `${key} in the small card`);
   }
   // shift turns the key into another character, and a bracket key that types
   // a letter on another layout is that letter
@@ -314,15 +321,12 @@ test("dispatch hands each section key to its own action with the section", async
   const seen: [string, unknown][] = [];
   const actions = {
     sectionChord(e: CardShortcutsEvent, shortcut: CardShortcutsHit) { seen.push(["chord", shortcut.value]); },
-    sectionKey(e: CardShortcutsEvent, shortcut: CardShortcutsHit) { seen.push(["key", shortcut.value]); },
   };
   for (const { code, key, shifted } of SECTION_KEYS) {
     assert.equal(dispatch(event(shifted, { ...CHORD, code }), actions), true);
-    assert.equal(dispatch(event(key, { code }), actions), true);
-    assert.equal(dispatch(event(key, { code, repeat: true }), actions), false);
+    assert.equal(dispatch(event(key, { code }), actions), false);
   }
-  assert.deepEqual(seen, [["chord", "doing"], ["key", "doing"], ["chord", "docked"], ["key", "docked"],
-                          ["chord", "deferred"], ["key", "deferred"]]);
+  assert.deepEqual(seen, [["chord", "doing"], ["chord", "docked"], ["chord", "deferred"]]);
 });
 
 // the typing rule the pages apply: the chord from the card's own composer in
@@ -384,9 +388,9 @@ test("the four chips' hover labels and the phone's tooltips carry the section ke
   const context = vm.createContext({ Date, setTimeout, clearTimeout, setInterval, clearInterval });
   vm.runInContext(source, context, { filename: "card-logic.js" });
   const hints = vm.runInContext("SECTION_KEY_HINTS", context);
-  assert.equal(hints.doing, "Control + Shift + [, or [ when not typing");
-  assert.equal(hints.docked, "Control + Shift + ], or ] when not typing");
-  assert.equal(hints.deferred, "Control + Shift + \\, or \\ when not typing");
+  assert.equal(hints.doing, "Control + Shift + [");
+  assert.equal(hints.docked, "Control + Shift + ]");
+  assert.equal(hints.deferred, "Control + Shift + \\");
   assert.equal(hints.done, "Control + Shift + Backspace or Delete");
   // the Mac pages' hover labels: the name, then the key the short way
   const tips = vm.runInContext("SECTION_CHIP_TIPS", context);

@@ -82,8 +82,25 @@ function cardCommandKey(e: KeyboardEvent){
   return physical && (e.altKey || raw === "dead" || raw === "unidentified" ||
     !raw || (raw.length === 1 && !/[\x20-\x7e]/.test(raw))) ? physical : raw;
 }
-function cardCreateShortcut(e: KeyboardEvent){
+// command+t with or without shift: the page keeps the browser from it either way
+function cardCreateKey(e: KeyboardEvent){
   return e.metaKey && !e.ctrlKey && !e.altKey && cardCommandKey(e) === "t";
+}
+// the new card key: command+t alone, and not a held key's repeats
+function cardCreateShortcut(e: KeyboardEvent){
+  return cardCreateKey(e) && !e.shiftKey && !e.repeat;
+}
+// the keys behind a new card made by a key, for the src the page sends and the board's log keeps
+// (CREATE_SRC in server.py): shift and repeat as pressed, and where the focus was (the card's
+// typing box, a name, another field, the bare page, or anything else). a click, or no event, adds none
+function createKeys(e?: Event | null){
+  if (!e || e.type !== "keydown") return "";
+  const key = e as KeyboardEvent, target = key.target as MaybeElement | null;
+  const at = target && typeof target.closest === "function" ? target : null;
+  const where = !at || at === document.body || at === document.documentElement ? "page" :
+    at.closest!(".title") ? "name" : at.closest!("textarea, .cm-editor, [contenteditable]") ? "box" :
+    at.closest!("input, select") ? "field" : "other";
+  return ",shift=" + (key.shiftKey ? 1 : 0) + ",repeat=" + (key.repeat ? 1 : 0) + ",in=" + where;
 }
 function installCardPageGuard(win = window){
   if (win.cardPageGuardInstalled) return;
@@ -98,7 +115,7 @@ function installCardPageGuard(win = window){
     const key = cardCommandKey(e);
     // These commands have no editing default to preserve. Keep propagation:
     // the existing create action still runs in the states that allow it.
-    if (cardCreateShortcut(e) || (mac && e.metaKey && !e.shiftKey &&
+    if (cardCreateKey(e) || (mac && e.metaKey && !e.shiftKey &&
         ((e.altKey && !e.ctrlKey && key === "u") || (e.ctrlKey && !e.altKey && key === "p"))))
       e.preventDefault();
   }, true);
@@ -1443,13 +1460,6 @@ const CARD_SHORTCUT_DEFINITIONS: CardShortcutDefinition[] = [
     match: e => e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey &&
       !e.repeat && !e.isComposing ? sectionChordOf(e) : null,
   },
-  // the same three keys alone do the same, but only while nothing is being
-  // typed, which each page checks against where the key landed
-  {
-    action: "sectionKey", mini: true,
-    match: e => !e.ctrlKey && !e.metaKey && !e.repeat && !e.isComposing &&
-      !e.defaultPrevented ? sectionKeyOf(e) : null,
-  },
   // control+shift+' and ; step the ticket list to its next or previous
   // section: the phone's card list while it is out, the board's list while it
   // is on the page. Like the comma key they match the physical key, since what
@@ -1516,6 +1526,15 @@ function dispatchCardShortcut(event: KeyboardEvent, actions: ShortcutActions, sc
   if (typeof action !== "function") return false;
   action(event, shortcut!);
   return true;
+}
+
+// a printable key no command took: the person is typing, and the pages put it in the card's typing box
+// when the caret is in none (boardTypedKey, phoneTypedKey). [, ] and \ are letters like any other, they move no
+// card. the space is the dictation's, a key with control or command is a command's, and a key an input
+// method holds or something else answered is not typing
+function typedKey(e: KeyboardEvent){
+  return !e.ctrlKey && !e.metaKey && !e.isComposing && !e.defaultPrevented && !imeKey(e) &&
+    typeof e.key === "string" && e.key.length === 1 && e.key !== " ";
 }
 
 // Plain arrows belong to the caret anywhere inside an editor, including a
@@ -1919,8 +1938,7 @@ function pickRandomCard(pool: readonly HostBox[], currentId: string | null, rand
 // ---- the four section keys -------------------------------------------------------
 // The chord is read off the physical key first, since shift turns e.key into
 // {, } or | and control can leave it unusual, and off the character when the
-// event names no such key. A key alone is read off the character it types, so
-// a layout whose bracket key types a letter never moves a card.
+// event names no such key. A key alone moves no card: it is typing.
 const SECTION_KEY_CODES = new Map([["BracketLeft", "doing"], ["BracketRight", "docked"], ["Backslash", "deferred"], ["Backspace", "done"], ["Delete", "done"]]);
 const SECTION_KEY_CHARS = new Map([["[", "doing"], ["]", "docked"], ["\\", "deferred"]]);
 const SECTION_KEY_SHIFTED = new Map([["{", "doing"], ["}", "docked"], ["|", "deferred"], ["Backspace", "done"], ["Delete", "done"]]);
@@ -1933,13 +1951,12 @@ function sectionChordOf(e: KeyboardEvent){
   return SECTION_KEY_CODES.get(e.code) || SECTION_KEY_CHARS.get(e.key) ||
     SECTION_KEY_SHIFTED.get(e.key) || null;
 }
-function sectionKeyOf(e: KeyboardEvent){ return SECTION_KEY_CHARS.get(e.key) || null; }
 
 // what each section's chip names in its tooltip, so the keys are written once
 const SECTION_KEY_HINTS = {
-  doing: "Control + Shift + [, or [ when not typing",
-  docked: "Control + Shift + ], or ] when not typing",
-  deferred: "Control + Shift + \\, or \\ when not typing",
+  doing: "Control + Shift + [",
+  docked: "Control + Shift + ]",
+  deferred: "Control + Shift + \\",
   done: "Control + Shift + Backspace or Delete",
 };
 // and each chip's hover label on the Mac pages (hover-labels.js): the
@@ -10854,9 +10871,15 @@ function selectNextCard(id: string, order: string[], section = "todo"){
       if (next) break;
     }
   }
-  if (next){ setTicketViewOf(activeProject, view); select(next, { hop: true }); }
+  if (next){ setTicketViewOf(activeProject, view); hopGuardUntil = Date.now() + HOP_GUARD_MS; select(next, { hop: true }); }
   else deselect();
 }
+// the card that hops into the place of one just closed, deferred or docked sits under the same
+// press: a double click or tap on the cross, the moon or the cloud would act on it too. those
+// buttons do nothing for half a second after a hop (chipHeld), as the Bin's can waits after a delete
+const HOP_GUARD_MS = 500;
+let hopGuardUntil = 0;
+function chipHeld(){ return Date.now() < hopGuardUntil; }
 
 // ---- the four section chips ---------------------------------------------------
 // every card carries a chip for each section, left to right in the tabs' own
@@ -10912,7 +10935,7 @@ function dockChip(cls: string, id: string){
   dock.setAttribute("aria-label", "move to docked");
   dock.dataset.tip = SECTION_CHIP_TIPS.docked;
   dock.innerHTML = DOCK_ICON;
-  dock.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(dock)) setCardDestination(id, "docked"); });
+  dock.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(dock) && !chipHeld()) setCardDestination(id, "docked"); });
   return dock;
 }
 
@@ -13305,9 +13328,10 @@ function settingsOverlay(host: HTMLElement, source: HTMLElement, opts: OverlayHo
     downOutside = false;
   });
   // and focus cannot wander onto the board behind it. a pop-up standing over
-  // the page (.up-veil: the update's) keeps its own
+  // the page (.up-veil: the update's) keeps its own, and so does the question window
+  // (#pagewarn: Remove on the speech key asks there while the page is open)
   document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
-    if (open && !seat.contains(e.target) && !(e.target.closest && e.target.closest(".up-veil.open"))) page.focus();
+    if (open && !seat.contains(e.target) && !(e.target.closest && e.target.closest(".up-veil.open, #pagewarn"))) page.focus();
   });
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
 }
@@ -14670,14 +14694,27 @@ function noticeBox(ask: NoticeAsk): HTMLElement {
     words.appendChild(document.createTextNode(" "));
     words.appendChild(reportButton(() => ask.report, "rptnote"));
   }
+  // a line that can be taken back: its button, in the Report button's own look, after the words
+  if (ask.undo){
+    const undo = ask.undo;
+    words.appendChild(document.createTextNode(" "));
+    const button = h("button", "rptbtn rptnote", "Undo");
+    button.type = "button";
+    button.addEventListener("click", e => {
+      e.stopPropagation();
+      if (noticeNow && noticeNow.box === box) noticeLeave(noticeNow);
+      undo();
+    });
+    words.appendChild(button);
+  }
   return box;
 }
 // how long a notice stands: longer for one with a Report to developer button, one that takes
 // more than one line and one of more than ten words, which need more than two seconds to read.
 // this is the rule by its words alone; noticeEnter also counts a line that wraps as drawn
-function noticeStay(ask: { text: string; report?: ReportFieldsIn | null }): number {
+function noticeStay(ask: { text: string; report?: ReportFieldsIn | null; undo?: (() => void) | null }): number {
   const words = ask.text.trim().split(/\s+/).length;
-  return ask.report || ask.text.includes("\n") || words > NOTICE_LONG_WORDS ? NOTICE_STAY_LONG_MS : NOTICE_STAY_MS;
+  return ask.report || ask.undo || ask.text.includes("\n") || words > NOTICE_LONG_WORDS ? NOTICE_STAY_LONG_MS : NOTICE_STAY_MS;
 }
 function noticeEnter(ask: NoticeAsk){
   const layer = noticeLayerEl();
@@ -14746,12 +14783,12 @@ function noticeGone(now: NoticeShown){
 }
 // says a line. what it is for and where it came from: source names the one place that asked
 // for it, so that the same place can take it back (hideNotice)
-function showNotice(text: string, opts: { kind?: NoticeKind; report?: ReportFieldsIn | null; source?: string } = {}){
+function showNotice(text: string, opts: { kind?: NoticeKind; report?: ReportFieldsIn | null; source?: string; undo?: (() => void) | null } = {}){
   if (!text){ hideNotice(opts.source); return; }
-  const ask: NoticeAsk = { text, kind: opts.kind || noticeKindOf(text), report: opts.report || null, source: opts.source || "" };
+  const ask: NoticeAsk = { text, kind: opts.kind || noticeKindOf(text), report: opts.report || null, source: opts.source || "", undo: opts.undo || null };
   if (!noticeNow){ noticeEnter(ask); return; }
   // the same words again while they stand: they stand a little longer, and nothing moves
-  if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !noticeNext){
+  if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !ask.undo && !noticeNow.undo && !noticeNext){
     const now = noticeNow;
     clearTimeout(now.timer);
     now.timer = setTimeout(() => noticeLeave(now), now.stay) as unknown as number;

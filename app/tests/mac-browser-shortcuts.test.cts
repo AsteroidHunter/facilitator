@@ -243,7 +243,8 @@ test("the real create/project handlers still run and inactive-board tab defaults
   const f = world(); f.install();
   f.send(f.body, cmd("t", "KeyT")); f.send(f.body, cmd("T", "KeyT", { shiftKey: true }));
   f.send(f.body, cmd("2", "Digit2"));
-  assert.deepEqual(f.state.calls, [["create", "one"], ["create", "one"], ["tab", "two"]]);
+  // Command+Shift+T makes no card, it only keeps the browser's new tab away
+  assert.deepEqual(f.state.calls, [["create", "one"], ["tab", "two"]]);
   f.state.live = false;
   assert.equal(f.send(f.body, cmd("t", "KeyT")).defaultPrevented, true);
   assert.equal(f.send(f.body, cmd("T", "KeyT", { shiftKey: true })).defaultPrevented, true);
