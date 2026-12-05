@@ -859,6 +859,9 @@ class Operator(unittest.TestCase):
             def want(self, lanes_):
                 self.wanted.append(lanes_)
 
+            def carry_handoffs(self):
+                return []
+
         def poll_for(mode, forget, seconds):
             impostor.mode, impostor.forget = mode, forget
             mine, stopping, forgotten = Wanting(), threading.Event(), threading.Event()
@@ -908,6 +911,9 @@ class Operator(unittest.TestCase):
 
             def want(self, wanted):
                 pass
+
+            def carry_handoffs(self):
+                return []
 
             def close_all(self):
                 order.append(("closed", (self_.folder / "node").is_dir()))

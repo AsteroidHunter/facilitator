@@ -569,6 +569,27 @@ BACKGROUND_AGAIN = ("These were asked to stop %d minutes ago and are still runni
                     "(its ID is above) may need its process ended, and one you still need holds the handoff until it "
                     "ends. If you still need what one was doing or watching, take note of where that stands first, "
                     "for the handoff doc.")
+# the same for a conversation whose handoff doc is kept already (lanes.py, Orchestrator._tell_background): it ends for the
+# new conversation once none of it runs, so nothing waits to be noted for the doc
+BACKGROUND_KEPT = ("This message is from Facilitator's operator, not from a card. This conversation's handoff doc is "
+                   "written, and the project's work moves to a new conversation, which cannot reach what runs in the "
+                   "background here. This conversation ends for the new one once none of it runs, and these are still "
+                   "running:\n\n%s\n\n"
+                   "%s\n\n"
+                   "- In this turn, post nothing on any card, start no new worker or background command, and ask the "
+                   "person nothing: nothing you write here is posted.\n"
+                   "- End your turn once each one has been dealt with. Facilitator ends this conversation once nothing "
+                   "of yours runs; going on until then is expected.")
+BACKGROUND_KEPT_SOON = ("Bring each one to a close before this conversation ends:\n"
+                        "- One you expect to end within %d minutes: let it run.\n"
+                        "- Every other one: stop it, a background command or monitor with the tool that stops a "
+                        "background task (its ID is above), and a process with no ID by ending it.")
+BACKGROUND_KEPT_LATE = ("These were given %d minutes to end and are still running. Stop each one now, a background "
+                        "command or monitor with the tool that stops a background task (its ID is above), and a process "
+                        "with no ID by ending it.")
+BACKGROUND_KEPT_AGAIN = ("These were asked to stop %d minutes ago and are still running, so this conversation still "
+                         "cannot end. Check on each one: one that did not stop with the tool that stops a background "
+                         "task (its ID is above) may need its process ended.")
 BACKGROUND_TASK = '- "%s" (a background command or monitor of yours, task ID %s)'
 BACKGROUND_CALL = '- %s (a tool call of yours that is still open, ID %s, started %s)'
 BACKGROUND_PROCESS = '- process %s, started %s: %s, run by %s'
@@ -1797,11 +1818,18 @@ def both_plans_out(old_plan, new_plan, new_label):
 
 
 # the first message of a conversation the operator started right after a handoff, with no card attached
-# (lanes.py, Lanes._wake_lane): it names each note a stopped worker left; it is only sent when there are any
+# (lanes.py, Lanes._wake_lane, carry_handoffs): it names each note a stopped worker left, or says there is none
 WOKEN = ("This message is from Facilitator's operator, not from a card. This conversation started right after the "
          "previous conversation's handoff, so that work stopped for the handoff carries on now and does not wait for "
          "the next card. Nothing you write in this turn is posted on any card, so a question for the person goes on "
          "its card with your own reply call.")
+# no worker was stopped for the handoff: nothing waits in a note, and what the doc says to start is started only with
+# the person's go, which the doc or the cards give; else nothing is written, since nothing of this turn is posted
+WOKEN_NO_NOTES = ("This message is from Facilitator's operator, not from a card. This conversation started right after "
+                  "the previous conversation's handoff, and no worker was stopped for it, so no note waits. If the "
+                  "handoff doc names work to start and the person has already given the go for it, in the doc or on a "
+                  "card, start it now. Otherwise end your turn with nothing written. Nothing you write in this turn is "
+                  "posted on any card, so a question for the person goes on its card with your own reply call.")
 WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff left these notes:\n%s\n\n%s Where a "
                "note and the card or the board differ, the card and the board are right. Leave alone a worker whose card "
                "is done or whose work the person stopped.")
@@ -1835,8 +1863,9 @@ def woken_text(notes=(), agent="claude"):
     (WOKEN_CALL), for Claude Code the note's file name in the brief (WOKEN_TIE).
     A worker that was stopped before it wrote a note has no path (None): it is
     listed apart, with the card and what the worker left to go by (WOKEN_NONE).
-    It is only made when there are notes."""
-    return WOKEN + _woken_lists(notes, agent)
+    With no notes the message says that none waits, and what the doc says to
+    start is started only with the person's go (WOKEN_NO_NOTES)."""
+    return WOKEN + _woken_lists(notes, agent) if notes else WOKEN_NO_NOTES
 
 
 def card_notes_text(notes=(), agent="claude"):
@@ -1872,17 +1901,28 @@ UNTIED = ("This message is from Facilitator's operator, not from a card. Workers
           "operator starts\"), naming the worker by the ID above. A worker that is for no card needs nothing. Nothing "
           "you write in this turn is posted on any card.")
 UNTIED_WORKER = "- %s, worker ID %s"
+# the same when the conversation started no worker that is tied to no card, and notes' cards still have none: it is told
+# of the notes again, once, whether the first message came with no card or in a card's message (lanes.py,
+# Orchestrator._check_ties), and starts a fresh worker for each card still open, or leaves one alone
+UNPICKED = ("This message is from Facilitator's operator, not from a card. These notes of the workers stopped for the "
+            "handoff, which this conversation's first message listed, have no worker tied to their cards yet:\n%s\n\n"
+            "%s Leave alone a worker whose card is done or whose work the person stopped. Nothing you write in this turn "
+            "is posted on any card.")
 
 
-def untied_text(workers, notes):
+def untied_text(workers, notes, agent="claude"):
     """The message, with no card attached, that tells a conversation started right after a handoff of the workers it
     started in its first message that are tied to no card (UNTIED): workers is (name, ID) of each, ID being what the
     /worker-card/move call names it by (a Claude Code worker's agent ID, for Codex the subagent's path), and notes
     (name, card, path) of each note whose card has no worker tied to it, a path of None for a worker stopped before
-    it wrote its note, which is named with its card alone (HANDOFF_NO_NOTE_ITEM)."""
-    listed = "\n".join(UNTIED_WORKER % (name or "a worker", ident) for name, ident in workers)
+    it wrote its note, which is named with its card alone (HANDOFF_NO_NOTE_ITEM). With no such worker it only lists
+    the notes and says what to do for each (UNPICKED): for Codex (agent "codex") the call first (WOKEN_CALL), for
+    Claude Code the note's file name in the brief (WOKEN_TIE)."""
     left = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) if place
                      else HANDOFF_NO_NOTE_ITEM % (name, card or UNKNOWN_CARD) for name, card, place in notes)
+    if not workers:
+        return UNPICKED % (left, WOKEN_CALL if agent == "codex" else WOKEN_TIE)
+    listed = "\n".join(UNTIED_WORKER % (name or "a worker", ident) for name, ident in workers)
     return UNTIED % (listed, left)
 
 
@@ -1916,7 +1956,7 @@ def wind_down_text(filled, threshold, workers, minutes, late, day, again=None):
     return WIND_DOWN % (filled, threshold, listed, rule, day, day)
 
 
-def background_text(filled, threshold, items, minutes, late, again=None):
+def background_text(filled, threshold, items, minutes, late, again=None, kept=False):
     """The message, with no card attached, telling a conversation due for a
     handoff that background work of its own still runs and nothing else does:
     items is one line (BACKGROUND_TASK, BACKGROUND_CALL, BACKGROUND_PROCESS) for
@@ -1924,7 +1964,12 @@ def background_text(filled, threshold, items, minutes, late, again=None):
     other one (BACKGROUND_SOON), or, late, each one still running stops now
     (BACKGROUND_LATE), or, again (the minutes since it was asked to stop now),
     it was asked that long ago and the agent sees to each (BACKGROUND_AGAIN).
-    Nothing the turn writes is posted."""
+    kept: the handoff doc is written already, so the conversation ends once none
+    of it runs (BACKGROUND_KEPT and its rules). Nothing the turn writes is posted."""
+    if kept:
+        rule = BACKGROUND_KEPT_AGAIN % again if again is not None else BACKGROUND_KEPT_LATE % minutes if late \
+            else BACKGROUND_KEPT_SOON % minutes
+        return BACKGROUND_KEPT % ("\n".join(items), rule)
     rule = BACKGROUND_AGAIN % again if again is not None else BACKGROUND_LATE % minutes if late \
         else BACKGROUND_SOON % minutes
     return BACKGROUND % (filled, threshold, "\n".join(items), rule)
