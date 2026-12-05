@@ -34,9 +34,9 @@ claim's age set back by the test.
             claim handed over leaves the card unanswered, words that came after
             it wait and put the card back in the lane's queue, a card answered
             before goes back to the person's turn it had (yellow, not grey) with
-            no new turn time, and a never-answered card stays new; a release naming an older
-            receipt, or a card the lane does not hold, lets nothing go, and a
-            page is refused
+            no new turn time, and a never-answered card stays new; a release
+            naming an older receipt, or a card the lane does not hold, lets
+            nothing go, and a page is refused
 
     python3 -m unittest tests/test_claim_hold.py
 """
