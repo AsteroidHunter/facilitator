@@ -192,7 +192,9 @@ async function notStarted() {
   const calls: string[] = [];
   const bridge = { start: () => calls.push("start"), write() {}, resize() {}, again: () => calls.push("again"),
                    reload: () => calls.push("reload"), open: (url: string) => calls.push("open " + url), on() {} };
+  const root = { classList: fakeClasses() };
   const document = {
+    documentElement: root,
     getElementById: (id: string) => els[id],
     createElement: (tag: string) => fakeElement(tag),
     head: { appendChild: (script: any) => setTimeout(() => script.onerror()) },
@@ -202,11 +204,13 @@ async function notStarted() {
     window: { facilitatorSetup: bridge }, Promise, Error,
   });
   await new Promise(done => setTimeout(done, 20));
-  return { boxwrap, els, calls };
+  return { boxwrap, els, calls, root };
 }
 
 test("a setup page that could not start shows its line with the window's Try again under it, which loads the page again", async () => {
-  const { boxwrap, els, calls } = await notStarted();
+  const { boxwrap, els, calls, root } = await notStarted();
+  // the page fades in with them, as it does once its box has its size: a page that could not start is never left clear
+  assert.deepEqual([...root.classList.names], ["in"]);
   // the box, then the line, then the button: the button stays where a stopped installer shows it
   assert.deepEqual(boxwrap.map(el => el.id), ["term", "notstarted", "action"]);
   assert.equal(boxwrap[1].textContent, "The setup could not start.");
@@ -367,7 +371,8 @@ test("with nothing left to sign in to, the ready lines are written and the board
   view.exited(7, 4, 0);
   await tick(30);
   assert.equal(asked.length, 1);
-  assert.deepEqual(sent.map(m => m.type), ["data"]);
+  // the ready lines, and then, as the board starts, the page is told to fade out over the startup globe
+  assert.deepEqual(sent.map(m => m.type), ["data", "board-starts"]);
   assert.equal((sent[0] as { text: string }).text, "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board\r\n");
   await tick(30);
   assert.deepEqual(done, ["done"]);
@@ -655,21 +660,20 @@ test("a step that failed without saying why shows its plain reason, and its raw 
   assert.doesNotMatch(block, /#fff|#cbc7bf|8px/i);
 });
 
-test("the starting line ends with a space and three dots and is set in the board's mono, a refusal's words are as they came", () => {
+test("a starting board shows the startup globe and no words, a refusal's words are as they came", () => {
+  // the page puts the words it is asked for in as text, and a refusal's are plain: no starting line, no dots, no mono
   const starting = statusPage({ state: "starting", text: "Starting the board" });
-  assert.equal(starting.words.textContent, "Starting the board\u00a0...");
-  assert.equal(starting.words.classList.contains("starting"), true);
-  assert.equal(statusPage({ state: "starting" }).words.textContent, "Starting the board\u00a0...", "no words asked for");
+  assert.equal(starting.words.classList.contains("starting"), false, "the starting line is gone");
+  assert.equal(starting.retry.hidden, true);
   const refused = statusPage({ state: "error", text: "The board that was running could not be stopped." });
   assert.equal(refused.words.textContent, "The board that was running could not be stopped.");
-  assert.equal(refused.words.classList.contains("starting"), false);
+  assert.equal(refused.retry.hidden, false);
   const html = fs.readFileSync(path.join(SRC, "status", "status.html"), "utf8");
-  assert.match(html, /#words\.starting \{ font-family: "IBM Plex Mono", ui-monospace/);
-  // the face is IBM Plex Mono 400 (latin), the board's own file, inside the page
-  const face = html.match(/@font-face \{[^}]*font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400;[^}]*url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/);
-  assert.ok(face, "the page carries no IBM Plex Mono 400 face");
-  const own = fs.readFileSync(path.resolve(SRC, "..", "..", "..", "app", "fonts", "ibm-plex-mono-400-latin.woff2"));
-  assert.ok(Buffer.from(face[1], "base64").equals(own), "the face is not the board's ibm-plex-mono-400-latin.woff2");
+  // the globe is the starting page: its words (the page's main) are hidden while it shows, and a refusal hides the globe
+  assert.match(html, /html\[data-state="starting"\] main, html\[data-state="starting"\] #reportsheet \{ display: none; \}/);
+  assert.match(html, /html:not\(\[data-state="starting"\]\) #loading \{ display: none; \}/);
+  // the starting line's mono face, and its rule, left with it: nothing in the page asks for a font
+  assert.doesNotMatch(html, /IBM Plex Mono|@font-face|#words\.starting/);
 });
 
 test("the status view hands the raw line to its page, and main hands it a step's", async () => {
@@ -705,7 +709,8 @@ async function signPage({ width = 1200, height = 800, reduce = false, layoutOver
   const win: Fake = { innerWidth: width, innerHeight: height, facilitatorSetup: null, setTimeout, clearTimeout };
   const resizes: Function[] = [];
   const observers: { callback: Function; element: Fake }[] = [];
-  const root: Fake = { vars: {} as Record<string, string>, style: { setProperty(name: string, value: string) { root.vars[name] = value; } } };
+  const root: Fake = { vars: {} as Record<string, string>, style: { setProperty(name: string, value: string) { root.vars[name] = value; } },
+                       classList: fakeClasses() };
   const terms: Fake[] = [];
   const calls: { name: string; args: unknown[] }[] = [];
   let listen: (message: unknown) => void = () => {};
@@ -832,6 +837,27 @@ test("the layout constants the app hands over become CSS variables before anythi
   // and the app hands the page the same object, as a query
   const view = fs.readFileSync(path.join(SRC, "setup-view.js"), "utf8");
   assert.match(view, /layout: JSON\.stringify\(SIGN_IN_LAYOUT\)/);
+});
+
+test("the first-open screen fades in over the startup globe once its box has its size, and out again over it when the board starts, never put away by its page", async () => {
+  const p = await signPage();
+  // the box has its size and the installer is asked to start: the page has faded in (setup.css: clear until .in)
+  assert.deepEqual([...p.root.classList.names], ["in"]);
+  assert.equal(p.named("start").length, 1);
+  // the installer's lines, then the board starts: the page fades out where it is, with its last lines, and asks the app nothing
+  p.send({ type: "data", text: "Starting the board\r\n" });
+  const asked = p.calls.length;
+  p.send({ type: "board-starts" });
+  assert.equal(p.root.classList.contains("in"), false, "the page did not begin to fade out");
+  assert.equal(p.calls.length, asked, "the page asked the app for something as it faded out");
+  assert.match(p.shown(p.install), /Starting the board\r\n$/, "the box's last lines were changed as it faded out");
+  // the sheet: every mode's page is clear until .in, on first run's own fade (--fade-ms, linear), and its paper is the stage's,
+  // since the window's own background is drawn whole at every opacity of the page
+  const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
+  assert.match(css, /\nhtml\{opacity:0; transition:opacity var\(--fade-ms\) linear\}\nhtml\.in\{opacity:1\}\n/);
+  assert.match(css, /\nhtml, body\{background:transparent\}\n/);
+  assert.match(css, /\n#stage\{[^}]*background:var\(--paper\)\}/);
+  assert.doesNotMatch(css, /\nbody\{[^}]*background/, "the body's paper would be drawn whole under a fading page");
 });
 
 test("the app's second box is made at its first signin-open, takes the focus, and the program is started only once the slide has ended", async () => {
