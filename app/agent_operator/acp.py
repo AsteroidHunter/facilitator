@@ -1551,7 +1551,7 @@ class Client:
         self._tasks = {}                    # task id -> the key of its subagent, the newest CALLS_KEPT
         self._done_tasks = {}               # task id -> its subagent once it ended, for a run resumed later
         self._replaced = {}                 # task id -> (key, entry) of a run another run of its task replaced while it
-                                            # was counted, so a late end of it is told under its own name
+                                            # was counted, so a late end or hand-back of it is told under its own name
         self._resulted_at = 0.0             # when the last result that was no placeholder came, time.time()
         self._aliases = {}                  # the Agent call that first started a subagent -> the key of its run now:
                                             # a resumed run's steps are stamped with the original call
@@ -2565,7 +2565,9 @@ class Client:
         report back once its run ended, and the model call that answers it
         begins after that, so a run begun since (one SendMessage carried on
         inside that very call) is not the run handed back; the end the
-        hand-back answers is the earlier run's, which waits."""
+        hand-back answers is the earlier run's, which waits, or, when that
+        run's end message has not come yet, the run the new one replaced,
+        which ends here (its end message then is a repeat)."""
         over = []
         cycle = self._ended_cycle(message, over)
         for ended, status in over:
@@ -2596,13 +2598,27 @@ class Client:
                 # before Claude Code said the worker ended is the worker's end, unless the run counted began after
                 # the result before this one: Claude Code hands a report back only once its run ended, and this
                 # model call began after that, so a run started since (a SendMessage in this very call) is no run
-                # that is handed back, and the end it answers is the earlier run's, which waits
+                # that is handed back, and the end it answers is the earlier run's, which waits, or, when that
+                # run's end message has not come yet, the run the new one replaced, which ends here
                 key = self._tasks.get(back)
                 one = self._subagents.get(key) if key is not None else None
+                handed = self._cycle.opened if self._cycle is not None else time.time()
                 if one is not None and one["kind"] == "task" and one["background"] and one.get("began", 0) <= since:
-                    one["handed"] = self._cycle.opened if self._cycle is not None else time.time()
+                    one["handed"] = handed
                     over.append(((key, one), self._worker_over(back, (key, one), "completed", one["run"],
                                                                "handback")))
+                elif one is not None and one["kind"] == "task" and one["background"]:
+                    gone, done = self._replaced.get(back), self._done_tasks.get(back)
+                    if gone is not None and gone[1]["background"] and one["run"] is not None \
+                            and gone[1]["run"] < one["run"] and (
+                            done is None or done["run"] is None or gone[1]["run"] > done["run"]):
+                        del self._replaced[back]
+                        gone[1]["handed"] = handed
+                        self._done_tasks[back] = {"key": gone[0], "name": gone[1]["name"], "tag": gone[1]["tag"],
+                                                  "run": gone[1]["run"], "call": gone[1]["call"], "paused": False,
+                                                  "how": "handback", "at": clock()}
+                        _trim_but(self._done_tasks, CALLS_KEPT, set(self._waiting))
+                        over.append((gone, "completed"))
                 ends, run = True, (self._done_tasks.get(back) or {}).get("run")
             if ends and placeholder:
                 if run is not None:

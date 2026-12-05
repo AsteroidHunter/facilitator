@@ -2405,6 +2405,30 @@ class Cycles(unittest.TestCase):
         self.assertIn("toolu_S", self.mine._workers)
         self.assertEqual(self.mine.live_cards(), {"m5"})
 
+    def test_a_hand_back_before_the_first_runs_end_message_with_the_worker_carried_on_in_its_call_posts_once(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        # the report's model call carries the worker on and writes about the first run, whose end message comes
+        # only after the hand-back
+        self.words("h1", "The first run found X.")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The first run found X.")])
+        self.assertIn("toolu_S", self.mine._workers)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        # the first run's end message is a repeat: nothing waits to be told
+        self.end("toolu_A", "a1", "r1")
+        time.sleep(0.3)
+        self.assertEqual(self.mine._results, [])
+        self.assertIn("toolu_S", self.mine._workers)
+        # the resumed run's report is posted when it ends
+        self.end("toolu_S", "a1", "r2")
+        self.words("h2", "The second run found Y.")
+        self.handback("a1")
+        self.settled(2)
+        self.assertEqual(self.posted, [("m5", "The first run found X."), ("m5", "The second run found Y.")])
+        self.assertEqual(self.mine.live_cards(), set())
+
     def test_an_end_naming_an_earlier_run_does_not_end_the_run_that_waits_on_work_of_its_own(self):
         self.card_turn("m5", "toolu_A", "a1", "r1")
         self.carry_on("toolu_S", "a1", "r2")
