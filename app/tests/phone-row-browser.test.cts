@@ -162,6 +162,30 @@ test("the settings circle holds the logo's own squid png, cut to the squid, 93% 
   } finally { await page.close(); }
 });
 
+// going home turns the squid into the gear (squidHome, card-logic.js): the gear keeps its own size
+// (--gear-ink, the icons beside it), centred in its circle. the row's icon size must not reach it:
+// on Dec 4 it did, and the gear stood half again as big, low and right of the circle's middle
+test("the Settings gear after going home is its own size, centred in its circle", async () => {
+  const { page, problems } = await openPhone();
+  try {
+    await page.$eval("#homeico", el => (el as HTMLElement).click());   // the house: home, and the squid's turn into the gear
+    await page.waitForFunction(() => document.querySelector("#setbtn .squidmark")!.classList.contains("gear"), { timeout: 4000 });
+    await settle(800);   // the crossfade
+    const fit = await page.evaluate(() => {
+      const gear = document.querySelector("#setbtn .gearmark")!, g = gear.getBoundingClientRect();
+      const b = document.getElementById("setbtn")!.getBoundingClientRect();
+      const glass = document.querySelector("#srchbtn svg")!.getBoundingClientRect();
+      return { w: g.width, h: g.height, ink: -2 * parseFloat(getComputedStyle(gear).marginLeft), glass: glass.width,
+        dx: (g.left + g.right) / 2 - (b.left + b.right) / 2, dy: (g.top + g.bottom) / 2 - (b.top + b.bottom) / 2 };
+    });
+    assert.ok(fit.ink > 12 && fit.ink < 15, "the gear's --gear-ink is not near the 14.3 of the icons beside it: " + fit.ink);
+    assert.ok(Math.abs(fit.w - fit.ink) < 0.1 && Math.abs(fit.h - fit.ink) < 0.1, `the gear is ${fit.w} by ${fit.h}, not its --gear-ink ${fit.ink}`);
+    assert.ok(fit.w < fit.glass, "the gear is drawn at the row's icon box size, not its own");
+    assert.ok(Math.abs(fit.dx) < 0.25 && Math.abs(fit.dy) < 0.25, `the gear is not centred in its circle (${fit.dx}, ${fit.dy})`);
+    assert.deepEqual(problems, []);
+  } finally { await page.close(); }
+});
+
 test("the glass's top rim is one line on every button and on the list: the grey ring, with no white or dark line along it", async () => {
   const { page, problems } = await openPhone();
   try {
