@@ -82,8 +82,25 @@ function cardCommandKey(e){
   return physical && (e.altKey || raw === "dead" || raw === "unidentified" ||
     !raw || (raw.length === 1 && !/[\x20-\x7e]/.test(raw))) ? physical : raw;
 }
-function cardCreateShortcut(e){
+// command+t with or without shift: the page keeps the browser from it either way
+function cardCreateKey(e){
   return e.metaKey && !e.ctrlKey && !e.altKey && cardCommandKey(e) === "t";
+}
+// the new card key: command+t alone, and not a held key's repeats
+function cardCreateShortcut(e){
+  return cardCreateKey(e) && !e.shiftKey && !e.repeat;
+}
+// the keys behind a new card made by a key, for the src the page sends and the board's log keeps
+// (CREATE_SRC in server.py): shift and repeat as pressed, and where the focus was (the card's
+// typing box, a name, another field, the bare page, or anything else). a click, or no event, adds none
+function createKeys(e){
+  if (!e || e.type !== "keydown") return "";
+  const key = e, target = key.target;
+  const at = target && typeof target.closest === "function" ? target : null;
+  const where = !at || at === document.body || at === document.documentElement ? "page" :
+    at.closest(".title") ? "name" : at.closest("textarea, .cm-editor, [contenteditable]") ? "box" :
+    at.closest("input, select") ? "field" : "other";
+  return ",shift=" + (key.shiftKey ? 1 : 0) + ",repeat=" + (key.repeat ? 1 : 0) + ",in=" + where;
 }
 function installCardPageGuard(win = window){
   if (win.cardPageGuardInstalled) return;
@@ -98,7 +115,7 @@ function installCardPageGuard(win = window){
     const key = cardCommandKey(e);
     // These commands have no editing default to preserve. Keep propagation:
     // the existing create action still runs in the states that allow it.
-    if (cardCreateShortcut(e) || (mac && e.metaKey && !e.shiftKey &&
+    if (cardCreateKey(e) || (mac && e.metaKey && !e.shiftKey &&
         ((e.altKey && !e.ctrlKey && key === "u") || (e.ctrlKey && !e.altKey && key === "p"))))
       e.preventDefault();
   }, true);
@@ -1443,13 +1460,6 @@ const CARD_SHORTCUT_DEFINITIONS = [
     match: e => e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey &&
       !e.repeat && !e.isComposing ? sectionChordOf(e) : null,
   },
-  // the same three keys alone do the same, but only while nothing is being
-  // typed, which each page checks against where the key landed
-  {
-    action: "sectionKey", mini: true,
-    match: e => !e.ctrlKey && !e.metaKey && !e.repeat && !e.isComposing &&
-      !e.defaultPrevented ? sectionKeyOf(e) : null,
-  },
   // control+shift+' and ; step the ticket list to its next or previous
   // section: the phone's card list while it is out, the board's list while it
   // is on the page. Like the comma key they match the physical key, since what
@@ -1516,6 +1526,15 @@ function dispatchCardShortcut(event, actions, scope = "card"){
   if (typeof action !== "function") return false;
   action(event, shortcut);
   return true;
+}
+
+// a printable key no command took: the person is typing, and the pages put it in the card's typing box
+// when the caret is in none (boardTypedKey, phoneTypedKey). [, ] and \ are letters like any other, they move no
+// card. the space is the dictation's, a key with control or command is a command's, and a key an input
+// method holds or something else answered is not typing
+function typedKey(e){
+  return !e.ctrlKey && !e.metaKey && !e.isComposing && !e.defaultPrevented && !imeKey(e) &&
+    typeof e.key === "string" && e.key.length === 1 && e.key !== " ";
 }
 
 // Plain arrows belong to the caret anywhere inside an editor, including a
@@ -1919,8 +1938,7 @@ function pickRandomCard(pool, currentId, random = Math.random){
 // ---- the four section keys -------------------------------------------------------
 // The chord is read off the physical key first, since shift turns e.key into
 // {, } or | and control can leave it unusual, and off the character when the
-// event names no such key. A key alone is read off the character it types, so
-// a layout whose bracket key types a letter never moves a card.
+// event names no such key. A key alone moves no card: it is typing.
 const SECTION_KEY_CODES = new Map([["BracketLeft", "doing"], ["BracketRight", "docked"], ["Backslash", "deferred"], ["Backspace", "done"], ["Delete", "done"]]);
 const SECTION_KEY_CHARS = new Map([["[", "doing"], ["]", "docked"], ["\\", "deferred"]]);
 const SECTION_KEY_SHIFTED = new Map([["{", "doing"], ["}", "docked"], ["|", "deferred"], ["Backspace", "done"], ["Delete", "done"]]);
@@ -1933,13 +1951,12 @@ function sectionChordOf(e){
   return SECTION_KEY_CODES.get(e.code) || SECTION_KEY_CHARS.get(e.key) ||
     SECTION_KEY_SHIFTED.get(e.key) || null;
 }
-function sectionKeyOf(e){ return SECTION_KEY_CHARS.get(e.key) || null; }
 
 // what each section's chip names in its tooltip, so the keys are written once
 const SECTION_KEY_HINTS = {
-  doing: "Control + Shift + [, or [ when not typing",
-  docked: "Control + Shift + ], or ] when not typing",
-  deferred: "Control + Shift + \\, or \\ when not typing",
+  doing: "Control + Shift + [",
+  docked: "Control + Shift + ]",
+  deferred: "Control + Shift + \\",
   done: "Control + Shift + Backspace or Delete",
 };
 // and each chip's hover label on the Mac pages (hover-labels.js): the
@@ -10911,9 +10928,15 @@ function selectNextCard(id, order, section = "todo"){
       if (next) break;
     }
   }
-  if (next){ setTicketViewOf(activeProject, view); select(next, { hop: true }); }
+  if (next){ setTicketViewOf(activeProject, view); hopGuardUntil = Date.now() + HOP_GUARD_MS; select(next, { hop: true }); }
   else deselect();
 }
+// the card that hops into the place of one just closed, deferred or docked sits under the same
+// press: a double click or tap on the cross, the moon or the cloud would act on it too. those
+// buttons do nothing for half a second after a hop (chipHeld), as the Bin's can waits after a delete
+const HOP_GUARD_MS = 500;
+let hopGuardUntil = 0;
+function chipHeld(){ return Date.now() < hopGuardUntil; }
 
 // ---- the four section chips ---------------------------------------------------
 // every card carries a chip for each section, left to right in the tabs' own
@@ -10969,7 +10992,7 @@ function dockChip(cls, id){
   dock.setAttribute("aria-label", "move to docked");
   dock.dataset.tip = SECTION_CHIP_TIPS.docked;
   dock.innerHTML = DOCK_ICON;
-  dock.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(dock)) setCardDestination(id, "docked"); });
+  dock.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(dock) && !chipHeld()) setCardDestination(id, "docked"); });
   return dock;
 }
 
@@ -13422,9 +13445,10 @@ function settingsOverlay(host, source, opts){
     downOutside = false;
   });
   // and focus cannot wander onto the board behind it. a pop-up standing over
-  // the page (.up-veil: the update's) keeps its own
+  // the page (.up-veil: the update's) keeps its own, and so does the question window
+  // (#pagewarn: Remove on the speech key asks there while the page is open)
   document.addEventListener("focusin", e => {
-    if (open && !seat.contains(e.target) && !(e.target.closest && e.target.closest(".up-veil.open"))) page.focus();
+    if (open && !seat.contains(e.target) && !(e.target.closest && e.target.closest(".up-veil.open, #pagewarn"))) page.focus();
   });
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
 }
@@ -13823,6 +13847,19 @@ function textSizeStop(value){
 function textSizeScale(stop){
   return TEXT_SIZE_STOPS[textSizeStop(String(stop)) - 1];
 }
+// the stop a phone starts on when its person has never picked one: the screen's portrait
+// width (the smaller side, so turning the phone changes nothing) under 408 CSS px is a
+// smaller phone and starts at 110 percent (stop 5), 408 and wider is a larger phone and
+// starts at 120 percent (stop 6). A screen wider than a phone (500 px and over: a tablet,
+// a Mac) keeps today's size, so the Mac's narrow view is not touched
+const TEXT_SIZE_PHONE_LINE = 408;
+const TEXT_SIZE_PHONE_WIDEST = 500;
+function textSizePhoneStart(win = window){
+  let width = 0;
+  try { width = Math.min(win.screen.width, win.screen.height); } catch (_) {}
+  if (!(width > 0) || width >= TEXT_SIZE_PHONE_WIDEST) return TEXT_SIZE_MIDDLE;
+  return width < TEXT_SIZE_PHONE_LINE ? 5 : 6;
+}
 // the page wears a stop: --ts on the root. a change made once the page is up also
 // measures again what is laid out from the words' size: a title is fitted to its
 // two lines from the size it has, and the rest listens for a resize
@@ -13839,12 +13876,20 @@ function textSizeApply(stop, again, win = window){
 // Home and End with one focused; a finger that goes up or down is the page scrolling
 // and leaves the choice where it was. a choice is kept and worn at once, and a change
 // made by another page of this origin is worn here as it is made
-function textSizeStart(control, win = window){
+// fallback is the stop a device that has never picked one starts on (today's size when
+// none is given). A pick is kept as its own number, today's size included, whenever
+// the fallback is another stop, so a pick of 100 percent is not taken for no pick
+function textSizeStart(control, win = window, fallback = TEXT_SIZE_MIDDLE){
   let store = null;
   try { store = win.localStorage; } catch (_) {}
-  const read = () => { try { return textSizeStop(store && store.getItem(TEXT_SIZE_KEY)); } catch (_) { return TEXT_SIZE_MIDDLE; } };
+  const read = () => {
+    try {
+      const kept = store && store.getItem(TEXT_SIZE_KEY);
+      return typeof kept === "string" && /^[1-7]$/.test(kept) ? Number(kept) : fallback;
+    } catch (_) { return fallback; }
+  };
   const buttons = [];
-  let stop = TEXT_SIZE_MIDDLE;
+  let stop = fallback;
   const show = (next) => {
     stop = next;
     buttons.forEach((button, i) => {
@@ -13860,7 +13905,7 @@ function textSizeStart(control, win = window){
     const next = Math.min(TEXT_SIZE_STOPS.length, Math.max(1, Math.round(asked)));
     if (!(next >= 1) || next === stop) return;
     try {
-      if (next === TEXT_SIZE_MIDDLE) store.removeItem(TEXT_SIZE_KEY);
+      if (next === TEXT_SIZE_MIDDLE && fallback === TEXT_SIZE_MIDDLE) store.removeItem(TEXT_SIZE_KEY);
       else store.setItem(TEXT_SIZE_KEY, String(next));
     } catch (_) {}
     wear(next, true);
@@ -14766,6 +14811,19 @@ function noticeBox(ask) {
     words.appendChild(document.createTextNode(" "));
     words.appendChild(reportButton(() => ask.report, "rptnote"));
   }
+  // a line that can be taken back: its button, in the Report button's own look, after the words
+  if (ask.undo){
+    const undo = ask.undo;
+    words.appendChild(document.createTextNode(" "));
+    const button = h("button", "rptbtn rptnote", "Undo");
+    button.type = "button";
+    button.addEventListener("click", e => {
+      e.stopPropagation();
+      if (noticeNow && noticeNow.box === box) noticeLeave(noticeNow);
+      undo();
+    });
+    words.appendChild(button);
+  }
   return box;
 }
 // how long a notice stands: longer for one with a Report to developer button, one that takes
@@ -14773,7 +14831,7 @@ function noticeBox(ask) {
 // this is the rule by its words alone; noticeEnter also counts a line that wraps as drawn
 function noticeStay(ask) {
   const words = ask.text.trim().split(/\s+/).length;
-  return ask.report || ask.text.includes("\n") || words > NOTICE_LONG_WORDS ? NOTICE_STAY_LONG_MS : NOTICE_STAY_MS;
+  return ask.report || ask.undo || ask.text.includes("\n") || words > NOTICE_LONG_WORDS ? NOTICE_STAY_LONG_MS : NOTICE_STAY_MS;
 }
 function noticeEnter(ask){
   const layer = noticeLayerEl();
@@ -14844,10 +14902,10 @@ function noticeGone(now){
 // for it, so that the same place can take it back (hideNotice)
 function showNotice(text, opts = {}){
   if (!text){ hideNotice(opts.source); return; }
-  const ask = { text, kind: opts.kind || noticeKindOf(text), report: opts.report || null, source: opts.source || "" };
+  const ask = { text, kind: opts.kind || noticeKindOf(text), report: opts.report || null, source: opts.source || "", undo: opts.undo || null };
   if (!noticeNow){ noticeEnter(ask); return; }
   // the same words again while they stand: they stand a little longer, and nothing moves
-  if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !noticeNext){
+  if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !ask.undo && !noticeNow.undo && !noticeNext){
     const now = noticeNow;
     clearTimeout(now.timer);
     now.timer = setTimeout(() => noticeLeave(now), now.stay);

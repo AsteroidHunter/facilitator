@@ -986,7 +986,7 @@ for (const name of ["index.html", "m.html"]) {
     assert.deepEqual(f.moves, []);
   });
 
-  test(`${name} [, ] and \\ alone move the card only while nothing is typed`, async () => {
+  test(`${name} [, ] and \\ alone move no card, typing or not`, async () => {
     const f = await sectionPage(name);
     const typing = { composer: f.a.parts.content, textarea: f.a.parts.ta, title: f.a.parts.title,
                      navigator: f.mdnav, search: f.search };
@@ -995,14 +995,12 @@ for (const name of ["index.html", "m.html"]) {
         assert.equal(f.press(sectionAlone(keys), target).defaultPrevented, false, `${where} ${keys.key}`);
       }
     }
-    assert.deepEqual<ResponsePageKeysMove[]>(f.moves, [], "a key alone moved the card while typing");
     for (const target of [f.doc.body, f.a.parts.reply]) {
       for (const keys of SECTIONS) {
-        assert.equal(f.press(sectionAlone(keys), target).defaultPrevented, true, keys.key);
+        assert.equal(f.press(sectionAlone(keys), target).defaultPrevented, false, keys.key);
       }
     }
-    assert.deepEqual(f.moves.map(m => [m.id, m.section]),
-      [["c1", "doing"], ["c1", "docked"], ["c1", "deferred"], ["c1", "doing"], ["c1", "docked"], ["c1", "deferred"]]);
+    assert.deepEqual<ResponsePageKeysMove[]>(f.moves, [], "a key alone moved the card");
   });
 
   test(`${name} held and composing section keys do nothing`, async () => {
@@ -1116,20 +1114,18 @@ test("index.html the small card's section keys move its own card and stop there"
       const e = send(sectionChord(keys), target);
       assert.ok(e.defaultPrevented && e.stopped, `${keys.code} chord was not taken from the small card`);
     }
-    // alone, only where nothing is typed
-    for (const target of [w.a.parts.content, w.a.parts.title]) {
+    // alone, never: the key is typing
+    for (const target of [w.a.parts.content, w.a.parts.title, w.doc.body]) {
       const e = send(sectionAlone(keys), target);
-      assert.ok(!e.defaultPrevented && !e.stopped, `${keys.key} alone was taken while typing`);
+      assert.ok(!e.defaultPrevented && !e.stopped, `${keys.key} alone was taken`);
     }
-    const e = send(sectionAlone(keys), w.doc.body);
-    assert.ok(e.defaultPrevented && e.stopped);
     // another field, and another card's title, keep the chord
     assert.equal(send(sectionChord(keys), w.search).defaultPrevented, false);
     assert.equal(send(sectionChord(keys), w.b.parts.title).defaultPrevented, false);
   }
-  assert.equal(moves.length, 15);
+  assert.equal(moves.length, 12);
   for (const move of moves) assert.equal(move.el, small);
-  assert.deepEqual(moves.map(m => m.section), ["doing", "docked", "deferred"].flatMap(s => Array(5).fill(s)));
+  assert.deepEqual(moves.map(m => m.section), ["doing", "docked", "deferred"].flatMap(s => Array(4).fill(s)));
   moves[0].close("c1");
   assert.deepEqual(requests.map(([url, method]) => [url.split("&sid=")[0], method]), [["/close?box=c1", "POST"]], "not the small cross's close");
 });
