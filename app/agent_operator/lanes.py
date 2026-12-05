@@ -8474,7 +8474,7 @@ class Lanes:
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
                  seal_file=None, agent=None, model=None, limits_file=None,
                  door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None,
-                 waiting_words=None, explainer=None):
+                 waiting_words=None, explainer=None, streamer=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -8487,6 +8487,8 @@ class Lanes:
         self._note = note
         self._explainer = explainer     # a test's own; None: the Explainers made in _explainer_of
         self._explainers = {}           # (Claude Code's program, the board's address) -> its explain.Explainer
+        self._streamer = streamer       # a test's own: the object whose write(packet) gives the stream's sentence
+        self._streamers = {}            # Claude Code's program -> its explain.StreamWriter
         self._explain_lock = threading.Lock()
         self._lock = threading.Lock()
         self._running = {}              # lane -> Orchestrator
@@ -8596,6 +8598,19 @@ class Lanes:
         Code (the pinned copy, or an older one that is whole while the new one downloads),
         or None when that is not installed. One for each program and board address, kept,
         so what it remembered and the calls running at once count across lanes."""
+        found = self._claude_program()
+        if found is None:
+            return None
+        program, address = found
+        with self._explain_lock:
+            one = self._explainers.get((str(program), address))
+            if one is None:
+                one = self._explainers[(str(program), address)] = explain.Explainer(
+                    program, self.folder, board=address, home=self.home, note=self.note, environ=self.environ)
+            return one
+
+    def _claude_program(self):
+        """(Facilitator's installed Claude Code, the board's address), or None when it is not installed."""
         entry = self.table.get("claude")
         if not isinstance(entry, dict) or not entry.get("claude_code"):
             return None
@@ -8607,12 +8622,26 @@ class Lanes:
             base = self.door.base
         else:
             base = self.base() if callable(self.base) else self.base
-        address = urllib.parse.urlsplit(str(base)).netloc or "127.0.0.1:8877"
+        return program, urllib.parse.urlsplit(str(base)).netloc or "127.0.0.1:8877"
+
+    # -- the stream's one sentence (streams.py on the board)
+    def stream_line(self, packet):
+        """The sentence the stream posts for a packet of fact lines (explain.StreamWriter), or None when
+        this operator has no Claude Code of Facilitator's own or the call failed. Takes up to
+        explain.STREAM_SECONDS: the caller is on a thread of its own."""
+        maker = self._streamer if self._streamer is not None else self._streamer_of()
+        return None if maker is None else maker.write(packet)
+
+    def _streamer_of(self):
+        found = self._claude_program()
+        if found is None:
+            return None
+        program = str(found[0])
         with self._explain_lock:
-            one = self._explainers.get((str(program), address))
+            one = self._streamers.get(program)
             if one is None:
-                one = self._explainers[(str(program), address)] = explain.Explainer(
-                    program, self.folder, board=address, home=self.home, note=self.note, environ=self.environ)
+                one = self._streamers[program] = explain.StreamWriter(
+                    program, self.folder, note=self.note, environ=self.environ)
             return one
 
     def lane_env(self, lane):
