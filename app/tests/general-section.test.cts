@@ -186,13 +186,13 @@ test("General is the first section of the Mac board's settings, named General", 
   assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  general: '/, "General has no icon for the section list");
 });
 
-test("General holds exactly five rows, in order: Open at login, Check for updates automatically, Credit Facilitator on commits, Version, then Phone app", () => {
+test("General holds exactly four rows, in order: Open at login, Check for updates automatically, Version, then Phone app", () => {
   const rows = [...GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)];
-  assert.equal(rows.length, 5, "General holds something besides the five rows");
+  assert.equal(rows.length, 4, "General holds something besides the four rows");
   const at = (needle: string) => { const i = GENERAL.html.indexOf(needle); assert.ok(i >= 0, "missing " + needle); return i; };
   assert.ok(at('id="setloginrow"') < at('id="setlogin"'));
   assert.ok(at('id="setlogin"') < at('id="setupdates"'), "Check for updates automatically is not after Open at login");
-  assert.ok(at('id="setupdates"') < at('id="setcoauthor"') && at('id="setcoauthor"') < at('id="setcheckrow"'), "Credit Facilitator on commits is not between Check for updates automatically and Version");
+  assert.ok(at('id="setupdates"') < at('id="setcheckrow"'), "Version is not after Check for updates automatically");
   assert.ok(at('id="setversion"') < at('id="setchecknote"') && at('id="setchecknote"') < at('id="setcheck"'));
   assert.ok(at('id="setcheck"') < at('id="setphonerow"'), "Phone app is not after Version");
   assert.ok(at('id="setphonerow"') < at('id="setphone"'));

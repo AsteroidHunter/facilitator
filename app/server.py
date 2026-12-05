@@ -22067,7 +22067,7 @@ def _get_agent_sign_ins(q: Query, _):
 # Mac's and each paired server's, as handoff, a whole number; a change wakes
 # their held polls as the agent model's does (lanes.py takes it from there)
 HANDOFF_SETTING = "autohandoff"
-COAUTHOR_SETTING = "coauthor"   # "0" when off; Settings, General, the co-author line on commits (coauthor.py of the operator)
+COAUTHOR_SETTING = "coauthor"   # "0" when off; Settings, Experimental, the co-author line on commits (coauthor.py of the operator)
 
 
 def _handoff_now() -> int | None:
@@ -22086,7 +22086,7 @@ def _handoff_now() -> int | None:
 
 def _coauthor_now() -> int:
     """The co-author switch as the operators are sent it: 0 when the coauthor setting says "0", else 1
-    (Settings, General; the operator's coauthor.py puts the line on new commits of the agents it starts)."""
+    (Settings, Experimental; the operator's coauthor.py puts the line on new commits of the agents it starts)."""
     with _settings_lock:
         return 0 if _settings_file()["values"].get(COAUTHOR_SETTING) == "0" else 1
 
