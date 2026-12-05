@@ -190,9 +190,10 @@ test("a section is as tall as its rows and never taller than the list; the box k
   assert.equal(pane["overflow-y"], "auto", "a section that does not fit still scrolls");
   // the box and its window are laid out in the room; the card, the window and
   // the box move by the drop, written on the three, which no child inherits
-  assert.equal(rule("#tickets").height, "calc(var(--list-room, 0px) * var(--list-share))");
-  assert.match(rule("#tickets").top, /^calc\(var\(--list-room, 0px\) \+ var\(--pg-t\)/);
-  assert.equal(rule("#tikwin").top, "calc(-1 * var(--list-room, 0px))");
+  // the room the pinned strip adds (--list-extra, 0 with no pin) the box takes whole, and its top stays where it stood
+  assert.equal(rule("#tickets").height, "calc((var(--list-room, 0px) - var(--list-extra, 0px)) * var(--list-share) + var(--list-extra, 0px))");
+  assert.match(rule("#tickets").top, /^calc\(1\.6 \* var\(--list-room, 0px\) \+ var\(--pg-t\)/);
+  assert.equal(rule("#tikwin").top, "calc(-1.6 * var(--list-room, 0px))");
   assert.match(rule("#tikwin").transform, /var\(--list-v\) \* var\(--list-drop, 0px\)/);
   assert.match(rule("#pane").transform, /var\(--list-v\) \* var\(--list-drop, 0px\)/);
   assert.match(CSS, /@property --list-drop\{[^}]*inherits:false/);
