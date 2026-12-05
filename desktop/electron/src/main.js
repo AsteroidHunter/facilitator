@@ -817,7 +817,8 @@ function run() {
       dontAsk = !!(next && next.dontAsk);
     } else {
       const { dialog } = require("electron");
-      if (boardWindow && boardWindow.alive() && !win().isVisible()) boardWindow.reopen("quit");
+      // a window see-through while it leaves full screen to close (board-window.js) is put up as a hidden one is
+      if (boardWindow && boardWindow.alive() && (!win().isVisible() || win().getOpacity() < 1)) boardWindow.reopen("quit");
       const options = { type: "question", message: words.message, detail: words.detail, buttons: words.buttons,
                         defaultId: 1, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
                         checkboxChecked: false };
@@ -1129,7 +1130,8 @@ function run() {
       why: leaveWhy,
       ask: () => quitQuestions(quitStart).leave,
     });
-    status = new StatusView(w, reports);
+    // an error the status view shows is seen at once: the first-open setup screen, which stays over it while the board starts, goes
+    status = new StatusView(w, reports, () => { if (setup) setup.release("error"); });
     // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
     // run never pops it up
     share = new Share(w, { folder: path.join(app.getPath("userData"), "shared"), origin: boardOrigin, log,
@@ -1210,11 +1212,16 @@ function run() {
       log,
       onUsable: () => {
         if (status.state === "starting") status.hide();
+        // the first-open setup screen stays over the status view until the board's page has drawn, which is now
+        if (setup) setup.release("drawn");
         // focusing the page focuses its window, which can make the app the active one
         if (w.isVisible() && !background && !quietStart) w.webContents.focus();
         quietStart = false;
       },
-      onGiveUp: () => { if (status.state === "starting") status.hide(); },
+      onGiveUp: () => {
+        if (status.state === "starting") status.hide();
+        if (setup) setup.release("not-usable");
+      },
     });
     if (origin) {
       const openOutside = createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log });

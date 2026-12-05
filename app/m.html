@@ -6175,8 +6175,10 @@ function watchPinStrip(strip){
 // where there is no room under), as a long press does in the apps the phone's rows are drawn
 // after. a finger that moves further than PIN_SLOP, or lifts, before PIN_PRESS_MS is a tap or a
 // scroll and gets nothing. the finger's lift then closes nothing and picks nothing: the click it
-// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing
+// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing. a tap on the pin
+// a pinned ticket wears unpins the card, as a click on it does on the Mac (pinTapRow, below)
 const PIN_PRESS_MS = 480, PIN_SLOP = 10;
+const PIN_TAP_SLOP = 3;   // a tap a little above or below a pinned row's pin box still unpins: the gap between two rows is its own
 let pinPress = null;
 let pinMenu = null;
 function pinPressEnd(){
@@ -6192,6 +6194,19 @@ function pinMenuShut(){
 function pinRowAt(target){
   const row = (target)?.closest?.("#tiklist .trow");
   return row && row.dataset.id && !row.classList.contains("donec") ? row : null;
+}
+// the pinned ticket whose pin a tap fell on, or null. the pin stands in the paper left of its ticket, outside
+// the row's own box, and its .pinmark takes no touch (card-tokens.css), so a tap there lands on the list, not
+// on the row: it is found by where it fell. the pin is 12.5 px, so the whole of the .pinmark's box, from the
+// screen's edge to the ticket's, the row's height and a little more, is the place a thumb can hit. a question
+// card shows no pin (its .pinmark is not drawn, so it has no box), and an unpinned ticket shows none either
+function pinTapRow(x, y){
+  for (const row of document.querySelectorAll("#tiklist .trow.pinned")){
+    if (!row.dataset.id) continue;
+    const box = row.querySelector(":scope > .pinmark")?.getBoundingClientRect();
+    if (box && box.width > 0 && x >= box.left && x <= box.right && y >= box.top - PIN_TAP_SLOP && y <= box.bottom + PIN_TAP_SLOP) return row;
+  }
+  return null;
 }
 function pinMenuOpen(row){
   pinMenuShut();
@@ -11472,6 +11487,17 @@ if (macHost) {
     pinPressEnd();
     if (!pinMenu) pinMenuOpen(row);
   });
+  // a tap on the pin of a pinned ticket unpins its card, whichever section the list is on, and opens nothing: the
+  // click is taken before the row's own, as the Mac's is (5-board.ts). a tap anywhere else on the ticket opens
+  // the card as it did, and a tap on the paper beside an unpinned ticket does nothing
+  list?.addEventListener("click", e => {
+    if (e.button !== 0) return;
+    const row = pinTapRow(e.clientX, e.clientY);
+    if (!row) return;
+    e.stopPropagation(); e.preventDefault();
+    pinMenuShut();
+    togglePin(row.dataset.id);
+  }, true);
   addEventListener("keydown", e => {
     if (e.key !== "Escape" || !pinMenu) return;
     e.preventDefault(); e.stopPropagation();
