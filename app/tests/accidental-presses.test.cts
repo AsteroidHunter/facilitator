@@ -62,12 +62,12 @@ test("a key no command took is typing, and [, ] and \\ are as much typing as a l
 
 test("the pages put a typed key into the card's box and nothing else, after every command has had its turn", () => {
   const board = between(MAC, "function boardTypedKey(e){", "addEventListener(\"keydown\", e => {");
-  assert.match(board, /!typedKey\(e\) \|\| draft \|\| boardShortcutTyping\(target\) \|\| !boardResponseCard\(\)/);
+  assert.match(board, /!typedKey\(e\) \|\| draft \|\| cardTabOwned\(target\) \|\| projOpen\(\) \|\| pinMenuId != null \|\| !boardResponseCard\(\)/);
   assert.match(board, /chooseShown\(\);\n\s+els\[selectedId\]\.ta\.focus\(\{ preventScroll: true \}\);/);
   assert.doesNotMatch(board, /preventDefault/, "the key itself must reach the box it was moved to");
   assert.match(MAC, /if \(!dispatchCardShortcut\(e, boardShortcutActions\)\) boardTypedKey\(e\);/);
   const phone = between(PHONE, "function phoneTypedKey(e){", "addEventListener(\"keydown\", e => {\n  if (!dispatch");
-  assert.match(phone, /!typedKey\(e\) \|\| phoneShortcutTyping\(target\) \|\| !phoneResponseCard\(\)/);
+  assert.match(phone, /!typedKey\(e\) \|\| cardTabOwned\(target\) \|\| !phoneResponseCard\(\)/);
   assert.doesNotMatch(phone, /preventDefault/);
   assert.match(PHONE, /if \(!dispatchCardShortcut\(e, homeOpen \? homeShortcutActions : phoneShortcutActions\) && !homeOpen\) phoneTypedKey\(e\);/);
   // no table of either page names a bare key for a card's move

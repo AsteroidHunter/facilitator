@@ -15620,7 +15620,6 @@ const boardShortcutActions = {
     if (!el || !sectionChordSource(e.target, el)) return;
     boardSectionMove(e, shortcut.value);
   },
-
   // control+shift+' and ; choose the next or previous section as a tap on its
   // name does. They stop at Doing and Done, and come from where the section
   // chords may come from. With the list put away its names are not there to
@@ -15654,11 +15653,12 @@ const boardTabKeys = {
 
 // a printable key typed with the caret in no box (after a click on a ticket, a close or Escape) goes
 // into the card's typing box, and the key itself types there: the focus moves before the key is
-// acted on, so the letter lands in the box. [, ] and \ are letters here, they never move a card
+// acted on, so the letter lands in the box. [, ] and \ are letters here, they never move a card.
+// a field, a list or a dialog keeps its own keys (cardTabOwned, as for Tab), and so does an open
+// menu: the project list and the pin menu, as the page menu does (boardKeysLive)
 function boardTypedKey(e){
   const target = e.target;
-  if (!typedKey(e) || draft || boardShortcutTyping(target) || !boardResponseCard()) return;
-  if (target?.closest?.("select, summary")) return;
+  if (!typedKey(e) || draft || cardTabOwned(target) || projOpen() || pinMenuId != null || !boardResponseCard()) return;
   chooseShown();
   els[selectedId].ta.focus({ preventScroll: true });
 }

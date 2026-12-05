@@ -1529,7 +1529,7 @@ function dispatchCardShortcut(event: KeyboardEvent, actions: ShortcutActions, sc
 }
 
 // a printable key no command took: the person is typing, and the pages put it in the card's typing box
-// when the caret is in none (typedKeyGoesToBox). [, ] and \ are letters like any other, they move no
+// when the caret is in none (boardTypedKey, phoneTypedKey). [, ] and \ are letters like any other, they move no
 // card. the space is the dictation's, a key with control or command is a command's, and a key an input
 // method holds or something else answered is not typing
 function typedKey(e: KeyboardEvent){

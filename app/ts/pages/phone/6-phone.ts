@@ -7226,7 +7226,6 @@ const phoneShortcutActions: ShortcutActions = {
     if (!el || !sectionChordSource(e.target, el)) return;
     phoneSectionMove(e, shortcut.value);
   },
-
   responseScroll(e){
     responseScrollKey(e, phoneResponseCard);
   },
@@ -7318,6 +7317,7 @@ const menuShortcutActions: ShortcutActions = {
   drawerWalk(e, shortcut){
     if (!drawerOpen() || phoneShortcutTyping(e.target)) return;
     e.preventDefault();
+    if (e.repeat) return;   // a held key moves one card
     // the pinned strip's rows first, then the section's, as the list shows them
     const strip = document.getElementById("tikpins");
     const rows = [...(strip ? strip.querySelectorAll<HTMLElement>(".trow") : []), ...drawerRows()];
@@ -7443,11 +7443,11 @@ document.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("tou
 }
 
 // a printable key typed with the caret in no box goes into the card's reply box, and the key itself
-// types there: the focus moves before the key is acted on (the board's own rule, boardTypedKey)
+// types there: the focus moves before the key is acted on (the board's own rule, boardTypedKey).
+// a field, a list or a dialog keeps its own keys (cardTabOwned)
 function phoneTypedKey(e: KeyboardEvent){
   const target = e.target as HTMLElement | null;
-  if (!typedKey(e) || phoneShortcutTyping(target) || !phoneResponseCard()) return;
-  if (target?.closest?.("select, summary")) return;
+  if (!typedKey(e) || cardTabOwned(target) || !phoneResponseCard()) return;
   chooseShown();
   els[selectedId!].ta.focus({ preventScroll: true });
 }
