@@ -32,6 +32,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { ELECTRON_VERSION, PROJECT, WORKTREE, parseArch } from "./env.mjs";
 import { KINDS } from "./kinds.mjs";
@@ -247,6 +248,23 @@ export function releaseNames(version: string, arch: Chip, feed: ReleaseFeed = re
   const updateFile = fill(feed.update_file, values);
   return { tag, diskImage, zip, updateFile, zipUrl: fill(feed.update_address, { ...values, file: zip }),
            updateUrl: fill(feed.update_address, { ...values, file: updateFile }) };
+}
+
+// the address the app itself would check for updates (pure/app-update.js, made from the release-feed.json
+// bundled inside it) against the address the update file is published at. null when they are the
+// same; otherwise the sentence that stops the release: an app whose address is wrong, or cannot be
+// made, never finds an update, and nothing else would say so
+export function feedProblem(app: string, version: string, arch: Chip, feed: ReleaseFeed = readFeed()): string | null {
+  const { feedAddress }: { feedAddress: (feed: unknown, arch: string) => string | null } =
+    createRequire(import.meta.url)("../src/pure/app-update.js");
+  let bundled = null;
+  try {
+    bundled = JSON.parse(fs.readFileSync(path.join(app, "Contents", "Resources", "board", "app", "release-feed.json"), "utf8"));
+  } catch (e) { /* no address below */ }
+  const own = feedAddress(bundled, arch);
+  const published = releaseNames(version, arch, feed).updateUrl;
+  if (own === published) return null;
+  return `the app's own update address is ${own || "none (its release-feed.json is missing or cannot make one)"}, but the update file is published at ${published}`;
 }
 
 // the update file, in Squirrel.Mac's static JSON form: it reads the release whose
@@ -781,6 +799,8 @@ export function releaseJob(arch: Chip, appOption: string | undefined, now = new 
   if (chips !== LIPO_ARCH[arch]) throw new Error(`${source} is built for ${chips}, not for ${arch}`);
   const version = plistValue(source, "CFBundleShortVersionString") || "";
   const names = releaseNames(version, arch);
+  const wrong = feedProblem(source, version, arch);
+  if (wrong) throw new Error(wrong);
   const dist = path.join(OUT, `dist-${arch}`);
   if (!path.relative(dist, source).startsWith("..")) throw new Error(`name an app outside ${dist}`);
   fs.rmSync(dist, { recursive: true, force: true });

@@ -321,6 +321,10 @@
       "output": "desktop/electron/scripts/source.mjs"
     },
     {
+      "source": "desktop/electron/ts/scripts/start-check.mts",
+      "output": "desktop/electron/scripts/start-check.mjs"
+    },
+    {
       "source": "desktop/electron/ts/scripts/uno-program.mts",
       "output": "desktop/electron/scripts/uno-program.mjs"
     },
