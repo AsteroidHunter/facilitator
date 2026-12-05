@@ -32,7 +32,8 @@ class RequestTexts(unittest.TestCase):
         self.assertIn("This project's lessons file, which you can write in, is /h/lessons.md. It holds %d words; its "
                       "text follows." % FILE[2], given)
         self.assertIn("bring it up to date from this conversation as Facilitator's handoff instructions say", given)
-        self.assertIn('end the doc with a section headed "## Lessons" holding a copy of the file as it stands', given)
+        self.assertNotIn("## Lessons", given)
+        self.assertNotIn("holding a copy", given)
         self.assertIn("----- the lessons file begins -----\n%s\n----- the lessons file ends -----" % TEXT, given)
         self.assertNotIn("1,000-word cap", given)
         return given
@@ -149,7 +150,7 @@ class FirstMessage(MomentCase):
 class Wording(unittest.TestCase):
     ROOT = Path(__file__).resolve().parent.parent
 
-    def test_the_instructions_say_what_a_lesson_is_and_to_update_the_file_and_copy_it_into_the_doc(self):
+    def test_the_instructions_say_what_a_lesson_is_and_to_update_the_file_and_keep_no_copy_in_the_doc(self):
         text = (self.ROOT / "agent_operator" / "handoff-instructions.md").read_text(encoding="utf-8")
         for words in ("## The lessons file",
                       "A lesson is what the user was complaining about or asking for, understood properly, including "
@@ -157,10 +158,12 @@ class Wording(unittest.TestCase):
                       "It is not a copy of their words.",
                       "Before you write the doc, bring the file up to date from this conversation",
                       "Keep the file at or under 1,000 words.",
-                      'End the doc with a section headed exactly "## Lessons", holding a copy of the file',
-                      "Check the lessons file and the doc's Lessons section the same way: the file is at most 1,000 "
-                      "words, the section is a copy of it, no lesson that still holds was dropped"):
+                      "when nothing in the conversation calls for a change, the file stays as it is",
+                      "The doc does not carry the file or a copy of it",
+                      "Check the lessons file the same way: it is at most 1,000 "
+                      "words, no lesson that still holds was dropped"):
             self.assertIn(words, text)
+        self.assertNotIn("## Lessons", text)
         self.assertEqual([line[:3] for line in text.splitlines() if re.match(r"\d+\. ", line)], ["1. ", "2. "])
 
     def test_the_runbook_says_the_same_in_plain_sentences(self):
@@ -170,8 +173,9 @@ class Wording(unittest.TestCase):
                       "it is not a copy of their words.",
                       "each time the person corrects you or complains about how you work, revise the file right then",
                       "Where a lesson and a note you keep for yourself disagree, the lesson is right.",
-                      "end the doc with a `## Lessons` section that is a copy of the file as it stands"):
+                      "when nothing in the conversation calls for a change, the file stays as it is"):
             self.assertIn(words, text)
+        self.assertNotIn("## Lessons", text)
 
 
 if __name__ == "__main__":
