@@ -245,7 +245,7 @@ test("5.12 (e): a crashed board page shows its sentence, and Try again brings th
     }
   });
 
-test("4.16: Close in full screen leaves it and hides; reopen returns to full screen with the draft",
+test("4.16: Close in full screen leaves it and hides, a second press during the exit changes nothing; reopen returns to full screen with the draft",
   { timeout: 180000, skip: h.FULL_SCREEN_SKIP },
   async () => {
     const info = makeFixture();
@@ -266,6 +266,8 @@ test("4.16: Close in full screen leaves it and hides; reopen returns to full scr
       let since = h.logLines(info).length;
       const { command, reopen } = await hook();
       const closed = await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
+      // a second press while the window is still leaving full screen does nothing more
+      await command(info.env.FACILITATOR_APP_PROFILE, { do: "close-window" });
       const hidden = await h.waitForLog(info, l => l.kind === "window" && l.event === "hidden", 5000, since);
       const facts = await h.windowFacts(app);
       out.closed = { t: closed.t, hiddenMs: Date.parse(hidden.ts) - closed.t, facts,
@@ -273,7 +275,14 @@ test("4.16: Close in full screen leaves it and hides; reopen returns to full scr
       assert.ok(out.closed.hiddenMs <= 3000, `hidden after ${out.closed.hiddenMs} ms`);
       assert.equal(facts.fullScreen, false);
       assert.equal(facts.visible, false);
+      assert.equal(facts.opacity, 1, "hidden at full opacity, never left see-through");
       assert.ok(out.closed.lines.some(l => l.event === "closed-from-full-screen"));
+      // past the 2 second backstop: still one exit, one hide, and no error line from the backstop
+      await h.sleep(2500);
+      const windowLines = h.logLines(info).slice(since).filter(l => l.kind === "window");
+      assert.equal(windowLines.filter(l => l.event === "closed-from-full-screen").length, 1);
+      assert.equal(windowLines.filter(l => l.event === "hidden").length, 1);
+      assert.equal(windowLines.some(l => l.event === "hide-from-full-screen-failed"), false);
 
       since = h.logLines(info).length;
       const again = h.DEV ? await h.secondLaunch(info) : await reopen({ profile: info.env.FACILITATOR_APP_PROFILE, bundle: h.bundle() });
@@ -284,6 +293,7 @@ test("4.16: Close in full screen leaves it and hides; reopen returns to full scr
                        lines: h.logLines(info).slice(since).filter(l => l.kind === "window" || l.kind === "fullscreen") };
       assert.equal(back.fullScreen, true);
       assert.equal(back.visible, true);
+      assert.equal(back.opacity, 1);
       assert.equal(out.reopened.draft, draft);
       assert.ok(out.reopened.lines.some(l => l.event === "reopened"));
       await h.capture(app, path.join(shots, "4.16-after-reopen.png"));

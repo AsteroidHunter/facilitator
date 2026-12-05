@@ -53,17 +53,13 @@ The Facilitator comes with a mobile version. The mobile version is fun to use wh
 
 If you have an always on machine (or like to leave your laptop running), you can access your project on the Facilitator and direct agents as long as you have **Tailscale** installed on both your mac and the iPhone. 
 
-**If you skipped the mobile client set up during the regular installation**, you can set up the phone client by running:
-```
-facilitator bridge setup
-```
-
-**If you set up the mobile during the initial installation**, here's how to use the mobile version (one time set up):
-1. Run `facilitator bridge`
-2. Scan the QR code using your phone
-3. Add the web app to your home screen
-4. Enter the password you set during installation
-5. Continue shipping!
+Here's how to use the mobile version (one time set up):
+1. Click the phone button at the top of the board
+2. Open the installer and set a password
+3. Scan the QR code using your phone
+4. Add the web app to your home screen
+5. Enter the password
+6. Continue shipping!
 
 Once the mobile app is set up, you can use it like a regular app and *it will work as long as Tailscale is active on both your home device and the phone.* 
 
