@@ -3973,7 +3973,7 @@ test("both pages hand the view their expand, say when the box is moving, and sho
   MB.view.solo = img => solos.push(img);
   const anims: MagicBoxUnitBoardBigAnim[] = [];
   MB.el.animate = (keys, opts) => { const a = { keys, opts, cancel() {} }; anims.push(a); return a; };
-  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => MB.el.style,
+  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => MB.el.style, magicRest: () => 1, boxSeen: () => ({ opacity: "1" }),
     magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, { left: "700px", top: "120px", width: "400px", height: "600px" }); } });
   Object.assign(MB.el.style, { left: "700px", top: "120px", width: "400px", height: "600px" });
   ctx.magicBig(null);
@@ -4005,12 +4005,12 @@ function boardBig() {
   doc.activeElement = doc.body;
   const field: (name: string) => MagicBoxUnitBoardBigField = name => ({ name, isConnected: true, focus() { doc.activeElement = this; calls.push("focus " + name); } });
   const MB: MagicBoxUnitBoardBigMB = { el: { classList: set(boxClasses), style: {}, contains: x => inBox.has(x), animate() { calls.push("fade"); } },
-    body: { style: {}, querySelector: () => null }, shade: { style: {} }, came: null,
+    body: { style: {}, querySelector: () => null }, shade: { style: {} }, came: null, veil: { animate() { calls.push("veil"); return { cancel() {} }; } }, moveParts: [],
     view: { big: false, waiting: () => false, expand(on) { this.big = on; calls.push("expand " + on); }, solo() {},
       parts: () => ({ moves: [], picture: null, rides: [] }) } };
   const ctx: MagicBoxUnitBoardBigContext = vm.createContext({ MB, document: doc, stageScale: 0.8, innerWidth: 1200, innerHeight: 800, MagicBox: api(), window: {},
     magicPlace: () => { calls.push("place"); if (MB.view.big) ctx.magicPlaceBig(); }, magicFadeStop() {},
-    cardPictureStill: () => true, setTimeout: fn => timers.push(fn), clearTimeout() {}, queueFatCaret() {},
+    cardPictureStill: () => true, setTimeout: fn => timers.push(fn), clearTimeout() {}, queueFatCaret() {}, getComputedStyle: () => ({ opacity: "1" }),
     keysBack: came => { came.ta.focus(); calls.push("caret back"); return true; },
     boardKeysLive: () => true, projOpen: () => false, searchBar: { open: false, isOpen() { return (this as { open: boolean }).open; } }, p3Zoom: null, cardPictureShown: null, imeKey: () => false,
     ...pictureTime(), ...glideStandIns(), addEventListener: (type, fn) => { listeners[type] = fn; } } satisfies MagicBoxUnitSandbox);
@@ -4036,7 +4036,7 @@ test("on the Mac the expanded box and its shade are written in the stage's pixel
   // and the stage stands over the bar while it is up, under the project list, the search and the settings
   const html = read("index.html"), sheet = code(html.slice(0, html.indexOf("</style>")));
   assert.match(sheet, /body\.focus #mbshade\{[^}]*background-color:color-mix\(in srgb, var\(--ink\) 24%, transparent\); opacity:0;/);
-  assert.match(sheet, /body\.focus\.mbbig #mbshade\{visibility:visible; pointer-events:auto; opacity:1;\s*transition:opacity \.3s cubic-bezier\(0\.25, 1, 0\.5, 1\), visibility 0s\}/);
+  assert.match(sheet, /body\.focus\.mbbig #mbshade\{visibility:visible; pointer-events:auto; opacity:1;\s*transition:opacity \.3s cubic-bezier\(0\.4, 0, 0\.2, 1\), visibility 0s\}/);
   const z: (sel: string) => number = sel => +sheet.match(new RegExp(sel + "\\{[^}]*z-index:(\\d+)"))![1];
   const stage = z("body\\.focus\\.mbup #stage");
   assert.ok(stage > z("\\n  \\.bar") && stage < z("body\\.focus #projshade") && stage < +code(read("card-tokens.css")).match(/body #searchshade\{[^}]*z-index:(\d+)/)![1], "between the bar and the menus");
@@ -4268,49 +4268,119 @@ test("on the phone a page in the box being typed in counts as typing, as the pag
   assert.equal(vm.runInContext("editing()", ctx), false, "nothing focused");
 });
 
-test("on the Mac a page's frame is laid out once, at the size the box lands at, and held there while the box moves", () => {
+test("on the Mac a page glides, and its frame is held at the size it was drawn at, laid out once at the size the box lands at while unseen, and shown once it has drawn there", async () => {
   const { ctx, MB } = boardBig();
-  const anims: MagicBoxUnitBoardBigAnim[] = [];
-  MB.el.animate = (keys, opts) => { const a: MagicBoxUnitBoardBigAnim = { keys, opts, playState: "running", currentTime: 0,
-    cancel() { a.cancelled = true; a.playState = "idle"; } }; anims.push(a); return a; };
-  // the box's body holds a page's frame, and its size is the one the box stands at now: the
-  // expanded box's or its own beside the card, the move not yet drawn
-  const body = MB.body, frame = {};
-  body.querySelector = sel => sel === ":scope > .mbframe" ? frame : null;
+  // a move: what the glide made, with the time it has spent and a finish the test gives
+  type Move = { keys: unknown; opts: { duration: number; easing: string }; cancelled: boolean; currentTime: number; playState: string; ready: Promise<void>; onfinish?: () => void;
+    effect: { getComputedTiming: () => { progress: number } }; progress: number; cancel: () => void };
+  const move = (keys: unknown, opts: Move["opts"]): Move => { const a: Move = { keys: flat(keys), opts: flat(opts) as Move["opts"], cancelled: false, currentTime: 0, playState: "running",
+    ready: Promise.resolve(), progress: 0, effect: { getComputedTiming: () => ({ progress: a.progress }) }, cancel() { a.cancelled = true; a.playState = "idle"; } }; return a; };
+  const glides: Move[] = [], fades: Move[] = [], timers: { ms: number; fn: () => void }[] = [];
   const small = { left: "700px", top: "120px", width: "400px", height: "600px" };
-  Object.assign(ctx, { cardPictureStill: () => false,
-    getComputedStyle: (el: unknown) => el === body ? (MB.view.big ? { width: "1076px", height: "680px" } : { width: "398px", height: "566px" }) : MB.el.style,
+  const body = MB.body as { style: Record<string, string>; querySelector: (sel: string) => unknown; animate: (keys: unknown, opts: Move["opts"]) => Move; offsetTop: number };
+  const frame = {};
+  body.querySelector = sel => sel === ":scope > .mbframe" ? frame : null;
+  body.offsetTop = 36;
+  body.animate = (keys, opts) => { const a = move(keys, opts); fades.push(a); return a; };
+  MB.view.page = {};
+  // the size the page is drawn at: beside the card or expanded; the box's own, less its bar, is where it lands
+  Object.assign(ctx, { cardPictureStill: () => false, window: { setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }) }, magicRest: () => MB.view.big ? 1 : 0.6,
+    boxSeen: () => ({ opacity: "1" }), boxLanded: () => ({ opacity: "1" }),
+    boxGlide: () => { const a = move([], { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }); glides.push(a); return [a]; },
+    getComputedStyle: (el: unknown) => el === body ? (MB.view.big ? { width: "1076px", height: "680px", opacity: "1" } : { width: "398px", height: "566px", opacity: "1" })
+      : { ...MB.el.style, opacity: "1", display: "none", borderLeftWidth: "0px", borderRightWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" },
     magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, small); } });
   Object.assign(MB.el.style, small);
   const held = () => ({ flex: body.style.flex || "", width: body.style.width || "", height: body.style.height || "" });
+  const land = () => ({ w: parseFloat(MB.el.style.width) + "px", h: parseFloat(MB.el.style.height) - 36 + "px" });
+  const tick = () => Promise.resolve().then(() => Promise.resolve());
+  // expanding: the page glides, the box is never animated by its own left, top, width or height, and the page is held at the size it is drawn at
   ctx.magicBig(null);
-  assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" }, "expanding, held at the expanded size from the first frame");
-  anims[0].onfinish!();
+  assert.equal(glides.length, 1, "a page glides");
+  assert.deepEqual(held(), { flex: "none", width: "398px", height: "566px" }, "held at the size it was drawn at from the first frame");
+  // its fade out is on the move's own time and curve, gone by .12 of the way, and nothing is scaled
+  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 0, offset: 0.12 }, { opacity: 0 }]);
+  assert.deepEqual(fades[0].opts, { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "forwards" });
+  assert.ok(!fades.some(f => JSON.stringify(f.keys).includes("transform")), "no transform on the page, ever");
+  // the landing size is given only once the page is unseen: the timer at the time the curve is at .12
+  await tick();
+  assert.equal(timers.length, 1);
+  assert.ok(timers[0].ms > 40 && timers[0].ms < 70, "about 57 ms in");
+  assert.deepEqual(held(), { flex: "none", width: "398px", height: "566px" }, "still the old size");
+  glides[0].currentTime = 58;
+  timers[0].fn();
+  assert.deepEqual(held(), { flex: "none", width: land().w, height: land().h }, "the one resize, unseen");
+  assert.equal(body.style.opacity, "0");
+  assert.ok(fades[0].cancelled);
+  // shown only once the page says it has drawn there, from where the box has got, never before .2 of the way
+  const fadesBefore = fades.length;
+  ctx.magicDrawn(100, 100);
+  assert.equal(fades.length, fadesBefore, "a word for another size is not it");
+  glides[0].progress = 0.1;
+  ctx.magicDrawn(parseFloat(land().w), parseFloat(land().h));
+  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0 }, { opacity: 0, offset: 0.2 }, { opacity: 1, offset: 0.7 }, { opacity: 1 }], "in from no earlier than .2, whole .5 later");
+  // landed with the page showing: let go, nothing more to fade
+  glides[0].onfinish!();
   assert.deepEqual(held(), { flex: "", width: "", height: "" }, "let go as it lands, where it is that size already");
+  assert.ok(!MB.move && !MB.el.classList.contains("moving"));
+  // going back: held at the expanded size, whole to .6 and gone by .75, in from no earlier than .88
+  fades.length = 0; timers.length = 0;
   ctx.magicSmall();
-  assert.deepEqual(held(), { flex: "none", width: "398px", height: "566px" }, "going back, held at its size beside the card");
-  // turned round on its way: let go, and held again at where it now lands
-  ctx.magicBig(null);
-  assert.ok(anims[1].cancelled);
   assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" });
-  anims[2].onfinish!();
-  // words or a picture are laid out again at every size on the way, and never held
+  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0, offset: 0.75 }, { opacity: 0 }]);
+  await tick();
+  glides[1].currentTime = 200;
+  timers[0].fn();
+  assert.deepEqual(held(), { flex: "none", width: "400px", height: "564px" }, "the box's own size beside the card, less its bar");
+  glides[1].progress = 0.5;
+  ctx.magicDrawn(400, 564);
+  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0 }, { opacity: 0, offset: 0.88 }, { opacity: 1, offset: 1 }]);
+  glides[1].onfinish!();
+  assert.deepEqual(held(), { flex: "", width: "", height: "" });
+  // turned round on its way: the page showing keeps its size and fades out from the strength it has, never resized while it shows
+  fades.length = 0; timers.length = 0;
+  ctx.magicBig(null);
+  ctx.getComputedStyle = (el: unknown) => el === body ? { width: "398px", height: "566px", opacity: "0.5" } : { ...MB.el.style, opacity: "1", display: "none", borderLeftWidth: "0px", borderRightWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" };
+  glides[2].currentTime = 100;
+  ctx.magicSmall();
+  assert.ok(glides[2].cancelled);
+  assert.equal(held().flex, "none", "never let go while it shows");
+  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0.5 }, { opacity: 0.5, offset: 0.6 }, { opacity: 0, offset: 0.75 }, { opacity: 0 }], "out from where it was");
+  // and in the gap (unseen) the swap runs at once
+  ctx.getComputedStyle = (el: unknown) => el === body ? { width: "1076px", height: "680px", opacity: "0" } : { ...MB.el.style, opacity: "1", display: "none", borderLeftWidth: "0px", borderRightWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" };
+  fades.length = 0;
+  ctx.magicBig(null);
+  assert.equal(fades.length, 0, "no fade out of a page that is not showing");
+  assert.deepEqual(held(), { flex: "none", width: land().w, height: land().h }, "laid out at its landing size at once");
+  // landed before the page said it had drawn: a short fade, or 250 ms on if it never does
+  ctx.getComputedStyle = (el: unknown) => el === body ? { width: "1076px", height: "680px", opacity: "1" } : { ...MB.el.style, opacity: "1", display: "none", borderLeftWidth: "0px", borderRightWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" };
+  glides.at(-1)!.onfinish!();
+  assert.equal(body.style.opacity, "0", "waits, hidden");
+  assert.equal(held().flex, "none");
+  const never = timers.at(-1)!;
+  assert.equal(never.ms, 250);
+  never.fn();
+  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0 }, { opacity: 1 }]);
+  assert.equal(fades.at(-1)!.opts.duration, 160);
+  // a website says no word and is shown on landing with that fade; words and pictures are never held
+  MB.view.page = null;
+  ctx.magicSmall();
+  glides.at(-1)!.onfinish!();
+  assert.equal(fades.at(-1)!.opts.duration, 160);
   body.querySelector = () => null;
-  ctx.magicSmall();
+  const glided = glides.length;
+  const words: Move[] = [];
+  MB.el.animate = (keys, opts) => { const a = move(keys, opts as Move["opts"]); words.push(a); return a; };
+  ctx.magicBig(null);
+  assert.equal(glides.length, glided, "words are laid out again at every size, not glided");
+  assert.ok(JSON.stringify(words[0].keys).includes("width"), "by their own left, top, width and height");
   assert.deepEqual(held(), { flex: "", width: "", height: "" });
-  // with reduced motion it does not travel, and nothing is held
-  anims[3].onfinish!();
+  // a page still on its way is not held: hidden on the way, shown as the box lands
   body.querySelector = sel => sel === ":scope > .mbframe" ? frame : null;
-  ctx.cardPictureStill = () => true;
-  ctx.magicBig(null);
-  assert.deepEqual(held(), { flex: "", width: "", height: "" });
-  // a page still on its way is not held: its ring stands in the middle of the body, which
-  // held at the landing size would leave it off the middle of the box all the way
-  ctx.magicSmall();
-  ctx.cardPictureStill = () => false;
   MB.el.classList.add("loading");
-  ctx.magicBig(null);
-  assert.ok(anims[4], "it travels");
+  body.style.opacity = "";
+  ctx.magicSmall();
+  assert.equal(body.style.opacity, "0");
   assert.deepEqual(held(), { flex: "", width: "", height: "" }, "the ring's body is not held");
 });
 
@@ -4365,16 +4435,20 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   let drawn: Record<string, string> | null = null;
   const small = { left: "700px", top: "120px", width: "400px", height: "600px" };
   const rect: (s: Record<string, string>) => Record<string, string> = s => ({ left: s.left, top: s.top, width: s.width, height: s.height });
-  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => drawn || MB.el.style,
+  const veils: { keys: unknown; opts: unknown }[] = [];
+  MB.veil.animate = (keys, opts) => { veils.push({ keys: flat(keys), opts: flat(opts) }); return { cancel() {} }; };
+  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => drawn || MB.el.style, magicRest: () => MB.view.big ? 1 : 0.6,
+    boxSeen: () => ({ opacity: (drawn || MB.el.style).opacity }),
     magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, small); } });
   // a faint box beside the card: the keys are in the card
   Object.assign(MB.el.style, small, { opacity: "0.6" });
   ctx.magicBig(null);
   const big = rect(MB.el.style);
-  // and at the strength it was drawn at, which the move eases up to the expanded box's own
-  assert.deepEqual(anims[0].keys, [{ ...small, opacity: "0.6" }, big], "from its place beside the card to the expanded one");
-  // the time and curve a card's picture zooms out of its card on (openCardPicture)
-  assert.deepEqual(anims[0].opts, { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" });
+  // the box is whole the whole way (its veil draws the strength it was drawn at, easing up to the expanded box's own)
+  assert.deepEqual(anims[0].keys, [{ ...small, opacity: 1 }, { ...big, opacity: 1 }], "from its place beside the card to the expanded one");
+  assert.deepEqual(veils[0], { keys: [{ opacity: 0.4 }, { opacity: 0 }], opts: { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "forwards" } });
+  // the time of a card's picture zooming out of its card (openCardPicture) on Material's standard curve
+  assert.deepEqual(anims[0].opts, { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)" });
   assert.ok(MB.move === anims[0] && MB.el.classList.contains("moving"));
   // landed, it is placed as it always is
   anims[0].onfinish!();
@@ -4384,9 +4458,9 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   // strength its own rules give it there, faint or not, so nothing is left to fade once it lands
   MB.el.style.opacity = "1";
   ctx.magicSmall();
-  assert.deepEqual(anims[1].keys, [{ ...big, opacity: "1" }, small]);
-  assert.ok(!("opacity" in anims[1].keys[1]) && !("opacity" in anims[0].keys[1]), "the last frame leaves the strength to the box's own rules");
-  assert.deepEqual(anims[1].opts, { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" });
+  assert.deepEqual(anims[1].keys, [{ ...big, opacity: 1 }, { ...small, opacity: 1 }]);
+  assert.deepEqual(veils[1].keys, [{ opacity: 0 }, { opacity: 0.4 }], "faint where it lands, with nothing left to fade");
+  assert.deepEqual(anims[1].opts, { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)" });
   assert.ok(MB.el.classList.contains("moving"));
   // turned round on its way, it sets off again from where it had got to, at the strength it had
   // got to, in the time it had spent, as the picture does, and never in less than .4 of the whole
@@ -4394,7 +4468,8 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   anims[1].currentTime = 150;
   ctx.magicBig(null);
   assert.ok(anims[1].cancelled);
-  assert.deepEqual(anims[2].keys, [drawn, big]);
+  assert.deepEqual(anims[2].keys, [{ ...drawn, opacity: 1 }, { ...big, opacity: 1 }]);
+  assert.deepEqual(veils[2].keys, [{ opacity: 1 - 0.8 }, { opacity: 0 }], "from the strength it had got to");
   assert.equal(anims[2].opts.duration, 150);
   anims[2].currentTime = 30;
   ctx.magicSmall();
@@ -4412,9 +4487,10 @@ test("on the Mac the box zooms out of its place beside the card and back into it
   assert.match(html, /function magicPlace\(\)\{\s*if \(!MB\.el \|\| !MB\.el\.classList\.contains\("on"\)\) return;\s*if \(MB\.move\) return;/);
   assert.match(html, /magicFadeStop\(\); \}\s*if \(!keep\) magicMoveStop\(\);/);
   // the shade fades on the same time and curve, quickly with reduced motion, and the box on its way stands over it
-  assert.match(html, /const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;/);
+  assert.match(html, /const BIG_MS = CARD_PICTURE_MS, BIG_EASE = "cubic-bezier\(0\.4, 0, 0\.2, 1\)", BIG_FADE_MS = 160;/);
+  assert.match(read("card-logic.js"), /const CARD_PICTURE_EASE = "cubic-bezier\(0\.25, 1, 0\.5, 1\)";/);
   // by its strength, never its colour, which now and then showed the colour it set off from for one frame as it ended
-  assert.match(sheet, /body\.focus #mbshade\{[^}]*transition:opacity \.3s cubic-bezier\(0\.25, 1, 0\.5, 1\), visibility 0s linear \.3s\}/);
+  assert.match(sheet, /body\.focus #mbshade\{[^}]*transition:opacity \.3s cubic-bezier\(0\.4, 0, 0\.2, 1\), visibility 0s linear \.3s\}/);
   assert.match(sheet, /@media \(prefers-reduced-motion: reduce\)\{\s*body\.focus #mbshade\{transition:opacity \.16s ease, visibility 0s linear \.16s !important\}/);
   assert.doesNotMatch(sheet.slice(sheet.indexOf("#mbshade{display:none}"), sheet.indexOf("body.focus.mbup #stage")), /transition:background-color/);
   const z: (sel: string) => number = sel => +sheet.match(new RegExp(sel + "\\{[^}]*z-index:(\\d+)"))![1];
@@ -4437,9 +4513,9 @@ test("on the Mac the box's move draws no line to the card: it expands and comes 
   MB.el.animate = (keys, opts) => { const a = { keys: flat(keys), opts: flat(opts), playState: "running", currentTime: 0,
     cancel() { a.playState = "idle"; } }; moves.push(a); return a; };
   const small = { left: "700px", top: "120px", width: "400px", height: "600px" };
-  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => MB.el.style,
+  Object.assign(ctx, { cardPictureStill: () => false, getComputedStyle: () => MB.el.style, magicRest: () => 1, boxSeen: () => ({ opacity: "0.6" }),
     magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, small); } } satisfies MagicBoxUnitSandbox);
-  const move = { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" };
+  const move = { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)" };
   Object.assign(MB.el.style, small, { opacity: "0.6" });
   ctx.magicBig(null);
   assert.deepEqual(moves[0].opts, move);
@@ -4451,14 +4527,15 @@ test("on the Mac the box's move draws no line to the card: it expands and comes 
   assert.match(html, /if \(!keep\) magicMoveStop\(\);\s*MB\.keep = 0;/);
 });
 
-test("on the Mac the keys moving while the box is on its way take it to its new strength from where it is, over the box's own .2s", () => {
+test("on the Mac the keys moving while the box is on its way ease the veil to the box's new strength from where it is, over the box's own .2s", () => {
   const html = read("index.html");
   const src = html.slice(html.indexOf("function magicHold("), html.indexOf("// where the person is on the card as the box takes the keys"));
   const classes = new Set(["on"]), anims: { keys: unknown; opts: unknown }[] = [];
+  let veil = "0.28";
   const MB: MagicBoxUnitMacKeysMB = { el: { classList: { contains: c => classes.has(c), toggle: (c, yes) => (yes ? classes.add(c) : classes.delete(c)) },
-    animate: (keys, opts) => anims.push({ keys: flat(keys), opts: flat(opts) }) }, move: null, came: null };
-  // the strength the move draws: faint while the keys are in the card, whole once the box holds them
-  const ctx = vm.createContext({ MB, getComputedStyle: () => ({ opacity: classes.has("held") ? "0.95" : "0.72" }) });
+    }, veil: { animate: (keys, opts) => { anims.push({ keys: flat(keys), opts: flat(opts) }); return { cancel() {} }; } }, moveParts: [], move: null, came: null };
+  // the veil's strength as it is drawn, and the strength the box rests at: faint while the keys are in the card, whole once the box holds them
+  const ctx = vm.createContext({ MB, getComputedStyle: () => ({ opacity: veil }), magicRest: () => classes.has("held") ? 1 : 0.6 });
   vm.runInContext(src, ctx);
   // standing beside the card the class is all there is, which the box's own .2s fade eases
   ctx.magicHold(true); ctx.magicHold(false);
@@ -4467,12 +4544,13 @@ test("on the Mac the keys moving while the box is on its way take it to its new 
   MB.move = {};
   ctx.magicHold(true);
   assert.equal(classes.has("held"), true);
-  assert.deepEqual(anims, [{ keys: [{ opacity: "0.72" }, {}], opts: { duration: 200, easing: "ease" } }]);
+  assert.deepEqual(anims, [{ keys: [{ opacity: "0.28" }, { opacity: 0 }], opts: { duration: 200, easing: "ease", fill: "forwards" } }]);
   // the keys staying where they are change nothing
   ctx.magicHold(true);
   assert.equal(anims.length, 1);
+  veil = "0.05";
   ctx.magicHold(false);
-  assert.deepEqual(anims[1].keys, [{ opacity: "0.95" }, {}]);
+  assert.deepEqual(anims[1].keys, [{ opacity: "0.05" }, { opacity: 0.4 }]);
   assert.equal(classes.has("held"), false);
 });
 
@@ -5247,4 +5325,17 @@ test("both pages hand the readings' checks to the shared runner, and a page with
   assert.match(read("card-logic.js"), /const places = design \? \[\{ place: "design", width: design, tall: false, sized: true, height: 800 \}\] : MagicBox\.CHECK_PLACES;/);
   // the Mac's measuring copy is laid out at the design width as the page is shown, and is no run of the view, so it keeps nothing
   assert.match(board, /MagicBox\.designLaid\(have\.box\.width, across\)/);
+});
+
+test("the Mac's page says when it has drawn itself at a new size, the phone's does not, and the board hands only the page shown's word on", () => {
+  const sized = api().pageDoc("<p>x</p>", "magic-w", true), tall = api().pageDoc("<p>x</p>", "magic-w", false, true);
+  assert.ok(sized.includes("' drawn ' + innerWidth + 'x' + innerHeight"), "the sized page says it, after a frame and a timer");
+  assert.ok(/addEventListener\('resize', \(\) => requestAnimationFrame\(\(\) => setTimeout/.test(sized));
+  assert.ok(!tall.includes(" drawn "), "the phone's page says nothing of it");
+  const logic = read("card-logic.js"), at = logic.indexOf('else if (run !== view.page) return;');
+  assert.ok(at > 0);
+  const routed = logic.slice(at, logic.indexOf('else if ((hooks.sized || hooks.tall) && e.data.startsWith(run.word + " "))'));
+  assert.match(routed, /else if \(hooks\.sized && e\.data\.startsWith\(run\.word \+ " drawn "\)\)\{[\s\S]*?if \(hooks\.drawn && w > 0 && h > 0\) hooks\.drawn\(w, h\);/);
+  assert.match(read("index.html"), /drawn: \(w, h\) => magicDrawn\(w, h\),/);
+  assert.ok(!read("m.html").includes("drawn: ("), "the phone's view has no such hook");
 });

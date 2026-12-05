@@ -937,8 +937,10 @@ function boxSeen(box, parts) {
   const c = cut || { t: px(cs.borderTopWidth), r: px(cs.borderRightWidth), b: px(cs.borderBottomWidth), l: px(cs.borderLeftWidth),
     round: Math.max(0, px(cs.borderTopLeftRadius) - px(cs.borderTopWidth)) };
   const look = casting ? cast.filter : boxLook(cs);
+  // on its way the box is whole and its veil draws its strength (boxGlide)
+  const veiled = !!parts.veil && getComputedStyle(parts.veil).display !== "none";
   const seen = { box: { x: r.left + c.l * k, y: r.top + c.t * k, w: r.width - (c.l + c.r) * k, h: r.height - (c.t + c.b) * k },
-    round: c.round, look, outline: look === "none" ? 0 : casting ? px(cast.opacity) : 1, opacity: cs.opacity, parts: new Map(),
+    round: c.round, look, outline: look === "none" ? 0 : casting ? px(cast.opacity) : 1, opacity: veiled ? String(+cs.opacity * (1 - +getComputedStyle(parts.veil).opacity)) : cs.opacity, parts: new Map(),
     picture: parts.picture && boxPictureRect(parts.picture) };
   for (const el of parts.moves){
     const p = el.getBoundingClientRect();
@@ -1023,8 +1025,13 @@ function boxGlide(box, parts, from, to, time){
   // box's top left corner) is not moved at all
   const a = frame(from), b = frame(end), held = { ...time, fill: "forwards" }, still = "translate(0px, 0px)";
   const ends = [{ ...a.get(box), opacity: from.opacity }, { ...b.get(box), opacity: end.opacity }];
+  // with a veil (parts.veil) the box itself is whole at both ends, and its strength is the veil's: a
+  // cover of the board's own colour eased from how faint it was to how faint it lands, so the box is
+  // never see-through on the way
+  const veil = parts.veil, solid = veil ? ends.map(k => ({ ...k, opacity: 1 })) : ends;
   const moves = [...a.keys()].filter(part => part === box || a.get(part).transform !== still || b.get(part).transform !== still)
-    .map(part => part.animate(part === box ? ends : [a.get(part), b.get(part)], held));
+    .map(part => part.animate(part === box ? solid : [a.get(part), b.get(part)], held));
+  if (veil) moves.push(veil.animate([{ opacity: 1 - +from.opacity }, { opacity: 1 - +end.opacity }], held));
   const cast = parts.cast, copy = cast && cast.firstElementChild instanceof HTMLElement ? cast.firstElementChild : null;
   if (cast && copy){
     const c = cast.getBoundingClientRect();
@@ -15985,6 +15992,11 @@ function magicView(el, hooks = {}){
     else if (hooks.tall && e.data.startsWith(run.word + " trail ")){
       const [kind, mods] = e.data.slice(run.word.length + 7).split(" ");
       if (hooks.trail) hooks.trail(kind, mods || "");
+    }
+    // and that it has drawn itself at a new size (MagicBox.pageDoc, PAGE_DRAWN): its window's width and height
+    else if (hooks.sized && e.data.startsWith(run.word + " drawn ")){
+      const [w, h] = e.data.slice(run.word.length + 7).split("x").map(Number);
+      if (hooks.drawn && w > 0 && h > 0) hooks.drawn(w, h);
     }
     else if ((hooks.sized || hooks.tall) && e.data.startsWith(run.word + " ")){
       const tall = Math.ceil(+e.data.slice(run.word.length + 1));
