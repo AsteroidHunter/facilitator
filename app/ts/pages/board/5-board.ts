@@ -5645,7 +5645,7 @@ function magicMoveStop(turn?: boolean){
       seen, part: cardPictureTurn(MB.move) };
   }
   if (turn) magicSwapStop();
-  magicMoveOff();
+  magicMoveOff(turn);
   return at;
 }
 // the move and its parts' moves let go, so the box stands as it is laid out,
