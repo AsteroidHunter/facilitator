@@ -1,17 +1,25 @@
 // the status view (root S2, S7): a separate small page laid over the board window's
-// content, on the board's paper, saying "Starting the board" until the board is
-// usable, or showing a refusal with Try again. over a board that has loaded once it
-// shows without unloading it, so nothing on the page is lost. its renderer is closed
-// whenever the view goes, so it costs nothing once the board is up. an error that is a
-// failure (not a board someone stopped) can carry a report, which the page's "Report to
-// developer" sends from the app itself (failure-report.js): the page asks to see it and
-// to send it, and the report is the one shown with the error, never one from the page.
-// the first-open setup screen is laid over this view while the board starts after it; an
-// error is told to the window (onError) once its page has loaded, so that the setup screen
-// can go and the error is seen
+// content while the board starts, until it is usable, or showing a refusal with Try again.
+// while the board starts it is the board's own startup globe, the page's copy of the
+// curtain the board page carries (#loading in app/index.html), on that curtain's white
+// and with its turn, so that the window is never a still or empty page while the board
+// starts, and the board page's own curtain, under it, is what the window is left with when
+// the view goes. over a board that has loaded once the view shows without unloading it, so
+// nothing on the page is lost. its renderer is closed whenever the view goes, so it costs
+// nothing once the board is up. an error that is a failure (not a board someone stopped)
+// can carry a report, which the page's "Report to developer" sends from the app itself
+// (failure-report.js): the page asks to see it and to send it, and the report is the one
+// shown with the error, never one from the page.
+// the first-open setup screen is below this view once the board starts after it (raise(), so
+// that the globe is what the window shows), and an error is told to the window (onError)
+// once its page has loaded, so that the setup screen can go and the error is seen
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
 const { PAPER } = require("./pure/window-options");
+
+// the globe's ground: the board page's curtain is white (app/index.html #loading), and the view is that
+// white before its page has painted, so there is no paper between the window and the globe
+const CURTAIN_WHITE = "#FFFFFF";
 
 // a packaged app keeps the page beside app.asar: with the file protocol's extra
 // privileges fused off, chromium's own file loader reads file:// pages, and it cannot
@@ -69,18 +77,25 @@ class StatusView {
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD,
                           spellcheck: false },
       });
-      this.view.setBackgroundColor(PAPER);
       const wc = this.view.webContents;
       wc.setWindowOpenHandler(() => ({ action: "deny" }));
       wc.on("will-navigate", event => event.preventDefault());
       this.win.contentView.addChildView(this.view);
       this._fit();
     }
+    this.view.setBackgroundColor(state === "starting" ? CURTAIN_WHITE : PAPER);
     const query = { state, text, button, code };
     if (this.report && this.reports) query.report = "1";
     const loaded = this.view.webContents.loadFile(PAGE, { query }).catch(() => {});
     if (state === "error") loaded.then(() => this.onError());
     return loaded;
+  }
+
+  // over every other view of the window: the globe is what the person sees while the board starts after the
+  // first-open setup, whose screen stays below it (the setup screen's own end, release(), takes it away)
+  raise() {
+    if (!this.view || this.win.isDestroyed()) return;
+    try { this.win.contentView.addChildView(this.view); } catch (e) { /* the window is gone */ }
   }
 
   hide() {

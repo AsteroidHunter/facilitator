@@ -132,7 +132,7 @@ test("a board the setup moved in asks for home at its first page, and the pages 
     const pages: string[] = [];
     const c = vm.createContext({
       origin: "http://127.0.0.1:8877", homeOnce: false, leaving: false, lockRetries: 1, config: { folder: "/board" },
-      path, JSON, Date, Error, String, fs: { existsSync: () => moved, writeFileSync() {} }, log() {},
+      path, JSON, Date, Error, String, fs: { existsSync: () => moved, writeFileSync() {} }, log() {}, status: { raise() {} },
       startBoard() { pages.push(vm.runInContext("boardPage()", c)); },
     });
     vm.runInContext(between("function boardPage() {", "// the board's lock turned the window away"), c);
@@ -655,21 +655,20 @@ test("a step that failed without saying why shows its plain reason, and its raw 
   assert.doesNotMatch(block, /#fff|#cbc7bf|8px/i);
 });
 
-test("the starting line ends with a space and three dots and is set in the board's mono, a refusal's words are as they came", () => {
+test("a starting board shows the startup globe and no words, a refusal's words are as they came", () => {
+  // the page puts the words it is asked for in as text, and a refusal's are plain: no starting line, no dots, no mono
   const starting = statusPage({ state: "starting", text: "Starting the board" });
-  assert.equal(starting.words.textContent, "Starting the board\u00a0...");
-  assert.equal(starting.words.classList.contains("starting"), true);
-  assert.equal(statusPage({ state: "starting" }).words.textContent, "Starting the board\u00a0...", "no words asked for");
+  assert.equal(starting.words.classList.contains("starting"), false, "the starting line is gone");
+  assert.equal(starting.retry.hidden, true);
   const refused = statusPage({ state: "error", text: "The board that was running could not be stopped." });
   assert.equal(refused.words.textContent, "The board that was running could not be stopped.");
-  assert.equal(refused.words.classList.contains("starting"), false);
+  assert.equal(refused.retry.hidden, false);
   const html = fs.readFileSync(path.join(SRC, "status", "status.html"), "utf8");
-  assert.match(html, /#words\.starting \{ font-family: "IBM Plex Mono", ui-monospace/);
-  // the face is IBM Plex Mono 400 (latin), the board's own file, inside the page
-  const face = html.match(/@font-face \{[^}]*font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400;[^}]*url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/);
-  assert.ok(face, "the page carries no IBM Plex Mono 400 face");
-  const own = fs.readFileSync(path.resolve(SRC, "..", "..", "..", "app", "fonts", "ibm-plex-mono-400-latin.woff2"));
-  assert.ok(Buffer.from(face[1], "base64").equals(own), "the face is not the board's ibm-plex-mono-400-latin.woff2");
+  // the globe is the starting page: its words (the page's main) are hidden while it shows, and a refusal hides the globe
+  assert.match(html, /html\[data-state="starting"\] main, html\[data-state="starting"\] #reportsheet \{ display: none; \}/);
+  assert.match(html, /html:not\(\[data-state="starting"\]\) #loading \{ display: none; \}/);
+  // the starting line's mono face, and its rule, left with it: nothing in the page asks for a font
+  assert.doesNotMatch(html, /IBM Plex Mono|@font-face|#words\.starting/);
 });
 
 test("the status view hands the raw line to its page, and main hands it a step's", async () => {

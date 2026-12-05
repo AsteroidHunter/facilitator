@@ -3,6 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Facilitator</title>
+<script>
+  // which page this is, from the query the app loads it with (state=starting, or error), set before the page's first paint
+  // so that the startup globe below is on screen for a board that is starting and never for a refusal, whose words and
+  // button are the page's own (status.js)
+  document.documentElement.dataset.state = new URLSearchParams(location.search).get("state") || "starting";
+</script>
 <style>
   html, body { margin: 0; height: 100%; background: #F5F4F1; }
   body {
@@ -12,16 +18,6 @@
   }
   main { max-width: 34em; padding: 2em; text-align: center; }
   #words { margin: 0; line-height: 1.5; white-space: pre-wrap; }
-  /* the "Starting the board" line is set in the board's mono, IBM Plex Mono 400 (latin), the same file as
-     app/fonts/ibm-plex-mono-400-latin.woff2, carried inside this page because the page is kept beside the
-     archive with no font files of its own (block, so the line never shows in another face first); a
-     refusal's words stay in the system's face */
-  @font-face {
-    font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400; font-display: block;
-    src: url(data:font/woff2;base64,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) format("woff2");
-    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-  }
-  #words.starting { font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace; }
   /* a raw line, under the words: a code block as the setup box draws one, a flat tint one
      step darker than what it sits on (there the paper on white, here this on the paper),
      with no edge and square corners, and a space at each end */
@@ -57,9 +53,439 @@
   #reportfoot { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
   #reportline { margin: 0; color: #75695A; }
   #reportfoot button { margin-top: 0; }
+  /* the startup globe, the board page's own (app/index.html #loading), shown while the board starts: its sheet,
+     its markup and the script after it are copied from that page as they stand (tests/unit/start-globe.test.cts keeps
+     them the same), and the page paints it white from its first frame, as the board's does. the page's first script
+     says which page this is (data-state, from the query); the globe is for a starting board alone, and a refusal shows
+     its words and its button as it always has */
+  #loading{position:fixed; inset:0; z-index:100002; background:#ffffff; opacity:1; transition:opacity 260ms ease}
+  /* the globe stands at full strength from the first paint, because the board is
+     built on the page's own thread straight after that paint and a fade waiting on
+     that thread would hold the globe unseen for exactly the time it is there for.
+     the turn runs off that thread */
+  #loading .scene{position:absolute; inset:0}
+  #loading .globe{
+    position:absolute; left:50%; top:50%;
+    box-sizing:border-box;
+    /* half the phone's globe, rim and line with it (as asked): still the
+       middle of the window. the circle is as thick as the coastline where the
+       ball's face draws it thinnest, beside the rim: 0.44 of its 0.1vmin */
+    width:7vmin; height:7vmin; margin:-3.5vmin 0 0 -3.5vmin;
+    border:0.044vmin solid #000000; border-radius:50%; overflow:hidden;
+  }
+  /* the ball: the world as a ball, turning on a tilted axis, its rim shaded and its
+     coastline thinning toward the rim, drawn on a canvas by the script after the
+     curtain, by the page itself the moment it runs and then on a thread of its own so
+     the turn goes on while the page is busy. the face draws its own circle, so the
+     border comes off while it is drawn (.round) and the face fills the whole globe.
+     there is no flat map under it: a phone that can draw nothing keeps the ring */
+  #loading .face{position:absolute; left:0; top:0; width:100%; height:100%}
+  #loading .globe.round{border-width:0}
+  /* the coastline in the markup is the ball's data and is never drawn itself; its
+     stroke is what the ball is drawn in, read by the script */
+  #loading .coast{display:none; fill:none; stroke:#000000; stroke-width:0.1vmin}
+  #loading.down .globe{border-color:#A8442A}
+  #loading.down .coast{stroke:#A8442A}
+  html[data-state="starting"], html[data-state="starting"] body { background: #fff; }
+  html[data-state="starting"] main, html[data-state="starting"] #reportsheet { display: none; }
+  html:not([data-state="starting"]) #loading { display: none; }
 </style>
 </head>
 <body>
+<div id="loading" aria-hidden="true">
+  <div class="scene">
+    <div class="globe">
+      <svg class="coast" viewBox="0 0 1600 400">
+        <defs><path id="land" vector-effect="non-scaling-stroke" d="m268 378-1 1-1 1-4 0-5 0-3-1-1-1 5 0 4 1 2-1 1-1Zm-222-1-4 0-3-1-1-1-2 0 2-1 4 0 2 1 2 1Zm254-4 2 1 1 2 1 1 0 1-4 1-3 0-5 1-4 0-5 0-3-1 0-1 5 0 2-1 1-1 1-1 1-1 2-1 1 0 3 0Zm-169-10 3 1 2-1-1 1-2 1-3-1-2 0 0-1Zm-10 0 3 1-1 0-3 0-3-1 2 0Zm59-3 2 0 3 0 1 1-2 0-2 0-3 0-3 0-2 0-1-1 1-1 3 1Zm68-2 0 1 0 1-1 0-2 1-3 0-3 0 1-1-2 1-3 0-2-1 0-1 3-1 1 0 3 0 0-1 1-1 0-2 1-1 2 0 1 1 1 1 1 1 0 1Zm-248 30 2-1 4 1 1-1 1 0 1 0 3 1 3-1 1 0 6-1 2 1 1 0 4 1 6 1 5 0 9 1 6-1 10 1 5 0 6 0 6-1 0-1-8 0-7-1-2-1-6 0 0-1 1-1 1-1-1-1-3 0-2-1-4-1 6 0 5 0 3 1 4-1 4-1 2 0-1-1-3-1-3-1-5 0-4 0-4 0-2-1-2-1-2-1-1-2 1 0 2 1 4 0 3-1 2 1 4 0 3 0 2-1 3-1 3 0 0-1-1-1 1 0 3-1 1 1 4-1 2 0 3 0 3 0 3-1 3 0 3-1 1 0 2 0 3 0 3 1 3-1 3 0 3 0 3 1 3 0 4 0 3 0 3 0 2-1 3 0 3 0 2 0 3-1 1 1 1 0 1 1 3-1 2 1 3 0 3 1 3 0 3 0 3 0 3 0 3 0 2-1-2 0-1-1-3 0-1-1-1-1 0-2 1 1 3 0 3 0 3 0 2 1 1 0 3 1 3-1 3 0 3 0 2 0 3 0 2-2 2 1 2 1 3-1 2 1 3 0 2 1 3 0 2-1 1 0 2 0 3 0 2 1 2 0 3 0 2 0 2-1 3 0 3 0 3-1 2 0 1-1 1-1 0-1-1-1-1-1-1 0 0-1 0-1 0-1 1-1 1-1 0-1 0-1-1 0 2-1 1-1 1-1 2-1 2 0 0-1 2-1 1 0 2 0 2-1 1-1 2 0 2 0 1-1 2 0 1 0-1 1-2 1-1 0-2 0-2 0-1 0-2 1-1 1 0 1 1 1-2 1-2 0-1 1-1 0-2 1 0 1 1 1 1 1 2 0 2 1 0 1 1 1 1 0 1 1 0 1 1 2 0 1 0 1 1 1 0 1-1 1-2 0-3 1-1 1-1 0-3 1-3 0-3 1-3 0-2 1-3 0-4 0-4 0-4 0 1 1 3 1 3 0 1 1-2 1-4 0-3 0 0 1 0 1 2 1 1 1 3 0 4 1 4 0 3 1 4 1 6 0 5 1 4 0 4 1 3 1 1 1 2-1 4-1 4 0 4-1 4 0 6 0 5 0 5 0 1-1 3 0 6 0 4-1 5 0 4-1 5 0 4 0-2-1-1-1 0-1-4 0-5 1-4 0-1-1 0-2 1 0 4-1 3 0 3-1 3-1 2-1 3 0 3 0 1 0 4-1 3 0 3 0 3-1 2 0 3-1 2-1 2 0 1-1-3-1 1-1 2 0 2-1 2 0 3-1 1-1 2-1 1-1 3 0 1 1 3 0 0-1 1 0 2 0 1 1 2 0 3-1 3 0 3 0 0 1 3-1 2 0 3 0 2-1 2 0 3 0 2-1 1-1 2 1 2 0 2 1 1 0 3 0 1-1 2-1 3 1 1 0 1 0 3-1 2 0 3 0 2 1 3 0 1 0 1 1 3 0 2 0 3 0 2 0 2-1 3 0 2-1 2 0 2 0 2-1 1-1 1-1 3 1 2 1 3 0 1 0 2 1 2 0 1-1 2-1 2-1 2 0 3 0 2-1 2 0 1-1 2 0 2 0 2-1 2 0 2 0 0-1 2-1 2 0 2-1 2 0 2 0 2 1 2 0 0 1 2 1 2 1 2 0 2 0 2 1 2 0 1 0 2-1 2 0 3 1 2 0 2 0 2 0 2 2 0 1 0 1-3 0-1 1 0 1 2 0 0 1-1 1-1 1 2 0 2 1 3-1 1-1 1-1 1 0 1-1 1-1 1-1 2 0 2 0 2 0 3-1 1-1 2-1 2-1 2 0 1-1 1 0 2-1 2 1 2-1 2 0 3 0 1 0 2-2 0 1 1 1 2 0 2 0 3 0 2 0 2 0 1 0 2 0 2 1 2-1 2 0 2 0 3 0 1 0 1-1 2-1 3-1 1 0 2 1 1 0 3 2 2 0 2 0 3 0 2-1 2 0 1-1 3 0 1-1 2 1 1 1 2 0 2 0 2 1 3 0 2 0 3 0 1 0 2-1 2 0 2 0 2 0 2 0 2 0 2 0 2 0 2 0 3 0 2 0 2 0 2-1 2 0 1-1 0-1 2 1 0 1 1 1 1 0 1 1 3 0 3 0 2-1 3 0 2 0 3 1 2 0 2 0-1 1 2 1 2 0 3 1 3 0 3 1 2 0 2 0 2-1 2 1 2 1 1 0 3 0 3 1 1 1 2 0 2 1 3 0 2 0 2 0 3 0 3 0 2 1 3 0 2 1 1 0 0 1-1 1-1 1-1 1-1 1-3 0-1 1-3 0-1 1-1 1-2 1-1 1-1 0 0 1 0 1 2 1 0 1 1 1 4 0 1 1-4 0-3 1-5 0-1 1-1 1-1 1-1 1 3 1 1 1 2 0 3 1 3 1 3 0 5 1 1 1 7 1 2 1 6-1 5 1m-547-68 3 1 3 1-1 1-2 0-1-1-1 1-1 1-3-1-1 0-3-1-3-1-2-1-3-3 2 1 3 1 3 1 1-1 1-1 2-1 1 0 1 1Zm21-6 2 1-1 0-3 1-1-1-2 1-1-1 3-1 2 0Zm286-4-3 1 0-2 0-1 2 1 2 0Zm167-19 2 0 1 0 2 0 2 0 0 2-1 1 0 2-1-1-2 2-1 0-2-2 0-2-1-2 0-1Zm61 0 1 1 2-1 0 1 0 1-1 1-1 1-1 1 1 1-2 0-2 1-1 2-1 2-2 1-1 1-2 0-1-1-3 0 0-1 1-2 3-2 1 0 2-1 2-1 1-2 1-1 1-1 0-1 2-1Zm4-11 2 3 0-2 1 1 0 1 2 1 1 0 2 0 1 0-1 2-1 1-1 0-1 1 0 1-1 1-1 2-2 1 0-1-1 0 1-2 0-1-3-1 0-1 2-1 0-1 0-2-1-1 0-1-1-1-1-2-1-1 2 1 1 0Zm-17-31 0 1-2-1-1-1-2-1-1-2 2 0 1 1 0 1 2 1Zm25-10 1 0 0 1-2 1-1-1 0-1 1 0Zm3-2-2 1 0-1 1 0 1-1m-799 0 0 1m773 0-1 0 0-1 0-1Zm-2-4 1 2-1 0-1-1 0-1Zm-260-3 1 3 0 1 0 1 0 1-1-2-1 1 1 2-1 1 0 2-1 2-1 4-1 4-1 3-1 2-2 1-2 1-1-1-2 0-1-2 0-2-1-1 0-2 1-2 1 0 0-1 1-1 0-2-1-1 0-1 0-2 0-2 1-1 1 0 1-1 1 0 1 0 1-1 2-2 1-1-1-1 1 1 2-2 0-1 0-1 1 1 1 1Zm208 1 1 1 1-1 1 1 1 1 0 1 0 2 1 1 0 1 1 1 0 2 0 1 3 1 1 1 2 1-1 1 2 1 1 3 1-1 0 1 1 0 0 2 2 2 1 0 2 2 0 2 0 1 0 2 1 1 0 2 0 1-1 2 0 2 0 1-1 2-2 1-1 2 0 1-1 2-1 1 0 2-1 1 0 1-1 1-2 0-2 1-2 1-1 1-2-1-1-1 0-1-1 1-2 1-2 0-1-1-1 0-2-1-2-1 0-2-1-1-1-1-2 0 1-1-1-2-1 2-2 0 1-1 1-1 0-1 0-2-2 2-1 1-1 2-2-1 1-2-2-1-1-1 0-1-2-1-2 0-2-1-4 0-3 1-3 1-2 0-2 1-2 0 0 1-1 1-2 0-1 1-2-1-2 0-2 1-1 1-1 0-1 0-1 1-1 0-2 0-2-2-1 0 0-1 1-1 0-1 0-1 0-2-1-2 0-1 0-2-1-1 0-1-1-1-1-1-1-2 0-1 1 1-1-2 1 1 1 0 0-1-1-1 0-1-1-1 0-1 1-1 0-1 0-1 1-2 0 2 1-1 2-1 1-1 1-1 1 0 1 0 2-1 1 0 1-1 1 0 3 0 1-1 0-1 2-2 0-2 1-2 1 2 1 0-1-1 1-1 1 0 0-1 2-1 0-1 1-1 1 0 0-1 1 0 1 0 2 1 1 1 2 0 1 0 0-1 1-2 1 0-1-1 1-1 2-1 1 0 2 0 0-1-2-1 1 0 2 0 1 1 2 1 2 0 1 0 1 0 0-1 1 1 0 2-1 1-1 0 0 2-1 1 2 2 2 0 1 1 1 1 1 0 1 1 0 1 3 0 1 0 0-2 1-1 0-1 1-2 0-1-1-2 1-1 0-1 0-2 1-1 1-1 0 1 0 1 1 0 0 1 1 2 0 1Zm41-8 1 1-2 0-1-1Zm-92 0-1 0-3-2 2 0 2 0 0 1Zm89-1-2 0 0-1 1 0 1 0Zm2-1 0 1-2-2 0-2 1 0 0 2Zm-82 2-2 0-1 0 1-1 1-1 2-1 0-1 2 0 1 0 1-1 1 1-1 0-2 1-2 1Zm-15-5 1 1 1-1 1 1-3 1-1 0-2 0 1-1 1 0Zm11 0 0 1-4 1-3 0 0-1 2-1 2 1 1 0Zm82 1-1-1-2-1 0-1 1 1 2 1Zm-5-3-1 0-1-1 1 1Zm-109-1 5 0 0-1 4 1 1 2 3 0 3 2-2 0-3 0-2 0-2-1-2 0-3-1-1 0-1 0-4-1-1-1-2 0 2-2 2 0 2 1 1 0Zm58-1-1 1 0-1 0-1 1-1 0 1Zm47 1-1 0-1-2-1-2 1 0 0 1 1 0 1 2 1 1Zm-8-3-1 0-1 1-1 1-1 0-1 0-2-1-1 0 0-1 2 0 1 0 0-1 1 0 0 1 1 0 1-1 1 0 0-2 1 0 1 1-1 1Zm-55-4-1 0-2 0 0-1 2 0Zm7-1 1 2-2-1-2-1-1 1-2 0 1-2 2 0Zm50 3 0 1-1-2 0-1-1 0-2-1-1-1 2 0 0 1 1 0 1 1 1 1Zm-42-7 1 3 2 1 2-2 2-1 2 0 2 1 2 0 2 1 4 1 4 2 2 1 1 1 0 1 4 2 1 1-2 0 0 1 2 2 2 2 1 0 0 1 1 1 2 1 0 1-2 0 0-1-2 0-2 0-2-2-1-1-1-2-3-1-2 1-2 0 1 2-2 1-1-1-3 0-2-2-2 0 0 1-3 0 1-2 1-1 0-2-1-2-5-2-2 0-3-2-1 1-1-1 0-1-2-1 3-1 1 1 0-1-3 0-1-1-2-1-1-1 3 0 1-1 4 1Zm-20-6-1 2-2 0-2 0-4 0-2 0 0 2 2 2 1-1 4-1 0 1-1 0-1 1-2 1 2 3 0 1 2 2 0 2-1 1-1-1 1-2-2 1-1-1 0-1-1-1 0-2-2 1 1 2 0 3-2 1-1-1 1-2 0-2-1 0-1-2 1-1 0-2 1-3 1-1 2-2 1 1 3 0 3 0 2-2Zm8 0 0 2-1 0-1 2 1 1-1-1-1-3 1-2 0-1 0 1Zm-51 16-2 0-2-2-3-2-1-1-2-2-1-1-1-4-2-1-1-2-1-2-2-1-1-2-2-2-2-2 0-1 1 0 4 0 2 3 1 1 2 1 2 2 2 0 2 2 1 2 2 1-1 2 1 0 1 0 0 2 1 1 2 0 1 2-1 3Zm27-17 2 2-2 0-1 2 0 2-2 1 0 3-1 3 0-1-3 1-1-1-1 0-1-1-3 1-1-1-1 0-2 0 0-3-2-1-1-2 0-2 0-2 2-1 1 0 2 0 0-2 1 0 3-1 2-2 1-1 1-1 2-1 1-2 1-1 1 0 1 1 1 1 1 0 2 1 0 1-2 0 1 1-2 1-1 2 1 2Zm19-15 0 2 0 1-1 2 0-2-1 1 0 2 0 1-3-2-1-1 1-1-1-1-1 1-1-1-2 2 0-1 1-2 1 0 1-1 1 1 2-1 0-1 2 0 0-2 1 1 1 1Zm-101 5-1 1-2-2 0-3 1-4 2 1 1 2 1 2-1 3Zm-315-8-2 0-1 0 1-1 0-1 1 0 1 0Zm411-1-1 1-1 1-1 1-1-2 1-1 0-1 1 0 0 1 2-2Zm-13 2-3 2 1-1 2-2 1-1 2-2 0 2-1 1Zm8-5 1 0 2 0 0 1-1 1-2 1 0-1 0-1Zm8-1 1 2-2 0 0 1 0 1-1 0 0-1-1-2 2 1 0-1-2-2 2 0Zm-9-2-1 2 0-1-2-2 2 0Zm0-12 1 1 1-1 0 1-1 0 1 2 0 2-2 1 0 1 1 2 1 0 1 0 2 1 0 2 1 0 0 1-2-1-1-1 0 1-2-2-2 1-1-1 0-1 1 0-1-1 0 1-1-1-1-1 0-2 1 0 1-3 0-2Zm-416 0 0 1-2 0-1 0 0-1 2 0Zm-25 1-1 1-1-1-1-1 1 0 1 0 1 0 1 1 1 0Zm10-4 2 0 2 0 1 0 1 0 0 1 1 0 0 1 1 0 1 1-1 1-1-1-1 0-1 0-1 1 0-1-1 0-1 2 0-1-2 0-1 0-1 0-1 0-1-1 2 0 1 0 1 0-1-1 0-1-1-1Zm406 2-2 2-2-1 0-2 1-1 3-1 1 0 1 1-1 1Zm-591 0-1 0 1-1-1-1 1 0 0-1 1 0 0 1 1 1-1 0Zm-1-4-1 0 0-1Zm-1-1-2 0 1 0Zm-2 0-1 0-1-1 1 0Zm173-4 1 1 2 0 1 0 2 2 1 1 1 0 1 0 0 1 1 0 2 1-2 1-1 0-2 0-3 0 2-1-1-1-2 0 0-1-1-1-1 0-2-1-1 0-3 0-1-1 1 0-2 0-2 1-1 0-1 1-1-1 1 0 1-1 1-1 1 0 2 0 0-1 2 1 2 0Zm5-2-1 0 0-1-1-1 0-1 1 0 1 2Zm441 2-1 2-1-2 0-1 1-3 2-1 1 0 0 2Zm-442-8-2 0-1-1 2 0 1 0Zm2 0 0 1-1 0 0-1-1-1Zm470-17 0 1-1 1-1 0-1 0 0 1-2 0 0-1 1-2 2 1 1-1Zm-222-3-2 1 1 0-3 1-1 0 0-1 1 0 0-1 2 0Zm-24 0 1 0 2 0 1 0 0 1 1 0-3 0-3 0Zm-19-6 0 2 0 2-2-1-1 0-3-2 0-1 3 0 2 0Zm-14-7 2 2-1 3-1 0 0 1-1-1 0-3-1-1 1 0Zm293 9-1 2 1 1-1 2-3 1-4 0-3 3-2-1 0-2-4 1-2 1-3 0 2 1-1 4-2 1-1-1 1-2-2 0 0-2 2-1 1-1 2-1 2-2 4 0 3 0 2-4 1 1 4-2 1-1 1-3 0-2 1-2 2 0 1 3 0 2-2 2Zm-292-11 0 2-1 0-1-2 0-1 2-1Zm299-4 1 0 2-1 0 3-3 0-2 3-3-2-2 3-2 0 0-3 1-1 2 0 1-3 0-2 3 2Zm-461-5 1 0 2 0-1 1-1 0-3-1 0-1 1-1Zm4-6-1 0-3-1-2-1 3 1 3 0Zm-137 1-2 1-3-2-1 0-2-1 0-1-3 0 0-1 0-1 2 1 1 0 3 0 0 1 1 1 3 1Zm149-5-1 2 1 0 2 0-1 1 2 0 1 0 2 1-1 1 2 0 0 1 1 1-1 2-1 0-1 0 0-2-1 0-2 2-1 0 1-1-2-1-2 0-5 0 1-1-1-1 2-1 3-4 1-1 2-1 1 0-1 1Zm-170-7 2 0 0 2 1 2-2-1-1-1-1-1 0-1Zm614 7 2 4-3-1-1 4 2 2 0 1-2-1-1 2-1-2 1-2-1-3 1-1 0-3-1-2 0-3 2-1-1-2 1 0 1 2 0 2 0 2Zm-334-3-4 1-3 0 2-2-2-3 3-1 2-2 2 0 2 2-1 1 1 2Zm43-8-1 2-2-1-1-1 3-1Zm-368-3-2 1-1-1-1-1 2 0 1-1 2 0 1 1Zm333-3-2 2 2 0 3 0-1 2-2 2 2 0 3 3 1 0 1 3 1 0 3 1-1 1-1 1 1 1-2 1-3 0-4 1-1-1-1 1-2 0-2 1-1 0 3-3 2 0-3-1-1-1 3 0-2-1 1-2 3 0 0-1-1-1-3-1 1-1-1-1-1 1-1-2-1-1 1-2 2-2 2 0Zm-361-3-1 0-2 0-1-1 2 0 2 0Zm192-5-1 1-1 0-1-1 1 0 0-1 1 0Zm-6-1-3 1-1 0-1-1 2-1 3 0Zm-200-3 2 1 1-1 2 1 2 0 0 1-2 0-1 0-1-1-2 0-1 0Zm193-4 0 1 1 0 2 0 2 1 3 1 0 1 1 0 2 0-2 1-3 0-2-1-2 1-3 1-1-1-3 0 2-1 0-2 1-2Zm157-2-1 2 3 1-3 2-7 1-1 1-3 0-7-1 3-1-5-1 4-1-5-1 1-1 4-1 3 2 4-1 2 0 4-1Zm-137-1-2 0-1-1 1-1 2-1 2 1 0 1Zm569 5-3 1-3-1 2 2 2 1 1 1 0 1-1 1-4-1-6 2-2 0-3 2-4 1 0 1-4-2-5 2-1-1-3 1-3 0 0 1-3 3 3 1-1 3-2 0-1 2 1 1-4 1 0 3-4 0 0 3-4 2 0-2-1-3-2-5 1-3 2-1 0-2 4 0 4-3 4-2 4-2 1-3-2 0-2 2-5 2-2-2-6 0-5 4 2 2-5 0-4 0 0-1-3-1-3 2-7-1-7 1-7 4-9 5 4 1 1 1 2 1 1-2 3 1 3 2 0 2-2 2 0 3-1 3-3 4-1 1-3 3-3 2-1 2-3 1-2 0-1-1-3 1 0 1-1 0-1 1-1 1 0 1-1 1-1 1-2 0-1 1 0 1 1 0 1 1 2 3 1 1 0 3-1 1-2 0-2 1-2 1 0-2 0-1-1-3 2 0-2-2-1 0-1 0-1-1 1-1 1-2-1 0-1 0-1-1-3 1-2 1-2 1 1-1 0-1 1-2-1-1-2 1-2 1-2 2-2 0-1 1 1 1 2 1 0 1 2 0 2-1 2 1 2 0 0 1-3 1-1 1-2 1-1 1 2 2 1 2 1 2 2 2 0 1-2 1 1 1 1 1 0 2-1 1-1 0-1 3-2 3-2 2-3 2-3 2-3 1-1 1-1-1-1 1-3 1-3 0-1 3-1 0 0-2 0-1-3 0-1 0-3 2-2 2 0 2 2 2 2 3 2 1 1 2 1 4 0 4-2 2-3 1-2 2-2 2-1-2 1-1-2-1-2-1-1-1-1-2-2-1-2 0 0-2-2 0 0 3-1 3-1 2 0 1 2 1 1 2 0 1 1 2 2 0 1 1 2 2 1 1 0 2 0 1 0 2 1 0 1 2 0 1-2 0-2-1-3-2 0-1-1-2-1-2 0-1 0-1-1-1 0-1-1-1-1-2-1-1 0 2-1-2 0-1 1-2 0-2 0-1 0-2 0-2-1-1-1-3 0-3-1-2-2 1-2 2-1 0-2-1 1-2 0-2-2-3 0-1-1 0-2-2 0-1 0-1-1-1-1-2-2 0 0 1 0 1-1 0-1 0-1 0 0 1-2 0-3 0 0 2-1 1-3 2-2 2-2 2-2 1 0 1-1 1-2 1-1 0-1 1 0 3 0 2-1 2 0 4-1 0-1 2 1 1-2 0-1 2-1 0-2-2-1-3-1-2 0-1-2-2 0-3-1-1-2-4-1-4 0-3 0-2-1-2-3 1-1 0-3-3 1-1-1-1-2-2-2 0-1-2-2-1-4 0-3 0-3 0-5 0-2-1-2 0-1-3-1 0-2 0-2 1-3-1-2-1-3-1-1-2-2-3-1 0-1 0-1 0-1 0 0 1 0 1 1 2 0 1 2 1 0 1 1 1 1 1-1 0 1 1 0 1 1 0 0 1 0-2 0-1 1 0 1 1 0 1-1 1 1 1 0 1 2-1 2 0 1 0 2-1 1-2 2-1 0-1 1 1-1 0 0 1 0 2 1 1 2 1 1 0 2 1 1 1 0 1 1 0-1 2-1 1-1 2-1-1 0 1-1 1 0 2-1 0-1 1 0 1-1 0-1 0-1 1 0 1-1 0-1 0-2 1-1 0-2 1 0 1-2 1-4 1-2 2-1 0-2 1-1 0-2 0-1 0 0 1-1 0 0 1-1 0-1 0-1 0-1-1 0-2-1-2 0-1 0-1 0-1 0-1-1-1 0-1-1-1-1-1-1-2-2-2-1 0-1-2 0-2 0-1-1-3-1-1-2 0 0-1 0-1-1-1-1 0 0-2-2-2-1-1-1 0 0-2 1-1 0-1-1 1 0 2-1 1-1 1 0-1-1-1-2-3 1 2 1 2 2 4 1 1 0 1 2 3 0 2 3 2 1 2-1 1 0 2 1 3 1 0 1 1 2 3 0 2 1 1 4 2 1 1 1 1 1 1 1 1 0 1-1 1 1 1 1 0 0 1 1 1 1 0 2-1 3 0 2-1 1 0 1 0 1 0 2-1 1 0 1-1 1 0 0 1-1 1 0 1 0 1-1 3-1 2-1 3-2 3-2 3-3 3-2 1-3 3-2 1-3 3 0 1-1 1-1 1-1 1-1 0 0 1-1 1 0 2-1 0-1 3 0 1 2 1 0 1-1 1 0 1 0 1 1 1 1 2 1 1 0 1 0 2 0 2 0 4 1 1-1 1-1 2-1 1-2 1-3 1-2 2-1 1-2 1-1 1 0 2 1 1 1 2 0 2 0 1 0 1 0 1-1 0-2 1-3 1-1 1 1 1 0 1-1 2 0 2 0 1-2 1-1 1-1 2-1 1-3 2-1 2-2 1-2 1-1 0-1 0-1 0-1 1-3-1-1 0-1 0-2 1-2 0-1 1-1 0-1 0-1 0-1-1 0-1 0-1-1-2 1 0-1-2-1-2-1-2-2-2-1-2-1-2-1-2 0-2-1-3 0-3 0-1-1-1-1-2-1-2-1-2-2-2 0-2 0-1 0-2 1-2 0-1 1-2 0-1 2-1 0-1 1-2-1-1 0-1-1-1 0-2 0-1 0-2-1-2-1-1 0-1-1-2-1-2-3-2-1-2-1-3 0-1 1-2 0-1 0-1 0-2 1-2-1-1-1-1-1-1 0-1-2 1-1 0-1 1-2 0-1-2-1-1-1-2-2 0-2 0-2 0-2 1-3 1-1 1-2 1-2-1-1 0-2-1-1 1-3 0-2 1-2 0-1 0-2-1-2-1-2-2-1-1-1 0-2-1-1-1 0-1 0-2-1-1-1-1-1 0 0-1-1-1-1-1-1 0-1-1 0-1-1 0 0-1 0-1 0-1-1-2-1-1 1 0 1-2 0-1 0-1 1-1 0-2 0-2 0-2 0-1-1-1-1-1 0-1 0-1 1 0 1-1 0-1 0-2 2-1 1-2 0-1 1-1 1-1 2-2 1-1 2-1 2-1 1-1 2-2-1-2 1-2 0-1 2-2 2-1 2-1 1-2 1-1 1 0 2 0 2 0 2 1 1 0 2-1 3-1 1-1 2 0 4-1 4 0 1 0 2 0 2 0 1 0 2 0 2-1 2 0 0 1 2 0-1 1 0 1 0 1 0 2-1 1 0 1 1 0 1 1 1 0 2 1 1 0 2 0 3 1 1 2 2 1 3 1 2 1 2-1 1-1-1-2 1-1 1-1 2 0 3 0 1 1 1 1 2 0 1 1 3 0 2 0 2 1 1 0 2 0 1-1 2 0 1 0 1 1 1 0 1 0 2 0 1 0 1-1 0-1 1-2 0-1 1-1 1-2 0-2 0-1 0-1-1 0-2-1-1 2-4 0-2-1-2-1 0 1-2 1-2-2-3 1-1-3-2-1 2-2-2-1 3-2 3 0 1-2 4 1 3-2 2 0 4 0 4 1 3 1 3 0 2 0 2-1 1-1-1-2-1-1-1 0-1-1-3-1-3-1-1-2 1 0 2-2-1-1 3-1-2 0-2 1-1 0-2 0-2 1 0 2 1 0 2 0 0 1-3 0-3 1-1 0 1-1-3-1 1 0 2-1-1 0-3-1-1-1-2 0 0 2-2 1 0 1-1 0-1 0-1 3-1 1 0 1 0 2 0 1 2 0 0 1-3 0-1 1-1 1-1-1 0-1-1 0-2 0-2 1 1 1-1 0-1 0-1-1-1 1 1 1 1 1-1 0 1 1 1 1 0 1-2 0 1 1-1 0 0 2-1 0-2-1-1-2 0-1-1-1-1-1 0-1-1 0 0-1-1 0 0-2 0-1 0-1-1-1-1 0-2-1-1-1-2-1-2-1-1-1 0-1-1-1-1 1-1 0 0-1 1 0-2-1-2 1 1 1-1 1 1 1 2 1 1 2 3 2 1 0 1 0-1 1 2 0 2 1 2 1 0 1 0 1-2-2-2 0 0 2 1 0 0 2-1 0-1 2-1 0 0-1 0-1 1-1-1-1-1-1-1 0 0-1-2-1-1-1-1 0-2-1-2-1-2-1 0-3-1 0-2-1-1 1-2 1-2 1-5 0-3 0 0 2 0 1-2 1-3 1 0 1-2 1-1 2 1 1-1 1-1 1-1 1-2 2-3 0-2-1-1 1-1 1-1 0-1-1 0-1-3 0-2 0-1 0 1-2-1-1-1 0 0-1 0-2 1 0 0-1 1-2-1-1 0-1 0-2-1-1 3-1 3 0 3 0 2 1 2-1 4 1 1-2 0-4-2-3-2-1-3-1 0-1 3-1 3 1 0-3 2 1 5-1 1-2 2-1 1 0 2-1 1-3 4-1 1 0 1 0 2 0 2-1-1-1 0-1-1-1 0-3 1-1 2 0 1-1 2 0-1 1 0 1 1 1-1 0-2 2 1 1 0 1 2 0 0 1 3 0 1-1 2 1 1 1 2-1 3-1 3-1 2 0 1 1 2 0 0-1 3-1 0-2 0-1 1-2 2 0 2 1 2 0 0-1 0-2-1 1-1-1 0-2 3 0 2 0 3 0 2 0 3-1-3-1-4 0-4 1-3 0-1-1-3-1 1-2-1-2 1-1 2-2 5-2 1-1 0-1-3-1-4 1-2 1 0 2-3 2-4 2-2 3 2 1 2 1-2 3-3 1 0 3-2 2-2 0-2 2-2 0-1-2-2-3-1-3-2-1-4 2-3 1-3-1-1-3-1-5 2-1 6-2 4-2 4-3 6-5 4-1 6-3 5-1 3 0 4-2 4 0 4 0 7 1-3 1 2 1 2 0 4 1 6 1 9 2 1 1 0 2-2 1-4 0-10-1-1 0 3 2 1 3 3 1 1 0 1-1-2-1 2-1 5 2 2-1-2-2 6-2 2 0 2 1 1-1-2-2 1-1-1-1 6 0 1 2-3 0 0 1 2 1 3-1 1-1 5-1 7-2 2 0-2 1 3 1 1-1 4 0 4-1 2 1 3-1-3-1 2-1 6 0 3 1 8 3 2-1-3-2-2 0 0-1-1-2 0-1 4-2 2-2 1 0 6 0 1 2-2 1 1 1 1 2-1 3 3 1-1 1-5 4 3 0 1-1 2 0 1-2 2-1-2-1 2-1-3 0 0-2 1-2-3-2 4-1 0-2 1 0 1 1-1 2 3 1-1-2 3-1 5 0 4 2-2-2 0-3 4 0 5 0 5 0-2-1 3-2 2 0 5-1 5 0 1-1 6 0 2 0 5-1 4 0 1-1 2-1 5-1 4 1-3 1 5 0 0 1 2 0 7 0 5 1 2 0-1 2-2 0-6 1-2 1 3 0 3 1 2 0 1 1 1-1 4 0 7 0 0 2 10 0 0-2 5 1 3 0 4 1 1 1-2 1 3 2 4 1 2-3 3 1 4 0 5 0 1 0 4 0-2-2 3-1 20 2 2 1 6 2 9-1 4 1 2 0 0 2 3 1 3-1 4 0 4 1 4-1 4 2 3 0-2-2 1-1 7 1 4 0 7 1m-797 1 5 1 6 3 0 1 2 1-1-2 6 0 4 2-2 1-3 1 0 2-1 0-2 0-2-1-3 0-1-1-2-1-2 1-2-1 1-1-3 1 1 1-1 1m509 52 1 2 1 0 1 1-2 0 0 1-1 1 0 1 0 1 0 1 2 1 2 1 3 0 4 0 0-1-1-1 1-3-2 0 1-2-2 0 1-2 2 1 2-1-2-1-1-2-1 1-1 2 0-2 0-1 0-1-3-1-1-2-1 0 0-1 2 0 0-2 2 0 2 0 0-2 0-1-2 0-2-1-3 1-2 1-1 1-2 1-2 2 2 2 0 1 2 3Zm-322-62-1 1-3 0-2 0-3-1 2-1 2-1 2 1 1 0 1 1Zm613-3-2 0-1-1m-797-1 2 0 3 1-2 0-3 1Zm199 5 0 2 3-2 2 2 0 1 2 2 2-2 2-2 0-2 3 0 3 0 3 1 1 1-2 2 1 1 0 1-4 1-3 1-3-1 0 1-2 2-1 1-3 2-3 0-2 1 0 1-2 0-3 2-2 3-1 1 0 3 3 0 1 2 1 2 3 0 4 1 2 1 2 1 3 0 2 1 4 0 2 0 0 2 0 3 2 2 3 2 2-1 1-2-1-3-1-1 3-2 3-1 1-2 0-1-2-2-2-2 2-2-1-2-1-3 2-1 4 1 2 0 2-1 2 1 3 1 0 1 4 0 0 2 1 3 2 0 2 2 3-2 2-2 1-1 2 2 3 3 3 2-1 2 3 1 2 1 3 1 2 1 0 1 2 1 1 1 0 2-1 1-2 1-4 1-2 1-4 1-5-1-3 0-3 0-1 2-3 1-3 3-3 2 2 0 3-3 5-2 3 0 2 1-2 1 1 3 1 1 3 1 3 0 3-2 0 1 1 1-3 1-5 2-2 1-2 1-2 0 0-2 4-2-4 0-2 1-2 1-2 1-3 1-1 1 0 1 0 1 0 1 1 0 0-1 1 1-2 1-1 0-2 0-1 0-1 0-2 1 3 0 1 0-3 1-1 0 0-1-1 1 1 0-1 2-1 1-1 0-1-1 1 1 0 1 0 1-1 1-1 1 1-1-1-1-1-2 0 1 0 1-1 0 1 1 1 2 0 1 1 2-2 2-2 0-1 2-2 0-1 1-2 2-2 1-1 1 0 2 0 1 1 2 1 2 0 1 1 2 0 2 0 1-1 1-1 0-1-1-1 0-1-2-1-2 0-1 0-1 0-2-2-2-1 0-2 1-1 0-1-1-1-1-3 1-1-1-2 1-1 0 0 1 1 1-1 0-1 0-2 0-2-1-2 0-1 0-2 0-1 0-2 2-3 1-1 1 0 1 0 2 0 1 0 1-1 1 0 2 0 3 0 1 0 1 1 1 0 2 1 2 1 1 1 1 2 1 1 1 2-1 2 0 1-1 2 0 1-1 1-1 0-2 0-1 2 0 2-1 2 0 2 0 0 1 0 1-1 1-1 1 1 1-1 1 0 1-1 0 0 1 0 1 0 1 0 1-1 1-1 1 1 0 1 0 1 0 1 0 1 0 1 0 1 0 0-1 1 1 1 0 0-1 1 1 1 0 1 1 1 0 0 1 0 1 0 1-1 1 0 1 1 1-1 1 0 1 0 1 0 1 1 1 1 1 1 1 0 1 1 0 1 0 1 0 1 0 1-1 1 0 1 0 2 0 1 0 0 1 1 1 1 0 2-2 1 0 0-1 0-2 2-1 1 0 2 0 2-1 0-1 2-1 1 1-1 1-1 1 1 1 0 1-1 1 1 2 1 0 0-2-1-1 0-1 3-1 0-1 1-1 0 2 2 0 1 1 0 1 2 0 3-1 1 1 2 1 1-1 0-1 3 0 2 0-1 1 0 1 2 0 2 1 0 2 1 0 1 0 2 1 1 2 0 1 1 0 1 1 1 1 3 0 2 0 2 0 1 0 1 1 3 2 0 1 1 0 1 1 1 4 1 0 0 2-2 2 1 0 4 1 0 2 2-2 3 1 3 1 1 2 0 1 3-1 4 1 3 0 3 2 3 3 2 0 2 0 1 1 0 3 1 1-1 4-1 1-3 4-2 2-1 2-1 0-1 2 1 4-1 3 0 2-1 1 0 3-3 2 0 3-2 1 0 1-3 0-3 1-2 1-2 1-3 1-2 3 0 1 0 1 0 3-1 1-1 1-3 4-2 2-1 1-1 2-2 1-1 1-2 2-2-1-1 0-2 0-1 0-2-2 0 2 3 1 0 2 1 1 0 1-2 3-4 1-4 1-3-1 1 2-1 1 1 1-1 1-3 0-2 0-1 0 1 2 1 1 1-1 1 2-2 0-2 2 0 2-1 1-2 0-2 1 0 2 2 2 2 0-1 2-2 1-2 3-2 1-1 1 1 2 2 1-1 0-2 0-1 1-2 1-1 2-1 0-2-1-3-2-3-1 0-1 0-2-1-1 0-4 1-2 2-2-3 0 2-2 1-4 2 1 1-5-1 0-1 2-1 0 1-3 0-4 1-2 0-2-1-2 1-1 2-3 1-4 1-3 0-3 0-2 0-3 1-3 1-4 1-4 0-5 0-4 0-3-3-2-4-3-4-2-2-1-1-2 1-1-2-3-3-4-2-4-1-1 0-2-2-1-2-1 1-1-1-2 1-2 2-1 1-2-1-1-1 1-1-1 1-1-1-2 1 0 0-1 1-2 0-1 1 0 2-1-1-1 1 0 0-1 1-1 1 0 1-1 1-2-1 0 0-1 0-2 0-1 0-2-1-1-1-1 0-1 0-1-1 0-1-1-1 0 0 1-1 0-1 1 1 1 0 1-1 0-1 0 0-1-1 0-1-1-1 0-1 0-2-1 0-1 0-1-1 0-1 0 0-1-1 0 0 1-1-1-1-1 1-1-1 0 1-1-1 0-1-1-1-1-1-1-1-1 1 0 0-1-1 0 0 1-2 0-1-1-2 0 0-1-1 0-2 0-1 0-1-1-2-3-2 0-1-1-2 0-1 1-2 0-1 0-2-1-2-1-2 0-2-1-2-1 0-1-2 0-2-1-1-1-2-1-1-1-1-1 1-1 0-1 0-1-1-1-1-2-2-2-2-2-1-1-2-1 0-2-1 0-1-1-1-2-1 0-1-1-1-1 0-1-2-2 0-1 0-1-2-1-1 0-1-1 0 1 0 1 0 2 1 1 2 1 0 1 1 1 0 1 1 1 1 1 1 1 1 2 0 1 1 1 0 1 1 0 1 1 1 1-1 1-1 0 0-1-2-1-1-1-1-1 0-2-1-1-1 0-1-1-1-1-1 0-2-2 1 0 1 0 0-1-1-2-2-1-1-1 0-2-1-1-1-2-1-1-1-2-1 0 0-1-2 0-2-1-1 0 0-1-2-2-2-3 0-1-1-1-2-2 0-1-1-2 0-1 0-2-1-2 1-2 1-4-1-3 0-2-1-1 0-1 3 1 2 2 0-2-1-2-5-2-1-1-4-1-1-2 0-1-3-1 0-2-3-2 0-1-1-1-2 0-1-2-3-2-1-2-2 0-4 0-2-1-5-2-2-1-4-1-3 1-4-1-3-1-2 0 0 2-1 0-3 0-2 1-2 1 0-2 1-2 2-1-1 0-3 1-1 2-3 1 1 1-2 2-2 1-2 0-1 1-3 2-1 1-3 1-1-1-2 1-3 1-1 0-4 1-1 0 3-1 2-1 2-1 3 0 1-1 3-2 1 0 2-1 0-2 1-1-3 1 0-1-1 1-2-1-1 1 0-1-3 1-1 0 0-2 0-1-1 0-3 0-2-1-1 0 0-2-2-1 1-1 2-1 0-1 2 0 2 0 1-1 2 0 2-1-1-1-1 0 2-1-2 0-2 1-1 0-1 0-4 0-3-1-1-1-3-1 4-1 5-1 1 0 0 1 5 0-2-1-3-1-1-1-3-1-3-1 2-1 4 0 2-1 1-1 2-1 2-1 5-1 2 1 3-2 3 1 2 1 1-1 4 1 3 0 2 0 5 1 4 0 2 0 3 0 3 1 3 0 4 1 3 1 3 0 2-1 2-1 4 1 3-1 4-1 1 1 2-1 0-1 2 1 4 2 2-2 1 2 3-1 3 0 3 1 6 1 3 0 2 0 3 1-3 1 4 1 6-1 2 0 2 1 2-1-2-1 2-1 2 0 2 0 2 1 2 1 3 0 4 1 3-1 3 0 0-1 2 0 3 0 0 2 2-1 2 0 1-2-3-2-2-1 0-2 2-2 3 1 3 1 3 2-2 1Zm-53-8-1 1 5-1 3 1 3-1 2 1 2 2 1-1-2-2 2-1 2 1 3 1 1 2 1 1 4 1 4 1-1 1-3 1 1 0-1 1-4 0-3-1-3 0-4 1-7 1-3 0-1-1-3-1-2 0-3-1 2-1 3 0 3 0 3 0-4-1-5 0-3 0-1-1 5 0-3 0-4-1 2-2 1-1 6-1Zm22-1-2 1-4-1 1-1 3 0Zm62 1 1 0-3 0-2 0-3 0-3-1 0-1 1 0 6 0Zm-22-1 1 2 2-2 6-1 4 2 0 2 4-1 2-1 5 1 3 2 4 0 3 1 5 1 2 1 2 2-4 1 5 2 4 0 3 2 4 0-1 2-4 3-3-1-3-3-3 1 0 1 2 1 3 1 1 1 1 2 0 2-3-1-6-2 3 2 3 2-6-1-5-1-3-1 1-1-3-1-3-1 0 1-7 0-2 0 2-2 4 0 5 0-1-1 1-1 3-3-1-1-1 0-3-1-5-1 2-1-3-1-2 0-1-1-2 1-4 0-8 0-4-1-4 0-2-1 2-1-3 0 0-3 1-2 3 0 5-1Zm-31-1 3 0 4 0 0 1-2 1 3 1 0 2-4 1-2-1-1 0-6-2 0-1 5 0-3-1Zm542 1-3 0-5 0 2-1 3 0Zm-526 1-2 2-3 0-1-2 0-1 1-1 2-1 5 0 4 1-3 2Zm-61 3-6 1-1-1-5-1 1 0 2-2 2-2-3-1 8 0 3 0 6 0 2 1 2 1-2 0-6 2-3 1Zm603-8-3 1-3 0-4-1 0-1 4 1Zm-543 0-1 1-3 0-3-1 1-1 3 0 2 1Zm530-1-1 2-9 0-3 0-5-1 2-2 3 0 5 0Zm-541-2 2 1 0 1-1 1-4 1-2-1 0-1-4 0 0-2 2 0 4 0Zm-21 1 2 0 3 0 0 1-1 1-8 1-5 1-4 0 0-1 5-1-10 0-4 0 3-2 3-1 6 1 4 1 4 0-4-2 2-1 3 1Zm368 12-1 0-8 0 0-1-4-1-1-1 3-1 0-1 4-2-2 0 5-2 0-1 5-1 7-1 7-1 4-1 4 0 2 1-1 1-8 1-7 1-7 2-3 2-4 2 1 2Zm-338-14 2 0 4 0 2 1 0 1 2 0 2 1 3 0 3 0 4 0 4 0 4 0 2 1 1 1-2 0-3 1-3-1-6 1-5 0-3-1-6 0-1-2 0-1-3-1-4 0-3-1 1 0Zm-48-2-1 2-1 1-2 0-4 1-4 0-3 0 4-2 4-1 4 0Zm49 1-1 0-4 0 0-1 4 0 2 0Zm-36-1-4 1-3-1 1 0 4-1 3 1Zm300 0-5 1-4-1 2 0-2-1 5 0 1 0Zm-299-2-2 1-4 0 0-1 2 0 1 0Zm31 2-3 0-2-1-1 0 0-1 3 0 1 0 3 1Zm-9-1 1 1-4 0-4-1-5 0 2-1-2 0 0-1 4 0 6 1Zm456 0-13 1 4-3 2 0 2 0 5 1Zm-193-3 7 2-6 0-1 2-2 0-1 2-3 0-4-1 2-1-4 0-4-2-2-2 6-1 1 1 4 0 0-1 4 0Zm16-2 4 1-3 1-7 1-6-1-1 0-3 0-2-1 6-1 4 0 2 0Zm57 0-3 0-2 0-1 1-2 0-3 0 2-1-5 0 4 0 3-1 1 1 1 0 2-1Zm108 4-5 0-6-1-4-1-1-1-3-1 5-1 5-1 5 2 5 2Zm-415-2 2 1-3 0-4 2-4 0-4 0-3-1 0-1 2 0-4 0-3-1-1-1 2-1 1-1 2 0-1 0 6-1 2 2 4 0 4 1Zm41-8 6 0 4 1 5 0-1 1-5 1-5 0-2 1 4 0-5 1-3 1-4 2-5 0-1 0-7 1 3 0-1 0 1 1-2 1-3 1-1 1-3 0 0 1 4 0-6 2-6-1-6 0-4 0-4 0 0-1 4-1-1-1 1 0 6 1-3-2-3 0 1-1 4-1 1 0-3-1-1-1 6 0 2 0 3-1-5 0-8 0-4-1-1-1-3 0-1-1 4 0 2 0 5-1 3-1 3 0 2 1 2-1 3 0 4-1 7 0 1 0 6 0 5 0Zm92-1 14 2-4 1-9 0-12 0 1 1 8-1 7 1 4 0 2 0-2 2 5-1 11-1 7 0 1 1-9 2-1 0-8 1 6 0-3 2-2 1 0 2 3 2-4 0-3 1 4 1 0 2-2 0 3 2-5 0 3 1-1 1-3 0-3 0 2 2 0 1-4-1-1 0 3 1 3 1 1 2-4 0-2 0-3-2 1 2-3 1 6 0 3 0-6 2-6 2-6 1-3 0-2 0-3 3-5 1-1 0-3 1-3 1-2 1 0 1-2 2-3 2 1 1-1 2-1 2-4 1-3-2-4 0-2-1-2-3-4-2-1-2 0-2-3-2 1-2-2 0 2-3 4-1 0-1 1-1-3 0-1 1-2 0-3-1 0-1 1-1 2 0 5 0-4-1-2-1-2 0-2 0 2-2-1-1-2-2-2-2-3-1 0-1-6-1-5 0-6 0-5 0-3-1-4-1 6-1 5 0-10-1-5 0 0-1 9-1 8-1 1-1-6-1 2-1 7-1 4-1-1-1 5 0 7-1 7 0 2 1 6-1 5 1 3 0 5 1-5-2 0-1 8-1 7 0 3-1 8 0Z" /></defs>
+      </svg>
+    </div>
+  </div>
+</div>
+<script>
+  // THE GLOBE'S FACE. The face is the world as a ball, drawn on a canvas in the
+  // globe. Every point of the coastline is put on a sphere and the sphere is seen
+  // straight on (an orthographic projection), so only the half facing out shows,
+  // the far half is hidden, and a line going round the back is cut where it meets
+  // the rim. The ball turns on an axis tilted as the Earth's is in its orbit: 17.12
+  // degrees from upright, leaning 59 degrees of the way from sideways toward the
+  // viewer. It is lit from the upper left, so its rim greys, to 32 of 100 where
+  // it is turned furthest from the light, and the coastline thins toward the rim
+  // in five steps by depth, to 0.44 of its width in the step nearest the rim.
+  // The circle round it is as thick as that nearest step. The coastline is read
+  // from the curtain's markup, which holds it as data and never draws it, and its
+  // stroke gives the face its line width and colour. This script is the same on the
+  // phone (m.html) and the Mac board (index.html).
+  //
+  // The face is drawn twice over, by one drawing. The page draws it itself the
+  // moment this script runs, which puts the ball in the first paint that has the
+  // curtain, and goes on drawing it a frame at a time. Then a thread of its own, a
+  // worker that holds a second canvas over the first, draws the same face, so the
+  // globe keeps turning while the page's own thread is busy. When the worker says
+  // it has drawn, the page stops drawing; the worker's face is opaque inside the
+  // circle and hides the page's. A worker that is refused or fails is dropped, and
+  // the page goes on drawing the ball itself, so the ball is never a flat map. A
+  // phone that can draw on no canvas at all keeps the ring the sheet gives the
+  // globe. The worker's code is written here and handed to it as text, so the
+  // curtain still fetches nothing.
+  //
+  // It is drawn rather than filtered. A displacement filter over a strip of the
+  // map was tried first, and WebKit, the iPhone's engine, applies such a filter
+  // only to what is painted in the filtered box itself. The turning strip was
+  // drawn apart from that box, so on the iPhone it showed flat.
+  (() => {
+    const curtain = document.getElementById("loading");
+    const globe = curtain?.querySelector(".globe");
+    const coast = curtain?.querySelector(".coast");
+    const land = document.getElementById("land")?.getAttribute("d");
+    if (!curtain || !globe || !coast || !land) return;
+    // the page's own drawing, and the thread's: each with its canvas
+    let page = null, hear = null;
+    let face = null, worker = null, address = "";
+    // a thread that has drawn its first frame, one that was refused or failed (and is
+    // not asked again), and a phone with no canvas to draw on
+    let drawn = false, refused = false, blind = false;
+    const now = () => performance.timeOrigin + performance.now();
+    // the turn: one revolution in TURN_MS, going on from where it was, and stopped while
+    // a reading has failed (.down). its clock is kept here and handed on to the drawing
+    const TURN_MS = 5200;
+    let spun = 0, since = now(), going = !curtain.classList.contains("down");
+    const turned = () => going ? (spun + (now() - since) / TURN_MS) % 1 : spun;
+    const turn = () => ({ progress: turned(), duration: TURN_MS, running: going, at: now() });
+    const look = (canvas) => {
+      const ratio = devicePixelRatio || 1, style = getComputedStyle(coast);
+      return { side: Math.round(canvas.getBoundingClientRect().width * ratio),
+               stroke: (parseFloat(style.strokeWidth) || 1) * ratio, colour: style.stroke };
+    };
+    // a message to whoever is drawing: the thread, and the page while it has not been
+    // told the thread has drawn
+    const tell = (said) => {
+      worker?.postMessage(said);
+      if (hear && !drawn) hear(said);
+    };
+    // the page draws the ball now, on a canvas of its own: the first frame is drawn here
+    // and then, so the first paint that holds the curtain holds the ball
+    const paint = () => {
+      page = document.createElement("canvas");
+      page.className = "face";
+      globe.append(page);
+      // the face draws its own circle, so the sheet's comes off (.round) before the
+      // face is measured, and the face is the whole globe
+      globe.classList.add("round");
+      try {
+        hear = faceWorker(true);
+        hear({ canvas: page, land, look: look(page), turn: turn() });
+      } catch {
+        // nothing to draw on: the ring stays
+        blind = true;
+        unpaint();
+      }
+    };
+    // the page's drawing ends with its canvas: its turn stops, so no frame is asked for after
+    const unpaint = () => {
+      try { hear?.({ turn: { running: false, at: now() } }); } catch {}
+      hear = null;
+      page?.remove();
+      page = null;
+      globe.classList.remove("round");
+    };
+    // the thread takes over: a canvas of its own over the page's, handed to it with the
+    // coastline, how the face looks and where the turn is
+    const hand = () => {
+      face = document.createElement("canvas");
+      face.className = "face";
+      globe.append(face);
+      try {
+        const offscreen = face.transferControlToOffscreen();
+        address = URL.createObjectURL(new Blob(["(" + String(faceWorker) + ")()"], { type: "text/javascript" }));
+        worker = new Worker(address);
+        worker.onerror = fail;
+        // it says so once it has drawn a frame, and the page's own drawing rests
+        worker.onmessage = () => {
+          drawn = true;
+          hear?.({ turn: { running: false, at: now() } });
+        };
+        const first = { canvas: offscreen, land, look: look(face), turn: turn() };
+        worker.postMessage(first, [offscreen]);
+      } catch {
+        fail();
+      }
+    };
+    const unhand = () => {
+      worker?.terminate();
+      worker = null;
+      if (address) URL.revokeObjectURL(address);
+      address = "";
+      face?.remove();
+      face = null;
+      drawn = false;
+    };
+    // a thread that could not be drawn on is dropped for good, and the page goes on
+    // drawing the ball from where the turn is
+    const fail = () => {
+      refused = true;
+      unhand();
+      if (page && hear) hear({ look: look(page), turn: turn() });
+    };
+    const stop = () => {
+      unhand();
+      unpaint();
+    };
+    // the face is drawn while the globe is on screen: from here, again each time
+    // the curtain comes back (the board puts it up once more as the onboarding
+    // ends), at its new size when the window changes, and it ends with the curtain
+    const check = () => {
+      if (blind) return;
+      if (!curtain.isConnected || !globe.getBoundingClientRect().width) return stop();
+      if (!page) paint();
+      if (!page) return;
+      if (!worker && !refused && typeof OffscreenCanvas === "function" && typeof Worker === "function") hand();
+      else tell({ look: look(face || page) });
+    };
+    let connected = curtain.isConnected;
+    new MutationObserver(() => {
+      if (curtain.isConnected === connected) return;
+      connected = curtain.isConnected;
+      check();
+    }).observe(document.body, { childList: true });
+    new ResizeObserver(check).observe(globe);
+    // the stop and the red of a failed reading, and the turn again after it
+    new MutationObserver(() => {
+      const was = turned();
+      spun = was;
+      since = now();
+      going = !curtain.classList.contains("down");
+      if (page || face) tell({ look: look(face || page), turn: { running: going, at: since } });
+    }).observe(curtain, { attributes: true, attributeFilter: ["class"] });
+    check();
+
+    // the face's drawing: the thread's own, handed the canvas, the coastline, how the
+    // face looks and where the turn is, and drawing every frame itself from then on;
+    // and, called with here, the page's, which gets back the function that takes the
+    // same messages and draws on the page's own thread
+    function faceWorker(here){
+      const RAD = Math.PI / 180;
+      // the axis: TILT from upright, leaning LEAN of the way from sideways (to the
+      // right in the picture) toward the viewer
+      const TILT = 17.12 * RAD, LEAN = 59 * RAD;
+      // the rim's grey where it is darkest, out of 1, and the light it is turned
+      // away from: up, to the left and in front
+      const SHADE = 0.32;
+      const LIGHT = (() => { const n = Math.hypot(-0.45, 0.5, 0.74); return [-0.45 / n, 0.5 / n, 0.74 / n]; })();
+      // the coastline is drawn in BANDS bands by depth, each thinner the nearer the
+      // rim; the band nearest it is RIM of the line, and the circle is that wide too
+      const BANDS = 5;
+      const thinned = (band) => 0.3 + 0.7 * (band + 1) / BANDS;
+      const RIM = thinned(0);
+      let canvas = null, pen = null;
+      let shade = null;
+      let told = false;
+      let side = 0, stroke = 0, colour = "#000000";
+      // the coastline as rings of points on a ball of radius 1: x to the right, y up
+      // to the North Pole and z toward the viewer, where longitude 0 faces out
+      let rings = [];
+      // the tilt, which never changes: a turn by TILT about the level line across
+      // the picture that LEAN sets, which takes straight up to the axis
+      const tilt = (() => {
+        const kx = Math.sin(LEAN), kz = -Math.cos(LEAN), c = Math.cos(TILT), s = Math.sin(TILT), C = 1 - c;
+        return [c + kx * kx * C, -kz * s, kx * kz * C,
+                kz * s, c, -kx * s,
+                kz * kx * C, kx * s, c + kz * kz * C];
+      })();
+      // the turn: how far round it was at since, out of 1, and whether it goes on from there
+      let progress = 0, since = 0, duration = 5200, running = false, asked = false;
+      const turned = (time) => running ? (progress + (time - since) / duration) % 1 : progress;
+      // the land's path is one world of the flat map, 800 by 400 (x 0 at 180 degrees
+      // west, y 0 at the North Pole), in moves and lines; each of its shapes becomes
+      // a ring of points on the ball, a closed one ending where it began
+      function onBall(path) {
+        const tokens = path.match(/[MmLlZz]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
+        const flat = [];
+        let ring = null, x = 0, y = 0, x0 = 0, y0 = 0, relative = true;
+        for (let k = 0; k < tokens.length;){
+          const t = tokens[k];
+          if (t === "M" || t === "m"){
+            relative = t === "m";
+            x = (relative ? x : 0) + Number(tokens[k + 1]);
+            y = (relative ? y : 0) + Number(tokens[k + 2]);
+            k += 3;
+            x0 = x; y0 = y;
+            ring = [x, y];
+            flat.push(ring);
+          } else if (t === "Z" || t === "z"){
+            k++;
+            if (ring && ring.length > 2) ring.push(x0, y0);
+            x = x0; y = y0;
+          } else if (t === "L" || t === "l"){
+            k++;
+            relative = t === "l";
+          } else {
+            x = (relative ? x : 0) + Number(t);
+            y = (relative ? y : 0) + Number(tokens[k + 1]);
+            k += 2;
+            ring?.push(x, y);
+          }
+        }
+        return flat.filter(points => points.length > 2).map(points => {
+          const out = new Float32Array(points.length / 2 * 3);
+          for (let k = 0; k < points.length / 2; k++){
+            const lon = points[k * 2] / 800 * 2 * Math.PI - Math.PI, lat = Math.PI / 2 - points[k * 2 + 1] / 400 * Math.PI;
+            out[k * 3] = Math.cos(lat) * Math.sin(lon);
+            out[k * 3 + 1] = Math.sin(lat);
+            out[k * 3 + 2] = Math.cos(lat) * Math.cos(lon);
+          }
+          return out;
+        });
+      }
+      // the ball as it stands at this point of the turn, the tilt after the spin. it
+      // turns eastward, so the face toward the viewer moves left to right as the
+      // strip does, and at the strip's start it faces 90 degrees west, as the
+      // strip's middle does, so the longitude facing out on both is the same all the
+      // way round, to within the degree or so the tilt moves it
+      function standing(turn) {
+        const a = (90 + 360 * turn) * RAD, cs = Math.cos(a), ss = Math.sin(a), t = tilt;
+        return [t[0] * cs - t[2] * ss, t[1], t[0] * ss + t[2] * cs,
+                t[3] * cs - t[5] * ss, t[4], t[3] * ss + t[5] * cs,
+                t[6] * cs - t[8] * ss, t[7], t[6] * ss + t[8] * cs];
+      }
+      // the coastline as the ball shows it: every ring turned by m onto a circle of
+      // radius r about (c, c), the far half (z at or below 0) left out, a line crossing
+      // the rim cut where it meets it, and each piece put in the band of its depth
+      function shores(m, c, r) {
+        const paths = Array.from({ length: BANDS }, () => new Path2D());
+        const ends = new Float64Array(BANDS * 2).fill(NaN);
+        const piece = (ax, ay, az, bx, by, bz) => {
+          const x0 = c + r * ax, y0 = c - r * ay, x1 = c + r * bx, y1 = c - r * by;
+          const band = Math.min(BANDS - 1, Math.max(0, Math.floor((az + bz) / 2 * BANDS)));
+          const path = paths[band];
+          if (ends[band * 2] !== x0 || ends[band * 2 + 1] !== y0) path.moveTo(x0, y0);
+          path.lineTo(x1, y1);
+          ends[band * 2] = x1;
+          ends[band * 2 + 1] = y1;
+        };
+        for (const ring of rings){
+          let px = 0, py = 0, pz = -1;
+          for (let k = 0; k < ring.length; k += 3){
+            const x = ring[k], y = ring[k + 1], z = ring[k + 2];
+            const X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z;
+            if (k > 0 && (Z > 0 || pz > 0)){
+              if (Z > 0 && pz > 0) piece(px, py, pz, X, Y, Z);
+              else {
+                // where the line meets z = 0, put out onto the rim
+                const f = pz / (pz - Z);
+                let hx = px + (X - px) * f, hy = py + (Y - py) * f;
+                const n = Math.hypot(hx, hy) || 1;
+                hx /= n;
+                hy /= n;
+                if (Z > 0) piece(hx, hy, 0, X, Y, Z);
+                else piece(px, py, pz, hx, hy, 0);
+              }
+            }
+            px = X; py = Y; pz = Z;
+          }
+        }
+        return paths;
+      }
+      // the rim's grey: each spot of the ball as grey as it is turned away from the
+      // light, the lit middle left white so the coastline reads on white. drawn once
+      // for each size of the face and laid under the coastline every frame
+      function shaded(r) {
+        if (!(r > 0)) return null;
+        const wide = Math.ceil(r * 2) + 2, o = wide / 2;
+        const sheet = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(wide, wide)
+          : Object.assign(document.createElement("canvas"), { width: wide, height: wide });
+        const ink = sheet.getContext("2d");
+        if (!ink) return null;
+        const picture = ink.createImageData(wide, wide), data = picture.data;
+        for (let j = 0; j < wide; j++) for (let i = 0; i < wide; i++){
+          const nx = (i + 0.5 - o) / r, ny = -(j + 0.5 - o) / r, rr = nx * nx + ny * ny;
+          if (rr > 1.02) continue;
+          const nz = Math.sqrt(Math.max(0, 1 - rr));
+          const lit = Math.max(0, nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]);
+          data[(j * wide + i) * 4 + 3] = Math.round(255 * SHADE * Math.pow(Math.min(1, Math.max(0, (0.8 - lit) / 0.8)), 1.6));
+        }
+        ink.putImageData(picture, 0, 0);
+        return sheet;
+      }
+      function lay(look){
+        if (!canvas || look.side < 1) return;
+        if (look.side !== side || look.stroke !== stroke){
+          side = look.side;
+          stroke = look.stroke;
+          canvas.width = canvas.height = side;
+          shade = shaded(side / 2 - stroke * RIM);
+        }
+        colour = look.colour;
+      }
+      // one frame: the grey and the coastline inside the circle, then the circle.
+      // the grey stays grey when the coastline and the circle are red
+      function draw(){
+        if (!pen || side < 1) return;
+        const c = side / 2, ring = stroke * RIM, r = c - ring;
+        pen.clearRect(0, 0, side, side);
+        pen.save();
+        pen.beginPath();
+        pen.arc(c, c, r, 0, Math.PI * 2);
+        pen.clip();
+        // inside the circle the face is opaque white, so a face drawn over another hides it
+        pen.fillStyle = "#ffffff";
+        pen.fillRect(0, 0, side, side);
+        if (shade) pen.drawImage(shade, c - shade.width / 2, c - shade.height / 2);
+        pen.strokeStyle = colour;
+        pen.lineCap = "round";
+        pen.lineJoin = "round";
+        const paths = shores(standing(turned(performance.timeOrigin + performance.now())), c, r);
+        for (let band = 0; band < BANDS; band++){
+          pen.lineWidth = stroke * thinned(band);
+          pen.stroke(paths[band]);
+        }
+        pen.restore();
+        pen.beginPath();
+        pen.arc(c, c, c - ring / 2, 0, Math.PI * 2);
+        pen.lineWidth = ring;
+        pen.strokeStyle = colour;
+        pen.stroke();
+      }
+      function frame(){
+        asked = false;
+        draw();
+        if (running) ask();
+      }
+      function ask(){
+        if (asked) return;
+        asked = true;
+        requestAnimationFrame(frame);
+      }
+      function hear(said){
+        if (said.canvas && said.land){
+          canvas = said.canvas;
+          pen = canvas.getContext("2d");
+          // a canvas that cannot be drawn on: the page's drawing says so to the page, and
+          // the thread's as an error, which the page hears as the thread failing
+          if (!pen) throw new Error("the globe has no canvas to draw on");
+          rings = onBall(said.land);
+        }
+        if (said.turn){
+          // the first message says where the sheet's turn is; a change of state
+          // goes on from where this thread has it, so the face never jumps
+          progress = said.turn.progress ?? turned(said.turn.at);
+          duration = said.turn.duration ?? duration;
+          since = said.turn.at;
+          running = said.turn.running;
+        }
+        if (said.look) lay(said.look);
+        draw();
+        // the thread says once that it has drawn a frame, so the page can leave it to it
+        if (!here && !told && pen && side > 0){
+          told = true;
+          postMessage("drawn");
+        }
+        if (running) ask();
+      }
+      if (here) return hear;
+      onmessage = (event) => hear(event.data);
+    }
+  })();
+</script>
 <main>
   <p id="words"></p>
   <pre id="code" hidden></pre>
