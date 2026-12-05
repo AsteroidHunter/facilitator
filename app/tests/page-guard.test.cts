@@ -63,6 +63,7 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
   const ctx = vm.createContext({ window: win, document: doc, navigator: win.navigator, URL,
     addEventListener: win.addEventListener.bind(win), Date, setTimeout, clearTimeout, setInterval, clearInterval,
     FOCUS: true, boardKeysLive: () => state === 'board', boardResponseCard: () => false,
+    projOpen: () => false, pinMenuId: null,
     projectReady: true, draft: false, activeProject: 'one', selectedId: null, lastState: {}, LOCKED: false,
     newCard: () => calls.push('create'), createCard: () => calls.push('create'),
     homeOpen: state === 'home', phoneDeveloperMode: false,
@@ -113,9 +114,10 @@ for (const surface of ['Mac', 'narrow Mac', 'phone']) {
             const e = f.send(field, { key: shiftKey ? 'T' : 't', code: 'KeyT', metaKey: true, shiftKey });
             assert.equal(e.defaultPrevented, true, `${kind}/${stop}/${shiftKey}`);
           }
-          // the phone's card list hands Command + T to the card, as the board does
+          // the phone's card list hands Command + T to the card, as the board does; Command + Shift + T
+          // only keeps the browser's new tab away, it makes no card
           const creates = !stop && (state === 'board' || (phone && state === 'drawer'));
-          if (creates) assert.equal(f.calls.filter(x => x === 'create').length, 2);
+          if (creates) assert.equal(f.calls.filter(x => x === 'create').length, 1);
           if (!creates && (stop || ['home', 'settings', 'drawer'].includes(state))) assert.deepEqual(f.calls, []);
         }
       }
