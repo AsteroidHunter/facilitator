@@ -64,6 +64,11 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .pg{min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:16px 0; font-family:var(--sf)}
 /* the logo, card, button and link stand as one block in the middle of every screen, phone included (dvh = the part Safari shows), as far from the top as from the foot;
    only a screen too short for the block scrolls, with the same 16px at both ends */
+/* the group is laid out at its own size (432 wide, 372.33 on a phone) inside .grp and drawn at the scale the script gives it (--k), so every part, gap and line break
+   stays as designed; .fit takes the scaled size so the centering above keeps working. Text is drawn at the scaled size, not stretched as a picture. */
+.fit{flex:none; position:relative}
+.grp{display:flex; flex-direction:column; align-items:center; width:432px; transform-origin:0 0}
+.fit.on .grp{position:absolute; left:0; top:0; transform:scale(var(--k, 1))}
 .ident{display:flex; align-items:center; gap:12px; margin:0 0 30px; flex:none}
 .ident img{display:block; width:56px; height:56px; image-rendering:auto}
 .ident b{display:block; font:700 24px/1.1 var(--sf); letter-spacing:-.01em}
@@ -229,9 +234,10 @@ body.solo .veil{position:fixed}
   .ident b{font-size:21px}
   .ident .ver{font-size:10px}
   .card{--r:11.82px; --tsz:23.4036px; --rsz:18.4195px; --box:27.58px; --glyph:11.81px; --cross:9.8px; --padx:12.81px; --extra:8.86px; --rlh:28.985px; --toptitle:46.3px; --gap1:23.2px; --foot:1px; --pmb:8.865px; --limb:1.97px; --ulpl:21.67px; --typh:45px; --bty:3.96px; --clip:16.73px}
-  .card{--cw:min(372.33px, calc(100vw - 17px)); --chh:758.47px; --x1:4px; --x2:36.23px; --x3:70.5px; --x4:106.09px; --x5:5.3px; --x6:32.88px}
+  .grp{width:372.33px}
+  .card{--cw:372.33px; --chh:758.47px; --x1:4px; --x2:36.23px; --x3:70.5px; --x4:106.09px; --x5:5.3px; --x6:32.88px}
   .cta-wrap, .gh{--cg:22.34px}
-  .cta{--bw:min(297.86px, calc(100vw - 44px)); --bh:44.68px; --bt:16.98px}
+  .cta{--bw:297.86px; --bh:44.68px; --bt:16.98px}
 }
 
 .card .rep{overscroll-behavior:auto}
@@ -240,7 +246,7 @@ body.solo .veil{position:fixed}
 </head>
 <body class="solo">
 <div id="design" class="design-in">
-        <div class="pg">
+        <div class="pg"><div class="fit" id="fit"><div class="grp" id="grp">
           <div class="ident"><img alt="" src="logo.png"><span class="cp"><b>Facilitator</b><span class="ver" id="ver">v0.5.308</span></span></div>
           <div class="card notype" id="card">
             <div class="bar" aria-hidden="true">
@@ -273,7 +279,7 @@ body.solo .veil{position:fixed}
             </button>
           </div>
           <div class="gh"><a class="lnk" href="https://github.com/AsteroidHunter/facilitator" target="_blank" rel="noopener"><span class="mono">github</span><svg class="go" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 9.5 9.5 2.5M3.5 2.5h6v6"/></svg></a></div>
-        </div>
+        </div></div></div>
         <div class="veil" id="veil" aria-hidden="true">
           <div class="qn-glass pop" id="pop" role="alertdialog" aria-modal="true" aria-labelledby="pop-title" tabindex="-1"></div>
         </div>
@@ -360,9 +366,25 @@ body.solo .veil{position:fixed}
     card.style.setProperty("--ch", hgt + "px");
     rep.scrollTop = 0; bands();
     const inph = $("#inph"); inph.style.removeProperty("margin-top");
+    scaleGroup();
     const rr = rep.getBoundingClientRect(), sc = rr.height / rep.offsetHeight || 1;
     const top = (inph.getBoundingClientRect().top - rr.top) / sc, need = rep.clientHeight - top;
     if (need > 0) inph.style.marginTop = (parseFloat(getComputedStyle(inph).marginTop) + need + 4) + "px";
+  }
+  /* the group's scale: a laptop or desktop window shows it about 85 percent of the visible height (never below its own size, never past 90 percent of the width);
+     a phone shows the card with 5 percent of the width clear at each side, and smaller if the group would not fit the visible height */
+  const fit = $("#fit"), grp = $("#grp");
+  function scaleGroup() {
+    const gw = grp.offsetWidth, gh = grp.offsetHeight;
+    const vw = document.documentElement.clientWidth || innerWidth, vh = innerHeight;
+    const phone = window.matchMedia && matchMedia("(max-width:699.98px)").matches;
+    let k;
+    if (phone) k = Math.min(0.9 * vw / gw, (vh - 32) / gh);
+    else k = Math.max(1, Math.min(0.85 * vh / gh, 0.9 * vw / gw));
+    if (!(k > 0)) k = 1;
+    grp.style.setProperty("--k", k);
+    fit.style.width = gw * k + "px"; fit.style.height = gh * k + "px";
+    fit.classList.add("on");
   }
   function bands() {
     const fade = 36, up = Math.min(Math.max(0, Math.round(rep.scrollTop)), fade);
@@ -388,7 +410,7 @@ body.solo .veil{position:fixed}
   fixHeight();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(fixHeight);
   window.addEventListener("load", fixHeight);
-  window.addEventListener("resize", refix);
+  window.addEventListener("resize", () => { scaleGroup(); refix(); });
 
   /* a press: a known Mac starts its download ("Downloading ..."); anything else opens the pop-up */
   const LABEL = $(".cta .t").textContent;
