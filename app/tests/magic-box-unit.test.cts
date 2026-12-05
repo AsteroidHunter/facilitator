@@ -4323,11 +4323,11 @@ test("on the Mac a page glides, and its frame is held at the size it was drawn a
   glides[0].onfinish!();
   assert.deepEqual(held(), { flex: "", width: "", height: "" }, "let go as it lands, where it is that size already");
   assert.ok(!MB.move && !MB.el.classList.contains("moving"));
-  // going back: held at the expanded size, gone by .6, in from no earlier than .88
+  // going back: held at the expanded size, whole to .6 and gone by .75, in from no earlier than .88
   fades.length = 0; timers.length = 0;
   ctx.magicSmall();
   assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" });
-  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }]);
+  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0, offset: 0.75 }, { opacity: 0 }]);
   await tick();
   glides[1].currentTime = 200;
   timers[0].fn();
@@ -4345,7 +4345,7 @@ test("on the Mac a page glides, and its frame is held at the size it was drawn a
   ctx.magicSmall();
   assert.ok(glides[2].cancelled);
   assert.equal(held().flex, "none", "never let go while it shows");
-  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0.5 }, { opacity: 0, offset: 0.6 }, { opacity: 0 }], "out from where it was");
+  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0.5 }, { opacity: 0.5, offset: 0.6 }, { opacity: 0, offset: 0.75 }, { opacity: 0 }], "out from where it was");
   // and in the gap (unseen) the swap runs at once
   ctx.getComputedStyle = (el: unknown) => el === body ? { width: "1076px", height: "680px", opacity: "0" } : { ...MB.el.style, opacity: "1", display: "none", borderLeftWidth: "0px", borderRightWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" };
   fades.length = 0;
@@ -4370,7 +4370,7 @@ test("on the Mac a page glides, and its frame is held at the size it was drawn a
   body.querySelector = () => null;
   const glided = glides.length;
   const words: Move[] = [];
-  MB.el.animate = (keys, opts) => { const a = move(keys, opts); words.push(a); return a; };
+  MB.el.animate = (keys, opts) => { const a = move(keys, opts as Move["opts"]); words.push(a); return a; };
   ctx.magicBig(null);
   assert.equal(glides.length, glided, "words are laid out again at every size, not glided");
   assert.ok(JSON.stringify(words[0].keys).includes("width"), "by their own left, top, width and height");
