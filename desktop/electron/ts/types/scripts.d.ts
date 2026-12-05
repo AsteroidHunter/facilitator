@@ -269,3 +269,7 @@ interface ReleaseJob {
   updateFile: string;
   pubDate: string;
 }
+
+// scripts/start-check.mjs: what a start of the signed app came to
+interface StartResult { ok: boolean; said: string; visible?: boolean; status?: string; stderr?: string }
+interface StartAsked { exe: string; seconds?: number; quitSeconds?: number; tmp?: string }

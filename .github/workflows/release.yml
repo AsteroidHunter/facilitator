@@ -16,7 +16,11 @@ name: release
 #                    download (app/app_download.py) looks for by version. Before
 #                    anything is drafted, .github/scripts/release_images.py stops the run
 #                    when a listed kind lacks either of its two images; the signed Intel app is
-#                    checked on an Intel runner; and the second approval, before the
+#                    checked on an Intel runner; both signed apps are opened once as a test
+#                    run on a scratch profile and the run stops if one crashes or never
+#                    makes its window (start-check.mts), and release.mts stops a release whose
+#                    bundled update address is not the one its update file is published at;
+#                    and the second approval, before the
 #                    four files the installed apps read to update themselves are
 #                    replaced on the pre-release tagged `updates` (job `feed`), which
 #                    is the step that makes installed apps update. Publishing the
@@ -261,6 +265,12 @@ jobs:
           [ -f "$RUNNER_TEMP/keychains-before" ] && security list-keychains -d user -s $(cat "$RUNNER_TEMP/keychains-before") || true
           rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/keychains-before"
 
+      - name: Open the signed Apple silicon app once (start check)
+        # The same signed, stapled app the zip and the disk image are made from, started as a
+        # test run on a scratch profile (desktop/electron/scripts/start-check.mts). Stops the run,
+        # before anything is drafted, when it exits, prints an uncaught error or never makes its window
+        run: node desktop/electron/scripts/start-check.mjs --app "$PWD/desktop/electron/out/dist-arm64/Facilitator.app"
+
       - name: Gather the files
         id: gather
         run: |
@@ -377,6 +387,20 @@ jobs:
           spctl --assess --type execute --verbose=4 "$app"
           xcrun stapler validate "$app"
           "$app/Contents/Resources/python/bin/python3.14" -I -c "import uvicorn, starlette, anyio, cryptography.hazmat.primitives.asymmetric.ec, http_ece, dateutil.rrule, ssl, sqlite3; print('imports ok')"
+
+      - name: Read the pinned Node release
+        id: pin
+        run: python3 -I -c 'import json; print("version=" + json.load(open("app/agent_operator/node.json"))["version"])' >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.pin.outputs.version }}
+          package-manager-cache: false
+
+      - name: Open the signed Intel app once (start check)
+        # as the Apple silicon one is in `sign`, on this Intel runner
+        run: node desktop/electron/scripts/start-check.mjs --app "$PWD/check/Facilitator.app"
 
   feed:
     # Real releases only: this job replaces what installed apps read. It waits for
