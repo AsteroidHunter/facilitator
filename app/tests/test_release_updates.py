@@ -69,9 +69,9 @@ class FakeGitHub:
             return None
         return {**self.flags, "assets": [{"id": i, "name": a[0]} for i, a in self.assets.items()]}
 
-    def create(self, target):
+    def create(self):
         self.log.append("create")
-        self.created = target
+        self.created = True
         self.exists = True
 
     def upload(self, path):
@@ -125,7 +125,7 @@ class Replace(unittest.TestCase):
 
     def go(self, hub, folder, event="push"):
         with contextlib.redirect_stdout(io.StringIO()):
-            ru.run(REPO, str(folder), str(folder / "SHA256SUMS"), ZIPS, FEEDS, "abc123", hub=hub, event=event,
+            ru.run(REPO, str(folder), str(folder / "SHA256SUMS"), ZIPS, FEEDS, hub=hub, event=event,
                    sleep=lambda seconds: None)
 
     def installed(self, hub, version):
@@ -156,11 +156,23 @@ class Replace(unittest.TestCase):
         self.assertLess(last_zip_check, first_feed)
         self.assertLess(log.index(f"rename {ru.temporary(ZIPS[0])} -> {ZIPS[0]}"), first_feed)
 
+    def test_no_commit_is_named_when_the_pre_release_is_made(self):
+        sent = []
+
+        class Recording(ru.Hub):
+            def _run(self, *args, check=True):
+                sent.append(args)
+
+        Recording(REPO).create()
+        self.assertEqual(len(sent), 1)
+        self.assertNotIn("target_commitish", " ".join(sent[0]))
+        self.assertIn("tag_name=updates", sent[0])
+
     def test_first_release_makes_the_pre_release_once(self):
         hub = FakeGitHub(exists=False)
         # the stand-in's release exists once created
         self.go(hub, self.build("1.0.0"))
-        self.assertEqual(hub.created, "abc123")
+        self.assertTrue(hub.created)
         self.assertEqual(hub.log.count("create"), 1)
         self.assertEqual(sorted(a[0] for a in hub.assets.values()), sorted(ZIPS + FEEDS))
 
