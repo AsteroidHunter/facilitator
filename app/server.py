@@ -8473,6 +8473,10 @@ def _green_shown(b: dict) -> bool:
 
 GREEN_SLEPT = 5.0   # seconds the wall clock may run ahead of the lane's clock between two looks before the Mac slept
 _green_clocks: tuple | None = None   # (wall clock, lane clock) at _green_track's last look, this run only
+# the cards whose claim the last run held, which this run's start lets go while
+# the agent's turn on them carries on: each keeps its total while its messages
+# wait, until it turns green again (_green_track). This run only
+_green_let_go: set[str] = set()
 
 
 def _green_held(b: dict) -> bool:
@@ -8574,10 +8578,10 @@ def _green_track(now: float | None = None) -> bool:
     moves the start back by the total). A card shown green with no green_ts is
     stamped now; one that is not green has its stretch closed into green_sum
     (_stretch_close) and, while its lane's flags count, the total goes back to
-    zero: the next stretch of work starts from zero. A card that is green only for workers a dropped
-    network stopped (_green_held) stays green with its stretch closed and
-    green_held set to when, so its clock stands still until it is carried on.
-    A card held for a handoff (_green_paused) is held the same way and is
+    zero: the next stretch of work starts from zero. A card that is green only
+    for workers a dropped network stopped (_green_held) stays green with its
+    stretch closed and green_held set to when, so its clock stands still until
+    it is carried on. A card held for a handoff (_green_paused) is held the same way and is
     stamped green_paused too, when the pause began, which the pages draw it by.
     A Mac that slept moves every open stamp forward
     by the sleep first (_green_slept), so the sleep is never counted. Green is
@@ -8597,6 +8601,7 @@ def _green_track(now: float | None = None) -> bool:
             if not b.get("green_ts"):
                 b["green_ts"] = now
                 moved = True
+            _green_let_go.discard(b["id"])
             continue
         if "green_ts" in b:
             _stretch_close(b, now)
@@ -8616,11 +8621,12 @@ def _green_track(now: float | None = None) -> bool:
                 moved = True
             if b.pop("green_paused", None) is not None:
                 moved = True
-            # the card's work has ended: its total starts over, once its lane's
-            # flags count and no message of the person's waits on it, so a lane
-            # not yet heard from after a board start, and a claim a start let go
-            # of, never end the stretch a card is still working
-            if b.get("green_sum") and not _waiting(b) and _lane_flags_live(b.get("project", "facilitator")):
+            # the card's work has ended: its total starts over once its lane's
+            # flags count, so a lane gone quiet never ends a stretch its work
+            # still runs, nor does a claim the board's start let go of while
+            # the messages it held wait (_green_let_go)
+            kept = b["id"] in _green_let_go and _waiting(b)
+            if b.get("green_sum") and not kept and _lane_flags_live(b.get("project", "facilitator")):
                 b["green_sum"] = 0.0
                 if "green_srv" in b:
                     b["green_base"] = -b["green_srv"]
@@ -8665,9 +8671,9 @@ def _green_since(b: dict) -> float:
     """What the pages count a card's green time from (greenTs): the card's
     green_ts less its total, green_sum, so the clock shows the time this stretch
     of work has run, a handoff's phases added up and the pauses left out; when
-    the card stops being green the total goes back to zero (_green_track). A card held
-    for the internet (green_held) counts to the moment it was held, which the
-    reading sends as greenStop, so its clock stands still. An Omni
+    the card stops being green the total goes back to zero (_green_track). A
+    card held for the internet (green_held) counts to the moment it was held,
+    which the reading sends as greenStop, so its clock stands still. An Omni
     ticket keeps its per-request clock instead: its current request's own
     stretch start less the time that request worked before (an agent said, with
     as=same, that the person's go carries the request on), and with no such
@@ -10466,11 +10472,11 @@ def _phone_box(b: dict) -> dict:
         "bg": _flag_live(b), "state": _shown(b),
         # when the card turned green, 0 while it is not: the pages show the time
         # since it, in place of the spinner, after the spinner's first two minutes.
-        # It reads as much earlier as the card has worked before, so the clock
-        # shows the time worked in all (an Omni ticket's, its current request's
-        # alone: _green_since). greenStop is when the card was held, 0 while it
-        # is not: green only for workers a dropped network stopped, the faces
-        # count to that moment and show the same total standing still.
+        # It reads as much earlier as the card's current stretch of work ran
+        # before, so the clock shows that stretch's time (an Omni ticket's, its
+        # current request's alone: _green_since). greenStop is when the card was
+        # held, 0 while it is not: green only for workers a dropped network
+        # stopped, the faces count to that moment and show the same total standing still.
         # greenPaused is when the card was paused for a handoff (its workers
         # stopped, the new conversation not yet on them), 0 while it is not:
         # its green stands still too, and the pages draw it paused
@@ -10864,8 +10870,8 @@ def _ui_state() -> dict:
                 # flags above so the page never has to reconcile them
                 "state": _shown(b),
                 # when the card turned green, 0 while it is not (_green_track),
-                # read earlier by the time the card has worked before, so the
-                # clock shows the time worked in all (_green_since); greenStop is
+                # read earlier by the time its current stretch of work ran before,
+                # so the clock shows that stretch's time (_green_since); greenStop is
                 # the moment it was held for the internet or for a handoff, 0
                 # while it is not; greenPaused the moment a handoff paused it
                 "greenTs": _green_since(b), "greenStop": b.get("green_held", 0),
@@ -27704,6 +27710,8 @@ def main() -> None:
         with _lock:
             # the reminder history opened, and filled once with what came before it
             _history_start()
+            # the agent's turn on a card a claim held carries on (_green_let_go)
+            _green_let_go.update(bid for bid in _state["busy"].values() if bid)
             _state["busy"] = {lane: None for lane in LANES}  # a restart never resumes mid-claim
             _state["claimed"] = {lane: [] for lane in LANES}
             _state["ack"] = {lane: None for lane in LANES}   # and no token outlives it

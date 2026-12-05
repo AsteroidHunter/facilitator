@@ -329,6 +329,8 @@ class GreenTime(unittest.TestCase):
         back, every claim let go, and saved."""
         S._load()
         with S._lock:
+            S._green_let_go.clear()
+            S._green_let_go.update(bid for bid in S._state["busy"].values() if bid)
             S._state["busy"] = {lane: None for lane in S.LANES}
             S._state["claimed"] = {lane: [] for lane in S.LANES}
             S._state["ack"] = {lane: None for lane in S.LANES}
@@ -423,6 +425,8 @@ class GreenTotal(unittest.TestCase):
         self.waiting, self.paused = [], []
         S._load()
         with S._lock:
+            S._green_let_go.clear()
+            S._green_let_go.update(bid for bid in S._state["busy"].values() if bid)
             S._state["busy"] = {lane: None for lane in S.LANES}
             S._state["claimed"] = {lane: [] for lane in S.LANES}
             S._state["ack"] = {lane: None for lane in S.LANES}
@@ -997,7 +1001,7 @@ class GreenTotal(unittest.TestCase):
         self.tick(1)
         self.assertIsNone(self.total("m1"))
 
-    def test_the_bin_keeps_the_stretch_and_a_card_brought_back_carries_on(self):
+    def test_the_bin_keeps_the_stretch_and_a_card_brought_back_after_its_work_ended_starts_from_zero(self):
         self.live("m1")
         self.tick(30)
         self.assertEqual(self.page("POST", "/bin", "box=m1")[0], 200)
@@ -1108,6 +1112,36 @@ class GreenTotal(unittest.TestCase):
         self.live("m1")
         self.tick(5)
         self.assertEqual(self.total("m1"), 15.0)
+
+    def test_work_that_ends_while_a_message_waits_starts_the_next_stretch_from_zero(self):
+        """A message written while the work runs and still unanswered when it ends: the card has
+        come back all the same, so the turn on that message reads from zero."""
+        self.live("m1")
+        self.tick(30)
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"And the phone too.")[0], 200)
+        self.live()
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.assertEqual(self.kept("m1"), 0.0, "the ended work stayed in the total while a message waited")
+        self.claim("m1")
+        self.tick(2)
+        self.assertEqual(self.total("m1"), 2.0)
+
+    def test_a_claim_the_start_let_go_keeps_its_stretch_only_until_the_card_is_green_again(self):
+        self.claim("m1")
+        self.tick(10)
+        self.restart(down=120)
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.assertEqual(self.kept("m1"), 10.0, "the start let the claim go and ended the turn's stretch")
+        self.claim("m1")
+        self.tick(1)
+        self.assertEqual(self.total("m1"), 11.0)
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"One more thing.")[0], 200)
+        self.reply("m1")               # the newer message still waits: the card has come back
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.assertEqual(self.kept("m1"), 0.0, "a message left waiting kept the total past the restart's claim")
 
 
 if __name__ == "__main__":
