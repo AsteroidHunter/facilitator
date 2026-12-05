@@ -817,7 +817,8 @@ function run() {
       dontAsk = !!(next && next.dontAsk);
     } else {
       const { dialog }: typeof import("electron") = require("electron");
-      if (boardWindow && boardWindow.alive() && !win()!.isVisible()) boardWindow.reopen("quit");
+      // a window see-through while it leaves full screen to close (board-window.js) is put up as a hidden one is
+      if (boardWindow && boardWindow.alive() && (!win()!.isVisible() || win()!.getOpacity() < 1)) boardWindow.reopen("quit");
       const options: Electron.MessageBoxOptions = { type: "question", message: words.message, detail: words.detail, buttons: words.buttons,
                         defaultId: 1, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
                         checkboxChecked: false };
