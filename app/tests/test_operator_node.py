@@ -727,8 +727,9 @@ class Pairing(unittest.TestCase):
     def test_the_bundle_holds_every_module_lanes_imports_the_pin_and_the_package_files(self):
         got = set(operator_link.OPERATOR_FILES)
         want = {"app/agent_operator/" + n for n in (
-            "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
-            "door.py", "steps.py", "explain.py", "explain-prompt.txt", "stream-prompt.txt", "handoff-instructions.md", "node.json",
+            "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "coauthor.py", "lanes.py",
+            "fetch.py", "door.py", "steps.py", "explain.py", "explain-prompt.txt", "stream-prompt.txt",
+            "handoff-instructions.md", "node.json",
             "agents/claude/package.json", "agents/claude/package-lock.json", "agents/codex/package.json",
             "agents/codex/package-lock.json", "pair.py", "update.py")} | {"app/agent_names.py"}
         self.assertEqual(got, want)

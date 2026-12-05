@@ -69,6 +69,9 @@ interface BoxParts {
   picture: HTMLImageElement | null;
   rides: HTMLElement[];
   cast?: HTMLElement | null;
+  // the cover that draws the box's strength on the way, where the box is whole (boxGlide): the
+  // Mac's, none on the phone
+  veil?: HTMLElement | null;
 }
 // a magic box as it is drawn on the screen (boxSeen): its inside's rectangle (within its
 // edge line), the radius of that inside's corners in its own pixels, its outline (its
@@ -649,6 +652,8 @@ interface MagicHooks {
   back?: () => void;
   create?: () => void;
   escape?: () => void;
+  // the page shown has drawn itself at a new size, its window's width and height (the Mac's)
+  drawn?: (width: number, height: number) => void;
   key?: (key: ScrollKey) => void;
   heard?: (tall: number, width: number) => void;
   pageHeight?: (width: number) => number;

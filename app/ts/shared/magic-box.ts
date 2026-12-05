@@ -175,6 +175,11 @@
     "if (h > 0 && h !== say.h) { say.h = h; parent.postMessage(W + ' ' + h, '*'); } };" +
     "addEventListener('load', () => { say(); if (window.ResizeObserver) new ResizeObserver(say).observe(document.body); });" +
     "document.addEventListener('load', say, true);";
+  // the page says it has drawn itself at a new size: the frame after its window is resized, the
+  // word, " drawn " and its window's width and height ("500x400"). the Mac's box holds a page at
+  // its old size while it fades and lays it out at its new one unseen, and shows it once this is said
+  const PAGE_DRAWN = "addEventListener('resize', () => requestAnimationFrame(() => setTimeout(() =>" +
+    " parent.postMessage(W + ' drawn ' + innerWidth + 'x' + innerHeight, '*'))));";
   // control+option+left typed in the page never reaches the board, since a
   // sealed frame keeps its keys to itself, so the page says it to the board:
   // the word, a space and "back". It stands ahead of the agent's own script, in
@@ -754,7 +759,7 @@ addEventListener('load', () => setTimeout(() => {
   // kit (BASE for every page, PAGE_KIT for its storage, fields and copying)
   function pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean, options?: MagicPageOptions) {
     const W = JSON.stringify(String(word)).replace(/</g, "\\u003c");
-    const told = PAGE_HUSH + PAGE_PLAYING + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL : "");
+    const told = PAGE_HUSH + PAGE_PLAYING + (sized ? PAGE_BACK + PAGE_CREATE + PAGE_ESCAPE + PAGE_HEIGHT + PAGE_SCROLL + PAGE_DRAWN : tall ? PAGE_HEIGHT + PAGE_ESCAPE + PAGE_TRAIL : "");
     const hello = word ? '<script>addEventListener("load", () => parent.postMessage(' + W + ', "*"))' +
       (told ? ';(() => { const W = ' + W + '; ' + told + ' })()' : "") + (widget ? ";" + WIDGET : "") + '</script>' : "";
     const kept = options && options.store && typeof options.store === "object" ? options.store : {};

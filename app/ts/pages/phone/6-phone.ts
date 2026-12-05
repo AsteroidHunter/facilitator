@@ -6737,12 +6737,10 @@ function syncDock(obstructed: boolean | undefined, lifting: boolean, inset: numb
   placeDock();
 }
 function placeDock(){
-  // the band is the row's height, its foot twice over and the page's own foot, read once
-  // (the row steps down by half the page's foot less the card's 1px, so the foot twice over is
-  // what it is there plus the page's foot less that 1px)
+  // the band is the bed's own band (the row, its room over and under it) and the page's own foot, read once
   if (!dockBand){
     const foot = parseFloat(getComputedStyle(page).bottom) || 0;
-    dockBand = dockEl.offsetHeight + 2 * (parseFloat(getComputedStyle(dockEl).bottom) || 0) + (foot - 1) + foot;
+    dockBand = document.getElementById("dockbed")!.offsetHeight + foot;
   }
   const rise = dockAway && dockHidden ? Math.max(0, Math.round(dockInset - dockBand)) : 0;
   if (rise === dockRise) return;
