@@ -179,13 +179,16 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "95"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "96"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on, and asks it to move a
                                 # worker from operator_link.WORKER_MOVE_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
 ASKS_MAX = 8                   # questions one poll may bring
 WORKER_OP = "worker-card"      # the board's question to move a running worker to another card (operator_link.WORKER_OP)
+STREAM_OP = "stream-line"      # the board's question for the stream's sentence (operator_link.STREAM_OP): answered later
+LATE = []                      # answers made after the poll that brought their question, sent with the next poll
+LATE_LOCK = threading.Lock()
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 5 * 1024 * 1024      # bytes in one file of the log (the board's cap, LOG_MAX_BYTES in server.py) before the day's next file is started
@@ -688,7 +691,7 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
                 trouble("no operator key to read yet; trying again")
                 continue
         target = "/operator/poll" if mac else "/remote/link"
-        body = {"answers": answers, "version": VERSION}
+        body = {"answers": answers + take_late(), "version": VERSION}
         if mac and lanes is not None:
             # a pin a pull moved while this ran is downloaded ahead too; how the copies downloaded ahead for
             # the agents stand, which the board's pages cover the board for; while they download, polls are
@@ -778,11 +781,44 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
     return 0
 
 
+def take_late():
+    """The answers of questions that took longer than their poll (the stream's sentence), each sent once."""
+    with LATE_LOCK:
+        got, LATE[:] = list(LATE), []
+    return got
+
+
+def answer_stream(ask, lanes):
+    """The board's question for the stream's sentence: one call of Claude Code runs on a thread of its own, so
+    the poll goes on, and its answer ({id, answer: {text}}, or {id, error}) is sent with a later poll (take_late).
+    None now, or an error at once for a question that is not well formed."""
+    qid, args = ask.get("id"), ask.get("args")
+    if not isinstance(qid, str):
+        return None
+    if lanes is None or not isinstance(args, list) or len(args) != 1 or not isinstance(args[0], str):
+        return {"id": qid, "error": "the operator does not answer that"}
+
+    def run():
+        try:
+            text = lanes.stream_line(args[0])
+        except Exception:
+            text = None
+        found = {"id": qid, "answer": {"text": text}} if isinstance(text, str) else {
+            "id": qid, "error": "the stream's sentence could not be written"}
+        with LATE_LOCK:
+            LATE.append(found)
+
+    threading.Thread(target=run, name="stream-line", daemon=True).start()
+    return None
+
+
 def answer_ask(ask, lanes):
     """One question from the board, answered ({id, answer} or {id, error}, None for one with no id): a worker's
     move (an agent's call to /worker-card/move, which the board puts to the operator of the lane's machine) goes
     to the lanes, which hold the record of which card each worker is for, and any other question is the
     folders'."""
+    if isinstance(ask, dict) and ask.get("op") == STREAM_OP:
+        return answer_stream(ask, lanes)
     if not (isinstance(ask, dict) and ask.get("op") == WORKER_OP):
         return answer(ask)
     qid, args = ask.get("id"), ask.get("args")
