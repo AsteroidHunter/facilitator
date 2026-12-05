@@ -117,38 +117,50 @@ class Records(unittest.TestCase):
         self.assertEqual(files["app/agent_operator/update.py"][1], 0o700)
         self.assertIn(operator_link.UPDATER, operator_link.OPERATOR_FILES)
 
+    def operator_folder(self) -> Path:
+        """The bundle as a server holds it: laid out by the setup program's own put_skill,
+        the operator's files flat in ~/.facilitator/operator with agent_names.py beside
+        them, and every other file in the skill's folder, where the operator never looks."""
+        home = Path(tempfile.mkdtemp(prefix="operator-link-bundle-")).resolve()
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        said = {"server": "lab", "name": "lab", "files": operator_link.bundle(CLONE), "agents": None}
+        PAIR.put_skill(home, said, "http://127.0.0.1:1")
+        return home / "operator"
 
-    def test_every_module_the_operator_imports_is_in_the_bundle(self):
-        """A server gets only the bundle's files, so a module the operator's files import from
-        this checkout and the bundle lacks stops the operator there at its first import."""
+    def test_every_module_the_operator_imports_is_in_its_folder_on_a_server(self):
+        """Every module a file of the operator's folder imports, at its top or inside a function,
+        is the standard library's or one of that folder's own files: one of this checkout's it
+        lacks (a new file beside lanes.py, or the board's own, as streams.py is) stops the
+        operator there, and so does one installed only on a Mac."""
         import ast
-        files = operator_link.bundle(CLONE)
-        local = {p.stem for d in ("app/agent_operator", "app") for p in (CLONE / d).glob("*.py")}
+        folder = self.operator_folder()
+        own = {p.stem for p in folder.glob("*.py")}
+        checkout = {p.stem for d in ("app/agent_operator", "app") for p in (CLONE / d).glob("*.py")}
+        standard = getattr(sys, "stdlib_module_names", frozenset())     # python 3.10 and later
         missing = set()
-        for rel in files:
-            if not (rel.startswith("app/agent_operator/") and rel.endswith(".py")):
-                continue
-            for node in ast.walk(ast.parse(files[rel][0])):
-                names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
-                    [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else []
-                for name in names:
-                    top = name.split(".")[0]
-                    if top in local and not any(r in files for r in (
-                            "app/agent_operator/" + top + ".py", "app/" + top + ".py")):
-                        missing.add(top + " (imported by " + rel + ")")
-        self.assertFalse(missing, "imported but not in the bundle: " + ", ".join(sorted(missing)))
+        for path in sorted(folder.glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    tops = [a.name.split(".")[0] for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    tops = [node.module.split(".")[0]]
+                else:
+                    continue
+                for top in tops:
+                    if top not in own and (top in checkout or (standard and top not in standard)):
+                        missing.add("%s (imported by %s)" % (top, path.name))
+        self.assertFalse(missing, "not in the operator's folder on a server: " + ", ".join(sorted(missing)))
 
-    def test_an_operator_started_from_the_bundle_alone_imports(self):
+    def test_every_module_of_the_operator_s_folder_on_a_server_imports_from_it_alone(self):
         import subprocess
-        with tempfile.TemporaryDirectory() as tmp:
-            for rel, (text, _mode) in operator_link.bundle(CLONE).items():
-                path = Path(tmp) / rel
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
-            code = ("import sys; sys.path[:0] = [sys.argv[1] + '/app/agent_operator', sys.argv[1] + '/app'];"
-                    "import agent_operator, lanes")
-            done = subprocess.run([sys.executable, "-I", "-c", code, tmp], capture_output=True, text=True, cwd=tmp)
-            self.assertEqual(done.returncode, 0, done.stderr)
+        folder = self.operator_folder()
+        names = sorted(p.stem for p in folder.glob("*.py"))
+        self.assertIn("lanes", names)
+        code = "import sys; sys.path.insert(0, sys.argv[1])\nfor name in sys.argv[2:]: __import__(name)"
+        done = subprocess.run([sys.executable, "-B", "-I", "-c", code, str(folder)] + names,
+                              capture_output=True, text=True, cwd=str(folder.parent), timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
 
 class Addresses(unittest.TestCase):
     def test_tailscales_ranges_and_nothing_else(self):
