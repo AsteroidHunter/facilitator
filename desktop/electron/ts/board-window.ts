@@ -15,6 +15,7 @@ const { zoomStep }: import("./pure/zoom").Api = require("./pure/zoom");
 const PRELOAD = path.join(__dirname, "board", "board-preload.js");
 const REFIT_CAP_MS = 1200;     // the page's own cap for a full-screen settle (app/index.html)
 const HIDE_FROM_FULL_MS = 2000;
+const FRAME_MS = 16;           // one frame at 60 Hz
 
 // electron never flips (display-mode: fullscreen), so the page's own settle
 // (app/index.html, its native full screen refit) never arms; the page's
@@ -250,37 +251,56 @@ class BoardWindow {
     this.leaving = true;
     this.log({ kind: "window", event: "closed-from-full-screen" });
     let done = false;
-    // reached one turn after leave-full-screen (hiding inside that event is ignored,
-    // electron issue 20263), or by the backstop when no such event came
-    const finish = (exited: boolean) => {
+    let exited = false;
+    let frame: NodeJS.Timeout | null = null;
+    // the window is hidden only when macOS has finished its exit and put the window
+    // back: leave-full-screen comes from inside that last step, before the window is
+    // back, and a hide before it leaves macOS's picture of the window on the desktop
+    // for good. so after leave-full-screen the window is looked at each frame, and
+    // hidden at the first frame it reads as shown again and not full screen. the
+    // backstop (the 2 seconds from the press, event and wait together) never hides
+    const finish = (hideNow: boolean) => {
       if (done) return;
       done = true;
       clearTimeout(backstop);
+      clearTimeout(frame);
       this.leaving = false;
       if (!this.alive()) return;
       this.win.removeListener("leave-full-screen", left);
-      // a dock click or open -a during the exit showed the window again (reopen put its
-      // opacity back): that wins, and nothing is hidden
+      // a dock click or open -a during the exit or the wait showed the window again
+      // (reopen put its opacity back): that wins, and nothing is hidden
       if (!this.hiddenByClose) return;
-      // only leave-full-screen says the exit is over: isFullScreen() is the window's
-      // full-screen style bit, which macOS may clear before its exit has ended, and a
-      // hide in the middle of an exit is what leaves the dead image. so the backstop
-      // never hides: it keeps the window up, in view, so that the next press closes it
-      if (!exited || this.win.isFullScreen()) {
+      if (hideNow) {
+        this.win.hide();
         this.win.setOpacity(1);
-        this.hiddenByClose = false;
-        this.reenterFullScreen = false;
-        this.log({ kind: "window", event: "hide-from-full-screen-failed", exited,
-                   full_screen: this.win.isFullScreen(), level: "error" });
+        this.log({ kind: "window", event: "hidden" });
         return;
       }
-      this.win.hide();
+      // only leave-full-screen and then the window reading as shown again say the exit
+      // is over: isFullScreen() is the window's full-screen style bit, which macOS may
+      // clear before its exit has ended, and a hide in the middle of an exit is what
+      // leaves the dead image. so the backstop never hides
       this.win.setOpacity(1);
-      this.log({ kind: "window", event: "hidden" });
+      const visible = this.win.isVisible();
+      const fullScreen = this.win.isFullScreen();
+      this.log({ kind: "window", event: "hide-from-full-screen-failed", exited, visible,
+                 full_screen: fullScreen, level: "error" });
+      // the exit ended but the window never came back: it is not on the screen, so it
+      // stays a closed window, and a dock click puts it up and back into full screen
+      if (exited && !visible) return;
+      // otherwise it is up, in view, so that the next press closes it
+      this.hiddenByClose = false;
+      this.reenterFullScreen = false;
+    };
+    const look = () => {
+      if (done) return;
+      const back = this.alive() && this.win.isVisible() && !this.win.isFullScreen();
+      if (back || !this.alive() || !this.hiddenByClose) finish(true);
+      else frame = setTimeout(look, FRAME_MS);
     };
     const left = () => {
-      clearTimeout(backstop);
-      setTimeout(() => finish(true), 0);
+      exited = true;
+      frame = setTimeout(look, FRAME_MS);
     };
     const backstop = setTimeout(() => finish(false), HIDE_FROM_FULL_MS);
     this.win.once("leave-full-screen", left);

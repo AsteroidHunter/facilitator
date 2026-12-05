@@ -385,6 +385,23 @@ function windowFacts(app?) {
   }), 5000, "the window's facts");
 }
 
+const STATUS_ITEM_LAYER = 25;
+
+// the Mac's own list of the windows on the screen that belong to one process (the window
+// server's list, read by helpers/onscreen-windows.swift: no title is read, so it needs no
+// permission). a macOS leftover of a full-screen exit, a picture of the window, is a window
+// of the app's process that no electron call reports, so this is the only way to see it.
+// the menu bar's icon is a window of the process too, on layer 25: it is told apart by its
+// layer and left out of `windows`, and `all` has every one
+function windowsOnScreen(pid?) {
+  const run = spawnSync("/usr/bin/swift", [path.join(__dirname, "onscreen-windows.swift"), String(pid)],
+                        { encoding: "utf8", timeout: 90000 });
+  if (run.status !== 0) {
+    throw new Error(`the Mac's window list could not be read (exit ${run.status}): ${String(run.stderr || run.error).slice(0, 400)}`);
+  }
+  const all: { number: number; layer: number; alpha: number; x: number; y: number; w: number; h: number }[] = JSON.parse(run.stdout);
+  return { all, windows: all.filter(w => w.layer !== STATUS_ITEM_LAYER) };
+}
 // what the app counted of the focus: how often it became the active app and its
 // window took the focus; a background run leaves both at zero
 function focusSeen(app?) {
@@ -394,5 +411,5 @@ function focusSeen(app?) {
 module.exports = { DEV, BACKGROUND, FULL_SCREEN_SKIP, TEST_APP, RELEASE_APP, UNO_APP, DEV_APP, EVIDENCE, executable, bundle, launchApp, waitFor, boardPage, statusPage, statusView, logLines,
                    waitForLog, usable, capture, stopStrays, closeApp, evidenceDir, copyEvidence, ownerProfileWatch,
                    listenerPids, alive, sleep, within, orNull, holdPort, probeText, probe, keyHeaders, api, openLog, watchProblems,
-                   secondLaunch, reopenWindow, windowFacts, sessionState, setFullScreen, background, focusSeen } satisfies Api;
-export type Api = { keyHeaders: typeof keyHeaders; DEV: typeof DEV; RELEASE_APP: typeof RELEASE_APP; UNO_APP: typeof UNO_APP; BACKGROUND: typeof BACKGROUND; FULL_SCREEN_SKIP: typeof FULL_SCREEN_SKIP; TEST_APP: typeof TEST_APP; DEV_APP: typeof DEV_APP; EVIDENCE: typeof EVIDENCE; executable: typeof executable; bundle: typeof bundle; launchApp: typeof launchApp; waitFor: typeof waitFor; boardPage: typeof boardPage; statusPage: typeof statusPage; statusView: typeof statusView; logLines: typeof logLines; waitForLog: typeof waitForLog; usable: typeof usable; capture: typeof capture; stopStrays: typeof stopStrays; closeApp: typeof closeApp; evidenceDir: typeof evidenceDir; copyEvidence: typeof copyEvidence; ownerProfileWatch: typeof ownerProfileWatch; listenerPids: typeof listenerPids; alive: typeof alive; sleep: typeof sleep; within: typeof within; orNull: typeof orNull; holdPort: typeof holdPort; probeText: typeof probeText; probe: typeof probe; api: typeof api; openLog: typeof openLog; watchProblems: typeof watchProblems; secondLaunch: typeof secondLaunch; reopenWindow: typeof reopenWindow; windowFacts: typeof windowFacts; sessionState: typeof sessionState; setFullScreen: typeof setFullScreen; background: typeof background; focusSeen: typeof focusSeen };
+                   secondLaunch, reopenWindow, windowFacts, windowsOnScreen, sessionState, setFullScreen, background, focusSeen } satisfies Api;
+export type Api = { keyHeaders: typeof keyHeaders; DEV: typeof DEV; RELEASE_APP: typeof RELEASE_APP; UNO_APP: typeof UNO_APP; BACKGROUND: typeof BACKGROUND; FULL_SCREEN_SKIP: typeof FULL_SCREEN_SKIP; TEST_APP: typeof TEST_APP; DEV_APP: typeof DEV_APP; EVIDENCE: typeof EVIDENCE; executable: typeof executable; bundle: typeof bundle; launchApp: typeof launchApp; waitFor: typeof waitFor; boardPage: typeof boardPage; statusPage: typeof statusPage; statusView: typeof statusView; logLines: typeof logLines; waitForLog: typeof waitForLog; usable: typeof usable; capture: typeof capture; stopStrays: typeof stopStrays; closeApp: typeof closeApp; evidenceDir: typeof evidenceDir; copyEvidence: typeof copyEvidence; ownerProfileWatch: typeof ownerProfileWatch; listenerPids: typeof listenerPids; alive: typeof alive; sleep: typeof sleep; within: typeof within; orNull: typeof orNull; holdPort: typeof holdPort; probeText: typeof probeText; probe: typeof probe; api: typeof api; openLog: typeof openLog; watchProblems: typeof watchProblems; secondLaunch: typeof secondLaunch; reopenWindow: typeof reopenWindow; windowFacts: typeof windowFacts; windowsOnScreen: typeof windowsOnScreen; sessionState: typeof sessionState; setFullScreen: typeof setFullScreen; background: typeof background; focusSeen: typeof focusSeen };
