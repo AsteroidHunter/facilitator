@@ -24,11 +24,28 @@ function between(html: string, start: string, end: string) {
 
 // a1 and b1 wait on the reader, so they are what alpha and beta open on when
 // nothing is remembered: the one card each project kept landing on
+//
+// the projects after gamma are for the card a project opens on when the one it was left on is
+// gone (an empty new card thrown out by the switch), each laid so that the old pick, the first
+// waiting card of the whole project, lands somewhere else than the list on show:
+//   delta:   a Docked card waits first in the project; Doing has a quiet card, then a waiting one
+//   epsilon: a Done card first, a Docked card waiting, then two quiet cards in Doing
+//   zeta:    two Done cards, one waiting card in Doing; the list on show is Done
+//   eta:     a Done card, a waiting card in Doing; the list on show is Docked and holds nothing
+//   theta:   a Done card and a Docked card, nothing in Doing; the list on show is Doing, empty
 const boxes = [
   { id: "a1", project: "alpha", state: "yours" }, { id: "a2", project: "alpha" }, { id: "a3", project: "alpha" },
   { id: "b1", project: "beta", state: "yours" }, { id: "b2", project: "beta" }, { id: "c1", project: "gamma" },
+  { id: "d1", project: "delta", state: "yours", docked: true }, { id: "d2", project: "delta" },
+  { id: "d3", project: "delta", state: "yours" }, { id: "d4", project: "delta", state: "done", done: true },
+  { id: "e1", project: "epsilon", state: "done", done: true }, { id: "e2", project: "epsilon", state: "yours", docked: true },
+  { id: "e3", project: "epsilon", state: "queued", done: true }, { id: "e4", project: "epsilon", state: "queued" },
+  { id: "z1", project: "zeta", state: "done", done: true, doneTs: 1 }, { id: "z2", project: "zeta", state: "done", done: true, doneTs: 2 },
+  { id: "z3", project: "zeta", state: "yours" },
+  { id: "h1", project: "eta", state: "done", done: true }, { id: "h2", project: "eta", state: "yours" },
+  { id: "t1", project: "theta", state: "done", done: true }, { id: "t2", project: "theta", state: "yours", docked: true },
 ].map(b => ({ replies: 0, ...b }));
-const projects = ["alpha", "beta", "gamma"];
+const projects = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
 
 // one load of the page: the store is the browser's localStorage, which outlives it
 function load(kind: string, store: Map<string, string>, project = "alpha") {
@@ -112,6 +129,46 @@ for (const kind of ["board", "phone"]) {
     const page = load(kind, store, "gamma");
     assert.equal(page.open("alpha"), "a1");
     assert.equal(page.open("beta"), "b2");
+  });
+
+  // the card a project was left on is gone: it opens from the list on show for that project,
+  // not from the whole project. store: the kept card (a9, which no project has) and the lists on show
+  const gone = (project: string, views: Record<string, string> = {}) => {
+    const store = new Map([["lastcards", JSON.stringify({ [project]: "a9" })]]);
+    for (const [lane, view] of Object.entries(views)) store.set("tikview." + lane, view);
+    return load(kind, store, "alpha").open(project);
+  };
+
+  test(`${kind}: a kept card that is gone opens the first waiting card of the list on show, not the project's oldest`, () => {
+    assert.equal(gone("delta"), "d3");   // d1 waits too, and is older, but stands in Docked while Doing shows
+    assert.equal(gone("delta", { delta: "docked" }), "d1");   // the same project with Docked on show
+  });
+
+  test(`${kind}: a project never visited opens from the list on show the same way`, () => {
+    assert.equal(load(kind, new Map(), "alpha").open("delta"), "d3");
+  });
+
+  test(`${kind}: with nothing waiting in the list on show, the first open card there opens`, () => {
+    // e2 waits but is Docked and e1 is Done; e3's own flags call it done, so e4 is the first open card
+    assert.equal(gone("epsilon"), "e4");
+  });
+
+  test(`${kind}: with no open card in the list on show, the top of that list opens`, () => {
+    // Done is on show: z2 went there last, so it stands on top, and z3 (Doing, waiting) is not looked at
+    assert.equal(gone("zeta", { zeta: "done" }), "z2");
+  });
+
+  test(`${kind}: a list on show with nothing in it falls back to the whole project`, () => {
+    assert.equal(gone("eta", { eta: "docked" }), "h2");   // its waiting card
+    assert.equal(gone("theta"), "t2");   // Doing is empty: the waiting card, though Docked
+    assert.equal(gone("theta", { theta: "deferred" }), "t2");
+  });
+
+  test(`${kind}: a kept card that still exists opens, whichever list is on show`, () => {
+    const store = new Map([["lastcards", JSON.stringify({ delta: "d1", zeta: "z1" })], ["tikview.zeta", "todo"]]);
+    const page = load(kind, store, "alpha");
+    assert.equal(page.open("delta"), "d1");   // Docked, while Doing is on show
+    assert.equal(page.open("zeta"), "z1");   // Done, while Doing is on show
   });
 
   test(`${kind}: two windows of one board keep each other's projects`, () => {
