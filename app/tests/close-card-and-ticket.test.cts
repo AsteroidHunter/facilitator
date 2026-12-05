@@ -109,6 +109,6 @@ test("a close the board refuses puts the ticket back in the list with the reason
 test("the Mac board's cross and done keys and the phone's cross all close through closeCardNow", () => {
   const index = source("index.html"), phone = source("m.html");
   assert.match(index, /function boardCloseCard\(id\)\{\n  return closeCardNow\(id, card => fetch\(closeCardUrl\(card\), \{ method: "POST" \}\)\);/);
-  assert.match(index, /if \(chipOff\(x\)\) return;[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*boardCloseCard\(b\.id\);/);
+  assert.match(index, /if \(chipOff\(x\) \|\| chipHeld\(\)\) return;[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*boardCloseCard\(b\.id\);/);
   assert.match(phone, /function closeCard\(id\)\{\n  return closeCardNow\(id, card => fetch\(closeCardUrl\(card\), \{ method: "POST" \}\)\);/);
 });

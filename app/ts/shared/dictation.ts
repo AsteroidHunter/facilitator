@@ -2816,13 +2816,24 @@
       event.preventDefault();
       add();
     });
-    parts.remove.addEventListener("click", () => {
+    const remove = () => {
       parts.remove.disabled = true;
       keep(null).then(({ answer }) => {
         parts.remove.disabled = false;
         if (answer && answer.ok && options && options.changed) options.changed();
         // a key the app holds cannot be removed while the app is not open: said, and still shown as kept
         readSaying(answer && !answer.ok && answer.data && answer.data.kind === "no-app" ? word("noAppRemove") : "");
+      });
+    };
+    // the saved key is not taken away by one press: the page's own question box is asked first
+    // (parts.ask), and only its Remove goes on; a page with no box removes at once, as it always did
+    parts.remove.addEventListener("click", () => {
+      if (parts.remove.disabled) return;
+      if (!parts.ask) { remove(); return; }
+      parts.remove.disabled = true;
+      parts.ask("Remove your saved key?", "Remove").then(ok => {
+        parts.remove.disabled = false;
+        if (ok) remove();
       });
     });
     show(false, false, "");

@@ -393,7 +393,7 @@ test("the Mac board: Command+T and the window losing the focus at once leaves th
     await page.waitForFunction((prev: string | null) => !!selectedId && selectedId !== prev && !!els[selectedId] &&
       els[selectedId].titleEl.isContentEditable, { timeout: 10000 }, was);
     const id = await page.evaluate(() => selectedId!);
-    assert.equal(await sourceOf(id), "mac-key");
+    assert.match((await sourceOf(id))!, /^mac-key,shift=0,repeat=0,in=(page|box|name|field|other)$/);   // the key, then the keys behind it
     await page.evaluate(() => (document.activeElement as HTMLElement).blur());   // the focus goes, and takes the name box with it
     await page.waitForFunction((cardId: string) => !!lastState!.boxes.find(b => b.id === cardId)!.title, { timeout: 8000 }, id);
     assert.equal(await page.evaluate(() => els[selectedId!].titleEl.isContentEditable), false, "the name box stayed open");

@@ -543,8 +543,8 @@ and only that file counts. The folder also holds the project's lessons file (les
 the person's complaints about how the agent works, understood with their intent and not in their words, which
 the agent revises each time the person corrects it, and at most cards.LESSONS_WORDS words. The handoff message
 gives its text and word count (_lessons_file; the operator never cuts or refuses it, and a file it cannot read
-is none), the instructions have the writer bring it up to date first and end the doc with a "## Lessons"
-section copying it, and the log line of a kept doc says its word count. No handoff starts, with a line in the log once each
+is none), the instructions have the writer bring it up to date first (the doc holds no copy of it),
+and the log line of a kept doc says its word count. No handoff starts, with a line in the log once each
 time the conversation becomes due, and with one line the project's next reply
 ends with, once (cards.NO_HANDOFF_LINE, through the agent's Notice), when the
 agent was not given the folder (one that

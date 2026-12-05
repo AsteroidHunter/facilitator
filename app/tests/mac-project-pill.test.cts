@@ -154,6 +154,9 @@ function fixture(over: MacProjectPillOptions = {}) {
   } satisfies MacProjectPillPage);
   const run: (source: string) => unknown = source => vm.runInContext(source, context);
   run(logic);
+  // the board's small notice, which a close of a project speaks through: the page's words and what its Undo does
+  const notices: { text: string; undo: (() => void) | null | undefined }[] = [];
+  (context as unknown as Record<string, unknown>).showNotice = (text: string, opts: { undo?: (() => void) | null }) => { notices.push({ text, undo: opts.undo }); };
   context.folderPickerBundle = async () => true;   // the picker and its sheet, as if fetched
   run(between("function setTab(project){", "// clear the selection entirely:"));
   run(between("function tabClosed(lane, st){", "// ---- the project pill, its list and the faint suggestions"));
@@ -172,7 +175,7 @@ function fixture(over: MacProjectPillOptions = {}) {
   };
   place();
   const win = (type: string, extra = {}) => { for (const fn of windowListeners[type] || []) fn({ buttons: 1, button: 0, preventDefault() {}, stopImmediatePropagation() {}, ...extra }); };
-  return { context, state, ids, body, menu, list, fresh, homeBox, homeGlass, homeRows, homeEmpty, homeNew, homeRow, writes, opens, fetches, calls, pickers, store, rows, row, place, win,
+  return { context, state, ids, body, menu, list, fresh, homeBox, homeGlass, homeRows, homeEmpty, homeNew, homeRow, writes, notices, opens, fetches, calls, pickers, store, rows, row, place, win,
     homeNames: () => homeRows.children.map(r => r.dataset.project),
     homeNumbers: () => homeRows.children.map(r => r.querySelector(".homenum")!.textContent),
     get: code => vm.runInContext(code, context),
@@ -556,6 +559,32 @@ test("resting on a row fades in its cross alone; the cross closes only that proj
   const last = f.row("alder-workshop")!.querySelector(".projx")!;
   assert.equal(last.classes.has("off"), true); assert.equal(last.dataset.tip, "Stays Open");
   const before = f.writes.length; last.fire("click"); assert.equal(f.writes.length, before);
+});
+
+test("closing a project says so with an Undo that brings it back as it was, and the screen too", () => {
+  const f = fixture();
+  const before = f.names();
+  f.context.closeTab("marlow");
+  assert.equal(f.notices.length, 1);
+  assert.equal(f.notices[0].text, "Project closed");
+  assert.equal(typeof f.notices[0].undo, "function");
+  assert.notEqual(f.context.activeProject, "marlow", "the open project was closed");
+  assert.deepEqual(f.writes.at(-1)!.closed, ["marlow"]);
+  f.notices[0].undo!();
+  assert.deepEqual(f.writes.at(-1)!.closed, [], "undo wrote the closed list as it was");
+  assert.equal(f.context.activeProject, "marlow", "undo put the project that was on screen back on screen");
+  assert.equal(f.row("marlow") !== undefined || f.names().includes("marlow"), true);
+  assert.deepEqual(f.names(), before);
+  // a project that was not the open one comes back without taking the screen
+  f.context.closeTab("wayside");
+  f.notices.at(-1)!.undo!();
+  assert.equal(f.context.activeProject, "marlow");
+  assert.deepEqual(f.writes.at(-1)!.closed, []);
+  // the last project stays: nothing is closed and nothing is said
+  for (const pid of f.names().slice(1)) f.context.closeTab(pid);
+  const said = f.notices.length;
+  f.context.closeTab(f.names()[0]);
+  assert.equal(f.notices.length, said, "the last project's close said something");
 });
 
 test("a row held and dragged along the list lifts where it stands and reorders nothing, and the release is not a choice", () => {

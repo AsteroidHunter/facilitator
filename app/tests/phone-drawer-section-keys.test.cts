@@ -76,7 +76,7 @@ function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null 
     fetch: () => new Promise(() => {}), poll() {},
     tickets: nodes.tickets, homeOpen: false, phoneDeveloperMode: false,
     activeProject: 'lane', selectedId: 'c1', els: { c1: { ta: targets.ta, titleEl: targets.title } }, lastState: { boxes: [] },
-    drawerOpen: () => state.drawer, menuOut: () => state.menu,
+    drawerOpen: () => state.drawer, menuOut: () => state.menu, phoneResponseCard: () => null,   // no card on show to type into (phoneTypedKey)
     addEventListener: (type, fn) => { if (type === 'keydown') listeners.push(fn); },
   } satisfies PhonePageVmSandbox);
   vm.runInContext(logic, ctx, { filename: 'card-logic.js' });
@@ -91,7 +91,7 @@ function phone({ view = 'todo', drawer = true, menu = drawer ? 'tickets' : null 
   vm.runInContext(between(html, 'const phoneShortcutTyping = cardShortcutEditing;',
     '// a tap anywhere on the card on screen'), ctx);
   // the page's own keydown listener, after the menu's
-  vm.runInContext(between(html, 'addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen',
+  vm.runInContext(between(html, "function phoneTypedKey(e){",
     '// releases, other keys'), ctx);
   ctx.setTicketViewOf('lane', view); ctx.paintViewTabs(); ctx.moveTicketSheet(view, false);
   const quote = { code: 'Quote', key: '"' }, semicolon = { code: 'Semicolon', key: ':' };

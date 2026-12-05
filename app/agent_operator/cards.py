@@ -152,8 +152,8 @@ stands in for it), into the one file the operator names in the project's handoff
 folder, starting it with the person's frontmatter, which links [[handover]] (lanes.py);
 the message also gives the project's lessons file (lessons.md in that folder: the person's
 complaints about how the agent works, understood with their intent, which the agent keeps up
-to date each time) with its word count, and asks it to end the doc with a "## Lessons"
-section copying the file; nothing it writes is posted. Workers it still runs then are first brought to a
+to date each time) with its word count, and asks it to bring the file up to date before
+it writes the doc (the doc holds no copy of it); nothing it writes is posted. Workers it still runs then are first brought to a
 close (wind_down_text): the ones the agent expects to end soon run on, and
 their results are posted as any worker's; every other one commits its work,
 writes a note to the file the operator names for it in the same folder, and
@@ -682,12 +682,10 @@ LESSONS_NONE = ("This project has no lessons file yet. The first time the person
 # in a handoff request, after the line naming the doc's file and before the rules for it
 LESSONS_GIVEN = ("This project's lessons file, which you can write in, is %(path)s. It holds %(words)s; its text "
                  "follows. Before writing the doc, bring it up to date from this conversation as Facilitator's "
-                 "handoff instructions say, and end the doc with a section headed \"## Lessons\" holding a copy of "
-                 "the file as it stands.%(over)s%(extra)s\n\n----- the lessons file begins -----\n%(text)s\n"
+                 "handoff instructions say.%(over)s%(extra)s\n\n----- the lessons file begins -----\n%(text)s\n"
                  "----- the lessons file ends -----\n\n")
 LESSONS_NONE_YET = ("This project has no lessons file yet. Before writing the doc, make it at %(path)s from this "
-                    "conversation as Facilitator's handoff instructions say, and end the doc with a section headed "
-                    "\"## Lessons\" holding a copy of the file as it stands.%(extra)s\n\n")
+                    "conversation as Facilitator's handoff instructions say.%(extra)s\n\n")
 LESSONS_SEPARATE_ADD = (" You may also revise the lessons file, as the one file besides the doc that you change. You "
                         "were not in that conversation, so add a lesson only where the conversation shows it.")
 

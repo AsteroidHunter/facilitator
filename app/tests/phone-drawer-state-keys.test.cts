@@ -60,7 +60,7 @@ function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' }: { menu?:
     activeProject: 'lane', selectedId: 'c1', els: { c1: { ta: targets.ta, titleEl: targets.title, ...chips(section) } },
     lastState: { boxes: [{ id: 'c1', bucket }, { id: 'c2', bucket }] },
     drawerOpen: () => state.menu === 'tickets', menuOut: () => state.menu,
-    curView: () => 'todo',
+    curView: () => 'todo', phoneResponseCard: () => null,   // no card on show to type into (phoneTypedKey)
     addEventListener: (type, fn) => { if (type === 'keydown') listeners.push(fn); },
   } satisfies PhonePageVmSandbox);
   vm.runInContext(logic, ctx, { filename: 'card-logic.js' });
@@ -72,7 +72,7 @@ function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' }: { menu?:
     syncDrawerPick: () => null, closeDrawer() {}, hideMenu() {}, chooseShown() {}, select() {},
   } satisfies PhonePageVmSandbox);
   vm.runInContext(between(html, 'function phoneSectionMove(e, section){', '// a tap anywhere on the card on screen'), ctx);
-  vm.runInContext(between(html, 'addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen',
+  vm.runInContext(between(html, "function phoneTypedKey(e){",
     '// releases, other keys'), ctx);
   return {
     ctx, calls, browsed, targets,
