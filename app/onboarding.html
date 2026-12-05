@@ -540,7 +540,7 @@
   #tikhead .tvb.on::before, #tikhead .tvb.on::after{display:none}
   /* the list, the sheet of four sections, and each section with its
      own scroll and its top and foot fades */
-  #tiklist{--listfade:22px; --list-air:7px; --list-side:20px;
+  #tiklist{--listfade:22px; --shade-room:15px; --list-air:22px; --list-side:20px;
     --pane-top:calc(var(--edge-drawn) + var(--ch)*0.012);
     position:relative; flex:1; min-height:0; overflow:clip;
     display:flex; flex-direction:column;
@@ -551,27 +551,28 @@
     --tik-gap:var(--tik-row-gap);
     padding:var(--pane-top)
             calc(var(--list-side) + var(--tik-inset-r))
-            calc(var(--ch)*0.0096)
+            calc(var(--ch)*0.0096 + var(--shade-room))
             calc(var(--list-side) + var(--tik-inset-l));
-    scroll-padding-block:var(--listfade);
+    scroll-padding-block:var(--listfade) calc(var(--listfade) + var(--shade-room));
+    --room-cut:min(var(--shade-room), calc(var(--downband, 0px)*4));
     -webkit-mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
       rgba(0,0,0,1) var(--upband, 0px),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
-      rgba(0,0,0,0) 100%);
+      rgba(0,0,0,1) calc(100% - var(--room-cut) - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--room-cut) - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--room-cut) - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) calc(100% - var(--room-cut)));
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
       rgba(0,0,0,1) var(--upband, 0px),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
-      rgba(0,0,0,0) 100%)}
+      rgba(0,0,0,1) calc(100% - var(--room-cut) - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--room-cut) - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--room-cut) - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) calc(100% - var(--room-cut)))}
   /* the ticket, its title and its age, and the fills of its states */
   .trow{
     position:relative; flex:none; height:var(--tik-row);

@@ -1035,8 +1035,11 @@ test("home's rows fade at the box's top and bottom edges under the ticket list's
   // the very mask the ticket list's sections wear, fed the same two bands
   const rows = rule(sheet, "#homerows"), pane = rule(sheet, ".tikpane");
   assert.ok(decl(rows, "mask-image"), "the rows wear a mask");
-  assert.equal(decl(rows, "mask-image"), decl(pane, "mask-image"));
-  assert.equal(decl(rows, "-webkit-mask-image"), decl(pane, "-webkit-mask-image"));
+  // the sections' mask also leaves the room for the last ticket's shade (--room-cut, set only on them), which the rows have
+  // none of: with that room taken out the two are the same text
+  const noRoom = (text: string) => text.replaceAll("calc(100% - var(--room-cut))", "100%").replace(/ - var\(--room-cut\)/g, "");
+  assert.equal(decl(rows, "mask-image"), noRoom(decl(pane, "mask-image")));
+  assert.equal(decl(rows, "-webkit-mask-image"), noRoom(decl(pane, "-webkit-mask-image")));
   assert.equal(decl(rows, "scroll-padding-block"), "calc(var(--home-font) * 1.6)", "a row scrolled into view stands clear of both ramps");
   assert.doesNotMatch(html, /more-up|more-down|--home-fade-top|--home-fade-bot/, "the old fade is gone");
   // the bands: how far the rows have scrolled and how far they still can,
