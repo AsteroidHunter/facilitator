@@ -2975,8 +2975,8 @@ function shortAge(ts){
 // clockText and spinBlink are copied from it character for character
 // (tests/green-time-pages.test.cts keeps the two the same). it counts from the
 // moment the board says the card turned green (its greenTs, which it moves back
-// by the time the card has worked before, so the clock shows the time worked in
-// all); a card the board gives no greenTs counts from when this page first drew it
+// by the time the card's current stretch of work ran before, so the clock shows
+// that stretch); a card the board gives no greenTs counts from when this page first drew it
 // working. a card the board holds while only a dropped network keeps it
 // green (greenStop) shows the same total standing still.
 // one timer serves every clock and runs only while a green row is in the list and the

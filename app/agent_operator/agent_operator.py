@@ -507,8 +507,9 @@ def mac_node_missing(rec):
 
 
 def remove_downloads(folder=None):
-    """node/, agents/ and lanes/ of this operator's folder, removed (the server
-    was forgotten). The projects' handoff docs (handoffs/) stay."""
+    """node/, agents/, lanes/ and coauthor-hooks/ (coauthor.py) of this operator's
+    folder, removed (the server was forgotten). The projects' handoff docs
+    (handoffs/) stay."""
     folder = folder or HERE
     FORGOTTEN.set()
     held = []
@@ -531,7 +532,7 @@ def remove_downloads(folder=None):
                     if time.monotonic() > ends:
                         break
                     time.sleep(0.2)
-        for name in ("node", "agents", "lanes"):
+        for name in ("node", "agents", "lanes", "coauthor-hooks"):
             path = folder / name
             if path.is_symlink():
                 path.unlink()

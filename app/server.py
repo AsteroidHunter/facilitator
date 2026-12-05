@@ -21866,8 +21866,8 @@ async def _wanted_answer() -> dict:
     questions: the lanes it is to start an agent for (_wanted_lanes), the agent
     model setting (_agent_model_now) with the harness and the effort picked beside it
     (_agent_harness_now, _agent_effort_now), the auto-handoff threshold (_handoff_now,
-    left out by a copy of the board without agent_names.py), the folder of each
-    of its lanes (_wanted_folders, read after the wanted lanes, whose look at
+    left out by a copy of the board without agent_names.py), the co-author switch
+    (_coauthor_now), the folder of each of its lanes (_wanted_folders, read after the wanted lanes, whose look at
     their folders may have followed a rename), and setup: "again" once after
     the person asked for the downloads that failed to be tried again (the
     downloads the agents wait on, below)."""
@@ -22067,7 +22067,7 @@ def _get_agent_sign_ins(q: Query, _):
 # Mac's and each paired server's, as handoff, a whole number; a change wakes
 # their held polls as the agent model's does (lanes.py takes it from there)
 HANDOFF_SETTING = "autohandoff"
-COAUTHOR_SETTING = "coauthor"   # "0" when off; Settings, Agents, the co-author line on commits (coauthor.py of the operator)
+COAUTHOR_SETTING = "coauthor"   # "0" when off; Settings, General, the co-author line on commits (coauthor.py of the operator)
 
 
 def _handoff_now() -> int | None:
@@ -22086,7 +22086,7 @@ def _handoff_now() -> int | None:
 
 def _coauthor_now() -> int:
     """The co-author switch as the operators are sent it: 0 when the coauthor setting says "0", else 1
-    (Settings, Agents; the operator's coauthor.py puts the line on new commits of the agents it starts)."""
+    (Settings, General; the operator's coauthor.py puts the line on new commits of the agents it starts)."""
     with _settings_lock:
         return 0 if _settings_file()["values"].get(COAUTHOR_SETTING) == "0" else 1
 

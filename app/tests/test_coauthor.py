@@ -1,8 +1,9 @@
 """The co-author line on the commits of the agents the operator starts (agent_operator/coauthor.py), with real git
 in throwaway repositories under the temp folder:
 
-  plain      a commit made with the agent's environment ends with the line, once; an amend, a reword and a merge
-             keep one; an empty message gets nothing
+  plain      a commit made with the agent's environment ends with the line, once; an amend, a reword, a merge, a
+             message file, --no-verify, a cherry-pick, a rebase and a message typed into an editor keep one; an empty
+             message gets nothing; the environment is in the form every git reads
   clean      nothing is written into the project: its files, .git/hooks and .git/config stay as they were
   own hooks  a hook in the project's .git/hooks and one in a core.hooksPath folder (husky's way) still run, with
              their arguments, and one that stops the commit still stops it, with no line added
@@ -83,6 +84,45 @@ class CoAuthor(unittest.TestCase):
         self.commit("main work")
         run(self.repo, "merge", "-q", "--no-ff", "-m", "Merge side", "side", env=self.env)
         self.assertEqual(body(self.repo).count(LINE), 1)
+
+    def test_message_file_no_verify_cherry_pick_and_rebase_keep_one_line(self):
+        message = Path(self.tmp.name) / "message.txt"
+        message.write_text("from a file\n")
+        (self.repo / "f.txt").write_text("f")
+        run(self.repo, "add", "-A")
+        run(self.repo, "commit", "-q", "-F", str(message), env=self.env)
+        self.assertEqual(body(self.repo).count(LINE), 1)
+        self.commit("skips hooks", name="g.txt")
+        run(self.repo, "commit", "-q", "--amend", "--no-verify", "-m", "no verify", env=self.env)
+        self.assertEqual(body(self.repo).count(LINE), 1)
+        run(self.repo, "checkout", "-q", "-b", "side", "HEAD~2")
+        self.commit("side by hand", env="hand", name="s.txt")
+        self.commit("side by the agent", name="t.txt")
+        run(self.repo, "checkout", "-q", "main")
+        run(self.repo, "cherry-pick", "side", env=self.env)
+        self.assertEqual(body(self.repo).count(LINE), 1)
+        run(self.repo, "checkout", "-q", "side")
+        run(self.repo, "rebase", "-q", "main~1", env=self.env)
+        for rev in ("HEAD", "HEAD~1"):
+            self.assertEqual(body(self.repo, rev).count(LINE), 1, rev)
+
+    def test_a_message_typed_into_an_editor_gets_the_line_once(self):
+        editor = Path(self.tmp.name) / "editor"
+        editor.write_text("#!/bin/sh\n{ printf 'typed\\n'; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"\n")
+        editor.chmod(0o755)
+        for extra in ((), ("-v",)):
+            (self.repo / "e.txt").write_text(os.urandom(4).hex())
+            run(self.repo, "add", "-A")
+            run(self.repo, "commit", "-q", *extra, env={**self.env, "GIT_EDITOR": str(editor)})
+            self.assertEqual(body(self.repo).strip(), "typed\n\n" + LINE, extra)
+
+    def test_the_environment_is_in_the_form_every_git_reads(self):
+        # 'core.hooksPath'='...' is git 2.31's form, which an older git refuses with every command
+        value = self.env["GIT_CONFIG_PARAMETERS"]
+        self.assertTrue(value.startswith("'core.hooksPath=") and value.endswith("'"), value)
+        self.assertEqual(value.count("'"), 2)
+        folder = run(self.repo, "config", "core.hooksPath", env=self.env).stdout.strip()
+        self.assertEqual(folder, coauthor.folder_of(self.operator))
 
     def test_empty_message_gets_nothing(self):
         (self.repo / "f.txt").write_text("x")
