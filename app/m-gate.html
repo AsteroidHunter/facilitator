@@ -16,10 +16,14 @@
     --paper:#F5F4F1; --card:#FFFFFF; --ink:#211D17; --sub:#75695A;
     /* the app's edge grey, restated since this page loads no app sheet */
     --line:#CACACA; --must:#A8442A; --must-bg:#F7EAE4;
-    --sans:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,sans-serif;
-    --inter:"Inter",-apple-system,sans-serif;
+    /* one typeface, the Mac's own San Francisco, as the board and the phone page draw every word */
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+    --inter:var(--sans);
     --mono:"IBM Plex Mono",ui-monospace,monospace;
     --sq:4px;
+    /* the card as a clean sheet, as card-tokens.css draws it: the card's own corner, one soft
+       shadow all round, the bar's marks in their own ink */
+    --card-round:12px; --sheet:0 0px 20px 0px rgba(0,0,0,.14); --bar-ink:#3E372E;
     /* the edge's asked width and the width chrome draws for it, the same pair
        and the same reasons as the app's card-tokens.css */
     --edge:.8px; --edge-drawn:1px;
@@ -53,18 +57,19 @@
   .identity img,.name,.version,.card,.browser-link{opacity:0; transition:opacity .36s ease}
   .identity img.shown,.name.shown,.version.shown,.card.shown,.browser-link.shown{opacity:1}
 
-  /* ---- the card: the same outline, top bar and foot the app draws --------- */
+  /* ---- the card: the same clean sheet, top bar and foot the app draws ---- */
+  /* no edge line (the border keeps its width and goes clear) and no line under the bar */
   .card{
-    background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
-    box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
+    background:var(--card); border:var(--edge) solid transparent; border-radius:var(--card-round);
+    box-shadow:var(--sheet);
     text-align:left; overflow:hidden;
   }
   /* the top bar: the close cross and the defer moon on the left, the reply
-     history arrows on the right, over the hairline the app's bar wears, as
-     the card's own bar reads. visual only here, so it takes no taps */
+     history arrows on the right, on the plain bar the app wears, as the
+     card's own bar reads. visual only here, so it takes no taps */
   .topbar{
     display:flex; align-items:center; gap:9px; height:34px; padding:0 14px 0 8px;
-    background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
+    background:var(--card);
     pointer-events:none;
   }
   .histctl{flex:1 1 auto; min-width:0; display:flex; align-items:center; justify-content:flex-end; gap:0; color:var(--sub); order:0}
@@ -73,17 +78,17 @@
   .arcbtn{order:-1}
   .histbtn{
     flex:none; width:28px; height:28px; display:grid; place-items:center;
-    color:var(--ink);
+    color:var(--bar-ink);
   }
   .histbtn.newer svg{transform:rotate(180deg)}
   .chev{display:block}
   .arcbtn, .xbtn{
-    flex:none; width:28px; height:28px; position:relative; color:#000;
+    flex:none; width:28px; height:28px; position:relative; color:var(--bar-ink);
     display:inline-flex; align-items:center; justify-content:center;
   }
   .xbtn::before, .xbtn::after{
     content:""; position:absolute; left:50%; top:50%;
-    width:11px; height:1.3px; background:#1e1e1e; border-radius:1px;
+    width:10px; height:1.33px; background:var(--bar-ink); border-radius:1.33px;
   }
   .xbtn::before{transform:translate(-50%,-50%) rotate(45deg)}
   .xbtn::after{transform:translate(-50%,-50%) rotate(-45deg)}
@@ -138,10 +143,9 @@
   body.login .identity img{width:62px; height:62px}
   .login-face{display:none}
   .login-face .card{
-    padding-bottom:20px; border-color:var(--line); border-radius:8px;
-    box-shadow:0 9px 30px #211d170d;
+    padding-bottom:20px;
   }
-  .card-heading{font:625 16px/1.3 var(--inter); padding:15px 18px; border-bottom:var(--edge) solid var(--line)}
+  .card-heading{font:625 16px/1.3 var(--inter); padding:15px 18px}
   .login-copy{padding:18px 18px 8px; margin:0; font-size:15px}
   .password{display:block; width:calc(100% - 36px); margin:8px 18px 12px; padding:11px 12px;
     border:var(--edge) solid var(--line); border-radius:6px; background:#fff; color:var(--ink); font-size:16px}
@@ -186,7 +190,7 @@
           <span class="histbtn older"><svg class="chev" width="11" height="7" viewBox="0 0 11 7" fill="none" aria-hidden="true"><path d="M1 5.5 5.5 1.5 10 5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           <span class="histbtn newer"><svg class="chev" width="11" height="7" viewBox="0 0 11 7" fill="none" aria-hidden="true"><path d="M1 5.5 5.5 1.5 10 5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         </div>
-        <span class="arcbtn"><svg viewBox="0 0 24 24" width="10.8" height="10.8" fill="currentColor" stroke="none" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></span>
+        <span class="arcbtn"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" stroke="none" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></span>
         <span class="xbtn"></span>
       </div>
       <div class="body">
