@@ -46,6 +46,9 @@ RECORD = ".moved-from.json"
 MARKER = data_folder.APP_MARKER
 SETUP = ".facilitator-app-setup.json"
 STAGING = ".moving-from-staging"
+# in this board's data/ only while the old board's stop runs (_stop_old_board): the
+# osascript that only fails, first on the stop's PATH
+STOP_TOOLS = ".moving-from-stop"
 WAIT_DAYS = 7
 WAIT_SECONDS = WAIT_DAYS * 24 * 3600
 STOP_SECONDS = 60
@@ -228,7 +231,7 @@ def find_old_clone(clone, home=None):
 
 # ---- the move -----------------------------------------------------------------
 
-def _stop_old_board(old):
+def _stop_old_board(old, clone):
     """The old folder's own `facilitator stop`, on its own Python, run so that it cannot control
     Chrome. Its output is held back and said only if it fails.
 
@@ -238,17 +241,28 @@ def _stop_old_board(old):
     functions in every version) and goes on as it does when Chrome cannot be asked: the server and
     everything else it stops are stopped first, one line says the window was left, and the stop
     ends with 0. So the stop runs with a folder in front on its PATH that holds an osascript that
-    only fails: no Apple Event is sent, and the board is stopped all the same. The folder is a
-    text file for sh, so it is the same on an Intel and an Apple silicon Mac."""
+    only fails: no Apple Event is sent, and the board is stopped all the same. The folder is
+    STOP_TOOLS in this board's (clone's) data/, made afresh for each stop and taken away when it
+    ends; a folder that cannot be made refuses the step before the old stop runs. Its osascript
+    is a text file for sh, so it is the same on an Intel and an Apple silicon Mac."""
     python = Path(old) / "data" / ".venv" / "bin" / "python3"
     command = [str(python) if python.is_file() else sys.executable, str(Path(old) / "facilitator"), "stop"]
-    shim = None
+    data = Path(clone) / data_folder.DATA_NAME
+    tools = data / STOP_TOOLS
+    made = False
     try:
-        shim = tempfile.mkdtemp(prefix="facilitator-old-stop-")
-        program = Path(shim) / "osascript"
+        data.mkdir(mode=0o700, exist_ok=True)
+        # one left by a stop that was cut off goes first
+        if os.path.islink(tools) or os.path.isfile(tools):
+            os.unlink(tools)
+        elif os.path.isdir(tools):
+            shutil.rmtree(tools)
+        tools.mkdir(mode=0o700)
+        made = True
+        program = tools / "osascript"
         program.write_text("#!/bin/sh\nexit 1\n")
         program.chmod(0o755)
-        env = dict(os.environ, PATH=shim + os.pathsep + (os.environ.get("PATH") or os.defpath))
+        env = dict(os.environ, PATH=str(tools) + os.pathsep + (os.environ.get("PATH") or os.defpath))
         done = subprocess.run(command, cwd=str(old), env=env, capture_output=True, text=True, timeout=STOP_SECONDS)
     except subprocess.TimeoutExpired:
         raise Refused(STOP_FAILED, raw=f"facilitator stop did not end in {STOP_SECONDS} seconds.")
@@ -256,8 +270,8 @@ def _stop_old_board(old):
         # the system's own line, such as [Errno 13] Permission denied: '...'
         raise Refused(STOP_FAILED, raw=str(error))
     finally:
-        if shim:
-            shutil.rmtree(shim, ignore_errors=True)
+        if made:
+            shutil.rmtree(tools, ignore_errors=True)
     if done.returncode != 0:
         lines = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
         if lines:
@@ -414,7 +428,7 @@ def move_from(old, clone, say=lambda kind, *words: None, statusline=None, restar
     old = Path(os.path.realpath(old)) if old.exists() else old
     _refuse_checks(old, clone)
     say("stopping")
-    _stop_old_board(old)
+    _stop_old_board(old, clone)
     say("stopped")
     marked = False
     try:
