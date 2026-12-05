@@ -8527,8 +8527,8 @@ class Lanes:
         self._quietly = False           # the thread of _finishing is a retry of updates, which the board is not told of
         self._queued = False            # a run asked for while a retry of updates ran: set out when it ends
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
-        self.coauthor = True            # the co-author switch the board sent last (coauthor.py); on until it says 0
                                         # (None until one comes: nothing is judged by it before)
+        self.coauthor = True            # the co-author switch the board sent last (coauthor.py); on until it says 0
         self.handoff_instructions = None    # the handoff instructions' file, or None for HANDOFF_INSTRUCTIONS in HERE
         # the lists of cards with work running, told to the board (see the top of this file); all of it guarded by
         # _live_cv, whose lock is taken alone and never while _lock or an Orchestrator's lock is held by the thread

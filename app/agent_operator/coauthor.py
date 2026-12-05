@@ -1,6 +1,6 @@
 """The facilitator.build co-author line on the commits the operator's agents make.
 
-Settings > Agents > the co-author switch (the board's coauthor setting, on
+Settings > General > the co-author switch (the board's coauthor setting, on
 unless it says "0", sent in each poll as coauthor, 1 or 0) decides whether a
 new commit an agent the operator started makes in a person's project ends with
 
@@ -11,11 +11,14 @@ its folder, so nothing can be committed or pushed with the person's code. The
 operator makes a folder of its own, coauthor-hooks/ in its folder, and starts
 each agent with git told, through GIT_CONFIG_PARAMETERS (the environment form
 of `git -c`, which no tool strips from a command's environment the way Codex
-strips names with KEY, SECRET or TOKEN in them), that core.hooksPath is that
-folder. Every hook git can run there is one file that runs the hook the
+can strip names with KEY, SECRET or TOKEN in them), that core.hooksPath is that
+folder. It is written in the 'key=value' form every git reads: the
+'key'='value' form git 2.31 brought makes an older git refuse every command. Every hook git can run there is one file that runs the hook the
 project would have run without it (its core.hooksPath, husky's included, else
 its own .git/hooks), with the same arguments and standard input, and stops
-where that hook stops the commit; after prepare-commit-msg it adds the line.
+where that hook stops the commit; after prepare-commit-msg (which runs with
+--no-verify too) and again after commit-msg (for a message typed into an
+editor, which comes after prepare-commit-msg) it adds the line.
 The line is added once: a message that has it already (his own repo's local
 hook, an amend, a rebase, a reword) is left alone, and an empty message gets
 nothing.
@@ -30,7 +33,6 @@ operator's folder with the board's data; a project never holds anything to
 undo.
 """
 import os
-import stat
 
 LINE = "Co-authored-by: facilitator-build[bot] <365088687+facilitator-build[bot]@users.noreply.github.com>"
 FOLDER = "coauthor-hooks"
@@ -50,7 +52,7 @@ name=$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd -P)
 line='__LINE__'
 # the project's own hooks folder, as git has it without this one
-own=$(GIT_CONFIG_PARAMETERS= git config --get --type=path core.hooksPath 2>/dev/null)
+own=$(GIT_CONFIG_PARAMETERS= git config --get --path core.hooksPath 2>/dev/null)
 [ -n "$own" ] || own=$(GIT_CONFIG_PARAMETERS= git rev-parse --git-path hooks 2>/dev/null)
 if [ -n "$own" ] && [ -d "$own" ]; then
   ownreal=$(cd "$own" && pwd -P)
@@ -58,7 +60,7 @@ if [ -n "$own" ] && [ -d "$own" ]; then
     "$own/$name" "$@" || exit $?
   fi
 fi
-[ "$name" = prepare-commit-msg ] || exit 0
+case "$name" in prepare-commit-msg|commit-msg) ;; *) exit 0 ;; esac
 [ -f "$here/__FLAG__" ] || exit 0
 msg="$1"
 [ -f "$msg" ] || exit 0
@@ -123,7 +125,7 @@ def environment(operator_folder, on):
     folder = prepare(operator_folder)
     if folder is None or "'" in folder or "\\" in folder or "\n" in folder:
         return {}
-    return {"GIT_CONFIG_PARAMETERS": "'core.hooksPath'='%s'" % folder}
+    return {"GIT_CONFIG_PARAMETERS": "'core.hooksPath=%s'" % folder}
 
 
 def set_switch(operator_folder, on):
