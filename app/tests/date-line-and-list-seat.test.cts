@@ -10,8 +10,7 @@
 //     Search looks is the date's too, and it stands the same distance from the search bar as the buttons
 //     stand from each other, from the bar's own gap and margin and no number of its own
 //   - the line is cut off whole, not part of it, when the room for it is short, and it is the board's
-//     alone, as the clock on the stage was: the home page, a blank page and a new tab choosing its folder
-//     show none of it, and it goes on the stage's own fade
+//     alone: a blank page and a new tab choosing its folder show none of it (the home page keeps it), and it goes on the stage's own fade
 //   - tickClock writes the time and then the short day and date, ordinals and 12 o'clock included
 //   - seatTicketBox puts the list's top at 17 percent and its bottom at 83 percent of the window's height,
 //     wherever the card stands, keeps it inside the window and a star row above the Spotify box when that
@@ -85,7 +84,7 @@ test("the line wears Search's own look through one shared rule, and no copy of i
   const named = [...sheet.matchAll(/([^{}]+)\{/g)].map(m => m[1].trim()).filter(s => /#dateline|#datebar|#dl-/.test(s));
   assert.deepEqual(named, ["body.focus #dateline", "body.focus :is(#searchbtn, #dateline)", "body.focus :is(#searchwords, #dateline)", "#datebar",
     "body.focus #datebar", "body.focus #datebar::before", "body.focus #dateline", "body.focus #dl-day",
-    "body.focus:is(.home, .pageblank, .choosing) #dateline"]);
+    "body.focus:is(.pageblank, .choosing) #dateline"]);
 });
 
 test("it stands the buttons' own distance from the search bar: the bar's 8px and the 3px before each button", () => {
@@ -119,10 +118,10 @@ test("a window with no room for the whole line shows none of it: it wraps under 
   assert.equal(room["user-select"], "none");
 });
 
-test("the line is the board's: the home page, a blank page and a new tab choosing its folder show none of it", () => {
-  // the clock it replaces stood on the stage, which these hide (body.focus.home #stage, body.focus.pageblank #stage,
-  // body.choosing :is(main, ...)), so the line goes with them, on the stage's own fade
-  const away = rule("body.focus:is(.home, .pageblank, .choosing) #dateline");
+test("the home page keeps the line; a blank page and a new tab choosing its folder show none of it", () => {
+  // these hide the stage (body.focus.pageblank #stage,
+  // body.choosing :is(main, ...)), so the line goes with them, on the stage's own fade; the home page hides the stage too but keeps the line
+  const away = rule("body.focus:is(.pageblank, .choosing) #dateline");
   assert.equal(away["visibility"], "hidden");
   assert.equal(away["opacity"], "0");
   assert.equal(away["display"], undefined, "its room stays, so the search bar and the buttons keep their places");

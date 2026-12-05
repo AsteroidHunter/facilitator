@@ -3585,10 +3585,9 @@
   body.focus #dateline{flex:none; display:flex; align-items:center; height:32px; white-space:nowrap;
     font-variant-numeric:tabular-nums; transition:opacity .18s ease, visibility .18s ease}
   body.focus #dl-day{margin-left:.9em}
-  /* the line belongs to the board, as the clock it replaces did, which stood on
-     the stage: the home page, a blank page and a new tab choosing its folder
-     show none of it, and it goes and comes on the stage's own fade */
-  body.focus:is(.home, .pageblank, .choosing) #dateline{visibility:hidden; opacity:0}
+  /* the line stays on the home page; a blank page and a new tab choosing its
+     folder show none of it, and it goes and comes on the stage's own fade */
+  body.focus:is(.pageblank, .choosing) #dateline{visibility:hidden; opacity:0}
   /* the search bar, the speaker, the bug, the phone (in the Facilitator app
      only, where it stands) and the squid stand the house's gap to the pill
      apart, 11px of box that draws as 10px (#tabrow's gap): the bar's own 8px
