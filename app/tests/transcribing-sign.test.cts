@@ -277,14 +277,14 @@ test("the Mac's board says the words are late only for a bubble that is drawn, a
   assert.equal(sets, 2, "both places that hold a send for dictated words set it");
   assert.equal([...board.matchAll(/dictation\.sentOut\(to\)/g)].length, 2);
   assert.ok(lateAt("item.held = true;   // not tried until its last words are in") > 0);
-  for (const m of board.matchAll(/if \(\/\\S\/\.test\(press\.text\)\)\{\s*item\.late = true;[^\n]*\n\s*dictation\.sentOut\(to\);/g))
+  for (const m of board.matchAll(/if \(coming && \/\\S\/\.test\(press\.text\)\)\{\s*item\.late = true;[^\n]*\n\s*dictation\.sentOut\(to\);/g))
     assert.ok(m[0].includes("sentOut"), "words and the ring in one place: no bubble, no sign, the ring keeps turning");
-  assert.equal([...board.matchAll(/if \(\/\\S\/\.test\(press\.text\)\)\{\s*item\.late = true;/g)].length, 2);
+  assert.equal([...board.matchAll(/if \(coming && \/\\S\/\.test\(press\.text\)\)\{\s*item\.late = true;/g)].length, 2);
 });
 
 test("the phone hands the shared code the same, from its held operation", () => {
-  assert.match(PHONE, /\.\.\.\(op\.hold && \/\\S\/\.test\(op\.text\) \? \{ late: true \} : \{\}\)/, "a held send's row is late");
-  assert.match(PHONE, /if \(\/\\S\/\.test\(press\.text\)\) phoneDictation\.sentOut\(to\);/);
+  assert.match(PHONE, /\.\.\.\(op\.hold && op\.coming && \/\\S\/\.test\(op\.text\) \? \{ late: true \} : \{\}\)/, "a held send's row is late");
+  assert.match(PHONE, /if \(coming && \/\\S\/\.test\(press\.text\)\) phoneDictation\.sentOut\(to\);/);
   // the draw's flag is set after the operations are saved, so it is never kept
   const fill = PHONE.slice(PHONE.indexOf("function fillHeldSend("));
   const body = fill.slice(0, fill.indexOf("\n}\n"));
@@ -293,7 +293,9 @@ test("the phone hands the shared code the same, from its held operation", () => 
 });
 
 test("the record button: the ring stops and the paperclip stands dimmed, on the Mac and the phone", () => {
-  assert.match(sheet, /\.clipbtn\.coming\.sentout svg\.recring\{opacity:0; animation:none\}/);
+  // held where it stands as it fades, not put back to its start: a paused turn draws no frames either
+  assert.match(sheet, /\.clipbtn\.coming\.sentout svg\.recring\{opacity:0; animation-play-state:paused\}/);
+  assert.doesNotMatch(sheet, /\.sentout svg\.recring\{[^}]*animation:none/);
   assert.match(MAC, /body\.focus \.box\.sel \.clipbtn\.coming\.sentout svg:not\(\.recring\)\{opacity:\.35\}/);
   assert.match(PHONE, /\.clipbtn\.coming\.sentout svg:not\(\.recring\)\{opacity:\.35\}/);
   // the same dim the send square wears when it cannot be pressed

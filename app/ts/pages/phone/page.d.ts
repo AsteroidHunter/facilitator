@@ -175,6 +175,9 @@ interface PhoneSendOp extends PhoneOpBase {
   // they stood: not sent until they are in (doSend), and put down by a reload, which sends it
   // as it stands (loadOps)
   hold?: boolean;
+  // a held send whose own last words were still coming at the press (its bubble's Transcribing sign),
+  // not one that waits only behind an earlier send's words; let go with hold
+  coming?: boolean;
   // set only while the bubble draws the words that came after the send (fillHeldSend), never saved
   lateIn?: boolean;
   // made at the press while files were still on their way (sendWithFiles): its words are the
