@@ -2,6 +2,10 @@
   <img alt="Facilitator" src="app/tools/readme-header/facilitator-header.svg" width="460">
 </p>
 
+<p align="center">
+  <a href="https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator.dmg">Download for Apple Silicon</a> :: <a href="https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator-intel.dmg">Download for Intel</a>
+</p>
+
 ## About 
 
 Facilitator is an open-source alternative to the Claude Code/Codex desktop app, and it works with your existing subscriptions. 
