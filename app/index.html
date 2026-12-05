@@ -665,12 +665,12 @@
      --histpos-room is what the "n of m" count keeps ahead of it beyond the
      arrows' gap, and --pathline-h the height of the path line the bar replaced,
      which the bar's bottom margin hands back.
-     --bar-corner is the corner a square wears when it is hovered or pressed. the
-     card's own 12px on a 24px square is half its side, which draws a circle; the
-     phone's square is 28 of its units and wears the card's 12, so this one wears
-     the card's corner shrunk by 24 to 28, the phone's own rounded square */
+     --bar-corner is the corner a square wears when it is hovered or pressed: a
+     quarter of its side, 6px on this 24px square, so it reads as a square with
+     softened corners and not a near circle. the phone's square wears the same
+     quarter of its own side */
   :root{
-    --bar-sq:24px; --bar-corner:calc(var(--card-corner) * 24 / 28);
+    --bar-sq:24px; --bar-corner:calc(var(--bar-sq) / 4);
     --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px;
     --histpos-room:2px; --pathline-h:15px;
   }
