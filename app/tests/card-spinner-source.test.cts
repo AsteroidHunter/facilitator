@@ -105,9 +105,11 @@ test("the arrows hug the right edge as the four marks hug the left, one value in
   assert.equal((css.match(/--hist-edge:calc\(var\(--cross-edge\) - var\(--bar-lead, 0px\) - \(var\(--hist-cell\) - var\(--hist-glyph-w\)\) \/ 2 - var\(--hist-ink-r\)\);/g) || []).length, 1,
     "the arrows' edge is not the cross's, less the arrow's own room, written once");
   assert.equal((css.match(/--hist-ink-r:\.25px;/g) || []).length, 1, "the chevron's round end past its path is not written once");
+  assert.equal((css.match(/--lead-half:min\(var\(--half\), 9px\); --pad-l:calc\(var\(--cross-edge\) - var\(--lead-half\)\);/g) || []).length, 1,
+    "the bar's left padding is not the cross's edge less half a gap (9px at most), written once");
   for (const name of ["index.html", "m.html"]) {
     const html = await readFile(path.join(ROOT, name), "utf8");
-    assert.match(html, /padding:0 var\(--hist-edge\) 0 calc\(var\(--cross-edge\) - var\(--half\)\);/, `${name}: the bar's padding is not the arrows' edge and the cross's`);
+    assert.match(html, /padding:0 var\(--hist-edge\) 0 var\(--pad-l\);/, `${name}: the bar's padding is not the arrows' edge and the cross's`);
     assert.doesNotMatch(html, /padding:0 var\(--pad-x\) 0 calc\(var\(--bar-tail\)|padding:0 calc\(var\(--pad-x\)\*2\/3\) 0 calc\(var\(--bar-tail\)/, `${name}: the bar still holds the arrows in from the right by the card's side padding`);
     assert.doesNotMatch(html, /--bar-tail:/, `${name}: the cross's edge is still a px value of its own`);
     // the card's width: the Mac's pane is --frame-w wide, the phone's bar is as wide as its card
