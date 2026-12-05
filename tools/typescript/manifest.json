@@ -501,6 +501,13 @@
       "regions": [
         "app/ts/parked/right-toolbar-1.ts"
       ]
+    },
+    {
+      "page": "desktop/electron/src/status/status.html",
+      "regions": [
+        "desktop/electron/ts/status/1-state.ts",
+        "desktop/electron/ts/status/2-curtain.ts"
+      ]
     }
   ],
   "vendored": [

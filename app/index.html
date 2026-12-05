@@ -1436,9 +1436,10 @@
      weight and ink alone, and every name dips on press (see #tikhead .tvb below).
      --line-gap is the clear air between a pressed name and the divider.
      --list-air, how far the list reaches past this holder's foot (see #tiklist),
-     is set here so the new-card plus after the list can read it too */
+     is set here so the new-card plus after the list can read it too; --shade-room is
+     the part of it that is only room for the open ticket's shade */
   body.focus #tickets{
-    --line-gap:6px; --list-air:7px;
+    --line-gap:6px; --shade-room:15px; --list-air:22px;
     --tik-inset-l:calc(0.7vw + var(--edge-drawn)); --tik-inset-r:calc(0.6vw + var(--edge-drawn));
     position:fixed; left:var(--tik-x); width:var(--tik-w);
     top:calc(var(--oy) + var(--ch)*var(--tik-y));
@@ -1505,7 +1506,14 @@
      last ticket (.0096 of --ch, 8.64px), half the 18px it was (--list-air +
      --edge-drawn + .012 of --ch); fitTicketList rounds the fitting list up to a
      whole pixel, so there it is 8.6 to 9.6px. the lifted row's shadow reaches
-     about 18px, so on the last ticket at the foot it now stops at those 9px.
+     24px (--lift: 6 down and 18 of blur), 23 under the row's box as it rises 1px, so on the open last ticket at
+     the foot a clip at those 9px ended it in a straight line (20261205). the foot now holds the whole shade:
+     the list reaches --shade-room, 15px, further past its seat (--list-air is the seat's 7px and that), the
+     section is padded by as much, so every ticket, the plus under the list and a section scrolled to its end
+     stand where they did, and the 9px the last ticket stands above the seat is as it was. the foot fade
+     ends --room-cut higher, the room while the section can still scroll and less in the last 4px of its
+     scroll (--downband times four), so a row scrolling out fades where it always did and the shade is
+     drawn in full at the end.
      use a non-scrolling clip so selected-row reveal cannot shift the outer
      holder sideways. each section below handles its own vertical scrolling.
      20261014: the list is as tall as the section on show needs, --tik-fit, which
@@ -1536,27 +1544,28 @@
     --tik-gap:var(--tik-row-gap); --q-row:calc(var(--ch)*0.072);
     padding:var(--pane-top)
             calc(var(--list-side) + var(--tik-inset-r))
-            calc(var(--ch)*0.0096)
+            calc(var(--ch)*0.0096 + var(--shade-room))
             calc(var(--list-side) + var(--tik-inset-l));
-    scroll-padding-block:var(--listfade);
+    scroll-padding-block:var(--listfade) calc(var(--listfade) + var(--shade-room));
+    --room-cut:min(var(--shade-room), calc(var(--downband, 0px)*4));
     -webkit-mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
       rgba(0,0,0,1) var(--upband, 0px),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
-      rgba(0,0,0,0) 100%);
+      rgba(0,0,0,1) calc(100% - var(--room-cut) - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--room-cut) - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--room-cut) - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) calc(100% - var(--room-cut)));
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,.35) calc(var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--upband, 0px)*.72),
       rgba(0,0,0,1) var(--upband, 0px),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
-      rgba(0,0,0,0) 100%)}
+      rgba(0,0,0,1) calc(100% - var(--room-cut) - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--room-cut) - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--room-cut) - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) calc(100% - var(--room-cut)))}
   /* the ticket list, the file navigator panes, the answer and the compose row scroll
      with no bar and no lane reserved for one: the page-wide rule in
      card-tokens.css hides every bar, so none is styled or slimmed here. */
@@ -1654,20 +1663,20 @@
       rgba(0,0,0,.35) calc(var(--pins-head) + var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--pins-head) + var(--upband, 0px)*.72),
       rgba(0,0,0,1) calc(var(--pins-head) + var(--upband, 0px)),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
-      rgba(0,0,0,0) 100%);
+      rgba(0,0,0,1) calc(100% - var(--room-cut) - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--room-cut) - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--room-cut) - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) calc(100% - var(--room-cut)));
     mask-image:linear-gradient(to bottom,
       rgba(0,0,0,0) 0,
       rgba(0,0,0,0) var(--pins-head),
       rgba(0,0,0,.35) calc(var(--pins-head) + var(--upband, 0px)*.38),
       rgba(0,0,0,.80) calc(var(--pins-head) + var(--upband, 0px)*.72),
       rgba(0,0,0,1) calc(var(--pins-head) + var(--upband, 0px)),
-      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
-      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
-      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
-      rgba(0,0,0,0) 100%)}
+      rgba(0,0,0,1) calc(100% - var(--room-cut) - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--room-cut) - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--room-cut) - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) calc(100% - var(--room-cut)))}
   #tikpins.on{
     display:flex; flex-direction:column; flex:none; position:relative; z-index:1;
     --tik-gap:var(--tik-row-gap); --q-row:calc(var(--ch)*0.072);
@@ -1730,7 +1739,8 @@
      the opacity is the drawing's, so the dip of the press keeps its full strength.
      20261017: --plus-dist is 8px, 1.27 of a ticket gap (--tik-gap), and is
      counted from the list's visible foot, which stands --list-air under the seat
-     (the list reaches that far past the holder), so the margin adds --list-air.
+     (the list reaches that far past the holder, 7px of it and the --shade-room of the open ticket's
+     shade, which holds nothing), so the margin adds --list-air less --shade-room.
      it was .48 of a ticket gap from the seat, which put the ink 4px inside the
      list's foot */
   body.focus #tikfoot{position:relative; flex:none; height:0; display:flex; justify-content:center; align-items:flex-start;
@@ -1739,7 +1749,7 @@
     --plus-mult:.9; --plus-drawn:calc(var(--plus-size) * var(--plus-mult));
     --plus-thick:1.6; --plus-t:calc(var(--plus-thick) * 1px); --plus-dist:calc(1.27 * var(--tik-gap));
     flex:none; box-sizing:content-box; width:calc(100% * .86 * .6); height:var(--plus-drawn);
-    margin:calc(var(--list-air) + var(--plus-dist) - 6px - (var(--plus-drawn) * 5 / 24 - var(--plus-t) / 2)) 0 0;
+    margin:calc(var(--list-air) - var(--shade-room) + var(--plus-dist) - 6px - (var(--plus-drawn) * 5 / 24 - var(--plus-t) / 2)) 0 0;
     padding:5px 0 6px; border:1px solid transparent; background:transparent;
     display:flex; align-items:center; justify-content:center;
     color:var(--sub); cursor:pointer; -webkit-user-select:none; user-select:none}
@@ -4341,9 +4351,12 @@
     let drawn = false, refused = false, blind = false;
     const now = () => performance.timeOrigin + performance.now();
     // the turn: one revolution in TURN_MS, going on from where it was, and stopped while
-    // a reading has failed (.down). its clock is kept here and handed on to the drawing
+    // a reading has failed (.down). its clock is kept here and handed on to the drawing.
+    // it starts where the clock puts it, so every globe on one computer faces the same
+    // way at the same moment: the Mac app's start page and the board page under it show
+    // one face, and the one that takes over goes on from it without a jump
     const TURN_MS = 5200;
-    let spun = 0, since = now(), going = !curtain.classList.contains("down");
+    let since = now(), spun = (since / TURN_MS) % 1, going = !curtain.classList.contains("down");
     const turned = () => going ? (spun + (now() - since) / TURN_MS) % 1 : spun;
     const turn = () => ({ progress: turned(), duration: TURN_MS, running: going, at: now() });
     const look = (canvas) => {
@@ -4978,7 +4991,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.326</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.328</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>

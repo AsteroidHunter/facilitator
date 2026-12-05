@@ -1,6 +1,8 @@
-// the first-open setup screen stays over the window, on its last lines ("Starting the board"), until the board's home page
-// has drawn, and then gives way to it, so that the window is never the status view's empty page between the two. what runs
-// here is the app's own code, in a vm with stand-ins for electron and the shells: src/setup-view.js, src/status-view.js,
+// the first-open setup screen is laid over the status view's startup globe, on a clear view, and its page fades in over the
+// globe; once the setup ends well the board starts and the page is told to fade out (board-starts) over the globe, which turns
+// until the board's home page has drawn; the screen, clear, stays on top until then and goes first, and the globe next, which
+// leaves the board's page, so that the window is never a still or empty page between the two, and never a cut. what runs here is
+// the app's own code, in a vm with stand-ins for electron and the shells: src/setup-view.js, src/status-view.js,
 // src/usable.js (the clock that says the page is usable), and the pieces of src/main.js that join them (read as text and
 // run), over a window that keeps the order of its views, so that what is on top at every moment can be read. the failure
 // cases: the board refusing to start or its page not loading (the status view's error), the page never becoming usable, a
@@ -54,13 +56,17 @@ function screens({ loadMs = 5, waitMs = undefined as number | undefined, hookSta
   const log: Fake[] = [];
   const done: string[] = [];
   const shown: { state: string }[] = [];
+  const backgrounds: { view: string; colour: string }[] = [];
+  // what each view's page was sent, by the view's name
+  const told: Record<string, string[]> = { status: [], setup: [] };
   const handlers = new Map<string, Function>();
   let shellHooks: Fake = null;
   const page = (name: string) => ({
-    setWindowOpenHandler() {}, on() {}, once() {}, isDestroyed: () => false, send() {}, close() {}, reload() {}, focus() {},
+    setWindowOpenHandler() {}, on() {}, once() {}, isDestroyed: () => false, close() {}, reload() {}, focus() {},
+    send: (channel: string, message: Fake) => told[name].push(message.type),
     loadFile: async (file: string, options: Fake) => { if (name === "status") { await tick(loadMs); shown.push({ state: options.query.state }); } },
   });
-  const viewClass = (name: string) => class { name = name; webContents = page(name); setBackgroundColor() {} setBounds() {} };
+  const viewClass = (name: string) => class { name = name; webContents = page(name); setBackgroundColor(colour: string) { backgrounds.push({ view: name, colour }); } setBounds() {} };
   const ipc = { handle: (n: string, f: Function) => handlers.set(n, f), on: (n: string, f: Function) => handlers.set(n, f) };
   const { StatusView } = load("status-view.js", {
     electron: { WebContentsView: viewClass("status"), app: { isPackaged: false }, ipcMain: ipc },
@@ -87,14 +93,20 @@ function screens({ loadMs = 5, waitMs = undefined as number | undefined, hookSta
   if (hookStatus) vm.runInContext(between("status = new StatusView(", "// the page's Share"), main);
   else main.status = new StatusView(w.win, null);
   const status = main.status;
-  const view = new SetupView(w.win, { folder: "/board", version: "0.0.0", log: (line: Fake) => log.push(line), onDone: () => done.push("board starts"),
+  // main.js's own setupDone, run as it stands over what it reads (the marker is there already, as after a move): what it writes
+  // down, and the board it starts
+  const mainLog: Fake[] = [];
+  Object.assign(main, { fs: { existsSync: () => true }, path, config: { folder: "/board" }, log: (line: Fake) => mainLog.push(line),
+                        homeOnce: false, startBoard: () => done.push("board starts"), JSON, Date, String, Error });
+  vm.runInContext(between("function setupDone() {", "// the environment the board's operator is started with"), main);
+  const view = new SetupView(w.win, { folder: "/board", version: "0.0.0", log: (line: Fake) => log.push(line), onDone: () => main.setupDone(),
                                       openOutside() {}, ...(waitMs === undefined ? {} : { waitMs }) });
   main.setup = view;
-  return { w, view, status, main, log, done, shown, handlers, exit: (code: number, id = 7) => shellHooks.onExit(id, code, 0) };
+  return { w, view, status, main, log, mainLog, done, shown, backgrounds, told, handlers, exit: (code: number, id = 7) => shellHooks.onExit(id, code, 0) };
 }
 
-// the window as the first open leaves it when the board has not yet started: the status view's "Starting the board" under the
-// setup screen, which has started the installer
+// the window as the first open leaves it when the board has not yet started: the status view's startup globe under the setup
+// screen, which has started the installer
 async function setupRunning(options: Parameters<typeof screens>[0] = {}) {
   const s = screens(options);
   await s.status.show("starting", "Starting the board");
@@ -124,48 +136,70 @@ function clockOf(s: ReturnType<typeof screens>, { drawn = false, jump = 0 } = {}
   return { clock: c.clock, polls: () => polls, page };
 }
 
-test("the installer ending well starts the board and leaves the setup screen where it is, over the status view's page", async () => {
+test("the installer ending well starts the board and fades the setup screen out over the globe, under it", async () => {
   const s = await setupRunning();
   assert.deepEqual(s.w.tops, ["status", "setup"]);
+  // the screen's view is clear, so the globe under it shows through its page as the page fades in, and again as it fades out
+  assert.deepEqual(s.backgrounds.filter((b: Fake) => b.view === "setup").map((b: Fake) => b.colour), ["#00000000"]);
+  assert.deepEqual(s.told.setup, ["clear"], "the page was told something more than the run's start before the installer ended");
   s.exit(0);
   await tick();
   assert.deepEqual(s.done, ["board starts"]);
+  assert.deepEqual(s.mainLog.map((l: Fake) => l.event), ["done"]);
+  // the page is told to fade out as the board starts, once, and that is all it is told: the box keeps its own last lines as it goes
+  assert.deepEqual(s.told.setup, ["clear", "board-starts"]);
+  // the screen stays where it was, on top and clear, and the globe that has been turning under it since the window opened is
+  // what the window shows: no view is moved, so nothing is cut in a single frame
   assert.equal(s.view.facts().shown, true, "the screen went when the installer ended");
-  assert.equal(s.w.top(), "setup");
-  assert.deepEqual(s.w.tops, ["status", "setup"], "the status view's page showed between the installer and the board's page");
-  // nothing in it changed or was sent: it is the screen the person just watched, with its own last lines
+  assert.equal(s.status.state, "starting");
+  assert.deepEqual(s.w.tops, ["status", "setup"]);
+  assert.deepEqual(s.w.stack.map((v: Fake) => v.name), ["status", "setup"]);
   assert.deepEqual(s.log.map((l: Fake) => l.event), ["shown", "started", "ended"]);
+  // the globe's page is the status view's own, reloaded by nothing
+  assert.deepEqual(s.shown, [{ state: "starting" }]);
 });
 
-test("the last sign-in done writes the ready lines, starts the board and keeps the screen the same way", async () => {
+test("the last sign-in done writes the ready lines, starts the board and fades the screen out the same way", async () => {
   const s = await setupRunning();
   const sent: Fake[] = [];
   s.view.send = (message: Fake) => sent.push(message);
   s.view.signedIn();
   await tick();
-  assert.deepEqual(sent.map(m => m.type), ["data"]);
+  // the ready lines first, then the fade, as the board starts
+  assert.deepEqual(sent.map(m => m.type), ["data", "board-starts"]);
   assert.match(sent[0].text, /Facilitator is ready!\r\n\r\nStarting the board\r\n$/);
   assert.deepEqual(s.done, ["board starts"]);
   assert.equal(s.view.facts().shown, true);
-  assert.equal(s.w.top(), "setup");
+  assert.deepEqual(s.w.tops, ["status", "setup"]);
 });
 
-test("the screen goes when the board's home page has drawn: the status view first, the screen next, the board's page is what is left", async () => {
+test("the globe is white from before its page paints, and a refusal's page is the paper, as it was", async () => {
+  const s = screens();
+  await s.status.show("starting", "Starting the board");
+  await s.status.show("error", "The board could not start.", () => {});
+  await s.status.show("starting", "Starting the board");
+  assert.deepEqual(s.backgrounds.map((b: Fake) => b.colour), ["#FFFFFF", "#F5F4F1", "#FFFFFF"]);
+  assert.deepEqual(s.shown.map((x: Fake) => x.state), ["starting", "error", "starting"]);
+});
+
+test("the screen goes when the board's home page has drawn: the faded screen first, the globe next, the board's page is what is left", async () => {
   const s = await setupRunning();
   s.exit(0);
   await tick();
   const { clock, polls, page } = clockOf(s);
   clock.start("launch");
-  // the page is not usable yet, however long that takes: the screen is still on top
+  // the page is not usable yet, however long that takes: the faded screen, clear, is still over the globe, and nothing moves
   await tick(60);
   assert.ok(polls() > 3, "the clock did not poll");
-  assert.equal(s.w.top(), "setup");
+  assert.deepEqual(s.w.tops, ["status", "setup"]);
   assert.equal(s.status.state, "starting");
   page.drawn = true;
   await tick(60);
   assert.equal(s.w.top(), "board");
-  // the order the window showed: the status page, the setup screen, and then the board's page, never the status page again
-  assert.deepEqual(s.w.tops, ["status", "setup", "board"]);
+  // the order the views went: the setup screen, faded out and clear, first, then the globe, in one turn of the app's loop, which
+  // leaves the board's page and its own curtain's fade; the screen never came back over the globe
+  assert.deepEqual(s.w.tops, ["status", "setup", "status", "board"]);
+  assert.deepEqual(s.told.setup, ["clear", "board-starts"]);
   assert.equal(s.view.facts().shown, false);
   assert.equal(s.status.state, "none");
   assert.deepEqual(s.log.map((l: Fake) => l.event), ["shown", "started", "ended", "released"]);
@@ -178,7 +212,9 @@ test("a board that refuses to start shows its error and the screen goes once the
   await tick();
   // the guard's refusal: the status view shows the error, as main.js does (status.show("error", ...))
   const shown = s.status.show("error", "The board could not start.", () => {});
-  assert.equal(s.w.top(), "setup", "the screen went before the error page had loaded");
+  // the faded screen is still over it, clear, until the error page has loaded
+  assert.equal(s.w.top(), "setup");
+  assert.equal(s.view.facts().shown, true, "the screen went before the error page had loaded");
   await shown;
   await tick();
   assert.equal(s.w.top(), "status");
@@ -186,14 +222,16 @@ test("a board that refuses to start shows its error and the screen goes once the
   assert.equal(s.view.facts().shown, false);
   assert.deepEqual(s.w.tops, ["status", "setup", "status"]);
   assert.equal(s.log.at(-1).why, "error");
-  // Try again puts the "Starting the board" page up and the page that follows is the usual one: the screen does not come back
+  // Try again puts the globe up again and the page that follows is the usual one: the screen does not come back
   await s.status.show("starting", "Starting the board");
   assert.equal(s.w.top(), "status");
   assert.equal(s.view.facts().shown, false);
+  assert.equal(s.backgrounds.at(-1)!.colour, "#FFFFFF");
   const { clock } = clockOf(s, { drawn: true });
   clock.start("launch");
   await tick(30);
   assert.equal(s.w.top(), "board");
+  assert.deepEqual(s.w.tops, ["status", "setup", "status", "board"]);
 });
 
 test("every error of the status view puts the screen away: a page that did not load, stopped, or was turned away", async () => {
@@ -225,7 +263,7 @@ test("a page that never becomes usable ends the wait as the status page's does: 
   assert.equal(s.log.at(-1).why, "not-usable");
 });
 
-test("a board that says nothing does not hold the screen for ever: after the longest wait it goes and the status page shows, as before", async () => {
+test("a board that says nothing does not hold the screen for ever: after the longest wait it goes, and the globe is what the window shows", async () => {
   const s = await setupRunning({ waitMs: 40 });
   s.exit(0);
   await tick();
@@ -237,6 +275,8 @@ test("a board that says nothing does not hold the screen for ever: after the lon
   assert.equal(s.w.top(), "status");
   assert.equal(s.status.state, "starting");
   assert.equal(s.log.at(-1).why, "gave-up");
+  // the screen, faded out and clear, went; the globe it showed through is what is left
+  assert.deepEqual(s.w.tops, ["status", "setup", "status"], "the screen came back on top, or the window changed when it went");
   // and the page's own usable, later, is the ordinary one
   const { clock } = clockOf(s, { drawn: true });
   clock.start("launch");
@@ -356,12 +396,21 @@ test("a test run's hold keeps the finished screen on show before the board start
   }
 });
 
-test("main.js wires the clock's two ends and nothing else to the screen, and the screen's own words are the installer's", () => {
+test("main.js wires the clock's two ends and nothing else to the screen, the screen is told to fade out as the board starts, and its own words are the installer's", () => {
   const wired = between("clock = createClock({", "if (origin) {");
   assert.match(wired, /onUsable: \(\) => \{[^}]*setup\.release\("drawn"\)/s);
   assert.match(wired, /onGiveUp: \(\) => \{[^}]*setup\.release\("not-usable"\)/s);
+  // at both ends the screen goes before the globe does, so the window is never the screen again for a frame
+  assert.match(wired, /setup\.release\("drawn"\);\s*if \(status!?\.state === "starting"\) status!?\.hide\(\);/);
+  assert.match(wired, /setup\.release\("not-usable"\);\s*if \(status!?\.state === "starting"\) status!?\.hide\(\);/);
   // the screen's one call from main.js, and the setup's end
   assert.equal((MAIN.match(/setup\.release\(/g) || []).length, 3);
+  // no view is moved over another as the board starts: the screen fades out where it is, over the globe, told so before the
+  // board is started (setup-view.js boardStarts)
+  assert.doesNotMatch(MAIN, /\.raise\(/);
+  assert.match(between("function setupDone() {", "// the environment the board's operator is started with"), /if \(moved\) homeOnce = true;\s*startBoard\(\);/);
+  const view = fs.readFileSync(path.join(SRC, "setup-view.js"), "utf8");
+  assert.match(view, /boardStarts\(\) \{[^}]*this\.send\(\{ type: "board-starts" \}\);\s*this\.onDone\(\);/s);
   // no new words: the installer's own last line is the one the screen stays on
   const install = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "install.sh"), "utf8");
   assert.ok(install.includes("printf 'Starting the board\\n'"));

@@ -26,7 +26,8 @@
 // the page fades in over the board and out again, and the box's text and the buttons under it fade out and in where what they
 // show is changed for something else, all on first run's own fade (FADE_MS, linear, as its second box comes and goes with Reduce
 // motion); while the box has nothing yet to show it shows the installer's wait line (its Spinner: a braille frame and the words,
-// drawn again every 100ms), never an empty box with a cursor in it
+// drawn again every 100ms), never an empty box with a cursor in it. the first-open screen comes and goes by the same page fade:
+// in over the startup globe the window shows first, and out over it once the setup has ended well and the board starts
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
@@ -64,7 +65,8 @@
   let finished = false;
   if (phone) {
     // the installer's page as it is, the whole window on the paper; the only thing of its own is where its Close stands (setup.css, html.phone).
-    // until the page adds .in it is clear, and the board shows through it (the app's view under it is clear too)
+    // until the page adds .in it is clear, and the board shows through it (the app's view under it is clear too), as the startup
+    // globe shows through the first-open setup's
     if (root && root.classList) root.classList.add("phone");
     closeButton.hidden = false;
     again.hidden = true;
@@ -643,6 +645,9 @@
       else if (message.type === "signin-data") { if (sign) sign.box.write(message.text); }
       else if (message.type === "signin-end") endSignIn(message);
       else if (message.type === "signin-close") closeSignIn();
+      // the setup has ended well and the board starts: the page fades out over the startup globe under it, and the app puts it
+      // away once the board's page has drawn (setup-view.js release)
+      else if (message.type === "board-starts") { if (root && root.classList) root.classList.remove("in"); }
     });
     // the second box opens: the installer is over, so its cursor goes; the title and lines are drawn, the box
     // slides in, and the app is asked to start the program once it is in place and its size is known
@@ -704,11 +709,10 @@
     // the cell's size is known once xterm has drawn its first frame
     for (let tries = 0; tries < 100 && !refit(); tries++) await new Promise(done => setTimeout(done, 30));
     install.told();
-    // the phone's screen fades in over the board once its box has its size, the wait line already in it
-    if (phone) {
-      startWait();
-      root.classList.add("in");
-    }
+    // the screen fades in once its box has its size: the first-open setup's over the startup globe, the phone's over the board
+    // with the wait line already in its box
+    if (phone) startWait();
+    if (root && root.classList) root.classList.add("in");
     term.focus();
     await bridge.start({ cols: term.cols, rows: term.rows });
   }
@@ -724,6 +728,6 @@
     again.disabled = false;
     again.hidden = false;
     action.hidden = false;
-    if (phone) root.classList.add("in");
+    if (root && root.classList) root.classList.add("in");
   });
 })();
