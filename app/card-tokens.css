@@ -76,9 +76,9 @@
      its top and bottom rows (the cross, the chips, the arrows, the paperclip, the
      send square): one value, so a seat's corner is the card's own corner. the phone
      page draws it again at its own size, --card-round times --rest, like every other
-     length there. the desktop's top row squares are 24px, where the full corner
-     would draw a circle, so they wear it at the phone square's share (--bar-corner,
-     index.html) */
+     length there. the top row's squares (24px on the desktop, 28 units on the phone)
+     are too small for the full corner, which would draw a circle, so they wear a
+     quarter of their own side (--bar-corner, index.html and m.html) */
   --card-corner:var(--card-round);
   --bar-ink:#3E372E; --seen-ink:#635B4F;
   --sheet:0 0px 20px 0px rgba(0,0,0,.14);
@@ -185,6 +185,8 @@
   --chip-scale:1.2;
   --mass-dock:.465; --mass-moon:-1.829;
   --ink-dock-l:.4; --ink-dock-r:23.6; --ink-moon-l:3.05; --ink-moon-r:21; --ink-sun-l:.3; --ink-sun-r:23.7;
+  --seen-moon-l:5.05; --seen-moon-r:16.5; --seen-dock-l:4.9; --seen-dock-r:20.1; --seen-sun-l:4.55; --seen-sun-r:19.2;
+  --cross-seen:.281; --seen-room:7;
   --cross-weight:calc(1.2 / 9); --cross-t:calc(var(--bar-mark) * var(--cross-weight));
   --spin-fade:.26s;
 }
@@ -223,6 +225,13 @@
    the gaps are measured between drawn edges, not between boxes. --ink-* are where
    each mark's ink starts and ends in its own 24 unit box, measured by drawing it,
    as --mass-* are, and --cross-ink is the cross's drawn half width in --bar-mark.
+   the marks' gaps are held between their seen edges, --seen-* and --cross-seen,
+   measured the same way: where a tenth of the mark's ink, by weight, lies beyond.
+   the moon's thin right horn, the cloud's left rays and the cross's corners reach
+   past what the eye counts as the mark, so gaps held equal between the farthest
+   ink read uneven, the moon and the cloud further apart than the cross and the
+   moon. --seen-room is what that adds to the one gap, in a mark's 24 units; the
+   cross's edge from the bar's left edge is still its ink's (--cross-ink).
    the row reads cross, moon, cloud, sun from the bar's left edge and the clock takes
    the seat of the card's own section's chip: the sun's in doing, the cloud's in docked,
    the moon's in deferred and the cross's in done. its first digit's room, --clock-lsb,
@@ -276,6 +285,12 @@
   display:block; width:auto; justify-self:start; translate:0 var(--clock-lift);
   margin:0 calc(var(--gap-ink) / 2 - var(--clock-rsb)) 0 calc(var(--gap-ink) / 2 - var(--clock-lsb));
 }
+/* the bar's left padding is the cross's edge less --lead-half, which is half a gap but
+   never more than 9px. a padding cannot be below nothing, and the phone's half gap is
+   more than its card's 3.5%, so the cross's seat and a clock in it take the same
+   --lead-half as their left margin: padding and margin together put the cross's edge
+   where it was whatever the gap, and the marks after it stay one gap apart */
+.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin.timed{margin-left:calc(var(--lead-half) - var(--clock-lsb))}
 .topbar:has(> .cardspin.on) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
 .topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::before,
 .topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::after{opacity:0}
@@ -369,11 +384,11 @@
    sets it from its own seats: a seat, a gap and the shift --clock-k moves ink's
    edges by). the marks are not the same shape, so a seat's middle is not its ink's
    middle and the seats are not an even step apart: each mark's seat is given
-   half a gap less the room its ink leaves at that side, on its two sides, and the
-   bar's columns then take each seat's margin box, which puts every ink edge one
-   gap from the next. --ink-* are where each mark's ink starts and ends in its
-   own 24 unit box, measured by drawing it. a spinner that stands in a chip's seat
-   takes the same margins.
+   half a gap less the room its seen edge leaves at that side, on its two sides,
+   and the bar's columns then take each seat's margin box, which puts every seen
+   edge one gap from the next. --seen-* are where each mark's seen edges stand in
+   its own 24 unit box (with their reasons above, by the clock). a spinner that
+   stands in a chip's seat takes the same margins.
    the history arrows stand at the right edge as the four marks stand at the left:
    --cross-edge is how far the cross is drawn from the bar's left edge, --edge-share of
    the card's width (--bar-w, which each page gives as that width), and --hist-edge
@@ -387,14 +402,15 @@
   --clock-digit-h:calc(var(--bar-mark) * .96); --clock-size:calc(var(--clock-digit-h) / .745);
   --clock-rsb:.08em; --clock-lsb:.08em; --clock-lift:.04em; --cross-ink:.384;
   --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);
-  --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r));
+  --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r) + var(--seen-room));
   --seat-pad:calc((var(--bar-sq) - var(--chip-w)) / 2); --half:calc(var(--gap-ink) / 2);
   --edge-share:.035; --cross-edge:calc(var(--bar-w) * var(--edge-share)); --hist-ink-r:.25px;
+  --lead-half:min(var(--half), 9px); --pad-l:calc(var(--cross-edge) - var(--lead-half));
   --hist-edge:calc(var(--cross-edge) - var(--bar-lead, 0px) - (var(--hist-cell) - var(--hist-glyph-w)) / 2 - var(--hist-ink-r));
-  --m-sun:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-sun-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-sun-l) * var(--mark-u));
-  --m-dock:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-dock-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-dock-l) * var(--mark-u));
-  --m-moon:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-moon-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-moon-l) * var(--mark-u));
-  --m-cross:0 calc(var(--half) - var(--bar-sq) / 2 + var(--bar-mark) * var(--cross-ink)) 0 calc(var(--half) - var(--bar-sq) / 2 + var(--bar-mark) * var(--cross-ink));
+  --m-sun:0 calc(var(--half) - var(--seat-pad) - (24 - var(--seen-sun-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--seen-sun-l) * var(--mark-u));
+  --m-dock:0 calc(var(--half) - var(--seat-pad) - (24 - var(--seen-dock-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--seen-dock-l) * var(--mark-u));
+  --m-moon:0 calc(var(--half) - var(--seat-pad) - (24 - var(--seen-moon-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--seen-moon-l) * var(--mark-u));
+  --m-cross:0 calc(var(--half) - var(--bar-sq) / 2 + var(--bar-mark) * var(--cross-seen)) 0 calc(var(--lead-half) - var(--bar-sq) / 2 + var(--bar-mark) * var(--cross-ink));
 }
 .topbar > .sunbtn{margin:var(--m-sun)}
 .topbar > .dockbtn{margin:var(--m-dock)}
