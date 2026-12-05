@@ -2456,18 +2456,29 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
 // computed heights and not from a scroll height, which never reads below the
 // list's present height. it is written as --tik-fit and the list takes it at
 // once: no height animation, and the rows keep their own glide. it is read again
-// whenever a section is drawn or shown and when the holder is sized
+// whenever a section is drawn or shown and when the holder is sized.
+// the pinned strip grows to hold every pin and never scrolls (20261204), so with many
+// pins it would leave the section nothing: the list reaches past the holder's foot by what
+// it lacks to keep PIN_KEEP tickets in view (--tik-grow, written on the holder, which the
+// list's foot margin and the plus under it take), as far as the window has room under the
+// holder, so the list reaches further down the window and the card beside it stays where it
+// is. with the strip's pins gone the list ends where it did
+const PIN_KEEP = 3;       // tickets the list keeps in view under the pinned strip
+const PIN_FOOT = 90;      // the window's room kept clear under the holder: the new-card plus and the paper under it
 function fitTicketList(){
   const list = document.getElementById("tiklist");
   const pane = list && list.querySelector('.tikpane[data-view="' + curView() + '"]');
   if (!pane) return;
   const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
   let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  let kept = need;
   // the pinned strip stands over the sections in the same list, margins and all
   const pins = document.getElementById("tikpins");
   if (pins && pins.classList.contains("on")){
     const ps = getComputedStyle(pins);
-    need += parseFloat(ps.height) + parseFloat(ps.marginTop) + parseFloat(ps.marginBottom);
+    const own = parseFloat(ps.height) + parseFloat(ps.marginTop) + parseFloat(ps.marginBottom);
+    need += own;
+    kept += own;
   }
   if (first){
     // a row is full or short (a question card under its card that does not wait on the reader), so
@@ -2478,10 +2489,38 @@ function fitTicketList(){
     const shorts = pane.querySelectorAll(".trow.short").length;
     const fullRow = pane.querySelector(".trow:not(.short)");
     const fullH = fullRow ? tall(fullRow) : tall(first), shortH = shorts ? tall(pane.querySelector(".trow.short")) : 0;
-    need += (rows.length - shorts) * fullH + shorts * shortH + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
+    const gap = parseFloat(cs.rowGap) || 0;
+    need += (rows.length - shorts) * fullH + shorts * shortH + (rows.length - 1) * gap;
+    // the first PIN_KEEP rows as they stand, a wrapper as tall as its row, with their gaps
+    const top = Array.from(rows).slice(0, PIN_KEEP);
+    kept += top.reduce((sum, el) => sum + tall(el), 0) + (top.length - 1) * gap;
   }
   const fit = Math.ceil(need) + "px";
   if (list.style.getPropertyValue("--tik-fit") !== fit) list.style.setProperty("--tik-fit", fit);
+  fitPinGrow(list, Math.min(need, kept));
+}
+// --tik-grow: what the list lacks, with the holder's foot as its limit (it reaches --list-air past it), to
+// show `want`, as far as the window has room under the holder: the window's foot, or the next box under
+// the holder across the list, each PIN_FOOT clear
+let pinGrow = 0;
+function fitPinGrow(list: HTMLElement, want: number){
+  const holder = document.getElementById("tickets");
+  if (!holder) return;
+  const air = parseFloat(getComputedStyle(holder).getPropertyValue("--list-air")) || 0;
+  const most = holder.clientHeight - list.offsetTop + air;
+  const at = holder.getBoundingClientRect();
+  let room = window.innerHeight - at.bottom - PIN_FOOT;
+  // the other boxes (REGION_SEL, below, which this runs before it is declared)
+  for (const el of document.querySelectorAll<HTMLElement>("main, #rail, #magic1, #magic2, #magic3, #magic4, #goalbox")){
+    if (el.classList.contains("region-off") || getComputedStyle(el).display === "none") continue;
+    const r = el.getBoundingClientRect();
+    if (r.height >= 1 && r.top >= at.bottom - 1 && r.left < at.right && r.right > at.left) room = Math.min(room, r.top - at.bottom - PIN_FOOT);
+  }
+  const on = !!document.getElementById("tikpins")?.classList.contains("on");
+  const grow = on ? Math.max(0, Math.min(Math.ceil(want - most), Math.floor(room))) : 0;
+  if (grow === pinGrow) return;
+  pinGrow = grow;
+  holder.style.setProperty("--tik-grow", grow + "px");
 }
 if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObserver(fitTicketList).observe(document.getElementById("tickets")!);
 

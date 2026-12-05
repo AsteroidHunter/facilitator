@@ -189,7 +189,9 @@ test("the drawer has no end spacer CSS, sizing or scroll compensation", () => {
   // Resolve the side insets now shared with the header before comparing, so
   // this still catches any change in the drawer's actual spacing.
   const padding = cssValue(cssRule(html, ".tikpane"), "padding")
-    .replace(/var\((--tik-inset-[lr])\)/g, (_: string, name: string) => cssValue(cssRule(html, "#tickets"), name));
+    .replace(/var\((--tik-inset-[lr])\)/g, (_: string, name: string) => cssValue(cssRule(html, "#tickets"), name))
+    // the top inset is the list's --pane-top, which the pinned strip's list rewrites under its own last row
+    .replace(/var\(--pane-top\)/, () => compact(/#tiklist\{[^}]*?--pane-top:([^;]+);/.exec(html)![1]));
   assert.equal(padding,
     "calc(var(--edge-drawn) + 10 * var(--u)) calc(var(--list-side) + var(--edge-drawn)) " +
     "calc(var(--list-air) + var(--edge-drawn) + 10 * var(--u)) calc(var(--list-side) + var(--edge-drawn))");
