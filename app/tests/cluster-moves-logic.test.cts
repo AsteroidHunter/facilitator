@@ -163,6 +163,22 @@ test("sortedPool puts the cards that went with a card under it in each section, 
   assert.notEqual(list.indexOf("m"), list.indexOf("t") + 1);
 });
 
+test("the cards under a top card keep the order Doing gives them in Docked, Deferred and Done", () => {
+  // two questions waiting on the reader: Doing runs the older turn first, though the newer card was made later
+  const cluster = (section: string, stamp: number, ts: Record<string, number>) => [
+    card("t", section, stamp, { ts: 1 }),
+    card("a", section, stamp, under("t", { agentTs: 5, ts: ts.a, ...(section === "done" ? { state: "done" } : {}) })),
+    card("b", section, stamp, under("t", { agentTs: 7, ts: ts.b, ...(section === "done" ? { state: "done" } : {}) })),
+  ];
+  const doing = page(reading(...cluster("doing", 0, { a: 2, b: 3 })));
+  const want: string[] = plain(doing.ids(doing.ctx.sortedPool(doing.state)).filter((id: string) => id === "a" || id === "b"));
+  assert.deepEqual(want, ["a", "b"]);
+  for (const [section, stamp] of [["docked", 100], ["deferred", 200], ["done", 300]] as const) {
+    const p = page(reading(...cluster(section, stamp, { a: 2, b: 3 })));
+    assert.deepEqual(plain(p.ids(p.ctx.sortedPool(p.state))), ["t", ...want], section);
+  }
+});
+
 test("a pinned card in Docked keeps its cluster under it in the strip, and one moved on its own is not under it", () => {
   const boxes = [card("t", "docked", 100, { pinnedTs: 50 }), card("a", "docked", 100, under("t")), card("o", "docked", 400, under("t")),
     card("l", "doing", 0, { pinnedTs: 60 }), card("m", "doing", 0, under("l"))];

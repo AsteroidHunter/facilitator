@@ -3853,7 +3853,7 @@ function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
   const doing = sorted.slice(0, end);
   // a card with its cluster in Docked, Deferred or Done is one group too, the top card first and
   // the cards that went with it after it, in the section's own order
-  const rest = sectionGroups(sorted.slice(end), part);
+  const rest = sectionGroups(sorted.slice(end), part, newest);
   const kids = questionKids(doing);
   if (!kids.size) return rest === null ? sorted : [...doing, ...rest];
   const under = new Map<string, HostBox[]>();
@@ -3892,18 +3892,22 @@ function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
   return [...groups.sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest)).flatMap(lowered), ...(rest ?? sorted.slice(end))];
 }
 // the cards after Doing, each section with its clusters gathered: the top card, then the cards that
-// went with it (questionKids of the section). null when no section has a cluster, so a list with
-// none is returned as it was sorted
-function sectionGroups(after: HostBox[], part: (x: HostBox) => number){
+// went with it (questionKids of the section), in the order Doing gives them (legacyDoingOrder), so a
+// cluster reads the same in every section. a card in Done is read as it stood before it went, its
+// Done peeled off as queueState peels a park off. null when no section has a cluster, so a list
+// with none is returned as it was sorted
+function sectionGroups(after: HostBox[], part: (x: HostBox) => number, newest: boolean){
   let any = false;
   const out: HostBox[] = [];
+  const asInDoing = (x: HostBox) => x.done ? { ...x, done: false, parked: false, state: null } : x;
+  const inDoingOrder = (x: HostBox, y: HostBox) => legacyDoingOrder(asInDoing(x), asInDoing(y), newest);
   for (const [n, view] of [[1, "docked"], [2, "deferred"], [3, "done"]] as const){
     const pool = after.filter(b => part(b) === n);
     const kids = questionKids(pool, view);
     if (!kids.size){ out.push(...pool); continue; }
     any = true;
     for (const b of pool)
-      if (!kids.has(b.id)) out.push(b, ...pool.filter(k => kids.get(k.id) === b.id));
+      if (!kids.has(b.id)) out.push(b, ...pool.filter(k => kids.get(k.id) === b.id).sort(inDoingOrder));
   }
   return any ? out : null;
 }
