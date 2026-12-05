@@ -2459,12 +2459,28 @@
       if (old) clock.cancel(old);
       ringTimers.set(el, clock.wait(RING_OUT_MS, () => { ringTimers.delete(el); el.classList.remove("ringout"); }));
     }
+    // A send pressed while the last words are coming draws its bubble, and the bubble carries the
+    // wait from then on (its Transcribing sign, card-logic.js), so the record button's ring stops at
+    // the press: its button wears .sentout, which shows the paperclip dimmed in the ring's place until
+    // the words have landed. sentOut names the cards whose button does (the page says it once the
+    // bubble is drawn); a send that drew no bubble leaves the ring turning, as it is the only sign
+    const sentBoxes = new Set();
+    function sentBack(box) {
+      sentBoxes.delete(box);
+      if (comeButton) comeButton.classList.remove("sentout");
+    }
+    function sentOut(to) {
+      if (!held(to.box)) return;   // nothing waits for words: there is nothing to stop the ring for
+      sentBoxes.add(to.box);
+      if (comeButton && page.recordButton && page.recordButton(to) === comeButton) comeButton.classList.add("sentout");
+    }
     function loading(to, look) {
       if (look === "stuck") {
         if (recButton) recButton.classList.add("stuck");
         return;
       }
       if (recButton) ringOff(recButton, "stuck");
+      if (look === null) sentBack(to.box);
       if (comeButton && look === null) {
         ringOff(comeButton, "coming");
         for (const name of Object.keys(comeNames)) {
@@ -2480,6 +2496,7 @@
       comeNames = { "aria-label": el.getAttribute("aria-label"), title: el.getAttribute("title"),
                     "data-tip": el.getAttribute("data-tip") };
       el.classList.add("coming");
+      if (sentBoxes.has(to.box)) el.classList.add("sentout");
       el.setAttribute("aria-label", COMING_LABEL);
       el.removeAttribute("title");
       el.removeAttribute("data-tip");
@@ -2657,7 +2674,7 @@
         // the sends behind it from going; the error is left to the page
         try { next.go(next.words); } catch (error) { clock.wait(0, () => { throw error; }); }
       }
-      if (line && !line.length) lines.delete(box);
+      if (line && !line.length) { lines.delete(box); sentBack(box); }
     }
     function wait(to, go) {
       const line = lines.get(to.box) || [];
@@ -2678,7 +2695,7 @@
       pending: to => talk.pending(to.ta),
       waits: to => talk.pending(to.ta) || behind(to),
       heard: to => talk.faintWords(to.ta),
-      wait, held,
+      wait, held, sentOut,
     };
   }
 

@@ -4,7 +4,7 @@ workflow to another without a workflow artifact (any signed-in GitHub user can
 download an artifact of a public repository; a draft release is seen only by
 people with write access).
 
-    staging.py create   --repo ACCOUNT/NAME --sha COMMIT --name staging-<run>   prints its id
+    staging.py create   --repo ACCOUNT/NAME --name staging-<run>   prints its id
     staging.py upload   --repo ACCOUNT/NAME --id ID FILE...
     staging.py download --repo ACCOUNT/NAME --id ID --dir FOLDER
     staging.py delete   --repo ACCOUNT/NAME --id ID
@@ -41,11 +41,14 @@ def gh_run(*args):
     return done.stdout
 
 
-def create(repo, sha, name, gh=gh_run):
+def create(repo, name, gh=gh_run):
     if not name.startswith(PREFIX):
         raise Stop(f"a staging draft is named {PREFIX}...")
+    # No target_commitish on purpose: GitHub refuses the job's own token a release whose named
+    # commit changes workflow files against the default branch. With none named it checks the
+    # default branch's head. The draft is never published, so its tag is never made anyway.
     made = json.loads(gh("api", "-X", "POST", f"repos/{repo}/releases", "-f", f"tag_name={name}",
-                         "-f", f"target_commitish={sha}", "-f", f"name={name}", "-f", "body=",
+                         "-f", f"name={name}", "-f", "body=",
                          "-F", "draft=true", "-F", "prerelease=true"))
     if made.get("draft") is not True:
         raise Stop("the staging release was made as something other than a draft")
@@ -106,7 +109,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("command", choices=["create", "upload", "download", "delete", "sweep"])
     parser.add_argument("--repo", required=True)
-    parser.add_argument("--sha")
+    parser.add_argument("--sha")  # still passed by the workflow; no commit is named for the draft
     parser.add_argument("--name")
     parser.add_argument("--id")
     parser.add_argument("--dir")
@@ -116,7 +119,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
-            print(create(args.repo, args.sha, args.name))
+            print(create(args.repo, args.name))
         elif args.command == "upload":
             upload(args.repo, args.id, args.files)
         elif args.command == "download":

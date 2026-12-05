@@ -732,8 +732,11 @@ interface MagicBoxUnitBoardBigMB {
   body: { style: Record<string, string>; querySelector: (sel: string) => unknown };
   shade: { style: Record<string, string> };
   came: { ta: MagicBoxUnitBoardBigField } | null;
+  // the veil that draws the box's strength on its way, and the moves of its parts
+  veil: { animate: (keys: unknown, opts: unknown) => { cancel(): void } };
+  moveParts: unknown[];
   view: { big: boolean; waiting: () => boolean; expand(on: boolean): void; solo: (img: unknown) => unknown;
-    parts: () => { moves: unknown[]; picture: null; rides: unknown[] } };
+    parts: () => { moves: unknown[]; picture: null; rides: unknown[] }; page?: unknown };
   move?: unknown;
 }
 // the vm context the board's expanded box runs in (boardBig): the page's names, any as
@@ -756,7 +759,9 @@ interface MagicBoxUnitMotion {
 // the stand-in MB of the check of the keys moving while the box is on its way: the
 // box's classes and its animate, and its move and where the keys came from
 interface MagicBoxUnitMacKeysMB {
-  el: { classList: { contains: (c: string) => boolean; toggle: (c: string, yes?: boolean) => unknown }; animate: (keys: unknown, opts: unknown) => unknown };
+  el: { classList: { contains: (c: string) => boolean; toggle: (c: string, yes?: boolean) => unknown } };
+  veil: { animate: (keys: unknown, opts: unknown) => { cancel(): void } };
+  moveParts: unknown[];
   move: unknown;
   came: unknown;
 }
