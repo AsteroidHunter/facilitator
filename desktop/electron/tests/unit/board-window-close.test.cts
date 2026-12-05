@@ -18,15 +18,19 @@ const { after, test }: typeof import("node:test") = require("node:test");
 
 const WORK_AREA = { x: 0, y: 25, width: 1512, height: 945 };
 const FRAME = 16;   // the code looks at the window once a frame after leave-full-screen
+const BACK_WITHOUT_SHOW = 300;   // with no show event, the window counts as back this long after leave-full-screen
 
 // electron's window as the close logic meets it. setFullScreen(false) starts an exit that
 // finishExit() ends, as macOS ends it, with leave-full-screen emitted at once inside; the
 // real window is off the screen (isVisible() reads false) while macOS shows its picture of
 // it, and putBack() is macOS's last step, which comes after that event and puts the real
-// window back; a hide before it is the dead picture. a change asked for during an exit is
-// queued, as NativeWindowMac::SetFullScreen does (electron 44.11.6); maskClearsAtStart
-// makes isFullScreen() read false from the start of the exit, the other way the style
-// mask could behave
+// window back, with the window's show event (electron's, from macOS reporting the window
+// drawn again), or without it for a window that ends the exit covered; a hide before it is
+// the dead picture. a change asked for during an exit is queued, as
+// NativeWindowMac::SetFullScreen does (electron 44.11.6); maskClearsAtStart makes
+// isFullScreen() read false from the start of the exit, the other way the style mask could
+// behave; visibleThroughExit makes isVisible() read true all through the exit, as it did on
+// a real Mac (electron's isVisible() leaves the occlusion out)
 class FakeWindow extends EventEmitter {
   static last: FakeWindow | null = null;
   calls: string[] = [];
@@ -35,6 +39,7 @@ class FakeWindow extends EventEmitter {
   takenOff = false;
   queuedEnter = false;
   maskClearsAtStart = false;
+  visibleThroughExit = false;
   opacity = 1;
   shown = true;
   destroyedAlready = false;
@@ -53,7 +58,7 @@ class FakeWindow extends EventEmitter {
   isDestroyed() { return this.destroyedAlready; }
   isFullScreen() { return this.fullScreen; }
   isMinimized() { return false; }
-  isVisible() { return this.shown && !this.takenOff; }
+  isVisible() { return this.shown && (!this.takenOff || this.visibleThroughExit); }
   getOpacity() { return this.opacity; }
   isFocused() { return true; }
   restore() {}
@@ -91,8 +96,19 @@ class FakeWindow extends EventEmitter {
     if (this.exiting || this.fullScreen || this.takenOff) this.deadImage = true;
     this.shown = false;
   }
-  // macOS's last step: the real window is put back and its picture of it is removed
-  putBack() { this.takenOff = false; }
+  // macOS's last step: the real window is put back and its picture of it is removed; the
+  // show event follows unless the window ends the exit covered by another
+  putBack(show = true) {
+    this.takenOff = false;
+    if (show && this.shown) this.emit("show");
+  }
+  // the green button: macOS starts its own exit, which clears the full-screen bit at once
+  // (as on a real Mac, 50 ms in) and takes the real window off the screen
+  personExit() {
+    this.exiting = true;
+    this.takenOff = true;
+    this.fullScreen = false;
+  }
   // macOS ends the exit: the window is out of full screen and the event is told, from
   // inside the step that goes on to put the window back (putBack())
   finishExit() {
@@ -324,6 +340,157 @@ test("macOS finishes late: the window waits, frame after frame, and is hidden at
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ["setTimeout"] });
   }
+});
+
+// what the real-window run showed (window-close.test.cts W1): isVisible() read true at
+// leave-full-screen and all through macOS's exit, and the window's show event came 20 to
+// 45 ms after the event; the fix before this hid at the first frame, before the show
+test("on a real Mac isVisible() reads true all through the exit: nothing is hidden on the frames after leave-full-screen, only at the frame after the window's show event", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { board, win, events, errors } = inFullScreen();
+  win.visibleThroughExit = true;
+  win.maskClearsAtStart = true;
+  win.press();
+  t.mock.timers.tick(580);
+  win.finishExit();
+  assert.equal(win.isVisible(), true, "the window reads as shown, though macOS has not put it back");
+  assert.equal(win.isFullScreen(), false);
+  t.mock.timers.tick(FRAME * 2);
+  assert.equal(win.calls.includes("hide"), false, "not hidden on the first frames: no show yet");
+  assert.equal(board.leaving, true, "still waiting: a press still does nothing");
+  assert.equal(win.press(), true);
+  win.putBack();
+  assert.equal(win.calls.includes("hide"), false, "nor inside the show event");
+  t.mock.timers.tick(FRAME);
+  assert.deepEqual(win.calls, ["setOpacity 0", "setFullScreen false", "hide", "setOpacity 1"],
+                   "hidden at the first frame after the show, then the opacity is back");
+  assert.equal(win.deadImage, false);
+  assert.equal(board.hiddenByClose, true);
+  assert.equal(board.leaving, false);
+  assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
+  assert.deepEqual(errors(), []);
+  win.emit("show");
+  t.mock.timers.tick(10000);
+  assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"], "a later show does nothing: the wait is over");
+});
+
+test("a window that ends the exit with no show event (covered by another) is hidden 300 ms after leave-full-screen, not before", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { board, win, events, errors } = inFullScreen();
+  win.visibleThroughExit = true;
+  win.press();
+  t.mock.timers.tick(500);
+  win.finishExit();
+  t.mock.timers.tick(40);
+  win.putBack(false);
+  t.mock.timers.tick(BACK_WITHOUT_SHOW - 40 - FRAME);
+  assert.equal(win.calls.includes("hide"), false, "no hide before the 300 ms");
+  assert.equal(board.leaving, true);
+  t.mock.timers.tick(FRAME * 2);
+  assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"], "hidden at the first frame past the 300 ms");
+  assert.equal(win.deadImage, false);
+  assert.equal(win.opacity, 1);
+  assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
+  assert.deepEqual(errors(), []);
+});
+
+test("a show event before leave-full-screen does not count: the window waits for the one after it", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { win, events } = inFullScreen();
+  win.visibleThroughExit = true;
+  win.press();
+  t.mock.timers.tick(100);
+  win.emit("show");
+  t.mock.timers.tick(400);
+  win.finishExit();
+  t.mock.timers.tick(FRAME * 3);
+  assert.equal(win.calls.includes("hide"), false, "the early show was not taken as macOS's last step");
+  win.putBack();
+  t.mock.timers.tick(FRAME);
+  assert.deepEqual(win.calls.filter(c => c === "hide"), ["hide"]);
+  assert.equal(win.deadImage, false);
+  assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
+});
+
+// what the real-window run showed (window-close.test.cts W3): a red button pressed while
+// the person's own exit slides (the green button) found isFullScreen() already false, so it
+// was a plain hide in the middle of macOS's exit, and macOS put the window back up at the
+// exit's end, 0.6 s after the close
+test("a close during the person's own exit from full screen (the green button) waits for the exit's end and macOS's last step, then hides once", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { board, win, events, errors } = made();
+  win.visibleThroughExit = true;
+  win.setFullScreen(true);
+  win.calls.length = 0;
+  t.mock.timers.tick(5000);
+  win.personExit();
+  assert.equal(win.isFullScreen(), false, "the bit is already clear");
+  t.mock.timers.tick(50);
+  assert.equal(win.press(), true);
+  assert.deepEqual(win.calls, ["setOpacity 0"], "see-through, nothing hidden, and no second exit asked for");
+  assert.equal(board.leaving, true);
+  assert.deepEqual(events(), ["closed-from-full-screen"]);
+  t.mock.timers.tick(500);
+  assert.equal(win.press(), true, "a second press during the exit");
+  assert.deepEqual(win.calls, ["setOpacity 0"], "does nothing more");
+  win.finishExit();
+  t.mock.timers.tick(FRAME * 2);
+  assert.equal(win.calls.includes("hide"), false, "not before macOS has put the window back");
+  win.putBack();
+  t.mock.timers.tick(FRAME);
+  assert.deepEqual(win.calls, ["setOpacity 0", "hide", "setOpacity 1"]);
+  assert.equal(win.deadImage, false);
+  assert.equal(win.shown, false);
+  assert.equal(board.hiddenByClose, true);
+  assert.equal(board.reenterFullScreen, false, "the person had left full screen: a reopen brings it back out of it");
+  assert.deepEqual(errors(), []);
+  win.calls.length = 0;
+  board.reopen("activate");
+  assert.deepEqual(win.calls, ["setOpacity 1", "show"]);
+});
+
+test("a close right after an exit has ended, before macOS has put the window back, waits for it too; after it, a close is a plain hide", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { board, win, events, errors } = made();
+  win.visibleThroughExit = true;
+  win.setFullScreen(true);
+  t.mock.timers.tick(5000);
+  win.personExit();
+  t.mock.timers.tick(550);
+  win.finishExit();
+  t.mock.timers.tick(5);
+  win.calls.length = 0;
+  assert.equal(win.press(), true);
+  assert.deepEqual(win.calls, ["setOpacity 0"], "not hidden in the gap before macOS's last step");
+  t.mock.timers.tick(FRAME * 2);
+  assert.equal(win.calls.includes("hide"), false);
+  win.putBack();
+  t.mock.timers.tick(FRAME);
+  assert.deepEqual(win.calls, ["setOpacity 0", "hide", "setOpacity 1"]);
+  assert.equal(win.deadImage, false);
+  assert.deepEqual(events(), ["closed-from-full-screen", "hidden"]);
+  assert.deepEqual(errors(), []);
+  // once macOS has put the window back, a close is the plain one
+  board.reopen("activate");
+  win.calls.length = 0;
+  t.mock.timers.tick(5000);
+  assert.equal(win.press(), true);
+  assert.deepEqual(win.calls, ["hide"]);
+});
+
+test("with no show event after an exit, a close 300 ms after leave-full-screen or later is a plain hide", t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { win, events } = made();
+  win.setFullScreen(true);
+  win.personExit();
+  win.finishExit();
+  win.putBack(false);
+  t.mock.timers.tick(BACK_WITHOUT_SHOW);
+  win.calls.length = 0;
+  assert.equal(win.press(), true);
+  assert.deepEqual(win.calls, ["hide"]);
+  assert.equal(win.deadImage, false);
+  assert.deepEqual(events(), ["hidden"]);
 });
 
 test("the exit ends but macOS never puts the window back: at the 2 second backstop nothing is hidden, an error line is written, and a dock click reopens it", t => {
