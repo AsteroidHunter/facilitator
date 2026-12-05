@@ -1,16 +1,19 @@
 // the first-open screen (root P6): a separate page laid over the board window on the
-// board's paper, with the logo and a white box in which the board folder's own install.sh
+// board's paper (it fades in over the status view's startup globe, as the phone's box does over the board), with the logo and a white box in which the board folder's own install.sh
 // runs in a pseudo terminal, through the person's login shell, so that claude and codex
 // are found as in their Terminal. keys the person presses go to the installer, the y or n
-// of its two plan questions included; when it ends well the view goes and the board
-// starts; when it stops (exit status 3: no to both questions; anything else: a failure, a
+// of its two plan questions included; when it ends well the board starts, the page fades out
+// from its last lines ("Starting the board") over the status view's startup globe under it, and
+// the view stays, clear, until the board's home page has drawn (release()), so that the window
+// is never a blank or still page between the two; when it stops (exit status 3: no
+// to both questions; anything else: a failure, a
 // download that did not finish, or Ctrl+C) the box stays and a button with the words for that
 // runs the whole installer again, both questions too. when it ends with status 4, every other
 // step is done and a yes whose agent is not signed in is left: the sign-in runner
 // (setup-sign-in.js) signs the person in, one agent at a time, in a second box the page slides
 // in beside the install box, and when the last one is done and the box has slid out the ready
-// lines are written and the board starts; where the sign-in cannot start, the install box says
-// so, with Try again and the report. the sign-in pages (Claude Code's and Codex's), and only
+// lines are written and the board starts, the view staying as above; where the sign-in cannot
+// start, the install box says so, with Try again and the report. the sign-in pages (Claude Code's and Codex's), and only
 // those (SIGN_IN_HOSTS), open in the default browser while a sign-in program runs, from the box
 // they are shown in. a person who already has a board, in an older cloned Facilitator, gets
 // the same box: the installer finds that board and shows the steps that move it into the
@@ -33,7 +36,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
-const { PAPER } = require("./pure/window-options");
 const { pythonCopyOf } = require("./pure/board-folder");
 const { Shells } = require("./shells");
 const { setupOutcome, setupReport, phoneOutcome, boardVersionLabel, PHONE_WORDS, BUTTONS, LINKS, SIGN_IN_LAYOUT, SIGN_IN_WORDS, isSignInAddress, installLine } = require("./pure/setup");
@@ -47,28 +49,35 @@ const PAGE = app.isPackaged ? path.join(process.resourcesPath, "setup", "setup.h
 const VENDOR = app.isPackaged ? path.join(process.resourcesPath, "terminal", "vendor")
                               : path.resolve(__dirname, "..", "..", "shared", "terminal", "vendor");
 const PRELOAD = path.join(__dirname, "setup", "setup-preload.js");
-// the phone's view: clear, so that the board shows through its page until the page has faded in
+// the view is clear, so that what is under it shows through its page until the page has faded in, and again as it fades out:
+// the status view's startup globe under the first-open setup, the board under the phone's box
 const CLEAR = "#00000000";
 
 const OUTPUT_KEPT = 65536;   // characters of the run's output kept for a report: far more than its last lines
 
-// a test run may keep the finished box on screen this long (FACILITATOR_APP_SETUP_HOLD_MS), to
+// a test run may keep the finished box on screen this long (FACILITATOR_APP_SETUP_HOLD_MS) before the board starts, to
 // take its picture; a person's run never does
 const HOLD_MS = process.env.FACILITATOR_APP_PROFILE ? Number(process.env.FACILITATOR_APP_SETUP_HOLD_MS) || 0 : 0;
+// once the board has been started the view waits for its page this long at most: the board's own ends (a refusal in 20 s,
+// the page's load failing, its usable clock giving up 60 s after it has loaded) all release it sooner, and this is the
+// one end that none of them reaches, a board that says nothing; the window then shows what it has always shown there
+const WAIT_MAX_MS = 120000;
 
 let ptyModule = null;
 const PTY = app.isPackaged ? path.join(process.resourcesPath, "node-pty") : "node-pty";
 const pty = { spawn: (...args) => (ptyModule || (ptyModule = require(PTY))).spawn(...args) };
 
 class SetupView {
-  constructor(win, { folder, version, log, onDone, openOutside, reports = null, agentEnv = () => process.env, runHelper, focusBoard = () => {} }) {
-    Object.assign(this, { win, folder, version, log, onDone, openOutside, reports, agentEnv, runHelper, focusBoard });
+  constructor(win, { folder, version, log, onDone, openOutside, reports = null, agentEnv = () => process.env, runHelper, focusBoard = () => {}, waitMs = WAIT_MAX_MS }) {
+    Object.assign(this, { win, folder, version, log, onDone, openOutside, reports, agentEnv, runHelper, focusBoard, waitMs });
     this.phone = false;      // the box holds the phone's steps, not the installer
     this.view = null;
     this.signIn = null;      // the sign-in runner, once the installer has ended with an agent left to sign in to
     this.running = null;     // the installer's shell, while it runs
     this.stopped = null;     // the button's words, while it has stopped
     this.ending = false;
+    this.waiting = false;    // the installer ended well and the board is starting: the view stays until release()
+    this.waitTimer = null;
     this.output = "";        // what the box has shown of this run, its last OUTPUT_KEPT characters
     this.report = null;      // what "Report to developer" sends, while the run has stopped with one
     this.shells = new Shells({
@@ -87,7 +96,7 @@ class SetupView {
       event => !!this.view && event.sender === this.view.webContents;
     ipcMain.handle("facilitator-setup-start", async (event, size) => {
       if (!mine(event)) throw new Error("only the setup page starts the installer");
-      if (this.running === null && this.stopped === null && !this.signing()) this.run(size);
+      if (this.running === null && this.stopped === null && !this.signing() && !this.waiting) this.run(size);
       return true;
     });
     ipcMain.on("facilitator-setup-write", (event, m) => {
@@ -138,7 +147,7 @@ class SetupView {
   }
 
   // lays the page over the window; the installer starts when the page asks, once it knows
-  // the box's size. the phone's page fades in over the board and out again itself (setup.js): its view is clear, and is laid
+  // the box's size. the page fades in over the clear view once its box has its size (setup.js). the phone's page fades in over the board and out again itself (setup.js): its view is clear, and is laid
   // over the window only once the page has read its mode, so the board is never covered by a frame of the page drawn whole
   show(phone = false) {
     if (this.view) return Promise.resolve();
@@ -147,7 +156,7 @@ class SetupView {
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD, spellcheck: false },
     });
     this.view = view;
-    view.setBackgroundColor(phone ? CLEAR : PAPER);
+    view.setBackgroundColor(CLEAR);
     const wc = view.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", event => event.preventDefault());
@@ -213,7 +222,7 @@ class SetupView {
   // the page could not start (its Try again): it is loaded again, and starts the installer
   // once it can. never while the installer runs
   reload() {
-    if (!this.view || this.running !== null || this.signing()) return;
+    if (!this.view || this.running !== null || this.signing() || this.waiting) return;
     this.stopped = null;
     this.log({ kind: "setup", event: "reload" });
     this.view.webContents.reload();
@@ -230,10 +239,7 @@ class SetupView {
     const outcome = setupOutcome(code);
     this.log({ kind: "setup", event: "ended", code, outcome });
     if (outcome === "done") {
-      setTimeout(() => {
-        this.hide();
-        this.onDone();
-      }, HOLD_MS);
+      setTimeout(() => this.boardStarts(), HOLD_MS);
       return;
     }
     if (outcome === "sign-in") {
@@ -297,9 +303,29 @@ class SetupView {
     this.send({ type: "data", text: "\r\n" + installLine(SIGN_IN_WORDS.ready) + "\r\n" + installLine(SIGN_IN_WORDS.starting) });
     setTimeout(() => {
       if (this.ending) return;
-      this.hide();
-      this.onDone();
+      this.boardStarts();
     }, HOLD_MS);
+  }
+
+  // the installer ended well, or the last sign-in is done: the board starts, and the page fades out from its lines that end
+  // "Starting the board" over the status view's startup globe under it; the view stays, clear, until the board's page has
+  // drawn (release). it is set to wait before the board starts, since a board that cannot start shows its refusal at once
+  boardStarts() {
+    this.waiting = true;
+    this.waitTimer = setTimeout(() => this.release("gave-up"), this.waitMs);
+    this.waitTimer.unref();
+    this.send({ type: "board-starts" });
+    this.onDone();
+  }
+
+  // the board's page has drawn (why: drawn), an error has to be seen (error), the page never became usable (not-usable), or
+  // the board said nothing for WAIT_MAX_MS (gave-up): the view, faded out since the board started, goes, and the window shows
+  // what is under it, the startup globe or what took its place. nothing when
+  // the view is not waiting for the board (the phone's box, a setup that has not ended, a launch after the setup)
+  release(why) {
+    if (!this.waiting) return;
+    this.log({ kind: "setup", event: "released", why });
+    this.hide();
   }
 
   // the sign-in command could not run, or a chosen copy is not there: the install box says so, with
@@ -320,6 +346,9 @@ class SetupView {
   }
 
   hide() {
+    this.waiting = false;
+    if (this.waitTimer) clearTimeout(this.waitTimer);
+    this.waitTimer = null;
     const view = this.view;
     if (!view) return;
     this.view = null;

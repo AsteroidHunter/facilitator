@@ -30,7 +30,8 @@ interface FacilitatorStatus {
 // continue without this one, with its two answers); signin-reset empties the box for
 // the next agent or for another run; signin-close slides it out, and the page says when it has
 // (signInClosed). keys, the new size, the button and the question's Yes go back through
-// signInWrite, signInResize, signInAgain ("Open the page again" and "Try again") and signInSkip
+// signInWrite, signInResize, signInAgain ("Open the page again" and "Try again") and signInSkip.
+// board-starts says the first-open setup has ended well and the board starts: the page fades out over the startup globe
 type SignInBox = { title: string; lines: string[]; button: string; close?: string };
 type SignInAsk = { question: string; yes: string; no: string };
 type SetupMessage =
@@ -42,7 +43,8 @@ type SetupMessage =
   | ({ type: "signin-reset" } & SignInBox)
   | { type: "signin-data"; text: string }
   | { type: "signin-end"; ok: boolean; line: string; button?: string; ask?: SignInAsk }
-  | { type: "signin-close" };
+  | { type: "signin-close" }
+  | { type: "board-starts" };
 interface FacilitatorSetup {
   start: (size: { cols: number; rows: number }) => Promise<boolean>;
   write: (text: string) => void;

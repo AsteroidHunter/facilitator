@@ -1,19 +1,18 @@
-// the status view's words come from the query, put in as text and never as markup, and
-// so does the raw line of a step that failed without saying why, in a code block under
-// them; the button (Try again, or Start the board) shows only for an error. an error the
-// app can report (report=1) shows "Report to developer" beside it: a press shows the
-// report as the app will send it, with REPORT_WAIT seconds to cancel, then the app sends
-// it itself and the page says whether it went, and why not
+// a board that is starting shows the startup globe and no words (the page's own markup and
+// sheet, copied from the board page; the page's first script, status/1-state.ts, says which
+// page this is before it is painted). the rest is for an error: its words come from the
+// query, put in as text and never as markup, and so does the raw line of a step that failed
+// without saying why, in a code block under them; the button (Try again, or Start the
+// board) shows only for an error. an error the app can report (report=1) shows "Report to
+// developer" beside it: a press shows the report as the app will send it, with REPORT_WAIT
+// seconds to cancel, then the app sends it itself and the page says whether it went, and
+// why not
 (() => {
   const q = new URLSearchParams(location.search);
   const state = q.get("state") || "starting";
-  // the starting line has no motion beside it, so it ends with " ..." (a space and three periods; the space
-  // is a no-break one, so the dots never wrap away from the words), and
-  // it is set in the board's mono; a refusal's words are plain and read as they come
+  // a refusal's words are plain and read as they come
   const words = document.getElementById("words")!;
-  const text = q.get("text") || "Starting the board";
-  words.textContent = state === "starting" ? text + "\u00a0..." : text;
-  if (state === "starting") words.classList.add("starting");
+  words.textContent = q.get("text") || "";
   const code = document.getElementById("code")!;
   code.textContent = q.get("code") || "";
   code.hidden = !code.textContent;

@@ -565,9 +565,10 @@ function run() {
 
   // the person's setup has not run (data/.facilitator-app-setup.json is missing): the board
   // is not started. the setup view lays the installer's box over the status view's
-  // "Starting the board"; the installer runs the setup's steps, or, for a board set up
-  // earlier in an older cloned Facilitator, the steps that move it in. when it ends well
-  // the setup is written down and the board starts
+  // startup globe, and its page fades in over it; the installer runs the setup's steps, or,
+  // for a board set up earlier in an older cloned Facilitator, the steps that move it in. when
+  // it ends well the setup is written down and the board starts, and the page fades out over
+  // the globe, so that the window is turning while the board starts and its page loads
   function onSetupNeeded() {
     log({ kind: "setup", event: "needed", folder: config.folder });
     setupView().show().catch(() => {});
@@ -817,7 +818,8 @@ function run() {
       dontAsk = !!(next && next.dontAsk);
     } else {
       const { dialog }: typeof import("electron") = require("electron");
-      if (boardWindow && boardWindow.alive() && !win()!.isVisible()) boardWindow.reopen("quit");
+      // a window see-through while it leaves full screen to close (board-window.js) is put up as a hidden one is
+      if (boardWindow && boardWindow.alive() && (!win()!.isVisible() || win()!.getOpacity() < 1)) boardWindow.reopen("quit");
       const options: Electron.MessageBoxOptions = { type: "question", message: words.message, detail: words.detail, buttons: words.buttons,
                         defaultId: 1, cancelId: 1, noLink: true, checkboxLabel: words.checkboxLabel,
                         checkboxChecked: false };
@@ -1129,7 +1131,9 @@ function run() {
       why: leaveWhy,
       ask: () => quitQuestions(quitStart).leave,
     });
-    status = new StatusView(w, reports);
+    // an error the status view shows is seen at once: the first-open setup screen, which stays over it (faded out) while the board
+    // starts, goes
+    status = new StatusView(w, reports, () => { if (setup) setup.release("error"); });
     // the page's Share (the token chart's pop-up) opens the Mac's share menu; a test
     // run never pops it up
     share = new Share(w, { folder: path.join(app.getPath("userData"), "shared"), origin: boardOrigin, log,
@@ -1209,12 +1213,19 @@ function run() {
       probe: () => usableText,
       log,
       onUsable: () => {
+        // the first-open setup screen, faded out over the status view's globe since the board started, stays until the board's
+        // page has drawn, which is now: it goes first, and the globe next, which leaves the window the board's page and its own
+        // curtain's fade
+        if (setup) setup.release("drawn");
         if (status!.state === "starting") status!.hide();
         // focusing the page focuses its window, which can make the app the active one
         if (w.isVisible() && !background && !quietStart) w.webContents.focus();
         quietStart = false;
       },
-      onGiveUp: () => { if (status!.state === "starting") status!.hide(); },
+      onGiveUp: () => {
+        if (setup) setup.release("not-usable");
+        if (status!.state === "starting") status!.hide();
+      },
     });
     if (origin) {
       const openOutside = createOpenOutside({ openLog: process.env.FACILITATOR_APP_OPEN_LOG || "", log });

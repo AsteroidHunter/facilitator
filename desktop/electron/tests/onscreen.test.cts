@@ -1,4 +1,4 @@
-// Phase 6: the status view while it says "Starting the board" (for the day-of-use
+// Phase 6: the status view while the board starts, which shows the board's startup globe (for the day-of-use
 // sheet), the floor on screen (6.4; the quick note's corner of the first build is
 // gone, the board keeps that feature switched off), and real full screen with the
 // app's own captures (6.3), which a background run skips: it never enters full screen
@@ -29,7 +29,7 @@ async function settledFit(board?, size?, timeoutMs = 10000) {
   }
 }
 
-test("the status view says Starting the board before the board is up", { timeout: 120000 }, async () => {
+test("the status view shows the startup globe before the board is up", { timeout: 120000 }, async () => {
   const info = makeFixture();
   let app;
   try {
@@ -39,7 +39,13 @@ test("the status view says Starting the board before the board is up", { timeout
     if (view.state === "starting")
       await h.capture(app, path.join(h.evidenceDir("onscreen"), "starting-the-board.png"), true);
     assert.equal(view.state, "starting");
-    assert.equal(view.text, "Starting the board\u00a0...");
+    assert.equal(view.text, "Starting the board");
+    // the page shows the board's startup globe and none of its words
+    const page = h.statusPage(app);
+    assert.ok(page, "the status page is not open");
+    const shown = await h.within(page.evaluate(() => ({ globe: getComputedStyle(document.getElementById("loading")).display,
+                                                         words: getComputedStyle(document.querySelector("main")).display })), 5000, "the status page");
+    assert.deepEqual(shown, { globe: "block", words: "none" });
   } finally {
     await h.closeApp(app, info);
     removeFixture(info);

@@ -1529,9 +1529,31 @@ for line in sys.stdin:
     app_download.write_state(folder, **json.loads(line))
 `;
 
+// What keeps the real move job off this Mac. The job looks for Facilitator.app in /Applications and
+// opens it with /usr/bin/open, and a release copy of the app can sit in /Applications: a run of the job
+// here must never find it or open it. The job reads these three only beside a stand-in source, so they
+// go together: a source at a closed port (a download is refused), an empty Applications folder of the
+// world's own, and a program for open that only writes down what it was asked, and says it could not open,
+// so a job that reached it would end at once and the test would say so. The profile is the world's too.
+const moveApplications = (world: CliUpdateWorld) => path.join(world.base, "move-applications");
+const moveOpenCalls = (world: CliUpdateWorld) => path.join(world.base, "move-open-calls.txt");
+async function standInsForTheMove(world: CliUpdateWorld) {
+  const opener = path.join(world.base, "move-open-stand-in");
+  await mkdir(moveApplications(world), { recursive: true });
+  await writeFile(opener, `#!/bin/sh\necho "$@" >> "${moveOpenCalls(world)}"\nexit 1\n`);
+  await chmod(opener, 0o755);
+  Object.assign(world.env, {
+    FACILITATOR_APP_SOURCE: "http://127.0.0.1:9",
+    FACILITATOR_APP_FOLDER: moveApplications(world),
+    FACILITATOR_APP_PROFILE: path.join(world.base, "move-profile"),
+    FACILITATOR_APP_OPEN: opener,
+  });
+}
+
 async function worldWithRealMove() {
   const world = await makeWorld();
   await world.push(await newVersionAndCli(world, await moveFiles()));
+  await standInsForTheMove(world);
   return world;
 }
 
@@ -1652,15 +1674,21 @@ test("a terminal update that finds a run left going or opened by a job that is g
     const world = await worldWithRealMove();
     await writeFile(moveState(world), JSON.stringify({ version: 1, run: 4, done: 0, total: null, why: null, detail: "",
       bundle: null, release: "v0.2.2", ...left }));
-    // a stand-in at a closed port: the release feed names the Team ID (bd68b073), so the job goes on to the
-    // download, which the closed port refuses, with nothing downloaded or opened
-    const done = await world.update({ FACILITATOR_APP_SOURCE: "http://127.0.0.1:9" });
+    // the world's stand-ins (standInsForTheMove): a source at a closed port and an Applications folder of
+    // its own with no app in it, so the job, which would otherwise find the release copy that can be in
+    // /Applications and open it on this Mac, finds none; the release feed names the Team ID (bd68b073), so
+    // it goes on to the download, which the closed port refuses, with nothing downloaded or opened
+    assert.ok(existsSync(moveApplications(world)) && !existsSync(path.join(moveApplications(world), "Facilitator.app")));
+    const done = await world.update();
     assert.equal(done.code, 0, done.stdout + done.stderr);
     assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board", "4. The Facilitator app"], left.state);
     assert.match(done.stderr, /⚠ The Facilitator app could not be downloaded\. Check that the Mac is connected to the internet, then try again\./, left.state);
     assert.match(done.stderr, /^  Facilitator tries again the next time the board starts\. To try again now, run: facilitator app install$/m);
     const state = await readMove(world);
     assert.deepEqual([state.state, state.why, state.run], ["failed", "network", 5], left.state);
+    // nothing was placed and nothing was opened, not even by the open stand-in
+    assert.ok(!existsSync(path.join(moveApplications(world), "Facilitator.app")), left.state);
+    assert.ok(!existsSync(moveOpenCalls(world)), left.state);
   }
 });
 
@@ -1668,8 +1696,10 @@ test("a terminal update that finds a run left going or opened by a job that is g
 
 // this branch's program as a signed commit on the world's main: its tracked files under app/, the
 // launcher and .gitignore, the world's own signers file in place of the real one, so v0.3.72's
-// own update pulls it as it would pull a release
+// own update pulls it as it would pull a release. The world then carries the real move job, which these
+// tests mean to leave to the board, so it gets the stand-ins that keep the job off this Mac
 async function pushBranchTree(world: CliUpdateWorld) {
+  await standInsForTheMove(world);
   const repo = path.resolve(ROOT, "..");
   // what git holds or would (a file not yet committed counts, one the ignore file names does not)
   const tracked = execFileSync("git", ["-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "app", "facilitator", ".gitignore"], { maxBuffer: 1 << 26 })
