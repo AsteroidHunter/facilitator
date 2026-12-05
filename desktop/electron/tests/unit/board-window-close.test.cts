@@ -11,7 +11,7 @@ const { EventEmitter }: typeof import("node:events") = require("node:events");
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { test }: typeof import("node:test") = require("node:test");
+const { after, test }: typeof import("node:test") = require("node:test");
 
 const WORK_AREA = { x: 0, y: 25, width: 1512, height: 945 };
 
@@ -111,12 +111,16 @@ require.cache[ELECTRON] = { id: ELECTRON, filename: ELECTRON, loaded: true,
                             exports: { BrowserWindow: FakeWindow, screen: screenStandIn } } as NodeJS.Module;
 const { BoardWindow }: import("../../ts/board-window").Api = require("../../src/board-window");
 
+const folders: string[] = [];
+after(() => { for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true }); });
+
 // a board window made as the app makes it, over a stand-in window, its lines and its
 // reopen count kept; the saved-place file is in the run's own temporary folder
 function made(extra: Partial<BoardWindowOptions> = {}) {
   const lines: LogLine[] = [];
   const state = { reopened: 0, fullScreenChanges: [] as boolean[] };
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "board-window-close-"));
+  folders.push(folder);
   const board = new BoardWindow({
     stateFile: path.join(folder, "window-state.json"), title: "Facilitator", origin: () => null,
     log: line => lines.push(line), onFullScreenChange: entered => state.fullScreenChanges.push(entered),
