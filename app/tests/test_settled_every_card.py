@@ -200,7 +200,7 @@ class Lands(Base):
         self.assertEqual(self.agent("POST", "/release", f"box=m1&agent={NAME}")[0], 200)
         self.assertIn("settle_after", self.card(), "the turn is still open")
         self.live((), ())
-        self.assertEqual(self.card()["settled"]["was"], "rest", "the person's words were never answered")
+        self.assertEqual(self.card()["settled"]["was"], "yours", "the words went unanswered and the card went back to the turn it had")
         self.assertNotIn("settle_after", self.card())
 
     def test_a_card_nobody_has_answered_lets_the_hold_go_when_its_turn_ends(self):
