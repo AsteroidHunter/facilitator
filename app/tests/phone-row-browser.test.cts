@@ -93,7 +93,7 @@ const shade: (page: import("puppeteer-core").Page) => Promise<PhoneRowBrowserSha
 });
 
 // ---- the page --------------------------------------------------------------------------
-test("the row's shape: four circles and the long capsule, each at 93% of the old 48px, centred between the card's foot and the screen's edge", async () => {
+test("the row's shape: four circles and the long capsule, each 12.8% of the screen's width, 4% up from the edge and 2.65% under the card", async () => {
   const { page, problems } = await openPhone();
   try {
     const shape = await page.evaluate(() => [...document.querySelectorAll("#dock .dockbtn")].map(b => {
@@ -107,26 +107,28 @@ test("the row's shape: four circles and the long capsule, each at 93% of the old
     // edge and is laid out at 1 - sink of its full size
     const sink = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sink")));
     assert.ok(sink > 0 && sink < 0.05, `the page's rest step is not a small share (${sink})`);
-    const rest = 1 - sink, stepX = IPHONE_13_MINI.width * sink / 2, stepY = IPHONE_13_MINI.height * sink / 2;
+    const rest = 1 - sink, stepX = IPHONE_13_MINI.width * sink / 2;
+    const W = IPHONE_13_MINI.width;
     const near = (actual: number, expected: number, what: string) => assert.ok(Math.abs(actual - expected) < 0.1, `${what}: ${actual} is not ${expected}`);
     for (const b of shape){
-      near(b.height, 48 * 0.93 * rest, `${b.id} is not 93% of the bar's 48px at rest`);
-      near(parseFloat(b.radius), 24 * 0.93 * rest, `${b.id} is not round at its ends`);
+      near(b.height, W * 0.128, `${b.id} is not 12.8% of the screen's width`);
+      near(parseFloat(b.radius), W * 0.064, `${b.id} is not round at its ends`);
       assert.match(b.glass, /blur\(15px\)/, `${b.id} is not the board's glass`);
     }
     near(ticket.left, stepX + 16 * rest, "the row does not start 16px in at rest");
     near(IPHONE_13_MINI.width - gear.right, stepX + 16 * rest, "the row does not end 16px in at rest");
-    for (const c of [ticket, glass, plus, gear]) near(c.width, 48 * 0.93 * rest, `${c.id} is not a circle`);
+    for (const c of [ticket, glass, plus, gear]) near(c.width, W * 0.128, `${c.id} is not a circle`);
     assert.ok(capsule.width / capsule.height > 2.5, "the capsule is not the long oval");
-    // the name in it shrinks with it, as the mock's size did: 93% of the old 15 and 16
+    // the name in it is 33.5% of the capsule's height, its side room that size's 16 over 15
     const words = await page.$eval("#projbtn", b => { const cs = getComputedStyle(b); return { size: parseFloat(cs.fontSize), side: parseFloat(cs.paddingLeft) }; });
-    near(words.size, 15 * 0.93 * rest, "the name's words are not 93% of the old 15");
-    near(words.side, 16 * 0.93 * rest, "the capsule's side room is not 93% of the old 16");
-    // the gaps are the old 8 units, none smaller, and the capsule takes the rest
-    for (let i = 1; i < shape.length; i++) near(shape[i].left - shape[i - 1].right, 8 * rest, `the gap before ${shape[i].id}`);
-    // the room over the row (from the card's foot) and under it (to the screen's edge) are the same
+    near(words.size, W * 0.128 * 0.335, "the name's words are not 33.5% of the capsule's height");
+    near(words.side, W * 0.128 * 0.335 * 16 / 15, "the capsule's side room is not 16 over 15 of the words");
+    // the gaps are 2% of the width, and the capsule takes the rest
+    for (let i = 1; i < shape.length; i++) near(shape[i].left - shape[i - 1].right, W * 0.02, `the gap before ${shape[i].id}`);
+    // the row stands 4% of the width up from the screen's edge and 2.65% under the card's foot
     const foot = await page.evaluate(() => [...document.querySelectorAll(".box")].filter(b => (b as HTMLElement).offsetParent).map(b => b.getBoundingClientRect().bottom).sort((a, b) => b - a)[0]);
-    near(shape[0].top - foot, IPHONE_13_MINI.height - ticket.bottom, "the row is not centred between the card and the screen's edge");
+    near(shape[0].top - foot, W * 0.0265, "the row is not 2.65% of the width under the card");
+    near(IPHONE_13_MINI.height - ticket.bottom, W * 0.04, "the row is not 4% of the width up from the screen's edge");
     assert.deepEqual(problems, []);
   } finally { await page.close(); }
 });
@@ -178,7 +180,7 @@ test("the Settings gear after going home is its own size, centred in its circle"
       return { w: g.width, h: g.height, ink: -2 * parseFloat(getComputedStyle(gear).marginLeft), glass: glass.width,
         dx: (g.left + g.right) / 2 - (b.left + b.right) / 2, dy: (g.top + g.bottom) / 2 - (b.top + b.bottom) / 2 };
     });
-    assert.ok(fit.ink > 12 && fit.ink < 15, "the gear's --gear-ink is not near the 14.3 of the icons beside it: " + fit.ink);
+    assert.ok(fit.ink > 14 && fit.ink < 17, "the gear's --gear-ink is not near the 15.7 of the icons beside it: " + fit.ink);
     assert.ok(Math.abs(fit.w - fit.ink) < 0.1 && Math.abs(fit.h - fit.ink) < 0.1, `the gear is ${fit.w} by ${fit.h}, not its --gear-ink ${fit.ink}`);
     assert.ok(fit.w < fit.glass, "the gear is drawn at the row's icon box size, not its own");
     assert.ok(Math.abs(fit.dx) < 0.25 && Math.abs(fit.dy) < 0.25, `the gear is not centred in its circle (${fit.dx}, ${fit.dy})`);

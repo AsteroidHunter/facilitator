@@ -622,6 +622,7 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.b.add_key()
         self.b.fake.on_close = [{"type": "turn.end", "transcript": "Too late."}]
         self.b.fake.close_delay = 5
+        before = len(self.b.lines("speechend"))
         sid = self.start()
         self.piece(sid, 0, tone(0))
         self.heard(PIECE)
@@ -631,6 +632,8 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual((status, said["done"], said["events"]), (200, True, []))
         self.assertGreater(took, 2.8)
         self.assertLess(took, 4.5)
+        # the session is closed just after the answer, so the line follows it
+        self.assertTrue(until(lambda: len(self.b.lines("speechend")) > before, 10))
         line = self.b.lines("speechend")[-1]
         self.assertEqual((line["why"], line["drained"]), ("released", False))
 
@@ -1124,6 +1127,99 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         line = self.b.lines("speechend")[-1]
         self.assertEqual((line["why"], line["drained"]), ("released", False))
 
+    # -- the end is answered at the finished words, not at the closing message ----
+
+    def end_timed(self, sid, seq):
+        began = time.monotonic()
+        status, said = self.end(sid, seq)
+        return status, said, time.monotonic() - began
+
+    def test_finished_words_after_the_release_answer_before_the_closing_message(self):
+        self.add()
+        before, late_before = len(self.b.lines("speechend")), len(self.b.lines("speechlate"))
+        self.b.assembly.on_force = [self.turn("Flushed words.", end=True, formatted=True)]
+        self.b.assembly.terminate_delay = 2
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        self.heard(PIECE)
+        status, said, took = self.end_timed(sid, 1)
+        self.assertEqual((status, said["done"], [(e["kind"], e["text"]) for e in said["events"]]),
+                         (200, True, [("final", "Flushed words.")]))
+        self.assertLess(took, 1.5, "the answer did not wait for the closing message, 2 s away")
+        self.assertTrue(until(lambda: len(self.b.lines("speechend")) > before, 10))
+        line = self.b.lines("speechend")[-1]
+        self.assertLess(line["answer_ms"], 1500)
+        self.assertGreaterEqual(line["drain_ms"], 1900)
+        self.assertLess(line["answer_ms"], line["drain_ms"])
+        self.assertEqual(line["why"], "released")
+        self.assertNotIn("Flushed", self.b.log())
+
+    def test_no_finished_words_after_the_release_still_waits_for_the_closing_message(self):
+        self.add()
+        before, late_before = len(self.b.lines("speechend")), len(self.b.lines("speechlate"))
+        self.b.assembly.terminate_delay = 1.2
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        self.heard(PIECE)
+        status, said, took = self.end_timed(sid, 1)
+        self.assertEqual((status, said["done"], said["events"]), (200, True, []))
+        self.assertGreater(took, 1.1, "with no finished words the closing message is still waited for")
+        self.assertLess(took, 2.5)
+        line = self.b.lines("speechend")[-1]
+        self.assertGreaterEqual(line["answer_ms"], 1100)
+        self.assertEqual(len(self.b.lines("speechlate")), late_before)
+
+    def test_a_closing_message_that_never_comes_ends_the_wait_at_the_existing_limit(self):
+        self.add()
+        before, late_before = len(self.b.lines("speechend")), len(self.b.lines("speechlate"))
+        self.b.assembly.terminate_delay = 6
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        self.heard(PIECE)
+        status, said, took = self.end_timed(sid, 1)
+        self.assertEqual((status, said["done"], said["events"]), (200, True, []))
+        self.assertGreater(took, 2.8)
+        self.assertLess(took, 4.5)
+        self.assertTrue(until(lambda: len(self.b.lines("speechend")) > before, 10))
+        self.assertIs(self.b.lines("speechend")[-1]["drained"], False)
+        line = self.b.lines("speechend")[-1]
+        self.assertGreaterEqual(line["answer_ms"], 2800)
+
+    def test_finished_words_after_the_answer_give_one_late_line_with_no_words(self):
+        self.add()
+        before, late_before = len(self.b.lines("speechend")), len(self.b.lines("speechlate"))
+        self.b.assembly.on_force = [self.turn("Answered words.", end=True, formatted=True)]
+        self.b.assembly.on_terminate = [self.turn("Marmot after the answer.", order=1, end=True, formatted=True)]
+        self.b.assembly.terminate_delay = 1.0
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        self.heard(PIECE)
+        status, said, took = self.end_timed(sid, 1)
+        self.assertEqual([(e["kind"], e["text"]) for e in said["events"]], [("final", "Answered words.")])
+        self.assertLess(took, 0.9)
+        self.assertTrue(until(lambda: len(self.b.lines("speechlate")) > late_before, 10))
+        late = self.b.lines("speechlate")[-1]
+        self.assertEqual(len(self.b.lines("speechlate")), late_before + 1)
+        self.assertEqual((late["provider"], late["finals"]), ("assemblyai", 1))
+        self.assertGreaterEqual(late["first_ms"], 500)
+        self.assertEqual(late["first_ms"], late["last_ms"])
+        self.assertIsInstance(late["answer_ms"], int)
+        self.assertNotIn("marmot", self.b.log().lower())
+        self.assertNotIn("Answered", self.b.log())
+
+    def test_a_holding_session_answers_the_same_way(self):
+        self.add()
+        before, late_before = len(self.b.lines("speechend")), len(self.b.lines("speechlate"))
+        self.b.assembly.on_force = [self.turn("Flushed words.", end=True, formatted=True)]
+        self.b.assembly.terminate_delay = 2
+        sid = self.start(hold=True)
+        self.piece(sid, 0, tone(0))
+        self.heard(PIECE)
+        status, said, took = self.end_timed(sid, 1)
+        self.assertEqual((status, said["done"], [(e["kind"], e["text"]) for e in said["events"]]),
+                         (200, True, [("final", "Flushed words.")]))
+        self.assertLess(took, 1.5)
+
     def test_words_flushed_by_terminate_arrive_as_the_last_final(self):
         self.add()
         self.b.assembly.on_terminate = [self.turn("Flushed words.", end=True, formatted=True)]
@@ -1436,6 +1532,22 @@ class CompressedAudio(Helpers, unittest.TestCase):
         self.assertEqual(record["chunks"][:-1], [PIECE] * (len(self.pcm) // PIECE))
         self.assertEqual(sum(record["chunks"]), len(self.pcm))
         self.assertEqual(record["texts"], [{"type": "ForceEndpoint"}, {"type": "Terminate"}])
+
+    def test_the_phone_on_opus_is_answered_at_the_finished_words_too(self):
+        self.assertEqual(self.b.add_key(ASSEMBLY_KEY, "assemblyai"), (200, {"ok": True}))
+        self.b.assembly.on_force = [{"type": "Turn", "turn_order": 0, "end_of_turn": True, "turn_is_formatted": True,
+                                     "end_of_turn_confidence": 0.5, "transcript": "Flushed words.", "words": []}]
+        self.b.assembly.terminate_delay = 2
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 25)
+        for seq, body in enumerate(pieces[:-1]):
+            self.assertEqual(self.phone_piece(sid, seq, body)[0], 200)
+        began = time.monotonic()
+        status, said = self.phone_end(sid, len(pieces) - 1, pieces[-1])
+        took = time.monotonic() - began
+        self.assertEqual((status, said["done"], [(e["kind"], e["text"]) for e in said["events"]]),
+                         (200, True, [("final", "Flushed words.")]))
+        self.assertLess(took, 1.5)
 
     def test_pieces_that_come_late_or_twice_are_decoded_in_order_and_once(self):
         sid = self.phone_start()["session"]

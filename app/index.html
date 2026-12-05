@@ -1394,6 +1394,9 @@
   }
   body.focus .box.sel .clipbtn:is(.rec, .coming) svg:not(.recring){opacity:0}
   body.focus .box.sel .clipbtn.rec::after{opacity:1}
+  /* a send pressed while the last words are coming: the ring has stopped (card-tokens.css) and
+     the paperclip comes back dimmed, as the send square's disabled look, until they land */
+  body.focus .box.sel .clipbtn.coming.sentout svg:not(.recring){opacity:.35}
   @media (prefers-reduced-motion: reduce){ body.focus .box.sel .clipbtn svg:not(.recring), body.focus .box.sel .clipbtn::after{transition:none} }
   /* the picker itself, out of the layout the way the chat bar keeps its own: it
      is display:none, so it is not a flex item and takes no room in the bar */
@@ -1860,9 +1863,9 @@
   #mbshade{display:none}
   body.focus #mbshade{display:block; position:fixed; z-index:60; visibility:hidden; pointer-events:none;
     background-color:color-mix(in srgb, var(--ink) 24%, transparent); opacity:0;
-    transition:opacity .3s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s linear .3s}
+    transition:opacity .3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear .3s}
   body.focus.mbbig #mbshade{visibility:visible; pointer-events:auto; opacity:1;
-    transition:opacity .3s cubic-bezier(0.25, 1, 0.5, 1), visibility 0s}
+    transition:opacity .3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s}
   @media (prefers-reduced-motion: reduce){
     body.focus #mbshade{transition:opacity .16s ease, visibility 0s linear .16s !important}
     body.focus.mbbig #mbshade{transition:opacity .16s ease, visibility 0s !important}
@@ -1877,6 +1880,12 @@
      the box's moves and face and its outline drawn round that copy by the
      filter the move gives the cast. the copy is seen only on the way, and the
      filter comes off as the box lands */
+  /* the veil that draws the box's strength on the way, so the box is whole
+     and never see-through while it moves (boxGlide): the board's own colour
+     over it, eased from how faint it was to how faint it lands */
+  #magicbox > .mbveil{display:none; position:absolute; inset:0; z-index:9; border-radius:inherit; pointer-events:none;
+    background:var(--paper); opacity:0}
+  #magicbox.moving > .mbveil{display:block}
   #mbcast{display:none}
   body.focus #mbcast{display:block; position:fixed; inset:0; z-index:61; pointer-events:none}
   #mbcast > div{position:absolute; background:var(--card); opacity:0}
@@ -4969,7 +4978,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.313</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.318</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -8604,7 +8613,9 @@ async function doSend(id, opts){
     const urls = el.trayItems.filter(it => it.state === "done").map(it => it.url);
     const held = wordsHeldTake(el.ta, typed => [typed, ...urls].filter(Boolean).join("\n"));
     const grey = dictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey, dictation.pending(to));
+    // its own last words are still coming, not only an earlier send's it waits behind
+    const coming = dictation.pending(to);
+    const press = wordsHeldMessage(held, grey, coming);
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const followView = captureSentView(id);
@@ -8627,6 +8638,10 @@ async function doSend(id, opts){
       press.dictated, { viaFrom: press.from });
     composeMark(item);   // no words, taken back or refused, it steps the line back
     item.held = true;   // not tried until its last words are in
+    if (coming && /\S/.test(press.text)){
+      item.late = true;   // its bubble says so (Transcribing, sentSign)
+      dictation.sentOut(to);   // and the record button's ring stops, the paperclip dimmed until they land
+    }
     motion?.play();
     if (came !== null) finish(came);
     return;
@@ -10040,6 +10055,7 @@ if (MB.el){
     create: () => { if (FOCUS && boardKeysLive()) newCardHere(); },
     key: ev => { if (ev.type === "keydown") handsKeyed(); magicPageKey(ev); },
     escape: () => magicEscape(),
+    drawn: (w, h) => magicDrawn(w, h),
     expand: from => { magicBig(from); return MB.view.big; },
     moving: () => !!MB.move,
     pageHeight: width => magicHeight(MB.id + ":" + MB.rev, width),
@@ -10065,6 +10081,10 @@ if (MB.el){
   // the focus as it was pressed is where the focus goes back to
   MB.shade = document.getElementById("mbshade");
   MB.cast = document.getElementById("mbcast");
+  // the veil that draws its strength as it moves (boxGlide): the board's own colour over it
+  MB.veil = document.createElement("div");
+  MB.veil.className = "mbveil";
+  MB.el.append(MB.veil);
   MB.grow = MB.el.querySelector(".mbgrow");
   MB.grow.addEventListener("pointerdown", () => { MB.pressFrom = document.activeElement; }, true);
   MB.grow.addEventListener("click", e => {
@@ -10587,14 +10607,16 @@ function magicPlaceBig(){
 // laid out again at every size on the way, so they stay sharp: the box's own
 // left, top, width and height, in the stage's pixels, eased from where it was
 // drawn (from) to where it now stands, its edges on the picture's path. a page
-// or a site, in its frame, is laid out once, at the size it lands at, and held
-// there on the way (magicFrameHold). the time
-// and curve are the picture's (CARD_PICTURE_MS, CARD_PICTURE_EASE): quick to
-// set off and long to settle, with no overshoot, and the shade fades on them
-// too. turned round on its way, it goes back from where it has got to in the
+// or a site, in its frame, glides as a picture does and its frame is laid out
+// once, unseen: the page that was showing keeps its size and fades out early,
+// the frame takes its landing size once it is unseen, and the new layout
+// fades in once the page has said it has drawn there (magicSwapStart). the
+// time is the picture's (CARD_PICTURE_MS) on Material's standard curve
+// (BIG_EASE), which the shade fades on too, and the box is drawn whole on the
+// way, its strength a veil of the board's own colour over it (boxGlide). turned round on its way, it goes back from where it has got to in the
 // time it had spent, as the picture does. on its way nothing else places it
 // (magicPlace) and it stands over the shade (.moving). its strength goes on
-// the same time and curve from what it was drawn at to the one its own rules
+// the same time and curve, as the veil, from what it was drawn at to the one its own rules
 // give it where it lands, which the last frame is left to: full expanded,
 // and beside the card full if it holds the keys and faint if not, the focus
 // having gone back before it sets off (magicSmall). so a faint box shrinks
@@ -10604,9 +10626,30 @@ function magicPlaceBig(){
 // as it always is, a picture from its words shown alone (view.solo) giving
 // way to the words as it lands beside the card. with reduced motion it does
 // not travel: it fades in where it now stands, quickly (BIG_FADE_MS)
-const BIG_MS = CARD_PICTURE_MS, BIG_EASE = CARD_PICTURE_EASE, BIG_FADE_MS = 160;
-function magicMove(from, to){
+const BIG_MS = CARD_PICTURE_MS, BIG_EASE = "cubic-bezier(0.4, 0, 0.2, 1)", BIG_FADE_MS = 160;
+// the page's fade through, as shares of the way [expanding, going back]: the page that was showing
+// stays whole to WHOLE and is gone by OUT, the new one comes in from no earlier than IN and is
+// whole SPAN of the way later; a page that says nothing is shown BIG_NEVER_MS after the box
+// lands, and one shown after it has landed fades in over BIG_SHOW_MS. going back, the old page
+// stays whole to .6 and is gone by .75, so the box is empty from there until the narrow page
+// comes in at .88, with the box nearly its own size; faded from the start, gone by .6 and in at
+// .88, it was empty for 80 to 100 ms in the middle of the way, which reads as a blink
+const BIG_WHOLE = [0, .6], BIG_OUT = [.12, .75], BIG_IN = [.2, .88], BIG_SPAN = .5, BIG_NEVER_MS = 250, BIG_SHOW_MS = 160;
+// whether a box glides (boxGlide): a picture shown alone, drawn, or a page or a site in its frame. words
+// are laid out again at every size on the way
+function magicGlides(parts){
+  return boxGlides(parts) || magicPageOn();
+}
+function magicPageOn(){
+  return !!MB.body && !!MB.body.querySelector(":scope > .mbframe");
+}
+// how far a move has got, eased
+function magicProgress(move){
+  return move.effect.getComputedTiming().progress || 0;
+}
+function magicMove(from, to, land){
   const s = MB.el.style;
+  if (s.visibility === "hidden" || cardPictureStill(window) || !from) magicSwapOff();
   if (s.visibility === "hidden") return;
   if (cardPictureStill(window)){
     MB.el.animate([{ opacity: 0, offset: 0 }], { duration: BIG_FADE_MS, easing: "ease" });
@@ -10617,71 +10660,209 @@ function magicMove(from, to){
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
   const parts = magicParts();
   let move;
-  if (boxGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
+  if (magicGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
   else {
-    magicFrameHold(true);
-    // no strength in the last frame: the box's own (held or not, .big)
-    move = MB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], time);
+    // no strength in the last frame: the box's own (held or not, .big), which the veil draws on the way
+    move = MB.el.animate([{ ...from.at, opacity: 1 }, { left: s.left, top: s.top, width: s.width, height: s.height, opacity: 1 }], time);
+    MB.moveParts = MB.veil ? [MB.veil.animate([{ opacity: 1 - +from.at.opacity }, { opacity: 1 - magicRest() }], { ...time, fill: "forwards" })] : [];
   }
   MB.move = move;
+  if (magicPageOn()) magicSwapStart(move, time, land || null);
+  else magicSwapOff();
   move.onfinish = () => {
     if (MB.move !== move) return;
-    magicMoveOff();
+    const waiting = magicSwapLand();
+    magicMoveOff(waiting);
     if (!MB.view.big) MB.view.solo(null);
     magicPlace();
   };
 }
-// the parts of the box that glide with it (the view's parts, boxGlide), and its
-// cast, which draws its outline on the way (#mbcast)
+// the parts of the box that glide with it (the view's parts, boxGlide), its
+// cast, which draws its outline on the way (#mbcast), and its veil
 function magicParts() {
-  return { ...MB.view.parts(), cast: MB.cast };
+  return { ...MB.view.parts(), cast: MB.cast, veil: MB.veil };
 }
 // where the box is drawn now, however far a move has got, which stops there:
 // its rectangle in the stage's pixels and its strength (at), and it and its
 // parts as they are drawn on the screen (seen, boxSeen), and the share of the
 // whole time the next move takes (part): all of it, or for a move turned
 // round the time this one had spent, never under the picture's least
-// (cardPictureTurn). null with reduced motion, where it never travels
-function magicMoveStop(){
+// (cardPictureTurn). null with reduced motion, where it never travels. turn:
+// a move going the other way follows at once, so the page showing keeps its
+// size and the strength it has (magicSwapStop); otherwise the page is let go
+function magicMoveStop(turn){
   let at = null;
   if (!cardPictureStill(window) && MB.el.classList.contains("on")){
-    const cs = getComputedStyle(MB.el);
-    at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity },
-      seen: boxSeen(MB.el, magicParts()), part: cardPictureTurn(MB.move) };
+    const cs = getComputedStyle(MB.el), seen = boxSeen(MB.el, magicParts());
+    at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: seen.opacity },
+      seen, part: cardPictureTurn(MB.move) };
   }
-  magicMoveOff();
+  if (turn) magicSwapStop();
+  magicMoveOff(turn);
   return at;
 }
 // the move and its parts' moves let go, so the box stands as it is laid out,
-// and its cast's outline comes off
-function magicMoveOff(){
+// and its cast's outline comes off. the box lands at the strength its own
+// rules give it: the veil is let go with the move and the box's style read
+// while it still counts as moving (its strength does not ease then), so
+// taking that off starts no fade. keep: the page's fade through goes on
+// (a page waiting to be shown after the box has landed)
+function magicMoveOff(keep){
   if (MB.move){ MB.move.cancel(); MB.move = null; }
   for (const part of MB.moveParts || []) part.cancel();
   MB.moveParts = [];
   if (MB.cast) MB.cast.style.filter = "";
-  magicFrameHold(false);
+  if (!keep) magicSwapOff();
+  void getComputedStyle(MB.el).opacity;
   MB.el.classList.remove("moving");
 }
-// a page or a site in the box, in its frame, held at the size it lands at
-// while the box moves (on), or let go as it lands or stops (off): its body is
-// given that size, read as the box stands at its new place before the move
-// sets off, and the box cuts off whatever of it is past its edges on the
-// way. a frame sized again at every frame of the move had the page lay
-// itself out again each time, and Chrome waited for the page's own renderer
-// to draw it at each new size before it showed the board's frame, which with
-// a heavy page dropped half the frames of an expand or a close. held, the
-// page is laid out once as the move sets off, and the body is already its
-// landing size as it is let go, so nothing is laid out again then. a page
-// still on its way is not held: its ring stands in the middle of the body
-// (magicSign), which held would leave it off the middle of the box all the
-// way, as far as a quarter of the box's width
-function magicFrameHold(on){
+// a page or a site in the box, in its frame, as the box moves. the frame is
+// never laid out at a size it shows: held at the size it was drawn at as the
+// move is asked for (magicPageHold), the page that was showing stays at that
+// size and fades out, from BIG_WHOLE to BIG_OUT of the way, on the move's own time and curve,
+// with nothing scaled. once it is unseen the frame is given the size it lands
+// at (magicPageLand), the move's one layout of it, and the page draws itself
+// there. when it says so (PAGE_DRAWN, magicDrawn) it fades in from where the
+// box has got, never before BIG_IN of the way, and whole BIG_SPAN later. a
+// page that says it late, or never, is shown when the box has landed. a page
+// still on its way is not held: it is hidden on the way and shown as the box
+// lands
+function magicPageHold(){
   const b = MB.body;
+  if (!b || !magicPageOn() || MB.el.classList.contains("loading") || b.style.flex === "none") return;
+  const cs = getComputedStyle(b);
+  Object.assign(b.style, { flex: "none", width: cs.width, height: cs.height });
+}
+// the size the body lands at, read off the box where it now stands (its size
+// within its edge, under its bar), so the held body is not let go to read it
+// and its frame is never laid out for nothing. null with no page, or one on its way
+function magicPageLand(){
+  if (!magicPageOn() || MB.el.classList.contains("loading")) return null;
+  const cs = getComputedStyle(MB.el), px = (v) => parseFloat(v) || 0;
+  return { w: px(cs.width) - px(cs.borderLeftWidth) - px(cs.borderRightWidth) + "px",
+    h: px(cs.height) - px(cs.borderTopWidth) - px(cs.borderBottomWidth) - MB.body.offsetTop + "px" };
+}
+// the share of the time at which a cubic-bezier curve has got to y of the way
+function magicTimeAt(easing, y){
+  const m = /cubic-bezier\(([^)]*)\)/.exec(easing);
+  if (!m) return y;
+  const [x1, y1, x2, y2] = m[1].split(",").map(Number);
+  const B = (a, b, t) => 3 * a * t * (1 - t) * (1 - t) + 3 * b * t * t * (1 - t) + t * t * t;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 40; i++){ const t = (lo + hi) / 2; if (B(y1, y2, t) < y) lo = t; else hi = t; }
+  return B(x1, x2, (lo + hi) / 2);
+}
+function magicSwapStart(move, time, land){
+  const b = MB.body, expanding = !!MB.view.big, loading = MB.el.classList.contains("loading");
+  const sw = MB.swap = { move, time, expanding, land: land || { w: b.style.width, h: b.style.height }, word: !!MB.view.page && !loading,
+    swapped: false, said: false, landed: false, shown: false, timer: 0, never: 0, fades: [] };
+  if (loading || !b.style.width){
+    // on its way, or never held: hidden on the way and shown as the box lands
+    b.style.opacity = "0";
+    sw.swapped = sw.said = true;
+    sw.word = false;
+    return;
+  }
+  const way = expanding ? 0 : 1, out = BIG_OUT[way], from = BIG_WHOLE[way], seen = b.style.opacity === "" ? 1 : +b.style.opacity;
+  b.style.opacity = "";
+  if (seen < .01){ b.style.opacity = "0"; magicSwapRun(sw); return; }
+  const keys = [{ opacity: seen }, ...from > 0 ? [{ opacity: seen, offset: from }] : [], { opacity: 0, offset: out }, { opacity: 0 }];
+  sw.fades.push(b.animate(keys, { ...time, fill: "forwards" }));
+  const at = magicTimeAt(time.easing, out) * time.duration;
+  move.ready.then(() => { if (MB.swap === sw) sw.timer = window.setTimeout(() => magicSwapRun(sw, at), Math.max(0, at - Number(move.currentTime || 0))); });
+}
+// the page that was showing is unseen: the frame takes the size it lands at, and the page draws itself there
+function magicSwapRun(sw, at){
+  if (MB.swap !== sw || sw.swapped) return;
+  const left = at === undefined ? 0 : at - Number(sw.move.currentTime || 0);
+  // the move's clock goes on by whole frames: within one of the time, the swap is in the next
+  // frame, not after a run of short timers on a busy page thread
+  if (left > 1 && sw.move.playState !== "finished" && !sw.landed){
+    sw.timer = left > 17 ? window.setTimeout(() => magicSwapRun(sw, at), left) : requestAnimationFrame(() => magicSwapRun(sw, at));
+    return;
+  }
+  const b = MB.body;
+  for (const f of sw.fades) f.cancel();
+  sw.fades = [];
+  sw.swapped = true;
+  b.style.opacity = "0";
+  // a frame already that size draws nothing and says nothing
+  const same = b.style.width === sw.land.w && b.style.height === sw.land.h;
+  Object.assign(b.style, { flex: "none", width: sw.land.w, height: sw.land.h });
+  if (same || !sw.word) sw.said = true;
+  magicSwapShow(sw);
+}
+// the page has drawn itself at a size (hooks.drawn): the one the frame was given
+function magicDrawn(w, h){
+  const sw = MB.swap;
+  if (!sw || !sw.swapped || sw.said || Math.abs(w - parseFloat(sw.land.w)) > 1.5 || Math.abs(h - parseFloat(sw.land.h)) > 1.5) return;
+  sw.said = true;
+  magicSwapShow(sw);
+}
+// the new page shown: from where the box has got, on the move's own time and curve, or with a short fade
+// once the box has landed
+function magicSwapShow(sw){
+  if (MB.swap !== sw || !sw.swapped || !sw.said || sw.shown) return;
+  const b = MB.body;
+  if (sw.landed){
+    sw.shown = true;
+    clearTimeout(sw.never);
+    b.style.opacity = "";
+    const fade = b.animate([{ opacity: 0 }, { opacity: 1 }], { duration: BIG_SHOW_MS, easing: "ease-out" });
+    sw.fades.push(fade);
+    fade.onfinish = () => { if (MB.swap === sw) magicSwapOff(); };
+    return;
+  }
+  const a = Math.max(BIG_IN[sw.expanding ? 0 : 1], magicProgress(sw.move)), z = Math.min(1, a + BIG_SPAN);
+  if (a >= .98) return;   // shown as it lands
+  const keys = [{ opacity: 0 }, { opacity: 0, offset: a }, { opacity: 1, offset: z }];
+  if (z < 1) keys.push({ opacity: 1 });
+  const fade = b.animate(keys, { ...sw.time, fill: "forwards" });
+  fade.currentTime = sw.move.currentTime;
+  sw.fades.push(fade);
+  sw.shown = true;
+}
+// the box has landed: whether the page is still to be shown after it (the box is then let go but not the page)
+function magicSwapLand(){
+  const sw = MB.swap;
+  if (!sw || sw.shown && !sw.landed) return false;
+  sw.landed = true;
+  if (!sw.swapped){
+    // the swap never ran (a very short turn round, a page thread late): the frame takes its size now, unseen
+    sw.swapped = true;
+    for (const f of sw.fades) f.cancel();
+    sw.fades = [];
+    MB.body.style.opacity = "0";
+    const same = MB.body.style.width === sw.land.w && MB.body.style.height === sw.land.h;
+    Object.assign(MB.body.style, { flex: "none", width: sw.land.w, height: sw.land.h });
+    if (same || !sw.word) sw.said = true;
+  }
+  magicSwapShow(sw);
+  if (!sw.shown) sw.never = window.setTimeout(() => { if (MB.swap === sw){ sw.said = true; magicSwapShow(sw); } }, BIG_NEVER_MS);
+  return true;
+}
+// a move going the other way follows: what the page shows now stays, at the size it is held at and the
+// strength it has, and fades out from there
+function magicSwapStop(){
+  const sw = MB.swap, b = MB.body;
   if (!b) return;
-  if (on && b.querySelector(":scope > .mbframe") && !MB.el.classList.contains("loading")){
-    const cs = getComputedStyle(b);
-    Object.assign(b.style, { flex: "none", width: cs.width, height: cs.height });
-  } else if (b.style.flex) Object.assign(b.style, { flex: "", width: "", height: "" });
+  const op = sw ? +getComputedStyle(b).opacity : 1;
+  if (sw){
+    clearTimeout(sw.timer); clearTimeout(sw.never);
+    for (const f of sw.fades) f.cancel();
+    MB.swap = null;
+  }
+  b.style.opacity = op < .995 ? String(op) : "";
+}
+// the page let go: its frame laid out as the box is, its strength its own
+function magicSwapOff(){
+  const sw = MB.swap, b = MB.body;
+  MB.swap = null;
+  if (sw){
+    clearTimeout(sw.timer); clearTimeout(sw.never);
+    for (const f of sw.fades) f.cancel();
+  }
+  if (b && (b.style.flex || b.style.opacity)) Object.assign(b.style, { flex: "", width: "", height: "", opacity: "" });
 }
 // the green button: the box expanded, nine tenths of the window, as the
 // person works in it. it grows out of its place beside the card (magicMove)
@@ -10693,14 +10874,15 @@ function magicBig(from){
   if (!MB.el || !MB.el.classList.contains("on") || MB.view.big || MB.sinking) return;
   MB.bigFrom = from && from !== document.body ? from : null;
   MB.bigHeld = MB.el.classList.contains("held");
-  const was = magicMoveStop();
+  magicPageHold();
+  const was = magicMoveStop(true);
   magicFadeStop();
   clearTimeout(MB.bigDown);
   MB.view.expand(true);
   document.body.classList.add("mbbig", "mbup");
   queueFatCaret();   // the caret of a field under it goes out (the fat caret)
   magicPlace();
-  magicMove(was);
+  magicMove(was, null, magicPageLand());
 }
 // and back beside its card, shrinking into its place as the shade fades
 // (magicMove), by the button again, Escape, a click on the shade, or the box
@@ -10709,7 +10891,8 @@ function magicBig(from){
 // strength it rests at, held or not, from the first frame
 function magicSmall(){
   if (!MB.el || !MB.view.big) return;
-  const was = magicMoveStop();
+  magicPageHold();
+  const was = magicMoveStop(true);
   const s = MB.el.style, big = { left: s.left, top: s.top, width: s.width, height: s.height };
   MB.view.expand(false);
   document.body.classList.remove("mbbig");
@@ -10718,16 +10901,18 @@ function magicSmall(){
   MB.bigDown = setTimeout(() => { document.body.classList.remove("mbup"); queueFatCaret(); }, BIG_MS);
   magicPlace();
   magicFocusBack();
-  // a picture glides back (magicMove): where it lands is read off its place
+  // a picture or a page glides back (magicMove): where it lands is read off its place
   // beside the card, as it will stand there with the keys gone back where they
-  // were (boxLanded), and it is laid out expanded again for the way
-  let to = null;
+  // were (boxLanded), its page's size there in the same read (magicPageLand), and it
+  // is laid out expanded again for the way
+  let to = null, land = null;
   const parts = magicParts();
-  if (was && boxGlides(parts) && s.visibility !== "hidden" && !cardPictureStill(window)){
+  if (was && magicGlides(parts) && s.visibility !== "hidden" && !cardPictureStill(window)){
     to = boxLanded(MB.el, parts);
+    land = magicPageLand();
     Object.assign(s, big);
   }
-  magicMove(was, to);
+  magicMove(was, to, land);
   if (!MB.move) MB.view.solo(null);
 }
 // the keys back to where they were as the box was expanded. a box that held
@@ -10807,14 +10992,15 @@ markCovers("#p3zoom.on, .qn-veil.open, .fp-veil, #picfull.on");
 // back the keys (miniHold). the box's held class is all there is to it: the
 // one held stands up on the card's shadow and the other settles. on its way
 // to or from its expanded place the box's strength is its move's
-// (magicMove), which would jump to the new one at once: it goes there from
-// where it is over the box's own .2s instead
+// (magicMove), which would jump to the new one at once: its veil goes there
+// from where it is over the box's own .2s instead
 function magicHold(inside){
   if (!MB.el) return;
-  const held = inside && MB.el.classList.contains("on");
-  if (MB.move && held !== MB.el.classList.contains("held"))
-    MB.el.animate([{ opacity: getComputedStyle(MB.el).opacity }, {}], { duration: 200, easing: "ease" });
+  const held = inside && MB.el.classList.contains("on"), changed = held !== MB.el.classList.contains("held");
   MB.el.classList.toggle("held", held);
+  if (MB.move && changed && MB.veil)
+    MB.moveParts.push(MB.veil.animate([{ opacity: getComputedStyle(MB.veil).opacity }, { opacity: 1 - magicRest() }],
+      { duration: 200, easing: "ease", fill: "forwards" }));
   if (!inside) MB.came = null;
 }
 // where the person is on the card as the box takes the keys, kept while the box
@@ -13820,7 +14006,8 @@ function renderMiniCards(state){
         if (!late && dictation && dictation.waits(to)){
           const held = wordsHeldTake(ta, typed => typed);
           const grey = dictation.heard(to);   // before wait, which takes the faint words
-          const press = wordsHeldMessage(held, grey, dictation.pending(to));
+          const coming = dictation.pending(to);   // its own last words, not only an earlier send's
+          const press = wordsHeldMessage(held, grey, coming);
           // the section the card stands in at the press, to tell if it was moved while the send waited
           const place = sectionShown(b.id);
           const stands = miniEls[b.id];
@@ -13839,6 +14026,10 @@ function renderMiniCards(state){
                 "&via=" + (press.dictated ? "mini-dictation" + sentFromQuery(press.from) : "mini"), press.dictated, { viaFrom: press.from });
               composeMark(item);   // no words, taken back or refused, it steps the line back
               item.held = true;   // not tried until its last words are in
+              if (coming && /\S/.test(press.text)){
+                item.late = true;   // its bubble says so (Transcribing, sentSign)
+                dictation.sentOut(to);
+              }
               motion?.play();
               if (came !== null) finish(came);
             }

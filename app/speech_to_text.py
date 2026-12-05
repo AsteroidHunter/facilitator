@@ -140,6 +140,10 @@ class Stream:
         self._finish_at: float | None = None             # when finish() was called (monotonic)
         self._marks: dict[str, float] = {}               # monotonic times of the end's steps, see mark()
         self._finals = 0                                 # final phrases that came after finish()
+        self.answers_on_final = False                    # the end is answered at the first final words after finish() (AssemblyAI)
+        self.words_after = asyncio.Event()               # set by the first final words after finish(), see words_arrived()
+        self._answered_at: float | None = None           # when the board answered the end (monotonic), see answered()
+        self._late: list[float] = []                     # seconds after the answer each late final words came
 
     def send(self, pcm: bytes) -> None:
         if self._finishing or self.ended.is_set():
@@ -183,6 +187,39 @@ class Stream:
                 out[name] = round((self._marks[step] - self._finish_at) * 1000)
         out["fin_finals"] = self._finals
         return out
+
+    def words_arrived(self) -> None:
+        """Final words with text came. After finish() they end the wait for the
+        provider's closing message, for a stream that answers on them; after
+        the board has answered, they are only counted, for the log."""
+        if self._answered_at is not None:
+            self._late.append(time.monotonic() - self._answered_at)
+        elif self._finish_at is not None:
+            self.words_after.set()
+
+    def answered(self) -> None:
+        """The board answered the end: later final words are late (late())."""
+        if self._answered_at is None:
+            self._answered_at = time.monotonic()
+
+    def late(self) -> list[int]:
+        """Milliseconds after the answer each final words with text came,
+        for the log: counts and times only."""
+        return [round(t * 1000) for t in self._late]
+
+    async def last_words(self) -> None:
+        """Returns when the provider's last words are in: the closing message
+        (the stream ended), or for a stream that answers on them, the first
+        final words after finish(). No timer: the caller's own limit stays."""
+        if not self.answers_on_final:
+            await self.ended.wait()
+            return
+        waits = [asyncio.ensure_future(self.ended.wait()), asyncio.ensure_future(self.words_after.wait())]
+        try:
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for wait in waits:
+                wait.cancel()
 
     async def close(self) -> None:
         task = self._task
@@ -517,6 +554,7 @@ class AssemblyAI:
 
     def open(self, source, model: str | None = None) -> Stream:
         stream = Stream()
+        stream.answers_on_final = True
         stream._task = asyncio.ensure_future(self._run(stream, source, model))
         return stream
 
@@ -610,6 +648,7 @@ class AssemblyAI:
                     stream.mark("final", last=True)     # after the repeat check: a repeat is no new phrase
                     if text.strip():
                         stream._event("final", text)
+                        stream.words_arrived()
                     else:
                         stream._event("update", "")
                 else:
@@ -942,11 +981,12 @@ class Sessions:
         session.stream.finish()
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout_at(ends):
-                await session.stream.ended.wait()
-        # how long the provider took to send its last words after the
-        # release, or that it had not sent them all when the wait ran out
-        drained = session.stream.ended.is_set()
-        drain_ms = round((self.clock() - began) * 1000)
+                await session.stream.last_words()
+        # the end is answered when the provider's last words are in: its final
+        # words after the release, and with none, its closing message (or the
+        # limit above). How long that took goes in the end's log line (answer_ms)
+        answer_ms = round((self.clock() - began) * 1000)
+        session.stream.answered()
         answer = self._answer(session, ending=True, got=got)
         if self.open.get(session.id) is session:
             del self.open[session.id]
@@ -956,9 +996,29 @@ class Sessions:
                 kept.events = list(session.unacked)
                 self._keep(session, kept)
                 kept.done.set()
-            await self._close(session, session.error or "released", drain_ms=drain_ms,
-                              drained=None if drained else False)
+            self._later_close(session, session.error or "released", began, ends, answer_ms)
         return 200, {**answer, "done": True}
+
+    def _later_close(self, session: Session, why: str, began: float, ends: float, answer_ms: int) -> None:
+        """Closes a session that has just been answered, after its provider's
+        closing message (or the end's limit): the board has answered already, so
+        nothing waits on this, and final words that come in the meantime are
+        counted for the log (speechlate) and given to nobody."""
+        task = asyncio.ensure_future(self._close_when_ended(session, why, began, ends, answer_ms))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    async def _close_when_ended(self, session: Session, why: str, began: float, ends: float,
+                                answer_ms: int) -> None:
+        if not session.stream.ended.is_set():
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout_at(ends):
+                    await session.stream.ended.wait()
+        # how long the provider took to close after the release, or that it had
+        # not when the limit ran out
+        drained = session.stream.ended.is_set()
+        await self._close(session, why, drain_ms=round((self.clock() - began) * 1000),
+                          answer_ms=answer_ms, drained=None if drained else False)
 
     def _take(self, session: Session, seq: int, pcm: bytes) -> None:
         session.heard = self.clock()
@@ -1032,14 +1092,16 @@ class Sessions:
 
     async def _finish_stalled(self, session: Session, kept: Stalled, why: str = "idle") -> None:
         began = self.clock()
-        drained = False
+        ends = asyncio.get_running_loop().time() + self._last_wait(session)
+        answer_ms = None
         try:
             self._flush_held(session)
             session.stream.finish()
             with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(self._last_wait(session)):
-                    await session.stream.ended.wait()
-            drained = session.stream.ended.is_set()
+                async with asyncio.timeout_at(ends):
+                    await session.stream.last_words()
+            answer_ms = round((self.clock() - began) * 1000)
+            session.stream.answered()
             answer = self._answer(session, ending=True, got=session.got)
             if session.got is None:
                 kept.words = _words(answer["events"])
@@ -1049,8 +1111,13 @@ class Sessions:
             # the words are kept from here, and let go after STALL_KEEP
             self._keep(session, kept)
             kept.done.set()
+            if (answer_ms is not None and not session.stream.ended.is_set()
+                    and asyncio.get_running_loop().time() < ends):
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout_at(ends):
+                        await session.stream.ended.wait()
             await self._close(session, why, drain_ms=round((self.clock() - began) * 1000),
-                              drained=None if drained else False)
+                              answer_ms=answer_ms, drained=None if session.stream.ended.is_set() else False)
 
     def _keep(self, session: Session, kept: Stalled) -> None:
         """Starts the keep of a session's words: they are let go after STALL_KEEP,
@@ -1138,6 +1205,13 @@ class Sessions:
             session.decoder.close()
         await session.stream.close()
         extra = {**session.stream.timing(), **extra}
+        late = session.stream.late()
+        if late:
+            # final words that came after the board had answered: they reach no page.
+            # Counts and times only, never the words
+            self.note("info", "speechlate", session.box, provider=session.provider,
+                      finals=len(late), first_ms=late[0], last_ms=late[-1],
+                      answer_ms=extra.get("answer_ms"))
         if session.hold:
             # how long the end waited for the pieces before it, and how many never came:
             # a study of the audio that reached the board takes the wait off the seconds

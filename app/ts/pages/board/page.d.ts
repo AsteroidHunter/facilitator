@@ -64,6 +64,24 @@ interface MacMagicMeasure {
 // where the keys were before it took them, its shade, its cast and its expand button, the focus a
 // press came from, the watch on its words' size, around its expanding (the focus it goes
 // back to, whether it was held, the shade's timer), and its scroller for control+S
+// the page in the box as the box moves (magicSwapStart): the size it will land at, whether it has
+// been laid out there (swapped) and has said it has drawn there (said), the page's own word being
+// there at all (word: a website says none), whether the box has landed, whether the page is
+// showing again, and the timers and fades of it
+interface MacPageSwap {
+  move: Animation;
+  time: { duration: number; easing: string };
+  expanding: boolean;
+  land: { w: string; h: string };
+  word: boolean;
+  swapped: boolean;
+  said: boolean;
+  landed: boolean;
+  shown: boolean;
+  timer: number;
+  never: number;
+  fades: Animation[];
+}
 interface MacMagicBox {
   el: HTMLElement;
   // its coming in or going out (magicArrive, magicSink), whether it is to come in once it is
@@ -92,6 +110,10 @@ interface MacMagicBox {
   shade?: HTMLElement;
   // its cast, which draws its outline as it glides (boxGlide, #mbcast)
   cast?: HTMLElement | null;
+  // its veil, the cover of the board's colour that draws its strength as it moves (boxGlide), and
+  // the page's fade through on a move that has one (magicSwapStart)
+  veil?: HTMLElement | null;
+  swap?: MacPageSwap | null;
   grow?: HTMLElement;
   pressFrom?: Element | null;
   words?: ResizeObserver;
