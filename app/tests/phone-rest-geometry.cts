@@ -11,8 +11,8 @@ const REST = 1 - SINK;
 // the figures a test needs for a screen of this size
 function restAt(width: number, height: number) {
   const stepX = width * SINK / 2, stepY = height * SINK / 2;
-  // the row's sizes are shares of the screen's width, held at the widest phone's (m.html, --sw)
-  const sw = Math.min(width, 430);
+  // the row's sizes are shares of the screen's width, held at the widest phone's, 440 (m.html, --sw)
+  const sw = Math.min(width, 440);
   const dockH = sw * 0.128, dockBot = sw * 0.04, dockAbove = sw * 0.0265;
   return {
     stepX, stepY,
