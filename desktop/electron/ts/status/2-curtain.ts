@@ -43,9 +43,12 @@
     let drawn = false, refused = false, blind = false;
     const now = () => performance.timeOrigin + performance.now();
     // the turn: one revolution in TURN_MS, going on from where it was, and stopped while
-    // a reading has failed (.down). its clock is kept here and handed on to the drawing
+    // a reading has failed (.down). its clock is kept here and handed on to the drawing.
+    // it starts where the clock puts it, so every globe on one computer faces the same
+    // way at the same moment: the Mac app's start page and the board page under it show
+    // one face, and the one that takes over goes on from it without a jump
     const TURN_MS = 5200;
-    let spun = 0, since = now(), going = !curtain.classList.contains("down");
+    let since = now(), spun = (since / TURN_MS) % 1, going = !curtain.classList.contains("down");
     const turned = () => going ? (spun + (now() - since) / TURN_MS) % 1 : spun;
     const turn = (): GlobeTurn => ({ progress: turned(), duration: TURN_MS, running: going, at: now() });
     const look = (canvas: HTMLCanvasElement): GlobeLook => {

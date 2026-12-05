@@ -1,11 +1,11 @@
 // the first-open screen (root P6): a separate page laid over the board window on the
-// board's paper, with the logo and a white box in which the board folder's own install.sh
+// board's paper (it fades in over the status view's startup globe, as the phone's box does over the board), with the logo and a white box in which the board folder's own install.sh
 // runs in a pseudo terminal, through the person's login shell, so that claude and codex
 // are found as in their Terminal. keys the person presses go to the installer, the y or n
-// of its two plan questions included; when it ends well the board starts, the status view's
-// startup globe is raised over the view (main.js), and the view stays below it, on its last
-// lines ("Starting the board"), until the board's home page has drawn (release()), so that the
-// window is never a blank or still page between the two; when it stops (exit status 3: no
+// of its two plan questions included; when it ends well the board starts, the page fades out
+// from its last lines ("Starting the board") over the status view's startup globe under it, and
+// the view stays, clear, until the board's home page has drawn (release()), so that the window
+// is never a blank or still page between the two; when it stops (exit status 3: no
 // to both questions; anything else: a failure, a
 // download that did not finish, or Ctrl+C) the box stays and a button with the words for that
 // runs the whole installer again, both questions too. when it ends with status 4, every other
@@ -36,7 +36,6 @@
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { WebContentsView, app, ipcMain }: typeof import("electron") = require("electron");
-const { PAPER }: import("./pure/window-options").Api = require("./pure/window-options");
 const { pythonCopyOf }: import("./pure/board-folder").Api = require("./pure/board-folder");
 const { Shells }: import("./shells").Api = require("./shells");
 const { setupOutcome, setupReport, phoneOutcome, boardVersionLabel, PHONE_WORDS, BUTTONS, LINKS, SIGN_IN_LAYOUT, SIGN_IN_WORDS, isSignInAddress, installLine }: import("./pure/setup").Api = require("./pure/setup");
@@ -50,7 +49,8 @@ const PAGE = app.isPackaged ? path.join(process.resourcesPath, "setup", "setup.h
 const VENDOR = app.isPackaged ? path.join(process.resourcesPath, "terminal", "vendor")
                               : path.resolve(__dirname, "..", "..", "shared", "terminal", "vendor");
 const PRELOAD = path.join(__dirname, "setup", "setup-preload.js");
-// the phone's view: clear, so that the board shows through its page until the page has faded in
+// the view is clear, so that what is under it shows through its page until the page has faded in, and again as it fades out:
+// the status view's startup globe under the first-open setup, the board under the phone's box
 const CLEAR = "#00000000";
 
 const OUTPUT_KEPT = 65536;   // characters of the run's output kept for a report: far more than its last lines
@@ -170,7 +170,7 @@ class SetupView {
   }
 
   // lays the page over the window; the installer starts when the page asks, once it knows
-  // the box's size. the phone's page fades in over the board and out again itself (setup.js): its view is clear, and is laid
+  // the box's size. the page fades in over the clear view once its box has its size (setup.js). the phone's page fades in over the board and out again itself (setup.js): its view is clear, and is laid
   // over the window only once the page has read its mode, so the board is never covered by a frame of the page drawn whole
   show(phone = false) {
     if (this.view) return Promise.resolve();
@@ -179,7 +179,7 @@ class SetupView {
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD, spellcheck: false },
     });
     this.view = view;
-    view.setBackgroundColor(phone ? CLEAR : PAPER);
+    view.setBackgroundColor(CLEAR);
     const wc = view.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", event => event.preventDefault());
@@ -330,18 +330,20 @@ class SetupView {
     }, HOLD_MS);
   }
 
-  // the installer ended well, or the last sign-in is done: the board starts, and the view stays as it ended, on its lines that
-  // end "Starting the board", below the status view's globe (raised by onDone), until the board's page has drawn (release). it
-  // is set to wait before the board starts, since a board that cannot start shows its refusal at once
+  // the installer ended well, or the last sign-in is done: the board starts, and the page fades out from its lines that end
+  // "Starting the board" over the status view's startup globe under it; the view stays, clear, until the board's page has
+  // drawn (release). it is set to wait before the board starts, since a board that cannot start shows its refusal at once
   boardStarts() {
     this.waiting = true;
     this.waitTimer = setTimeout(() => this.release("gave-up"), this.waitMs);
     this.waitTimer.unref();
+    this.send({ type: "board-starts" });
     this.onDone();
   }
 
   // the board's page has drawn (why: drawn), an error has to be seen (error), the page never became usable (not-usable), or
-  // the board said nothing for WAIT_MAX_MS (gave-up): the view goes, and the window shows what is above or under it. nothing when
+  // the board said nothing for WAIT_MAX_MS (gave-up): the view, faded out since the board started, goes, and the window shows
+  // what is under it, the startup globe or what took its place. nothing when
   // the view is not waiting for the board (the phone's box, a setup that has not ended, a launch after the setup)
   release(why: string) {
     if (!this.waiting) return;
