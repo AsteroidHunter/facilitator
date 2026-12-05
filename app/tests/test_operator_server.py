@@ -948,8 +948,11 @@ class Operator(unittest.TestCase):
         (self.folder / "lanes" / "demo.key").write_text("x\n")
         (self.folder / "handoffs" / "demo").mkdir(parents=True)
         (self.folder / "handoffs" / "demo" / "handover.md").write_text("the list\n")
+        (self.folder / "coauthor-hooks").mkdir()
+        (self.folder / "coauthor-hooks" / "on").write_text("")
         agent_operator.remove_downloads(self.folder)
         self.assertFalse((self.folder / "lanes").exists())
+        self.assertFalse((self.folder / "coauthor-hooks").exists())
         self.assertEqual((self.folder / "handoffs" / "demo" / "handover.md").read_text(), "the list\n")
 
     def test_magic_finds_the_operators_lane_keys(self):
