@@ -136,7 +136,7 @@ AGENT_NAMES = "app/agent_names.py"
 # are installed from: the pinned Node release, and each agent's pinned package.json and
 # package-lock.json (never an .npmrc, which only a builder's own npm reads when a lockfile is made again)
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
-    "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
+    "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "coauthor.py", "lanes.py", "fetch.py",
     "door.py", "steps.py", "explain.py", "explain-prompt.txt", "stream-prompt.txt", "handoff-instructions.md", "node.json",
     "agents/claude/package.json", "agents/claude/package-lock.json",
     "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP, UPDATER)

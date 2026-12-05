@@ -118,6 +118,38 @@ class Records(unittest.TestCase):
         self.assertIn(operator_link.UPDATER, operator_link.OPERATOR_FILES)
 
 
+    def test_every_module_the_operator_imports_is_in_the_bundle(self):
+        """A server gets only the bundle's files, so a module the operator's files import from
+        this checkout and the bundle lacks stops the operator there at its first import."""
+        import ast
+        files = operator_link.bundle(CLONE)
+        local = {p.stem for d in ("app/agent_operator", "app") for p in (CLONE / d).glob("*.py")}
+        missing = set()
+        for rel in files:
+            if not (rel.startswith("app/agent_operator/") and rel.endswith(".py")):
+                continue
+            for node in ast.walk(ast.parse(files[rel][0])):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                    [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else []
+                for name in names:
+                    top = name.split(".")[0]
+                    if top in local and not any(r in files for r in (
+                            "app/agent_operator/" + top + ".py", "app/" + top + ".py")):
+                        missing.add(top + " (imported by " + rel + ")")
+        self.assertFalse(missing, "imported but not in the bundle: " + ", ".join(sorted(missing)))
+
+    def test_an_operator_started_from_the_bundle_alone_imports(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel, (text, _mode) in operator_link.bundle(CLONE).items():
+                path = Path(tmp) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            code = ("import sys; sys.path[:0] = [sys.argv[1] + '/app/agent_operator', sys.argv[1] + '/app'];"
+                    "import agent_operator, lanes")
+            done = subprocess.run([sys.executable, "-I", "-c", code, tmp], capture_output=True, text=True, cwd=tmp)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
 class Addresses(unittest.TestCase):
     def test_tailscales_ranges_and_nothing_else(self):
         for good in ("100.64.0.0", "100.101.102.103", "100.127.255.255", "fd7a:115c:a1e0::1",
