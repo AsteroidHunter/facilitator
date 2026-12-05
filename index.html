@@ -61,7 +61,10 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 
 /* ======================= the landing page ======================= */
 #design{position:relative; width:100%; min-height:100vh; background:#fff; color:var(--ink); font-family:var(--sf)}
-.pg{min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:64px 0 56px; font-family:var(--sf)}
+.pg{min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:64px 0; font-family:var(--sf)}
+/* from 700px wide up the logo, card, button and link stand as one block in the middle of the window, as far from the top as from the foot,
+   and the same 64px at both ends once the window is too short for it; the phone layout below 700px starts at the top as it always did */
+@media (min-width:700px){.pg{justify-content:center}}
 .ident{display:flex; align-items:center; gap:12px; margin:0 0 30px; flex:none}
 .ident img{display:block; width:56px; height:56px; image-rendering:auto}
 .ident b{display:block; font:700 24px/1.1 var(--sf); letter-spacing:-.01em}
