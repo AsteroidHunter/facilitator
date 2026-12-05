@@ -361,8 +361,22 @@ body.solo .veil{position:fixed}
   const seen = detect().then(k => { kind = k; pop.innerHTML = popHtml(kind); marks(); });
   pop.innerHTML = popHtml(kind); marks();
 
-  /* the card keeps the height it has without the photo; the words scroll inside it */
-  function fixHeight() {
+  /* the card keeps the height it has without the photo; the words scroll inside it.
+     On a phone the words stand 24px (as drawn) from each side of the card, so --padx is 24px divided by the group's scale, and the card's height is measured with that width */
+  const PHONE_PAD = 24;
+  const isPhone = () => !!(window.matchMedia && matchMedia("(max-width:699.98px)").matches);
+  function setPad(k) { if (isPhone()) card.style.setProperty("--padx", (PHONE_PAD / k) + "px"); else card.style.removeProperty("--padx"); }
+  const widthScale = () => 0.9 * (document.documentElement.clientWidth || innerWidth) / $("#grp").offsetWidth;
+  /* the gap between two lines of words, in the group's own pixels: the last point's last line down to the photo's top, and the first point down to the second */
+  function gaps(sc) {
+    const lis = $$(".rep .pts li"), inph = $("#inph"), ink = e => { const g = document.createRange(); g.selectNodeContents(e); const r = [...g.getClientRects()]; return { t: Math.min(...r.map(x => x.top)), b: Math.max(...r.map(x => x.bottom)) }; };
+    const a = ink(lis[0]), b = ink(lis[1]), z = ink(lis[lis.length - 1]);
+    return { between: (b.t - a.b) / sc, last: (inph.getBoundingClientRect().top - z.b) / sc };
+  }
+  function fixHeight(again) {
+    let k0 = isPhone() ? widthScale() : 1;
+    if (isPhone() && grp.style.getPropertyValue("--k")) k0 = parseFloat(grp.style.getPropertyValue("--k")) || k0;
+    setPad(k0);
     card.style.removeProperty("--ch");
     design.classList.remove("design-in");
     const hgt = parseFloat(getComputedStyle(card).height);
@@ -371,9 +385,14 @@ body.solo .veil{position:fixed}
     rep.scrollTop = 0; bands();
     const inph = $("#inph"); inph.style.removeProperty("margin-top");
     scaleGroup();
+    const k1 = parseFloat(grp.style.getPropertyValue("--k")) || 1;
+    if (isPhone() && !again && Math.abs(k1 - k0) > 0.001) { fixHeight(true); return; }
     const rr = rep.getBoundingClientRect(), sc = rr.height / rep.offsetHeight || 1;
     const top = (inph.getBoundingClientRect().top - rr.top) / sc, need = rep.clientHeight - top;
     if (need > 0) inph.style.marginTop = (parseFloat(getComputedStyle(inph).marginTop) + need + 4) + "px";
+    /* the photo stands no further under the last word than the points stand from each other (only ever closer, never farther) */
+    const g = gaps(sc);
+    if (g.last > g.between + 0.5) inph.style.marginTop = (parseFloat(getComputedStyle(inph).marginTop) + g.between - g.last) + "px";
     bands();
   }
   /* the group's scale: a laptop or desktop window shows it about 85 percent of the visible height (never below its own size, never past 90 percent of the width);
@@ -417,10 +436,10 @@ body.solo .veil{position:fixed}
   pc.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); glide(); } });
   pc.setAttribute("aria-label", "State-of-the-art phone app, press to scroll down to its photo");
   let fixT = 0;
-  const refix = () => { clearTimeout(fixT); fixT = setTimeout(fixHeight, 120); };
+  const refix = () => { clearTimeout(fixT); fixT = setTimeout(() => fixHeight(), 120); };
   fixHeight();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fixHeight);
-  window.addEventListener("load", fixHeight);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fixHeight());
+  window.addEventListener("load", () => fixHeight());
   window.addEventListener("resize", () => { scaleGroup(); refix(); });
 
   /* a press: a known Mac starts its download ("Downloading ..."); anything else opens the pop-up */
