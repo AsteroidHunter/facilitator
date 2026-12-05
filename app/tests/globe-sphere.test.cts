@@ -1,5 +1,6 @@
 // The ball on the startup globe the board and the phone draw. The Mac board's curtain
-// (index.html) and the phone's (m.html) are the same globe: a circle with a face drawn in
+// (index.html), the phone's (m.html) and the Mac app's start page's (the status page, which shows
+// the globe while the board starts) are the same globe: a circle with a face drawn in
 // it as a ball: the coastline put on a sphere and seen straight on, the far half hidden,
 // turning on an axis tilted 17.12 degrees and leaning 59 degrees of the way from
 // sideways toward the viewer, the rim shaded from the upper left, the coastline thinner
@@ -17,7 +18,8 @@ const vm: typeof import("node:vm") = require("node:vm");
 const { test }: typeof import("node:test") = require("node:test");
 
 const ROOT: string = path.resolve(__dirname, "..");
-const PAGES: string[] = ["index.html", "m.html"];
+const STATUS = path.join("..", "desktop", "electron", "src", "status", "status.html");
+const PAGES: string[] = ["index.html", "m.html", STATUS];
 const RAD = Math.PI / 180;
 const TILT = 17.12, LEAN = 59;          // degrees: from upright, and from sideways toward the viewer
 const BANDS = [0.44, 0.58, 0.72, 0.86, 1];   // each band's share of the coastline's width, rim first
@@ -85,9 +87,14 @@ for (const page of PAGES) {
   });
 }
 
-test("the board's curtain and the phone's are followed by the same face script", () => {
+test("the board's curtain, the phone's and the app's start page's are followed by the same face script", () => {
   const board = fs.readFileSync(path.join(ROOT, "index.html"), "utf8"), phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const start = fs.readFileSync(path.join(ROOT, STATUS), "utf8");
   const mac = curtainOf("index.html").after, own = curtainOf("m.html").after;
+  // the app's start page carries the board's curtain and the script after it as they stand
+  assert.equal(curtainOf(STATUS).after, mac, "the start page's face script is not the board's");
+  assert.equal(curtainOf(STATUS).curtain, curtainOf("index.html").curtain, "the start page's curtain is not the board's");
+  assert.equal(inlineScripts(start).filter(s => s.includes("function faceWorker(here){")).length, 1);
   // the phone's script after the curtain sets the screen's height first, then the face
   assert.ok(mac.includes("function faceWorker(here){"), "the board's curtain script draws no face");
   assert.ok(own.endsWith(mac), "the phone's curtain script does not end with the board's");

@@ -2,9 +2,10 @@
 // board's paper, with the logo and a white box in which the board folder's own install.sh
 // runs in a pseudo terminal, through the person's login shell, so that claude and codex
 // are found as in their Terminal. keys the person presses go to the installer, the y or n
-// of its two plan questions included; when it ends well the board starts and the view stays,
-// on its last lines ("Starting the board"), until the board's home page has drawn (release()),
-// so that the window is never a blank page between the two; when it stops (exit status 3: no
+// of its two plan questions included; when it ends well the board starts, the status view's
+// startup globe is raised over the view (main.js), and the view stays below it, on its last
+// lines ("Starting the board"), until the board's home page has drawn (release()), so that the
+// window is never a blank or still page between the two; when it stops (exit status 3: no
 // to both questions; anything else: a failure, a
 // download that did not finish, or Ctrl+C) the box stays and a button with the words for that
 // runs the whole installer again, both questions too. when it ends with status 4, every other
@@ -306,9 +307,9 @@ class SetupView {
     }, HOLD_MS);
   }
 
-  // the installer ended well, or the last sign-in is done: the board starts and the view stays as it ended, on its lines that
-  // end "Starting the board", until the board's page has drawn (release). it is set to wait before the board starts, since
-  // a board that cannot start shows its refusal at once
+  // the installer ended well, or the last sign-in is done: the board starts, and the view stays as it ended, on its lines that
+  // end "Starting the board", below the status view's globe (raised by onDone), until the board's page has drawn (release). it
+  // is set to wait before the board starts, since a board that cannot start shows its refusal at once
   boardStarts() {
     this.waiting = true;
     this.waitTimer = setTimeout(() => this.release("gave-up"), this.waitMs);
@@ -317,7 +318,7 @@ class SetupView {
   }
 
   // the board's page has drawn (why: drawn), an error has to be seen (error), the page never became usable (not-usable), or
-  // the board said nothing for WAIT_MAX_MS (gave-up): the view goes, and the window shows what is under it. nothing when
+  // the board said nothing for WAIT_MAX_MS (gave-up): the view goes, and the window shows what is above or under it. nothing when
   // the view is not waiting for the board (the phone's box, a setup that has not ended, a launch after the setup)
   release(why) {
     if (!this.waiting) return;
