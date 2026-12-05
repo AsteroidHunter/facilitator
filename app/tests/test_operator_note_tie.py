@@ -239,7 +239,9 @@ class Tie(unittest.TestCase):
 class Untied(unittest.TestCase):
     """A worker the wake's turn started that is tied to no card (Codex made no /worker-card call and the operator could
     not read its brief, or a brief that names no note) is told to the agent once that turn is answered, with the notes
-    whose cards have no worker (Orchestrator._check_ties): the agent ties it with /worker-card/move."""
+    whose cards have no worker (Orchestrator._check_ties): the agent ties it with /worker-card/move. A note whose card
+    has no worker is told whether or not a worker is tied to no card: when the agent started none, or none for that
+    note, it is asked to start a fresh worker for each card still open, once."""
 
     NOTES = [("one", "m1", FOLDER + NOTE_ONE), ("two", "m2", FOLDER + NOTE_TWO), ("none", None, FOLDER + "x.md")]
     orchestrator = Tie.orchestrator
@@ -298,17 +300,52 @@ class Untied(unittest.TestCase):
         self.assertIsNone(mine._check_ties(hand))
         self.assertEqual(len(self.sent), 1)
 
-    def test_a_worker_a_note_in_its_brief_tied_leaves_nothing_to_tell(self):
+    def test_a_worker_a_note_in_its_brief_tied_leaves_only_the_other_notes_to_tell(self):
         mine, _, hand = self.wake()
         self.start(mine, hand, "thread T1", "Carry on from " + NOTE_ONE, "T1", "/root/beta")
-        self.assertIsNone(mine._check_ties(hand))
-        self.assertEqual(self.sent, [])
+        told = mine._check_ties(hand)
+        self.assertEqual(told, lanes.cards.untied_text([], [("two", "m2", FOLDER + NOTE_TWO)]))
+        self.assertEqual(self.sent, [told])
+        self.assertNotIn("- one, for card m1", told)
+        self.assertNotIn("beta", told)      # it is tied: nothing to say of it
 
-    def test_a_worker_the_agent_named_a_card_for_leaves_nothing_to_tell(self):
+    def test_a_worker_the_agent_named_a_card_for_leaves_only_the_other_notes_to_tell(self):
         mine, _, hand = self.wake(FakeBoard(200, {"ok": True, "box": "m1"}))
         self.start(mine, hand, "thread T1", "Build the parser.", "T1", "/root/beta")
-        self.assertIsNone(mine._check_ties(hand))
-        self.assertEqual(self.sent, [])
+        told = mine._check_ties(hand)
+        self.assertEqual(told, lanes.cards.untied_text([], [("two", "m2", FOLDER + NOTE_TWO)]))
+        self.assertEqual(self.sent, [told])
+
+    def test_notes_whose_cards_have_no_worker_are_told_when_the_agent_started_no_worker_at_all(self):
+        # Dec 2: none of five stopped workers was started again and nothing said so
+        mine, owner, hand = self.wake()
+        told = mine._check_ties(hand)
+        both = [("one", "m1", FOLDER + NOTE_ONE), ("two", "m2", FOLDER + NOTE_TWO)]
+        self.assertEqual(told, lanes.cards.untied_text([], both))
+        self.assertIn("have no worker tied to their cards yet", told)
+        self.assertIn("put the note's file name in its brief", told)        # Claude Code's way
+        self.assertIn("Leave alone a worker whose card is done or whose work the person stopped", told)
+        self.assertIn("Nothing you write in this turn is posted on any card", told)
+        self.assertEqual(self.sent, [told])
+        self.assertIsNone(mine._check_ties(hand))       # once
+        self.assertEqual(len(self.sent), 1)
+        self.assertTrue(any("2 note(s) of the workers stopped for its handoff have no worker tied to their cards" in n
+                            for n in owner.notes), owner.notes)
+
+    def test_a_codex_agent_is_told_of_such_notes_with_the_call_first(self):
+        mine, _, hand = self.wake()
+        mine.agent = "codex"
+        told = mine._check_ties(hand)
+        self.assertIn("call /worker-card for that card first", told)
+        self.assertNotIn("put the note's file name in its brief", told)
+
+    def test_a_conversation_a_card_started_is_asked_about_the_notes_in_its_first_message_once_its_card_is_answered(self):
+        mine, _, _ = self.wake()        # _wake_left holds what a card's first message listed (Orchestrator.start, reload)
+        card = lanes._Hand({"box": "m9"}, 1, "the card that started it")
+        told = mine._check_ties(card, SimpleNamespace(stop_reason="end_turn"))
+        self.assertIn("have no worker tied to their cards yet", told)
+        self.assertIn("- one, for card m1: " + FOLDER + NOTE_ONE, told)
+        self.assertEqual(self.sent, [told])
 
     def test_nothing_is_told_when_every_notes_card_has_a_worker(self):
         mine, _, hand = self.wake()
@@ -322,8 +359,10 @@ class Untied(unittest.TestCase):
         mine, _, hand = self.wake()
         other = lanes._Hand({"box": None}, None, "another message")
         self.start(mine, other, "thread T1", "Build the parser.", "T1", "/root/beta")
-        self.assertIsNone(mine._check_ties(hand))
-        self.assertEqual(self.sent, [])
+        told = mine._check_ties(hand)
+        self.assertNotIn("beta", told)
+        self.assertEqual(told, lanes.cards.untied_text([], [("one", "m1", FOLDER + NOTE_ONE),
+                                                             ("two", "m2", FOLDER + NOTE_TWO)]))
 
     def test_nothing_is_told_when_the_wake_listed_no_note_with_a_card(self):
         mine, _, hand = self.wake()
@@ -337,7 +376,9 @@ class Untied(unittest.TestCase):
     def test_a_worker_whose_id_is_not_known_is_left_out(self):
         mine, _, hand = self.wake()
         self.start(mine, hand, "toolu_1", "Build the parser.", None)
-        self.assertIsNone(mine._check_ties(hand))
+        told = mine._check_ties(hand)       # it cannot be named, so only the notes are told
+        self.assertEqual(told, lanes.cards.untied_text([], [("one", "m1", FOLDER + NOTE_ONE),
+                                                             ("two", "m2", FOLDER + NOTE_TWO)]))
 
     def test_a_claude_worker_is_named_by_its_agent_id(self):
         mine, _, hand = self.wake()
@@ -388,9 +429,18 @@ class Untied(unittest.TestCase):
         mine._wake_left = tuple(self.NOTES)
         finish(mine, plain, turn)
         self.assertEqual(len(self.sent), 1)
-        # a turn that did not end well tells nothing
-        finish(mine, hand, SimpleNamespace(stop_reason="cancelled", last_message=lambda: ""))
+        # a first message that did not end well tells nothing, and fails the conversation, which the poll starts again
+        failed = []
+        mine._fail = failed.append
+        finish(mine, hand, SimpleNamespace(stop_reason="max_tokens", last_message=lambda: ""))
         self.assertEqual(len(self.sent), 1)
+        self.assertEqual(failed, ["its first message after the handoff ended with max_tokens, not end_turn"])
+        finish(mine, plain, SimpleNamespace(stop_reason="max_tokens", last_message=lambda: ""))     # no wake's: as before
+        self.assertEqual(len(failed), 1)
+        # one the operator stopped itself, for the person's words on its request for an OK, which come next as a card,
+        # fails nothing: the conversation and the workers it started go on
+        finish(mine, hand, SimpleNamespace(stop_reason="cancelled", last_message=lambda: ""))
+        self.assertEqual((len(self.sent), len(failed)), (1, 1))
 
 
 if __name__ == "__main__":
