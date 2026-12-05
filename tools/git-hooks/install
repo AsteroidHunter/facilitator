@@ -2,19 +2,30 @@
 # Turns on the facilitator.build co-author line for every new commit made in
 # this clone and all of its worktrees. Run it once per clone. Nothing else
 # in the repo needs it: a fresh clone does not get the line unless this runs.
+# Two stubs: prepare-commit-msg covers commits made with a message (and
+# --no-verify), commit-msg covers a message typed into a blank editor.
 common=$(git rev-parse --git-common-dir) || exit 1
-mkdir -p "$common/hooks"
-hook="$common/hooks/prepare-commit-msg"
-if [ -e "$hook" ] && ! grep -q 'facilitator-co-author' "$hook"; then
-  echo "A different prepare-commit-msg hook is already there: $hook" >&2
+if [ -n "$(git config --get core.hooksPath)" ]; then
+  echo "core.hooksPath is set, so git skips $common/hooks; nothing changed." >&2
   exit 1
 fi
-cat > "$hook" <<'STUB'
+mkdir -p "$common/hooks"
+for name in prepare-commit-msg commit-msg; do
+  hook="$common/hooks/$name"
+  if [ -e "$hook" ] && ! grep -q 'facilitator-co-author' "$hook"; then
+    echo "A different $name hook is already there: $hook" >&2
+    exit 1
+  fi
+done
+for name in prepare-commit-msg commit-msg; do
+  hook="$common/hooks/$name"
+  cat > "$hook" <<'STUB'
 #!/bin/sh
 # facilitator-co-author: runs the checked-in hook of whichever tree is committing
 top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -x "$top/tools/git-hooks/prepare-commit-msg" ] || exit 0
 exec "$top/tools/git-hooks/prepare-commit-msg" "$@"
 STUB
-chmod +x "$hook"
+  chmod +x "$hook"
+done
 echo "Co-author line is on for this clone and its worktrees."

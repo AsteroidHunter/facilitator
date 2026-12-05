@@ -1,8 +1,9 @@
 #!/bin/sh
 # Merge check. Lists commits in the given range (default premain..HEAD) that
 # carry a co-author or AI line other than the one facilitator.build line.
-# Prints nothing when the range is clean.
+# Prints nothing when the range is clean; a range git cannot read fails.
 range="${1:-premain..HEAD}"
+git rev-list "$range" >/dev/null || exit 2
 ok='Co-authored-by: facilitator-build[bot] <365088687+facilitator-build[bot]@users.noreply.github.com>'
 git log "$range" --format='%H' | while read -r h; do
   body=$(git log -1 --format=%B "$h")

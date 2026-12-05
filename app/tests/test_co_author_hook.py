@@ -75,6 +75,43 @@ class CoAuthorHook(unittest.TestCase):
         git(self.repo, "merge", "-q", "--no-ff", "feature", "-m", "Merge branch 'feature' into premain")
         self.assertEqual(self.body(self.repo).count(LINE), 1)
 
+    def test_a_message_typed_into_a_blank_editor_gets_it_once(self):
+        self.install()
+        self.install()
+        editor = Path(self.tmp.name) / "editor"
+        editor.write_text("#!/bin/sh\n{ printf 'typed\\n\\nbody\\n'; cat \"$1\"; } > \"$1.new\" && mv \"$1.new\" \"$1\"\n")
+        editor.chmod(0o755)
+        for extra in ((), ("-v",)):
+            (self.repo / f"e{len(extra)}.txt").write_text("e")
+            git(self.repo, "add", "-A")
+            done = self.edit_commit(str(editor), *extra)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(self.body(self.repo), "typed\n\nbody\n\n" + LINE)
+
+    def edit_commit(self, editor, *extra):
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t.t",
+                               "commit", "-q", *extra], capture_output=True, text=True,
+                              env={**os.environ, "GIT_EDITOR": editor})
+
+    def test_an_editor_left_blank_still_aborts_the_commit(self):
+        self.install()
+        for extra in ((), ("-v",)):
+            (self.repo / f"b{len(extra)}.txt").write_text("b")
+            git(self.repo, "add", "-A")
+            self.assertNotEqual(self.edit_commit("true", *extra).returncode, 0, extra)
+            self.assertEqual(self.body(self.repo), "first")
+
+    def test_no_verify_still_gets_it(self):
+        self.install()
+        self.commit(self.repo, "a", "--no-verify")
+        self.assertEqual(self.body(self.repo).count(LINE), 1)
+
+    def test_install_refuses_when_hooks_path_is_set(self):
+        git(self.repo, "config", "core.hooksPath", "elsewhere")
+        done = subprocess.run(["sh", str(HOOKS / "install")], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse((self.repo / ".git" / "hooks" / "prepare-commit-msg").exists())
+
     def test_branch_without_the_hook_files_still_commits(self):
         self.install()
         shutil.rmtree(self.repo / "tools" / "git-hooks")
@@ -95,6 +132,11 @@ class CoAuthorHook(unittest.TestCase):
         done = subprocess.run(["sh", str(HOOKS / "check-co-author"), "premain..side"], cwd=self.repo,
                               capture_output=True, text=True)
         return done.stdout
+
+    def test_check_fails_on_a_range_git_cannot_read(self):
+        done = subprocess.run(["sh", str(HOOKS / "check-co-author"), "premain..no-such-branch"], cwd=self.repo,
+                              capture_output=True, text=True)
+        self.assertNotEqual(done.returncode, 0)
 
     def test_check_allows_only_this_line(self):
         self.assertEqual(self.check(LINE), "")
