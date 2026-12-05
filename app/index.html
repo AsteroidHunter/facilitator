@@ -3321,7 +3321,6 @@
     body.pagewarn #pagewarn{animation:none}
     #pagepill .pageadd, #pagepill .pdot{transition:none}
     body.focus #stage{transition:none}
-    body.focus #dateline{transition:none}
   }
 
   /* a blank page: the project is still the project, but its board is not on
@@ -3583,12 +3582,8 @@
   /* San Francisco's figures are not all one width, so the time's are set even (tabular-nums): the
      line keeps its width and the day beside it its place as the seconds tick */
   body.focus #dateline{flex:none; display:flex; align-items:center; height:32px; white-space:nowrap;
-    font-variant-numeric:tabular-nums; transition:opacity .18s ease, visibility .18s ease}
+    font-variant-numeric:tabular-nums}
   body.focus #dl-day{margin-left:.9em}
-  /* the line belongs to the board, as the clock it replaces did, which stood on
-     the stage: the home page, a blank page and a new tab choosing its folder
-     show none of it, and it goes and comes on the stage's own fade */
-  body.focus:is(.home, .pageblank, .choosing) #dateline{visibility:hidden; opacity:0}
   /* the search bar, the speaker, the bug, the phone (in the Facilitator app
      only, where it stands) and the squid stand the house's gap to the pill
      apart, 11px of box that draws as 10px (#tabrow's gap): the bar's own 8px
@@ -4874,6 +4869,11 @@
         <button type="button" id="setapprovedadd" class="sp-btn">Add</button>
       </div>
     </div>
+    <div class="setrow">
+      <label class="setlabel" for="setcoauthor"><span>Credit Facilitator on commits</span>
+        <small class="sethelp">New commits your agents make name facilitator.build as co-author. Nothing is added to your project files.</small></label>
+      <input type="checkbox" role="switch" id="setcoauthor" checked>
+    </div>
   </div>
   <div data-section="bin" data-label="Bin">
     <p class="setnote binnote">Deleted cards stay here for 30 days.</p>
@@ -4966,7 +4966,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.308</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.310</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -16715,6 +16715,10 @@ activityStart();
   // phone's drawer show the same choice
   const usage = document.getElementById("setusage");
   const sharing = () => settingsStore.getItem("usagecounts") !== "0";
+  // whether the operator's agents put the facilitator.build co-author line on their new commits
+  // (coauthor.py of the operator): the board's coauthor setting, on unless it says "0"
+  const coauthor = document.getElementById("setcoauthor");
+  const crediting = () => settingsStore.getItem("coauthor") !== "0";
   // whether the board looks for updates and asks about them (the update in
   // server.py): the board's updatecheck setting, on unless it says "0"
   const updateCheck = document.getElementById("setupdates");
@@ -16999,6 +17003,7 @@ activityStart();
       btn.setAttribute("aria-expanded", "true");
       format.checked = ComposeFormat.enabled();
       usage.checked = sharing();
+      coauthor.checked = crediting();
       updateCheck.checked = checking();
       updateNow.reset();
       appLogin.read();
@@ -17029,6 +17034,12 @@ activityStart();
     if (usage.checked) settingsStore.removeItem("usagecounts");
     else settingsStore.setItem("usagecounts", "0");
   });
+  coauthor.checked = crediting();
+  coauthor.addEventListener("change", () => {
+    if (coauthor.checked) settingsStore.removeItem("coauthor");
+    else settingsStore.setItem("coauthor", "0");
+  });
+  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("coauthor")) coauthor.checked = crediting(); });
   updateCheck.checked = checking();
   updateCheck.addEventListener("change", () => {
     if (updateCheck.checked) settingsStore.removeItem("updatecheck");
