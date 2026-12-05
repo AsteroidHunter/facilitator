@@ -108,13 +108,17 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .inph{display:none; margin-top:var(--sp, 27px)}
 .design-in .inph{display:block}
 /* (a) the card keeps the height it has without the photo (--ch, measured by fixHeight); the title stays, the words below it scroll
-   inside the card as a board card's thread does: no bar, the older words dissolve under the title as they go up (--upband) */
+   inside the card as a board card's thread does: no bar, the words dissolve into white at both ends as the board's own words do (the magic box's fuzz, card-tokens.css .mbbody: 22px deep, nothing at the edge,
+   .35 at .38 of the depth, .80 at .72, full at the end). --upband is how far they have scrolled and --downband how far they still can, each capped at --fz, so an end with nothing
+   past it stays at full ink; --fz is laid out in the group's own pixels and scales with it */
 .design-in .card{height:var(--ch)}
 .design-in .cb{flex:1 1 auto; min-height:0; display:flex; flex-direction:column}
 .design-in .cb h1{flex:none}
-.design-in .rep{flex:1 1 auto; min-height:0; margin-top:0; padding-top:var(--gap1); padding-bottom:var(--sp, 27px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; scrollbar-width:none;
-  -webkit-mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.8) calc(var(--upband, 0px)*.72), #000 var(--upband, 0px));
-  mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.8) calc(var(--upband, 0px)*.72), #000 var(--upband, 0px))}
+.design-in .rep{--fz:22px; flex:1 1 auto; min-height:0; margin-top:0; padding-top:var(--gap1); padding-bottom:var(--sp, 27px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; scrollbar-width:none;
+  -webkit-mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.80) calc(var(--upband, 0px)*.72), rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)), rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72), rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38), rgba(0,0,0,0) 100%);
+  mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.80) calc(var(--upband, 0px)*.72), rgba(0,0,0,1) var(--upband, 0px),
+    rgba(0,0,0,1) calc(100% - var(--downband, 0px)), rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72), rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38), rgba(0,0,0,0) 100%)}
 .design-in .rep::-webkit-scrollbar{display:none}
 .design-in .typing{margin-top:0}
 .typing{flex:none}
@@ -370,6 +374,7 @@ body.solo .veil{position:fixed}
     const rr = rep.getBoundingClientRect(), sc = rr.height / rep.offsetHeight || 1;
     const top = (inph.getBoundingClientRect().top - rr.top) / sc, need = rep.clientHeight - top;
     if (need > 0) inph.style.marginTop = (parseFloat(getComputedStyle(inph).marginTop) + need + 4) + "px";
+    bands();
   }
   /* the group's scale: a laptop or desktop window shows it about 85 percent of the visible height (never below its own size, never past 90 percent of the width);
      a phone shows the card with 5 percent of the width clear at each side, and smaller if the group would not fit the visible height */
@@ -386,9 +391,15 @@ body.solo .veil{position:fixed}
     fit.style.width = gw * k + "px"; fit.style.height = gh * k + "px";
     fit.classList.add("on");
   }
+  /* the board's bands (card-logic.js, the magic box's): up is how far the words have scrolled, not counting the lead under the title (the space that only closes),
+     down is how far they still can, both whole pixels capped at the fuzz's depth, written only when they change */
+  let bandUp = -1, bandDown = -1;
   function bands() {
-    const fade = 36, up = Math.min(Math.max(0, Math.round(rep.scrollTop)), fade);
-    rep.style.setProperty("--upband", up + "px");
+    const fade = parseFloat(getComputedStyle(rep).getPropertyValue("--fz")) || 22, lead = parseFloat(getComputedStyle(rep).paddingTop) || 0;
+    const up = Math.min(Math.max(0, Math.round(rep.scrollTop - lead)), fade);
+    const down = Math.min(Math.max(0, Math.round(rep.scrollHeight - rep.clientHeight - rep.scrollTop)), fade);
+    if (up !== bandUp) { bandUp = up; rep.style.setProperty("--upband", up + "px"); }
+    if (down !== bandDown) { bandDown = down; rep.style.setProperty("--downband", down + "px"); }
   }
   rep.addEventListener("scroll", bands, { passive: true });
   let glideRaf = 0;
