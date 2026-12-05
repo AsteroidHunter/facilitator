@@ -160,7 +160,7 @@ async function desktopLarge(): Promise<SunChipsSurface> {
 
 async function desktopMini(): Promise<SunChipsSurface> {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
-  const build = between(html, '      const sun = sunChip("msun", b.id);', "        poll();\n      });");
+  const build = between(html, '      const sun = sunChip("msun", b.id);', "          poll();\n        });\n      });");
   const paint = between(html, '    el.box.classList.toggle("mwait", !!b.pending);', "    paintSectionChips(el, b);");
   const env = await context();
   const makeChips = vm.runInContext(`(function(b){\n${build}\nreturn { sun, dock, arc, x };\n})`, env.ctx);
@@ -404,15 +404,12 @@ function pressSection(surface: SunChipsSurface, id: string, el: SunChipsMounted,
 const HOP_KEYS: Record<string, Record<string, SunChipsKey>> = {
   doing: {
     "control+shift+[": { key: "{", code: "BracketLeft", ctrlKey: true, shiftKey: true },
-    "[": { key: "[", code: "BracketLeft" },
   },
   docked: {
     "control+shift+]": { key: "}", code: "BracketRight", ctrlKey: true, shiftKey: true },
-    "]": { key: "]", code: "BracketRight" },
   },
   deferred: {
     "control+shift+\\": { key: "|", code: "Backslash", ctrlKey: true, shiftKey: true },
-    "\\": { key: "\\", code: "Backslash" },
   },
 };
 HOP_KEYS.done = {
@@ -427,6 +424,10 @@ const REMOVED_KEYS = {
   delete: { key: "Delete", code: "Delete" },
   "command+shift+[": { key: "{", code: "BracketLeft", metaKey: true, shiftKey: true },
   "command+shift+]": { key: "}", code: "BracketRight", metaKey: true, shiftKey: true },
+  // typed with no box open they are text, and move nothing
+  "[ alone": { key: "[", code: "BracketLeft" },
+  "] alone": { key: "]", code: "BracketRight" },
+  "\\ alone": { key: "\\", code: "Backslash" },
 };
 const HOP_CHIP: Record<string, SunChipName> = { doing: "sun", docked: "dock", deferred: "arc", done: "x" };
 // the page's own key handling: its action table and what it calls, from the
@@ -508,7 +509,36 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["phone card",
     }
   });
 
-  test(`${name}: control+n, control+l, backspace, delete and command+shift+[ and ] move, close and hop nothing`, async () => {
+  // a double click or tap on the cross, the moon or the cloud: the card that hops into the place of the
+  // first is under the second press, and must not be done, deferred or docked by it
+  test(`${name}: the cross, moon and cloud do nothing for half a second after a card hops in`, async () => {
+    for (const first of ["x", "arc", "dock"]) {
+      const w = await hopWorld(make, "doing");
+      w.el[first].click();
+      await flush();
+      assert.equal(w.landed.length, 1, `${first} did not hop`);
+      const sent = w.surface.env.requests.length;
+      assert.ok(sent >= 1, `${first} asked nothing`);
+      assert.equal(vm.runInContext("chipHeld()", w.ctx), true);
+      for (const again of ["x", "arc", "dock"]) { w.el[again].click(); await flush(); }
+      assert.equal(w.surface.env.requests.length, sent, `a press right after the hop of ${first} asked the board`);
+      assert.equal(w.landed.length, 1, `a press right after the hop of ${first} hopped again`);
+    }
+    // the guard is half a second long, and the cloud works again once it has run out
+    const w = await hopWorld(make, "doing");
+    vm.runInContext("hopGuardUntil = Date.now() + 500", w.ctx);
+    w.el.dock.click();
+    await flush();
+    assert.equal(w.surface.env.requests.length, 0, "the cloud answered inside the guard");
+    vm.runInContext("hopGuardUntil = Date.now() - 1", w.ctx);
+    assert.equal(vm.runInContext("chipHeld()", w.ctx), false);
+    w.el.dock.click();
+    await flush();
+    assert.ok(w.surface.env.requests.length > 0, "the cloud stayed dead after the half second");
+    assert.equal(vm.runInContext("HOP_GUARD_MS", w.ctx), 500);
+  });
+
+  test(`${name}: control+n, control+l, backspace, delete, command+shift+[ and ] and the bare [, ] and \\ move, close and hop nothing`, async () => {
     for (const kind of Object.keys(CARDS)) {
       for (const [keyName, keyEvent] of Object.entries(REMOVED_KEYS)) {
         const key = await byKey(make, kind, keyEvent);

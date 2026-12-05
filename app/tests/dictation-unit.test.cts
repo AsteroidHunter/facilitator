@@ -4471,6 +4471,48 @@ test("the Settings item says to open the app when a key cannot be added or remov
   assert.equal(parts.remove.disabled, false);
 });
 
+test("Remove asks first when the page has a question box: nothing is sent until its Remove is chosen", async () => {
+  let kept = true;
+  const sent: string[] = [];
+  const parts: any = settingsParts();
+  const asked: [string, string][] = [];
+  let answer: (ok: boolean) => void = () => {};
+  parts.ask = (question: string, yes: string) => { asked.push([question, yes]); return new Promise<boolean>(resolve => { answer = resolve; }); };
+  const item = D.settings(parts, {
+    fetch: async (url: string, init?: any) => {
+      if (url === "/speech") return { ok: true, json: async () => ({ provider: "cartesia", providers: [{ value: "cartesia", title: "Cartesia", key: kept }] }) } as any;
+      sent.push(url + " " + init.body);
+      if (JSON.parse(init.body).key === null) kept = false;
+      return { ok: true, status: 200, json: async () => ({ ok: true }) } as any;
+    },
+  });
+  await item.read();
+  assert.equal(parts.remove.hidden, false);
+  // one press asks, and the key stays
+  parts.remove.fire("click");
+  await settle();
+  assert.deepEqual(asked, [["Remove your saved key?", "Remove"]]);
+  assert.deepEqual([...sent], [], "the key went before the question was answered");
+  assert.equal(parts.remove.disabled, true, "a second press while the question is up");
+  parts.remove.fire("click");
+  assert.equal(asked.length, 1, "a second question stacked on the first");
+  // Cancel or Escape: nothing sent, the button back
+  answer(false);
+  await settle();
+  assert.deepEqual([...sent], []);
+  assert.equal(parts.remove.disabled, false);
+  assert.equal(parts.remove.hidden, false);
+  // the question again, and Remove: now the key goes
+  parts.remove.fire("click");
+  await settle();
+  assert.equal(asked.length, 2);
+  answer(true);
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.equal(JSON.parse(sent[0].split(" ").slice(1).join(" ")).key, null);
+  assert.equal(parts.remove.hidden, true);
+});
+
 test("the Settings item checks a key with the board, never shows it back, and says what the board said", async () => {
   let kept = false, refused = false, verdict: any = null;
   const asked: any[] = [];

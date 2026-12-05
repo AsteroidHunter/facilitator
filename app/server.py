@@ -401,7 +401,12 @@ Endpoints:
                                a card with a reply, reply count, or pending
                                message is marked done, and so is a green one
                                (an agent's card under its flag before its first
-                               reply); only a truly empty meta card is removed
+                               reply); only a truly empty meta card is removed,
+                               and never one with cards drawn under it: that
+                               one goes to Done with them. A card with cards
+                               under it takes them along on this and on every
+                               move below, see /nest and question cards; the
+                               answer lists them in "nested" when there are any
   POST /working?box=ID&v=1|0 -> a job runs behind this box: it shows green
                                without holding the lane's claim, for as long
                                as the card's lane's agent is in touch with the
@@ -693,7 +698,8 @@ Endpoints:
                                key's (through a server's door) and a name other
                                than the lane's agent; 400 for a card
                                not on the board or one hung under itself; 409
-                               for a card in Done, for a parent that is itself
+                               for a card in Done (a card in Done hangs under no
+                               new card), for a parent that is itself
                                hung under a card (a loop too) and for a card
                                with cards hung under it (the pages draw one
                                level), for a parent of another project. Asking
@@ -704,12 +710,14 @@ Endpoints:
                                mark, tags and links stay), the same call that
                                hung it or one that asks for the join it
                                already has. {ok, id, nested, under, moved,
-                               from, apart: true while either card is out of
-                               Doing, so the two stand apart, doing: true and
-                               wasIn: docked or deferred for a card brought
-                               back}. Takes op= like the other agent writes
+                               from, apart: true when the two do not stand
+                               together (_stands_together: in Doing both are in
+                               Doing; elsewhere the two went to their section
+                               together), so the card stays where it is, doing:
+                               true and wasIn: docked or deferred for a card
+                               brought back}. Takes op= like the other agent writes
   POST /unnest?box=ID&agent=NAME -> take a card out from under the card it hangs
-                               under, as Done does: {ok, id, nested: false, from};
+                               under, as marking it Done on its own does: {ok, id, nested: false, from};
                                a card that hangs under none answers unchanged
   POST /pin?box=ID&v=1|0    -> pin a card to the top of its project's ticket list,
                                or unpin it (v=1 pins, v=0 unpins). A pin is the
@@ -733,11 +741,21 @@ Endpoints:
                                /fresh and /reply), comes back to Doing. Under the
                                claim or after the answer, whether or not it has
                                posted one, and allowed on a server's lane too.
-                               Answers {ok, doing: true} with the card's sections;
+                               Answers {ok, doing: true} with the card's sections
+                               and, when cards went with it, nested: their ids;
                                a page asking is 403, a card not on the board 400
   POST /dock?box=ID&v=1|0[&after=T&sid=S&seq=N] -> move a card to Docked / Doing
   POST /park?box=ID&v=1|0[&after=T&sid=S&seq=N] -> defer a card / bring it back.
                                Docked keeps the card's working or reply color.
+                               Dock, park, done and close take the cards drawn
+                               under the card along, still nested, each in the
+                               same section with exactly the card's time stamp
+                               for it (a card moved on its own has another and
+                               stays where it was put); a move back to Doing
+                               brings them back. The answer lists them in
+                               "nested" when there are any: the person's press
+                               asked first, an agent's move never does
+                               (_cluster_riders, _cluster_follow).
                                Dock, park, done and close share an optional
                                per-page sid/seq order; an older command cannot
                                replace a newer one from that page. Dock and park
@@ -5658,6 +5676,9 @@ def _backfill_rest_stamps() -> None:
         b[stamp] = latest.get((b["id"], kind)) or b.get("ts") or now
 
 
+DONE_ASKS_VERSION = 1
+
+
 def _migrate() -> None:
     """Apply each versioned, idempotent upgrade to saved board state."""
     _state.pop("paused", None)   # the pause switch is gone; drop what an older board saved
@@ -5969,12 +5990,16 @@ def _migrate() -> None:
     # sound request move onto the rules that wait on card.done and card.settled
     _migrate_rules()
     # question cards (2026-11-20): the join to the card asked about now holds after the
-    # person answers and ends when the question card is marked Done (_end_asks), so a
+    # person answers and ends when the question card is marked Done on its own (_end_asks), so a
     # question card a board of v0.5.72 or before saved in Done lets go of its question
-    # here, and stands alone if it is brought back to Doing
-    for b in _state["boxes"]:
-        if b.get("done"):
-            _end_asks(b)
+    # here, and stands alone if it is brought back to Doing. Once only: a card in Done
+    # that went there with its cluster keeps its join (see question cards), so this
+    # must never run again, or every cluster in Done would come apart at each start
+    if _state.get("done_asks_version", 0) < DONE_ASKS_VERSION:
+        for b in _state["boxes"]:
+            if b.get("done"):
+                _end_asks(b)
+        _state["done_asks_version"] = DONE_ASKS_VERSION
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
     # a move held for the person while a card was green (2026-11-15): the
     # person's press goes at once now, and a card put away after writing to it
@@ -6426,7 +6451,15 @@ def _stamp_rest(box: dict, now: float) -> None:
             box.pop(stamp, None)
 
 
-def _mark_box_done(box: dict) -> str:
+def _riding(cluster: str | None) -> dict:
+    """The fields a move that came with a cluster adds to its row and its log
+    line, so the record tells it from a press on that card."""
+    return {"log_fields": {"cluster": cluster}, "cluster": cluster} if cluster else {}
+
+
+def _mark_box_done(box: dict, keep_join: bool = False, cluster: str | None = None) -> str:
+    """Done for one card. keep_join is a card that goes with its cluster: its
+    join to the card it hangs under holds (see question cards)."""
     box["done"] = True
     box["docked"] = False
     box["parked"] = False
@@ -6434,9 +6467,10 @@ def _mark_box_done(box: dict) -> str:
     box.pop("settled", None)   # nor is it settled, or about to be
     box.pop("settle_after", None)
     box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
-    _end_asks(box)   # a question card put away is no longer nested (see question cards)
+    if not keep_join:
+        _end_asks(box)   # a question card put away on its own is no longer nested (see question cards)
     _stamp_rest(box, time.time())
-    _log("done", box["id"], "")
+    _log("done", box["id"], "", **_riding(cluster))
     return "done"
 
 
@@ -6470,13 +6504,13 @@ def _remove_empty_meta_box(box: dict) -> str:
     return "deleted"
 
 
-def _close_box(box: dict) -> str:
+def _close_box(box: dict, keep_join: bool = False, cluster: str | None = None) -> str:
     """Close from current state; only an empty meta card may be destroyed, and
     never one that is green (_green_now): an agent raises its flag on a card
     it made before its first reply, which then lands on the card in Done
     rather than on no card at all."""
     if box["bucket"] != "meta" or _box_has_content(box) or _green_now(box):
-        return _mark_box_done(box)
+        return _mark_box_done(box, keep_join, cluster)
     return _remove_empty_meta_box(box)
 
 
@@ -6805,25 +6839,39 @@ def _request_open(card: dict, by: str, agent: str, start: float) -> dict:
 # it starts from asked the person about the card it points at (asks for::, see
 # cards named in messages). The question card stays nested under the card it asks
 # about after the person answers it: the join is kept while asked is set and ends
-# when the question card is marked Done (_end_asks). The readings carry it as
+# when the question card is marked Done on its own (_end_asks). The readings carry it as
 # asks: {to, ts} on the card that asks (_asks_reading), and the pages draw that
-# card stepped in under the card it asks about while both are in Doing. Nothing
-# else reads the time, and /links, /links/all and the graph are unchanged.
+# card stepped in under the card it asks about while the two stand together
+# (_stands_together): both in Doing, or both in the same one of Docked, Deferred
+# and Done with the same stamp for it. Nothing else reads the time, and /links,
+# /links/all and the graph are unchanged.
+#
+# cluster moves. A top card's cluster is the cards drawn under it (_cluster_riders).
+# When the top card changes section, by any hand and any route, they go with it,
+# still nested, and each takes that section's state and exactly the top card's
+# stamp for it (_cluster_follow, called after the top card's own move by /dock,
+# /park, /done, /close, /doing, /send, a held move and every way back to Doing:
+# _to_doing). The stamp is the cluster's mark: a card moved on its own gets a
+# different one, so it stays where it was put and never re-attaches, and a
+# cluster in Done stays whole and comes back whole. A rider keeps its join in
+# Done; only a card marked Done on its own loses it. The rows of a rider carry
+# cluster=TOPID. The answers of the moves list the riders in nested. The Bin takes
+# one card, as before. The person's move of a cluster to Docked, Deferred or Done is
+# asked first by the page (a pop-up); the board does not ask.
 #
 # nesting by call. The person's own words never nest a card (only an agent's
-# asks for:: does) and only Done un-nested one, so the lane's agent has POST /nest
+# asks for:: does) and only Done on its own un-nested one, so the lane's agent has POST /nest
 # to hang a card under another card of its project, or move it under a
 # different one, and POST /unnest to take it out, when the person asks. Both
 # keep exactly what asks for:: keeps, the link's asked time (_ask_link, _end_asks),
-# so every reading and both pages draw the join as they draw a question card's,
-# and Done ends it as before. The pages draw one level, so a card is hung under
+# so every reading and both pages draw the join as they draw a question card's.
+# The pages draw one level, so a card is hung under
 # a card that hangs under none and that has no card of its own hung under it
-# (_nest_refused); a Done card hangs under nothing, as the join ends there. The
-# pages draw a card under its card only while both are in Doing, so a card in
+# (_nest_refused); a card in Done hangs under no new card. A card in
 # Docked or Deferred that is hung under a card in Doing is brought back to Doing
 # by the same call (_to_doing, as POST /doing brings it, with the settled mark
-# and everything else kept); a card hung under a card that is itself in Docked,
-# Deferred or Done stays where it is, and the answer says apart. A reply's asks
+# and everything else kept); a card hung under a card that does not stand with it
+# stays where it is, and the answer says apart (_drawn_under). A reply's asks
 # for:: moves nothing: a reply leaves a card the person put away where they put
 # it, and the agent says with doing=1, or /doing, when the reply needs them.
 #
@@ -7050,6 +7098,92 @@ def _end_asks(box: dict) -> bool:
         ended = link.pop("asked", None) is not None or ended
         ended = link.pop("answered", None) is not None or ended
     return ended
+
+
+def _stands_together(a: dict, b: dict) -> bool:
+    """Two cards stand together when they are in the same section and, outside
+    Doing, carry the same value in that section's stamp (SECTION_STAMPS): a card
+    that went to its section with its top card has exactly the top card's stamp,
+    and any move of its own gives it another. Written line for line with
+    standsTogether in card-logic.ts, which the pages draw by: the pop-up's
+    count is what moves."""
+    section = _section_of(a)
+    if section != _section_of(b):
+        return False
+    if section is None:
+        return True
+    stamp = SECTION_STAMPS[section]
+    return bool(a.get(stamp)) and a.get(stamp) == b.get(stamp)
+
+
+def _drawn_under(k: dict) -> dict | None:
+    """The card K is drawn under (see question cards), or None: the first card
+    it asks about (_asks_reading), a card of its own project that stands
+    together with it, and that is not itself drawn under a card (one level).
+    The `q` box is never part of one. Mirrors questionKids in card-logic.ts.
+    Caller holds _lock."""
+    reading = _asks_reading(k)
+    if not reading or k["id"] == "q":
+        return None
+    p = _box(reading["asks"]["to"])
+    if p is None or p is k or p["id"] == "q" or p.get("project", "facilitator") != k.get("project", "facilitator"):
+        return None
+    if not _stands_together(k, p):
+        return None
+    above = _asks_reading(p)
+    if above:
+        g = _box(above["asks"]["to"])
+        if g is not None and g is not p and _stands_together(p, g) \
+                and g.get("project", "facilitator") == p.get("project", "facilitator") and g["id"] != "q":
+            return None
+    return p
+
+
+def _cluster_riders(top: dict) -> list:
+    """The cards drawn under top, in board order: what goes with it when it
+    changes section. None when top is itself drawn under a card. Read before
+    the top card moves. Caller holds _lock."""
+    if top["id"] == "q" or _drawn_under(top) is not None:
+        return []
+    return [b for b in _state["boxes"] if b is not top and _drawn_under(b) is top]
+
+
+def _cluster_follow(top: dict, riders: list) -> list:
+    """The cards that were drawn under top (_cluster_riders, read before it
+    moved) make the move it made, after its own move is complete: each takes
+    the top card's section and its section stamp exactly, lets go of any move
+    pending on it, and keeps its join, so the cluster stays nested. A rider
+    that already stands in the top card's section moves nothing. Done is
+    _mark_box_done for each, a person's close included: the pop-up promised the
+    cards would be moved, so an empty card is never removed here as a lone cross
+    would remove it. Riders move whatever their colour, and a rider never
+    starts a follow of its own.
+    Returns the ids that moved. Callers hold _lock and save."""
+    if not riders or _box(top["id"]) is not top:
+        return []
+    to = _section_of(top)
+    stamp = top.get(SECTION_STAMPS[to]) if to else None
+    moved = []
+    for r in riders:
+        if _box(r["id"]) is not r or _section_of(r) == to:
+            continue
+        _drop_pending_move(r)
+        if to is None:
+            _to_doing(r, follow=False, cluster=top["id"])
+        elif to in ("docked", "deferred"):
+            flag = "docked" if to == "docked" else "parked"
+            r[flag] = True
+            r["done"] = False
+            r["parked" if flag == "docked" else "docked"] = False
+            _stamp_rest(r, time.time())
+            _log("dock" if to == "docked" else "park", r["id"], "", **_riding(top["id"]))
+        else:
+            _mark_box_done(r, True, top["id"])
+        if _box(r["id"]) is r:
+            if to and stamp:
+                r[SECTION_STAMPS[to]] = stamp
+            moved.append(r["id"])
+    return moved
 
 
 # ---- cards named in messages --------------------------------------------------------
@@ -8632,6 +8766,18 @@ GREEN_BIN_STAYS = ("the card is green: its agent is answering it or work for it 
 MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
 
 
+def _drop_pending_move(b: dict) -> bool:
+    """Let go of a move pending on a card, as every newer move does: the
+    agent's held move (move_after) and the claim's move to Doing still waiting
+    for its ack (_claim_brings, _post_ack). True when one was there. Callers
+    hold _lock and save."""
+    dropped = b.pop("move_after", None) is not None
+    rec = (_state.get("ack") or {}).get(b.get("project", "facilitator"))
+    if rec and rec.get("box") == b["id"] and rec.pop("doing", None):
+        dropped = True
+    return dropped
+
+
 def _green_move(q: Query, b: dict, to: str | None):
     """What a move of a card is answered when the agent asks it of a green
     card, or None when the route makes the move now and saves. to is the
@@ -8653,12 +8799,7 @@ def _green_move(q: Query, b: dict, to: str | None):
     move is refused with a 409, green true and the card's sections as they
     stand (_section_fields), since that flag is the agent's own to turn off
     first. Callers hold _lock."""
-    dropped = b.pop("move_after", None) is not None
-    # and so does the claim's move to Doing still waiting for its ack
-    # (_claim_brings, _post_ack): this move is newer
-    rec = (_state.get("ack") or {}).get(b.get("project", "facilitator"))
-    if rec and rec.get("box") == b["id"] and rec.pop("doing", None):
-        dropped = True
+    dropped = _drop_pending_move(b)
     answer = None
     if to is not None and q.agent and _green_now(b):
         working = _flag_live(b)
@@ -8685,6 +8826,7 @@ def _make_move(b: dict, move) -> None:
     filed back, so it keeps its place in the section's list. Callers hold _lock
     and save."""
     to = move.get("to") if isinstance(move, dict) else None
+    riders = _cluster_riders(b)
     if to in ("deferred", "docked"):
         flag = "parked" if to == "deferred" else "docked"
         b[flag] = True
@@ -8695,11 +8837,13 @@ def _make_move(b: dict, move) -> None:
     elif to == "done":
         _mark_box_done(b)
     elif to == "close":
-        _close_box(b)
+        _mark_box_done(b) if riders else _close_box(b)
     at = move.get("at") if isinstance(move, dict) else None
     stamp = SECTION_STAMPS.get("done" if to == "close" else to)
     if stamp and isinstance(at, (int, float)) and b.get(stamp) is not None:
         b[stamp] = at
+    # the cluster follows after the top card has its stamp back, so it takes that one
+    _cluster_follow(b, riders)
 
 
 def _move_after(b: dict) -> bool:
@@ -14646,6 +14790,7 @@ def _post_send(q: Query, text: str):
             box["sends"] = box.get("sends", 0) + 1
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
+        riders = [] if stay else _cluster_riders(box)
         if not stay:
             box["docked"] = False
             box["parked"] = False
@@ -14655,6 +14800,7 @@ def _post_send(q: Query, text: str):
         # once, so only the agent's move can be held
         box.pop("move_after", None)
         _stamp_rest(box, msg["ts"])
+        _cluster_follow(box, riders)   # the cards under it come back to Doing with it
         # fresh feedback lowers the ready-to-test marker: the reader has answered,
         # so any earlier "ready to try" no longer stands. This sits past the op
         # receipt above, so a deduplicated retry of an already-accepted send
@@ -18817,20 +18963,25 @@ def _post_reply(q: Query, text: str):
         return 200, answer
 
 
-def _to_doing(box: dict) -> None:
+def _to_doing(box: dict, follow: bool = True, cluster: str | None = None) -> list:
     """Bring a card back to Doing from Done, Docked or Deferred the way their
     own routes take it out (/done, /dock and /park with v=0): each flag that is
     on goes off with a row in the transcript (undone, undock, unpark), and the
-    stamps keep step. A card in Doing is left as it is. Callers hold _lock and
+    stamps keep step. A card in Doing is left as it is. The cards drawn under it
+    come along (_cluster_riders), unless follow is off: a card that comes with
+    its cluster (cluster names the top card) never starts a follow of its own.
+    Returns the ids of the cards that came along. Callers hold _lock and
     save."""
+    riders = _cluster_riders(box) if follow else []
     moved = False
     for flag, event in (("done", "undone"), ("docked", "undock"), ("parked", "unpark")):
         if box.get(flag):
             box[flag] = False
-            _log(event, box["id"], "")
+            _log(event, box["id"], "", **_riding(cluster))
             moved = True
     if moved:
         _stamp_rest(box, time.time())
+    return _cluster_follow(box, riders) if moved else []
 
 
 def _post_release(q: Query, text: str):
@@ -19055,14 +19206,16 @@ def _post_done(q: Query, text: str):
         held = _green_move(q, box, "done" if want else None)
         if held:
             return held
+        riders = _cluster_riders(box)
         if want:
             _mark_box_done(box)
         else:
             box["done"] = False
             _stamp_rest(box, time.time())
             _log("undone", bid, "")
+        nested = _cluster_follow(box, riders)
         _save()
-        return 200, {"ok": True}
+        return 200, {"ok": True, **({"nested": nested} if nested else {})}
 
 
 def _post_doing(q: Query, text: str):
@@ -19084,12 +19237,13 @@ def _post_doing(q: Query, text: str):
             return 400, {"error": "bad box"}
         held = box.pop("move_after", None) is not None
         before = _section_of(box)
-        _to_doing(box)
+        nested = _to_doing(box)
         if held or before:
             _log("keep", bid, "agent brought the card back to Doing")
             _op_here()
             _save()
-        return 200, {"ok": True, "doing": True, **_section_fields(box)}
+        return 200, {"ok": True, "doing": True, **({"nested": nested} if nested else {}),
+                     **_section_fields(box)}
 
 
 WORKING_IGNORED = ("Facilitator's operator keeps this card green while work for it runs, so this call changes "
@@ -20033,15 +20187,17 @@ def _post_shelf(q: Query, flag: str, event: str):
         held = _green_move(q, box, ("deferred" if flag == "parked" else "docked") if want else None)
         if held:
             return held
+        riders = _cluster_riders(box)
         box[flag] = want
         if want:
             box["done"] = False
             box["parked" if flag == "docked" else "docked"] = False
         _stamp_rest(box, time.time())
         _log(event if want else "un" + event, bid, "")
+        nested = _cluster_follow(box, riders)
         _op_here()
         _save()
-        return 200, {"ok": True, **_section_fields(box)}
+        return 200, {"ok": True, **({"nested": nested} if nested else {}), **_section_fields(box)}
 
 
 def _post_park(q: Query, text: str):
@@ -20146,10 +20302,9 @@ def _post_unlink(q: Query, text: str):
 
 def _nest_parent(card: dict) -> str | None:
     """The id of the card this one hangs under (see question cards), read as the
-    pages read it (_asks_reading), None for a card that hangs under none and for
-    a card in Done, where the join has ended. Caller holds _lock."""
-    if card.get("done"):
-        return None
+    pages read it (_asks_reading), None for a card that hangs under none. A card
+    marked Done on its own has no join left (_end_asks); one that went to Done
+    with its cluster keeps it. Caller holds _lock."""
     reading = _asks_reading(card)
     return reading["asks"]["to"] if reading else None
 
@@ -20209,8 +20364,7 @@ def _nest_refused(card: dict, parent: dict) -> str:
     a card that hangs under another, or one with cards of its own under it, would
     be stored and drawn as an ordinary card. Caller holds _lock."""
     if card.get("done"):
-        return (f"{_nest_name(card)} is in Done: the join to a card ends when a card is marked Done, so a card "
-                "in Done hangs under none")
+        return f"{_nest_name(card)} is in Done: a card in Done hangs under no new card"
     above = _nest_parent(parent)
     if above == card["id"]:
         return (f"{_nest_name(parent)} already hangs under {_nest_name(card)}: this would make a loop. Take "
@@ -20249,7 +20403,7 @@ def _post_nest(q: Query, text: str):
         out = _section_of(card)
         back = out in ("docked", "deferred") and _section_name(parent) == "doing"
         if was == pid and not back:
-            apart = not (_section_name(card) == "doing" and _section_name(parent) == "doing")
+            apart = _drawn_under(card) is not parent
             return 200, {"ok": True, "id": bid, "nested": True, "under": pid, "unchanged": True, "apart": apart}
         if was != pid:
             now = time.time()
@@ -20263,7 +20417,7 @@ def _post_nest(q: Query, text: str):
             _to_doing(card)
             # the row /doing writes, so the record tells this move from the person's own press
             _log("keep", bid, "agent brought the card back to Doing", agent=name)
-        apart = not (_section_name(card) == "doing" and _section_name(parent) == "doing")
+        apart = _drawn_under(card) is not parent
         _op_here()
         _save()
         answer = {"ok": True, "id": bid, "nested": True, "under": pid}
@@ -22020,9 +22174,13 @@ def _post_close(q: Query, text: str):
         held = _green_move(q, box, "close")
         if held:
             return held
-        action = _close_box(box)
+        # a card with cards under it is never removed as an empty card: it goes
+        # to Done with them, as the pop-up before the person's press promised
+        riders = _cluster_riders(box)
+        action = _mark_box_done(box) if riders else _close_box(box)
+        nested = _cluster_follow(box, riders)
         _save()
-        return 200, {"ok": True, "action": action}
+        return 200, {"ok": True, "action": action, **({"nested": nested} if nested else {})}
 
 
 # what a card holds that only some other hand could have put there: a reminder, a magic
