@@ -226,6 +226,8 @@ test("the Mac board offers the pin on hover and in a right click menu, and the p
   assert.match(MAC, /function pinRowOf\(target\)\{[\s\S]*?donec/, "a card in Done offers nothing");
   assert.match(PHONE, /const PIN_PRESS_MS = 480, PIN_SLOP = 10;/);
   assert.match(PHONE, /list\?\.addEventListener\("touchstart"/, "a finger held on a ticket");
+  assert.match(PHONE, /function pinTapRow\(x, y\)\{[\s\S]*?#tiklist \.trow\.pinned/, "a tap is found by where it fell, among the pinned rows");
+  assert.match(PHONE, /list\?\.addEventListener\("click", e => \{[\s\S]*?pinTapRow\(e\.clientX, e\.clientY\)[\s\S]*?togglePin\(row\.dataset\.id\)/, "a tap on a pinned ticket's pin unpins it, as a click does on the Mac");
   // the rows' pin is the ::before of the row's .pinmark, in the paper left of the ticket, and shows (fainter) under the pointer on the Mac only
   assert.match(TOKENS, /\.trow\.pinned > \.pinmark::before\{opacity:var\(--pin-op\)\}/);
   assert.match(TOKENS, /--pin-op:\.75; --pin-hover:\.4; --pin-size:12\.5px; --pin-gap:8px;/);
