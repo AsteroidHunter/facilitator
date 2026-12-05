@@ -179,7 +179,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "94"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "95"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on, and asks it to move a
                                 # worker from operator_link.WORKER_MOVE_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
@@ -764,6 +764,8 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
                 lanes.follow(said.get("model"), said.get("harness"), said.get("effort"))
             if "handoff" in said:
                 lanes.follow_handoff(said.get("handoff"))
+            if "coauthor" in said:
+                lanes.follow_coauthor(said.get("coauthor"))
             # the folder of each of this Mac's lanes, in an answer that names them (an older board's does not): an
             # agent whose project's folder was renamed is ended and brought back there. Before the lanes to start
             lanes.follow_folders(said.get("folders"))

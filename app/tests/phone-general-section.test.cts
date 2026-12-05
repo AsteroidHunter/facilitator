@@ -66,11 +66,11 @@ test("General is the first section of the phone's settings, named General", () =
   assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  general: '/, "General has no icon for the section list");
 });
 
-test("General holds the Mac's two rows in the Mac's order and nothing else: Check for updates automatically, then Version", () => {
+test("General holds the Mac's three rows in the Mac's order and nothing else: Check for updates automatically, Credit Facilitator on commits, then Version", () => {
   const rows = [...PHONE_GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)];
-  assert.equal(rows.length, 2, "General holds something besides the two rows");
+  assert.equal(rows.length, 3, "General holds something besides the three rows");
   const at = (needle: string) => { const i = PHONE_GENERAL.html.indexOf(needle); assert.ok(i >= 0, "missing " + needle); return i; };
-  assert.ok(at('id="setupdates"') < at('id="setcheckrow"'), "Version is not after Check for updates automatically");
+  assert.ok(at('id="setupdates"') < at('id="setcoauthor"') && at('id="setcoauthor"') < at('id="setcheckrow"'), "Credit Facilitator on commits is not between Check for updates automatically and Version");
   assert.ok(at('id="setversion"') < at('id="setchecknote"') && at('id="setchecknote"') < at('id="setcheck"'));
   assert.match(PHONE_GENERAL.html, /<span>Check for updates automatically<\/span>/);
   assert.match(PHONE_GENERAL.html, /<span>Version<\/span>/);
@@ -196,7 +196,7 @@ test("the version line reads the phone's own heading, which the board's page nam
   assert.match(PHONE, /new MutationObserver\(youAreOn\)\.observe\(heading,/, "a version that arrives after the page starts is not shown");
 });
 
-test("the Mac's own page keeps the Mac's four rows, the phone's drawer none of the app's", () => {
-  assert.deepEqual([...MAC_GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)].length, 4);
+test("the Mac's own page keeps the Mac's five rows, the phone's drawer none of the app's", () => {
+  assert.deepEqual([...MAC_GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)].length, 5);
   assert.doesNotMatch(PHONE, /setphone|phonebtn|Set up your phone/, "the phone has no setup box to open: its page is the one being set up");
 });
