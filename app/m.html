@@ -1825,7 +1825,9 @@
      in the space the card leaves above it. that space is the card's column,
      from the card's own edges, and the room, --list-room, the furthest the card
      can go down, from the top the card has at rest; the box takes --list-share
-     of it each way and stands in its middle, so there is paper all round it.
+     of it each way and stands in its middle, so there is paper all round it. what
+     the pinned strip adds to the room, --list-extra (fitList), the box takes all of,
+     below, so its top and the paper under it stay as they were.
      the card goes down only as far as the section on show needs (fitList), so
      what the box has spare below its tickets stays under the card, and the box
      itself never moves or changes size for it. it comes in from the page's
@@ -1843,10 +1845,15 @@
      leaving. the window is laid a room above the page, so with the list shut
      neither it nor the box stands moved by the drop, and the drop written
      after the page is first drawn starts no run of theirs; with the list out
-     its top is never below the screen's, whatever the drop */
+     its top is never below the screen's, whatever the drop. the room grows and shrinks with the
+     pinned strip (--list-extra), at once, while the card goes down or up by its spring from the
+     drop it had, which can be as much as the room before the shrink: so the window is laid a
+     room and six tenths above the page, and the box in it that much lower (the window's foot is
+     the card's top edge as before), or a shrink would lay the window's top over the box's first rows
+     until the card had risen */
   #tikwin{
-    position:absolute; z-index:0; left:0; right:0; top:calc(-1 * var(--list-room, 0px));
-    height:calc(var(--pg-t) + var(--list-room, 0px));
+    position:absolute; z-index:0; left:0; right:0; top:calc(-1.6 * var(--list-room, 0px));
+    height:calc(var(--pg-t) + 1.6 * var(--list-room, 0px));
     overflow:clip; pointer-events:none;
     transform:translate3d(0, calc(var(--list-v) * var(--list-drop, 0px)), 0);
     transition:transform var(--drawer-run-ms, var(--drawer-ms)) var(--drawer-run-ease, var(--drawer-tap));
@@ -1862,9 +1869,9 @@
     position:absolute; pointer-events:auto;
     left:calc(var(--pg-l) + (100% - var(--pg-l) - var(--pg-r)) * (1 - var(--list-share)) / 2);
     width:calc((100% - var(--pg-l) - var(--pg-r)) * var(--list-share));
-    /* the window's top is a room above the page's */
-    top:calc(var(--list-room, 0px) + var(--pg-t) + var(--list-room, 0px) * (1 - var(--list-share)) / 2);
-    height:calc(var(--list-room, 0px) * var(--list-share));
+    /* the window's top is a room and six tenths above the page's */
+    top:calc(1.6 * var(--list-room, 0px) + var(--pg-t) + (var(--list-room, 0px) - var(--list-extra, 0px)) * (1 - var(--list-share)) / 2);
+    height:calc((var(--list-room, 0px) - var(--list-extra, 0px)) * var(--list-share) + var(--list-extra, 0px));
     background:transparent; border:none; border-radius:0; box-shadow:none;
     display:flex; flex-direction:column; overflow:visible; gap:calc(var(--line-gap) + var(--u));
     /* across: its right edge from the page's left edge, its own width and its
@@ -2150,7 +2157,7 @@
   .tikpane{flex:0 0 100%; min-width:0; align-self:flex-start; max-height:100%; overflow-y:auto; overflow-x:hidden;
     -webkit-overflow-scrolling:touch; display:flex; flex-direction:column; gap:var(--tik-gap);
     --tik-gap:calc(7 * var(--u)); --q-row:calc(52 * var(--u));
-    padding:calc(var(--edge-drawn) + 10 * var(--u))
+    padding:var(--pane-top)
             calc(var(--list-side) + var(--tik-inset-r))
             calc(var(--list-air) + var(--edge-drawn) + 10 * var(--u))
             calc(var(--list-side) + var(--tik-inset-l));
@@ -2200,8 +2207,12 @@
      reach --pins-air past their rows so a lifted row's shade is not cut (the margins take
      the same air back); the selected row rises 1, which the strip and the list take back
      so both airs stay equal whichever row is open, a question card's row in its wrapper
-     too. the strip takes most of a third of the
-     list's room and scrolls inside it past that. a long press on a ticket offers Pin or
+     too. the strip grows to hold every pin and does not scroll (20261204): the list's room
+     grows with it, as far as the card's title still shows (fitList), so the list keeps three
+     tickets in view; the cap on the strip, the room and a tenth or the list less a ticket,
+     is only for a count no phone can hold. the first ticket under the strip stands --pins-under below its last row, a
+     gap and a quarter of the gap between two tickets, and the list's top edge, where its
+     fade begins, stands where it did. a long press on a ticket offers Pin or
      Unpin (pinMenu in 6-phone.ts). a question card under a pinned card stands under it in the
      strip as it does in Doing, stepped in and joined by the line (.qkid, card-tokens.css), so the
      strip has the section's --q-row, a ticket's height, to size the step-in by; the pin on a row
@@ -2221,16 +2232,49 @@
   #tiklist .trow > .pinmark::before{left:calc((var(--pin-m) - var(--pin-size)) / 2)}
   #tiklist.pins{
     --pins-air:calc(12 * var(--u)); --pins-sep:calc(var(--tik-gap) * 2.5);
+    /* the clear air under the strip: a gap between two tickets, and a quarter more. the list's top edge,
+       where its fade begins, stays --pins-fade under the strip's last row, as it was (the names' air above
+       the strip, --pins-sep, is as it was too), so the sections' top padding is what is left of the air */
+    --pins-under:calc(7 * var(--u) * 1.25);
+    --pins-fade:calc(var(--pins-sep) - var(--edge-drawn) - 10 * var(--u));
+    --pins-up:calc(var(--pins-air) / 2);
+    --pane-top:calc(var(--pins-under) - var(--pins-fade) + var(--pins-up));
     margin-top:calc(var(--pins-sep) - 15 * var(--u) - var(--pins-air));
   }
   #tiklist.pins:has(> #tikpins > .trow.on:first-child){margin-top:calc(var(--pins-sep) - 14 * var(--u) - var(--pins-air))}
+  /* the sections reach --pins-up above the list's top edge, where the fade begins, so the shade of an open
+     first ticket is not cut a few pixels over it (the sections' top padding takes the reach, so every ticket
+     stands where it did); the fade is laid --pins-head down from the section's top, as far as the section has
+     scrolled up to --pins-up, so a section scrolled to its end wears the fade where it always did */
+  #tiklist.pins .tikpane{--pins-head:min(var(--upband, 0px), var(--pins-up))}
+  #tiklist.pins .tikpane{
+    -webkit-mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,0) 0,
+      rgba(0,0,0,0) var(--pins-head),
+      rgba(0,0,0,.35) calc(var(--pins-head) + var(--upband, 0px)*.38),
+      rgba(0,0,0,.80) calc(var(--pins-head) + var(--upband, 0px)*.72),
+      rgba(0,0,0,1) calc(var(--pins-head) + var(--upband, 0px)),
+      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) 100%);
+    mask-image:linear-gradient(to bottom,
+      rgba(0,0,0,0) 0,
+      rgba(0,0,0,0) var(--pins-head),
+      rgba(0,0,0,.35) calc(var(--pins-head) + var(--upband, 0px)*.38),
+      rgba(0,0,0,.80) calc(var(--pins-head) + var(--upband, 0px)*.72),
+      rgba(0,0,0,1) calc(var(--pins-head) + var(--upband, 0px)),
+      rgba(0,0,0,1) calc(100% - var(--downband, 0px)),
+      rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72),
+      rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38),
+      rgba(0,0,0,0) 100%)}
   #tikpins.on{
     display:flex; flex-direction:column; flex:none; position:relative; z-index:1;
     --tik-gap:calc(7 * var(--u)); --q-row:calc(52 * var(--u));
-    gap:var(--tik-gap); max-height:calc(var(--list-room, 400px) * .36); overflow-x:hidden; overflow-y:auto;
+    gap:var(--tik-gap); max-height:min(calc(var(--list-room, 400px) * 1.1), calc(100% - 80 * var(--u))); overflow-x:hidden; overflow-y:auto;
     -webkit-overflow-scrolling:touch;
     padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-air) calc(var(--list-side) + var(--tik-inset-l));
-    margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-air));
+    margin-bottom:calc(var(--pins-fade) - var(--pins-air) - var(--pins-up));
   }
   /* a strip whose rows all stand inside it clips only past the open row's shade (.fits, written by
      fitPinStrip). a scrolling strip clips at its own edge, 12 under its last row, or less where its cap
@@ -6397,9 +6441,15 @@ const PAGE_SINK = parseFloat(getComputedStyle(document.documentElement).getPrope
 // written on the three parts that move by it. the list fits as it comes on
 // show (paintMenu); out and at rest, a ticket come or gone or another section
 // glides it to its new drop on its own spring from rest; on the move, under a
-// finger or on a run, it fits once it is at rest again
+// finger or on a run, it fits once it is at rest again.
+// the pinned strip grows to hold every pin and never scrolls (20261204), so with many pins it would
+// leave the section nothing: the room grows by what the list lacks to keep PIN_KEEP tickets in view
+// (pinExtra), as far as the card's title still shows (PIN_REACH of the screen's height), and the
+// card goes down by as much. with the strip's pins gone the room is the share it was
 const LIST_DROP = 0.55;
-let listRoom = 0, listDrop = 0;
+const PIN_KEEP = 3;       // tickets the list keeps in view under the pinned strip
+const PIN_REACH = 0.27;   // the most the room grows for it, a share of the screen's height
+let listRoom = 0, listDrop = 0, listExtra = 0;
 let listSlack = () => 0;   // measured with the sections, after the list's fades
 // how far the drawer stands lifted (--tik-lift), so its gaps over and under
 // come out as the faces want (the magic box's script, at the foot, says how
@@ -6432,12 +6482,36 @@ function fitPinMargin(){
   const m = +((tickets.getBoundingClientRect().left - mid) / back + mid - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
   if (!(Math.abs(m - pinMargin) < PIN_MARGIN_STEP)){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
 }
+// what the room must grow by (in pixels, written on the page with it) for the section on show to keep
+// PIN_KEEP tickets, or all it has if that is fewer, in view under the pinned strip: the list's height
+// less where its section stands, against what that section wants. the box takes all of what the room
+// grows by (--list-extra), so the list is as much taller. what the room already grew by is added
+// back, so a read is the same whether or not it has run
+function pinExtra(){
+  const strip = document.getElementById("tikpins"), list = document.getElementById("tiklist");
+  if (!strip || !list || !strip.classList.contains("on")) return 0;
+  const pane = drawerPane();
+  if (!pane) return 0;
+  const cs = getComputedStyle(pane), rows = Array.from(pane.children);
+  const gap = parseFloat(cs.rowGap) || 0, top = rows.slice(0, PIN_KEEP);
+  const kept = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) +
+    top.reduce((sum, el) => sum + el.offsetHeight, 0) + Math.max(0, top.length - 1) * gap;
+  const want = Math.min(pane.scrollHeight, kept);
+  const at = list.getBoundingClientRect(), k = at.height / (list.offsetHeight || 1) || 1;
+  const lack = (pane.getBoundingClientRect().top - at.top) / k + want - list.offsetHeight;
+  const most = Math.round(document.body.clientHeight * PIN_REACH);
+  return Math.max(0, Math.min(most, Math.ceil(listExtra + lack - .5)));
+}
 function fitList(now){
   fitPinMargin();
   // shut or on the move: it fits as it comes on show, or once it is out and at rest
   if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
-  const room = Math.round(document.body.clientHeight * LIST_DROP);
+  const base = Math.round(document.body.clientHeight * LIST_DROP);
+  const extra = listRoom ? pinExtra() : 0, room = base + extra, grew = extra !== listExtra;
+  listExtra = extra;
+  // --list-extra is what the strip's pins added to the room: the box is as much taller, and its top stays where it stood
   if (room !== listRoom){ listRoom = room; page.style.setProperty("--list-room", room + "px"); }
+  if (grew) page.style.setProperty("--list-extra", extra + "px");
   const lifted = listLift;
   liftList(listLiftAt());
   const drop = room - listSlack(), was = listDrop, up = Math.abs(listLift - lifted);

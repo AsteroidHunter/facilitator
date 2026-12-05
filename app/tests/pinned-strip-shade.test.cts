@@ -85,10 +85,12 @@ for (const [name, html, src, paint] of [
   test(`${name}: a strip whose rows all stand inside it clips nothing, its box as it was`, () => {
     assert.match(html, /\n  #tikpins\.on\.fits\{overflow:visible; clip-path:inset\(0 0 -24px 0\)\}/, "it does not scroll, and its clip opens down by the shade's reach only");
     const strip = rule(html, "  #tikpins.on{");
-    // the box is the one it had: the air above and under the rows, the cap, the margin under it, and it scrolls past the cap
+    // the box is the one it had: the air above and under the rows and the margin under it. it holds every pin (20261204): the
+    // cap it had, a quarter of the stage or a third of the list's room, is now only past what any window holds, so it scrolls
+    // past that and not before (pinned-grow-to-fit.test.cts)
     assert.match(strip, /padding:var\(--pins-air\) calc\(var\(--list-side\) \+ var\(--tik-inset-r\)\) var\(--pins-air\) calc\(var\(--list-side\) \+ var\(--tik-inset-l\)\);/);
-    assert.match(strip, /max-height:calc\((var\(--list-room, 400px\) \* \.36|var\(--ch\)\*0\.26)\);/);
-    assert.match(strip, /margin-bottom:calc\(var\(--pins-sep\) - var\(--pane-top\) - var\(--pins-air\)( - 1px)?\);/);
+    assert.match(strip, /max-height:(min\(calc\(var\(--list-room, 400px\) \* 1\.1\), calc\(100% - 80 \* var\(--u\)\)\)|calc\(var\(--ch\)\*0\.55\));/);
+    assert.match(strip, /margin-bottom:calc\(var\(--pins-fade\) - var\(--pins-air\)( - 1px)? - var\(--pins-up\)\);/);
     assert.match(strip, /overflow-x:hidden; overflow-y:auto;/);
     assert.doesNotMatch(html, /--pins-foot/, "no foot: nothing under the strip moves");
   });
