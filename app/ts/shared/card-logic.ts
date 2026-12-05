@@ -14915,6 +14915,19 @@ const NOTICE_GAP_PHONE = 5;
 const NOTICE_WIDEST = 440;
 const NOTICE_BOTTOM_ROUND = 22;
 const NOTICE_DOCK_MS = 220;
+// a notice can be pulled away with the pointer or a finger: a press is a drag once it has moved
+// NOTICE_DRAG_START px; let go past a third of the notice's width (sideways) or height (down), or
+// with a quick flick (NOTICE_FLICK_PX in the last NOTICE_FLICK_MS, at NOTICE_FLICK_SPEED px/ms,
+// the phone's own flick), and it slides off that way and fades; otherwise it springs back.
+// upward it gives only a quarter, since it came from below
+const NOTICE_DRAG_START = 4;
+const NOTICE_DRAG_SHARE = 1 / 3;
+const NOTICE_FLICK_PX = 18;
+const NOTICE_FLICK_SPEED = 0.4;
+const NOTICE_FLICK_MS = 100;
+const NOTICE_UP_GIVE = 0.25;
+// the least a notice stands after it was let go and sprang back
+const NOTICE_BACK_STAY_MS = 600;
 const NOTICE_EASE_IN = "cubic-bezier(.2,.8,.2,1)";
 const NOTICE_EASE_OUT = "cubic-bezier(.4,0,.6,1)";
 const NOTICE_ICONS: Record<NoticeKind, string> = {
@@ -15041,20 +15054,106 @@ function noticeEnter(ask: NoticeAsk){
   x = Math.max(4, Math.min(x, frame.width - 4 - w));
   wrap.style.left = x + "px";
   wrap.style.top = y + "px";
-  const now: NoticeShown = { ...ask, wrap, box, stay, timer: 0, gone: 0, leaving: false };
+  const now: NoticeShown = { ...ask, wrap, box, stay, timer: 0, gone: 0, leaving: false, held: false, left: 0, due: 0 };
   noticeNow = now;
   noticeDock(true);
   // it rises straight up from under the window's foot, and nothing else moves
   const travel = frame.height - y + 20;
   wrap.animate([{ transform: "translateY(" + travel + "px)" }, { transform: "translateY(0)" }], { duration: NOTICE_MS, easing: NOTICE_EASE_IN });
-  now.timer = setTimeout(() => noticeLeave(now), stay + NOTICE_MS) as unknown as number;
+  noticeArm(now, stay + NOTICE_MS);
+  noticeDrag(now);
 }
-function noticeLeave(now: NoticeShown){
+// starts the notice's own time to hide (again): held, it waits for the hand to let go
+function noticeArm(now: NoticeShown, ms: number){
+  clearTimeout(now.timer);
+  if (now.held){ now.left = ms; return; }
+  now.due = Date.now() + ms;
+  now.timer = setTimeout(() => noticeLeave(now), ms) as unknown as number;
+}
+// where a notice let go goes: the way it was pulled (left, right or down) when that was past a third
+// of its width or height or a quick flick, and null (it springs back) when it was not, or for up
+function noticeLetGo(pull: { x: number; y: number }, size: { w: number; h: number }, flick: { x: number; y: number; ms: number }): { x: number; y: number } | null {
+  const quick = (d: number) => flick.ms > 0 && Math.abs(d) >= NOTICE_FLICK_PX && Math.abs(d / flick.ms) >= NOTICE_FLICK_SPEED;
+  if (Math.abs(pull.x) >= Math.abs(pull.y)){
+    const side = Math.sign(pull.x);
+    if (!side) return null;
+    return Math.abs(pull.x) >= size.w * NOTICE_DRAG_SHARE || (quick(flick.x) && Math.sign(flick.x) === side) ? { x: side, y: 0 } : null;
+  }
+  if (pull.y <= 0) return null;
+  return pull.y >= size.h * NOTICE_DRAG_SHARE || (quick(flick.y) && flick.y > 0) ? { x: 0, y: 1 } : null;
+}
+// the pointer or finger on a notice: it follows (sideways and down freely, up a quarter), and on
+// letting go it slides off or springs back. a press that has not moved is still a click
+function noticeDrag(now: NoticeShown){
+  const { box, wrap } = now;
+  let id = -1, x0 = 0, y0 = 0, dx = 0, dy = 0, dragged = false, swallow = false;
+  let moves: { x: number; y: number; t: number }[] = [];
+  const at = () => ({ x: dx, y: dy < 0 ? dy * NOTICE_UP_GIVE : dy });
+  const put = () => { const p = at(); wrap.style.transform = "translate(" + p.x + "px," + p.y + "px)"; };
+  // a finger on a notice is not a pull of a drawer or a scroll of the page under it
+  box.addEventListener("touchstart", e => e.stopPropagation(), { passive: true });
+  box.addEventListener("click", e => {
+    if (!swallow) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+  box.addEventListener("pointerdown", e => {
+    if (now.leaving || id !== -1 || (e.pointerType === "mouse" && e.button !== 0)) return;
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; dragged = false;
+    moves = [{ x: 0, y: 0, t: e.timeStamp }];
+  });
+  box.addEventListener("pointermove", e => {
+    if (e.pointerId !== id || now.leaving) return;
+    dx = e.clientX - x0; dy = e.clientY - y0;
+    if (!dragged){
+      if (Math.hypot(dx, dy) < NOTICE_DRAG_START) return;
+      dragged = true;
+      // held: its time to hide waits; a rise still going stops where it is
+      now.held = true;
+      now.left = Math.max(0, now.due - Date.now());
+      clearTimeout(now.timer);
+      if (wrap.getAnimations) for (const a of wrap.getAnimations()) a.cancel();
+      try { box.setPointerCapture(id); } catch (_) {}
+    }
+    moves.push({ x: dx, y: dy, t: e.timeStamp });
+    while (moves.length > 2 && moves[1].t <= e.timeStamp - NOTICE_FLICK_MS) moves.shift();
+    put();
+  });
+  const end = (e: PointerEvent) => {
+    if (e.pointerId !== id) return;
+    id = -1;
+    if (!dragged) return;
+    dragged = false;
+    swallow = true;
+    setTimeout(() => { swallow = false; }, 60);
+    now.held = false;
+    if (now.leaving) return;
+    const first = moves[0], last = moves[moves.length - 1];
+    const flick = e.type === "pointercancel" ? { x: 0, y: 0, ms: 0 } : { x: last.x - first.x, y: last.y - first.y, ms: last.t - first.t };
+    const way = e.type === "pointercancel" ? null : noticeLetGo({ x: dx, y: dy }, { w: box.offsetWidth, h: box.offsetHeight }, flick);
+    const from = at();
+    if (way){
+      const far = way.x ? box.offsetWidth * 1.2 : box.offsetHeight + 20;
+      noticeLeave(now, { from, to: { x: from.x + way.x * far, y: from.y + way.y * far } });
+      return;
+    }
+    wrap.style.transform = "";
+    wrap.animate([{ transform: "translate(" + from.x + "px," + from.y + "px)" }, { transform: "translate(0px,0px)" }], { duration: NOTICE_MS, easing: NOTICE_EASE_IN });
+    noticeArm(now, Math.max(now.left, NOTICE_BACK_STAY_MS));
+  };
+  box.addEventListener("pointerup", end);
+  box.addEventListener("pointercancel", end);
+}
+function noticeLeave(now: NoticeShown, away?: { from: { x: number; y: number }; to: { x: number; y: number } }){
   if (noticeNow !== now || now.leaving) return;
   now.leaving = true;
+  now.held = false;
   clearTimeout(now.timer);
   now.box.classList.add("leaving");
   now.box.animate([{ opacity: 1 }, { opacity: 0 }], { duration: NOTICE_MS, easing: NOTICE_EASE_OUT, fill: "forwards" });
+  // one pulled away carries on the way it went, over the same time
+  if (away) now.wrap.animate([{ transform: "translate(" + away.from.x + "px," + away.from.y + "px)" }, { transform: "translate(" + away.to.x + "px," + away.to.y + "px)" }],
+    { duration: NOTICE_MS, easing: NOTICE_EASE_IN, fill: "forwards" });
   now.gone = setTimeout(() => noticeGone(now), NOTICE_MS + 20) as unknown as number;
 }
 function noticeGone(now: NoticeShown){
@@ -15072,9 +15171,7 @@ function showNotice(text: string, opts: { kind?: NoticeKind; report?: ReportFiel
   if (!noticeNow){ noticeEnter(ask); return; }
   // the same words again while they stand: they stand a little longer, and nothing moves
   if (!noticeNow.leaving && noticeNow.text === ask.text && !ask.report === !noticeNow.report && !ask.undo && !noticeNow.undo && !noticeNext){
-    const now = noticeNow;
-    clearTimeout(now.timer);
-    now.timer = setTimeout(() => noticeLeave(now), now.stay) as unknown as number;
+    noticeArm(noticeNow, noticeNow.stay);
     return;
   }
   noticeNext = ask;
