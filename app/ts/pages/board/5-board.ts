@@ -5579,13 +5579,15 @@ function magicPlaceBig(){
 // not travel: it fades in where it now stands, quickly (BIG_FADE_MS)
 const BIG_MS = CARD_PICTURE_MS, BIG_EASE = "cubic-bezier(0.4, 0, 0.2, 1)", BIG_FADE_MS = 160;
 // the page's fade through, as shares of the way [expanding, going back]: the page that was showing
-// stays whole to WHOLE and is gone by OUT, the new one comes in from no earlier than IN and is
-// whole SPAN of the way later; a page that says nothing is shown BIG_NEVER_MS after the box
+// stays whole to WHOLE and fades toward nothing at GONE, its frame takes the size it lands at at
+// OUT, where what is left of it goes at once, and the new one comes in from no earlier than IN and
+// is whole SPAN of the way later; a page that says nothing is shown BIG_NEVER_MS after the box
 // lands, and one shown after it has landed fades in over BIG_SHOW_MS. going back, the old page
-// stays whole to .6 and is gone by .75, so the box is empty from there until the narrow page
-// comes in at .88, with the box nearly its own size; faded from the start, gone by .6 and in at
-// .88, it was empty for 80 to 100 ms in the middle of the way, which reads as a blink
-const BIG_WHOLE = [0, .6], BIG_OUT = [.12, .75], BIG_IN = [.2, .88], BIG_SPAN = .5, BIG_NEVER_MS = 250, BIG_SHOW_MS = 160;
+// stays whole to .6 and is still half there at .8, where the frame takes its narrow size, and the
+// narrow page comes in from .88: the box is empty only while the page draws itself at its new
+// size and says so (two or three frames). gone by .75 and then waiting for .88, it
+// was empty for four or five frames, which read as a blink
+const BIG_WHOLE = [0, .6], BIG_GONE = [.12, 1], BIG_OUT = [.12, .8], BIG_IN = [.2, .88], BIG_SPAN = .5, BIG_NEVER_MS = 250, BIG_SHOW_MS = 160;
 // whether a box glides (boxGlide): a picture shown alone, drawn, or a page or a site in its frame. words
 // are laid out again at every size on the way
 function magicGlides(parts: BoxParts){
@@ -5670,8 +5672,8 @@ function magicMoveOff(keep?: boolean){
 // a page or a site in the box, in its frame, as the box moves. the frame is
 // never laid out at a size it shows: held at the size it was drawn at as the
 // move is asked for (magicPageHold), the page that was showing stays at that
-// size and fades out, from BIG_WHOLE to BIG_OUT of the way, on the move's own time and curve,
-// with nothing scaled. once it is unseen the frame is given the size it lands
+// size and fades out, from BIG_WHOLE toward BIG_GONE of the way, on the move's own time and curve,
+// with nothing scaled. at BIG_OUT it is hidden and the frame is given the size it lands
 // at (magicPageLand), the move's one layout of it, and the page draws itself
 // there. when it says so (PAGE_DRAWN, magicDrawn) it fades in from where the
 // box has got, never before BIG_IN of the way, and whole BIG_SPAN later. a
@@ -5714,10 +5716,10 @@ function magicSwapStart(move: Animation, time: { duration: number; easing: strin
     sw.word = false;
     return;
   }
-  const way = expanding ? 0 : 1, out = BIG_OUT[way], from = BIG_WHOLE[way], seen = b.style.opacity === "" ? 1 : +b.style.opacity;
+  const way = expanding ? 0 : 1, out = BIG_OUT[way], from = BIG_WHOLE[way], gone = BIG_GONE[way], seen = b.style.opacity === "" ? 1 : +b.style.opacity;
   b.style.opacity = "";
   if (seen < .01){ b.style.opacity = "0"; magicSwapRun(sw); return; }
-  const keys: Keyframe[] = [{ opacity: seen }, ...from > 0 ? [{ opacity: seen, offset: from }] : [], { opacity: 0, offset: out }, { opacity: 0 }];
+  const keys: Keyframe[] = [{ opacity: seen }, ...from > 0 ? [{ opacity: seen, offset: from }] : [], { opacity: 0, offset: gone }, ...gone < 1 ? [{ opacity: 0 }] : []];
   sw.fades.push(b.animate(keys, { ...time, fill: "forwards" }));
   const at = magicTimeAt(time.easing, out) * time.duration;
   move.ready.then(() => { if (MB.swap === sw) sw.timer = window.setTimeout(() => magicSwapRun(sw, at), Math.max(0, at - Number(move.currentTime || 0))); });
@@ -5769,7 +5771,11 @@ function magicSwapShow(sw: MacPageSwap){
   const keys: Keyframe[] = [{ opacity: 0 }, { opacity: 0, offset: a }, { opacity: 1, offset: z }];
   if (z < 1) keys.push({ opacity: 1 });
   const fade = b.animate(keys, { ...sw.time, fill: "forwards" });
-  fade.currentTime = sw.move.currentTime;
+  // on the move's own clock from its next frame: given the move's start, not the time it has spent
+  // (which waits a frame to start and then runs a frame behind it)
+  const start = sw.move.startTime;
+  if (start != null) fade.startTime = start;
+  else fade.currentTime = sw.move.currentTime;
   sw.fades.push(fade);
   sw.shown = true;
 }
