@@ -207,6 +207,55 @@ test("sentFill takes the late words as fading words for the one draw, and ends t
   assert.equal(seen[1].lateIn, undefined);
 });
 
+test("sentFill brings in the bubble only of a send pressed before any of its words had come", () => {
+  const { context } = load();
+  const arrived: unknown[][] = [];
+  Object.assign(context, {
+    sendHoldDone() {}, sentBox: () => "b1", sentCurseFree: () => null, sentRefsFor: () => null, draftCardOf: () => "b1", draftSave() {},
+    syncSent() {}, sentArrived: (...args: unknown[]) => { arrived.push(args); },
+  });
+  // no words at the press: no bubble while it waited, so the one drawn now rises in
+  const blank = { text: "", op: "o1", stage: "local", held: true };
+  const el = { sentItems: [blank] };
+  assert.equal(context.sentFill(el, blank, "so the plan works", true, "/send?box=b1", 0), true);
+  assert.equal(arrived.length, 1, "the blank send's bubble comes in");
+  assert.equal(arrived[0][0], el);
+  assert.equal(arrived[0][1], "o1", "named by its own message");
+  const spaces = { text: " \n", op: "o2", stage: "local", held: true };
+  context.sentFill({ sentItems: [spaces] }, spaces, "so", true, "/send?box=b1", 0);
+  assert.equal(arrived.length, 2, "only spaces at the press is no words too");
+  // a bubble drawn at the press, late words or a typed send behind, is already there: no second entrance
+  const grown = { text: "so the plan", op: "o3", stage: "local", held: true, late: true };
+  context.sentFill({ sentItems: [grown] }, grown, "so the plan works", true, "/send?box=b1", 0);
+  const typed = { text: "ok", op: "o4", stage: "local", held: true };
+  context.sentFill({ sentItems: [typed] }, typed, "ok", false, "/send?box=b1");
+  assert.equal(arrived.length, 2, "a bubble that stood gets none");
+  // a send no longer on the card draws nothing
+  const gone = { text: "", op: "o5", stage: "local", held: true };
+  assert.equal(context.sentFill({ sentItems: [] }, gone, "words", true, "/send?box=b1", 0), false);
+  assert.equal(arrived.length, 2);
+});
+
+test("the bubble a blank send gets rises in with the board's arrival motion, alone and landed only", () => {
+  const { context, advance, run } = load();
+  const answered = (msgs: Record<string, unknown>[], flying = false) => { const p = panelOf(msgs, flying); p.classList.add("answered"); return p; };
+  const own = answered([{ text: "so the plan works", op: "o1" }]);
+  const joined = answered([{ text: "earlier", op: "o0" }, { text: "so", op: "o2" }]);
+  const flying = answered([{ text: "so", op: "o3" }], true);
+  const el = { sentwrap: { children: [joined, own, flying] } };
+  context.sentArrived(el, "o1");
+  assert.ok(own.classes.has("arrive"), "its own bubble rises in");
+  advance(run("SENT_ARRIVE_MS") as number + 60);
+  assert.ok(!own.classes.has("arrive"), "and the motion's class goes after it");
+  context.sentArrived(el, "o2");
+  assert.ok(!joined.classes.has("arrive"), "a bubble it joined, holding others, is left as it stands");
+  context.sentArrived(el, "o3");
+  assert.ok(!flying.classes.has("arrive"), "a bubble in flight has its own motion");
+  context.sentArrived(el, undefined);
+  context.sentArrived(el, "o9");
+  assert.ok(![own, joined, flying].some(p => p.classes.has("arrive")), "no message named, or none of its own: nothing moves");
+});
+
 // ---- how late words arrive --------------------------------------------------------------------
 type Run = { keys: Record<string, unknown>[]; opts: Record<string, unknown> };
 function copy(runs: Run[]) {
@@ -280,6 +329,11 @@ test("the Mac's board says the words are late only for a bubble that is drawn, a
   for (const m of board.matchAll(/if \(coming && \/\\S\/\.test\(press\.text\)\)\{\s*item\.late = true;[^\n]*\n\s*dictation\.sentOut\(to\);/g))
     assert.ok(m[0].includes("sentOut"), "words and the ring in one place: no bubble, no sign, the ring keeps turning");
   assert.equal([...board.matchAll(/if \(coming && \/\\S\/\.test\(press\.text\)\)\{\s*item\.late = true;/g)].length, 2);
+  // late means the send's own words were still coming at the press: a typed send held only behind an
+  // earlier dictated one is not late, and its bubble gets no sign and the ring keeps turning
+  assert.equal([...board.matchAll(/const coming = dictation\.pending\(to\);[^\n]*\n\s*const press = wordsHeldMessage\(held, grey, coming\);/g)].length, 2,
+    "both presses read whether their own words are coming, once, before the message is made");
+  assert.doesNotMatch(board, /wordsHeldMessage\(held, grey, dictation\.pending\(to\)\)/);
 });
 
 test("the phone hands the shared code the same, from its held operation", () => {
@@ -290,6 +344,22 @@ test("the phone hands the shared code the same, from its held operation", () => 
   const body = fill.slice(0, fill.indexOf("\n}\n"));
   assert.ok(body.indexOf("saveOps();") < body.indexOf("op.lateIn = true"), "lateIn is never saved");
   assert.match(body, /try \{ if \(own\) drawSent\(own, id\); \} finally \{ delete op\.lateIn; \}/);
+  // a held send is late only when its own words were coming at the press, not one held behind another's
+  const send = PHONE.slice(PHONE.indexOf("function doSend("));
+  const press = send.slice(0, send.indexOf("\n}\n"));
+  assert.match(press, /const coming = phoneDictation\.pending\(to\);[^\n]*\n\s*const press = wordsHeldMessage\(held, grey, coming\);/);
+  assert.match(press, /hold: true, \.\.\.\(coming \? \{ coming: true \} : \{\}\),/, "the operation keeps it, as it keeps hold");
+  assert.match(body, /const came = !!op\.hold && !!op\.coming && \/\\S\/\.test\(op\.text\);/);
+  assert.ok(body.indexOf("const came") < body.indexOf("op.text = said.text;"), "read off the words drawn at the press");
+  assert.ok(body.indexOf("delete op.coming;") > 0 && body.indexOf("delete op.coming;") < body.indexOf("saveOps();\n  // the words"),
+    "let go with hold, before the operations are saved");
+  // a reload puts the hold down and its flag with it
+  assert.match(PHONE, /if \(op\.kind === "send"\)\{ delete op\.hold; delete op\.coming; \}/);
+  // the bubble first drawn when the words come, for a press made before any, rises in as on the board
+  assert.match(body, /const first = !\/\\S\/\.test\(op\.text\);/);
+  assert.ok(body.indexOf("const first") < body.indexOf("op.text = said.text;"), "read before the words are put in");
+  assert.match(body, /try \{ if \(own\) drawSent\(own, id\); \} finally \{ delete op\.lateIn; \}\n\s*if \(own && first\) sentArrived\(own, op\.id\);/,
+    "after the draw that makes it");
 });
 
 test("the record button: the ring stops and the paperclip stands dimmed, on the Mac and the phone", () => {

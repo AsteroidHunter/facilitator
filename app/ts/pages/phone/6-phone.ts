@@ -1305,8 +1305,9 @@ function loadOps(){
       renamed = true;
     }
     // a send made at the press while speech to text still had the last words to bring: the listening
-    // is gone with the page, so it goes with the words it holds, the faint ones included
-    if (op.kind === "send") delete op.hold;
+    // is gone with the page, so it goes with the words it holds, the faint ones included (and no
+    // words of its own are coming any more)
+    if (op.kind === "send"){ delete op.hold; delete op.coming; }
     // only the board can call a send not sent. a record marked failed for any
     // other reason, a horizon or a full store under an earlier page, is a send
     // whose outcome is unknown, and an absent receipt does not prove it never

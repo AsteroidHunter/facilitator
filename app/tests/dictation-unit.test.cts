@@ -5557,7 +5557,7 @@ test("a send with no bubble drawn leaves the ring turning, and a send with nothi
   });
   // the page says it only once a bubble is drawn: the board's and the phone's source, in both places
   const tokens = fs.readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
-  assert.match(tokens, /\.clipbtn\.coming\.sentout svg\.recring\{opacity:0; animation:none\}/, "the ring stops and fades");
+  assert.match(tokens, /\.clipbtn\.coming\.sentout svg\.recring\{opacity:0; animation-play-state:paused\}/, "the ring stops where it stands and fades");
   assert.match(fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8"),
     /body\.focus \.box\.sel \.clipbtn\.coming\.sentout svg:not\(\.recring\)\{opacity:\.35\}/, "the Mac's paperclip is dimmed as the send square is");
   assert.match(fs.readFileSync(path.join(__dirname, "..", "m.html"), "utf8"),
@@ -5613,6 +5613,8 @@ function sendStandIns(log: string[]) {
     sentCurseFrom: () => -1, sentBox: () => null, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     composeMark() {}, composeBack() {},   // the line a send moved at the press, stepped back (compose-lines-unit.test.cts)
     syncSent: (_el: any, _items: any[], arrival?: boolean) => log.push(arrival ? "bubble drawn" : "bubble changed"),
+    // a send pressed with no words yet had no bubble: the one its words draw rises in (transcribing-sign.test.cts)
+    sentBlank: (m: any) => !m.pend && !/\S/.test(m.text || ""), sentArrived() {},
   };
 }
 // what a try was asked to post: the message as the bubble holds it then
