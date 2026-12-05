@@ -46,6 +46,7 @@ class BoardWindow {
   declare floor: { content: Size; window: Size } | null;
   declare hiddenByClose: boolean;
   declare reenterFullScreen: boolean;
+  declare leaving: boolean;
   declare htmlFullScreen: boolean;
   declare allowClose: boolean;
   declare startFullScreen: boolean;
@@ -67,6 +68,7 @@ class BoardWindow {
     this.floor = null;
     this.hiddenByClose = startHidden;
     this.reenterFullScreen = false;
+    this.leaving = false;
     this.htmlFullScreen = false;
     this.allowClose = false;
     this.startFullScreen = false;
@@ -231,9 +233,13 @@ class BoardWindow {
 
   // closing hides the window and keeps the page (root S7, S12); from full screen it
   // leaves full screen first, since hiding a full-screen window turns its space
-  // black (electron issue 39572), and comes back in full screen on reopen
+  // black (electron issue 39572), and comes back in full screen on reopen. the window
+  // is see-through for the exit, so the desktop shows instead of the window sliding
+  // back onto it. a close press while the exit is under way does nothing more: a
+  // second hide in the middle of an exit leaves a dead full-screen image
   hide() {
     if (!this.alive()) return;
+    if (this.leaving) return;
     this.hiddenByClose = true;
     if (!this.win.isFullScreen()) {
       this.win.hide();
@@ -241,18 +247,41 @@ class BoardWindow {
       return;
     }
     this.reenterFullScreen = true;
+    this.leaving = true;
     this.log({ kind: "window", event: "closed-from-full-screen" });
     let done = false;
+    // reached one turn after leave-full-screen (hiding inside that event is ignored,
+    // electron issue 20263), or by the backstop when no such event came
     const finish = () => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      clearTimeout(backstop);
+      this.leaving = false;
       if (!this.alive()) return;
+      this.win.removeListener("leave-full-screen", left);
+      // a dock click or open -a during the exit showed the window again (reopen put its
+      // opacity back): that wins, and nothing is hidden
+      if (!this.hiddenByClose) return;
+      if (this.win.isFullScreen()) {
+        // hiding a window that is still full screen is what leaves the dead image:
+        // keep it up, in view, so that the next press closes it
+        this.win.setOpacity(1);
+        this.hiddenByClose = false;
+        this.reenterFullScreen = false;
+        this.log({ kind: "window", event: "hide-from-full-screen-failed", level: "error" });
+        return;
+      }
       this.win.hide();
+      this.win.setOpacity(1);
       this.log({ kind: "window", event: "hidden" });
     };
-    const timer = setTimeout(finish, HIDE_FROM_FULL_MS);
-    this.win.once("leave-full-screen", finish);
+    const left = () => {
+      clearTimeout(backstop);
+      setTimeout(finish, 0);
+    };
+    const backstop = setTimeout(finish, HIDE_FROM_FULL_MS);
+    this.win.once("leave-full-screen", left);
+    this.win.setOpacity(0);
     this.win.setFullScreen(false);
   }
 
@@ -261,6 +290,7 @@ class BoardWindow {
     if (!this.alive()) return;
     const wasClosed = this.hiddenByClose;
     this.hiddenByClose = false;
+    this.win.setOpacity(1);
     if (this.win.isMinimized()) this.win.restore();
     this.present();
     if (this.reenterFullScreen) {
