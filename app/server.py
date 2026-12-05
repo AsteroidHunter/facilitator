@@ -2546,8 +2546,11 @@ Endpoints:
                                unanswered, so the card is not handed out again
                                for it; words that came after the claim stay
                                queued and the card goes back in its lane's
-                               queue. The card lands as a dismissed card does:
-                               no reply, no turn passed to you, no push. claim
+                               queue. No reply is added and no push is sent.
+                               When your words went unanswered and nothing
+                               else waits, a card answered before goes back to
+                               your turn it had (yellow, with no new turn time
+                               or chime) and one never answered stays new. claim
                                is the claim's receipt, as on /reply. 409 (held
                                false) when the lane holds no claim on the card,
                                or not that one. Agents only; the agent door
@@ -19008,11 +19011,12 @@ def _post_release(q: Query, text: str):
     for it; words that came after the claim stay, and put the card back in its
     lane's queue. The card lands where the landing rule puts it: no reply is
     added and no phone is woken. When the claim handed over the person's words
-    and nothing else waits on a card that was answered before, the card goes back
-    to the person's turn it had before they wrote (yellow, not grey), with no new
-    turn time, chime or push; a never-answered card stays new. claim, when given, is the claim's receipt, as on /reply:
-    only that claim is let go. 409 (held false) when the lane holds no claim on
-    the card, or not that one."""
+    and nothing else waits on a card that was answered before, the card goes
+    back to the person's turn it had before they wrote (yellow, not grey), with
+    no new turn time, chime or push; a never-answered card stays new. claim,
+    when given, is the claim's receipt, as on /reply: only that claim is let
+    go. 409 (held false) when the lane holds no claim on the card, or not that
+    one."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
