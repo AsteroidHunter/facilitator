@@ -4271,7 +4271,7 @@ test("on the phone a page in the box being typed in counts as typing, as the pag
 test("on the Mac a page glides, and its frame is held at the size it was drawn at, laid out once at the size the box lands at while unseen, and shown once it has drawn there", async () => {
   const { ctx, MB } = boardBig();
   // a move: what the glide made, with the time it has spent and a finish the test gives
-  type Move = { keys: unknown; opts: { duration: number; easing: string }; cancelled: boolean; currentTime: number; playState: string; ready: Promise<void>; onfinish?: () => void;
+  type Move = { keys: unknown; opts: { duration: number; easing: string }; cancelled: boolean; currentTime: number; startTime?: number | null; playState: string; ready: Promise<void>; onfinish?: () => void;
     effect: { getComputedTiming: () => { progress: number } }; progress: number; cancel: () => void };
   const move = (keys: unknown, opts: Move["opts"]): Move => { const a: Move = { keys: flat(keys), opts: flat(opts) as Move["opts"], cancelled: false, currentTime: 0, playState: "running",
     ready: Promise.resolve(), progress: 0, effect: { getComputedTiming: () => ({ progress: a.progress }) }, cancel() { a.cancelled = true; a.playState = "idle"; } }; return a; };
@@ -4323,18 +4323,27 @@ test("on the Mac a page glides, and its frame is held at the size it was drawn a
   glides[0].onfinish!();
   assert.deepEqual(held(), { flex: "", width: "", height: "" }, "let go as it lands, where it is that size already");
   assert.ok(!MB.move && !MB.el.classList.contains("moving"));
-  // going back: held at the expanded size, whole to .6 and gone by .75, in from no earlier than .88
+  // going back: held at the expanded size, whole to .6 and fading toward nothing at landing, still half
+  // there when its frame takes its narrow size at .8 of the way, so the box is empty only while the page
+  // draws itself there; in from no earlier than .88
   fades.length = 0; timers.length = 0;
   ctx.magicSmall();
   assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" });
-  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0, offset: 0.75 }, { opacity: 0 }]);
+  assert.deepEqual(fades[0].keys, [{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0, offset: 1 }]);
   await tick();
+  assert.equal(timers.length, 1);
+  assert.ok(timers[0].ms > 145 && timers[0].ms < 165, "about 156 ms in, where the curve is at .8");
+  assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" }, "still the old size");
   glides[1].currentTime = 200;
   timers[0].fn();
   assert.deepEqual(held(), { flex: "none", width: "400px", height: "564px" }, "the box's own size beside the card, less its bar");
+  assert.equal(body.style.opacity, "0", "what was left of the old page goes with the resize");
+  assert.ok(fades[0].cancelled);
   glides[1].progress = 0.5;
+  glides[1].startTime = 1234;
   ctx.magicDrawn(400, 564);
   assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0 }, { opacity: 0, offset: 0.88 }, { opacity: 1, offset: 1 }]);
+  assert.equal(fades.at(-1)!.startTime, 1234, "on the move's own clock: started when the move did, not a frame behind it");
   glides[1].onfinish!();
   assert.deepEqual(held(), { flex: "", width: "", height: "" });
   // turned round on its way: the page showing keeps its size and fades out from the strength it has, never resized while it shows
@@ -4345,7 +4354,7 @@ test("on the Mac a page glides, and its frame is held at the size it was drawn a
   ctx.magicSmall();
   assert.ok(glides[2].cancelled);
   assert.equal(held().flex, "none", "never let go while it shows");
-  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0.5 }, { opacity: 0.5, offset: 0.6 }, { opacity: 0, offset: 0.75 }, { opacity: 0 }], "out from where it was");
+  assert.deepEqual(fades.at(-1)!.keys, [{ opacity: 0.5 }, { opacity: 0.5, offset: 0.6 }, { opacity: 0, offset: 1 }], "out from where it was");
   // and in the gap (unseen) the swap runs at once
   ctx.getComputedStyle = (el: unknown) => el === body ? { width: "1076px", height: "680px", opacity: "0" } : { ...MB.el.style, opacity: "1", display: "none", borderLeftWidth: "0px", borderRightWidth: "0px", borderTopWidth: "0px", borderBottomWidth: "0px" };
   fades.length = 0;
