@@ -137,7 +137,7 @@ AGENT_NAMES = "app/agent_names.py"
 # package-lock.json (never an .npmrc, which only a builder's own npm reads when a lockfile is made again)
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "coauthor.py", "lanes.py", "fetch.py",
-    "door.py", "steps.py", "explain.py", "explain-prompt.txt", "stream-prompt.txt", "handoff-instructions.md", "node.json",
+    "door.py", "steps.py", "explain.py", "explain-prompt.txt", "handoff-instructions.md", "node.json",
     "agents/claude/package.json", "agents/claude/package-lock.json",
     "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP, UPDATER)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
@@ -163,9 +163,6 @@ WORKER_MOVE_VERSION = 60
 # whatever starts, and the board then forgets every other, so for such an operator the board keeps one call of an
 # agent waiting at a time (server.py, _worker_card_one_at_a_time)
 WORKER_NAME_VERSION = 78
-# the first version of this Mac's operator that answers the board's question for the stream's sentence
-# (STREAM_OP); an earlier one is never asked, and the stream posts nothing until the operator is this version
-STREAM_VERSION = 96
 SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
 SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
@@ -177,12 +174,6 @@ OPS = frozenset({"dirs", "mkdir", "describe"})
 # the board's question to the operator of a lane's machine, this Mac's or a server's, to move a worker that runs
 # now to another card (Remote.move_worker): asked and answered over the same poll, but about a lane, not a folder
 WORKER_OP = "worker-card"
-# the board's question to this Mac's operator for the stream's one sentence (streams.py): the packet of fact
-# lines in, the sentence out. The call takes longer than a poll, so the operator answers it on a later poll
-STREAM_OP = "stream-line"
-STREAM_TIMEOUT = 120.0          # seconds the board waits for the sentence
-STREAM_PACKET_MAX = 8000        # characters of packet the operator is asked about
-STREAM_ANSWER_MAX = 2000        # characters of answer the board takes
 # this Mac's operator and the board prove themselves to each other with a key the
 # two share and neither ever sends (see "this Mac's operator: proofs" below)
 MAC_KEY_FILE = "operator.key"  # in data/operator, for this account alone
@@ -368,12 +359,6 @@ def moves_workers(version) -> bool:
     """Whether an operator of this version, as its poll said it, answers the board's question to move a
     worker to another card (WORKER_MOVE_VERSION or later)."""
     return isinstance(version, str) and version.isdigit() and int(version) >= WORKER_MOVE_VERSION
-
-
-def writes_streams(version) -> bool:
-    """Whether an operator of this version, as its poll said it, answers the stream's question (STREAM_VERSION
-    or later)."""
-    return isinstance(version, str) and version.isdigit() and int(version) >= STREAM_VERSION
 
 
 def names_workers(version) -> bool:
@@ -1763,30 +1748,6 @@ class Remote:
             return status, answer
         kept = clean_moved(answer)
         return (200, kept) if kept is not None else (400, {"error": "the operator's answer could not be read"})
-
-    def stream_line(self, packet: str) -> tuple:
-        """The sentence for the stream (streams.py), asked of this Mac's operator, which writes it with one call of
-        Claude Code: (200, {"text": the sentence}) or (status, {"error": words}). Waits up to STREAM_TIMEOUT
-        seconds, so the caller holds no lock. An operator older than STREAM_VERSION, or none connected, is told of
-        in words and never asked."""
-        if not isinstance(packet, str) or not packet or len(packet) > STREAM_PACKET_MAX:
-            return 400, {"error": "the packet is too long or empty"}
-        with self._lock:
-            ch = self.mac
-            if ch is None:
-                return 400, {"error": "no operator"}
-            name, version = ch.rec["name"], ch.version
-        if version is None:
-            return 400, {"error": name + "'s operator is not connected"}
-        if not writes_streams(version):
-            return 400, {"error": name + "'s operator is older than this board and cannot write the stream"}
-        status, answer = self._ask(ch, STREAM_OP, (packet,), STREAM_TIMEOUT)
-        if status != 200:
-            return status, answer
-        text = answer.get("text") if isinstance(answer, dict) else None
-        if not isinstance(text, str) or len(text) > STREAM_ANSWER_MAX:
-            return 400, {"error": "the operator's answer could not be read"}
-        return 200, {"text": text}
 
     # -- the agents' keys
     def mint(self, lane: str, sid: str) -> str:
