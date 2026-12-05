@@ -29,6 +29,66 @@ function fitStage(){
 }
 fitStage();
 addEventListener("resize", fitStage);
+// seatGrow: the card is cut at its foot so the keyboard under it shows (--ob-cut). a card whose words
+// need more room than that leaves would scroll, so it is let grow by what it would scroll (--ob-grow,
+// which the sheet caps at the cut), until every line stands above the foot's fade with nothing to
+// scroll, as the board's full card holds the same words. the keyboard makes room rather than be
+// covered, since a card's bold key names light its keys: its foot stays where it stood and it is
+// drawn smaller (--kb-s), with only its function row under the grown card (--kb-u), so its number
+// row (delete) and every letter stay in view. a move to another card, or words that change, glide
+// the card's foot and the keyboard to their new places, GROW_MS on the card's --gentle curve (the
+// length the card's answers fold in, --answ-move), where they would jump in one frame; a resize
+// moves them at once
+const GROW_MS = 330, GROW_EASE = "cubic-bezier(.42,.06,.38,1)";
+// the keyboard picture in its own pixels (KB_ROWS below): 336 tall, its function row 36, and that
+// row with the number row, 96, under the card it is cut for
+const KB_TALL = 336, KB_FN_ROW = 36, KB_UNDER = 96;
+// the glide in flight, and where it goes from and to; what is laid over the card by hand follows it
+// frame by frame (onGlide: the block caret, set up below)
+let grows: Animation[] = [], grewFrom: string[] = [], grewTo: string[] = [];
+let onGlide = () => {};
+function seatGrow(glide = false){
+  const view = document.querySelector<HTMLElement>(".box.sel .replyview");
+  const main = document.querySelector<HTMLElement>("main");
+  const keys = document.getElementById("obkeys");
+  if (!view || !main || !keys) return;
+  const css = document.body.style;
+  const seat = () => [getComputedStyle(main).height, getComputedStyle(keys).top, getComputedStyle(keys).transform];
+  // a glide in flight is drawn where it has got to, but one made this frame is not drawn yet
+  const flying = grows.length > 0 && grows[0].playState === "running", at = flying ? grows[0].currentTime : null;
+  const was = flying && grows[0].pending ? grewFrom : seat();
+  for (const one of grows) one.cancel();
+  grows = [];
+  css.setProperty("--ob-grow", "0px");
+  css.removeProperty("--kb-s");
+  css.removeProperty("--kb-u");
+  const need = Math.max(0, Math.ceil(view.scrollHeight - view.clientHeight));
+  if (need){
+    const cut = parseFloat(getComputedStyle(main).height);
+    css.setProperty("--ob-grow", need + "px");
+    const grown = parseFloat(getComputedStyle(main).height) - cut;
+    const scale = parseFloat(getComputedStyle(document.body).getPropertyValue("--kb-scale"));
+    if (grown > 0 && scale > 0){
+      // the keyboard's foot where it stood: what showed of it, less the growth, now shows its number row too
+      css.setProperty("--kb-s", String(Math.max(0.05, (scale * (KB_TALL - KB_UNDER) - grown) / (KB_TALL - KB_FN_ROW))));
+      css.setProperty("--kb-u", String(KB_FN_ROW));
+    }
+  }
+  const now = seat();
+  // a person who asks for less motion gets none here either, as the sheet gives none
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!glide || still || now.every((v, i) => v === was[i])) return;
+  // asked again on the way to the same place (the words of the card just shown are laid out, say),
+  // the glide goes on as it was
+  const same = flying && now.every((v, i) => v === grewTo[i]), from = same ? grewFrom : was;
+  const how = { duration: GROW_MS, easing: GROW_EASE };
+  grows = [main.animate({ height: [from[0], now[0]] }, how),
+           keys.animate({ top: [from[1], now[1]], transform: [from[2], now[2]] }, how)];
+  if (same) for (const one of grows) one.currentTime = at;
+  grewFrom = from; grewTo = now;
+  onGlide();
+}
+addEventListener("resize", () => seatGrow());
 // ---- what card-logic.js reads off the page it runs in -----------------------
 // the board's names for its state, its selected card and its cards, as
 // index.html has them. the state is the board's reading of each card cut down
@@ -206,8 +266,6 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const HINT_SPOTS = ["reply", "title", "box", "bar"];
   const asked = new URLSearchParams(location.search).get("hint") || (/hint=(\w+)/.exec(location.hash) || [])[1];
   const HINT = HINT_SPOTS.includes(asked) ? asked : "reply";
-  // the card from which on the board's ticket list stands beside the card
-  const BOARD_FROM = "onboard";
   // the card the ticket list first fades in on, and stays from
   const LIST_FROM = "tickets";
   // the card the magic box with the photo of the phone app stands beside
@@ -1099,11 +1157,10 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     selectedId = card.spec.id;
     for (const c of cards) c.el.box.classList.toggle("sel", c === card);
     document.body.classList.toggle("obfin", !!card.spec.closing);
-    // from the onboarding card on, the card stands at its place on the board;
-    // the ticket list fades in beside it once 101: Tickets is first shown, and
+    // the card stands at its place on the board from the first card on; the
+    // ticket list fades in beside it once 101: Tickets is first shown, and
     // stays: drawn at no strength for two frames, then faded in (obticketsprep
     // in the sheet). the card's own ticket is lifted
-    document.body.classList.toggle("obboard", i >= cards.findIndex(c => c.spec.id === BOARD_FROM));
     const list = document.body.classList;
     if (card.spec.id === LIST_FROM && !list.contains("obtickets") && !list.contains("obticketsprep")){
       list.add("obticketsprep");
@@ -1118,6 +1175,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     openAtHead(el);
     el.tick!();
     if (el.bandWrite) el.bandWrite();
+    seatGrow(true);
     seatGhost(card);
     // a 101 card reached before any answer still stands over the keyboard
     if (i > cards.indexOf(onboard)) showKeys(KEYS_LATE_MS);
@@ -1474,6 +1532,14 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     }
     const queue = () => { if (!raf) raf = requestAnimationFrame(place); };
     caretQueue = queue;
+    // the typing row rides the card's foot while it glides (seatGrow), and the block with it
+    let riding = false;
+    const ride = () => {
+      place();
+      if (grows.some(one => one.playState === "running")) requestAnimationFrame(ride);
+      else riding = false;
+    };
+    onGlide = () => { if (!riding){ riding = true; requestAnimationFrame(ride); } };
     document.addEventListener<"focusin", Targeted<FocusEvent, FocusedElement>>("focusin", e => {
       const target = e.target;
       const el = target && target.tagName === "TEXTAREA" ? target :
@@ -1505,6 +1571,12 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   const refit = () => seatGhost(cards[at]);
   addEventListener("resize", refit);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+  // the room the card's words need changes with its answers, its sent panel and its fonts
+  if (window.ResizeObserver){
+    const grow = new ResizeObserver(() => seatGrow(true));
+    for (const card of cards){ grow.observe(card.el.reply); grow.observe(card.el.answwrap); grow.observe(card.el.pendwrap); }
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => seatGrow());
   show(0);
 })();
 

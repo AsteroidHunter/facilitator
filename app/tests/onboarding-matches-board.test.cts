@@ -112,17 +112,68 @@ test("the stage is fitted to the window by the board's own rule, so the card sta
   assert.ok(Math.abs(bar + ty + h * Number(frameY.exec(BOARD)![1]) - 101.83) < 0.5);
 });
 
-test("the cut that seats the keyboard leaves room for the hotkeys card's last line", () => {
-  // measured in a browser at 1512 by 982: the hotkeys reply ends at 741.25 and the compose row
-  // stands 64.8 above the card's foot. Here the cut is pinned: none held back, only the keyboard's need.
+test("a card whose words need more room than the keyboard's cut leaves grows by what it would scroll", () => {
+  // measured in a browser at 1512 by 982, 1280 by 800, 1000 by 700 and 900 by 600: with the cut alone the hotkeys
+  // reply scrolled 18, 90, 83 and 75 px and the profile summary up to 39. The cut stays (the keyboard's seat)
   assert.match(OB, /--ob-cut:clamp\(0px,/);
   assert.match(OB, /--kb-foot:0px;/);
   assert.match(OB, /--win-foot:calc\(\(100vh - var\(--bar-h\) - var\(--st-ty\)\) \/ var\(--st-s\)\)/);
-  const kbH = 336 * 0.7, under = kbH * 96 / 336;
-  const cardH = 900 * 0.8512, top = 101.83;
-  const cut = Math.min(Math.max(0, top + cardH - (982 - 0 - kbH + under)), cardH * 0.2);
-  const composeTop = top + cardH - cut - 64.8;
-  assert.ok(composeTop - 741.25 >= 7, `gap ${composeTop - 741.25}`);
+  // the card stands taller by --ob-grow, never past the board's full card (the cut is all that is held back)
+  assert.match(OB, /--ob-g:min\(var\(--ob-grow, 0px\), var\(--ob-cut\)\);/);
+  assert.match(OB, /body\.focus main\{height:calc\(var\(--ob-h\) \+ var\(--ob-g\)\)/);
+  // the script measures what the card would scroll, with no growth, and writes it
+  assert.ok(OB.includes("function seatGrow(glide = false){"));
+  assert.ok(OB.includes('css.setProperty("--ob-grow", "0px");'));
+  assert.ok(OB.includes("const need = Math.max(0, Math.ceil(view.scrollHeight - view.clientHeight));"));
+  assert.ok(OB.includes('css.setProperty("--ob-grow", need + "px");'));
+  // it runs on every card shown, on a resize, and when the words, the sent panel or the fonts change
+  assert.ok(OB.includes("    seatGrow(true);\n    seatGhost(card);"));
+  assert.ok(OB.includes('addEventListener("resize", () => seatGrow());'));
+  assert.ok(OB.includes("new ResizeObserver(() => seatGrow(true))"));
+  assert.ok(OB.includes("document.fonts.ready.then(() => seatGrow())"));
+});
+
+test("a grown card covers no key: the keyboard keeps its foot and is drawn smaller, its number row in view", () => {
+  // the hotkeys card names T, F, S, [, ], the backslash and delete, and hovering a name lights its keys: grown over the
+  // keyboard it hid the top letter rows (T, [ and ] at 1512 by 982; F and S too below). Now the keyboard makes room
+  assert.match(OB, /#obkeys\{[^}]*transform:translateX\(-50%\) scale\(var\(--kb-s, var\(--kb-scale\)\)\);/);
+  assert.match(OB, /#obkeys\{[^}]*top:calc\(var\(--card-top\) \+ var\(--ob-h\) \+ var\(--ob-g\) - var\(--kb-u, 96\) \* var\(--kb-s, var\(--kb-scale\)\) \* 1px\);/);
+  assert.ok(OB.includes("const KB_TALL = 336, KB_FN_ROW = 36, KB_UNDER = 96;"));
+  assert.ok(OB.includes('css.setProperty("--kb-s", String(Math.max(0.05, (scale * (KB_TALL - KB_UNDER) - grown) / (KB_TALL - KB_FN_ROW))));'));
+  assert.ok(OB.includes('css.setProperty("--kb-u", String(KB_FN_ROW));'));
+  // with no growth the keyboard stands as it did: .7 of its size, the function and number rows under the card
+  assert.ok(OB.includes('css.removeProperty("--kb-s");') && OB.includes('css.removeProperty("--kb-u");'));
+  // the sums, in the stage's pixels from the cut card's foot: the foot stays, and the number row starts at the grown foot
+  for (const grown of [18, 90]) {
+    const k = (0.7 * (336 - 96) - grown) / (336 - 36), top = grown - 36 * k;
+    assert.ok(Math.abs(top + 336 * k - (336 - 96) * 0.7) < 1e-9, "the keyboard's foot stays where it stood");
+    assert.ok(Math.abs(top + 36 * k - grown) < 1e-9, "only the function row is under the grown card");
+  }
+});
+
+test("between cards the card's foot and the keyboard glide on the card's own curve rather than jump", () => {
+  // the height used to change in one frame between cards (about 42 px at 1512 by 982, 65 at 1000 by 700)
+  assert.match(TOKENS, /--gentle:cubic-bezier\(\.42,\.06,\.38,1\);/);
+  assert.match(TOKENS, /--answ-move:\.33s;/);
+  assert.ok(OB.includes('const GROW_MS = 330, GROW_EASE = "cubic-bezier(.42,.06,.38,1)";'));
+  assert.ok(OB.includes("grows = [main.animate({ height: [from[0], now[0]] }, how),"));
+  assert.ok(OB.includes("keys.animate({ top: [from[1], now[1]], transform: [from[2], now[2]] }, how)];"));
+  // a resize, or a person who asks for less motion, moves them at once; asked again on the way to the same place, the glide goes on as it was
+  assert.ok(OB.includes("if (!glide || still || now.every((v, i) => v === was[i])) return;"));
+  assert.ok(OB.includes('const still = matchMedia("(prefers-reduced-motion: reduce)").matches;'));
+  assert.ok(OB.includes("if (same) for (const one of grows) one.currentTime = at;"));
+  // the block caret in the typing row rides along, frame by frame
+  assert.ok(OB.includes("  onGlide();\n}"));
+  assert.ok(OB.includes("onGlide = () => { if (!riding){ riding = true; requestAnimationFrame(ride); } };"));
+});
+
+test("the Welcome card stands where the board's card stands, at every window size", () => {
+  // one seat for every card: the card's left is --frame-x (the board's) on the first card as on the rest, and the
+  // keyboard centres under it; nothing puts the Welcome card in the window's middle any more
+  assert.match(OB, /body\.focus main\{margin-left:var\(--frame-x\)\}/);
+  assert.match(OB, /body\.focus\{--card-mid:calc\(var\(--frame-x\) \+ var\(--frame-w\) \/ 2\)\}/);
+  assert.doesNotMatch(OB, /obboard/);
+  assert.doesNotMatch(OB, /--card-mid:calc\(\(50vw/);
 });
 
 test("the magic box stands beside the board's full card, not the card cut at its foot for the keyboard", () => {
