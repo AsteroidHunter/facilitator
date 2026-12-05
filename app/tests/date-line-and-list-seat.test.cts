@@ -9,9 +9,8 @@
 //   - the line wears Search's own look by sharing its rule (font, colour, faintness), so a change to how
 //     Search looks is the date's too, and it stands the same distance from the search bar as the buttons
 //     stand from each other, from the bar's own gap and margin and no number of its own
-//   - the line is cut off whole, not part of it, when the room for it is short, and it is the board's
-//     alone, as the clock on the stage was: the home page, a blank page and a new tab choosing its folder
-//     show none of it, and it goes on the stage's own fade
+//   - the line is cut off whole, not part of it, when the room for it is short, and it stays wherever the
+//     top bar does: the board, the home page and a blank page all show it, and nothing hides or fades it
 //   - tickClock writes the time and then the short day and date, ordinals and 12 o'clock included
 //   - seatTicketBox puts the list's top at 17 percent and its bottom at 83 percent of the window's height,
 //     wherever the card stands, keeps it inside the window and a star row above the Spotify box when that
@@ -83,9 +82,8 @@ test("the line wears Search's own look through one shared rule, and no copy of i
       assert.equal(own[k], undefined, selector + " copies " + k);
   }
   const named = [...sheet.matchAll(/([^{}]+)\{/g)].map(m => m[1].trim()).filter(s => /#dateline|#datebar|#dl-/.test(s));
-  assert.deepEqual(named, ["body.focus #dateline", "body.focus :is(#searchbtn, #dateline)", "body.focus :is(#searchwords, #dateline)", "#datebar",
-    "body.focus #datebar", "body.focus #datebar::before", "body.focus #dateline", "body.focus #dl-day",
-    "body.focus:is(.home, .pageblank, .choosing) #dateline"]);
+  assert.deepEqual(named, ["body.focus :is(#searchbtn, #dateline)", "body.focus :is(#searchwords, #dateline)", "#datebar",
+    "body.focus #datebar", "body.focus #datebar::before", "body.focus #dateline", "body.focus #dl-day"]);
 });
 
 test("it stands the buttons' own distance from the search bar: the bar's 8px and the 3px before each button", () => {
@@ -119,18 +117,19 @@ test("a window with no room for the whole line shows none of it: it wraps under 
   assert.equal(room["user-select"], "none");
 });
 
-test("the line is the board's: the home page, a blank page and a new tab choosing its folder show none of it", () => {
-  // the clock it replaces stood on the stage, which these hide (body.focus.home #stage, body.focus.pageblank #stage,
-  // body.choosing :is(main, ...)), so the line goes with them, on the stage's own fade
-  const away = rule("body.focus:is(.home, .pageblank, .choosing) #dateline");
-  assert.equal(away["visibility"], "hidden");
-  assert.equal(away["opacity"], "0");
-  assert.equal(away["display"], undefined, "its room stays, so the search bar and the buttons keep their places");
-  // the stage fades on its opacity, .18s each way; when its visibility flips is home-pill-motion.test.cts's
-  assert.match(sheet, /\n  body\.focus #stage\{transition:opacity \.18s ease, visibility 0s\}/);
-  assert.match(sheet, /\n  body\.focus #dateline\{[^}]*transition:opacity \.18s ease, visibility \.18s ease\}/);
-  // and with less motion asked for, neither fades
-  assert.match(sheet, /@media \(prefers-reduced-motion: reduce\)\{[^}]*\}[^}]*\}\n    body\.focus #stage\{transition:none\}\n    body\.focus #dateline\{transition:none\}\n  \}/);
+test("the line stays wherever the top bar does: the home page and a blank page keep it, and nothing hides it", () => {
+  // the home page and a blank page hide the stage (body.focus.home #stage, body.focus.pageblank #stage), and
+  // going Home from a blank page holds both, but the line is the top bar's, not the stage's: no rule names a
+  // page state to hide it, and no rule but the one shared with Search's word sets its faintness
+  const named = [...sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /#dateline|#datebar|#dl-/.test(m[1]));
+  for (const [, selector, body] of named) {
+    assert.doesNotMatch(selector, /\.(home|pageblank|choosing|setopen|editmode)\b/, selector + " ties the line to a page state");
+    assert.doesNotMatch(body, /visibility\s*:/, selector + " hides the line");
+    if (selector.trim() !== "body.focus :is(#searchwords, #dateline)") assert.doesNotMatch(body, /(^|;)\s*opacity\s*:/, selector + " fades the line");
+  }
+  // nothing fades it, so it has no fade of its own to drop when less motion is asked for
+  assert.equal(rule("body.focus #dateline")["transition"], undefined);
+  assert.doesNotMatch(sheet, /#dateline\{transition:none\}/);
 });
 
 test("tickClock writes the time, then the short day and date", () => {

@@ -720,6 +720,24 @@ class Command(unittest.TestCase):
             self.assertLess(source.index("stop_operator()"), source.index("remove_operator_node()"), stopped_by)
             self.assertNotIn("if not keep", source[source.index("remove_operator_node()") - 40:source.index("remove_operator_node()")])
 
+    def test_uninstall_and_cleanup_remove_the_co_author_hooks_whatever_is_asked_about_the_data(self):
+        cli = self.cli
+        hooks = self.operator / "coauthor-hooks"
+        hooks.mkdir(parents=True)
+        (hooks / "dispatch").write_text("x")
+        (hooks / "pre-commit").symlink_to("dispatch")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.remove_coauthor_hooks()
+        self.assertFalse(hooks.exists())
+        self.assertIn("Removed the hooks folder", out.getvalue())
+        with redirect_stdout(io.StringIO()):
+            cli.remove_coauthor_hooks()     # nothing there: nothing said, nothing broken
+        for command, stopped_by in ((cli.cmd_uninstall, "uninstall"), (cli.cmd_cleanup, "cleanup")):
+            source = inspect.getsource(command)
+            self.assertLess(source.index("stop_operator()"), source.index("remove_coauthor_hooks()"), stopped_by)
+            self.assertNotIn("if not keep", source[source.index("remove_coauthor_hooks()") - 40:source.index("remove_coauthor_hooks()")])
+
 
 if __name__ == "__main__":
     unittest.main()
