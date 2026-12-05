@@ -15,9 +15,12 @@ front on its PATH that holds an osascript that only fails.
              on its own, as a control, it does reach it.
   the block  the folder is first on PATH, the caller's own PATH follows it
              unchanged, the caller's environment is left as it was, the folder is
-             a text file for sh (the same on an Intel and an Apple silicon Mac) and
-             is gone when the stop ends, fails or runs too long; a folder that
-             cannot be made refuses the move's step without running the stop
+             .moving-from-stop in the board folder's data/, never the system's
+             temporary folder, its osascript is a text file for sh (the same on an
+             Intel and an Apple silicon Mac), one left by a stop that was cut off
+             is made afresh, and it is gone when the stop ends, fails or runs too
+             long; a folder that cannot be made refuses the move's step without
+             running the stop
   versions   the real command of six old versions, taken out of this checkout's
              history (git archive), from the first stop (Oct 2) to the last that
              controls Chrome (Nov 2): run with no board, as the control, each
@@ -133,10 +136,12 @@ class Machine:
         self.home = self.root / "Fake Home"
         self.tools = self.root / "tools"
         self.old = self.root / "Old Clone"
+        # the app's board folder, whose data/ holds the block while the stop runs
+        self.board = self.root / "Application Support" / "Facilitator" / "board"
         self.fake_tailscale = self.root / "fake-tailscale"
         self.chrome_log = self.root / "chrome.log"
         self.stop_log = self.root / "stop.log"
-        for folder in (self.home, self.tools, self.fake_tailscale, self.root / "tmp"):
+        for folder in (self.home, self.tools, self.fake_tailscale, self.root / "tmp", self.board / "data"):
             folder.mkdir(parents=True)
         for log in (self.chrome_log, self.stop_log):
             log.write_text("")
@@ -147,7 +152,7 @@ class Machine:
         for name, value in (("status.json", {"BackendState": "Stopped"}), ("serve.json", {}), ("control.json", {})):
             (self.fake_tailscale / name).write_text(json.dumps(value))
         self.children = []
-        # the folder the move makes for its block is made here, never in the system's
+        # anything made in the system's temporary folder lands here, so a test can see there is none
         self.patch_tmp = mock.patch.object(tempfile, "tempdir", str(self.root / "tmp"))
         self.patch_tmp.start()
         self.env = {"HOME": str(self.home), "PATH": f"{self.tools}:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -191,7 +196,7 @@ printf '%s\\n' '{answer}'
     def old_stop(self):
         """The move's stop step, in this machine's environment and nothing else of this run's."""
         with mock.patch.dict(os.environ, self.env, clear=True):
-            return app_move._stop_old_board(self.old)
+            return app_move._stop_old_board(self.old, self.board)
 
     def old_stop_alone(self, command):
         """The same command run on its own, as the old folder's own terminal would run it."""
@@ -249,7 +254,7 @@ class StandInStopTest(unittest.TestCase):
         m = self.m
         with mock.patch.dict(os.environ, m.env, clear=True):
             before = dict(os.environ)
-            app_move._stop_old_board(self.old)
+            app_move._stop_old_board(self.old, m.board)
             self.assertEqual(dict(os.environ), before)
 
 
@@ -276,11 +281,13 @@ class TheBlockTest(unittest.TestCase):
                 raise error
             return subprocess.CompletedProcess(command, code, said, "")
         with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(app_move.subprocess, "run", stop):
-            return app_move._stop_old_board(self.m.old)
+            return app_move._stop_old_board(self.m.old, self.m.board)
 
     def test_the_folder_holds_one_text_file_for_sh_that_only_fails(self):
         self.run_stop({"PATH": "/usr/bin:/bin"})
         seen = self.seen[0]
+        # in the board's own data/, never the system's temporary folder
+        self.assertEqual(seen["folder"], str(self.m.board / "data" / app_move.STOP_TOOLS))
         self.assertEqual(seen["files"], ["osascript"])
         # a text file for sh, not a program built for one kind of Mac: the same on an Intel and an Apple silicon Mac
         self.assertEqual(seen["bytes"], b"#!/bin/sh\nexit 1\n")
@@ -309,17 +316,32 @@ class TheBlockTest(unittest.TestCase):
             self.run_stop({"PATH": "/usr/bin:/bin"}, error=subprocess.TimeoutExpired(["facilitator", "stop"], 60))
         self.assertEqual(slow.exception.headline, app_move.STOP_FAILED)
         self.assertFalse(Path(self.seen[-1]["folder"]).exists(), "after a stop that ran too long")
-        self.assertEqual(os.listdir(self.m.root / "tmp"), [], "nothing was left in the temporary folder")
+        self.assertEqual(os.listdir(self.m.board / "data"), [], "nothing was left in the board's data/")
+        self.assertEqual(os.listdir(self.m.root / "tmp"), [], "nothing was made in the temporary folder")
+
+    def test_a_folder_left_by_a_stop_that_was_cut_off_is_made_afresh(self):
+        left = self.m.board / "data" / app_move.STOP_TOOLS
+        left.mkdir()
+        script(left / "osascript", "#!/bin/sh\necho CLOSED\n")
+        (left / "open").write_text("left over")
+        self.run_stop({"PATH": "/usr/bin:/bin"})
+        seen = self.seen[0]
+        self.assertEqual((seen["files"], seen["bytes"]), (["osascript"], b"#!/bin/sh\nexit 1\n"))
+        self.assertEqual(seen["returned"].returncode, 1)
+        self.assertFalse(left.exists())
 
     def test_a_folder_that_cannot_be_made_refuses_the_step_and_the_old_stop_is_not_run(self):
         # the stop would otherwise run with Chrome open to it, and macOS would ask
-        with mock.patch.object(app_move.tempfile, "mkdtemp", side_effect=OSError(28, "No space left on device")), \
-                mock.patch.object(app_move.subprocess, "run") as ran:
+        data = self.m.board / "data"
+        data.chmod(0o500)
+        self.addCleanup(data.chmod, 0o700)
+        with mock.patch.object(app_move.subprocess, "run") as ran:
             with self.assertRaises(app_move.Refused) as refused:
-                app_move._stop_old_board(self.m.old)
+                app_move._stop_old_board(self.m.old, self.m.board)
         ran.assert_not_called()
-        self.assertEqual((refused.exception.headline, refused.exception.raw),
-                         (app_move.STOP_FAILED, "[Errno 28] No space left on device"))
+        self.assertEqual(refused.exception.headline, app_move.STOP_FAILED)
+        self.assertTrue(refused.exception.raw.startswith("[Errno 13] Permission denied"), refused.exception.raw)
+        self.assertEqual(os.listdir(data), [])
 
 
 # the old versions whose own command is run: (the commit, where that version keeps run.config.json).
