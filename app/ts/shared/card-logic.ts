@@ -15128,6 +15128,9 @@ function noticeDrag(now: NoticeShown){
     setTimeout(() => { swallow = false; }, 60);
     now.held = false;
     if (now.leaving) return;
+    // letting go is a reading where the hand last was: one held still before letting go has lost its speed
+    moves.push({ x: dx, y: dy, t: e.timeStamp });
+    while (moves.length > 2 && moves[1].t <= e.timeStamp - NOTICE_FLICK_MS) moves.shift();
     const first = moves[0], last = moves[moves.length - 1];
     const flick = e.type === "pointercancel" ? { x: 0, y: 0, ms: 0 } : { x: last.x - first.x, y: last.y - first.y, ms: last.t - first.t };
     const way = e.type === "pointercancel" ? null : noticeLetGo({ x: dx, y: dy }, { w: box.offsetWidth, h: box.offsetHeight }, flick);
