@@ -16,8 +16,11 @@ this test runs on, as the app makes it from its copy of its Python.
   running   the old board answers on a free pair of ports: a stand-in at the old
             folder's own app/server.py, on its data/.venv, so v0.3.72's stop knows
             it by its port and its process. The stop ends it with one SIGTERM and
-            closes the Chrome window that shows only that board; only then is data/
-            copied, so the save it made as it stopped is what lands. Every card,
+            cannot ask Chrome to close the window that shows that board: the move runs
+            the stop with an osascript in front that only fails, so the stand-in
+            osascript is never run, no Apple Event could be sent, and the window is
+            left open (test_app_move_old_stop.py has the other old versions); only
+            then is data/ copied, so the save it made as it stopped is what lands. Every card,
             history row, attachment and setting lands with the SHA-256 it has in
             the old folder; its lock is not carried; the command link and both
             skill links lead to the app's board folder; the status line entry
@@ -257,7 +260,9 @@ class FirstOpenMove(unittest.TestCase):
     def make_tools(self):
         """osascript answers as Chrome does with three windows open: 42 shows only the
         old board, 43 shows it beside another page, 44 shows something else; a close is
-        written down and answered CLOSED. open and tailscale are stand-ins too."""
+        written down and answered CLOSED. The move must never run it: the old stop it
+        runs has an osascript that only fails in front of this one. open and tailscale
+        are stand-ins too."""
         port = self.port
         script(self.tools / "osascript", f'''#!/bin/sh
 if [ "$#" -ge 3 ]; then echo "osascript close $3" >> "{self.calls}"; echo CLOSED; exit 0; fi
@@ -494,8 +499,8 @@ printf '42\\thttp://127.0.0.1:{port}/\\n43\\thttps://example.com/\\thttp://127.0
         self.assertIsNone(self.answers(self.port))
         self.assertIn("m5", {b["id"] for b in json.loads((self.board / "data" / "state.json").read_text())["boxes"]},
                       "the copy was made before the old board's last save")
-        # v0.3.72's stop closed the window that showed only that board, and no other
-        self.assertEqual(self.logged(), ["osascript windows", "osascript close 42"])
+        # v0.3.72's stop could not ask Chrome, so no window was asked about or closed
+        self.assertEqual(self.logged(), [])
 
         # a second time: no board to move, and nothing changes
         after = tree(self.board / "data")
@@ -511,7 +516,7 @@ printf '42\\thttp://127.0.0.1:{port}/\\n43\\thttps://example.com/\\thttp://127.0
         self.assertIn("This board already holds cards", twice.stdout + twice.stderr)
         self.assertNotIn("Stopping your board", twice.stdout)
         self.assertEqual(tree(self.board / "data"), after)
-        self.assertEqual(self.logged(), ["osascript windows", "osascript close 42"], "nothing was stopped again")
+        self.assertEqual(self.logged(), [], "nothing was stopped again")
 
         # the board starts from the moved data, on the moved port. It runs on this test's
         # own Python, which has the board's packages; the board folder's data/.venv here is
@@ -540,8 +545,8 @@ printf '42\\thttp://127.0.0.1:{port}/\\n43\\thttps://example.com/\\thttp://127.0
         self.check_moved(done, before)
         self.assertEqual(self.settings.read_text(), self.settings_before, "the person's own status line came back as it was")
         self.assertEqual(self.board_log.read_text(), "", "no old board ran")
-        # the old stop still looked for the board's window, and closed it
-        self.assertEqual(self.logged(), ["osascript windows", "osascript close 42"])
+        # the old stop could not look for the board's window, so the window was left open
+        self.assertEqual(self.logged(), [])
 
     def test_an_old_board_that_will_not_stop_leaves_everything_as_it_was_until_try_again(self):
         stubborn = self.start_old_board("stubborn")
