@@ -65,8 +65,10 @@ test("the ticket list stands where the board's seat puts it", () => {
   assert.match(OB, /top:var\(--tik-head\);\s+height:var\(--tik-tall\);/);
   const pane = /--pane-top:(calc\([^;]+\));/.exec(BOARD)![1];
   assert.ok(OB.includes("--pane-top:" + pane));
-  assert.ok(OB.includes("calc(var(--ch)*0.0096)"));
-  assert.ok(BOARD.includes("calc(var(--ch)*0.0096)"));
+  assert.ok(OB.includes("calc(var(--ch)*0.0096 + var(--shade-room))"));
+  assert.ok(BOARD.includes("calc(var(--ch)*0.0096 + var(--shade-room))"));
+  // and the room the open ticket's shade has under the last ticket, 15 of the 22 the list reaches past its seat
+  for (const page of [BOARD, OB]) assert.match(page, /--shade-room:15px;(?: --line-gap:6px;)? --list-air:22px;|--shade-room:15px; --list-air:22px; --list-side:20px;/);
 });
 
 test("the paper the onboarding stands on is the board's white", () => {

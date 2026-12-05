@@ -109,7 +109,10 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
     const mask = html.slice(at, html.indexOf(")}\n", at) + 3);
     for (const m of mask.matchAll(/linear-gradient\(to bottom,([^;]*?)\)(?:;|\})/g)) {
       assert.match(m[1], /rgba\(0,0,0,0\) 0,\s*rgba\(0,0,0,0\) var\(--pins-head\),\s*rgba\(0,0,0,\.35\) calc\(var\(--pins-head\) \+ var\(--upband, 0px\)\*\.38\),\s*rgba\(0,0,0,\.80\) calc\(var\(--pins-head\) \+ var\(--upband, 0px\)\*\.72\),\s*rgba\(0,0,0,1\) calc\(var\(--pins-head\) \+ var\(--upband, 0px\)\),/);
-      assert.match(m[1], /rgba\(0,0,0,1\) calc\(100% - var\(--downband, 0px\)\),[^;]*rgba\(0,0,0,0\) 100%/, "the foot's fade is the one it was");
+      // the Mac board's foot fade ends --shade-room higher while the section can still scroll (--room-cut, see
+      // ticket-shadow-room.test.cts); the phone's is the one it was, but for a depth of at least --foot-fade
+      if (name === "the phone") assert.match(m[1], /rgba\(0,0,0,1\) calc\(100% - var\(--foot-fade\)\),[^;]*rgba\(0,0,0,0\) 100%/, "the foot's fade is the one it was");
+      else assert.match(m[1], /rgba\(0,0,0,1\) calc\(100% - var\(--room-cut\) - var\(--downband, 0px\)\),[^;]*rgba\(0,0,0,0\) calc\(100% - var\(--room-cut\)\)/, "the foot's fade is the one it was");
     }
   });
 }
