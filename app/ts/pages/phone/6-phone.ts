@@ -7876,6 +7876,29 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", () => { updateNow.reset(); read(); });
   read();
 }
+// whether the operator's agents put the facilitator.build co-author line on their new commits (coauthor.py of the
+// operator): the board's coauthor setting, "0" when off, like the usage switch above, read from the board when the
+// page starts and again when the Experimental section opens, and a flip goes straight back to the board; one the
+// board does not take flips back
+{
+  const credit = document.getElementById<HTMLInputElement>("setcoauthor")!;
+  let asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => { if (answer && answer.values) credit.checked = answer.values.coauthor !== "0"; };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  credit.addEventListener("change", () => {
+    const on = credit.checked, mine = ++asked;
+    fetch("/settings", { method: "POST", body: JSON.stringify({ coauthor: on ? null : "0" }) })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(answer => { if (mine === asked) shown(answer); },
+            () => { if (mine === asked) credit.checked = !on; });
+  });
+  document.querySelector('#setpage .sp-item[data-section="experimental"]')?.addEventListener("click", read);
+  read();
+}
 // the daily usage counts: the one switch here that is the board's setting and
 // not this phone's, since the Mac does the sending (usage_counts.py). It is
 // read from the board when the page starts and again when its section is
