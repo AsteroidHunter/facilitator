@@ -12541,9 +12541,9 @@ function histDraw(el: { reply: HTMLElement }, id: string, list: HistoryList, ste
 // ticket's time slot, in the list and the pinned strip, and in the card's own top bar
 // (the card's clock, below), on the board and the phone alike, and counts from the
 // moment the board says the card turned green (its greenTs).
-// the board moves greenTs back by the time the card has worked before, so the
-// clock shows the time worked in all, every phase and handoff added up; a card
-// that drops out of green and turns green again carries on from that total. a card
+// the board moves greenTs back by the time the card's current stretch of work
+// ran before, so the clock shows that stretch, a handoff's phases added up; a card
+// that drops out of green and turns green again starts from 0:00. a card
 // the board gives no greenTs counts from when this page first drew it working
 // (spinSeen), so it too starts at 0:00. a card the board holds while
 // only a dropped network keeps it green (greenStop) shows the same total standing still.

@@ -142,9 +142,9 @@ interface BoardBox {
   writing: boolean;
   bg: boolean;
   state: CardShownState;
-  // when the card turned green, in seconds, moved back by the time it has worked before, and 0
-  // while it is not green (_green_since): the pages show the time since it, as a clock from
-  // the moment the card turns green, so the clock is the time worked in all
+  // when the card turned green, in seconds, moved back by the time its current stretch of work
+  // ran before, and 0 while it is not green (_green_since): the pages show the time since it, as
+  // a clock from the moment the card turns green, so the clock is that stretch's time
   greenTs: number;
   // when the board held the card, in seconds, and 0 while it is not held: green only for workers a dropped
   // network stopped, so the pages count to this moment and the same total stands still (_green_held)

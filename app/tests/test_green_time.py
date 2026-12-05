@@ -242,16 +242,16 @@ class GreenTime(unittest.TestCase):
         self.assertEqual(self.stamps(), 0)
 
     # -- again
-    def test_a_card_that_drops_out_of_green_and_turns_green_again_carries_on_from_its_total(self):
+    def test_a_card_that_drops_out_of_green_and_turns_green_again_starts_from_zero(self):
         self.raise_flag()
         self.backdate(47 * 60)
         self.drop_flag()
         self.assertEqual(self.stamps(), 0, "a card out of green kept its date")
         self.assertNotIn("green_ts", self.saved())
-        self.assertAlmostEqual(self.saved()["green_sum"], 47 * 60, delta=5)
+        self.assertEqual(self.saved().get("green_sum", 0), 0, "the work ended and its total stayed")
         self.raise_flag()
-        # dated by the moment it turned green less the 47 minutes it had worked
-        self.assertAlmostEqual(self.stamps(), time.time() - 47 * 60, delta=5)
+        # a new stretch: dated by the moment it turned green, nothing of the 47 minutes before it
+        self.assertAlmostEqual(self.stamps(), time.time(), delta=5)
 
     def test_a_lane_gone_quiet_takes_the_green_and_its_date_with_it(self):
         self.raise_flag()
@@ -329,6 +329,8 @@ class GreenTime(unittest.TestCase):
         back, every claim let go, and saved."""
         S._load()
         with S._lock:
+            S._green_let_go.clear()
+            S._green_let_go.update(bid for bid in S._state["busy"].values() if bid)
             S._state["busy"] = {lane: None for lane in S.LANES}
             S._state["claimed"] = {lane: [] for lane in S.LANES}
             S._state["ack"] = {lane: None for lane in S.LANES}
@@ -423,6 +425,8 @@ class GreenTotal(unittest.TestCase):
         self.waiting, self.paused = [], []
         S._load()
         with S._lock:
+            S._green_let_go.clear()
+            S._green_let_go.update(bid for bid in S._state["busy"].values() if bid)
             S._state["busy"] = {lane: None for lane in S.LANES}
             S._state["claimed"] = {lane: [] for lane in S.LANES}
             S._state["ack"] = {lane: None for lane in S.LANES}
@@ -554,9 +558,9 @@ class GreenTotal(unittest.TestCase):
         self.assertIsNone(self.total("m1"))
         card = self.saved()
         self.assertNotIn("green_ts", card)
-        self.assertEqual(card.get("green_sum"), 5 * MIN)
+        self.assertEqual(card.get("green_sum", 0), 0, "the work ended and its total stayed")
 
-    def test_a_build_in_three_phases_across_two_handoffs_reads_97(self):
+    def test_each_stretch_of_work_starts_from_zero_and_reads_only_its_own_time(self):
         self.live("m1")
         self.tick(47)
         self.live()
@@ -567,12 +571,12 @@ class GreenTotal(unittest.TestCase):
         self.tick(5)
         self.live("m1")
         self.tick(20)
-        self.assertEqual(self.total("m1"), 97.0)
+        self.assertEqual(self.total("m1"), 20.0)
         self.live()
         self.tick(3)
         self.assertIsNone(self.total("m1"))
 
-    def test_the_agents_own_flag_counts_twelve_then_three_minutes_as_fifteen(self):
+    def test_the_agents_own_flag_starts_the_next_stretch_from_zero(self):
         self.listen()
         self.flag("m1", 1)
         self.tick(12)
@@ -580,9 +584,9 @@ class GreenTotal(unittest.TestCase):
         self.tick(4)
         self.assertIsNone(self.total("m1"))
         self.flag("m1", 1)
-        self.assertEqual(self.total("m1"), 12.0, "the card did not carry on from its total the moment it turned green")
+        self.assertEqual(self.total("m1"), 0.0, "the card carried its earlier stretch into the next")
         self.tick(3)
-        self.assertEqual(self.total("m1"), 15.0)
+        self.assertEqual(self.total("m1"), 3.0)
 
     def test_a_turn_that_touches_a_worker_is_one_stretch_saved_as_47(self):
         """The agent's turn on the card (the claim), a worker it started, then its reply: the card
@@ -597,7 +601,7 @@ class GreenTotal(unittest.TestCase):
         self.live()
         self.tick(2)
         self.assertIsNone(self.total("m1"))
-        self.assertEqual(self.kept("m1"), 47.0)
+        self.assertEqual(self.kept("m1"), 0.0)
 
     def test_several_cards_in_one_turn_each_keep_their_own_total(self):
         self.claim("m3")
@@ -611,7 +615,7 @@ class GreenTotal(unittest.TestCase):
         self.assertEqual(self.total("m2"), 20.0)
         self.live("m1", "m2")
         self.tick(2)
-        self.assertEqual(self.total("m1"), 12.0)
+        self.assertEqual(self.total("m1"), 2.0)
 
     def test_a_worker_moved_to_another_card_closes_the_old_card_and_opens_the_new_one(self):
         self.live("m1")
@@ -620,11 +624,11 @@ class GreenTotal(unittest.TestCase):
         self.tick(5)
         self.assertIsNone(self.total("m1"))
         self.assertEqual(self.total("m2"), 5.0)
-        self.assertEqual(self.kept("m1"), 10.0)
+        self.assertEqual(self.kept("m1"), 0.0)
         self.live("m1")
         self.tick(2)
-        self.assertEqual(self.total("m1"), 12.0)
-        self.assertEqual(self.kept("m2"), 5.0)
+        self.assertEqual(self.total("m1"), 2.0)
+        self.assertEqual(self.kept("m2"), 0.0)
 
     def test_a_silent_lanes_flag_adds_ten_minutes_as_green_does(self):
         self.listen()
@@ -674,9 +678,9 @@ class GreenTotal(unittest.TestCase):
         self.live(run="b" * 32)          # the new operator's first list leaves the card off
         self.tick(1)
         self.assertIsNone(self.total("m1"))
-        self.live("m1")                  # the carried-on worker names it again
+        self.live("m1")                  # a worker names it again: a new stretch
         self.tick(2)
-        self.assertEqual(self.total("m1"), 33.0)
+        self.assertEqual(self.total("m1"), 2.0)
 
     def test_the_first_start_after_the_update_closes_at_the_start(self):
         """A card saved green on the old board (its stamp, no total) and no note: the stretch
@@ -764,7 +768,7 @@ class GreenTotal(unittest.TestCase):
         self.live("m1", green={"m1": 20 * MIN})
         self.assertEqual(self.total("m1"), 20.0)
         self.live(green={"m1": 20 * MIN})
-        self.assertEqual(self.kept("m1"), 20.0, "the result posting after the figure changed the total")
+        self.assertEqual(self.kept("m1"), 0.0, "the work ended and the server's figure kept its total")
 
     def test_a_servers_card_after_a_forty_minute_link_drop_reads_46(self):
         """The link drops for 40 minutes with the Mac awake: the board's list lapses at ten minutes and
@@ -997,7 +1001,7 @@ class GreenTotal(unittest.TestCase):
         self.tick(1)
         self.assertIsNone(self.total("m1"))
 
-    def test_the_bin_keeps_the_stretch_and_a_card_brought_back_carries_on(self):
+    def test_the_bin_keeps_the_stretch_and_a_card_brought_back_after_its_work_ended_starts_from_zero(self):
         self.live("m1")
         self.tick(30)
         self.assertEqual(self.page("POST", "/bin", "box=m1")[0], 200)
@@ -1010,7 +1014,7 @@ class GreenTotal(unittest.TestCase):
         self.live()
         self.live("m1")
         self.tick(5)
-        self.assertEqual(self.total("m1"), 35.0)
+        self.assertEqual(self.total("m1"), 5.0, "the work ended in the Bin and the next stretch carried its total")
 
     # -- the faces
     def test_under_two_minutes_the_start_is_under_120_seconds_back_and_over_it_the_clock_reads_at_once(self):
@@ -1021,12 +1025,9 @@ class GreenTotal(unittest.TestCase):
         self.live("m1")
         desk, _ = self.readings("m1")
         self.assertLess(self.wall - desk["greenTs"], 120, "the spinner's first two minutes were lost")
-        self.tick(2)
-        self.live()
-        self.tick(1)
-        self.live("m1")
+        self.tick(3)
         desk, _ = self.readings("m1")
-        self.assertGreaterEqual(self.wall - desk["greenTs"], 120, "a card worked three minutes in all shows the spinner")
+        self.assertGreaterEqual(self.wall - desk["greenTs"], 120, "a stretch worked three minutes shows the spinner")
         self.assertEqual(self.total("m1"), 3.0)
 
     def test_a_phone_holding_an_older_reading_is_sent_the_card_whose_total_moved(self):
@@ -1046,7 +1047,101 @@ class GreenTotal(unittest.TestCase):
         got = read(held)
         self.assertEqual(got["delta"], held["rev"], "the phone was not answered from the journal")
         self.assertEqual([b["id"] for b in got["boxes"]], ["m1"])
-        self.assertEqual(round((self.wall - got["boxes"][0]["greenTs"]) / MIN, 1), 5.0)
+        self.assertEqual(round((self.wall - got["boxes"][0]["greenTs"]) / MIN, 1), 0.0)
+
+    # -- one stretch of work per go: the total starts over when the card comes back to the person
+    def test_each_go_reads_only_its_own_stretch_and_the_time_between_is_the_last_message(self):
+        self.live("m1")
+        self.tick(30)
+        self.assertEqual(self.total("m1"), 30.0)
+        self.live()
+        self.tick(5)
+        self.assertIsNone(self.total("m1"), "between stretches the ticket shows the time since the last message")
+        self.assertEqual(self.kept("m1"), 0.0)
+        self.live("m1")
+        self.assertEqual(self.total("m1"), 0.0)
+        self.tick(7)
+        self.assertEqual(self.total("m1"), 7.0)
+        self.assertEqual(self.kept("m1"), 0.0, "the first stretch stayed in the total")
+
+    def test_a_handoff_that_is_picked_up_is_one_stretch_and_one_the_new_conversation_drops_is_two(self):
+        self.live("m1")
+        self.tick(10)
+        self.live(paused=["m1"])
+        self.tick(30)
+        self.live("m1")                # the fresh worker is tied: the same stretch carries on
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 15.0)
+        self.live(paused=["m1"])
+        self.tick(20)
+        self.live()                    # the new conversation's first turn ended with no worker tied
+        self.tick(3)
+        self.assertIsNone(self.total("m1"))
+        self.live("m1")
+        self.tick(2)
+        self.assertEqual(self.total("m1"), 2.0, "a dropped handoff carried its stretch into the next")
+
+    def test_work_that_ended_while_the_board_was_down_starts_the_next_stretch_from_zero(self):
+        self.live("m1")
+        self.tick(20)
+        self.restart(down=120)
+        self.live()                    # the operator's first list after the start: the work is over
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.live("m1")
+        self.tick(4)
+        self.assertEqual(self.total("m1"), 4.0)
+
+    def test_a_restart_and_a_sleep_inside_one_stretch_never_end_it(self):
+        self.live("m1")
+        self.tick(10)
+        self.restart(down=5)
+        self.tick(1)                   # the lane is not heard from yet: nothing ends
+        self.assertEqual(self.total("m1"), 11.0)
+        self.live("m1")
+        self.tick(8 * 60, slept=True)
+        self.tick(4)
+        self.assertEqual(self.total("m1"), 15.0)
+
+    def test_a_dropped_connection_holds_the_stretch_and_the_work_after_it_carries_on(self):
+        self.live("m1")
+        self.tick(10)
+        self.live("m1", waiting=["m1"])
+        self.tick(40)
+        self.assertEqual(self.total("m1"), 10.0)
+        self.live("m1")
+        self.tick(5)
+        self.assertEqual(self.total("m1"), 15.0)
+
+    def test_work_that_ends_while_a_message_waits_starts_the_next_stretch_from_zero(self):
+        """A message written while the work runs and still unanswered when it ends: the card has
+        come back all the same, so the turn on that message reads from zero."""
+        self.live("m1")
+        self.tick(30)
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"And the phone too.")[0], 200)
+        self.live()
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.assertEqual(self.kept("m1"), 0.0, "the ended work stayed in the total while a message waited")
+        self.claim("m1")
+        self.tick(2)
+        self.assertEqual(self.total("m1"), 2.0)
+
+    def test_a_claim_the_start_let_go_keeps_its_stretch_only_until_the_card_is_green_again(self):
+        self.claim("m1")
+        self.tick(10)
+        self.restart(down=120)
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.assertEqual(self.kept("m1"), 10.0, "the start let the claim go and ended the turn's stretch")
+        self.claim("m1")
+        self.tick(1)
+        self.assertEqual(self.total("m1"), 11.0)
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"One more thing.")[0], 200)
+        self.reply("m1")               # the newer message still waits: the card has come back
+        self.tick(1)
+        self.assertIsNone(self.total("m1"))
+        self.assertEqual(self.kept("m1"), 0.0, "a message left waiting kept the total past the restart's claim")
 
 
 if __name__ == "__main__":
