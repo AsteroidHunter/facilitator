@@ -3899,7 +3899,7 @@ function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
 function sectionGroups(after: HostBox[], part: (x: HostBox) => number, newest: boolean){
   let any = false;
   const out: HostBox[] = [];
-  const asInDoing = (x: HostBox) => x.done ? { ...x, done: false, parked: false, state: null } : x;
+  const asInDoing = (x: HostBox) => x.done ? { ...x, done: false, parked: false, state: undefined } : x;
   const inDoingOrder = (x: HostBox, y: HostBox) => legacyDoingOrder(asInDoing(x), asInDoing(y), newest);
   for (const [n, view] of [[1, "docked"], [2, "deferred"], [3, "done"]] as const){
     const pool = after.filter(b => part(b) === n);
