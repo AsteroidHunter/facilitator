@@ -3558,9 +3558,15 @@ const PAGE_SINK = parseFloat(getComputedStyle(document.documentElement).getPrope
 // written on the three parts that move by it. the list fits as it comes on
 // show (paintMenu); out and at rest, a ticket come or gone or another section
 // glides it to its new drop on its own spring from rest; on the move, under a
-// finger or on a run, it fits once it is at rest again
+// finger or on a run, it fits once it is at rest again.
+// the pinned strip grows to hold every pin and never scrolls (20261204), so with many pins it would
+// leave the section nothing: the room grows by what the list lacks to keep PIN_KEEP tickets in view
+// (pinExtra), as far as the card's title still shows (PIN_REACH of the screen's height), and the
+// card goes down by as much. with the strip's pins gone the room is the share it was
 const LIST_DROP = 0.55;
-let listRoom = 0, listDrop = 0;
+const PIN_KEEP = 3;       // tickets the list keeps in view under the pinned strip
+const PIN_REACH = 0.27;   // the most the room grows for it, a share of the screen's height
+let listRoom = 0, listDrop = 0, listExtra = 0;
 let listSlack = () => 0;   // measured with the sections, after the list's fades
 // how far the drawer stands lifted (--tik-lift), so its gaps over and under
 // come out as the faces want (the magic box's script, at the foot, says how
@@ -3593,12 +3599,36 @@ function fitPinMargin(){
   const m = +((tickets.getBoundingClientRect().left - mid) / back + mid - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
   if (!(Math.abs(m - pinMargin) < PIN_MARGIN_STEP)){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
 }
+// what the room must grow by (in pixels, written on the page with it) for the section on show to keep
+// PIN_KEEP tickets, or all it has if that is fewer, in view under the pinned strip: the list's height
+// less where its section stands, against what that section wants. the box takes all of what the room
+// grows by (--list-extra), so the list is as much taller. what the room already grew by is added
+// back, so a read is the same whether or not it has run
+function pinExtra(){
+  const strip = document.getElementById("tikpins"), list = document.getElementById("tiklist");
+  if (!strip || !list || !strip.classList.contains("on")) return 0;
+  const pane = drawerPane();
+  if (!pane) return 0;
+  const cs = getComputedStyle(pane), rows = Array.from(pane.children) as HTMLElement[];
+  const gap = parseFloat(cs.rowGap) || 0, top = rows.slice(0, PIN_KEEP);
+  const kept = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) +
+    top.reduce((sum, el) => sum + el.offsetHeight, 0) + Math.max(0, top.length - 1) * gap;
+  const want = Math.min(pane.scrollHeight, kept);
+  const at = list.getBoundingClientRect(), k = at.height / (list.offsetHeight || 1) || 1;
+  const lack = (pane.getBoundingClientRect().top - at.top) / k + want - list.offsetHeight;
+  const most = Math.round(document.body.clientHeight * PIN_REACH);
+  return Math.max(0, Math.min(most, Math.ceil(listExtra + lack - .5)));
+}
 function fitList(now?: boolean){
   fitPinMargin();
   // shut or on the move: it fits as it comes on show, or once it is out and at rest
   if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
-  const room = Math.round(document.body.clientHeight * LIST_DROP);
+  const base = Math.round(document.body.clientHeight * LIST_DROP);
+  const extra = listRoom ? pinExtra() : 0, room = base + extra, grew = extra !== listExtra;
+  listExtra = extra;
+  // --list-extra is what the strip's pins added to the room: the box is as much taller, and its top stays where it stood
   if (room !== listRoom){ listRoom = room; page.style.setProperty("--list-room", room + "px"); }
+  if (grew) page.style.setProperty("--list-extra", extra + "px");
   const lifted = listLift;
   liftList(listLiftAt());
   const drop = room - listSlack(), was = listDrop, up = Math.abs(listLift - lifted);

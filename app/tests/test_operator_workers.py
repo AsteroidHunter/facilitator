@@ -97,6 +97,13 @@ folder.
   nothing   "Nothing to post" as the whole of what the agent writes when a worker ended, in a hand-back turn, in the
             operator's message about the end (Claude Code and Codex alike) or on a card turn, posts nothing and
             lets the card go; a repeating reminder answered so counts as handled, with its next time as set
+  green     a card stays green exactly while its worker's run goes on: a worker carried on with SendMessage inside
+            the model call that answers its own report stays counted (the hand-back of that report ends no run
+            begun after the result before it), and its card, its move and its own report follow; an end message
+            naming an earlier run ends neither the run counted nor the one waiting; a run the hand-back or the
+            list's absence ended that the list still holds is counted again past the gap, on the card of the run
+            that ended (a moved card too), and a list that is late (a run before the last one that ended, the run
+            whose end message came) counts nothing
 
     python3 -B -m unittest tests/test_operator_workers.py -v
 """
@@ -1926,6 +1933,14 @@ class Cycles(unittest.TestCase):
              "description": "Task " + task, **({"subagent_type": "general-purpose"} if kind == "local_agent" else {})}
             for task, parent, kind in tasks])
 
+    def live_runs(self, *tasks):
+        """Claude Code's list of live tasks, each task (task id, parent task id or None, task type, run id): the
+        list names a real run, which `live` never does (it says "run-" and the task)."""
+        self.raw(type="system", subtype="background_tasks_changed", tasks=[
+            {"task_id": task, "parent_task_id": parent, "task_type": kind, "run_id": run,
+             "description": "Task " + task, **({"subagent_type": "general-purpose"} if kind == "local_agent" else {})}
+            for task, parent, kind, run in tasks])
+
     def settled(self, count):
         """Waits for count posts and for no result being posted, then a moment for any stray one."""
         self.assertTrue(until(lambda: len(self.posted) >= count and not any(
@@ -2315,6 +2330,244 @@ class Cycles(unittest.TestCase):
         self.assertTrue(until(lambda: second.state == "woken", 3), (first.state, second.state))
         self.assertEqual(told, [("m5", [("Worker a1", "completed")])])
         self.assertEqual((first.state, second.state), ("woken", "woken"))
+
+
+    def test_a_worker_carried_on_in_the_model_call_that_answers_its_report_stays_counted_and_posts_its_own_report(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        # the model call that answers the report carries the worker on with SendMessage, and says nothing to post
+        self.words("h1", "Nothing to post")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.handback("a1")
+        self.assertTrue(until(lambda: not self.mine._results, 5), [(r.run, r.state) for r in self.mine._results])
+        time.sleep(0.3)
+        self.assertEqual(self.posted, [])
+        # the resumed run is still counted: its card is green, a move finds it
+        self.assertIn("toolu_S", self.mine._workers)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        self.assertEqual(self.mine.move_worker(self.mine.name, "a1", "m7", False)[0], True)
+        # its own end and hand-back post its report, on the card it was moved to
+        self.end("toolu_S", "a1", "r2")
+        self.words("h2", "The second run found X.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m7", "The second run found X.")])
+
+    def test_a_worker_carried_on_in_the_model_call_that_answers_its_report_keeps_its_card_green_after_the_post(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        self.words("h1", "The first run found X.")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.handback("a1")
+        self.settled(1)
+        # the first report is posted once, and the card stays green: the resumed run goes on
+        self.assertEqual(self.posted, [("m5", "The first run found X.")])
+        self.assertEqual(self.mine._results, [])
+        self.assertIn("toolu_S", self.mine._workers)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        # the resumed run's report is posted when it ends
+        self.end("toolu_S", "a1", "r2")
+        self.words("h2", "The second run found Y.")
+        self.handback("a1")
+        self.settled(2)
+        self.assertEqual(self.posted, [("m5", "The first run found X."), ("m5", "The second run found Y.")])
+        self.assertEqual(self.mine.live_cards(), set())
+
+    def test_a_worker_carried_on_in_a_cards_turn_that_took_its_report_in_stays_counted(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        # a card's message is sent while the report's model call runs: Claude Code folds it in, and the agent
+        # carries the worker on in that call
+        turn, ident = self.prompt("m7")
+        self.words("h1", "The card's answer.")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.handback("a1")
+        self.placeholder("r1")
+        self.answered(ident)
+        time.sleep(0.3)
+        self.assertIn("toolu_S", self.mine._workers)
+        self.assertIn("m5", self.mine.live_cards())
+
+    def test_an_end_of_the_first_run_that_comes_after_the_resume_started_ends_nothing_that_runs(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        # in the report's model call: the worker is carried on, then Claude Code's end message of its first run
+        # comes, late
+        self.words("h1", "The first run found X.")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.end("toolu_A", "a1", "r1")
+        self.assertIn("toolu_S", self.mine._workers)
+        self.assertNotIn("toolu_A", self.mine._workers)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        self.assertEqual([(r.run, r.state) for r in self.mine._results], [("r1", "pending")])
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The first run found X.")])
+        self.assertIn("toolu_S", self.mine._workers)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+
+    def test_a_hand_back_before_the_first_runs_end_message_with_the_worker_carried_on_in_its_call_posts_once(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        # the report's model call carries the worker on and writes about the first run, whose end message comes
+        # only after the hand-back
+        self.words("h1", "The first run found X.")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The first run found X.")])
+        self.assertIn("toolu_S", self.mine._workers)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        # the first run's end message is a repeat: nothing waits to be told
+        self.end("toolu_A", "a1", "r1")
+        time.sleep(0.3)
+        self.assertEqual(self.mine._results, [])
+        self.assertIn("toolu_S", self.mine._workers)
+        # the resumed run's report is posted when it ends
+        self.end("toolu_S", "a1", "r2")
+        self.words("h2", "The second run found Y.")
+        self.handback("a1")
+        self.settled(2)
+        self.assertEqual(self.posted, [("m5", "The first run found X."), ("m5", "The second run found Y.")])
+        self.assertEqual(self.mine.live_cards(), set())
+
+    def test_an_end_naming_an_earlier_run_does_not_end_the_run_that_waits_on_work_of_its_own(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.carry_on("toolu_S", "a1", "r2")
+        # the resumed run completes while a command of its own runs: it only waits
+        self.pause("toolu_S", "a1", "r2")
+        self.assertTrue(self.mine._workers["toolu_S"].get("paused"))
+        # the first run's end message comes, late: it is told, and the waiting run stays as it was
+        self.end("toolu_A", "a1", "r1")
+        self.assertEqual([(r.run, r.state) for r in self.mine._results], [("r1", "pending")])
+        self.assertEqual(self.client._waiting["a1"]["one"]["run"], "r2")
+        self.assertTrue(self.mine._workers["toolu_S"].get("paused"))
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+
+    def small_gaps(self, wake=0.3, live=0.1):
+        """The gaps a list is doubted for, short enough to wait out."""
+        for name, value in (("WAKE_GAP", wake), ("LIVE_GAP", live)):
+            patch = mock.patch.object(acp, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def resumed_before_the_report(self):
+        """A worker whose first run ended, carried on in a card's turn that ended before the report's model call
+        opened, so the hand-back for that report ends the resumed run too (it began before the result the call
+        followed): the list then holds that run still."""
+        self.small_gaps()
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        _, ident = self.prompt("m9")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.answered(ident)
+        self.words("h1", "Nothing to post")
+        self.handback("a1")
+        self.assertTrue(until(lambda: not self.mine._results, 5), [(r.run, r.state) for r in self.mine._results])
+        self.assertNotIn("toolu_S", self.mine._workers)
+        self.live_runs(("a1", None, "local_agent", "r2"))
+
+    def test_a_run_the_hand_back_ended_that_the_list_still_holds_is_counted_again_on_its_first_card(self):
+        self.resumed_before_the_report()
+        # within the gap the list is taken for late: nothing is counted again yet
+        self.assertEqual(self.mine.live_cards(), set())
+        self.assertTrue(until(lambda: "a1" in {w["id"] for w in self.mine._workers.values()}, 5), self.owner.notes)
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        self.assertTrue(any("counted as ended, so it is counted again" in n for n in self.owner.notes), self.owner.notes)
+        # its later end posts its own report once
+        self.end("toolu_S", "a1", "r2")
+        self.words("h2", "The second run found X.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The second run found X.")])
+
+    def test_a_run_counted_again_after_a_move_is_on_the_moved_card(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.assertEqual(self.mine.move_worker(self.mine.name, "a1", "m7", False)[0], True)
+        self.small_gaps()
+        self.end("toolu_A", "a1", "r1")
+        _, ident = self.prompt("m9")
+        self.carry_on("toolu_S", "a1", "r2")
+        self.answered(ident)
+        self.words("h1", "Nothing to post")
+        self.handback("a1")
+        self.assertTrue(until(lambda: not self.mine._results, 5), [(r.run, r.state) for r in self.mine._results])
+        self.live_runs(("a1", None, "local_agent", "r2"))
+        self.assertTrue(until(lambda: "a1" in {w["id"] for w in self.mine._workers.values()}, 5), self.owner.notes)
+        self.assertEqual(self.mine.live_cards(), {"m7"})
+        self.end("toolu_S", "a1", "r2")
+        self.words("h2", "The second run found X.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m7", "The second run found X.")])
+
+    def test_a_hand_back_before_the_end_message_does_not_have_the_run_counted_again_while_the_list_still_holds_it(self):
+        self.small_gaps(wake=2.0)
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.live_runs(("a1", None, "local_agent", "r1"))
+        # the hand-back comes first and ends the run; the list drops a finished task only after its end messages
+        self.words("h1", "The run found X.")
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.client._done_tasks["a1"]["how"], "handback")
+        self.live_runs(("a1", None, "local_agent", "r1"))
+        time.sleep(0.4)
+        self.assertEqual(self.mine.live_cards(), set())
+        # the end message comes: a repeat, which the report is not posted for again, and it marks the end as said
+        self.end("toolu_A", "a1", "r1")
+        self.assertEqual(self.client._done_tasks["a1"]["how"], "said")
+        # the list holds the run past the gap still: it is the late one
+        time.sleep(2.0)
+        self.live_runs(("a1", None, "local_agent", "r1"))
+        time.sleep(0.5)
+        self.assertEqual(self.mine.live_cards(), set())
+        self.assertEqual(self.posted, [("m5", "The run found X.")])
+        self.assertEqual(self.mine._results, [])
+        self.assertFalse(any("counted again" in n for n in self.owner.notes), self.owner.notes)
+
+    def test_a_list_naming_a_run_before_the_last_one_that_ended_is_never_counted(self):
+        self.small_gaps()
+        self.card_turn("m5", "toolu_A", "a1", "r2")
+        self.end("toolu_A", "a1", "r2")
+        self.live_runs(("a1", None, "local_agent", "r1"))
+        time.sleep(0.6)
+        self.client.reconcile("a decision")
+        self.assertNotIn("a1", {w["id"] for w in self.mine._workers.values()})
+        self.assertFalse(any("counted from now" in n or "counted again" in n for n in self.owner.notes),
+                         self.owner.notes)
+
+    def test_a_list_holding_the_run_whose_end_message_came_is_never_counted(self):
+        self.small_gaps()
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.end("toolu_A", "a1", "r1")
+        self.assertEqual(self.client._done_tasks["a1"]["how"], "said")
+        self.live_runs(("a1", None, "local_agent", "r1"))
+        time.sleep(0.8)
+        self.client.reconcile("a decision")
+        self.assertNotIn("a1", {w["id"] for w in self.mine._workers.values()})
+        self.assertFalse(any("counted from now" in n or "counted again" in n for n in self.owner.notes),
+                         self.owner.notes)
+
+    def test_two_workers_on_one_card_keep_it_green_while_either_runs_one_carried_on_in_its_hand_backs_call(self):
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.card_turn("m5", "toolu_B", "b1", "r2")
+        self.end("toolu_A", "a1", "r1")
+        self.words("h1", "Nothing to post")
+        self.carry_on("toolu_S", "a1", "r3")
+        self.handback("a1")
+        self.assertTrue(until(lambda: not self.mine._results, 5), [(r.run, r.state) for r in self.mine._results])
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        # the other worker ends and posts: the card is still green, for the carried-on one
+        self.end("toolu_B", "b1", "r2")
+        self.words("h2", "The other worker found Y.")
+        self.handback("b1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "The other worker found Y.")])
+        self.assertEqual(self.mine.live_cards(), {"m5"})
+        # the carried-on one ends and posts: the card is no longer green
+        self.end("toolu_S", "a1", "r3")
+        self.words("h3", "The first worker found X.")
+        self.handback("a1")
+        self.settled(2)
+        self.assertEqual(self.mine.live_cards(), set())
 
 
 class BundledParagraph(unittest.TestCase):
