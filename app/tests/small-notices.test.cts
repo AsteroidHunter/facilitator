@@ -16,7 +16,8 @@ interface FakeBox {
   rect: { left: number; top: number; width: number; height: number; right: number; bottom: number };
   id: string; parentElement: FakeBox | null; offsetWidth: number; offsetHeight: number; isConnected: boolean;
   appendChild(c: FakeBox): FakeBox; remove(): void; setAttribute(k: string, v: string): void;
-  addEventListener(): void; animate(k: Record<string, string>[], o: { duration: number; easing: string; fill?: string }): unknown;
+  addEventListener(type: string, fn: (e: any) => void): void; handlers: Record<string, ((e: any) => void)[]>; setPointerCapture(id: number): void;
+  animate(k: Record<string, string>[], o: { duration: number; easing: string; fill?: string }): unknown;
   querySelector(sel: string): FakeBox | null; getBoundingClientRect(): FakeBox["rect"];
   innerHTML: string; dataset: Record<string, string>;
 }
@@ -29,7 +30,7 @@ function page(phone: boolean, cardRect?: { left: number; top: number; width: num
   const classes = (box: FakeBox) => box.className.split(" ").filter(Boolean);
   const make = (tag: string): FakeBox => {
     const box: FakeBox = {
-      tag, id: "", className: "", textContent: "", children: [], parent: null, style: {}, animations: [], dataset: {},
+      tag, id: "", className: "", textContent: "", children: [], parent: null, style: {}, animations: [], dataset: {}, handlers: {},
       get parentElement() { return box.parent; },
       rect: { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }, offsetWidth: 0, offsetHeight: 0, isConnected: true,
       classList: {
@@ -39,7 +40,8 @@ function page(phone: boolean, cardRect?: { left: number; top: number; width: num
       },
       appendChild(c) { c.parent = box; box.children.push(c); return c; },
       remove() { if (box.parent) box.parent.children = box.parent.children.filter(x => x !== box); box.parent = null; box.isConnected = false; },
-      setAttribute() {}, addEventListener() {},
+      setAttribute() {}, setPointerCapture() {},
+      addEventListener(type, fn) { (box.handlers[type] = box.handlers[type] || []).push(fn); },
       animate(keyframes, opts) { box.animations.push({ keyframes, opts }); return {}; },
       querySelector(sel) {
         if (sel === ".nttx") return box.children.find(c => classes(c).includes("nttx")) || null;
@@ -84,7 +86,7 @@ function page(phone: boolean, cardRect?: { left: number; top: number; width: num
     document, console, setTimeout: (fn: () => void, ms = 0) => { const id = next++; timers.set(id, { at: now + ms, fn }); return id; },
     clearTimeout: (id: number) => { timers.delete(id); },
     getComputedStyle: () => ({ borderTopLeftRadius: "12px", lineHeight: "16.56px" }),
-    openReport: () => null,
+    openReport: () => null, Date: { now: () => now },
   });
   vm.runInContext(source("card-logic.js"), ctx);
   vm.runInContext(`noticeHost.phone = ${phone};`, ctx);
@@ -359,4 +361,179 @@ test("ten words or fewer that wrap onto a second line where they stand stay 3.5 
   const one = q.standing();
   q.advance(280 + 2000 + 1);
   assert.equal(one[0].box.animations.length, 1, "on one line it fades after 2 s");
+});
+
+// the pointer or a finger on a notice: the fake box takes the events the page's script listens for
+function pointer(box: FakeBox, type: string, x: number, y: number, t: number, extra: Record<string, unknown> = {}) {
+  const e = { type, pointerId: 1, pointerType: "mouse", button: 0, clientX: x, clientY: y, timeStamp: t, stopped: false, prevented: false,
+    stopPropagation() { e.stopped = true; }, preventDefault() { e.prevented = true; }, ...extra };
+  for (const fn of box.handlers[type] || []) fn(e);
+  return e;
+}
+// a drag of the box from (0, 0), one move every 16 ms along the path, ending where the last point is
+function drag(p: ReturnType<typeof page>, box: FakeBox, path: [number, number][], stepMs = 16, extra: Record<string, unknown> = {}) {
+  let t = 1000;
+  pointer(box, "pointerdown", 0, 0, t, extra);
+  for (const [x, y] of path) { t += stepMs; pointer(box, "pointermove", x, y, t, extra); }
+  pointer(box, "pointerup", path[path.length - 1][0], path[path.length - 1][1], t, extra);
+}
+
+test("a press that moves under a few pixels is a click and moves nothing", () => {
+  const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(400);
+  const { box, wrap } = p.standing()[0];
+  drag(p, box, [[1, 1], [2, 2], [3, 0]]);
+  assert.equal(wrap.style.transform, undefined, "it never followed");
+  assert.equal(wrap.animations.length, 1, "only its rise");
+  const click = { stopped: false, prevented: false, stopPropagation() { this.stopped = true; }, preventDefault() { this.prevented = true; } };
+  for (const fn of box.handlers.click) fn(click);
+  assert.ok(!click.stopped && !click.prevented, "its click goes through to a button on it");
+});
+
+test("a notice follows the pointer, sideways and down freely and up by a quarter", () => {
+  const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(400);
+  const { box, wrap } = p.standing()[0];
+  pointer(box, "pointerdown", 0, 0, 1000);
+  pointer(box, "pointermove", 20, 12, 1100);
+  assert.equal(wrap.style.transform, "translate(20px,12px)");
+  pointer(box, "pointermove", -30, -40, 1200);
+  assert.equal(wrap.style.transform, "translate(-30px,-10px)", "upward it gives a quarter");
+});
+
+test("let go past a third of its width, it slides off that way and fades, as if its time ran out", () => {
+  for (const [path, to] of [[[[40, 0], [100, 0]], "translate(100px,0px)"], [[[-40, 0], [-100, 0]], "translate(-100px,0px)"]] as [[number, number][], string][]) {
+    const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+    p.ctx.showNotice("Can't reach the board.");
+    p.advance(400);
+    const { box, wrap } = p.standing()[0];
+    drag(p, box, path, 200);
+    assert.ok(box.classList.contains("leaving"));
+    const slide = wrap.animations[wrap.animations.length - 1];
+    assert.equal(slide.keyframes[0].transform, to);
+    assert.equal(slide.opts.duration, 280);
+    assert.equal(slide.opts.fill, "forwards");
+    assert.ok(Math.abs(parseFloat(slide.keyframes[1].transform.slice(10))) > 100, "and carries on the way it went");
+    assert.deepEqual(Array.from(box.animations[0].keyframes, k => k.opacity), [1, 0]);
+    p.advance(300);
+    assert.equal(p.standing().length, 0, "gone as when its time runs out");
+  }
+});
+
+test("a pull downward past a third of its height dismisses; upward never does", () => {
+  const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(400);
+  let { box } = p.standing()[0];
+  drag(p, box, [[0, -60], [0, -120]], 200);
+  assert.ok(!box.classList.contains("leaving"), "a long pull up springs back");
+  p.ctx.hideNotice();
+  p.advance(300);
+  p.ctx.showNotice("Can't reach the board again.");
+  p.advance(400);
+  ({ box } = p.standing()[0]);
+  drag(p, box, [[0, 6], [0, 12]], 200);
+  assert.ok(box.classList.contains("leaving"), "12 px down is past a third of a 31 px notice");
+  p.advance(300);
+  assert.equal(p.standing().length, 0);
+});
+
+test("a short drag springs back over the board's own curve and its time carries on", () => {
+  const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(400);
+  const { box, wrap } = p.standing()[0];
+  drag(p, box, [[20, 0], [30, 0]], 200);
+  assert.ok(!box.classList.contains("leaving"));
+  assert.equal(wrap.style.transform, "");
+  const back = wrap.animations[wrap.animations.length - 1];
+  assert.equal(back.keyframes[0].transform, "translate(30px,0px)");
+  assert.equal(back.keyframes[1].transform, "translate(0px,0px)");
+  assert.equal(back.opts.duration, 280);
+  assert.equal(back.opts.easing, "cubic-bezier(.2,.8,.2,1)");
+  p.advance(700);
+  assert.ok(!box.classList.contains("leaving"), "it stands at least 600 ms more");
+  p.advance(2000);
+  assert.ok(box.classList.contains("leaving"), "and then hides by itself");
+});
+
+test("while held the notice's time to hide waits, then carries on with what was left", () => {
+  const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(1500);   // 780 ms of its 2280 are left
+  const { box } = p.standing()[0];
+  pointer(box, "pointerdown", 0, 0, 1000);
+  pointer(box, "pointermove", 20, 0, 1500);
+  p.advance(10000);
+  assert.ok(!box.classList.contains("leaving"), "held for ten seconds, it is still there");
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(10000);
+  assert.ok(!box.classList.contains("leaving"), "the same words again do not start its time while held");
+  pointer(box, "pointerup", 20, 0, 1600);
+  p.advance(1990);
+  assert.ok(!box.classList.contains("leaving"));
+  p.advance(20);
+  assert.ok(box.classList.contains("leaving"), "let go, it stands its time once more");
+});
+
+test("a quick flick dismisses however short, a slow short drag does not", () => {
+  const quick = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  quick.ctx.showNotice("Can't reach the board.");
+  quick.advance(400);
+  const a = quick.standing()[0];
+  drag(quick, a.box, [[10, 0], [22, 0], [34, 0]], 16);   // 34 px, but 0.75 px/ms
+  assert.ok(a.box.classList.contains("leaving"));
+  const slow = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  slow.ctx.showNotice("Can't reach the board.");
+  slow.advance(400);
+  const b = slow.standing()[0];
+  drag(slow, b.box, [[10, 0], [22, 0], [34, 0]], 200);   // the same pull, 0.06 px/ms
+  assert.ok(!b.box.classList.contains("leaving"));
+});
+
+test("a quick short pull held still before letting go is no flick: it springs back", () => {
+  const p = page(false, { left: 497, top: 93, width: 518, height: 766 });
+  p.ctx.showNotice("Can't reach the board.");
+  p.advance(400);
+  const { box, wrap } = p.standing()[0];
+  pointer(box, "pointerdown", 0, 0, 1000);
+  for (const [x, t] of [[10, 1016], [22, 1032], [34, 1048]]) pointer(box, "pointermove", x, 0, t);
+  pointer(box, "pointerup", 34, 0, 1548);   // held still for 500 ms
+  assert.ok(!box.classList.contains("leaving"));
+  assert.equal(wrap.animations[wrap.animations.length - 1].keyframes[1].transform, "translate(0px,0px)");
+});
+
+test("a drag that ends on a button does not click it, and a finger on a notice does not reach the page under it", () => {
+  const p = page(true);
+  p.ctx.showNotice("The microphone is off for Facilitator.");
+  p.advance(400);
+  const { box } = p.standing()[0];
+  const touch = { stopped: false, stopPropagation() { this.stopped = true; } };
+  for (const fn of box.handlers.touchstart) fn(touch);
+  assert.ok(touch.stopped, "the phone's drawer and card swipes never see it");
+  drag(p, box, [[20, 0], [30, 0]], 200, { pointerType: "touch" });
+  const click = { stopped: false, prevented: false, stopPropagation() { this.stopped = true; }, preventDefault() { this.prevented = true; } };
+  for (const fn of box.handlers.click) fn(click);
+  assert.ok(click.stopped && click.prevented, "the click right after a drag is swallowed");
+  p.advance(100);
+  const later = { stopped: false, prevented: false, stopPropagation() { this.stopped = true; }, preventDefault() { this.prevented = true; } };
+  for (const fn of box.handlers.click) fn(later);
+  assert.ok(!later.stopped, "and the next one is not");
+});
+
+test("a pull is the same on the phone, and a replacing notice still takes a held one away", () => {
+  const p = page(true);
+  p.ctx.showNotice("The microphone is off for Facilitator.");
+  p.advance(400);
+  const { box } = p.standing()[0];
+  pointer(box, "pointerdown", 0, 0, 1000, { pointerType: "touch" });
+  pointer(box, "pointermove", 30, 0, 1016, { pointerType: "touch" });
+  p.ctx.showNotice("Can't reach the board.");
+  assert.ok(box.classList.contains("leaving"));
+  pointer(box, "pointerup", 30, 0, 1032, { pointerType: "touch" });
+  p.advance(300);
+  assert.equal(p.standing().length, 1);
+  assert.equal(p.standing()[0].words, "Can't reach the board.");
 });

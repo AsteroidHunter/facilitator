@@ -2840,7 +2840,7 @@ body.pv-up .fp-c *{pointer-events:none}
 /* ---- the board's small notices ------------------------------------------------------ */
 /* every short line the board has for the person (showNotice, card-logic.js) is one notice: a
    white sheet, 12px, at most 440px wide, rising from the bottom of the window one at a time. the
-   layer takes no touch, only the report button a failure carries does. on the phone the layer
+   layer takes no touch; a notice takes the pointer or a finger, to be pulled away (card-logic.js). on the phone the layer
    stands in the page beside the row of glass buttons and the notice's bottom corners are rounder
    (set by the script) */
 #noticelayer{position:fixed; left:0; top:0; right:0; bottom:0; z-index:9000; overflow:hidden; pointer-events:none;
@@ -2849,7 +2849,7 @@ body.pv-up .fp-c *{pointer-events:none}
 #noticelayer .ntwrap{position:absolute; left:0; top:0; will-change:transform}
 #noticelayer .notice{display:flex; align-items:flex-start; gap:.6em; width:max-content; max-width:440px;
   font:400 12px/1.38 var(--sans); color:var(--ink); padding:.62em 1.05em .62em .9em; letter-spacing:-.003em;
-  background:#fff; border-radius:12px;
+  background:#fff; border-radius:12px; pointer-events:auto; touch-action:none;
   box-shadow:0 1px 2px rgba(0,0,0,.028), 0 8px 26px rgba(0,0,0,.056)}
 #noticelayer .notice.err{--nk:var(--must)}
 #noticelayer .notice.warn{--nk:var(--could)}
