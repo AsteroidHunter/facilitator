@@ -17552,6 +17552,9 @@ function graphBundle(){
 function openLinkedCard(id){
   const b = lastState?.boxes.find(x => x.id === id);
   if (!b || !els[id] || !validActiveProjectIds.has(b.project) || (LOCKED && b.project !== LOCKED)) return false;
+  // a project not trusted in this page yet (a server's, on every load) asks its folder question
+  // before the tab opens; the card opens when it is answered (true: it is on its way), not just the project's own
+  if (b.project !== activeProject && trustHold(lastState, b.project, () => openLinkedCard(id), null, { kind: "panel", back: projPill })) return true;
   if (tabClosed(b.project)) reopenTab(b.project);
   else if (homeOpen || b.project !== activeProject) setTab(b.project);
   if (activeProject !== b.project || homeOpen) return false;
