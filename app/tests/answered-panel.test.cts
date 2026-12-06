@@ -2365,6 +2365,118 @@ test("a batch the board could not state, or a bubble holding both a message answ
   assert.equal(one.body.querySelector(".turnsheet")!.style.height, "700px", "a bubble holding both kinds was left standing");
 });
 
+test("a sent message standing open when the answer lands is pictured open, where it stands, and closes in the glide; the real one is cut under the sheet, and one part way through a run is cut where it stands", () => {
+  const { context } = sandbox();
+  context.boxBand = () => 64;
+  const el = turningCard(context);
+  const sent = el.sent!;
+  const clip = layOutLong(sent, FakeResizeObserver.made[0]);
+  // the seat as a browser lays it out: its foot stays where it is, and its head
+  // is higher by what the open message adds
+  el.sentwrap.getBoundingClientRect = () => ({ left: 0, right: 0, width: 0, bottom: 790,
+    top: sent.classList.contains("open") ? 560 : 700, height: 790 - (sent.classList.contains("open") ? 560 : 700) });
+  // the real lane's fades, as the page's styles give them to a bubble over the typing row
+  const natural = context.getComputedStyle;
+  context.getComputedStyle = (node, pseudo) => ({ ...natural(node, pseudo),
+    maskImage: node === clip ? "linear-gradient(to bottom, rgb(0, 0, 0), rgba(0, 0, 0, 0))" : "none" });
+  // opened by a press, the run landed, and scrolled a little in its own lane
+  sent.fire("click", { target: sent });
+  landRun(sent);
+  clip.scrollTop = 33;
+  const laneHeight = clip.clientHeight;
+  assert.equal(sent.classList.contains("open"), true, "the message did not open");
+  assert.equal(sent.classList.contains("motion"), false, "the run was still going");
+  const turn = context.turnBegin(el, NEXT);
+  assert.equal(turn.mode, "glide");
+  // the picture is the message open, in its own lane where the reader left it, and the glide
+  // starts from where the open message's head stands, so nothing drops at its first frame
+  const page = el.body.querySelector(".turnpage")!;
+  const seat = page.children.find(node => node.classList.contains("sentwrap"))!;
+  const picture = seat.querySelector(".answered.sent")!;
+  assert.equal(picture.classList.contains("open"), true, "the picture of an open message was cut before it was taken");
+  const pictured = picture.querySelector(".answclip")!;
+  assert.equal(pictured.scrollTop, 33, "the picture's lane is not where the reader left it");
+  assert.equal(pictured.style.height, laneHeight + "px", "the picture's lane is not as tall as the reader's");
+  assert.equal(pictured.style.overflow, "hidden", "the picture's lane is not held to its height");
+  assert.equal(pictured.style.maskImage, "linear-gradient(to bottom, rgb(0, 0, 0), rgba(0, 0, 0, 0))",
+    "the picture's lane lost its fades");
+  assert.equal(turn.from, 560, "the glide does not start where the open message stood");
+  assert.equal(seat.style.height, "230px", "the picture's seat is not as tall as the open message stood");
+  // the real message is cut to its preview behind the sheet, as it always was
+  assert.equal(sent.classList.contains("open"), false, "the real message stayed open under the sheet");
+  assert.equal(clip.scrollTop, 0, "the real message kept its lane scrolled");
+  assert.equal(sent.classList.contains("motion"), false);
+  assert.equal(el.sentwrap.getBoundingClientRect().top, 700);
+  // a message part way through its run is cut where it stands, before anything is pictured
+  const mid = sandbox();
+  mid.context.boxBand = () => 64;
+  const caught = turningCard(mid.context);
+  const midClip = layOutLong(caught.sent!, FakeResizeObserver.made[0]);
+  caught.sent!.fire("click", { target: caught.sent });
+  assert.equal(caught.sent!.classList.contains("motion"), true, "the press did not start a run");
+  const midTurn = mid.context.turnBegin(caught, NEXT);
+  const caughtPicture = caught.body.querySelector(".turnpage")!.querySelector(".answered.sent")!;
+  assert.equal(caught.sent!.classList.contains("open"), false, "a run part way through was not cut");
+  assert.equal(caught.sent!.classList.contains("motion"), false, "a run part way through was left going");
+  assert.equal(caughtPicture.classList.contains("open"), false, "a run part way through was pictured as it was drawn");
+  assert.equal(midClip.scrollTop, 0);
+  assert.equal(midTurn.mode, "glide");
+  // a message that is not open is left alone: nothing to cut
+  const shut = sandbox();
+  shut.context.boxBand = () => 64;
+  const plain = turningCard(shut.context);
+  layOutLong(plain.sent!, FakeResizeObserver.made[0]);
+  shut.context.turnBegin(plain, NEXT);
+  assert.equal(plain.body.querySelector(".turnpage")!.querySelector(".answered.sent")!.classList.contains("open"), false);
+});
+
+test("an open message's picture closes to its preview on the clock its seat loses its foot on, and the new page comes up on its top, never a transform", () => {
+  const { context } = sandbox();
+  context.boxBand = () => 64;
+  const el = turningCard(context);
+  const sent = el.sent!;
+  const clip = layOutLong(sent, FakeResizeObserver.made[0]);
+  // the lane as a browser lays it out: its whole words open, its preview cut
+  Object.defineProperty(clip, "clientHeight", { configurable: true, get: () => sent.classList.contains("open") ? 182 : 58 });
+  el.sentwrap.getBoundingClientRect = () => ({ left: 0, right: 0, width: 0, bottom: 790,
+    top: sent.classList.contains("open") ? 560 : 700, height: 790 - (sent.classList.contains("open") ? 560 : 700) });
+  sent.fire("click", { target: sent });
+  landRun(sent);
+  assert.equal(sent.classList.contains("open"), true, "the message did not open");
+  const turn = context.turnBegin(el, NEXT);
+  const seat = animated(turn.seat!);
+  const lane = animated(seat.querySelector(".answered.sent")!.querySelector(".answclip")!);
+  assert.equal(lane.style.height, "182px", "the picture's lane is not as tall as the open message's");
+  // the page draws the new page under the sheet, and its pictures can animate
+  el.reply.dataset.raw = "The invented new answer.";
+  el.reply.innerHTML = markdown.render(el.reply.dataset.raw);
+  context.syncSent(el, context.sentBatch([]));
+  el.answwrap.rect = { top: 120, bottom: 200 };
+  context.syncAnswered(el, context.liveAnswered(NEXT));
+  for (const node of [el.replyview, el.answwrap, el.reply, el.answ].filter(Boolean)) {
+    const copy = node!.cloneNode.bind(node);
+    node!.cloneNode = deep => animated(copy(deep));
+  }
+  context.turnGo(el, turn);
+  const shrink = seat.animations!.find(one => one.keys.some(key => "height" in key))!;
+  assert.ok(shrink, "the seat's picture does not lose its foot");
+  // the open message comes down to the preview the real one was cut to, as the seat's
+  // picture loses its foot, so its own foot rises over its words
+  const closes = lane.animations!.find(one => one.keys.some(key => "height" in key));
+  assert.ok(closes, "the open message's picture does not close as it rises");
+  assert.equal(JSON.stringify(closes.keys), JSON.stringify([{ height: "182px" }, { height: "58px" }]),
+    "the open message's picture does not close to its preview");
+  assert.deepEqual(closes.options, shrink.options, "the open message's picture does not close on the seat's clock");
+  // the new page comes up on the frames the seat's foot moves on, and lands where it was laid
+  const fresh = [...turn.page!.children].filter(node => node !== seat && (node as AnsweredPanelElement).animations);
+  assert.ok(fresh.length, "the new page's pictures are not lowered");
+  for (const node of fresh) for (const one of (node as AnsweredPanelElement).animations!) {
+    assert.ok(one.keys.every(key => !("transform" in key) && "top" in key), "the new page comes up on a transform");
+    assert.deepEqual(one.options, shrink.options, "the new page does not come up on the seat's clock");
+    assert.equal(JSON.stringify(one.keys.at(-1)), JSON.stringify({ top: node.style.top }), "the new page does not land where it was laid");
+  }
+});
+
 test("a new answer turns the page at once whatever the reader is doing with the card, and the row they type in is left as it stands", () => {
   const busy: [string, (el: AnsweredPanelFullCard, context: AnsweredPanelContext, run: (source: string) => any) => void][] = [
     ["scrolling the answer", el => { el.replyview.scrollTop = 80; el.replyview.fire("scroll"); }],

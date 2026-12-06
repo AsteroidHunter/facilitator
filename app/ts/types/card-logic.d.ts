@@ -1090,6 +1090,7 @@ interface TurnRun {
   seat?: HTMLElement;
   stays?: number;
   timer?: number;
+  closing?: [HTMLElement, number][];
 }
 // one of the card's three flags as a tap sets it (FLAG_KINDS): its kind, the card's field
 // for it, the class it paints and the word a note names it by
