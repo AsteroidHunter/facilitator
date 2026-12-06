@@ -292,6 +292,25 @@ test("a folder outside home, a board that cannot be reached and any other refusa
   assert.deepEqual(said, ["That folder is outside your home folder.", "Could not use that folder.", "Could not reach the board."]);
 });
 
+test("a folder the phone is refused because its own settings run commands is said in the board's own words", async () => {
+  // the board refuses (403) a folder the phone adds, trusts or points a project at when settings in it run a command
+  // on their own (server.py, FOLDER_COMMANDS_REFUSAL); the picker shows these words for /project and /trust alike
+  const words = "that folder runs commands, so add it on the Mac";
+  said.length = 0;
+  answer = { ok: false, status: 403, json: { error: words } };
+  await folderTroublePost("gone", "/Users/person/hooked", false, host);
+  assert.deepEqual(said, ["That folder runs commands, so add it on the Mac."]);
+  assert.equal(run(`projectRefusal({ error: ${JSON.stringify(words)} })`), words);
+  assert.equal(run(`folderRefusal({ error: ${JSON.stringify(words)} }, null, { machine: "this", path: "/x" })`), words);
+  assert.equal(run('projectRefusal({ error: "something else" })'), "could not create that project");
+  assert.equal(run('projectRefusal({ error: "body must be a folder under home" })'), "that folder is outside your home folder");
+  // a 403 that is not that one is still the plain failure
+  said.length = 0;
+  answer = { ok: false, status: 403, json: { error: "origin refused" } };
+  await folderTroublePost("gone", "/x", false, host);
+  assert.deepEqual(said, ["Could not use that folder."]);
+});
+
 test("a folder the project takes is asked about at once, even where this page was told its old folder was trusted", async () => {
   // the board drops its trust of the old folder when the project takes another, and starts no agent in a
   // folder it does not trust; the page had the project as trusted from its opening, so without asking
