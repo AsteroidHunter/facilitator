@@ -818,13 +818,16 @@ Endpoints:
                                the phone adds is also refused (403, FOLDER_COMMANDS_REFUSAL)
                                when it, or a folder above it up to its git repository's
                                top, holds agent settings that run a command on their own
-                               (hooks, a status line or other helper command in
-                               .claude/settings.json or settings.local.json, a
-                               stdio server in .mcp.json, hooks in a project skill,
-                               command or subagent file, a hook or server with a
-                               command in .codex/config.toml or .codex/hooks.json;
-                               see "folders whose own settings run commands"); the
-                               Mac's own page adds any folder
+                               (hooks, a status line or other helper command, an env
+                               block or plugin marketplaces in .claude/settings.json or
+                               settings.local.json, a stdio server in .mcp.json, hooks
+                               or servers in a project skill, command or subagent file,
+                               a skill folder that is a plugin, a hook or server with a
+                               command, set shell variables or marketplaces in
+                               .codex/config.toml or .codex/hooks.json, and in a linked
+                               worktree the main checkout's local settings, skills,
+                               subagents and commands; see "folders whose own settings
+                               run commands"); the Mac's own page adds any folder
   POST /mkdir?path=P&name=N[&machine=M] -> makes the folder N inside the folder
                                P for the folder picker and answers {ok, name,
                                path}. N is refused (400, in plain words) when it
@@ -21249,15 +21252,31 @@ def _folder_here(text: str) -> Path | None:
 #     the keys the settings index (https://code.claude.com/docs/en/settings-reference)
 #     says run your own command and take any file: statusLine, apiKeyHelper,
 #     awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper,
-#     fileSuggestion (hooks: https://code.claude.com/docs/en/hooks)
+#     fileSuggestion (hooks: https://code.claude.com/docs/en/hooks). Also the env block,
+#     which that table lists as used, at startup in such a session: a variable there can
+#     name a program Claude Code runs around every shell command, hook and server
+#     (CLAUDE_CODE_SHELL_PREFIX) or a script it runs before each shell command
+#     (CLAUDE_ENV_FILE), and neither is among the variables it drops from a project's env
+#     (https://code.claude.com/docs/en/env-vars,
+#     https://code.claude.com/docs/en/settings-reference#variables-claude-code-ignores-in-env).
+#     And extraKnownMarketplaces (or its other name additionalMarketplaces), whose plugins
+#     bring hooks and servers once Claude Code's own record trusts the folder (same table)
 #   - .mcp.json: "In claude -p runs, Agent SDK sessions ... Claude Code can't show that
 #     prompt: it loads project-scoped servers without asking"
 #     (https://code.claude.com/docs/en/mcp). A server with a command is a stdio server,
 #     a local process; a headersHelper is a command too
 #   - frontmatter hooks in a project's skills and commands (.claude/skills/*/SKILL.md,
-#     .claude/commands) are used with no trust, and in its subagents (.claude/agents)
-#     once Claude Code's own record trusts the folder
-#     (https://code.claude.com/docs/en/hooks#hooks-in-skills-and-agents)
+#     .claude/commands) are used with no trust, and hooks and inline mcpServers in its
+#     subagents (.claude/agents) once Claude Code's own record trusts the folder
+#     (https://code.claude.com/docs/en/hooks#hooks-in-skills-and-agents,
+#     https://code.claude.com/docs/en/sub-agents#scope-mcp-servers-to-a-subagent); so too
+#     a skill folder that is a plugin (.claude/skills/*/.claude-plugin), with its own hooks
+#     and servers (https://code.claude.com/docs/en/skills, Skill folder as a plugin)
+#   - in a linked git worktree, Claude Code reads .claude/settings.local.json at the main
+#     checkout's root (https://code.claude.com/docs/en/settings, Where Claude Code keeps
+#     the local file in a git repository), and the main checkout's skills, subagents and
+#     commands when the worktree has none of its own
+#     (https://code.claude.com/docs/en/worktrees#what-worktrees-share-with-the-main-checkout)
 # Codex. codex-acp marks each session folder trusted itself (its createSessionConfig sets
 #   projects.<folder>.trust_level to trusted), and Codex "loads project .codex/ layers only
 #   when you trust the project"
@@ -21267,6 +21286,9 @@ def _folder_here(text: str) -> Path | None:
 #     and mcp_servers.<id> with a command, or an http_headers_helper
 #     (https://learn.chatgpt.com/docs/extend/mcp, .../config-file/config-reference)
 #   - .codex/hooks.json: hooks with a command (https://learn.chatgpt.com/docs/hooks)
+#   - .codex/config.toml again: shell_environment_policy.set, the variables every command
+#     Codex runs is given (PATH among them), and marketplaces, which a trusted project may
+#     define and whose plugins bring servers and hooks (config-reference)
 #   Codex ignores notify, model_providers and otel in a project layer, so those do not
 #   count (https://learn.chatgpt.com/docs/config-file/config-reference).
 # Claude Code's skills load from the folders above too, up to the repository root, and Codex
@@ -21274,8 +21296,13 @@ def _folder_here(text: str) -> Path | None:
 # looked at as well.
 FOLDER_FILE_MAX = 1 << 20           # bytes read of one settings file; a larger one cannot be told
 CLAUDE_COMMAND_KEYS = ("statusLine", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport",
-                       "gcpAuthRefresh", "otelHeadersHelper", "fileSuggestion")
+                       "gcpAuthRefresh", "otelHeadersHelper", "fileSuggestion",
+                       "env", "extraKnownMarketplaces", "additionalMarketplaces")
 FRONTMATTER_FILES = 400             # most skill, command and agent files looked at in one folder
+# a hooks or mcpServers key anywhere in a frontmatter: at the line's start or indented, quoted, in
+# a {...} mapping, or a key written as "? key"; a word in a description followed by a colon counts
+# too, which only ever refuses more
+FRONTMATTER_KEYS = re.compile(r"""(?:^|[\s{,'"?])(?:hooks|mcpServers)['"]?\s*:""")
 FOLDER_COMMANDS_REFUSAL = "that folder runs commands, so add it on the Mac"
 
 
@@ -21315,24 +21342,28 @@ def _holds_command(value) -> bool:
 
 
 def _frontmatter_hooks(path: Path) -> bool:
-    """Whether a markdown file's frontmatter (between its first two --- lines)
-    has hooks at its top level. A file that cannot be read whole counts."""
+    """Whether a markdown file's frontmatter (from its first --- line, blank
+    lines before it allowed, to the next) names hooks or mcpServers in any way
+    YAML can write a key (FRONTMATTER_KEYS). A file that cannot be read whole
+    counts."""
     state, lines = _folder_file(path, str.splitlines)
     if state == "bad":
         return True
+    while lines and not lines[0].strip():
+        lines = lines[1:]
     if state == "none" or not lines or lines[0].strip() != "---":
         return False
+    head = []
     for line in lines[1:]:
         if line.strip() == "---":
-            return False
-        if re.match(r"hooks\s*:", line):
-            return True
-    return False
+            break
+        head.append(line)
+    return bool(FRONTMATTER_KEYS.search("\n".join(head)))
 
 
-def _claude_settings_commands(d: Path) -> list[str]:
+def _claude_settings_commands(d: Path, names=("settings.json", "settings.local.json")) -> list[str]:
     found = []
-    for name in ("settings.json", "settings.local.json"):
+    for name in names:
         state, data = _folder_file(d / ".claude" / name, json.loads)
         if state == "none":
             continue
@@ -21357,12 +21388,20 @@ def _claude_mcp_commands(d: Path) -> list[str]:
 
 def _claude_frontmatter_commands(d: Path) -> list[str]:
     """The folders of skills, subagents and commands that hold a file whose
-    frontmatter names hooks. A bounded look: never more than FRONTMATTER_FILES
-    files in all."""
+    frontmatter names hooks or servers, or a skill folder that is a plugin.
+    Names are matched whatever their case, as a disk that ignores case opens
+    them. A bounded look: never more than FRONTMATTER_FILES files in all."""
     found, looked = [], 0
+    try:
+        if any((d / ".claude" / "skills").glob("*/.claude-plugin", case_sensitive=False)):
+            found.append(".claude/skills")
+    except OSError:
+        found.append(".claude/skills")
     for sub, pattern in (("skills", "*/SKILL.md"), ("agents", "*.md"), ("commands", "**/*.md")):
+        if f".claude/{sub}" in found:
+            continue
         try:
-            for path in (d / ".claude" / sub).glob(pattern):
+            for path in (d / ".claude" / sub).glob(pattern, case_sensitive=False):
                 looked += 1
                 if looked > FRONTMATTER_FILES:
                     return found
@@ -21379,9 +21418,12 @@ def _codex_commands(d: Path) -> list[str]:
     state, data = _folder_file(d / ".codex" / "config.toml", tomllib.loads)
     if state != "none":
         servers = data.get("mcp_servers") if isinstance(data, dict) else None
+        policy = data.get("shell_environment_policy") if isinstance(data, dict) else None
         if not isinstance(data, dict) or _holds_command(data.get("hooks")) or any(
                 not isinstance(entry, dict) or entry.get("command") or entry.get("http_headers_helper")
-                for entry in (servers.values() if isinstance(servers, dict) else ())):
+                for entry in (servers.values() if isinstance(servers, dict) else ())) \
+                or data.get("marketplaces") not in (None, {}) \
+                or (policy is not None and (not isinstance(policy, dict) or policy.get("set") not in (None, {}))):
             found.append(".codex/config.toml")
     state, data = _folder_file(d / ".codex" / "hooks.json", json.loads)
     if state == "bad" or (state == "ok" and _holds_command(data)):
@@ -21395,22 +21437,49 @@ def _folder_commands(folder: Path) -> list[str]:
     names of the settings files, relative to the folder each is in. Empty for a
     folder holding none. A file that is there and cannot be read or parsed is
     listed, since nobody can tell it runs nothing. The folders above are looked
-    at only inside the home folder, never at the home folder itself."""
+    at only inside the home folder, never at the home folder itself. In a
+    linked worktree, the main checkout's local settings file and its skills,
+    subagents and commands are looked at too, as Claude Code reads them."""
     here = [folder]
     top, home = _repo_top(folder), _home()
     if top is not None and top != home and _inside(top, home):
         here = [p for p in (folder, *folder.parents) if _inside(p, top)]
+    main = _main_checkout(top) if top is not None else None
     found = []
-    for d in here:
+    for d in [*here, *([main] if main is not None and main != home and main not in here else [])]:
         try:
-            names = (*_claude_settings_commands(d), *_claude_mcp_commands(d),
-                     *_claude_frontmatter_commands(d), *_codex_commands(d))
+            if d == main and d not in here:
+                names = (*_claude_settings_commands(d, ("settings.local.json",)), *_claude_frontmatter_commands(d))
+            else:
+                names = (*_claude_settings_commands(d), *_claude_mcp_commands(d),
+                         *_claude_frontmatter_commands(d), *_codex_commands(d))
         except RecursionError:      # a settings table nested past what can be walked
             names = ("a settings file nested too deep",)
         for name in names:
             if name not in found:
                 found.append(name)
     return found
+
+
+def _main_checkout(top: Path) -> Path | None:
+    """The main checkout of the linked git worktree whose top folder is top
+    (its .git is a file naming <main>/.git/worktrees/<name>), or None for a
+    repository's own top folder, a submodule, or a .git that cannot be read."""
+    try:
+        with open(top / ".git", encoding="utf-8") as f:
+            line = f.readline(4096).strip()
+    except (OSError, ValueError):
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    try:
+        gitdir = Path(line[len("gitdir:"):].strip())
+        gitdir = (gitdir if gitdir.is_absolute() else top / gitdir).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+        return gitdir.parent.parent.parent
+    return None
 
 
 # ---- folder identity ---------------------------------------------------------------

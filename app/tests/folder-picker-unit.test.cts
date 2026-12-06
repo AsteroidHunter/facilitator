@@ -553,6 +553,9 @@ test("a refused yes is said under the question, and a page's words after a yes o
       ? /<div class="fp-err" role="alert">Body must be a folder under home<\/div><\/div><div class="fp-ft">/
       : /<div class="fp-note fp-bad" role="alert">Body must be a folder under home<\/div><\/div><div class="fp-ft">/);
   }
+  // on the drop a line over the folders stands over their top edge; under the question it stands in the flow, so it
+  // never covers the folder's path (the phone refuses a folder whose settings run commands at this step)
+  assert.match(SHEET, /\.fp-c \.fp-trust > \.fp-err\{position:static;/);
   const { p } = await picker({ kind: "drop", choose: async () => "that folder is already open as notes" }, { untrusted: [HOME + "/notes"] });
   await p.go(HOME + "/notes");
   await p.choose();

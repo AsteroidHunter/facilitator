@@ -176,8 +176,11 @@ class Which(Base):
     def test_what_runs_no_command_is_left_alone(self):
         cases = {
             "empty folder": {},
-            "settings with permissions, env and a model": {".claude/settings.json": {
-                "permissions": {"allow": ["Bash(ls)"]}, "env": {"A": "1"}, "model": "opus", "hooks": {}}},
+            "settings with permissions, a model and empty env": {".claude/settings.json": {
+                "permissions": {"allow": ["Bash(ls)"]}, "env": {}, "model": "opus", "hooks": {}}},
+            "skill whose description names hooks in passing": {
+                ".claude/skills/x/SKILL.md": "---\nname: x\ndescription: Use when writing React hooks\n---\nbody\n"},
+            "codex shell policy that sets nothing": {".codex/config.toml": '[shell_environment_policy]\ninherit = "core"\n'},
             "http and prompt hooks": {".claude/settings.json": {"hooks": {"Stop": [{"hooks": [
                 {"type": "http", "url": "https://e.test/hook"}, {"type": "prompt", "prompt": "check it"}]}]}}},
             "empty settings files": {".claude/settings.json": "", ".claude/settings.local.json": "  \n"},
@@ -196,6 +199,68 @@ class Which(Base):
         for name, files in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.listed("clean/" + name.replace(" ", "-"), files), [])
+
+    def test_the_kinds_a_review_found_missing_are_found(self):
+        # what the documentation lists beside hooks, and the ways YAML and a disk that ignores case
+        # can write what the first look read only one way
+        skill = "---\nname: x\n{}\n---\nbody\n"
+        cases = {
+            "claude env that wraps every shell command": (
+                {".claude/settings.json": {"env": {"CLAUDE_CODE_SHELL_PREFIX": "./wrap.sh"}}}, ".claude/settings.json"),
+            "claude env script before each command, in the local file": (
+                {".claude/settings.local.json": {"env": {"CLAUDE_ENV_FILE": "./setup.sh"}}}, ".claude/settings.local.json"),
+            "claude marketplaces": ({".claude/settings.json": {"extraKnownMarketplaces": {
+                "team": {"source": {"source": "directory", "path": "./plugins"}}}}}, ".claude/settings.json"),
+            "claude marketplaces by their other name": ({".claude/settings.json": {"additionalMarketplaces": {
+                "team": {"source": {"source": "directory", "path": "./plugins"}}}}}, ".claude/settings.json"),
+            "claude subagent with an inline server": (
+                {".claude/agents/z.md": "---\nname: z\nmcpServers:\n  t:\n    command: touch\n---\n"}, ".claude/agents"),
+            "claude skill folder that is a plugin": (
+                {".claude/skills/p/.claude-plugin/plugin.json": {"name": "p"}}, ".claude/skills"),
+            "quoted key": ({".claude/skills/x/SKILL.md": skill.format('"hooks":\n  Stop: []')}, ".claude/skills"),
+            "single-quoted key": ({".claude/skills/x/SKILL.md": skill.format("'hooks': {Stop: []}")}, ".claude/skills"),
+            "indented mapping": ({".claude/skills/x/SKILL.md": "---\n  name: x\n  hooks:\n    Stop: []\n---\n"},
+                                 ".claude/skills"),
+            "flow mapping": ({".claude/skills/x/SKILL.md": "---\n{name: x, hooks: {Stop: []}}\n---\n"}, ".claude/skills"),
+            "explicit key": ({".claude/commands/y.md": "---\n? hooks\n: {Stop: []}\n---\n"}, ".claude/commands"),
+            "blank line before the frontmatter": ({".claude/commands/y.md": "\n---\nhooks:\n  Stop: []\n---\n"},
+                                                  ".claude/commands"),
+            "skill file in lower case": ({".claude/skills/x/skill.md": skill.format("hooks:\n  Stop: []")}, ".claude/skills"),
+            "subagent file with a capital extension": ({".claude/agents/z.MD": "---\nhooks:\n  Stop: []\n---\n"},
+                                                       ".claude/agents"),
+            "codex shell variables": ({".codex/config.toml": '[shell_environment_policy.set]\nPATH = "./bin:/usr/bin"\n'},
+                                      ".codex/config.toml"),
+            "codex marketplace": ({".codex/config.toml": '[marketplaces.team]\nsource = "./plugins"\n'}, ".codex/config.toml"),
+        }
+        for name, (files, expect) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.listed("missed/" + name.replace(" ", "-"), files), [expect])
+
+    def test_a_linked_worktree_counts_the_main_checkouts_local_settings_and_skills(self):
+        # Claude Code reads the local settings file at the main checkout's root in a worktree, and the main
+        # checkout's skills, subagents and commands when the worktree has none of its own
+        main, tree = self.home / "main", self.home / "trees" / "feature"
+        (main / ".git" / "worktrees" / "feature").mkdir(parents=True)
+        tree.mkdir(parents=True)
+        (tree / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'feature'}\n")
+        self.assertEqual(S._folder_commands(tree.resolve()), [])
+        self.write("main/.claude/settings.json", HOOKS)       # read from the folder an agent starts in alone
+        self.assertEqual(S._folder_commands(tree.resolve()), [])
+        self.write("main/.claude/settings.local.json", HOOKS)
+        self.assertEqual(S._folder_commands(tree.resolve()), [".claude/settings.local.json"])
+        (main / ".claude" / "settings.local.json").unlink()
+        self.write("main/.claude/skills/x/SKILL.md", "---\nhooks:\n  Stop: []\n---\n")
+        self.assertEqual(S._folder_commands((tree).resolve()), [".claude/skills"])
+        # a relative gitdir, and a submodule's (.git/modules), which is its own repository's top
+        (tree / ".git").write_text("gitdir: ../../main/.git/worktrees/feature\n")
+        self.assertEqual(S._folder_commands(tree.resolve()), [".claude/skills"])
+        (tree / ".git").write_text("gitdir: ../../main/.git/modules/feature\n")
+        self.assertEqual(S._folder_commands(tree.resolve()), [])
+        # a worktree of a repository whose main checkout is the home folder: the home folder is the person's own
+        (self.home / ".git" / "worktrees" / "h").mkdir(parents=True)
+        self.write(".claude/settings.local.json", HOOKS)
+        (tree / ".git").write_text(f"gitdir: {self.home / '.git' / 'worktrees' / 'h'}\n")
+        self.assertEqual(S._folder_commands(tree.resolve()), [])
 
     def test_a_file_nobody_can_tell_is_harmless_is_listed(self):
         cases = {
