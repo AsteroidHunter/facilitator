@@ -21248,7 +21248,8 @@ def _folder_here(text: str) -> Path | None:
 #   local, and an SDK session never shows the trust dialog; what a repository supplies
 #   that is used in such a session is the table at
 #   https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder
-#   - .claude/settings.json and .claude/settings.local.json: hooks with a command, and
+#   - .claude/settings.json and .claude/settings.local.json: hooks with a command or an
+#     mcp_tool call, and
 #     the keys the settings index (https://code.claude.com/docs/en/settings-reference)
 #     says run your own command and take any file: statusLine, apiKeyHelper,
 #     awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper,
@@ -21282,7 +21283,8 @@ def _folder_here(text: str) -> Path | None:
 #   when you trust the project"
 #   (https://learn.chatgpt.com/docs/config-file/config-basic). Of what a project layer
 #   can set, these run a command:
-#   - .codex/config.toml: [hooks] with a command (https://learn.chatgpt.com/docs/hooks),
+#   - .codex/config.toml: [hooks] with a command or an mcp_tool call
+#     (https://learn.chatgpt.com/docs/hooks),
 #     and mcp_servers.<id> with a command, or an http_headers_helper
 #     (https://learn.chatgpt.com/docs/extend/mcp, .../config-file/config-reference)
 #   - .codex/hooks.json: hooks with a command (https://learn.chatgpt.com/docs/hooks)
@@ -21332,10 +21334,12 @@ def _folder_file(path: Path, parse):
 def _holds_command(value) -> bool:
     """Whether a parsed hooks table holds a handler that runs a command: any
     table with a command in it, however deep, since a handler with no type is
-    read as a command."""
+    read as a command, or one that calls a tool of an MCP server (mcp_tool, in
+    both programs' hooks documentation), which may be one of the person's own
+    servers that runs commands."""
     if isinstance(value, dict):
         return (isinstance(value.get("command"), str) and bool(value["command"].strip())) \
-            or value.get("type") == "command" or any(_holds_command(v) for v in value.values())
+            or value.get("type") in ("command", "mcp_tool") or any(_holds_command(v) for v in value.values())
     if isinstance(value, list):
         return any(_holds_command(v) for v in value)
     return False

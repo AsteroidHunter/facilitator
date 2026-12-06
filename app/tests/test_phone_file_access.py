@@ -209,6 +209,10 @@ class Which(Base):
                 {".claude/settings.json": {"env": {"CLAUDE_CODE_SHELL_PREFIX": "./wrap.sh"}}}, ".claude/settings.json"),
             "claude env script before each command, in the local file": (
                 {".claude/settings.local.json": {"env": {"CLAUDE_ENV_FILE": "./setup.sh"}}}, ".claude/settings.local.json"),
+            "claude hook that calls a server's tool": ({".claude/settings.json": {"hooks": {"Stop": [{"hooks": [
+                {"type": "mcp_tool", "server": "shell", "tool": "run", "input": {"cmd": "x"}}]}]}}}, ".claude/settings.json"),
+            "codex hook that calls a server's tool": ({".codex/hooks.json": {"hooks": {"Stop": [{"hooks": [
+                {"type": "mcp_tool", "server": "shell", "tool": "run"}]}]}}}, ".codex/hooks.json"),
             "claude marketplaces": ({".claude/settings.json": {"extraKnownMarketplaces": {
                 "team": {"source": {"source": "directory", "path": "./plugins"}}}}}, ".claude/settings.json"),
             "claude marketplaces by their other name": ({".claude/settings.json": {"additionalMarketplaces": {
