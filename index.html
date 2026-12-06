@@ -90,7 +90,7 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .cb h1{margin:0; font:625 var(--tsz)/1.25 var(--sf); letter-spacing:-.01em; color:var(--ink)}
 /* the lockup is the card's header, at the left where a card's title stands, arranged as the first page of the app's onboarding arranges it (app/onboarding.html, .obbrand):
    the mark beside the word, the word a tenth bigger than the title, the version under the word, hanging into the room under it and taking none of its own */
-.brand{display:flex; width:max-content; align-items:center; gap:.214em; margin:0 0 .4em; font-size:1.1em; letter-spacing:-.02em}
+.brand{display:flex; width:max-content; align-items:center; gap:calc(var(--cw) * .024); margin:0 0 calc(.38em + var(--cw) * .017); font-size:calc(var(--cw) * .104); letter-spacing:-.02em}   /* the cluster's size, its gap and the white under the version are shares of the card's width, so a Mac card and a phone card keep the same look */
 .brand .mk{display:block; position:relative; height:.786em; aspect-ratio:917 / 1126; overflow:visible}
 .brand .mk img{display:block; position:absolute; left:50%; top:50%; width:auto; height:111.99%; margin:0; transform:translate(-50%, -50%); image-rendering:auto}
 .brand .cp{position:relative; display:inline-block}
@@ -101,7 +101,7 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
    The words keep their room at the right; the bubble does not, so it ends as far from the card's right edge as the words start from its left (as the photo does) */
 .rep .you{box-sizing:border-box; width:fit-content; max-width:calc((100% + var(--extra, 0px)) * .86); margin:0 calc(var(--extra, 0px) * -1) var(--gap1) auto;
   padding:var(--bpy) var(--bpx); background:#F3F3F3; border-radius:var(--brd); font:400 var(--bfs)/var(--blh) var(--sf); color:var(--ink); text-align:left; white-space:pre-wrap; overflow-wrap:break-word}
-.rep{margin-top:var(--gap1); padding-right:var(--extra); font:400 var(--rsz)/var(--rlh, 27.9px) var(--sf); color:var(--ink)}
+.rep{margin-top:0; padding-right:var(--extra); font:400 var(--rsz)/var(--rlh, 27.9px) var(--sf); color:var(--ink)}
 .rep p{margin:0 0 var(--pmb)}
 .rep p.lead{font-size:calc(var(--rsz) * 1.11); line-height:1.4; margin-bottom:calc(var(--pmb) * 1.5)}
 .rep ul.pts{margin:0 0 var(--pmb); padding:0 0 0 var(--ulpl)}
@@ -120,7 +120,7 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .design-in .card{height:var(--ch)}
 .design-in .cb{flex:1 1 auto; min-height:0; display:flex; flex-direction:column}
 .design-in .cb h1{flex:none}
-.design-in .rep{--fz:22px; flex:1 1 auto; min-height:0; margin-top:0; padding-top:var(--gap1); padding-bottom:var(--padx); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; scrollbar-width:none;
+.design-in .rep{--fz:22px; flex:1 1 auto; min-height:0; margin-top:0; padding-top:0; padding-bottom:var(--padx); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; scrollbar-width:none;
   -webkit-mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.80) calc(var(--upband, 0px)*.72), rgba(0,0,0,1) var(--upband, 0px),
     rgba(0,0,0,1) calc(100% - var(--downband, 0px)), rgba(0,0,0,.80) calc(100% - var(--downband, 0px)*.72), rgba(0,0,0,.35) calc(100% - var(--downband, 0px)*.38), rgba(0,0,0,0) 100%);
   mask-image:linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,.35) calc(var(--upband, 0px)*.38), rgba(0,0,0,.80) calc(var(--upband, 0px)*.72), rgba(0,0,0,1) var(--upband, 0px),
