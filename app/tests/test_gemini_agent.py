@@ -15,8 +15,13 @@ one named constant.
              AGY_CLI_DISABLE_AUTO_UPDATE only; the start line is agy acp, with no Node
   commands   setup's agents command, the app's sign-in forms and facilitator _agents take the
              third answer when Gemini is on and refuse it when it is off
-  turn       a card on the stand-in gets "ECHO: ..." back, the session is put in auto, a permission
-             request with Allow and Deny is answered; a signed-out stand-in answers the card once
+  turn       a card on the stand-in gets "ECHO: ..." back, the session is put in agy's Default mode and
+             xhigh by its options, a permission request with Allow and Deny is answered; a signed-out
+             stand-in answers the card once, in the drafted sign-in words (kind "sign-in"); more words on
+             a card while agy works are answered after the first turn and never steer it; max effort is
+             set as xhigh; mode and effort are set again after a pick-up; a usage report over the
+             threshold makes the conversation due for a handoff (the client's own checks are in
+             test_gemini_conversation.py)
 
     python3 -B -m unittest tests/test_gemini_agent.py -v
 """
@@ -45,6 +50,7 @@ sys.path.insert(0, str(APP))
 sys.path.insert(0, str(APP / "agent_operator"))
 
 import acp  # noqa: E402
+import agent_names  # noqa: E402
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
@@ -678,8 +684,93 @@ class Turn(unittest.TestCase):
         self.assertEqual(self.board.card(card)["reply"], first)
         self.assertIsNone(self.entry(lane))
         self.assertFalse(self.board.card(card).get("agent"))
+        # the sign-in problem, in the drafted words and no others (cards.SIGNED_OUT)
+        self.assertEqual(first, cards.SIGNED_OUT % NAME)
+        self.assertNotIn("did not start", first)
         print("\nSIGNED-OUT reply: %r" % first)
         print("SIGNED-OUT starts tried by itself after the answer: %d" % (tries() - 1))
+
+    def test_a_refusal_for_want_of_a_sign_in_is_of_kind_sign_in_and_any_other_start_failure_is_stopped(self):
+        """lanes.Orchestrator._start_refusal: agy's "Authentication required" (-32000) is kind "sign-in" in the
+        drafted words, with no retry; an error with another code or other words is a program that did not start."""
+        orchestrator = object.__new__(lanes.Orchestrator)
+        orchestrator.agent = "gemini"
+        table = {"gemini": agents.KNOWN["gemini"]}
+        signed_out = acp.AcpError("the agent refused: Authentication required", code=-32000,
+                                  said="Authentication required")
+        refusal = orchestrator._start_refusal(table, signed_out)
+        self.assertEqual((refusal.kind, str(refusal)), ("sign-in", cards.SIGNED_OUT % NAME))
+        for other in (acp.AcpError("the agent refused: Internal error", code=-32603, said="Internal error"),
+                      acp.AcpError("the agent refused: Something else", code=-32000, said="Something else")):
+            refusal = orchestrator._start_refusal(table, other)
+            self.assertEqual(refusal.kind, "stopped")
+            self.assertTrue(str(refusal).startswith(cards.START_STOPPED % (NAME, "")))
+
+    # -- a conversation: the second message, the settings, a pick-up, the usage
+    def test_more_words_on_a_card_while_agy_works_are_answered_after_the_first_turn_and_never_steer_it(self):
+        """The person writes more on a card while agy is still working on it: both are answered, in order, and agy
+        is sent nothing while its turn runs (it would take that as a steer). The operator itself waits for the
+        turn's end before it sends the new words (the log says the reply was held back); the client's hold
+        (test_gemini_conversation.py) is what keeps any other path from steering agy."""
+        self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log), FAKE_AGY_SLOW="4")
+        lane = self.lane("held")
+        card = self.say(lane, "First", "first words")
+        self.assertTrue(until(lambda: len(self.lines(self.prompts)) >= 1, 40), self.notes[-6:])
+        self.board.say(card, "second words")
+        self.assertTrue(until(lambda: "ECHO: second words" in (self.board.card(card).get("reply") or ""), 60),
+                        (self.board.card(card).get("reply"), self.notes[-6:]))
+        self.assertEqual(self.logged("steered"), [], "agy took a prompt while its turn ran")
+        sent = [p["prompt"].splitlines()[-1] for p in self.lines(self.prompts)]
+        self.assertEqual(sent, ["first words", "second words"])
+
+    def test_max_effort_is_set_as_xhigh_because_agy_has_no_max(self):
+        entry = self.table["gemini"]
+        entry["effort"] = "max"
+        self.addCleanup(entry.__setitem__, "effort", "xhigh")
+        lane = self.lane("max")
+        card = self.say(lane, "Hello", "hello there")
+        self.assertEqual(self.reply_of(card, 40), "ECHO: hello there", self.notes[-6:])
+        changes = [(e["set"][0], e["set"][1]) for e in self.lines(self.settings)]
+        self.assertIn(("thought_level", "xhigh"), changes)
+        self.assertNotIn(("thought_level", "max"), changes)
+        self.assertEqual(self.lines(self.prompts)[-1]["thinking"], "xhigh")
+        self.assertTrue([n for n in self.notes if "offers no max effort, so it is set to xhigh (lane %s)" % lane in n])
+
+    def test_the_settings_are_made_again_after_a_pick_up_since_agy_comes_back_at_its_defaults(self):
+        sessions = self.root / ("sessions-%d.json" % self.n)
+        self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log),
+                     FAKE_ACP_SETTINGS=str(self.settings), FAKE_AGY_SESSIONS=str(sessions))
+        lane = self.lane("pickup")
+        card = self.say(lane, "Hello", "hello there")
+        self.assertEqual(self.reply_of(card, 40), "ECHO: hello there", self.notes[-6:])
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 15))
+        first = [(e["set"][0], e["set"][1]) for e in self.lines(self.settings)]
+        self.assertIn(("mode", "default"), first)
+        self.assertIn(("thought_level", "xhigh"), first)
+        self.lanes.stop(lane)           # the program ends, the conversation stays in agy
+        again = self.say(lane, "Again", "again words")
+        self.assertEqual(self.reply_of(again, 60), "ECHO: again words", self.notes[-6:])
+        picked = self.logged("picked_up")
+        self.assertEqual(len(picked), 1, (picked, self.notes[-6:]))
+        self.assertIn(picked[0]["how"], ("load", "resume"))
+        changes = [(e["set"][0], e["set"][1], e["by"]) for e in self.lines(self.settings)]
+        self.assertEqual(changes.count(("mode", "default", "option")), 2, changes)
+        self.assertEqual(changes.count(("thought_level", "xhigh", "option")), 2, changes)
+        self.assertEqual(self.lines(self.prompts)[-1]["thinking"], "xhigh")
+        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "default")
+
+    def test_a_usage_report_over_the_threshold_makes_the_conversation_due_for_a_handoff(self):
+        self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log), FAKE_AGY_USED="900000")
+        for patch in (mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", False),
+                      mock.patch.object(self.lanes, "handoff_percent", agent_names.HANDOFF_DEFAULT, create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        lane = self.lane("due")
+        card = self.say(lane, "Hello", "hello there")
+        self.assertEqual(self.reply_of(card, 40), "ECHO: hello there", self.notes[-6:])
+        self.assertTrue(until(lambda: ((self.entry(lane) or {}).get("handoff") or {}).get("stage") == "due", 15),
+                        (self.entry(lane), self.notes[-6:]))
+        self.assertEqual(self.entry(lane)["usage"], {"used": 900000, "size": 1048576})
 
 
 if __name__ == "__main__":

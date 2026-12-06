@@ -64,7 +64,8 @@ What it does is chosen with environment variables:
                            `agy --version` too)
   FAKE_ACP_LOG             append what it learned of the client, one JSON object per line:
                            {"permission": <outcome>}, {"cancel": true}, {"closed": id},
-                           {"authenticated": method}, {"picked_up": {"how", "sessionId", "cwd"}}
+                           {"authenticated": method}, {"picked_up": {"how", "sessionId", "cwd"}},
+                           {"client": clientInfo} for each initialize
   FAKE_ACP_CWD_LOG         append {"cwd": folder} for each session/new
   FAKE_ACP_PROMPTS         append each prompt's text to this file, as {"prompt": text, "mode",
                            "model", "thinking"}
@@ -263,6 +264,7 @@ def serve():
         if method is None:
             continue
         if method == "initialize":
+            log({"client": params.get("clientInfo")})
             reply(ident, {"protocolVersion": 1,
                           "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.20"},
                           "agentCapabilities": {"loadSession": True,
