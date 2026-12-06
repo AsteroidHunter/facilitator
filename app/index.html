@@ -16402,8 +16402,14 @@ addEventListener("resize", onViewportResize);
 // and the phone never send these, so they behave exactly as before)
 let appFullScreen = false;
 addEventListener("facilitator-window-fullscreen", () => { appFullScreen = true; });
-// leaving: refit at once, then keep following the shrinking size until it stops changing
-addEventListener("facilitator-window-windowed", () => { appFullScreen = false; if (FOCUS) fsSettleArm(); });
+// leaving: refit at once, then keep following the shrinking size until it stops changing. the
+// word also comes after each load in a plain window, which leaves nothing to follow, so only a
+// window that was full screen arms the settle and a height-only resize stays frozen after a load
+addEventListener("facilitator-window-windowed", () => {
+  const leaving = appFullScreen;
+  appFullScreen = false;
+  if (leaving && FOCUS) fsSettleArm();
+});
 // Leaving native macOS fullscreen does not fire fullscreenchange and leaves
 // document.fullscreenElement null, and it can return to a window of the SAME
 // width (only the height drops), so the width-keyed resize above would freeze

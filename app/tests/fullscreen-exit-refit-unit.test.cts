@@ -105,6 +105,14 @@ test("told windowed, or never told, a height-only resize stays frozen", () => {
   assert.equal(told.calls().length, base, "told windowed: frozen");
 });
 
+test("the windowed word after a load in a plain window arms nothing: a height-only resize stays frozen", () => {
+  const m = buildMachine();
+  m.fire("facilitator-window-windowed");
+  assert.equal(m.calls().length, 0, "no refit for a window that was never full screen");
+  m.setSize(1512, 865); m.fire("resize");
+  assert.equal(m.calls().length, 0, "a height-only resize right after the load is frozen, as before");
+});
+
 test("a width change still refits whatever the app said", () => {
   const m = buildMachine();
   m.setSize(1300, 949); m.fire("resize");
