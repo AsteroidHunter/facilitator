@@ -9,7 +9,10 @@ and tells any other caller so (operator_only).
 
 On the Mac every call carries the board's agent key, which the board keeps in
 data/agent.key, and inspect names data/agent.curl, the curl config the board
-writes beside it, for the runbook's curl lines.
+writes beside it, for the runbook's curl lines. The calls go over the board's
+private connection, the socket that curl config names (data/run/board.sock), when
+it names one, so a board that is down is never answered by a program that took its
+port; a config that names none sends them to the board's port, as before.
 
 On one of the person's servers, where the setup program (app/agent_operator/pair.py) put
 this skill in ~/.facilitator/skill with remote.json beside it, the board is on
@@ -21,11 +24,13 @@ newer."""
 
 import argparse
 import errno
+import http.client
 import json
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -56,6 +61,36 @@ OPERATOR_ONLY = ("Facilitator's operator starts each project's agent by itself a
 # no proxy, ever: a proxy named in this account's settings would be handed
 # the board's key with every call
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# the escapes curl's config file reads inside double quotes (the board writes the same six)
+CURL_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "v": "\v", "\\": "\\", '"': '"'}
+UNIX_LINE = re.compile(r'^\s*unix-socket\s*[=:]?\s*"((?:[^"\\]|\\.)*)"\s*$', re.MULTILINE)
+
+
+class UnixConnection(http.client.HTTPConnection):
+    """An HTTP connection that goes to a Unix socket instead of the address it names, which stays the request's Host."""
+
+    def __init__(self, path, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.unix_path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            self.sock.settimeout(self.timeout)
+        try:
+            self.sock.connect(self.unix_path)
+        except BaseException:
+            self.sock.close()
+            raise
+
+
+class UnixHandler(urllib.request.HTTPHandler):
+    def __init__(self, path):
+        super().__init__()
+        self.unix_path = path
+
+    def http_open(self, req):
+        return self.do_open(lambda host, **kwargs: UnixConnection(self.unix_path, host, **kwargs), req)
 
 
 def result(status, **fields):
@@ -128,13 +163,35 @@ def operator_agent():
     return os.environ.get(OPERATOR_AGENT) == "1"
 
 
+def named_socket():
+    """The path of the board's private connection, from the unix-socket line of
+    data/agent.curl, or None when the file or the line is missing or does not read."""
+    try:
+        found = UNIX_LINE.search(AGENT_CURL.read_text())
+    except (OSError, ValueError):
+        return None
+    if found is None:
+        return None
+    return re.sub(r"\\(.)", lambda m: CURL_ESCAPES.get(m.group(1), m.group(0)), found.group(1))
+
+
+def opener():
+    """How a call is sent: over the socket the key file names, when it names one,
+    else to the port. A named socket is never given up for the port."""
+    path = named_socket()
+    if path is None:
+        return OPENER
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), UnixHandler(path))
+
+
 def request(method, route, *, timeout=3, data=None):
-    """One call to the board's own port with its agent key, never through a
-    proxy, which would be handed the key. data is the body, as bytes."""
+    """One call to the board with its agent key, over its private connection when
+    the key file names one (else to its own port), never through a proxy, which
+    would be handed the key. data is the body, as bytes."""
     url = f"http://127.0.0.1:{port()}{route}"
     key = agent_key()
     headers = {"Authorization": "Bearer " + key} if key else {}
-    with OPENER.open(urllib.request.Request(url, data=data, method=method, headers=headers),
+    with opener().open(urllib.request.Request(url, data=data, method=method, headers=headers),
                      timeout=timeout) as response:
         return json.load(response)
 
@@ -162,14 +219,15 @@ def problem_fields(problem):
 def connection_status(problem):
     """Classify the transport cause, which urlopen usually wraps in URLError.
 
-    Only an explicit connection refusal means down; denied access and an
+    Only an explicit connection refusal, or a named private connection that is
+    gone, means down; denied access and an
     inconclusive failure say nothing about whether the board is running.
     """
     while isinstance(problem, urllib.error.URLError) and isinstance(problem.reason, BaseException):
         problem = problem.reason
     if isinstance(problem, PermissionError) or getattr(problem, "errno", None) in (errno.EPERM, errno.EACCES):
         return "permission_denied"
-    if getattr(problem, "errno", None) == errno.ECONNREFUSED:
+    if getattr(problem, "errno", None) in (errno.ECONNREFUSED, errno.ENOENT):
         return "down"
     return "connection_error"
 

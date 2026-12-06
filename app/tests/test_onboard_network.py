@@ -16,6 +16,7 @@ import json
 import shlex
 import socket
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -145,7 +146,8 @@ class LocalNetworkErrors(unittest.TestCase):
             sent.append(request)
             return Answer(b"{}")
 
-        with patch.object(onboard, "port", return_value=8877), patch.object(onboard.OPENER, "open", side_effect=opened):
+        with patch.object(onboard, "port", return_value=8877), patch.object(onboard, "named_socket", return_value=None), \
+                patch.object(onboard.OPENER, "open", side_effect=opened):
             onboard.request("GET", "/state")
         self.assertEqual(len(sent), 1)
         self.assertIsNone(sent[0].get_header("X-facilitator-nonce"))
@@ -169,6 +171,7 @@ class LocalNetworkErrors(unittest.TestCase):
             held = Path(folder) / "agent.key"
             held.write_text(key + "\n")
             with patch.object(onboard, "AGENT_KEY", held), patch.object(onboard, "port", return_value=8877), \
+                    patch.object(onboard, "named_socket", return_value=None), \
                     patch.object(onboard.OPENER, "open", side_effect=opened):
                 onboard.request("GET", "/state")
                 held.write_text("not a key\n")
@@ -178,6 +181,104 @@ class LocalNetworkErrors(unittest.TestCase):
         self.assertIsNone(sent[1].get_header("Authorization"))
         self.assertFalse(any(isinstance(h, urllib.request.ProxyHandler) and h.proxies
                              for h in onboard.OPENER.handlers))
+
+
+def serves_on(path, body=b'{"ok": true}'):
+    """A stand-in board on a Unix socket: answers every call with body, and keeps each request it was sent. (the
+    requests, the function that stops it)"""
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(path))
+    server.listen(5)
+    server.settimeout(0.2)
+    done, seen = threading.Event(), []
+
+    def serve():
+        while not done.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                seen.append(conn.recv(65536))
+                conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+        server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+
+    def stop():
+        done.set()
+        thread.join(2)
+    return seen, stop
+
+
+def too_long(path):
+    return len(str(path).encode()) > 100
+
+
+class PrivateConnection(unittest.TestCase):
+    """The helper follows the unix-socket line of the key file: the socket when it names one, never the port in its
+    place, the port when it names none."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="o-"))
+        self.addCleanup(__import__("shutil").rmtree, self.folder, True)
+        self.curl = self.folder / "agent.curl"
+        self.sock = self.folder / "b.sock"
+        patches = [patch.object(onboard, "AGENT_CURL", self.curl), patch.object(onboard, "port", return_value=8877),
+                   patch.object(onboard, "AGENT_KEY", self.folder / "agent.key")]
+        for each in patches:
+            each.start()
+            self.addCleanup(each.stop)
+        (self.folder / "agent.key").write_text("k" * 43 + "\n")
+
+    def names(self, path):
+        self.curl.write_text('header = "Authorization: Bearer %s"\nnoproxy = "*"\nunix-socket = %s\n'
+                             % ("k" * 43, '"' + str(path).replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t") + '"'))
+
+    def test_inspect_goes_over_the_socket_the_key_file_names(self):
+        if too_long(self.sock):
+            self.skipTest("TMPDIR is too long for a Unix socket's path")
+        seen, stop = serves_on(self.sock, json.dumps({"pwd": str(onboard.REPO), "pwds": {"demo": str(onboard.REPO)},
+                                                      "busy": {"demo": None}}).encode())
+        self.addCleanup(stop)
+        self.names(self.sock)
+        with patch.object(onboard.OPENER, "open", side_effect=AssertionError("the port's opener was used")):
+            state, problem = onboard.board()
+        self.assertIsNone(problem)
+        self.assertEqual(state["busy"], {"demo": None})
+        self.assertEqual(len(seen), 1)
+        head = seen[0].decode().lower()
+        self.assertIn("get /state ", head)
+        self.assertIn("host: 127.0.0.1:8877", head)
+        self.assertIn("authorization: bearer " + "k" * 43, head)
+
+    def test_a_named_socket_that_is_gone_is_down_and_the_port_is_never_tried(self):
+        self.names(self.sock)
+        with patch.object(onboard.OPENER, "open", side_effect=AssertionError("the port's opener was used")):
+            state, problem = onboard.board()
+        self.assertEqual((state, problem), (None, "down"))
+
+    def test_a_socket_the_sandbox_refuses_is_permission_denied(self):
+        self.names(self.sock)
+        with patch.object(onboard.socket.socket, "connect", side_effect=PermissionError(errno.EPERM, "denied")):
+            self.assertEqual(onboard.board(), (None, "permission_denied"))
+
+    def test_a_key_file_with_no_socket_line_keeps_the_port(self):
+        self.curl.write_text('header = "Authorization: Bearer %s"\nnoproxy = "*"\nconnect-to = "::127.0.0.1:8877"\n' % ("k" * 43))
+        self.assertIsNone(onboard.named_socket())
+        self.assertIs(onboard.opener(), onboard.OPENER)
+        self.curl.unlink()
+        self.assertIsNone(onboard.named_socket())
+        self.assertIs(onboard.opener(), onboard.OPENER)
+
+    def test_the_path_comes_back_as_the_board_wrote_it(self):
+        for path in ("/a b/c.sock", 'a"b', "a\\b", "a\tb", "x y\\z\"w\t"):
+            with self.subTest(path=path):
+                self.names(path)
+                self.assertEqual(onboard.named_socket(), path)
 
 
 class NoListen(unittest.TestCase):
