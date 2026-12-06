@@ -10815,7 +10815,11 @@ function turnSheet(el: Partial<CardParts>, turn: TurnRun, b: TurnBox | null){
     copy.scrollTop = lane.scrollTop;
   });
   for (const sent of opened) turnCut(sent);
-  Object.assign(turn, { sheet, page, region: parts.region, seat: seatCopy, stays: stays.length });
+  // the height each open picture's lane closes to as the glide takes it up (turnGo): the
+  // preview the real one was just cut to
+  const closing = opened.map((sent, i) => [lanes[i], sent.querySelector<HTMLElement>(".answclip")!.clientHeight] as [HTMLElement, number])
+    .filter(([copy]) => copy);
+  Object.assign(turn, { sheet, page, region: parts.region, seat: seatCopy, stays: stays.length, closing });
   el.turning = turn;
   turnsOn++;
   // a sheet never outlives its glide, whatever becomes of the pass that laid it
@@ -10853,11 +10857,19 @@ function turnGo(el: Partial<CardParts>, turn: TurnRun | "wait" | null){
     seat.style.overflow = "hidden";
     seat.querySelector(".sentsign")?.animate([{ opacity:1 }, { opacity:0 }],
       { duration:TURN_GLIDE_MS * .14, fill:"both" });
-    seat.animate([{ height:was + "px" }, { height:cut + "px" }],
-      { duration:TURN_GLIDE_MS * .2, delay:TURN_GLIDE_MS * .14, easing:TIK_EASE, fill:"both" });
-    for (const one of fresh)
-      one.animate([{ transform:"translate3d(0, " + lower + "px, 0)" }, { transform:"translate3d(0, 0, 0)" }],
-        { duration:TURN_GLIDE_MS * .2, delay:TURN_GLIDE_MS * .14, easing:TIK_EASE, fill:"both" });
+    const clock: KeyframeAnimationOptions = { duration:TURN_GLIDE_MS * .2, delay:TURN_GLIDE_MS * .14, easing:TIK_EASE, fill:"both" };
+    seat.animate([{ height:was + "px" }, { height:cut + "px" }], clock);
+    // a message pictured open closes on the same clock, its lane coming down to its
+    // preview, so its own foot rises over its words, never a cut through them
+    for (const [lane, to] of turn.closing || [])
+      if (typeof lane.animate === "function") lane.animate([{ height:lane.style.height }, { height:to + "px" }], clock);
+    // the new page comes up on its top, which moves on the page's own frames with the
+    // picture's foot. a transform runs ahead of a page running late, and brought the
+    // answer's first lines up under the foot of a tall picture
+    for (const one of fresh){
+      const at = parseFloat(one.style.top) || 0;
+      one.animate([{ top:(at + lower) + "px" }, { top:at + "px" }], clock);
+    }
   }
   turnSignShut(el, turn);
   // the sent bubbles are on their way to being the panel over the answer, which
