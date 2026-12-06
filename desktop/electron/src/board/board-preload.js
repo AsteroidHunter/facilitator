@@ -112,6 +112,11 @@ matchMedia(CLEAR).addEventListener("change", () => terminalGlass(last && { ...la
 ipcRenderer.on("facilitator-window-focus", (event, on) => {
   window.dispatchEvent(new Event(on === true ? "facilitator-window-focus" : "facilitator-window-blur"));
 });
+// and whether the window is in full screen (facilitator-window-fullscreen, true or false), so the board
+// refits as the window leaves it instead of half a second later: again two plain events with no data
+ipcRenderer.on("facilitator-window-fullscreen", (event, on) => {
+  window.dispatchEvent(new Event(on === true ? "facilitator-window-fullscreen" : "facilitator-window-windowed"));
+});
 ipcRenderer.on("facilitator-app-input", () => {
   window.dispatchEvent(new Event("facilitator-app-input"));
 });

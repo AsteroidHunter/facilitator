@@ -11195,6 +11195,7 @@ function fitStage(){
   seatPagePill();   // the stage's foot has moved, and the pill sits against it
   seatTicketBox();  // the window's height as fitted is settled, and the list stands at its share of it
   magicSync();      // and the card's magic box follows the card, or goes in the phone view
+  queueFatCaret();  // every refit moves the card, so the block cursor measures its spot again
 }
 
 // the ticket list's height and place: its top stands TICKET_BOX_HEAD of the window's
@@ -11334,10 +11335,19 @@ function onViewportResize(){
   const phone = MacPhoneView.portrait(innerWidth, innerHeight,
     contentBounds(LEFT_MID_REGIONS).right, phoneWanted);
   if (phone !== phoneWanted) { phoneWanted = phone; window.macPhoneHost?.request(phone); }
+  // the app told us this window is full screen: its leaving shrinks the height
+  // only, so refit at once instead of waiting for the half-second settle check
+  if (appFullScreen){ fitStage(); return; }
   if (lastFitW !== null && innerWidth === lastFitW) return;   // landscape height-only: freeze
   fitStage();
 }
 addEventListener("resize", onViewportResize);
+// the desktop app says when its window enters or leaves full screen (a browser
+// and the phone never send these, so they behave exactly as before)
+let appFullScreen = false;
+addEventListener("facilitator-window-fullscreen", () => { appFullScreen = true; });
+// leaving: refit at once, then keep following the shrinking size until it stops changing
+addEventListener("facilitator-window-windowed", () => { appFullScreen = false; if (FOCUS) fsSettleArm(); });
 // Leaving native macOS fullscreen does not fire fullscreenchange and leaves
 // document.fullscreenElement null, and it can return to a window of the SAME
 // width (only the height drops), so the width-keyed resize above would freeze
