@@ -1403,7 +1403,9 @@
    the glide is the page exactly as it was.
    the print is for a new answer with nothing to glide with: its blocks come in
    from the top, each rising --print-rise over --print-move from nothing, fifty
-   milliseconds apart and all of them under way by the ninth. a reader who asked
+   milliseconds apart and all of them under way by the ninth. they come on the
+   board's ease-out, not the gentle curve, which barely moves for its first fifth
+   and so left the card empty for a moment. a reader who asked
    for no motion gets neither: the script swaps the page as it always did */
 :root{--turn-glide:.56s; --print-move:.38s; --print-rise:6px}
 .turnsheet{position:absolute; left:0; right:0; top:0; z-index:1; overflow:hidden;
@@ -1431,7 +1433,7 @@
 @keyframes turnsign{45%, to{opacity:0}}
 .turnpage.gliding > .sentwrap > .sentsign{animation:turnsign var(--turn-glide) var(--gentle) both}
 @keyframes cardprint{from{opacity:0; transform:translate3d(0, var(--print-rise), 0)}}
-.printing > *{animation:cardprint var(--print-move) var(--gentle) backwards}
+.printing > *{animation:cardprint var(--print-move) cubic-bezier(.22,1,.36,1) backwards}
 .printing > :nth-child(2){animation-delay:50ms}
 .printing > :nth-child(3){animation-delay:100ms}
 .printing > :nth-child(4){animation-delay:150ms}

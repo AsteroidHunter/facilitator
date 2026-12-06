@@ -2214,6 +2214,40 @@ test("a new answer turns the page in one motion: it rides up under the sent mess
   assert.equal(run("TURN_GLIDE_MS"), 560);
 });
 
+test("the new page comes up from its lowered place on the clock the old messages' picture loses its foot on", () => {
+  const { context, run } = sandbox();
+  context.boxBand = () => 64;
+  const el = turningCard(context);
+  const turn = context.turnBegin(el, NEXT);
+  // the seat's picture stands taller than the new panel (the agent's sign was
+  // under the messages), so the new page starts lower by the difference
+  const seat = animated(turn.seat!);
+  el.reply.dataset.raw = "The invented new answer.";
+  el.reply.innerHTML = markdown.render(el.reply.dataset.raw);
+  context.syncSent(el, context.sentBatch([]));
+  el.answwrap.rect = { top: 120, bottom: 200 };
+  context.syncAnswered(el, context.liveAnswered(NEXT));
+  // the pictures of the new page are made from its parts: give each copy an
+  // animate of its own, which the stand-in nodes do not have
+  for (const node of [el.replyview, el.answwrap, el.reply, el.answ].filter(Boolean)) {
+    const copy = node!.cloneNode.bind(node);
+    node!.cloneNode = deep => animated(copy(deep));
+  }
+  context.turnGo(el, turn);
+  const glide = run("TURN_GLIDE_MS");
+  const shrink = seat.animations!.find(one => one.keys.some(key => "height" in key));
+  assert.ok(shrink, "the seat's picture does not lose its foot");
+  const lowered = [...turn.page!.children].flatMap(node => (node as AnsweredPanelElement).animations || []);
+  assert.ok(lowered.length, "the new page's pictures are not lowered");
+  for (const one of lowered) {
+    assert.equal(one.options.duration, shrink.options.duration, "the new page does not come up as long as the picture loses its foot");
+    assert.equal(one.options.delay, shrink.options.delay, "the new page does not start with the picture losing its foot");
+    assert.ok(one.options.duration < glide, "the new page still comes up over the whole glide");
+  }
+  assert.equal(shrink.options.duration, glide * 0.2);
+  assert.equal(shrink.options.delay, glide * 0.14);
+});
+
 test("a glide that never ends is landed by its timer, and a new page with no panel is only printed", () => {
   const { context, ring } = sandbox();
   const el = turningCard(context);
@@ -2465,7 +2499,7 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   assert.match(rule(TOKENS, ".answered.arrive, .answmsg.arrive"), /animation:answarrive var\(--answ-come\) var\(--sent-ease\)/);
   assert.match(rule(TOKENS, ".turnpage.gliding"), /transition:transform var\(--turn-glide\) var\(--gentle\)/);
   assert.match(rule(TOKENS, ".turnpage"), /will-change:transform/, "the picture is not on a layer of its own");
-  assert.match(rule(TOKENS, ".printing > *"), /animation:cardprint var\(--print-move\) var\(--gentle\) backwards/);
+  assert.match(rule(TOKENS, ".printing > *"), /animation:cardprint var\(--print-move\) cubic-bezier\(\.22,1,\.36,1\) backwards/);
   assert.match(TOKENS, /:root\{--turn-glide:\.56s; --print-move:\.38s; --print-rise:6px\}/);
   // what a run moves is on a layer of its own only while the run is on
   assert.match(part, /\.answered\.motion \.answstack, \.answered\.motion \.answfoot,\n\.replyview:has\(> \.answwrap \.answered\.motion\) > \.reply\{will-change:transform\}/,
