@@ -438,11 +438,19 @@ class Gate(unittest.TestCase):
                 self.assertTrue(self.reached("GET", "/uploads/" + name, "box=m6&download=1", key=self.demo))
         # a card of another project of the same server, of another server, the Mac's, the facilitator lane's,
         # one that is not on the board, none, or two
+        # one, two or none: each refusal says how to ask, with the card's id, never only that the key is for
+        # another project, which an agent took for "a server cannot open the person's pictures"
         before = len(self.routes.scopes)
         for query in ("box=m2", "box=m3", "box=m4", "box=m5", "box=nope", "box=", "", "project=demo", "box=m1&box=m6",
                       "box=m1&box=m2", "box=m2&box=m1", "project=demo&box=m2"):
             with self.subTest(query=query):
-                self.assertEqual(call(self.gate, "GET", "/uploads/x.png", query, key=self.demo)[0], 403, query)
+                self.assertEqual(call(self.gate, "GET", "/uploads/x.png", query, key=self.demo),
+                                 (403, {"error": "an attachment opens through the card whose message names it: ask "
+                                                 "again with that card's id, as /uploads/NAME?box=ID, ID being a card "
+                                                 "of your own project"}), query)
+        # a card's route keeps its own words
+        self.assertEqual(call(self.gate, "POST", "/reply", "box=m2", key=self.demo),
+                         (403, {"error": "this key is for another project"}))
         self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1")[0], 401)
         self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1", key="wrong")[0], 401)
         self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1", key=self.server_key)[0], 401)
