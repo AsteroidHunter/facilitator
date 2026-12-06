@@ -73,6 +73,12 @@ test("a click that does not say what made it is a finger's when a finger was jus
   pen.fire({ type: "pointerup", pointerType: "pen", timeStamp: 1000 });
   pen.fire({ type: "click", timeStamp: 1300, ctrlKey: true });
   assert.deepEqual(pen.opened, ["m12"]);
+  // a click that names the mouse just after a finger was let go is still the finger's
+  const named = page();
+  named.fire({ type: "pointerup", pointerType: "touch", timeStamp: 1000 });
+  named.fire({ type: "click", pointerType: "mouse", timeStamp: 1030, ctrlKey: true });
+  assert.deepEqual(named.opened, ["m12"], "the lift says what made the click");
+  assert.equal(named.told[0][1].finger, true);
   // long after the finger was let go, a click with a key held is not the finger's
   const late = page();
   late.fire({ type: "pointerup", pointerType: "touch", timeStamp: 1000 });

@@ -558,8 +558,8 @@ function cardLinkPicker(ta, id){
   ta.addEventListener("click", look);
   ta.addEventListener("blur", () => { if (cardLinkShown && cardLinkShown.ta === ta) cardLinkClose(); });
 }
-// how long after a pointer is let go the click it makes may come, for a click that does not
-// say which pointer made it: a phone's click comes at once, or after its wait for a second tap
+// how long after a pointer is let go the click it makes may come: a phone's click comes at
+// once, or after its wait for a second tap
 const CARD_LINK_LIFT_MS = 1000;
 // the keys while the list stands, and the click on a title in a message. both are heard on the
 // window before the page's own handlers, since the page gives these same keys other work
@@ -578,7 +578,9 @@ function installCardLinks(win){
     } else return;
     e.preventDefault(); e.stopImmediatePropagation();
   }, true);
-  // the kind of pointer the last press was let go of, for a click that does not say (Safari's)
+  // the kind of pointer the last press was let go of. a click comes just after its own pointer is
+  // let go, so that kind is the click's; a click's own pointerType is only for a click with no
+  // lift before it, since Safari's click may name no pointer, or not the finger that made it
   let liftKind = "", liftAt = -Infinity;
   win.addEventListener("pointerup", e => {
     liftKind = e.pointerType; liftAt = e.timeStamp;
@@ -587,7 +589,7 @@ function installCardLinks(win){
     const link = e.target?.closest?.(".cardlink");
     const id = link?.dataset.card;
     if (!link || !id || e.button) return;
-    const kind = e.pointerType || (e.timeStamp - liftAt <= CARD_LINK_LIFT_MS ? liftKind : "");
+    const kind = (e.timeStamp - liftAt <= CARD_LINK_LIFT_MS ? liftKind : "") || e.pointerType;
     const finger = kind === "touch" || kind === "pen";
     const held = [e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift", e.altKey && "alt"].filter(key => !!key);
     const keys = held.length > 1 ? "several" : held[0] || "";
