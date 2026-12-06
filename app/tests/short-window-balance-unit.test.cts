@@ -52,6 +52,7 @@ function machine(balanced: boolean): Fitter {
     function getPane(){ return 0; }
     function applyRespNav(){} function seatPagePill(){} function magicSync(){}
     function liftTicketSeat(){} function seatTicketBox(){}   // the ticket list's seat has its own test (date-line-and-list-seat)
+    function queueFatCaret(){}   // the block cursor's measure after each fit has its own test (fullscreen-exit-refit-unit)
   `;
   const tail = `
     return (w, h, all, mainBox, right) => {
