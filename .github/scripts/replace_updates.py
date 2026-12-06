@@ -20,6 +20,15 @@ place:
      into its name at once, then downloaded under that name and compared again;
   3. only after every zip is in place and checked, each feed the same way.
 
+GitHub keeps the answer a download address gave and gives it again for a while,
+whatever happens to the file: a 404 for about a minute, a file's link for about
+two. An address asked for before its file existed (the look below for a file a
+stopped run already put in place) goes on answering 404 for up to a minute
+after the file is renamed into it, and a replaced file's address can go on
+sending the old file's link for up to two. So each comparison asks the public
+address again for up to five minutes, and passes only when the address
+installed apps read serves the build's bytes.
+
 Any failure stops there and leaves the feeds as they were. Running it again
 with the same files from any halfway state finishes the swap: a file whose public
 address already serves the build's bytes is skipped, a temporary file left by a
@@ -42,8 +51,10 @@ import urllib.request
 from pathlib import Path
 
 UPDATE_TAG = "updates"
-FETCH_TRIES = 8
-FETCH_WAIT = 5
+# GitHub gives a download address's last answer again for up to two minutes (above):
+# asked 21 times, 15 seconds apart, an address has five minutes to serve the file
+FETCH_TRIES = 21
+FETCH_WAIT = 15
 RENAME_TRIES = 3
 RENAME_WAIT = 3
 
@@ -222,7 +233,8 @@ def check(hub, repo, name, want, sleep):
                 return
             problem = "its bytes differ from the build's"
         except Exception as error:      # a 404 while the address settles, or a dropped connection
-            problem = f"it could not be downloaded ({type(error).__name__})"
+            code = getattr(error, "code", None)
+            problem = f"it could not be downloaded ({type(error).__name__}{f' {code}' if code else ''})"
         if attempt + 1 < FETCH_TRIES:
             sleep(FETCH_WAIT)
     raise Stop(f"{name} on the release is not what the build made: {problem}")
