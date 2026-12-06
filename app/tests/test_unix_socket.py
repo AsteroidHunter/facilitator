@@ -1,23 +1,30 @@
-"""The board's optional Unix socket (step 9.2 of the distributed board plan), on the Mac, on copy boards only.
+"""The board's private connection, a Unix socket (step 9.2 of the distributed board plan, and the Mac's own use of it).
 
-run.config.json's "unix_socket": true makes the board listen on data/run/board.sock as well as on its ports, in a folder only the
-account that owns the board can enter. It is off unless the setting says a plain true.
+The board listens on data/run/board.sock as well as on its ports, in a folder only the account that owns the board can enter.
+It is on for every board the app or the command starts, made when it can; run.config.json's "unix_socket" says a plain true to
+demand it (a board that cannot make it stays down) or false to leave it off, and a copy board has it off unless the file
+says true.
 
   module      the folder (mode 0700, taken back to it when wider, refused when it is a link, a file or another account's) and the
               socket (mode 0600); a socket left by a killed board is replaced, a live one, a file that is not a socket and a path
               too long for a socket's name are refused; close removes the file only if it is still the one this listener made
+  policy      server.py's rule for when a start makes it, what a start that cannot make it does (runs on its ports and says why,
+              or, when it was demanded, stays down), and the key file's text with its path quoted for curl
   off         a copy board with no setting, a false one or a typo makes no run folder and no socket, and answers as before
   on          a copy board with the setting: the folder and the file, their modes, the answers over the socket the same as over the
               port (readings, a same-origin page's write, the same refusals), the board's own key checks kept with its lock on,
               the file gone when the board stops, a stale file from a kill replaced at the next start, and a board that cannot
-              have the socket staying down and saying why
+              have the socket staying down and saying why; the key file names the socket and never the port; and an agent's
+              curl while the board is stopped or killed sends nothing to a program that took the port
 
-Nothing leaves this Mac and nothing listens on a network: a Unix socket is a file in the copy board's own folder.
+Nothing leaves this Mac and nothing listens on a network: a Unix socket is a file in the copy board's own folder. The classes that
+bind a socket need a TMPDIR short enough for a socket's path (about 100 bytes) and skip with a plain reason when it is not.
 
-    python3 -m unittest tests/test_unix_socket.py
+    TMPDIR=<a short folder> python3 -m unittest tests/test_unix_socket.py
 """
 
 import http.client
+import importlib.util
 import json
 import os
 import shutil
@@ -27,21 +34,40 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 import unix_socket  # noqa: E402
-from scratch_board import ScratchBoard, WindowBoard, until  # noqa: E402
+from scratch_board import ScratchBoard, WindowBoard, free_pair, until  # noqa: E402
+from test_onboard_network import onboard, serves_on  # noqa: E402  (the skill's helper; a stand-in board on a Unix socket)
 
 SCRATCH = Path(tempfile.mkdtemp(prefix="us-")).resolve()
+# the deepest socket path a class here binds is a scratch board's, SCRATCH/lock-NN/board/data/run/board.sock: a TMPDIR too
+# long for it (a worker's job folder is) skips those classes with a plain reason instead of failing them
+ROOM = len(os.fsencode(SCRATCH / "lock-99" / "board" / "data" / "run" / "board.sock")) <= unix_socket.PATH_LIMIT
+needs_room = unittest.skipUnless(ROOM, "TMPDIR is too long for a Unix socket's path")
+needs_curl = unittest.skipUnless(shutil.which("curl"), "curl is not installed")
 
 
 def tearDownModule():
     shutil.rmtree(SCRATCH, ignore_errors=True)
+
+
+def load_server():
+    """server.py loaded as a module, as test_startup_sound.py loads it, with its log in the scratch folder."""
+    spec = importlib.util.spec_from_file_location("facilitator_server_unix_socket_test", HERE.parent / "server.py")
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(os.environ, {"FACILITATOR_LOG_DIR": str(SCRATCH / "server-logs")}):
+        spec.loader.exec_module(module)
+    return module
 
 
 def mode(path):
@@ -77,6 +103,82 @@ def over_socket(path, method, route, body=None, headers=None):
         conn.close()
 
 
+def curl(key_file, port, method, route, body=None):
+    """An agent's curl as the runbook writes the line: -K the board's key file, the address on the board's port, nothing else
+    that says where to go. (exit code, HTTP status or None when nothing answered, the body, what curl said on stderr)"""
+    args = ["curl", "-q", "-sS", "--max-time", "20", "-K", str(key_file), "-w", "\n%{http_code}", "-X", method]
+    if body is not None:
+        args += ["--data-binary", "@-"]
+    done = subprocess.run(args + ["http://127.0.0.1:%d%s" % (port, route)], input=body, capture_output=True, text=True)
+    text, _, status = done.stdout.rpartition("\n")
+    return done.returncode, (int(status) or None) if status.isdigit() else None, text, done.stderr
+
+
+def kill(board):
+    """The board ended the way a crash ends it: no stop, so no cleanup."""
+    board.proc.send_signal(signal.SIGKILL)
+    board.proc.wait()
+    board.proc.stderr.close()
+    board.proc = None
+
+
+class StandIn:
+    """A program of another account that takes a TCP port: it answers nothing and counts every connection made to it and
+    every byte sent. It waits for the port to be free when the board has not quite let go of it."""
+
+    def __init__(self, port):
+        self.connections, self.received = 0, b""
+        self.server = socket.socket()
+        self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ends = time.monotonic() + 10
+        while True:
+            try:
+                self.server.bind(("127.0.0.1", port))
+                break
+            except OSError:
+                if time.monotonic() > ends:
+                    raise
+                time.sleep(0.1)
+        self.server.listen(16)
+        self.server.settimeout(0.1)
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while not self.done.is_set():
+            self.take()
+
+    def take(self):
+        try:
+            conn, _ = self.server.accept()
+        except (socket.timeout, BlockingIOError):
+            return False
+        except OSError:
+            self.done.set()
+            return False
+        self.connections += 1
+        with conn:
+            conn.settimeout(0.2)
+            try:
+                self.received += conn.recv(65536)
+            except OSError:
+                pass
+        return True
+
+    def close(self):
+        """Let go of the port, after counting any connection still waiting to be taken."""
+        if self.server.fileno() < 0:
+            return
+        self.done.set()
+        self.thread.join(5)
+        self.server.settimeout(0)
+        while self.take():
+            pass
+        self.server.close()
+
+
+@needs_room
 class Module(unittest.TestCase):
     def setUp(self):
         self.data = Path(tempfile.mkdtemp(prefix="m-", dir=SCRATCH))
@@ -190,6 +292,8 @@ class Off(unittest.TestCase):
             self.check({"unix_socket": value})
 
 
+@needs_room
+@needs_curl
 class On(unittest.TestCase):
     def board(self, cls=ScratchBoard, name="on", config=None, pre=None):
         board = cls(SCRATCH / (name + "-" + str(len(os.listdir(SCRATCH)))))
@@ -202,6 +306,12 @@ class On(unittest.TestCase):
 
     def sock_path(self, board):
         return str(board.data / "run" / "board.sock")
+
+    def locked_board(self, name):
+        """The board as the app starts it, with its lock on, so that a call is answered only when it carries the key."""
+        board = self.board(WindowBoard, name)
+        board.extra_env["FACILITATOR_TEST_LOCK"] = "1"
+        return board
 
     def test_the_folder_and_the_file_are_the_accounts_alone(self):
         board = self.board()
@@ -245,8 +355,7 @@ class On(unittest.TestCase):
         self.assertNotEqual(status, 200)
 
     def test_the_boards_own_key_checks_are_kept_with_its_lock_on(self):
-        board = self.board(WindowBoard, "lock")
-        board.extra_env["FACILITATOR_TEST_LOCK"] = "1"
+        board = self.locked_board("lock")
         board.start()
         path = self.sock_path(board)
         over_port = board.call("GET", "/state", headers={})
@@ -271,10 +380,7 @@ class On(unittest.TestCase):
         board = self.board()
         board.start()
         path = self.sock_path(board)
-        board.proc.send_signal(signal.SIGKILL)
-        board.proc.wait()
-        board.proc.stderr.close()
-        board.proc = None
+        kill(board)
         self.assertTrue(os.path.lexists(path), "a killed board cannot have removed it")
         board.start()
         self.assertEqual(over_socket(path, "GET", "/state")[0], 200)
@@ -296,6 +402,232 @@ class On(unittest.TestCase):
         # and the ports were let go: nothing is left listening
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", board.port))
+
+
+    def card_in(self, board):
+        """A project and a card to reply to, made as the board's page makes them."""
+        folder = board.home / "demo"
+        folder.mkdir()
+        return board.new_card(board.add_project("demo", folder), "a card to reply to")
+
+    def helper_says(self, board):
+        """What the skill's helper makes of the board, run as an agent started in the board's folder runs it."""
+        with mock.patch.multiple(onboard, AGENT_CURL=board.data / "agent.curl", AGENT_KEY=board.key_file), \
+                mock.patch.object(onboard, "port", return_value=board.port):
+            return onboard.board()
+
+    def test_the_start_says_it_made_the_socket_and_names_no_path(self):
+        board = self.board()
+        board.start()
+        text = "".join(file.read_text() for file in sorted(board.logs.glob("server-*.log")))
+        said = [e for e in (json.loads(line) for line in text.splitlines() if line) if e.get("kind") == "unixsocket"]
+        self.assertEqual([e.get("outcome") for e in said], [None], "the start did not say, once, that it made the socket")
+        self.assertTrue(self.sock_path(board) not in text, "a line of the log names the socket's path")
+
+    def test_the_key_file_names_the_socket_and_not_the_port(self):
+        board = self.locked_board("key")
+        board.start()
+        key_file = board.data / "agent.curl"
+        lines = key_file.read_text().splitlines()
+        self.assertEqual(len([line for line in lines if line.startswith("unix-socket")]), 1)
+        self.assertFalse([line for line in lines if line.startswith("connect-to")], "the port is named beside the socket")
+        with mock.patch.object(onboard, "AGENT_CURL", key_file):
+            self.assertEqual(onboard.named_socket(), self.sock_path(board))
+        # the lock is on, so an answer means the key was sent; the call went over the socket and the board took it as its own
+        code, status, _, said = curl(key_file, board.port, "GET", "/state")
+        self.assertEqual((code, status), (0, 200), said)
+        # an address naming another port goes to the same socket, where the board refuses the host as it would on its own
+        # port, and nothing listening on that port is ever connected to
+        other = free_pair()
+        watching = StandIn(other)
+        self.addCleanup(watching.close)
+        code, status, _, said = curl(key_file, other, "GET", "/state")
+        self.assertEqual((code, status), (0, 403), said)
+        watching.close()
+        self.assertEqual((watching.connections, len(watching.received)), (0, 0), "a call reached the other port")
+
+    def goes_nowhere_while_the_board_is_down(self, board, card):
+        """Whatever has taken the board's port sees nothing of an agent's call: curl cannot connect (exit 7), the helper
+        says the board is down, and the program on the port is never connected to. Then the board starts again, and the
+        same call goes through and lands on the card."""
+        key_file = board.data / "agent.curl"
+        standin = StandIn(board.port)
+        self.addCleanup(standin.close)
+        code, status, _, said = curl(key_file, board.port, "POST", "/reply?box=" + card, "words an agent would lose")
+        self.assertEqual((code, status), (7, None), said)
+        self.assertEqual(self.helper_says(board), (None, "down"))
+        standin.close()
+        self.assertEqual((standin.connections, len(standin.received)), (0, 0), "the call reached the port")
+        board.start()
+        code, status, _, said = curl(key_file, board.port, "POST", "/reply?box=" + card, "words after the start")
+        self.assertEqual((code, status), (0, 200), said)
+        on_the_card = json.dumps(board.card(card))
+        self.assertIn("words after the start", on_the_card)
+        self.assertNotIn("words an agent would lose", on_the_card)
+        self.assertEqual(self.helper_says(board)[1], "different_board", "the helper did not reach the restarted board")
+
+    def test_an_agents_curl_during_a_stop_sends_nothing(self):
+        board = self.locked_board("stop")
+        board.start()
+        card = self.card_in(board)
+        code, status, _, said = curl(board.data / "agent.curl", board.port, "POST", "/reply?box=" + card, "words before the stop")
+        self.assertEqual((code, status), (0, 200), said)
+        board.stop()       # SIGTERM, as an update stops it
+        self.assertFalse(os.path.lexists(self.sock_path(board)))
+        self.goes_nowhere_while_the_board_is_down(board, card)
+
+    def test_after_a_kill_a_call_is_refused_and_the_port_gets_nothing(self):
+        board = self.locked_board("kill")
+        board.start()
+        card = self.card_in(board)
+        kill(board)
+        self.assertTrue(os.path.lexists(self.sock_path(board)), "a killed board cannot have removed it")
+        self.goes_nowhere_while_the_board_is_down(board, card)
+        self.assertTrue(stat.S_ISSOCK(os.lstat(self.sock_path(board)).st_mode))
+
+
+class Policy(unittest.TestCase):
+    """What server.py decides: when a start makes the socket, what a start that cannot make it does, and how the key file
+    names it for curl."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.S = load_server()
+
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp(prefix="p-", dir=SCRATCH))
+        self.addCleanup(shutil.rmtree, self.data, True)
+        self.env = mock.patch.dict(os.environ)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        os.environ.pop("FACILITATOR_TEST_PORT", None)
+        self.where = mock.patch.object(self.S, "DATA", self.data)
+        self.where.start()
+        self.addCleanup(self.where.stop)
+
+    def config(self, text):
+        (self.data / "run.config.json").write_text(text)
+
+    def copy_board(self, is_one=True):
+        if is_one:
+            os.environ["FACILITATOR_TEST_PORT"] = "8000"
+        else:
+            os.environ.pop("FACILITATOR_TEST_PORT", None)
+
+    def test_the_rule_for_making_the_socket(self):
+        what = self.S._configured_unix_socket
+        # (what run.config.json holds, the answer for a board the app or the command starts, the answer for a copy board):
+        # a plain true demands it of every board, false leaves it off for every board, and anything else, no file or one
+        # that does not read is wanted by a real board and off for a copy
+        rows = [('{"unix_socket": true}', "required", "required"), ('{"unix_socket": false}', None, None),
+                (None, "wanted", None), ("{", "wanted", None), ("[]", "wanted", None), ("{}", "wanted", None),
+                ('{"unix_socket": "true"}', "wanted", None), ('{"unix_socket": 1}', "wanted", None),
+                ('{"unix_socket": null}', "wanted", None), ('{"unix_sockets": true}', "wanted", None)]
+        for text, real, copy in rows:
+            (self.data / "run.config.json").unlink(missing_ok=True)
+            if text is not None:
+                self.config(text)
+            for is_copy, expected in ((False, real), (True, copy)):
+                with self.subTest(file=text, copy_board=is_copy):
+                    self.copy_board(is_copy)
+                    self.assertEqual(what(), expected)
+        # a system with no Unix sockets, and a program without the module, make none, whatever the file says
+        self.config('{"unix_socket": true}')
+        self.copy_board(False)
+        with mock.patch.object(self.S, "socket", types.SimpleNamespace()):
+            self.assertIsNone(what())
+        with mock.patch.object(self.S, "unix_socket", None):
+            self.assertIsNone(what())
+
+    def too_deep(self):
+        """A data folder whose socket path no socket can have, made on disk so that nothing is left to chance."""
+        deep = self.data
+        while len(os.fsencode(unix_socket.path_in(deep))) <= unix_socket.PATH_LIMIT:
+            deep = deep / ("d" * 20)
+        deep.mkdir(parents=True)
+        return deep
+
+    def start_with(self, deep, config, copy=False):
+        """_make_private_connection with a data folder too deep for the socket: (what it returned, its warnings, its errors,
+        the two ports it was given)."""
+        self.copy_board(copy)
+        (deep / "run.config.json").write_text(config)
+        said = {"warning": [], "error": []}
+        ports = mock.Mock(), mock.Mock()
+        with mock.patch.object(self.S, "DATA", deep), \
+                mock.patch.object(self.S, "_warning", lambda kind, box="", /, **fields: said["warning"].append((kind, fields))), \
+                mock.patch.object(self.S, "_error", lambda kind, box="", /, **fields: said["error"].append((kind, fields))):
+            try:
+                made = self.S._make_private_connection(*ports)
+            except SystemExit as stopped:
+                made = stopped
+        return made, said["warning"], said["error"], ports
+
+    def test_a_board_that_wants_the_socket_and_cannot_have_it_runs_on_its_ports(self):
+        deep = self.too_deep()
+        made, warned, errored, ports = self.start_with(deep, "{}")
+        self.assertIsNone(made)
+        self.assertEqual([(kind, fields.get("outcome")) for kind, fields in warned], [("unixsocket", "off")])
+        self.assertIn("longer than", warned[0][1]["reason"])
+        self.assertEqual(errored, [])
+        for port in ports:
+            port.close.assert_not_called()
+        self.assertFalse((deep / "run").exists(), "a folder was made for a socket that cannot be")
+        # the key file then names the port, as it always did
+        text = self.S._agent_curl("k" * 43, None)
+        self.assertIn('connect-to = "::127.0.0.1:%d"\n' % self.S.PORT, text)
+        self.assertNotIn("unix-socket", text)
+
+    def test_a_board_that_requires_the_socket_and_cannot_have_it_stays_down(self):
+        deep = self.too_deep()
+        stopped, warned, errored, ports = self.start_with(deep, '{"unix_socket": true}')
+        self.assertIsInstance(stopped, SystemExit)
+        self.assertEqual(stopped.code, 1)
+        self.assertEqual([kind for kind, _ in errored], ["bindfail"])
+        self.assertIn("Unix socket", errored[0][1]["reason"])
+        self.assertEqual(warned, [])
+        for port in ports:
+            port.close.assert_called_once()
+        self.assertFalse((deep / "run").exists())
+
+    def test_a_board_without_the_module_says_so_unless_it_is_a_copy(self):
+        deep = self.data
+        with mock.patch.object(self.S, "unix_socket", None):
+            made, warned, errored, _ = self.start_with(deep, "{}")
+            self.assertEqual((made, errored), (None, []))
+            self.assertEqual([(kind, fields.get("outcome"), fields.get("reason")) for kind, fields in warned],
+                             [("unixsocket", "off", "the module is missing")])
+            self.assertEqual(self.start_with(deep, "{}", copy=True)[:3], (None, [], []))
+            # no Unix sockets on this system: nothing to say about a module that is not used
+            with mock.patch.object(self.S, "socket", types.SimpleNamespace()):
+                self.assertEqual(self.start_with(deep, "{}")[:3], (None, [], []))
+
+    @needs_room
+    def test_the_key_file_quotes_awkward_paths(self):
+        awkward = ["/a b/c.sock", 'a"b', "a\\b", "a\tb", "a\vb", "a\nb", "a\rb", "x y\\z\"w\t", "plain.sock"]
+        key_file = self.data / "agent.curl"
+        for path in awkward:
+            with self.subTest(path=path):
+                self.assertEqual(self.S._curl_quoted(path).count("\n"), 0, "a new line stayed in the quoted path")
+                key_file.write_text(self.S._agent_curl("k" * 43, path))
+                with mock.patch.object(onboard, "AGENT_CURL", key_file):
+                    self.assertEqual(onboard.named_socket(), path)
+        # curl reaches a socket named a b\c"d.sock through a key file the board's own writer made
+        name = 'a b\\c"d.sock'
+        here = os.getcwd()
+        try:
+            os.chdir(self.data)       # bound by its short name, since a scratch path may be near a socket name's limit
+            seen, stop = serves_on(name)
+        finally:
+            os.chdir(here)
+        self.addCleanup(stop)
+        key_file.write_text(self.S._agent_curl("k" * 43, str(self.data / name)))
+        code, status, _, said = curl(key_file, 1, "GET", "/state")
+        self.assertEqual((code, status), (0, 200), said)
+        self.assertEqual(len(seen), 1)
+        head = seen[0].decode().lower()
+        self.assertIn("host: 127.0.0.1:1", head)
+        self.assertTrue(("authorization: bearer " + "k" * 43) in head, "the key was not sent")
 
 
 if __name__ == "__main__":

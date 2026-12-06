@@ -192,7 +192,7 @@ def request(method, route, *, timeout=3, data=None):
     key = agent_key()
     headers = {"Authorization": "Bearer " + key} if key else {}
     with opener().open(urllib.request.Request(url, data=data, method=method, headers=headers),
-                     timeout=timeout) as response:
+                       timeout=timeout) as response:
         return json.load(response)
 
 
@@ -220,8 +220,8 @@ def connection_status(problem):
     """Classify the transport cause, which urlopen usually wraps in URLError.
 
     Only an explicit connection refusal, or a named private connection that is
-    gone, means down; denied access and an
-    inconclusive failure say nothing about whether the board is running.
+    gone, means down; denied access and an inconclusive failure say nothing
+    about whether the board is running.
     """
     while isinstance(problem, urllib.error.URLError) and isinstance(problem.reason, BaseException):
         problem = problem.reason

@@ -14,6 +14,7 @@ import importlib.util
 import io
 import json
 import shlex
+import shutil
 import socket
 import tempfile
 import threading
@@ -224,7 +225,7 @@ class PrivateConnection(unittest.TestCase):
 
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp(prefix="o-"))
-        self.addCleanup(__import__("shutil").rmtree, self.folder, True)
+        self.addCleanup(shutil.rmtree, self.folder, True)
         self.curl = self.folder / "agent.curl"
         self.sock = self.folder / "b.sock"
         patches = [patch.object(onboard, "AGENT_CURL", self.curl), patch.object(onboard, "port", return_value=8877),
@@ -256,6 +257,8 @@ class PrivateConnection(unittest.TestCase):
         self.assertIn("authorization: bearer " + "k" * 43, head)
 
     def test_a_named_socket_that_is_gone_is_down_and_the_port_is_never_tried(self):
+        if too_long(self.sock):
+            self.skipTest("TMPDIR is too long for a Unix socket's path")
         self.names(self.sock)
         with patch.object(onboard.OPENER, "open", side_effect=AssertionError("the port's opener was used")):
             state, problem = onboard.board()
