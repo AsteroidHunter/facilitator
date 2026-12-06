@@ -1,8 +1,6 @@
 <p align="center">
-  <img alt="Facilitator" src="app/tools/readme-header/facilitator-header.svg" width="460">
-</p>
-
-<p align="center">
+  <img alt="Facilitator" src="app/tools/readme-header/facilitator-header.svg" width="460"><br>
+  Facilitator is now available as a Mac app!<br>
   <a href="https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator.dmg">Download for Apple Silicon</a> :: <a href="https://github.com/AsteroidHunter/facilitator/releases/latest/download/Facilitator-intel.dmg">Download for Intel</a>
 </p>
 

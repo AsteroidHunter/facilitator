@@ -69,6 +69,7 @@ NV_GAP = 4 * SCALE         # name-to-version gap (.version margin-top:4)
 NAME_LH = 1.1              # .name line-height
 VER_LH = 1.4              # .version line-height
 PAD = 16 * SCALE           # transparent breathing room around the lockup
+BOTTOM_PAD = 4 * SCALE     # less room under it, so the README line below sits close
 
 # Colours from card-tokens.css. Dark-host variant lightens only the ink.
 INK = "#211D17"            # --ink (name)
@@ -135,9 +136,9 @@ def build_svg(name: str, version: str, logo_uri: str) -> str:
     content_w = LOGO + GAP + copy_w
 
     canvas_w = round(content_w + 2 * PAD)
-    canvas_h = round(LOGO + 2 * PAD)
+    canvas_h = round(LOGO + PAD + BOTTOM_PAD)
     group_x = (canvas_w - content_w) / 2
-    center_y = canvas_h / 2
+    center_y = PAD + LOGO / 2
 
     logo_x = group_x
     logo_y = center_y - LOGO / 2
