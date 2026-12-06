@@ -1989,7 +1989,13 @@ Endpoints:
                                tries that led to it (count, span from the
                                first try's ask to the last failure, ms the
                                first and the last took, how the last failed:
-                               fetch, timeout or status) and how long it stood. A phone that shows the board's
+                               fetch, timeout or status) and how long it stood.
+                               An eighth, linkpress, is one press on a card's
+                               title in a message: the card, whether it
+                               opened (open), why not (keys, picked or page),
+                               the keys held (one of ctrl, meta, shift, alt,
+                               several or none) and whether a finger made it
+                               (finger). A phone that shows the board's
                                declarative push itself (iOS 18.4 and later)
                                runs no worker for the push or its tap, so it
                                sends no pushreceived and no notifytap. A
@@ -3206,7 +3212,7 @@ def _log_file() -> Path:
 CLIENT_PAGES = ("board", "phone", "page")
 CLIENT_KINDS = ("error", "rejection", "fetch", "render", "slow", "incident", "linereport", "inputtrail",
                 "appreturn", "pushreceived", "notifycheck", "notifylost",
-                "notifytapready", "notifytap", "notifyarrive", "notifyresult", "downscreen")
+                "notifytapready", "notifytap", "notifyarrive", "notifyresult", "downscreen", "linkpress")
 # the kind of window a page is open in, and its id for one page load: the same
 # page in the Chrome window, the Electron app and the Tauri app is otherwise
 # indistinguishable. Only these names and 16 hex characters are ever kept
@@ -3466,6 +3472,8 @@ NOTICE_FIELDS = {
     "notifyarrive": ("tap", "box", "via", "reading", "found", "visible", "menu", "home", "hist"),
     "notifyresult": ("tap", "box", "shown", "covered", "pending"),
     "downscreen": ("event", "face", "tries", "span", "first", "last", "error", "stood"),
+    # one press on a card's title in a message (card-logic.js installCardLinks)
+    "linkpress": ("box", "open", "why", "keys", "finger"),
 }
 NOTICE_CHOICES = {
     "stage": ("received", "ready"),
@@ -3487,6 +3495,8 @@ NOTICE_CHOICES = {
     "event": ("shown", "cleared", "recovered"),
     "face": ("board", "signin", "refused"),
     "error": ("fetch", "timeout", "status"),
+    "open": ("yes", "no"), "why": ("none", "keys", "picked", "page"),
+    "keys": ("none", "ctrl", "meta", "shift", "alt", "several"), "finger": ("yes", "no"),
 }
 NOTICE_NUMBERS = {"ms": 600000, "status": 599, "ago": 7776000, "n": 1000000000000,
                   "windows": 1000, "age": 7776000, "at": 10000000000000,

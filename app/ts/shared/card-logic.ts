@@ -340,6 +340,17 @@ function installCardPageGuard(win = window){
 // what a page does to show the card a message named: the desktop opens the card's project and
 // section and selects it, the phone goes to its project and card. null leaves a click alone
 let cardLinkOpen: ((id: string) => unknown) | null = null;
+// what a page hears of each press on a title, once the press is done (CardLinkPress): the card,
+// whether it opened, why not, the keys held and whether a finger made it. the phone logs it
+// (cardLinkPressReport); null hears nothing
+let cardLinkPressed: ((id: string, press: CardLinkPress) => void) | null = null;
+// a press as the board's log takes it (server.py, linkpress): every field a fixed word and the
+// card's id, or null for an id the log would refuse, which is then not sent
+function cardLinkPressReport(id: string, press: CardLinkPress){
+  if (!/^(?:[mt]?\d+(?:\.\d+)*|q)$/.test(id) || id.length > 32) return null;
+  return { kind: "linkpress", box: id, open: press.opened ? "yes" : "no", why: press.why || "none",
+    keys: press.keys || "none", finger: press.finger ? "yes" : "no" };
+}
 // the cards the list may offer, where a page narrows them; its reading of the board otherwise
 let cardLinkCards: (() => HostBox[]) | null = null;
 
@@ -547,6 +558,9 @@ function cardLinkPicker(ta: HTMLTextAreaElement, id: () => string | null){
   ta.addEventListener("click", look);
   ta.addEventListener("blur", () => { if (cardLinkShown && cardLinkShown.ta === ta) cardLinkClose(); });
 }
+// how long after a pointer is let go the click it makes may come: a phone's click comes at
+// once, or after its wait for a second tap
+const CARD_LINK_LIFT_MS = 1000;
 // the keys while the list stands, and the click on a title in a message. both are heard on the
 // window before the page's own handlers, since the page gives these same keys other work
 function installCardLinks(win: Window){
@@ -564,14 +578,34 @@ function installCardLinks(win: Window){
     } else return;
     e.preventDefault(); e.stopImmediatePropagation();
   }, true);
+  // the kind of pointer the last press was let go of. a click comes just after its own pointer is
+  // let go, so that kind is the click's; a click's own pointerType is only for a click with no
+  // lift before it, since Safari's click may name no pointer, or not the finger that made it
+  let liftKind = "", liftAt = -Infinity;
+  win.addEventListener<"pointerup", Targeted<PointerEvent, MaybeElement>>("pointerup", e => {
+    liftKind = e.pointerType; liftAt = e.timeStamp;
+  }, { capture: true, passive: true });
   win.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
     const link = e.target?.closest?.(".cardlink");
-    if (!link || !link.dataset.card || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const id = link?.dataset.card;
+    if (!link || !id || e.button) return;
+    const kind = (e.timeStamp - liftAt <= CARD_LINK_LIFT_MS ? liftKind : "") || e.pointerType;
+    const finger = kind === "touch" || kind === "pen";
+    const held = [e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift", e.altKey && "alt"].filter(key => !!key);
+    const keys = held.length > 1 ? "several" : held[0] || "";
+    const told = (opened: boolean, why: CardLinkPress["why"]) => {
+      try { if (cardLinkPressed) cardLinkPressed(id, { opened, why, keys, finger }); } catch (_) {}
+    };
+    // a click with a key held is the browser's own (the menu, a pick made longer). a finger's tap
+    // is a tap whatever keys a keyboard paired with the phone holds: with Control held there,
+    // every tap on a title once opened nothing
+    if (keys && !finger){ told(false, "keys"); return; }
     // a drag that picked some of the words is a pick and not a press
     const picked = win.getSelection();
-    if (picked && !picked.isCollapsed && link.contains(picked.anchorNode)) return;
+    if (picked && !picked.isCollapsed && link.contains(picked.anchorNode)){ told(false, "picked"); return; }
     e.preventDefault(); e.stopImmediatePropagation();
-    if (cardLinkOpen) cardLinkOpen(link.dataset.card);
+    const opened = !!cardLinkOpen && !!cardLinkOpen(id);
+    told(opened, opened ? "" : "page");
   }, true);
   win.addEventListener("resize", cardLinkClose);
 }
