@@ -814,7 +814,17 @@ Endpoints:
                                (_first_omni_reply); a taken id
                                walks numbered suffixes (-2, -3) until free;
                                empty names and bad folders are refused (400),
-                               and so is a body past 4096 bytes, unread
+                               and so is a body past 4096 bytes, unread. A folder
+                               the phone adds is also refused (403, FOLDER_COMMANDS_REFUSAL)
+                               when it, or a folder above it up to its git repository's
+                               top, holds agent settings that run a command on their own
+                               (hooks, a status line or other helper command in
+                               .claude/settings.json or settings.local.json, a
+                               stdio server in .mcp.json, hooks in a project skill,
+                               command or subagent file, a hook or server with a
+                               command in .codex/config.toml or .codex/hooks.json;
+                               see "folders whose own settings run commands"); the
+                               Mac's own page adds any folder
   POST /mkdir?path=P&name=N[&machine=M] -> makes the folder N inside the folder
                                P for the folder picker and answers {ok, name,
                                path}. N is refused (400, in plain words) when it
@@ -1224,6 +1234,14 @@ Endpoints:
                                session writes one log line with a short hash of
                                the endpoint and the number now stored
   POST /push/unsubscribe    -> JSON {endpoint}; remove this phone's subscription
+  The four navigator routes below (/navfiles, /navfile, /navimg, /navsave) answer
+                               only a page on this Mac. The phone's gate turns all four away
+                               (404, bridge_gate.LOCAL_ONLY, signed in or not): the phone
+                               page never calls them, and a file saved through /navsave can be
+                               one that is run later with no one reading it. A request that
+                               is not a local page's is refused here too, as the second wall:
+                               404 for the reads, 403 for /navsave, which also wants the page's
+                               own Origin
   GET  /navfiles?lane=L&kind=K&rel=D -> the navigator's listing. Always the two
                                folders lane L owns (its internal folder and its
                                wiki, both named after the lane's own directory),
@@ -2115,7 +2133,8 @@ Endpoints:
                                yes to that question, so the board records the
                                folder as trusted (data/state.json,
                                trusted_folders). {ok, path}. Only the board's
-                               own pages ask this; an agent is refused (403)
+                               own pages ask this; an agent is refused (403), and so is
+                               a phone for a folder of that kind (see /project)
   POST /project-folder?project=ID[&confirm=1] -> body = a folder, as /project's:
                                the person points a project of this Mac at its
                                folder, from the line on a project whose folder
@@ -2129,7 +2148,8 @@ Endpoints:
                                and a project whose folder is not in question
                                409. A folder outside home or hidden is refused
                                (400), a project not on this Mac too, and an
-                               agent is refused (403)
+                               agent is refused (403). From the phone a folder whose own
+                               settings run commands is refused too (403), as under /project
   GET  /tokens/daily?days=N -> the tokens the local coding agents spent per
                                day, what the home page's charts draw: the last
                                N days (1 to 3660, 365 when absent) ending today,
@@ -2681,6 +2701,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import traceback
 import unicodedata
 import urllib.error
@@ -12774,6 +12795,10 @@ def _get_navfiles(q: Query, _):
     # only what is on screen and costs nothing for a folder nobody has opened.
     # A directory that is missing or empty, or a lane the panel is not mounted
     # on, comes back present-and-empty so the panel can say so, not look broken.
+    # Only a page on this Mac asks (the bridge gate turns the phone away first,
+    # bridge_gate.LOCAL_ONLY; this is the second wall)
+    if not q.local:
+        return 404, {"error": "not found"}
     lane = q.one("lane")
     roots = _nav_roots(lane)
     meta = [{"root": base.name, "kind": kind, "exists": base.is_dir()}
@@ -12820,6 +12845,9 @@ def _get_navfile(q: Query, _):
     # A file that decodes as utf-8 but carries NUL or other control bytes, or that
     # is a known non-text media/document type, is refused, so the editor is never
     # handed bytes a later save would then write back over the real file.
+    # Only a page on this Mac asks (see _get_navfiles)
+    if not q.local:
+        return 404, {"error": "not found"}
     root, rel = q.one("root"), q.one("rel")
     p = _nav_path(q.one("lane"), root, rel)
     if p is None:
@@ -12853,7 +12881,10 @@ def _get_navimg(q: Query, _):
     # exact headers /uploads uses: nosniff so the type cannot be reinterpreted, and
     # a sandbox CSP so even an SVG is dropped into an opaque origin where its
     # script, if any, cannot run. The bytes are a resource the browser loads into
-    # an <img>, never markup injected into the board.
+    # an <img>, never markup injected into the board. Only a page on this Mac
+    # asks (see _get_navfiles)
+    if not q.local:
+        return 404, {"error": "not found"}
     p = _nav_path(q.one("lane"), q.one("root"), q.one("rel"))
     if p is None:
         return 400, {"error": "outside the navigator folders"}
@@ -14477,7 +14508,13 @@ def _post_navsave(q: Query, raw: bytes):
     # already exist as a regular file; what is there now has to itself be text, so
     # a binary is never overwritten through an arbitrary utf-8 body; and the new
     # body has to be text too. The endpoint has already capped the body at
-    # MAX_TEXT_BODY before these bytes were kept.
+    # MAX_TEXT_BODY before these bytes were kept. Only the board's own page on
+    # this Mac saves: a file saved here can be one that is run later without
+    # anyone reading it (a script a merge runs, a repository's git settings), so
+    # the phone's gate turns this route away (bridge_gate.LOCAL_ONLY) and this is
+    # the second wall
+    if not (q.local and q.same_origin):
+        return 403, {"error": "origin refused"}
     root, rel = q.one("root"), q.one("rel")
     p = _nav_path(q.one("lane"), root, rel)
     if p is None:
@@ -21196,6 +21233,186 @@ def _folder_here(text: str) -> Path | None:
     return d if d.is_dir() and _inside(d, _home()) else None
 
 
+# ---- folders whose own settings run commands ---------------------------------------
+# A signed-in phone may add a folder as a project, and a message on the new project's
+# first card starts an agent there. The agent programs read settings out of the folder
+# and run some of them as commands on their own, before the model or auto mode's safety
+# check sees a step. So a folder the phone adds (or points a project at, or says yes to
+# trusting) is refused when it holds any of them. The Mac's own page adds any folder, as
+# before. Each entry below is from the program's own documentation, not from memory:
+#
+# Claude Code. The adapter starts every session with settingSources user, project and
+#   local, and an SDK session never shows the trust dialog; what a repository supplies
+#   that is used in such a session is the table at
+#   https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder
+#   - .claude/settings.json and .claude/settings.local.json: hooks with a command, and
+#     the keys the settings index (https://code.claude.com/docs/en/settings-reference)
+#     says run your own command and take any file: statusLine, apiKeyHelper,
+#     awsAuthRefresh, awsCredentialExport, gcpAuthRefresh, otelHeadersHelper,
+#     fileSuggestion (hooks: https://code.claude.com/docs/en/hooks)
+#   - .mcp.json: "In claude -p runs, Agent SDK sessions ... Claude Code can't show that
+#     prompt: it loads project-scoped servers without asking"
+#     (https://code.claude.com/docs/en/mcp). A server with a command is a stdio server,
+#     a local process; a headersHelper is a command too
+#   - frontmatter hooks in a project's skills and commands (.claude/skills/*/SKILL.md,
+#     .claude/commands) are used with no trust, and in its subagents (.claude/agents)
+#     once Claude Code's own record trusts the folder
+#     (https://code.claude.com/docs/en/hooks#hooks-in-skills-and-agents)
+# Codex. codex-acp marks each session folder trusted itself (its createSessionConfig sets
+#   projects.<folder>.trust_level to trusted), and Codex "loads project .codex/ layers only
+#   when you trust the project"
+#   (https://learn.chatgpt.com/docs/config-file/config-basic). Of what a project layer
+#   can set, these run a command:
+#   - .codex/config.toml: [hooks] with a command (https://learn.chatgpt.com/docs/hooks),
+#     and mcp_servers.<id> with a command, or an http_headers_helper
+#     (https://learn.chatgpt.com/docs/extend/mcp, .../config-file/config-reference)
+#   - .codex/hooks.json: hooks with a command (https://learn.chatgpt.com/docs/hooks)
+#   Codex ignores notify, model_providers and otel in a project layer, so those do not
+#   count (https://learn.chatgpt.com/docs/config-file/config-reference).
+# Claude Code's skills load from the folders above too, up to the repository root, and Codex
+# takes the closest project file; so the folders above, up to the git repository's top, are
+# looked at as well.
+FOLDER_FILE_MAX = 1 << 20           # bytes read of one settings file; a larger one cannot be told
+CLAUDE_COMMAND_KEYS = ("statusLine", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport",
+                       "gcpAuthRefresh", "otelHeadersHelper", "fileSuggestion")
+FRONTMATTER_FILES = 400             # most skill, command and agent files looked at in one folder
+FOLDER_COMMANDS_REFUSAL = "that folder runs commands, so add it on the Mac"
+
+
+def _folder_file(path: Path, parse):
+    """(state, data) for one settings file: ("none", None) when there is no such
+    file or it is empty, ("ok", what parse made of its text) when it was read,
+    and ("bad", None) when it is there and cannot be read whole (too large, not
+    text, refused) or parsed: nobody can tell that such a file runs nothing."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(FOLDER_FILE_MAX + 1)
+    except (FileNotFoundError, NotADirectoryError):
+        return "none", None
+    except OSError:
+        return "bad", None
+    if len(raw) > FOLDER_FILE_MAX:
+        return "bad", None
+    try:
+        text = raw.decode("utf-8-sig")
+        if not text.strip():
+            return "none", None
+        return "ok", parse(text)
+    except (UnicodeError, ValueError, RecursionError):      # a json or toml parse error is a ValueError
+        return "bad", None
+
+
+def _holds_command(value) -> bool:
+    """Whether a parsed hooks table holds a handler that runs a command: any
+    table with a command in it, however deep, since a handler with no type is
+    read as a command."""
+    if isinstance(value, dict):
+        return (isinstance(value.get("command"), str) and bool(value["command"].strip())) \
+            or value.get("type") == "command" or any(_holds_command(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_holds_command(v) for v in value)
+    return False
+
+
+def _frontmatter_hooks(path: Path) -> bool:
+    """Whether a markdown file's frontmatter (between its first two --- lines)
+    has hooks at its top level. A file that cannot be read whole counts."""
+    state, lines = _folder_file(path, str.splitlines)
+    if state == "bad":
+        return True
+    if state == "none" or not lines or lines[0].strip() != "---":
+        return False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return False
+        if re.match(r"hooks\s*:", line):
+            return True
+    return False
+
+
+def _claude_settings_commands(d: Path) -> list[str]:
+    found = []
+    for name in ("settings.json", "settings.local.json"):
+        state, data = _folder_file(d / ".claude" / name, json.loads)
+        if state == "none":
+            continue
+        if not isinstance(data, dict) or _holds_command(data.get("hooks")) or any(
+                data.get(key) not in (None, "", {}, [], False) for key in CLAUDE_COMMAND_KEYS):
+            found.append(f".claude/{name}")
+    return found
+
+
+def _claude_mcp_commands(d: Path) -> list[str]:
+    state, data = _folder_file(d / ".mcp.json", json.loads)
+    if state == "none":
+        return []
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or any(
+            not isinstance(entry, dict) or entry.get("headersHelper") or entry.get("command")
+            or entry.get("type") in (None, "stdio")      # a server with no type is read as a stdio server
+            for entry in (servers.values() if isinstance(servers, dict) else ())):
+        return [".mcp.json"]
+    return []
+
+
+def _claude_frontmatter_commands(d: Path) -> list[str]:
+    """The folders of skills, subagents and commands that hold a file whose
+    frontmatter names hooks. A bounded look: never more than FRONTMATTER_FILES
+    files in all."""
+    found, looked = [], 0
+    for sub, pattern in (("skills", "*/SKILL.md"), ("agents", "*.md"), ("commands", "**/*.md")):
+        try:
+            for path in (d / ".claude" / sub).glob(pattern):
+                looked += 1
+                if looked > FRONTMATTER_FILES:
+                    return found
+                if path.is_file() and _frontmatter_hooks(path):
+                    found.append(f".claude/{sub}")
+                    break
+        except OSError:
+            found.append(f".claude/{sub}")
+    return found
+
+
+def _codex_commands(d: Path) -> list[str]:
+    found = []
+    state, data = _folder_file(d / ".codex" / "config.toml", tomllib.loads)
+    if state != "none":
+        servers = data.get("mcp_servers") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or _holds_command(data.get("hooks")) or any(
+                not isinstance(entry, dict) or entry.get("command") or entry.get("http_headers_helper")
+                for entry in (servers.values() if isinstance(servers, dict) else ())):
+            found.append(".codex/config.toml")
+    state, data = _folder_file(d / ".codex" / "hooks.json", json.loads)
+    if state == "bad" or (state == "ok" and _holds_command(data)):
+        found.append(".codex/hooks.json")
+    return found
+
+
+def _folder_commands(folder: Path) -> list[str]:
+    """What in this folder, or in a folder above it up to its git repository's
+    top, runs a command on its own when an agent starts there (see above): the
+    names of the settings files, relative to the folder each is in. Empty for a
+    folder holding none. A file that is there and cannot be read or parsed is
+    listed, since nobody can tell it runs nothing. The folders above are looked
+    at only inside the home folder, never at the home folder itself."""
+    here = [folder]
+    top, home = _repo_top(folder), _home()
+    if top is not None and top != home and _inside(top, home):
+        here = [p for p in (folder, *folder.parents) if _inside(p, top)]
+    found = []
+    for d in here:
+        try:
+            names = (*_claude_settings_commands(d), *_claude_mcp_commands(d),
+                     *_claude_frontmatter_commands(d), *_codex_commands(d))
+        except RecursionError:      # a settings table nested past what can be walked
+            names = ("a settings file nested too deep",)
+        for name in names:
+            if name not in found:
+                found.append(name)
+    return found
+
+
 # ---- folder identity ---------------------------------------------------------------
 # A project keeps its folder as a path (its dir), and the person can rename the
 # folder in Finder with the board open or closed. So a project of this Mac also
@@ -21492,6 +21709,8 @@ def _post_project_folder(q: Query, text: str):
     d = _folder_here(text)
     if d is None or _hidden_below(d, _home()):
         return 400, {"error": "body must be a folder under home"}
+    if q.gated and _folder_commands(d):
+        return 403, {"error": FOLDER_COMMANDS_REFUSAL}
     path = str(d)
     with _lock:
         p = next((p for p in _state.get("projects", []) if isinstance(p, dict) and p.get("id") == lane), None)
@@ -21588,6 +21807,8 @@ def _post_trust(q: Query, text: str):
     status, server, found = _trust_folder_of(q, text)
     if server is None:
         return status, found
+    if q.gated and not server and _folder_commands(Path(found)):
+        return 403, {"error": FOLDER_COMMANDS_REFUSAL}
     with _lock:
         if _trust(server, found, "accepted"):
             _info("trust", place="server" if server else "this")
@@ -21601,6 +21822,11 @@ def _post_project_route(q: Query, text: str):
     the board's lock is taken, since that is a round trip to its link."""
     machine = q.one("machine")
     if not machine or machine == "this":
+        # a folder the phone adds is looked at before the board's lock is taken
+        if q.gated:
+            d = _folder_here(text)
+            if d is not None and _folder_commands(d):
+                return 403, {"error": FOLDER_COMMANDS_REFUSAL}
         return _run_state_request(_post_project, q, text)
     if _remote is None:
         return 400, {"error": "no such machine"}

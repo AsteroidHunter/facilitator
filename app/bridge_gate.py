@@ -101,7 +101,10 @@ PAGE_OPENS = frozenset({"/m", "/"})
 # reading back and reopening the cards' magic boxes, which only agents on the
 # Mac do, the Bin, which only the Mac board has, and the update, which only the
 # Mac board asks about and starts (the phone's Settings has its own door to the look, POST /update/check, which
-# is not listed here). A signed-in phone reads what a box holds and its picture, and closes
+# is not listed here), and the file navigator's four routes: the phone page never
+# calls them, and a save through /navsave can rewrite a file that is run later
+# with no one reading it (a script a merge runs, a repository's git settings),
+# so the phone neither saves nor reads files there. A signed-in phone reads what a box holds and its picture, and closes
 # it, as the board does: those three routes pass, and so do a widget's own
 # (its record, the person's messages typed in it and its memory), a page's kept
 # store and the board page's answer to a page waiting to be checked. Its agent's
@@ -112,7 +115,8 @@ PAGE_OPENS = frozenset({"/m", "/"})
 LOCAL_ONLY = frozenset({"/spotify/session", "/open-in-browser", "/usage/email",
                         "/onboarding", "/onboarding/sample", "/startup-sound", "/assets/phone_app_on_stand.webp",
                         "/magic", "/magic/reopen", "/magic/answer", "/magic/check-page", "/bin", "/bin/restore",
-                        "/bin/delete", "/update", "/update/later", "/update/look", "/update/app"})
+                        "/bin/delete", "/update", "/update/later", "/update/look", "/update/app",
+                        "/navfiles", "/navfile", "/navimg", "/navsave"})
 
 
 def _device(headers):

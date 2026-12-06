@@ -4211,11 +4211,15 @@ function folderPickerBundle(){
   });
   return folderPickerLoad;
 }
+// the board's refusal of a folder the phone adds when the folder's own settings run commands (server.py,
+// FOLDER_COMMANDS_REFUSAL): said as it is, here and in the folder picker, which shows the board's words
+const FOLDER_COMMANDS_REFUSAL = "that folder runs commands, so add it on the Mac";
 // the words a refused project is named with, the same on the board and the
 // phone: the server states its refusal and these repeat it in plain words
 function projectRefusal(pr){
   return { "body must be a folder under home": "that folder is outside your home folder",
-           "empty name": "that folder has no usable name" }[pr?.error]
+           "empty name": "that folder has no usable name",
+           [FOLDER_COMMANDS_REFUSAL]: FOLDER_COMMANDS_REFUSAL }[pr?.error]
       || "could not create that project";
 }
 
@@ -17048,6 +17052,7 @@ async function folderTroublePost(lane, path, confirm, host){
   }
   if (r.status === 409 && said?.project) host.say("That folder is already the project " + labelOf(host.state(), said.project) + ".");
   else if (r.status === 409 && said?.error === "this project's folder is not in question") await host.poll();
+  else if (r.status === 403 && said?.error === FOLDER_COMMANDS_REFUSAL) host.say("That folder runs commands, so add it on the Mac.");
   else host.say(r.status === 400 ? "That folder is outside your home folder." : "Could not use that folder.");
 }
 // Find folder: the folder picker, opened on the folder the project was in, and the folder chosen in it is

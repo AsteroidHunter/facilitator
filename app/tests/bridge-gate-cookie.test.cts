@@ -237,7 +237,7 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
   const before = board();
   const lineCount = reasonLines().length;
   const routes = ["/wait?project=facilitator&timeout=0", "/fresh?project=facilitator", "/machines", "/state", "/m/state",
-    "/unread?project=facilitator", "/dirs", "/log", "/push/key", "/page", `/thread?box=${card}`, "/navfiles",
+    "/unread?project=facilitator", "/dirs", "/log", "/push/key", "/page", `/thread?box=${card}`,
     "/uploads/none.png"];
   for (const route of routes) {
     for (const method of ["GET", "HEAD"]) {
@@ -254,7 +254,7 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
 
   const fresh = reasonLines().slice(lineCount);
   const routesLogged = fresh.map(line => line.route).sort();
-  assert.deepEqual(routesLogged, ["/dirs", "/fresh", "/log", "/m/state", "/machines", "/navfiles", "/page", "/push/key",
+  assert.deepEqual(routesLogged, ["/dirs", "/fresh", "/log", "/m/state", "/machines", "/page", "/push/key",
     "/state", "/thread", "/unread", "/uploads/*", "/wait"].sort(), "one line per route, none for the repeats");
   assert.deepEqual({ ...fresh.find(line => line.route === "/fresh"), ts: 0 }, { ts: 0, level: "info", kind: "signinrefused",
     method: "GET", route: "/fresh", cookie_header: true, cookies: 1, session_cookie: true, session_known: true,
