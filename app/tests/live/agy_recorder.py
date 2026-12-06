@@ -7,7 +7,10 @@ sends it the steps of a script or the lines a person types, and saves every mess
 each with the seconds since the program started. It sends nothing on its own: no prompt a step did not ask for,
 and no answer but the one the steps chose for a permission request. Before anything is written or shown, every
 message is scrubbed of the person (Scrubber: their folders, user name, email addresses, sign-in tokens, plan,
-own skills and the words given with --scrub); the file counts what was scrubbed, never what it was.
+own skills, conversation ids and the words given with --scrub, such as their git user.name); the file counts
+what was scrubbed, never what it was. The tests run it only against the groundwork's stand-in agy; a person
+runs it against their own agy, signed in. When agy gives no new session (Authentication required, when it is
+signed out) it says so and stops, sending no other step.
 
     cd app && python3 -B tests/live/agy_recorder.py --out FILE --name NAME --cwd FOLDER [--script STEPS.json]
         [--agy PATH] [--scrub WORD]... [--no-updates]
@@ -37,6 +40,7 @@ itself in the background unless --no-updates sets AGY_CLI_DISABLE_AUTO_UPDATE=tr
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -66,6 +70,13 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 TOKENS = re.compile(r"\bya29\.[\w.-]+|\b1//[\w.-]{20,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*|\bAIza[\w-]{30,}")
 SECRET_KEY = re.compile(r"(?i)email|token|secret|passw|credential|cookie|api_?key|refresh|account|picture|avatar")
 USER_TEMP = re.compile(r"/(?:private/)?var/folders/\w{2}/\w+/")     # macOS's own temporary folder for one person
+# agy's conversation ids (sessions, and the subagents' before a step of theirs), which name conversations in
+# the person's own agy history: each is recorded as a stand-in id made from it, the same in every session and
+# program, beginning with STAND_IN
+CONVERSATION = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+STAND_IN = "00000000-0000-4000-8000-"
+PIECE = 8                   # the shortest piece of a known conversation id taken out where agy split it
+
 # the slash commands Google's docs list for agy (antigravity.google/docs, Commands): any other command in an
 # available_commands_update is one of the person's own skills or workflows, which agy offers too, and is left out
 GOOGLE_COMMANDS = ("agy-customizations", "antigravity-guide", "boost", "browser", "btw", "compact", "goal",
@@ -75,12 +86,18 @@ GOOGLE_COMMANDS = ("agy-customizations", "antigravity-guide", "boost", "browser"
 PLAN_KEY = re.compile(r"(?i)^(tier|plan|quota|subscription)$")  # an object under it names the person's plan
 
 
+class Refused(RuntimeError):
+    """agy gave no new session, signed out most often: the steps stop there."""
+
+
 class Scrubber:
     """Takes the person out of a message: the scratch folder (named SCRATCH), their home folder, macOS's
-    temporary folder for them, user name and the words given, email addresses, sign-in tokens, the string
-    value of any key that names an account or a secret, and every string in an object that names their
-    plan (agy's session/new tells which plan the sign-in is on, under _meta.antigravity.tier). It leaves
-    the person's own skills and workflows out of agy's list of commands. It counts what it took by kind."""
+    temporary folder for them, user name and the words given, email addresses, sign-in tokens, conversation
+    ids (a piece of a known one too, at the end or start of a text, where agy split it across two messages),
+    the string value of any key that names an account or a secret, and every string in an object that names
+    their plan (agy's session/new tells which plan the sign-in is on, under _meta.antigravity.tier). It
+    leaves the person's own skills and workflows out of agy's list of commands. It counts what it took by
+    kind."""
 
     def __init__(self, home=None, user=None, words=(), folder=None):
         self.home = (home or str(Path.home())).rstrip("/")
@@ -88,18 +105,42 @@ class Scrubber:
         self.user = user if user is not None else os.environ.get("USER", "")
         self.words = sorted((w for w in words if w and len(w) > 2), key=len, reverse=True)
         self.counts = {}
+        self.ids = {}           # each conversation id seen whole: its stand-in
 
     def _count(self, kind, n):
         if n:
             self.counts[kind] = self.counts.get(kind, 0) + n
 
+    def _put(self, pattern, put, kind, value):
+        """value with each match of pattern put as put, counting only what was not put already."""
+        def swap(found):
+            self._count(kind, found.group() != put)
+            return put
+        return pattern.sub(swap, value)
+
+    def stand_in(self, found):
+        real = found.group()
+        if real.startswith(STAND_IN):
+            return real
+        self._count("conversation id", 1)
+        return self.ids.setdefault(real, STAND_IN + hashlib.sha256(real.encode()).hexdigest()[:12])
+
+    def pieces(self, value):
+        for real, fake in self.ids.items():
+            head = next((n for n in range(len(real) - 1, PIECE - 1, -1) if value.endswith(real[:n])), 0)
+            if head:
+                value = value[:-head] + fake[:head]
+            tail = next((n for n in range(len(real) - 1, PIECE - 1, -1) if value.startswith(real[-n:])), 0)
+            if tail:
+                value = fake[-tail:] + value[tail:]
+            self._count("conversation id", bool(head) + bool(tail))
+        return value
+
     def text(self, value):
-        value, n = EMAIL.subn("person@example.com", value)
-        self._count("email", n)
-        value, n = TOKENS.subn("<token>", value)
-        self._count("token", n)
-        value, n = USER_TEMP.subn("/var/folders/xx/person/", value)
-        self._count("temporary folder", n)
+        value = self.pieces(CONVERSATION.sub(self.stand_in, value))
+        value = self._put(EMAIL, "person@example.com", "email", value)
+        value = self._put(TOKENS, "<token>", "token", value)
+        value = self._put(USER_TEMP, "/var/folders/xx/person/", "temporary folder", value)
         for word in self.words:
             n = value.count(word)
             value = value.replace(word, HIDDEN)
@@ -422,6 +463,9 @@ class Recorder:
         if what == "new":
             ident = self.request("session/new", {"cwd": self.cwd, "mcpServers": []})
             self.wait_until(lambda: ident in self.results, WAIT_SECONDS)
+            if "result" not in self.results.get(ident, {}):
+                said = (self.results.get(ident, {}).get("error") or {}).get("message") or "no answer"
+                raise Refused("agy gave no new session (%s): is it signed in? No other step was sent." % said)
         elif what == "prompt":
             ident = self.request("session/prompt", {"sessionId": session,
                                                     "prompt": [{"type": "text", "text": step["text"]}]})
@@ -521,14 +565,20 @@ def main(argv=None):
     recorder = Recorder(program, args.out, args.name, args.cwd, scrubber, environ)
     steps = json.loads(Path(args.script).read_text()) if args.script else None
     recorder.start()
+    stopped = None
     try:
         for step in steps if steps is not None else typed(sys.stdin):
             if step.get("do") == "quit":
                 break
             recorder.do(step)
+    except Refused as e:
+        stopped = str(e)
     finally:
         recorder.stop()
     print("saved %s under %s; scrubbed %s" % (args.out, args.name, recorder.scrub.counts or "nothing"))
+    if stopped:
+        print(stopped, flush=True)
+        return 2
     return 0
 
 

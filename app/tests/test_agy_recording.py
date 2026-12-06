@@ -13,13 +13,19 @@
             before the call's); a load or resume comes back at the default options
   recorder  the recorder against the groundwork's stand-in agy (fixtures/fake_agy.py): rows both ways,
             telemetry off, the permission answers its steps chose, a restart's rows under NAME.2, the
-            version before and after; the typed steps, the option a permission answer picks, the scrubbing,
-            and the facts read off a recording
-  privacy   the recording in the repo holds no address, home folder, plan or skill of the person
+            version before and after; a signed-out agy stops the steps at the new session; the typed
+            steps, the option a permission answer picks, the scrubbing, and the facts read off a recording
+  stand-in  the groundwork's stand-in agy answers initialize, session/new and an option change, and says
+            its version, the way the recording shows agy does
+  privacy   the recording in the repo holds no address, home folder, plan, skill or conversation id of the
+            person, nor the git name or email of whoever runs the tests, also where agy split a path or an
+            id across two messages
 
     python3 -B -m unittest tests/test_agy_recording.py -v
 """
 
+import contextlib
+import io
 import json
 import os
 import queue
@@ -52,9 +58,9 @@ def update_kind(message):
     return ((message.get("params") or {}).get("update") or {}).get("sessionUpdate")
 
 
-def words(messages):
+def words(messages, kinds=("agent_message_chunk",)):
     return "".join(((m["params"]["update"].get("content") or {}).get("text") or "") for m in messages
-                   if update_kind(m) == "agent_message_chunk")
+                   if update_kind(m) in kinds)
 
 
 class Raw:
@@ -283,12 +289,14 @@ class Recorder(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp(prefix="agy-recorder-"))
         self.addCleanup(shutil.rmtree, str(self.folder), True)
 
-    def stand_in(self):
-        """A launcher named agy that writes its words to a file and runs the groundwork's stand-in agy."""
+    def stand_in(self, **env):
+        """A launcher named agy that writes its words to a file and runs the groundwork's stand-in agy
+        with env set."""
         program = self.folder / "bin" / "agy"
         program.parent.mkdir()
-        program.write_text('#!/bin/sh\necho "$@" >> "%s"\nexec "%s" "%s" "$@"\n'
-                           % (self.folder / "argv.log", sys.executable, FAKE_AGY))
+        program.write_text('#!/bin/sh\n%secho "$@" >> "%s"\nexec "%s" "%s" "$@"\n'
+                           % ("".join("export %s=%s\n" % pair for pair in env.items()), self.folder / "argv.log",
+                              sys.executable, FAKE_AGY))
         program.chmod(0o755)
         return str(program)
 
@@ -321,10 +329,25 @@ class Recorder(unittest.TestCase):
         self.assertEqual(whole["scrubbed"]["trial"].get("scratch folder"), 1)
         self.assertEqual([r[2].get("method") for r in whole["sessions"]["trial.2"] if r[1] == "to_agy"],
                          ["initialize", "session/list"])
-        self.assertEqual(whole["runs"]["trial"]["version_before"], "agy 1.5.20\n")
+        self.assertEqual(whole["runs"]["trial"]["version_before"], "1.5.20\n")
         self.assertIs(whole["runs"]["trial"]["file_changed"], False)
         acp_runs = [line.split() for line in (self.folder / "argv.log").read_text().splitlines() if line != "--version"]
         self.assertEqual(acp_runs, [["acp", "--disable-telemetry"]] * 2)
+
+    def test_a_signed_out_agy_stops_the_steps_at_the_new_session(self):
+        work = self.folder / "work"
+        work.mkdir()
+        steps = self.folder / "steps.json"
+        steps.write_text(json.dumps([{"do": "new"}, {"do": "prompt", "text": "never sent"}]))
+        out = self.folder / "recorded.json"
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            code = agy_recorder.main(["--out", str(out), "--name", "signed-out", "--cwd", str(work),
+                                      "--script", str(steps), "--agy", self.stand_in(FAKE_AGY_SIGNED_OUT="1")])
+        self.assertEqual(code, 2)
+        self.assertIn("agy gave no new session (Authentication required)", said.getvalue())
+        rows = json.loads(out.read_text())["sessions"]["signed-out"]
+        self.assertEqual([r[2].get("method") for r in rows if r[1] == "to_agy"], ["initialize", "session/new"])
+        self.assertEqual(rows[-1], [rows[-1][0], "exit", {"code": 0}])
 
     def test_typed_lines_are_steps(self):
         step = agy_recorder.step_of
@@ -373,8 +396,27 @@ class Recorder(unittest.TestCase):
         self.assertEqual(scrub.counts, {"email": 1, "token": 1, "temporary folder": 1, "named": 1,
                                         "scratch folder": 1, "home folder": 1, "user name": 1, "account field": 1,
                                         "plan": 3, "own command": 1})
-        scrub.message(clean)
-        self.assertEqual(scrub.counts["plan"], 3, "what was scrubbed already is not counted again")
+        counted = dict(scrub.counts)
+        self.assertEqual(scrub.message(clean), clean)
+        self.assertEqual(scrub.counts, counted, "what was scrubbed already is not counted again")
+
+    def test_conversation_ids_become_stand_ins_also_where_agy_split_one(self):
+        scrub = agy_recorder.Scrubber(home="/Users/someone", user="someone")
+        real = "1c7d5e3a-2b94-4f06-a8e1-6d30f9b27c45"
+        rows = [{"sessionId": real}, {"text": "See [log](file:///Users/someone/.gemini/brain/" + real[:21]},
+                {"text": real[21:] + "/task-6.log)."}, {"toolCallId": "%s:call_1" % real}]
+        clean = [scrub.message(row) for row in rows]
+        fake = clean[0]["sessionId"]
+        self.assertRegex(fake, "^%s[0-9a-f]{12}$" % agy_recorder.STAND_IN)
+        self.assertEqual(clean[1]["text"] + clean[2]["text"],
+                         "See [log](file:///Users/person/.gemini/brain/%s/task-6.log)." % fake)
+        self.assertEqual(clean[3]["toolCallId"], fake + ":call_1")
+        self.assertNotIn(real[:8], json.dumps(clean))
+        self.assertEqual(agy_recorder.Scrubber().message({"sessionId": real}), {"sessionId": fake},
+                         "the same id in another program")
+        self.assertEqual(scrub.counts["conversation id"], 4)
+        self.assertEqual([scrub.message(row) for row in clean], clean)
+        self.assertEqual(scrub.counts["conversation id"], 4)
 
     def test_facts_read_off_the_recording(self):
         sessions = json.loads(Path(RECORDED).read_text())["sessions"]
@@ -399,13 +441,34 @@ class Recorder(unittest.TestCase):
         self.assertEqual(pickup["errors"], [])
 
 
+def git_says(key):
+    try:
+        done = subprocess.run(["git", "config", key], cwd=str(HERE), capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip()
+
+
 class Privacy(unittest.TestCase):
     def test_the_recording_holds_nothing_of_the_person(self):
         text = Path(RECORDED).read_text()
         whole = json.loads(text)
-        self.assertEqual(set(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", text)), set())
-        self.assertEqual(set(re.findall(r"/var/folders/[^\"/]+/[^\"/]+/", text)), {"/var/folders/xx/person/"})
-        self.assertEqual(set(re.findall(r"/Users/[^/\"\\]+", text)), {"/Users/person"})
+        # agy's streamed words, each program's joined up: a path or an id split across two messages is whole
+        joined = "\n".join(words([m for _, way, m in rows if way == "from_agy"],
+                                 ("agent_message_chunk", "agent_thought_chunk", "user_message_chunk"))
+                           for rows in whole["sessions"].values())
+        for said in (text, joined):
+            self.assertEqual(set(agy_recorder.EMAIL.findall(said)), set())
+            self.assertLessEqual(set(re.findall(r"/var/folders/[^\"/]+/[^\"/]+/", said)), {"/var/folders/xx/person/"})
+            self.assertLessEqual(set(re.findall(r"/Users/[^/\"\\]+", said)), {"/Users/person"})
+            self.assertEqual([i for i in agy_recorder.CONVERSATION.findall(said)
+                              if not i.startswith(agy_recorder.STAND_IN)], [])
+            self.assertNotIn(str(Path.home()) + "/", said)
+            for own in (git_says("user.name"), git_says("user.email")):
+                if len(own) > 2:
+                    self.assertNotIn(own.lower(), said.lower(), "the git name or email of whoever runs this")
+        self.assertIn("/Users/person", text)
+        self.assertIn(agy_recorder.STAND_IN, joined)
 
         def walk(value, key="", plan=False):
             if isinstance(value, dict):
@@ -422,6 +485,35 @@ class Privacy(unittest.TestCase):
         walk(whole["sessions"])
         for run in whole["runs"].values():
             self.assertEqual(run["args"], ["acp", "--disable-telemetry"])
+
+
+class StandIn(unittest.TestCase):
+    def test_the_groundworks_stand_in_answers_as_agy_did(self):
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("FAKE_")}
+        asked = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+                 {"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "/", "mcpServers": []}},
+                 {"jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
+                  "params": {"sessionId": "fake-agy-1", "configId": "thought_level", "value": "low"}}]
+        done = subprocess.run([sys.executable, FAKE_AGY, "acp"], input="".join(json.dumps(m) + "\n" for m in asked),
+                              env=environ, capture_output=True, text=True, timeout=30)
+        fake = {m["id"]: m["result"] for m in map(json.loads, done.stdout.splitlines()) if "result" in m}
+        whole = json.loads(Path(RECORDED).read_text())
+        real = {m["id"]: m["result"] for _, way, m in whole["sessions"]["basics"]
+                if way == "from_agy" and "result" in m}
+
+        def shape(result):
+            options = {o["id"]: (o["name"], o["category"], o["currentValue"], [(v["value"], v["name"])
+                                                                              for v in o["options"]])
+                       for o in result["configOptions"]}
+            return options, [(m["id"], m["name"]) for m in (result.get("modes") or {}).get("availableModes", [])]
+
+        self.assertEqual([m["id"] for m in fake[1]["authMethods"]], [m["id"] for m in real[1]["authMethods"]])
+        self.assertEqual(fake[1]["agentInfo"]["name"], real[1]["agentInfo"]["name"])
+        self.assertEqual(shape(fake[2]), shape(real[2]))
+        self.assertEqual(shape(fake[3]), shape(real[3]))
+        said = subprocess.run([sys.executable, FAKE_AGY, "--version"], env=dict(environ, FAKE_AGY_VERSION="1.5.25"),
+                              capture_output=True, text=True, timeout=30).stdout
+        self.assertEqual(said, whole["runs"]["basics"]["version_before"])
 
 
 if __name__ == "__main__":

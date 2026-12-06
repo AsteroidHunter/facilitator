@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """A scripted stand-in for Google's Antigravity CLI (agy) for the operator's tests: no model, no
-network, no Google account, standard library only. Written only from Google's pages (the ACP page
-and the CLI reference of antigravity.google/docs, and the changelog, read Nov 29); everything those
-pages do not document is a GUESS, marked so below, to be replaced by a recording of the real agy.
+network, no Google account, standard library only. First written only from Google's pages (the ACP
+page and the CLI reference of antigravity.google/docs, and the changelog, read Nov 29), with every
+undocumented behavior a guess; the guesses a recording of the real agy 1.5.25 settled now give what
+agy gave (fixtures/recorded-agy-sessions.json, test_agy_recording.py checks them against it).
 
 Documented (the ACP page, the CLI reference, the changelog):
 
@@ -10,31 +11,36 @@ Documented (the ACP page, the CLI reference, the changelog):
                            protocol version 1, naming itself "Antigravity ACP Server"
   agy acp --login          signs in with Google in the terminal by pasting a code, then exits
   agy acp --help           the flags of acp
-  initialize               the five ways to sign in, by id: oauth-personal, oauth-business,
-                           gemini-api-key, agent-platform, terminal-login; loading, resuming, listing
-                           and closing sessions
+  initialize               loading, resuming, listing and closing sessions
   authenticate             answers for a method it offers
   session/new              error -32000 "Authentication required" when there are no cached credentials
-                           (FAKE_AGY_SIGNED_OUT); two session options, Model and Thinking level
-                           (Low, Medium, High, Extra, Max); the modes default, accept-edits, plan and
-                           auto (the CLI reference: auto is hidden when it is not available, which
-                           FAKE_AGY_NO_AUTO stands in for)
+                           (FAKE_AGY_SIGNED_OUT); auto is hidden when it is not available (the CLI
+                           reference), which FAKE_AGY_NO_AUTO stands in for
   session/request_permission  the permission request, with Allow and Deny options
   session/load, session/resume, session/list, session/close
   an unknown session id   JSON-RPC error -32002 (changelog 1.5.15)
 
-GUESSES (nothing Google publishes says these; the recording replaces each):
+Recorded (agy 1.5.25):
 
-  what `agy --version` prints, and that it exits 0 ("agy 1.5.20" here)
-  the ids of the mode ("default", "accept-edits", "plan", "auto") taken from the CLI reference's
-    --mode words, and how a mode is set (session/set_mode, answered {}, after a current_mode_update)
-  the ids of the two options ("model", "thinking_level"), their categories ("model",
-    "thought_level"), the model ids and names, and how a pick is answered
-  the ids of the permission options ("allow", "deny") and their kinds
-  what an agent message, a usage report and a tool call look like inside session/update, which are
-    written as the ACP specification writes them for any agent
-  the lines `agy acp --help` and `agy acp --login` print
-  that session/prompt ends with stopReason end_turn and the text "ECHO: " and the prompt's last line
+  `agy --version` prints the bare version and exits 0 ("1.5.20" here)
+  initialize offers four ways to sign in, by id: oauth-personal, oauth-business, gemini-api-key and
+    agent-platform (Google's ACP page lists a fifth, terminal-login, which agy did not offer)
+  session/new gives the modes default, accept-edits, auto and plan, in that order, at default, and
+    three options: model (one model), thought_level (low, medium, high and xhigh, named Low, Medium,
+    High and Extra; no Max), at high, and mode
+  session/set_config_option sets any of the three, answers with all three, then sends
+    current_mode_update (for the mode) and config_option_update
+  the permission options: "allow" (allow_once) and "deny" (reject_once)
+  an agent message chunk carries no messageId; a usage report is {used, size}, size 1048576
+
+Still not as agy does:
+
+  session/set_mode: agy answers {} first and only then sends current_mode_update and
+    config_option_update; the stand-in sends current_mode_update before its answer, which the Gemini
+    entry needs while it sets the mode by session/set_mode rather than by the mode option
+  the turn: "ECHO: " and the prompt's last line in one chunk, ending end_turn, with no thinking,
+    tool calls or token counts in the answer
+  the lines `agy acp --help` and `agy acp --login` print (guesses)
 
 What it does is chosen with environment variables:
 
@@ -66,10 +72,10 @@ import os
 import sys
 import time
 
-MODES = [("default", "Default"), ("accept-edits", "Accept edits"), ("plan", "Plan"), ("auto", "Auto")]
-LEVELS = ["low", "medium", "high", "extra", "max"]
-MODELS = [("gemini-fake-pro", "Gemini Fake Pro"), ("gemini-fake-flash", "Gemini Fake Flash")]
-METHODS = ["oauth-personal", "oauth-business", "gemini-api-key", "agent-platform", "terminal-login"]
+MODES = [("default", "Default"), ("accept-edits", "Accept edits"), ("auto", "Auto"), ("plan", "Plan")]
+LEVELS = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra")]
+MODELS = [("gemini-4-hydrogen", "Gemini 4 Hydrogen")]
+METHODS = ["oauth-personal", "oauth-business", "gemini-api-key", "agent-platform"]
 PERMISSION = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
               {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]
 SESSIONS = []               # the ids opened by this program, when FAKE_AGY_SESSIONS is not set
@@ -137,8 +143,10 @@ def options(session):
     return [
         {"id": "model", "name": "Model", "category": "model", "type": "select",
          "currentValue": session["model"], "options": [{"value": v, "name": n} for v, n in MODELS]},
-        {"id": "thinking_level", "name": "Thinking level", "category": "thought_level", "type": "select",
-         "currentValue": session["thinking"], "options": [{"value": v, "name": v.capitalize()} for v in LEVELS]},
+        {"id": "thought_level", "name": "Thinking Level", "category": "thought_level", "type": "select",
+         "currentValue": session["thinking"], "options": [{"value": v, "name": n} for v, n in LEVELS]},
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+         "currentValue": session["mode"], "options": [{"value": v, "name": n} for v, n in modes()]},
     ]
 
 
@@ -192,9 +200,8 @@ def prompt(ident, text, session):
     else:
         picked = ""
     last = text.splitlines()[-1] if text.splitlines() else ""
-    update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
-            "content": {"type": "text", "text": picked + "ECHO: " + last}})
-    update({"sessionUpdate": "usage_update", "used": 2345, "size": 1000000})
+    update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": picked + "ECHO: " + last}})
+    update({"sessionUpdate": "usage_update", "used": 2345, "size": 1048576})
     reply(ident, {"stopReason": "end_turn"})
 
 
@@ -210,7 +217,7 @@ def serve():
             continue
         if method == "initialize":
             reply(ident, {"protocolVersion": 1,
-                          "agentInfo": {"name": "Antigravity ACP Server", "title": "Antigravity", "version": "1.5.20"},
+                          "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.20"},
                           "agentCapabilities": {"loadSession": True,
                                                  "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}},
                           "authMethods": [{"id": m, "name": m} for m in METHODS]})
@@ -253,7 +260,7 @@ def serve():
                 error(ident, -32602, "Invalid params")
                 continue
             session["mode"] = params["modeId"]
-            # a guess: the ACP specification's way for an agent to say what mode the session is in
+            # before the answer, unlike agy (see Still not as agy does, above)
             update({"sessionUpdate": "current_mode_update", "currentModeId": session["mode"]})
             reply(ident, {})
         elif method == "session/set_config_option":
@@ -261,12 +268,17 @@ def serve():
             settled(what, value, "option")
             if what == "model" and value in [v for v, _ in MODELS]:
                 session["model"] = value
-            elif what == "thinking_level" and value in LEVELS:
+            elif what == "thought_level" and value in [v for v, _ in LEVELS]:
                 session["thinking"] = value
+            elif what == "mode" and value in [v for v, _ in modes()]:
+                session["mode"] = value
             else:
                 error(ident, -32602, "Invalid params")
                 continue
             reply(ident, {"configOptions": options(session)})
+            if what == "mode":
+                update({"sessionUpdate": "current_mode_update", "currentModeId": session["mode"]})
+            update({"sessionUpdate": "config_option_update", "configOptions": options(session)})
         elif method == "session/prompt":
             if params.get("sessionId") not in known():
                 error(ident, -32002, "Session not found")
@@ -285,7 +297,7 @@ def main(argv):
             time.sleep(60)
         said = os.environ.get("FAKE_AGY_VERSION", "1.5.20")
         if said != "none":
-            print("agy " + said)       # a guess at the form
+            print(said)
         return 0
     if argv[:2] == ["acp", "--help"]:
         print("Usage: agy acp [flags]\n\nStart an Agent Client Protocol server on standard input and output.")
