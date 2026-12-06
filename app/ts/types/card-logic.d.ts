@@ -1822,6 +1822,17 @@ interface CardLinkShown {
   side: "above" | "below" | null;
 }
 
+// one press on a card's title in a message, as a page hears it once it is done (cardLinkPressed):
+// whether the card opened, why not when it did not ("keys", a click with a key held; "picked", a drag
+// that picked some of the words; "page", a card the page could not open), the keys held (one of
+// ctrl, meta, shift, alt, or several; "" for none) and whether a finger made the press
+interface CardLinkPress {
+  opened: boolean;
+  why: "" | "keys" | "picked" | "page";
+  keys: string;
+  finger: boolean;
+}
+
 // the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,
 // each a card's id, and the one the window stands on, -1 while there are none
 interface CardTrail {

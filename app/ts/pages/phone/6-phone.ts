@@ -5063,6 +5063,12 @@ function openCardLink(id: string){
   return selectedId === id;
 }
 cardLinkOpen = openCardLink;
+// each press on a title goes in the board's log (linkpress): the card, whether it opened, why
+// not, the keys held and whether a finger made it, so a press that opened nothing is on record
+cardLinkPressed = (id, press) => {
+  const report = cardLinkPressReport(id, press);
+  if (report) window.reportNotice?.(report);
+};
 // back and forward step through the cards this page has shown, and open each as a link does
 cardTrailNow = () => (homeOpen ? null : shownId);
 cardLinkCards = () => (lastState?.boxes || []).filter(b =>
