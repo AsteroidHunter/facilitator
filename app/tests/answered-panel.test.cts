@@ -2499,14 +2499,17 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   assert.match(rule(TOKENS, ".answered.arrive, .answmsg.arrive"), /animation:answarrive var\(--answ-come\) var\(--sent-ease\)/);
   assert.match(rule(TOKENS, ".turnpage.gliding"), /transition:transform var\(--turn-glide\) var\(--gentle\)/);
   assert.match(rule(TOKENS, ".turnpage"), /will-change:transform/, "the picture is not on a layer of its own");
-  assert.match(rule(TOKENS, ".printing > *"), /animation:cardprint var\(--print-move\) cubic-bezier\(\.22,1,\.36,1\) backwards/);
-  assert.match(TOKENS, /:root\{--turn-glide:\.56s; --print-move:\.38s; --print-rise:6px\}/);
   // what a run moves is on a layer of its own only while the run is on
   assert.match(part, /\.answered\.motion \.answstack, \.answered\.motion \.answfoot,\n\.replyview:has\(> \.answwrap \.answered\.motion\) > \.reply\{will-change:transform\}/,
     "the moving parts of a run are not handed layers of their own");
   assert.ok(!/\n\.answstack\{[^}]*will-change/.test(part) && !/\n\.answfoot\{[^}]*will-change/.test(part),
     "a layer is held at rest");
   assert.match(DESKTOP, /#magic2 \.mbox:has\(\.answwrap \.answered\.motion\) \.mreply\{will-change:transform\}/);
+});
+
+test("a new answer with nothing to glide with prints on the board's ease-out, not the gentle curve", () => {
+  assert.match(rule(TOKENS, ".printing > *"), /animation:cardprint var\(--print-move\) cubic-bezier\(\.22,1,\.36,1\) backwards/);
+  assert.match(TOKENS, /:root\{--turn-glide:\.56s; --print-move:\.38s; --print-rise:6px\}/);
 });
 
 test("an opened waiting message stands as tall as the room under the title, ends on a whole line and wears the board's fades", () => {
