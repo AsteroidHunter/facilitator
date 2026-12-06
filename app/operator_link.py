@@ -1887,6 +1887,9 @@ REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per wi
 # a file served by its name, GET /uploads/NAME, which AGENT_ROUTES cannot list (its keys are
 # exact paths): it takes the box rule, and a line names it by this prefix alone
 FILE_ROUTE = "/uploads/"
+# the answer to an attachment asked for with no card, or with a card of another project
+ATTACHMENT_REFUSAL = ("an attachment opens through the card whose message names it: ask again with that card's id, "
+                      "as /uploads/NAME?box=ID, ID being a card of your own project")
 
 
 async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None,
@@ -2058,7 +2061,8 @@ class RemoteGate:
             return
         lane, sid = held
         rule = AGENT_ROUTES.get((method, path))
-        if rule is None and method == "GET" and path.startswith(FILE_ROUTE):
+        attachment = rule is None and method == "GET" and path.startswith(FILE_ROUTE)
+        if attachment:
             rule = "box"   # an attachment, by the card whose messages name it
         if rule is None:
             self._refuse_note(path, "route")
@@ -2103,7 +2107,10 @@ class RemoteGate:
             ok = len(boxes) == 1 and await self._in_thread(self.board.box_lane, boxes[0]) == lane
         if not ok:
             self._refuse_note(path, "lane")
-            await _reply(send, 403, {"error": "this key is for another project"})
+            # an attachment's address names no card, so one asked for by the address alone is told how to
+            # ask, never only that the key is for another project, which an agent took for "a server
+            # cannot open the person's pictures"
+            await _reply(send, 403, {"error": ATTACHMENT_REFUSAL if attachment else "this key is for another project"})
             return
         door = {"lane": lane, "server": sid, "operator": True}
         await self.routes({**scope, "facilitator.remote": door}, receive, send)
