@@ -16,6 +16,10 @@ network, no gh, no browser.
              anywhere but at its own zip, a release that is a draft or not a
              pre-release, and any event but a push
   first      the release is made once, as a pre-release that is not the latest
+  kept       GitHub gives a download address's last answer again for a while (a
+             404 about a minute, a file's link about two); a check waits that
+             out on the address installed apps read, and still stops, naming
+             the status, when the file never comes
 
     python3 -m unittest tests/test_release_updates.py
 """
@@ -28,6 +32,7 @@ import json
 import shutil
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent.parent / ".github" / "scripts" / "replace_updates.py"
@@ -105,6 +110,36 @@ class FakeGitHub:
         return self.assets[found][1]
 
 
+class CachingGitHub(FakeGitHub):
+    """GitHub as the release job met it: the answer a download address gives,
+    a 404 too, is given again to every ask for a while (its Date header stays
+    put; a 404 about a minute, a file's link about two, here both a little
+    longer), whatever happens to the file meanwhile. A fake clock moves only by
+    the script's own waits, so a kept answer lasts as long as it can."""
+    KEPT = 130
+
+    def __init__(self, **flags):
+        super().__init__(**flags)
+        self.now = 0
+        self.kept = {}      # name -> (when first asked, bytes, or None for a 404)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def fetch(self, url):
+        name = url.rsplit("/", 1)[1]
+        self.log.append(f"fetch {name}")
+        answer = self.kept.get(name)
+        if answer is None or self.now - answer[0] >= self.KEPT:
+            found = self.by_name(name)
+            answer = self.kept[name] = (self.now, None if found is None else self.assets[found][1])
+        if answer[1] is None:
+            missing = urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            missing.close()     # its body is never read
+            raise missing
+        return answer[1]
+
+
 class Replace(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="replace-updates-"))
@@ -123,10 +158,10 @@ class Replace(unittest.TestCase):
         (folder / "SHA256SUMS").write_text("\n".join(sums) + "\n")
         return folder
 
-    def go(self, hub, folder, event="push"):
+    def go(self, hub, folder, event="push", sleep=lambda seconds: None):
         with contextlib.redirect_stdout(io.StringIO()):
             ru.run(REPO, str(folder), str(folder / "SHA256SUMS"), ZIPS, FEEDS, hub=hub, event=event,
-                   sleep=lambda seconds: None)
+                   sleep=sleep)
 
     def installed(self, hub, version):
         """A release holding the four files of a version already."""
@@ -321,6 +356,53 @@ class Replace(unittest.TestCase):
         hub.fetch = slow
         self.go(hub, self.build("1.1.0"))
         self.assertEqual(misses[0], 3)
+
+    def assert_holds(self, hub, folder):
+        for name in ZIPS + FEEDS:
+            self.assertEqual(hub.assets[hub.by_name(name)][1], (folder / name).read_bytes(), name)
+        self.assertEqual(sorted(a[0] for a in hub.assets.values()), sorted(ZIPS + FEEDS))
+
+    def test_a_404_kept_from_before_the_file_existed_is_waited_out(self):
+        # the first run: each final address is asked (404) before its file is renamed into it
+        hub = CachingGitHub(exists=False)
+        new = self.build("1.0.0")
+        self.go(hub, new, sleep=hub.sleep)
+        self.assert_holds(hub, new)
+        self.assertGreaterEqual(hub.now, hub.KEPT)     # it waited the kept 404 out
+
+    def test_an_address_still_giving_the_replaced_file_is_waited_out(self):
+        hub = CachingGitHub()
+        self.installed(hub, "1.0.0")
+        new = self.build("1.1.0")
+        self.go(hub, new, sleep=hub.sleep)
+        self.assert_holds(hub, new)
+
+    def test_a_release_holding_only_a_first_zip_is_finished_by_the_next_version(self):
+        # a first run stopped after its first zip: that zip alone, no other zip and no feed
+        hub = CachingGitHub()
+        stopped = self.build("1.0.0")
+        hub.seed(ZIPS[0], (stopped / ZIPS[0]).read_bytes())
+        new = self.build("1.1.0")
+        self.go(hub, new, sleep=hub.sleep)
+        self.assert_holds(hub, new)
+
+    def test_the_same_files_again_after_such_a_stop_finish_the_swap(self):
+        hub = CachingGitHub()
+        new = self.build("1.0.0")
+        hub.seed(ZIPS[0], (new / ZIPS[0]).read_bytes())
+        self.go(hub, new, sleep=hub.sleep)
+        self.assert_holds(hub, new)
+        self.assertNotIn(f"upload {ru.temporary(ZIPS[0])}", hub.log)     # the zip in place is not sent again
+
+    def test_an_address_that_never_gives_the_file_stops_the_run_and_names_the_status(self):
+        hub = CachingGitHub(exists=False)
+        hub.KEPT = 10 ** 6       # the 404 never goes
+        with self.assertRaises(ru.Stop) as stopped:
+            self.go(hub, self.build("1.0.0"), sleep=hub.sleep)
+        self.assertIn(f"{ZIPS[0]} on the release is not what the build made", str(stopped.exception))
+        self.assertIn("(HTTPError 404)", str(stopped.exception))
+        self.assertGreaterEqual(hub.now, 5 * 60)        # after five minutes of asking
+        self.assertFalse([line for line in hub.log if line.startswith("upload") and line.endswith(".json")])
 
     def test_a_leftover_temporary_file_from_a_stopped_run_is_cleared(self):
         hub = FakeGitHub()
