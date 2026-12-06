@@ -69,13 +69,6 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .fit{flex:none; position:relative}
 .grp{display:flex; flex-direction:column; align-items:center; width:432px; transform-origin:0 0}
 .fit.on .grp{position:absolute; left:0; top:0; transform:scale(var(--k, 1))}
-.ident{display:flex; align-items:center; gap:12px; margin:0 0 30px; flex:none}
-.ident img{display:block; width:56px; height:56px; image-rendering:auto}
-.ident b{display:block; font:700 24px/1.1 var(--sf); letter-spacing:-.01em}
-/* the version sits under the name and takes no room, as the app's brand line draws it (#npversion): small, quiet, half ink */
-.ident .cp{position:relative; display:inline-block}
-.ident .ver{position:absolute; top:calc(100% + 1px); left:1px; font:500 11px/1.1 var(--sf); letter-spacing:.035em; color:var(--sub); opacity:.6; white-space:nowrap}
-
 /* the card, as the board draws it today (premain cbf9b8f5, measured on a copy board): white, 12px corner, the sheet shadow, no edge line and no border.
    Mac: 518.39 by 766.08 (36 by 85.1 percent of the 1440 by 900 stage), title 27px, words 18px on 27.9px, the composer line 66px above the foot.
    Phone at 390: 372.34 wide, 758.47 tall (the 110 percent text size the app starts a small phone at). All of it in the tokens below. */
@@ -94,7 +87,20 @@ button{font:inherit; color:inherit; cursor:pointer; -webkit-tap-highlight-color:
 .bar .hist.dn{opacity:.4}
 .bar .hist.dn svg{transform:rotate(180deg)}
 .cb{flex:none; padding:var(--toptitle) var(--padx) 0}
-.cb h1{margin:0; font:700 var(--tsz)/1.25 var(--sf); letter-spacing:-.01em; color:var(--ink)}
+.cb h1{margin:0; font:625 var(--tsz)/1.25 var(--sf); letter-spacing:-.01em; color:var(--ink)}
+/* the lockup is the card's header, at the left where a card's title stands, arranged as the first page of the app's onboarding arranges it (app/onboarding.html, .obbrand):
+   the mark beside the word, the word a tenth bigger than the title, the version under the word, hanging into the room under it and taking none of its own */
+.brand{display:flex; width:max-content; align-items:center; gap:.214em; margin:0 0 .4em; font-size:1.1em; letter-spacing:-.02em}
+.brand .mk{display:block; position:relative; height:.786em; aspect-ratio:917 / 1126; overflow:visible}
+.brand .mk img{display:block; position:absolute; left:50%; top:50%; width:auto; height:111.99%; margin:0; transform:translate(-50%, -50%); image-rendering:auto}
+.brand .cp{position:relative; display:inline-block}
+.brand .nm{display:block}
+.brand .ver{position:absolute; top:calc(100% - .036em); left:.036em; font:500 .357em/1.1 var(--sf); letter-spacing:.035em; color:var(--sub); opacity:.5; white-space:nowrap}
+/* what a person writes in a card, as the board draws it (card-tokens.css .answered, the sizes from index.html's card on the Mac and m.html's on the phone): the bubble's grey (--bubble-fill),
+   an 18px corner, the card's own type at 15 on a 20 line, 18px of air round the words, hugging the right end of the column, at most 86 percent of it, the words left-aligned inside; no tag under it.
+   The words keep their room at the right; the bubble does not, so it ends as far from the card's right edge as the words start from its left (as the photo does) */
+.rep .you{box-sizing:border-box; width:fit-content; max-width:calc((100% + var(--extra, 0px)) * .86); margin:0 calc(var(--extra, 0px) * -1) var(--gap1) auto;
+  padding:var(--bpy) var(--bpx); background:#F3F3F3; border-radius:var(--brd); font:400 var(--bfs)/var(--blh) var(--sf); color:var(--ink); text-align:left; white-space:pre-wrap; overflow-wrap:break-word}
 .rep{margin-top:var(--gap1); padding-right:var(--extra); font:400 var(--rsz)/var(--rlh, 27.9px) var(--sf); color:var(--ink)}
 .rep p{margin:0 0 var(--pmb)}
 .rep p.lead{font-size:calc(var(--rsz) * 1.11); line-height:1.4; margin-bottom:calc(var(--pmb) * 1.5)}
@@ -229,15 +235,12 @@ body.solo .veil{position:fixed}
 
 
 /* sizes: the card and button as the rev 11 sliders saved them (desktop: 1440 wide page, phone: 390 wide page) */
-.card{--cw:432px; --chh:638.4px; --phw:100%; --x1:11px; --x2:40.1px; --x3:71.3px; --x4:103.8px; --x5:12.4px; --x6:40.4px}
+.card{--bfs:15px; --blh:20px; --bpy:18px; --bpx:18px; --brd:18px; --cw:432px; --chh:638.4px; --phw:100%; --x1:11px; --x2:40.1px; --x3:71.3px; --x4:103.8px; --x5:12.4px; --x6:40.4px}
 .cta-wrap, .gh{--cg:25.92px}
 .cta{--bw:267.84px; --bh:41.04px; --bt:15.6px}
 @media (max-width:699.98px){
-  .ident{margin-bottom:18px; gap:10px}
-  .ident img{width:46px; height:46px}
-  .ident b{font-size:21px}
-  .ident .ver{font-size:10px}
   .card{--r:11.82px; --tsz:23.4036px; --rsz:18.4195px; --box:27.58px; --glyph:11.81px; --cross:9.8px; --padx:12.81px; --extra:8.86px; --rlh:28.985px; --toptitle:46.3px; --gap1:23.2px; --foot:1px; --pmb:8.865px; --limb:1.97px; --ulpl:21.67px; --typh:45px; --bty:3.96px; --clip:16.73px}
+  .card{--bfs:16.25px; --blh:23.1px; --bpy:15.76px; --bpx:17.73px; --brd:17.73px}
   .grp{width:372.33px}
   .card{--cw:372.33px; --chh:758.47px; --x1:4px; --x2:36.23px; --x3:70.5px; --x4:106.09px; --x5:5.3px; --x6:32.88px}
   .cta-wrap, .gh{--cg:22.34px}
@@ -253,7 +256,6 @@ body.solo .veil{position:fixed}
 <body class="solo">
 <div id="design" class="design-in">
         <div class="pg"><div class="fit" id="fit"><div class="grp" id="grp">
-          <div class="ident"><img alt="" src="logo.png"><span class="cp"><b>Facilitator</b><span class="ver" id="ver">v0.5.329</span></span></div>
           <div class="card notype" id="card">
             <div class="bar" aria-hidden="true">
               <span class="b x" style="left:var(--x1)"></span>
@@ -264,8 +266,9 @@ body.solo .veil{position:fixed}
               <span class="b hist up" style="right:var(--x5)"><svg viewBox="0 0 11 7" fill="none"><path d="M1 5.5 5.5 1.5 10 5.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </div>
             <div class="cb">
-              <h1>What is Facilitator?</h1>
+              <h1><span class="brand"><span class="mk"><img alt="" src="logo.png"></span><span class="cp"><span class="nm">Facilitator</span><span class="ver" id="ver">v0.5.329</span></span></span></h1>
               <div class="rep">
+                <div class="you">What is Facilitator?</div>
                 <p class="lead">Facilitator keeps you in the loop as you orchestrate your fleet of subagents with ease.</p>
                 <ul class="pts">
                   <li>Works with your existing <b class="nw">Claude and Codex</b> subscriptions</li>
