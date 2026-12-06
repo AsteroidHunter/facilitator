@@ -8452,28 +8452,51 @@ function sentCursesRead(){
   }, () => {});
 }
 
-// the id of the card on the board whose title is exactly this one, the one in lane first and else
-// the first, as the board finds it (server.py, _card_refs): "" for a title no card has yet, and
-// null for one that is not a card's to name, which is a blank one, one that reads …, and one that
-// begins or ends in a space
-function cardIdForTitle(title: string, lane: string | null | undefined): string | null{
+// the id of the card on the board whose title is exactly this one, on the same machine as lane (this
+// Mac, or one server) and the one in lane first, else the first, as the board finds it (server.py,
+// _card_id_for_title): "" for a title no card there has yet, and null for one that is not a card's to
+// name, which is a blank one, one that reads …, and one that begins or ends in a space. across is a
+// title written on a card on this Mac in a send of the person's, which names the one card on a server
+// that has the title when no card on this Mac does (server.py, _mac_title_names_server_card): the
+// board's rule for what that card's words name, with two server cards leaving it waiting. The Bin
+// is not on the page, so a title a card in the Bin has reads here as the one server card, until the
+// board's own refs for the message replace these. A server card's title never names a card on this Mac
+function cardIdForTitle(title: string, lane: string | null | undefined, across?: boolean): string | null{
   if (!title.trim() || title === "…") return null;
-  const same = (lastState?.boxes || []).filter(b => b.title === title);
+  const here = remoteServerOf(lastState, lane || "");
+  const named = (lastState?.boxes || []).filter(b => b.title === title);
+  const same = named.filter(b => remoteServerOf(lastState, b.project || "") === here);
   const card = same.find(b => b.project === lane) || same[0];
-  return card ? card.id : title === title.trim() ? "" : null;
+  if (card) return card.id;
+  if (across && !here) {
+    const other = named.filter(b => remoteServerOf(lastState, b.project || ""));
+    if (other.length === 1) return other[0].id;
+  }
+  return title === title.trim() ? "" : null;
+}
+// the titles written directly after new:: in the words (server.py, _card_ref_new), which the board
+// keeps waiting whatever card has them: a plain reading of the mark. One inside a code span, which
+// the board skips, is read here, so that title shows as waiting until the board's copy of the
+// message says it is a link
+function sentNewMarks(text: string){
+  const marked = new Set<string>();
+  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*\[\[([^\[\]\n]+)\]\]/giu)) marked.add(found[2]);
+  return marked;
 }
 // the cards a page's own send names, before the board has saved it, as the board will find
 // them (server.py, _card_refs): a title written out inside [[ ]] that is the exact title of a
-// card on the board, the one in the card's own lane first, or "" for one no card has yet. the
-// bubble draws them from the press, and the board's own refs replace these when its copy of the
+// card on the board on the card's own machine, the one in the card's own lane first, or on a card
+// on this Mac the one card on a server that has it (cardIdForTitle), or "" for one no card has
+// yet. the bubble draws them from the press, and the board's own refs replace these when its copy of the
 // message comes. which titles are written out is the renderer's own reading of the words
 function sentRefsFor(text: string, id: string | null){
   if (!text.includes("[[")) return null;
   const state = lastState;
   if (!state || !state.boxes) return null;
   const lane = id ? stateBoxOf(id)?.project : null, found: CardRefs = {};
+  const marked = sentNewMarks(text);
   CardMarkdown.render(text, title => {
-    const card = cardIdForTitle(title, lane);
+    const card = cardIdForTitle(title, lane, !marked.has(title));
     if (card !== null) found[title] = card;
     return card;
   });
