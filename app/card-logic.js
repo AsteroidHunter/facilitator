@@ -10869,7 +10869,7 @@ function turnGo(el, turn){
       { duration:TURN_GLIDE_MS * .2, delay:TURN_GLIDE_MS * .14, easing:TIK_EASE, fill:"both" });
     for (const one of fresh)
       one.animate([{ transform:"translate3d(0, " + lower + "px, 0)" }, { transform:"translate3d(0, 0, 0)" }],
-        { duration:TURN_GLIDE_MS, easing:TIK_EASE, fill:"both" });
+        { duration:TURN_GLIDE_MS * .2, delay:TURN_GLIDE_MS * .14, easing:TIK_EASE, fill:"both" });
   }
   turnSignShut(el, turn);
   // the sent bubbles are on their way to being the panel over the answer, which
