@@ -120,6 +120,7 @@ class BoardWindow {
     win.on("focus", () => this.tellFocus(true));
     win.on("blur", () => this.tellFocus(false));
     win.webContents.on("did-finish-load", () => this.tellFocus(win.isFocused()));
+    win.webContents.on("did-finish-load", () => this.tellFullScreen(this.fullScreenNow));
     // the window keeps no page behind the one showing, so that Back (a mouse button, a swipe, the page's
     // own history.back()) can never take it to the empty page it loads first: cleared as each page
     // commits, a reload and the board's move to another address included
@@ -148,6 +149,12 @@ class BoardWindow {
   // focus: nothing but true or false
   tellFocus(on: boolean) {
     if (this.alive()) this.win.webContents.send("facilitator-window-focus", on);
+  }
+
+  // the page's word on whether this window is in full screen, sent as the window enters or leaves it and
+  // again after each load: nothing but true or false
+  tellFullScreen(on: boolean) {
+    if (this.alive()) this.win.webContents.send("facilitator-window-fullscreen", on);
   }
 
   alive(): this is { win: Electron.BrowserWindow } {
@@ -225,6 +232,7 @@ class BoardWindow {
   async fullScreenChanged(entered: boolean) {
     // full screen by its events, which the green button's exit reaches only at its end
     this.fullScreenNow = entered;
+    this.tellFullScreen(entered);
     if (!entered) {
       this.leftAt = Date.now();
       this.backSinceLeave = false;
