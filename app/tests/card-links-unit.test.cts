@@ -224,7 +224,8 @@ const sandbox: Record<string, any> = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(require("node:path").resolve(__dirname, "..", "card-logic.js"), "utf8"), sandbox);
-const { cardLinkQuery, cardLinkMatches, cardIdForTitle, histRefs } = sandbox;
+sandbox.CardMarkdown = markdown;
+const { cardLinkQuery, cardLinkMatches, cardIdForTitle, histRefs, sentRefsFor, sentNewMarks } = sandbox;
 
 test("the brackets being written are found at the caret", () => {
   assert.deepEqual({ ...cardLinkQuery("see [[Gar", 9) }, { from: 6, to: 9, query: "Gar" });
@@ -293,6 +294,63 @@ test("a title is read against the cards on the board: the lane's own first, \"\"
   assert.equal(cardIdForTitle(" padded", "facilitator"), null, "a title with a space at its end is no card's");
   sandbox.lastState = null;
   assert.equal(cardIdForTitle("Garden plan", null), "", "with no board read, nothing has the title");
+});
+
+// ---- the machine a title is written on ----------------------------------------------------
+
+const machines = () => ({
+  projects: [ { id: "facilitator", name: "facilitator", dir: "/Users/you/f" },
+    { id: "demo", name: "demo", dir: "/home/you/demo", server: "lab" },
+    { id: "farm", name: "farm", dir: "/home/you/farm", server: "lab2" } ],
+  boxes: [
+    { id: "m1", title: "Mac only", project: "facilitator" }, { id: "m2", title: "Demo work", project: "demo" },
+    { id: "m3", title: "Shared by servers", project: "demo" }, { id: "m4", title: "Shared by servers", project: "farm" },
+    { id: "m5", title: "Both machines", project: "facilitator" }, { id: "m6", title: "Both machines", project: "demo" },
+    { id: "m7", title: "Farm work", project: "farm" } ] });
+
+test("a title on a card on this Mac names the one card on a server in a send, and nothing else crosses", () => {
+  sandbox.lastState = machines();
+  assert.equal(cardIdForTitle("Demo work", "facilitator"), "", "a reading of a waiting title stays on the card's machine");
+  assert.equal(cardIdForTitle("Demo work", "facilitator", true), "m2", "a send names the one card on a server");
+  assert.equal(cardIdForTitle("Demo work", null, true), "m2", "no card is this Mac's");
+  assert.equal(cardIdForTitle("Shared by servers", "facilitator", true), "", "two cards on servers are no choice");
+  assert.equal(cardIdForTitle("Both machines", "facilitator", true), "m5", "a card on this Mac first");
+  assert.equal(cardIdForTitle("Mac only", "facilitator", true), "m1");
+  assert.equal(cardIdForTitle("Not yet", "facilitator", true), "", "a title no card has yet");
+  assert.equal(cardIdForTitle(" padded", "facilitator", true), null);
+});
+
+test("a title on a card on a server names only that server's cards, in a send or a reading", () => {
+  sandbox.lastState = machines();
+  for (const across of [false, true]) {
+    assert.equal(cardIdForTitle("Mac only", "demo", across), "", "never a card on this Mac");
+    assert.equal(cardIdForTitle("Farm work", "demo", across), "", "nor a card on another server");
+    assert.equal(cardIdForTitle("Demo work", "demo", across), "m2");
+    assert.equal(cardIdForTitle("Shared by servers", "demo", across), "m3", "the card in the lane's own server");
+    assert.equal(cardIdForTitle("Shared by servers", "farm", across), "m4");
+    assert.equal(cardIdForTitle("Both machines", "demo", across), "m6");
+  }
+  sandbox.lastState = null;
+});
+
+test("a send's refs follow the board's rules, with new:: keeping a title waiting", () => {
+  sandbox.lastState = machines();
+  assert.deepEqual({ ...sentRefsFor("See [[Demo work]] and [[Shared by servers]] and [[Later]].", null) },
+    { "Demo work": "m2", "Shared by servers": "", "Later": "" });
+  assert.deepEqual({ ...sentRefsFor("Later: new:: [[Demo work]] but [[Mac only]].", null) },
+    { "Demo work": "", "Mac only": "m1" }, "new:: marks a title as still to be made, whatever card has it");
+  assert.deepEqual(Array.from(sentNewMarks("new::[[A]] New:: [[B]] renew:: [[C]] [[D]]")), ["A", "B"]);
+  sandbox.lastState = null;
+});
+
+test("a history page's waiting titles are read on the card's own machine only", () => {
+  sandbox.lastState = machines();
+  const list = Object.assign(["page"], { meta: [ { refs: { "Demo work": "", "Mac only": "", "Kept": "m9" } } ] });
+  assert.deepEqual({ ...histRefs(list, 1, "facilitator") }, { "Demo work": "", "Mac only": "m1", "Kept": "m9" },
+    "a card on this Mac does not read an unlinked card on a server (the board's answer carries a linked one)");
+  assert.deepEqual({ ...histRefs(list, 1, "demo") }, { "Demo work": "m2", "Mac only": "", "Kept": "m9" },
+    "and a card on a server does not read a card on this Mac");
+  sandbox.lastState = null;
 });
 
 test("a history page's waiting titles are read against the cards now, and its other ids are kept", () => {

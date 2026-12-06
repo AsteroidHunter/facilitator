@@ -5505,7 +5505,7 @@ def _row_reply_full(event: dict, legacy: bool) -> str:
     return event.get("text", "")
 
 
-def _answered_out(value, project: str | None = None) -> list | None:
+def _answered_out(value, project: str | None = None, linked: set | None = None) -> list | None:
     """One answered batch as a client reads it: the words and the send time of
     each message that reply was given, in the order they were sent, by and
     agent on a message an agent sent for the reader (_sender), and via on one
@@ -5515,7 +5515,8 @@ def _answered_out(value, project: str | None = None) -> list | None:
     empty list is a reply that was handed nothing. Those are different facts and
     a caller may act on either, so they are never folded together. A stored
     entry that is not a message record is dropped rather than guessed at. `project`
-    is the project of the card, for a waiting title that two cards now share."""
+    is the project of the card, for a waiting title that two cards now share, and
+    `linked` the ids the card links to (_refs_live)."""
     if not isinstance(value, list):
         return None
     out = []
@@ -5523,14 +5524,14 @@ def _answered_out(value, project: str | None = None) -> list | None:
         if not isinstance(rec, dict):
             continue
         ts = rec.get("ts", 0)
-        refs = _refs_out(rec, project=project)
+        refs = _refs_out(rec, project=project, linked=linked)
         out.append({"text": rec.get("text", ""),
                     "ts": ts if isinstance(ts, (int, float)) else 0, **_sender_out(rec),
                     **_dictated(rec), **({"refs": refs} if refs else {})})
     return out
 
 
-def _row_reply_meta(event: dict, project: str | None = None) -> dict:
+def _row_reply_meta(event: dict, project: str | None = None, linked: set | None = None) -> dict:
     """One history page's own identity, completion time and answered batch.
 
     The identity is the board's name for that reply, so two replies with the
@@ -5544,11 +5545,11 @@ def _row_reply_meta(event: dict, project: str | None = None) -> dict:
     which messages any one reply was handed."""
     rid = event.get("reply_id")
     ts = event.get("reply_ts", event.get("ts", 0))
-    refs = _refs_out(event, "reply_refs", project)
+    refs = _refs_out(event, "reply_refs", project, linked)
     return {
         "id": rid if isinstance(rid, str) and rid else None,
         "ts": ts if isinstance(ts, (int, float)) else 0,
-        "answered": _answered_out(event.get("answered"), project),
+        "answered": _answered_out(event.get("answered"), project, linked),
         # the cards the reply names by [[title]], as they were found when it was
         # written; absent for a page that named none
         **({"refs": refs} if refs else {}),
@@ -6608,10 +6609,13 @@ def _bin_box(box: dict) -> None:
     _log("bin", bid, box["title"])
 
 
-def _restore_binned(entry: dict) -> dict:
+def _restore_binned(entry: dict, mac_side: bool = False) -> dict:
     """Put one card from the Bin back on the board as it was, in its own place
-    and section; queued messages go back on its lane's queue. Caller holds
-    _lock and saves."""
+    and section; queued messages go back on its lane's queue. mac_side says
+    the restore is the Mac side's (the person's page or an agent on this Mac,
+    not a server through the agent door), which decides whether a card on this
+    Mac that waits on its title connects to a card on a server
+    (_connect_waiting). Caller holds _lock and saves."""
     _bin_entries().remove(entry)
     card = entry["card"]
     at = entry.get("at")
@@ -6624,7 +6628,7 @@ def _restore_binned(entry: dict) -> dict:
     # a card in the Bin is green nowhere; one that comes back under a live
     # flag turns green here, and a green card is in Doing (_lit)
     _lit(card, False)
-    _connect_waiting(card)
+    _connect_waiting(card, mac_side=mac_side)
     return card
 
 
@@ -7412,11 +7416,13 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
 def _card_id_for_title(title: str, project: str | None = None) -> str:
     """The id of the card on the board whose title is exactly title and that is
     on the same machine as `project`: both on this Mac, or both in projects on
-    the same paired server. A [[title]] never names a card across that line, in
-    either direction, so a server's words never link to this Mac's cards and
-    this Mac's never to a server's. Of those, the one in project `project` when
-    two share the title, else the first on the board; "" when no card there has
-    it. A project the board does not list is on this Mac."""
+    the same paired server. This is the one place a [[title]] is read on its own
+    machine, so a server's words never name a card on this Mac, and this Mac's
+    words name a card on a server only by the further rules below
+    (_mac_title_names_server_card, _linked_server_card), which a server's own
+    actions never complete. Of those, the one in project `project` when two
+    share the title, else the first on the board; "" when no card there has it.
+    A project the board does not list is on this Mac."""
     with _lock:
         found = [b for b in _state["boxes"] if b.get("title") == title]
         if not found:
@@ -7430,11 +7436,68 @@ def _card_id_for_title(title: str, project: str | None = None) -> str:
         return next((b for b in found if b.get("project", "facilitator") == project), found[0])["id"]
 
 
+def _server_cards_titled(title: str) -> list:
+    """The ids of the cards on the board that are in a project on one of the
+    person's servers and have exactly this title, in board order. The Bin's are
+    not counted. Caller holds _lock."""
+    servers = {p["id"]: p.get("server") or None for p in _state.get("projects", [])
+               if isinstance(p, dict) and isinstance(p.get("id"), str)}
+    return [b["id"] for b in _state["boxes"]
+            if b.get("title") == title and servers.get(b.get("project", "facilitator"))]
+
+
+def _mac_binned_title(title: str) -> bool:
+    """Whether a card in the Bin that is on this Mac has exactly this title:
+    the title is then that card's to name once it is restored, and no card on a
+    server takes it meanwhile. Caller holds _lock."""
+    return any(e["card"].get("title") == title and _lane_server(e["card"].get("project", "facilitator")) is None
+               for e in _bin_entries())
+
+
+def _mac_title_names_server_card(title: str, marked: set) -> str:
+    """The id of the one card on a server that a title written on a card on this
+    Mac names, when no card on this Mac has the title (_card_id_for_title found
+    none): the Mac side chose it by writing the title, which GET /titles shows
+    with its project. "" when the title is marked new:: (marked, the titles
+    _card_ref_new read), when a card on this Mac in the Bin has it (the restore
+    names that one), or when no card or more than one card on a server has it,
+    since the board never guesses between two. Caller holds _lock."""
+    if title in marked or _mac_binned_title(title):
+        return ""
+    held = _server_cards_titled(title)
+    return held[0] if len(held) == 1 else ""
+
+
+def _linked_ids(card: dict | None) -> set | None:
+    """The ids of the cards a card links to, for a reader that resolves its
+    waiting titles (_refs_live); None for no card."""
+    return {l["to"] for l in _card_links(card)} if isinstance(card, dict) else None
+
+
+def _linked_server_card(title: str, project: str | None, linked: set | None) -> str:
+    """The id of the card on a server that a waiting title on a card on this
+    Mac reads as, when no card on this Mac has the title: the one card on a
+    server that the Mac card links to (linked, the ids it links to) and that has
+    the title now. Only the Mac side makes a link from a Mac card, so a server
+    cannot choose it. "" for a card on a server, for no such card and for more
+    than one, since the board never guesses between two."""
+    if not linked:
+        return ""
+    with _lock:
+        if _lane_server(project or "facilitator") is not None:
+            return ""
+        held = [i for i in _server_cards_titled(title) if i in linked]
+    return held[0] if len(held) == 1 else ""
+
+
 def _card_refs(box: dict, *texts: str) -> dict:
     """{title: id} for each title written inside [[ ]] in the words that is the
     exact title of a card on the board, and {title: ""} for each that is not
     (a waiting title). A title two cards share names the one in the same lane as
-    box, else the first on the board. Caller holds _lock."""
+    box, else the first on the board. A title on a card on a server names only
+    cards on that server. A title on a card on this Mac that no card on this Mac
+    has names the one card on a server that has it (_mac_title_names_server_card),
+    and the card is linked to it as to any card named. Caller holds _lock."""
     titles: list = []
     for text in texts:
         for title in _card_ref_titles(text):
@@ -7442,10 +7505,14 @@ def _card_refs(box: dict, *texts: str) -> dict:
                 titles.append(title)
     refs: dict = {}
     project = box.get("project", "facilitator")
+    on_mac = _lane_server(project) is None
+    marked = _card_ref_new(*texts) if on_mac and titles else set()
     for title in titles:
         if not title.strip() or title == "…":    # a card not yet named reads …
             continue
         found = _card_id_for_title(title, project)
+        if not found and on_mac:
+            found = _mac_title_names_server_card(title, marked)
         if found:
             refs[title] = found
         elif title == title.strip():
@@ -7483,21 +7550,33 @@ def _link_refs(box: dict, refs: dict, agent: str, ts: float, kinds: dict | None 
             _add_link(box, dst, agent, ts, kinds.get(title))
 
 
-def _connect_waiting(card: dict, ts: float | None = None) -> None:
+def _connect_waiting(card: dict, ts: float | None = None, mac_side: bool = False) -> None:
     """A card on the board has come to hold its title: link every card that
     remembers the title as a waiting one to it (once, with the agent that
     wrote it), the card in the Bin included. A card whose title names another
     card first (two share it) is not linked to this one, and no card links to
-    itself. Caller holds _lock and saves."""
+    itself. Only cards on one machine connect, with one exception: when the Mac
+    side gave a card on a server its title (mac_side: the person's page or an
+    agent on this Mac, never a server through the agent door), a card on this
+    Mac that waits on the title is linked to it as well, as long as no card on
+    this Mac, in the Bin or not, and no other card on a server has the title. A
+    server that renames, makes or restores a card never connects a card on this
+    Mac to it, so it cannot catch a title the Mac side wrote. Caller holds
+    _lock and saves."""
     title = card.get("title")
     if not _titled(card):
         return
     ts = time.time() if ts is None else ts
+    across = mac_side and _lane_server(card.get("project", "facilitator")) is not None \
+        and _server_cards_titled(title) == [card["id"]]
     for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
         waiting = writer.get("waiting")
         if writer is card or not isinstance(waiting, dict) or title not in waiting:
             continue
-        if _card_id_for_title(title, writer.get("project", "facilitator")) != card["id"]:
+        project = writer.get("project", "facilitator")
+        named = _card_id_for_title(title, project)
+        if named != card["id"] and not (across and not named and _lane_server(project) is None
+                                        and not _mac_binned_title(title)):
             continue
         agent = waiting[title]
         waiting_kinds = writer.get("waiting_kinds")
@@ -7515,20 +7594,27 @@ def _refs_of(record: dict | None, field: str = "refs") -> dict:
     return {t: i for t, i in refs.items() if isinstance(t, str) and isinstance(i, str)}
 
 
-def _refs_live(refs: dict, project: str | None = None) -> dict:
+def _refs_live(refs: dict, project: str | None = None, linked: set | None = None) -> dict:
     """refs as a reader gets them: each waiting title (its id is "") reads the
     id of the card on the board that has the title now, in project `project` first, and
-    stays waiting when none does. The ids already kept are as they were."""
+    stays waiting when none does. On a card on this Mac, a waiting title that no
+    card on this Mac has reads the card on a server that the card links to and
+    that has the title now (linked, the ids the card links to; _linked_server_card).
+    The ids already kept are as they were."""
     if all(refs.values()):
         return refs
-    return {t: i or _card_id_for_title(t, project) for t, i in refs.items()}
+    return {t: i or _card_id_for_title(t, project) or _linked_server_card(t, project, linked)
+            for t, i in refs.items()}
 
 
-def _refs_out(record: dict | None, field: str = "refs", project: str | None = None) -> dict:
+def _refs_out(record: dict | None, field: str = "refs", project: str | None = None,
+              linked: set | None = None) -> dict:
     """The refs of a stored record as a reader gets them (_refs_of, _refs_live).
     A record that holds as many refs as the old limit allowed (CARD_REFS_OLD_MAX)
     may have been kept with the titles past it left out, so the titles its words
-    write out that it holds no ref for are looked up now, as when it was kept."""
+    write out that it holds no ref for are looked up now, as when it was kept.
+    `linked` is the ids of the cards the record's card links to, which a waiting
+    title on a card on this Mac reads a card on a server by (_refs_live)."""
     refs = _refs_of(record, field)
     if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
         titles: list = []
@@ -7546,7 +7632,7 @@ def _refs_out(record: dict | None, field: str = "refs", project: str | None = No
                     refs[title] = found
                 elif title == title.strip():
                     refs[title] = ""
-    return _refs_live(refs, project)
+    return _refs_live(refs, project, linked)
 
 
 REPLY_REPORT_STEP = 120      # characters of a reply's report's step, as failure-report.json caps it
@@ -7786,10 +7872,11 @@ def _card_refs_reading(b: dict) -> dict:
     the cards the card's reply names."""
     out: dict = {}
     project = b.get("project", "facilitator")
-    pending = [_refs_out(m, project=project) or None for m in b["pending"]]
+    linked = _linked_ids(b)
+    pending = [_refs_out(m, project=project, linked=linked) or None for m in b["pending"]]
     if any(pending):
         out["pendingRefs"] = pending
-    reply = _refs_out(b, "reply_refs", project)
+    reply = _refs_out(b, "reply_refs", project, linked)
     if reply:
         out["replyRefs"] = reply
     return out
@@ -7973,28 +8060,71 @@ def _close_titles(title: str, cards: list) -> list:
     return sorted(close, key=lambda t: -close[t])[:TITLE_CLOSE_MAX]
 
 
-def _unsure_titles(q: Query, refs: dict, *texts: str) -> str:
+def _unsure_titles(q: Query, refs: dict, *texts: str, box: dict | None = None) -> str:
     """The words a 409 refuses an agent's words with when a title in them names
     no card and is close to one (see checked titles), or "" when the words may
     be kept: the person's, and every title that names a card, is marked with
-    new::, is exactly a card's in the Bin or is close to none. Caller holds
-    _lock."""
+    new::, is exactly a card's in the Bin or is close to none. An agent on this
+    Mac (not through a server's door) writing on box is also refused, whatever
+    its title is close to, for a title that names no card for want of a choice
+    the writer can make: two or more cards on servers have it and no card on this
+    Mac does (on a card on this Mac), or only a card on this Mac has it (on a card
+    on a server; _cross_machine_refusal). Caller holds _lock."""
     waiting = [t for t, found in refs.items() if not found]
     if not q.agent or not waiting:
         return ""
     marked = _card_ref_new(*texts)
     cards = _lane_cards(q.remote_lane)
     exact = {c["title"] for c in cards}
-    said = []
+    said, across_said = [], []
     for title in waiting:
-        if title in marked or title in exact:
+        if title in marked:
+            continue
+        across = _cross_machine_refusal(q, box, title)
+        if across:
+            across_said.append(across)
+            continue
+        if title in exact:
             continue
         close = _close_titles(title, cards)
         if close:
             said.append(f"[[{title}]] names no card; close: " + ", ".join(f"[[{t}]]" for t in close) + ".")
     if not said:
+        return " ".join(across_said)
+    return " ".join(across_said + said) + (" Fix it, or " if len(said) == 1 else " Fix them, or ") + NEW_CARD_HINT
+
+
+def _cross_machine_refusal(q: Query, box: dict | None, title: str) -> str:
+    """The words for one waiting title that names no card because the cards it
+    could name are on the other side of the line between this Mac and the
+    servers (see links from cards on this Mac to cards on a server), or "". Only
+    for an agent on this Mac writing on box, never through a server's door,
+    whose lane-only check is as it was. On a card on this Mac: two or more cards
+    on servers have the title and no card on this Mac does, in the Bin or not,
+    so the writer links the one it means by id. On a card on a server: a card on
+    this Mac has the title, which a title on a server's card never names. Words
+    only for an agent, with no card id in them. Caller holds _lock."""
+    if box is None or q.remote_lane is not None:
         return ""
-    return " ".join(said) + (" Fix it, or " if len(said) == 1 else " Fix them, or ") + NEW_CARD_HINT
+    if _lane_server(box.get("project", "facilitator")) is None:
+        held = _server_cards_titled(title)
+        if len(held) < 2 or _mac_binned_title(title):
+            return ""
+        names = []
+        for bid in held:
+            card = _box(bid)
+            project = card.get("project", "facilitator") if card else ""
+            name = next((p.get("name") or p["id"] for p in _state.get("projects", [])
+                         if isinstance(p, dict) and p.get("id") == project), project)
+            if name not in names:
+                names.append(name)
+        return (f"[[{title}]] is the title of more than one card on your servers (in {', '.join(names)}): "
+                "link the one you mean with POST /link and write its title without the brackets.")
+    if any(c["title"] == title and _lane_server(c.get("project", "facilitator")) is None
+           for c in _lane_cards(None, binned=False)):
+        return (f"[[{title}]] names a card on this Mac, and a title on a server's card names only that "
+                "server's cards: write it without the brackets.")
+    return ""
 
 
 ASKS_NAMES_NO_CARD = ("asks for:: [[{title}]] names no other card of this project on the board: a question "
@@ -10504,7 +10634,7 @@ def _phone_box(b: dict) -> dict:
         "replyKind": b.get("reply_kind", ""),
         "replyId": b.get("reply_id", ""),
         "replyTs": b.get("reply_ts", 0),
-        "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
+        "answered": _answered_out(b.get("answered"), b.get("project", "facilitator"), _linked_ids(b)),
         "writing": _claim_paints(b),
         "bg": _flag_live(b), "state": _shown(b),
         # when the card turned green, 0 while it is not: the pages show the time
@@ -10889,7 +11019,7 @@ def _ui_state() -> dict:
                 "replyKind": b.get("reply_kind", ""),
                 "replyId": b.get("reply_id", ""),
                 "replyTs": b.get("reply_ts", 0),
-                "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
+                "answered": _answered_out(b.get("answered"), b.get("project", "facilitator"), _linked_ids(b)),
                 # replies already read, the board's record rather than one
                 # browser's: the page bolds a card whose reply count has
                 # passed this, on whichever device is looking
@@ -11635,6 +11765,8 @@ def _get_thread(q: Query, _):
         if thread_card is None and TICKET_ID.fullmatch(tbid or ""):
             scope = _ticket_scope(tbid)
     thread_lane = thread_card.get("project", "facilitator") if thread_card else scope["lane"] if scope else None
+    with _lock:
+        thread_linked = _linked_ids(thread_card)
     try:
         with TRANSCRIPT_PATH.open() as f:
             for line in f:
@@ -11671,9 +11803,9 @@ def _get_thread(q: Query, _):
                         # too, and so does one sent with dictated words in it
                         item.update(_sender_out(e))
                         item.update(_dictated(e))
-                        refs = _refs_out(e, project=thread_lane)
+                        refs = _refs_out(e, project=thread_lane, linked=thread_linked)
                     else:
-                        refs = _refs_out(e, "reply_refs", thread_lane)
+                        refs = _refs_out(e, "reply_refs", thread_lane, thread_linked)
                     if refs:
                         item["refs"] = refs
                     if e.get("kind") in ("agent", "note"):
@@ -11731,6 +11863,7 @@ def _get_history(q: Query, _):
         # one thing here big enough that reading it must not hold the board
         live_is_reply = box.get("reply_kind") == "agent"
         history_lane = box.get("project", "facilitator")
+        history_linked = _linked_ids(box)
     # only this card's rows are read, from where the index says they stand
     # (_HistoryIndex); a transcript the index cannot vouch for is scanned whole
     rows = _history_index.rows_of(hbid)
@@ -11742,7 +11875,7 @@ def _get_history(q: Query, _):
     meta: list = []
     for e, legacy_reply_rows in rows:
         replies.append(_row_reply_full(e, legacy_reply_rows))
-        meta.append(_row_reply_meta(e, history_lane))
+        meta.append(_row_reply_meta(e, history_lane, history_linked))
     if live_is_reply and replies:
         replies.pop()   # the newest final reply is the page the card is on
         meta.pop()      # and its entry goes with it, or the two would be a page apart
@@ -14789,7 +14922,7 @@ def _post_send(q: Query, text: str):
                 return 409, {"error": "no step waiting for an answer has that id", "pick": False}
         # an agent's [[title]] that names no card but is close to one is
         # refused before anything is kept (see checked titles)
-        unsure = _unsure_titles(q, _card_refs(box, text), text) if q.agent else ""
+        unsure = _unsure_titles(q, _card_refs(box, text), text, box=box) if q.agent else ""
         if unsure:
             return 409, {"error": unsure}
         text = kept
@@ -14891,7 +15024,7 @@ def _post_send(q: Query, text: str):
         if box["bucket"] == "meta" and box["id"] != "0" and box["title"] == "…":
             first = text.splitlines()[0].strip()
             box["title"] = (first[:48] + "…") if len(first) > 48 else first
-            _connect_waiting(box, msg["ts"])
+            _connect_waiting(box, msg["ts"], mac_side=q.remote_lane is None)
         if bid not in _state["inbox"] and _state["busy"][box.get("project", "facilitator")] != bid:
             _state["inbox"].append(bid)
         result = {"ok": True, "mid": msg["mid"], "box": bid}
@@ -18841,7 +18974,7 @@ def _post_reply(q: Query, text: str):
         # one refuses the reply before anything is kept (see checked titles)
         versions = (text, text if short is None else short)
         refs = _card_refs(box, *versions)
-        unsure = _unsure_titles(q, refs, *versions)
+        unsure = _unsure_titles(q, refs, *versions, box=box)
         if unsure:
             return 409, {"error": unsure}
         # asks for:: before a title says the card asks the person about work on
@@ -20947,7 +21080,7 @@ def _post_title(q: Query, text: str):
             box["title"] = _entered_title(box.get("project", "facilitator"), text)
         _op_here()
         _log("title", bid, box["title"])
-        _connect_waiting(box)
+        _connect_waiting(box, mac_side=q.remote_lane is None)
         _save()
         return 200, {"ok": True, "title": box["title"]}
 
@@ -21002,7 +21135,7 @@ def _post_create(q: Query, text: str):
             # the checks /reply would make, on the new card, before anything
             # is logged or saved: a refusal takes the card back, whole
             refs = _card_refs(made, rest)
-            refused = _unsure_titles(q, refs, rest)
+            refused = _unsure_titles(q, refs, rest, box=made)
             asked = _card_ref_asks(rest)
             refused = refused or (_asks_refused(made, refs, asked) if asked else "")
             if refused:
@@ -21023,7 +21156,7 @@ def _post_create(q: Query, text: str):
              log_fields={"src": _create_source(q), **({"op": op} if INCIDENT_OP.fullmatch(op) else {}),
                          **({"lines": 1} if rest else {})},
              **({"op": op} if op else {}))
-        _connect_waiting(made)
+        _connect_waiting(made, mac_side=q.remote_lane is None)
         if rest:
             inner = Query(box=[bid_new])
             inner.raw = "box=" + bid_new
@@ -22619,7 +22752,7 @@ def _post_bin_restore(q: Query, text: str):
             return 403, {"error": "this key is for another project"}
         if entry is None:
             return 400, {"error": "not in the bin"}
-        _restore_binned(entry)
+        _restore_binned(entry, mac_side=q.remote_lane is None)
         _save()
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
 
