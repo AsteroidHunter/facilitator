@@ -22,6 +22,10 @@ What is proved:
   image     an in-root image is served with a sandbox CSP and nosniff; a
             non-image is refused; an oversize image is refused; a path out of the
             root is refused.
+  mac only  all four routes answer only a request that came from a page on this
+            Mac (the phone's gate turns them away before they are reached); a
+            save also needs that page's own Origin, a read does not, and a
+            refused save changes nothing on disk.
 
     .venv/bin/python -m unittest tests/test_file_navigator.py
 
@@ -67,9 +71,12 @@ def _load():
 SERVER = _load()
 
 
-def Q(**kw):
+def Q(local=True, same_origin=True, **kw):
+    """A request as the Mac board's own page makes it: local, and naming its own
+    origin (a save does; a read does not need to)."""
     q = SERVER.Query({k: [v] for k, v in kw.items()})
     q.path = ""
+    q.local, q.same_origin = local, same_origin
     return q
 
 
@@ -558,6 +565,56 @@ class PathRule(NavigatorBase):
         (self.outside / "p.md").write_text("secret")
         st, d = self.read("proj-internal", "guides/../../../outside/p.md")
         self.assertEqual(st, 400)
+
+
+class MacOnly(NavigatorBase):
+    """The four routes answer a page on this Mac and nobody else. Through the
+    phone's gate none of them is reached (test_phone_file_access.py); this is the
+    second wall, for a request that gets here some other way."""
+
+    def setUp(self):
+        super().setUp()
+        self.script = self.internal / "check-co-author"
+        self.script.write_text("echo ok\n")
+        os.chmod(self.script, 0o755)
+        (self.internal / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.stamp = SERVER._nav_stamp(self.script)
+
+    def test_a_request_that_is_not_a_local_page_gets_nothing_from_any_route(self):
+        for ask in (lambda q: SERVER._get_navfiles(q, None), lambda q: SERVER._get_navfile(q, None),
+                    lambda q: SERVER._get_navimg(q, None)):
+            q = Q(local=False, same_origin=True, lane=self.LANE, root="proj-internal", rel="check-co-author", kind="internal")
+            self.assertEqual(ask(q), (404, {"error": "not found"}))
+        self.assertEqual(SERVER._get_navimg(Q(local=False, lane=self.LANE, root="proj-internal", rel="pic.png"), None),
+                         (404, {"error": "not found"}))
+
+    def test_a_save_from_a_request_that_is_not_a_local_page_changes_nothing(self):
+        for local, same_origin in ((False, False), (False, True), (True, False)):
+            q = Q(local=local, same_origin=same_origin, lane=self.LANE, root="proj-internal",
+                  rel="check-co-author", mtime=self.stamp)
+            st, d = SERVER._post_navsave(q, b"touch marker\n")
+            self.assertEqual((st, d), (403, {"error": "origin refused"}), (local, same_origin))
+        self.assertEqual(self.script.read_text(), "echo ok\n")
+        self.assertEqual(os.stat(self.script).st_mode & 0o777, 0o755)
+        self.assertEqual(sorted(p.name for p in self.internal.iterdir()), ["check-co-author", "pic.png"],
+                         "a refused save left a temp file behind")
+
+    def test_the_macs_own_page_still_lists_reads_previews_and_saves(self):
+        st, out = self.files(kind="internal", rel="")
+        self.assertEqual(st, 200)
+        self.assertEqual({e["name"] for e in out["entries"]}, {"check-co-author", "pic.png"})
+        st, d = self.read("proj-internal", "check-co-author")
+        self.assertEqual((st, d["text"]), (200, "echo ok\n"))
+        res = self.img("proj-internal", "pic.png")
+        self.assertFalse(isinstance(res, tuple))
+        self.assertEqual(res.status_code, 200)
+        # a read carries no Origin (a page's own GET sends none), a save does
+        q = Q(same_origin=False, lane=self.LANE, root="proj-internal", rel="check-co-author")
+        self.assertEqual(SERVER._get_navfile(q, None)[0], 200)
+        st, d = self.save("proj-internal", "check-co-author", b"echo changed\n", self.stamp)
+        self.assertEqual((st, d["ok"]), (200, True))
+        self.assertEqual(self.script.read_text(), "echo changed\n")
+        self.assertEqual(os.stat(self.script).st_mode & 0o777, 0o755)
 
 
 if __name__ == "__main__":
