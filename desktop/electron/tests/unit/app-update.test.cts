@@ -525,8 +525,14 @@ test("main starts the updater on every way the board fails, not for a board some
 });
 
 // the first look goes to the app's own board: at a ready the address is set before the updater starts, so a
-// board that moved off the usual port (because another board holds it) is asked, not the one on the usual port
+// board that moved off the usual port (because another board holds it) is asked, not the one on the usual port.
+// the ready's two steps run here in the order main.js takes them, so this fails too if that order goes back
 test("the first update look asks the board's moved address when the usual port is taken, and the usual one when it is free", async () => {
+  const main = fs.readFileSync(path.join(PROJECT, "src", "main.js"), "utf8");
+  const branch = main.slice(main.search(/event\.event === "ready"\) \{/));
+  const setAt = branch.indexOf("origin = now;");
+  const startAt = branch.indexOf("startAppUpdate(false)");
+  assert.ok(setAt > 0 && startAt > 0, "both found in main's ready branch");
   const USUAL = "http://127.0.0.1:8877";
   const MOVED = "http://127.0.0.1:8879";
   for (const [name, readyAt, want] of [["taken", MOVED, MOVED], ["free", USUAL, USUAL]] as const) {
@@ -534,18 +540,26 @@ test("the first update look asks the board's moved address when the usual port i
     const asked: string[] = [];
     const fetcher = (async (url: string) => { asked.push(new URL(url).origin); return { ok: false, json: async () => null }; }) as unknown as typeof fetch;
     const { update } = made({ updater: fakeUpdater(), fetch: fetcher, origin: () => origin });
-    // what main's ready does: the address first, then the updater
-    origin = readyAt;
-    update.setBoardDown(false);
-    update.start();
-    await settle();
-    assert.deepEqual(asked, [want], `the first look with the usual port ${name}`);
-    origin = MOVED;
-    update.setBoardDown(true);
-    update.setBoardDown(false);
-    await settle();
-    assert.equal(asked[asked.length - 1], MOVED, `a later look follows the address (${name})`);
-    update.stop();
+    // a ready at an address: main's two steps, the address set and the updater started (or turned back to the
+    // board once it runs), in main's order
+    const ready = (at: string) => {
+      const setAddress = () => { origin = at; };
+      const startUpdater = () => { update.setBoardDown(false); update.start(); };
+      for (const step of setAt < startAt ? [setAddress, startUpdater] : [startUpdater, setAddress]) step();
+    };
+    // stopped however it ends: a timer left behind would keep the file's run open for an hour
+    try {
+      ready(readyAt);
+      await settle();
+      assert.deepEqual(asked, [want], `the first look with the usual port ${name}`);
+      // the board fails, and its next ready is at the moved address
+      update.setBoardDown(true);
+      ready(MOVED);
+      await settle();
+      assert.equal(asked[asked.length - 1], MOVED, `a later look follows the address (${name})`);
+    } finally {
+      update.stop();
+    }
   }
 });
 
