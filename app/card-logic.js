@@ -10733,6 +10733,15 @@ function turnStays(el, b){
   return stays;
 }
 
+// a sent bubble cut to its preview where it stands, for the page turn
+function turnCut(sent){
+  sent.answRun = (sent.answRun || 0) + 1;
+  settleAnswered(sent);
+  sent.querySelector(".answclip").scrollTop = 0;
+  sent.classList.remove("open");
+  fitAnswered(sent);
+}
+
 // the still picture of the page the reader was on, over the card's column: from
 // the head of the card's body on a large card, where a fade in the white over
 // the answer takes what leaves, and from the first piece down on a small one,
@@ -10741,19 +10750,17 @@ function turnStays(el, b){
 function turnSheet(el, turn, b){
   const parts = turnParts(el);
   const stays = turnStays(el, b);
-  // a sent bubble caught open, or part way through a run, is cut to its preview
-  // where it stands, since what glides up is what stands at the head of the
-  // new page, and a merge still going lands. a bubble left standing is left
-  // as it is
+  // a sent bubble part way through a run is cut to its preview where it stands,
+  // since a picture carries no motion, and a merge still going lands. a bubble
+  // left standing is left as it is. one standing open is pictured open, as the
+  // reader sees it, and closes in the picture as the glide takes it up (turnGo);
+  // the real one is cut once the pictures are taken, under the sheet
   sentMergeStop(el);
+  const opened = [];
   for (const sent of sentPanels(el)){
     if (stays.includes(sent)) continue;
-    if (!sent.classList.contains("open") && !sent.classList.contains("motion")) continue;
-    sent.answRun = (sent.answRun || 0) + 1;
-    settleAnswered(sent);
-    sent.querySelector(".answclip").scrollTop = 0;
-    sent.classList.remove("open");
-    fitAnswered(sent);
+    if (sent.classList.contains("motion")) turnCut(sent);
+    else if (sent.classList.contains("open")) opened.push(sent);
   }
   const at = parts.region.getBoundingClientRect(), sr = el.sentwrap.getBoundingClientRect();
   const shown = parts.before.filter(node => node && node.getBoundingClientRect().height);
@@ -10795,6 +10802,19 @@ function turnSheet(el, turn, b){
   parts.region.appendChild(sheet);
   // each picture of a scroller stands at the scroll the reader left it at
   for (const [node, copy] of pictures) if (node.scrollTop) copy.scrollTop = node.scrollTop;
+  // an open bubble's picture has no seat over it to cap its lane, so it is given the lane's
+  // own height, fades and place, and then the real bubble is cut
+  const lanes = seatCopy ? [...seatCopy.querySelectorAll(".answered.open .answclip")] : [];
+  opened.forEach((sent, i) => {
+    const lane = sent.querySelector(".answclip"), copy = lanes[i], look = getComputedStyle(lane);
+    if (!copy) return;
+    copy.style.height = lane.clientHeight + "px";
+    copy.style.overflow = "hidden";
+    if (look.maskImage && look.maskImage !== "none") copy.style.maskImage = look.maskImage;
+    if (look.webkitMaskImage && look.webkitMaskImage !== "none") copy.style.webkitMaskImage = look.webkitMaskImage;
+    copy.scrollTop = lane.scrollTop;
+  });
+  for (const sent of opened) turnCut(sent);
   Object.assign(turn, { sheet, page, region: parts.region, seat: seatCopy, stays: stays.length });
   el.turning = turn;
   turnsOn++;

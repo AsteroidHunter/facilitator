@@ -2365,6 +2365,71 @@ test("a batch the board could not state, or a bubble holding both a message answ
   assert.equal(one.body.querySelector(".turnsheet")!.style.height, "700px", "a bubble holding both kinds was left standing");
 });
 
+test("a sent message standing open when the answer lands is pictured open, where it stands, and closes in the glide; the real one is cut under the sheet, and one part way through a run is cut where it stands", () => {
+  const { context } = sandbox();
+  context.boxBand = () => 64;
+  const el = turningCard(context);
+  const sent = el.sent!;
+  const clip = layOutLong(sent, FakeResizeObserver.made[0]);
+  // the seat as a browser lays it out: its foot stays where it is, and its head
+  // is higher by what the open message adds
+  el.sentwrap.getBoundingClientRect = () => ({ left: 0, right: 0, width: 0, bottom: 790,
+    top: sent.classList.contains("open") ? 560 : 700, height: 790 - (sent.classList.contains("open") ? 560 : 700) });
+  // the real lane's fades, as the page's styles give them to a bubble over the typing row
+  const natural = context.getComputedStyle;
+  context.getComputedStyle = (node, pseudo) => ({ ...natural(node, pseudo),
+    maskImage: node === clip ? "linear-gradient(to bottom, rgb(0, 0, 0), rgba(0, 0, 0, 0))" : "none" });
+  // opened by a press, the run landed, and scrolled a little in its own lane
+  sent.fire("click", { target: sent });
+  landRun(sent);
+  clip.scrollTop = 33;
+  const laneHeight = clip.clientHeight;
+  assert.equal(sent.classList.contains("open"), true, "the message did not open");
+  assert.equal(sent.classList.contains("motion"), false, "the run was still going");
+  const turn = context.turnBegin(el, NEXT);
+  assert.equal(turn.mode, "glide");
+  // the picture is the message open, in its own lane where the reader left it, and the glide
+  // starts from where the open message's head stands, so nothing drops at its first frame
+  const page = el.body.querySelector(".turnpage")!;
+  const seat = page.children.find(node => node.classList.contains("sentwrap"))!;
+  const picture = seat.querySelector(".answered.sent")!;
+  assert.equal(picture.classList.contains("open"), true, "the picture of an open message was cut before it was taken");
+  const pictured = picture.querySelector(".answclip")!;
+  assert.equal(pictured.scrollTop, 33, "the picture's lane is not where the reader left it");
+  assert.equal(pictured.style.height, laneHeight + "px", "the picture's lane is not as tall as the reader's");
+  assert.equal(pictured.style.overflow, "hidden", "the picture's lane is not held to its height");
+  assert.equal(pictured.style.maskImage, "linear-gradient(to bottom, rgb(0, 0, 0), rgba(0, 0, 0, 0))",
+    "the picture's lane lost its fades");
+  assert.equal(turn.from, 560, "the glide does not start where the open message stood");
+  assert.equal(seat.style.height, "230px", "the picture's seat is not as tall as the open message stood");
+  // the real message is cut to its preview behind the sheet, as it always was
+  assert.equal(sent.classList.contains("open"), false, "the real message stayed open under the sheet");
+  assert.equal(clip.scrollTop, 0, "the real message kept its lane scrolled");
+  assert.equal(sent.classList.contains("motion"), false);
+  assert.equal(el.sentwrap.getBoundingClientRect().top, 700);
+  // a message part way through its run is cut where it stands, before anything is pictured
+  const mid = sandbox();
+  mid.context.boxBand = () => 64;
+  const caught = turningCard(mid.context);
+  const midClip = layOutLong(caught.sent!, FakeResizeObserver.made[0]);
+  caught.sent!.fire("click", { target: caught.sent });
+  assert.equal(caught.sent!.classList.contains("motion"), true, "the press did not start a run");
+  const midTurn = mid.context.turnBegin(caught, NEXT);
+  const caughtPicture = caught.body.querySelector(".turnpage")!.querySelector(".answered.sent")!;
+  assert.equal(caught.sent!.classList.contains("open"), false, "a run part way through was not cut");
+  assert.equal(caught.sent!.classList.contains("motion"), false, "a run part way through was left going");
+  assert.equal(caughtPicture.classList.contains("open"), false, "a run part way through was pictured as it was drawn");
+  assert.equal(midClip.scrollTop, 0);
+  assert.equal(midTurn.mode, "glide");
+  // a message that is not open is left alone: nothing to cut
+  const shut = sandbox();
+  shut.context.boxBand = () => 64;
+  const plain = turningCard(shut.context);
+  layOutLong(plain.sent!, FakeResizeObserver.made[0]);
+  shut.context.turnBegin(plain, NEXT);
+  assert.equal(plain.body.querySelector(".turnpage")!.querySelector(".answered.sent")!.classList.contains("open"), false);
+});
+
 test("a new answer turns the page at once whatever the reader is doing with the card, and the row they type in is left as it stands", () => {
   const busy: [string, (el: AnsweredPanelFullCard, context: AnsweredPanelContext, run: (source: string) => any) => void][] = [
     ["scrolling the answer", el => { el.replyview.scrollTop = 80; el.replyview.fire("scroll"); }],
