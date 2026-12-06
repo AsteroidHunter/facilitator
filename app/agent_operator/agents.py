@@ -73,6 +73,14 @@ An entry says:
   manual_mode  the mode a session is put in when the agent will not take mode,
                one that asks before every step that needs an OK (MANUAL_MODE
                when left out); never one that accepts edits or skips the asking
+  effort_as    levels the person may pick that the agent does not offer, each to the
+               level it is set to instead ({"max": "xhigh"}: the agent's highest);
+               a level the agent does not offer and this does not name leaves the
+               agent's own (optional)
+  one_turn     True for an agent that ends the turn it is running when it is sent
+               another prompt (Gemini's agy): the client holds each prompt sent
+               while a turn is open and sends it when that turn has ended
+               (acp.py, Client.start_prompt) (optional)
   mode_by      how a mode is set: "set_mode" (session/set_mode, which the Claude
                agent answers with the mode it put the session in; the default),
                or "option", the session's option of category mode
@@ -287,9 +295,16 @@ KNOWN = {
         "group_check": True,    # it reports no end of a background terminal: its group is looked at
     },
     # Gemini runs through the person's own agy (Google's Antigravity CLI), which Facilitator never downloads,
-    # bundles or changes. Left out on purpose until agy's recorded messages show what they need: node, package,
-    # claude_code, codex_native, limit_error, server, server_settings, plan, model, effort, late_work,
-    # background_subagents and group_check. Nothing lists it until "gemini" is in CHOICE.
+    # bundles or changes. Left out on purpose: node, package, claude_code, codex_native, limit_error, server,
+    # server_settings, plan, late_work, background_subagents and group_check, which wait for the later pieces
+    # (limits and errors, workers). Nothing lists it until "gemini" is in CHOICE.
+    #
+    # Sign-in: agy's own. Facilitator never sends ACP authenticate, so agy uses whatever sign-in it already has,
+    # and a session it will not open for want of one is read as a sign-in problem (acp.sign_in_refused). Which
+    # sign-in Facilitator offers (agy acp --login, a Gemini API key, a Cloud project) is not chosen yet, nor
+    # made here: when it is, authenticate goes in Lanes.start and Lanes._come_back, before session/new, and the
+    # method ids agy offers are in its initialize answer (oauth-personal, oauth-business, gemini-api-key,
+    # agent-platform).
     "gemini": {
         "label": GEMINI_NAME,
         "own": "agy",
@@ -299,9 +314,25 @@ KNOWN = {
         # answers an unknown session with -32002; 1.5.16 passes workers' permission requests to the client
         # instead of stalling 60 seconds
         "own_floor": GEMINI_FLOOR,
-        # agy's own mode ids from Google's CLI reference, to be confirmed by the recording
-        "mode": "auto",
+        # the mode: agy's Default, which asks before edits and commands. Its Auto mode is safer-looking than it
+        # is: a command that reaches outside the project's folder is silently skipped, shows no mark, and agy
+        # then says it did it (recorded with agy 1.5.25), while Claude Code's Auto and Codex's Auto review stop
+        # and ask. Which start mode Gemini gets is still open (see the hand-back note of the job that built
+        # this); until then the one that never lies is built. The mode ids are agy's own.
+        "mode": "default",
         "manual_mode": "default",
+        # agy answers session/set_mode with nothing and sends its mode update after, so the mode is read back from
+        # its mode option, which answers with the mode it holds (the recording)
+        "mode_by": "option",
+        # Facilitator's xhigh is agy's xhigh, which agy's picker names "Extra". agy has no Max: a session that
+        # is asked for max is set to agy's highest, xhigh (Lanes._set_up reads effort_as)
+        "effort": "xhigh",
+        "effort_as": {"max": "xhigh"},
+        # a prompt sent while a turn runs ends that turn at once, and the work goes on under the new prompt
+        # (the recording), so a second message is held until the turn ends (acp.Client, one_turn); a cancel
+        # then leaves the held messages be
+        "one_turn": True,
+        "cancel_ends_queued": False,
     },
 }
 

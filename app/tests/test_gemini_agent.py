@@ -300,10 +300,12 @@ class Finding(Scratch):
     def test_the_entry_leaves_out_everything_that_waits_for_the_recording(self):
         entry = self.entry()
         for key in ("node", "package", "claude_code", "codex_native", "limit_error", "server", "server_settings",
-                    "plan", "model", "effort", "late_work", "background_subagents", "group_check"):
+                    "plan", "model", "late_work", "background_subagents", "group_check"):
             self.assertNotIn(key, entry)
         self.assertEqual((entry["own"], entry["args"], entry["own_floor"], entry["mode"], entry["manual_mode"]),
-                         ("agy", ["acp"], "1.5.16", "auto", "default"))
+                         ("agy", ["acp"], "1.5.16", "default", "default"))
+        self.assertEqual((entry["mode_by"], entry["effort"], entry["effort_as"], entry["one_turn"]),
+                         ("option", "xhigh", {"max": "xhigh"}, True))
 
     def test_when_no_agent_can_start_the_sentence_names_three(self):
         self.gemini_on()
@@ -629,14 +631,15 @@ class Turn(unittest.TestCase):
             return None
         return next((e for e in found if e["lane"] == lane), None)
 
-    def test_a_card_gets_the_echo_back_and_the_session_is_put_in_auto(self):
+    def test_a_card_gets_the_echo_back_and_the_session_is_put_in_default_mode_and_xhigh_by_its_options(self):
         lane = self.lane("echo")
         card = self.say(lane, "Hello", "hello there")
         self.assertEqual(self.reply_of(card, 40), "ECHO: hello there", self.notes[-6:])
         self.assertEqual(self.entry(lane)["agent"], "gemini")
         changes = [(e["set"][0], e["set"][1], e["by"]) for e in self.lines(self.settings)]
-        self.assertIn(("mode", "auto", "set_mode"), changes)
-        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "auto")
+        self.assertIn(("mode", "default", "option"), changes)
+        self.assertIn(("thought_level", "xhigh", "option"), changes)
+        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "default")
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 15))
         self.assertFalse((self.folder / "agents" / "gemini").exists())
 

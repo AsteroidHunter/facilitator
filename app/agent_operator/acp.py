@@ -265,7 +265,14 @@ import steps
 
 PROTOCOL = 1
 CLIENT_NAME = "facilitator-operator"
-CLIENT_VERSION = "0"
+CLIENT_TITLE = "Facilitator operator"
+# the version of Facilitator this operator belongs to, which Google asks an app to send truthfully
+# (clientInfo, antigravity-cli issue 1708): the label the board's page shows, read from the page that sits
+# beside this folder; "unknown" when it cannot be read, never a number that is not the app's
+CLIENT_VERSION_FROM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "index.html")
+CLIENT_VERSION_LABEL = re.compile(rb'id="npversion">v(\d+\.\d+\.\d+)<')
+CLIENT_VERSION_READ = 16 * 1024 * 1024      # bytes of the page read looking for the label
+_client_version = []
 
 # what the program may know of the caller, and no more: never a key, never the
 # variables a Claude Code session sets for its own children. CODEX_HOME is the
@@ -404,6 +411,21 @@ class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
 
 
+# What tells that agy (Gemini) has no sign-in to use: it answers session/new (and session/load and
+# session/resume) with code -32000 and "Authentication required" (Google's ACP page; the recorder's signed-out
+# stop). Read by code and words together, so no other -32000 is taken for it.
+AUTH_REQUIRED = -32000
+AUTH_REQUIRED_WORDS = "authentication required"
+
+
+def sign_in_refused(error):
+    """Whether error, a refused request of an agent, is the agent saying it is not signed in
+    (AUTH_REQUIRED, "Authentication required"). A closed program, any other error and None are not."""
+    if not isinstance(error, AcpError) or isinstance(error, AcpClosed) or error.code != AUTH_REQUIRED:
+        return False
+    return AUTH_REQUIRED_WORDS in str(error.said or error).lower()
+
+
 # What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
 # answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
 # sessionFailure capability. Claude Code's (claude-agent-acp 0.113.0): code -32603 and the message
@@ -526,6 +548,22 @@ def worker_network_lost(words):
         return False
     start = words.rfind(WORKER_API_ERROR)
     return start >= 0 and any(found in words[start + len(WORKER_API_ERROR):] for found in CLAUDE_NETWORK_WORDS)
+
+
+def client_version(path=None):
+    """The version of Facilitator this operator is part of, as the label of the page beside it says it ("0.5.337"),
+    for clientInfo; "unknown" when the page is not there or holds no label. Read once."""
+    if path is None and _client_version:
+        return _client_version[0]
+    try:
+        with open(path or CLIENT_VERSION_FROM, "rb") as page:
+            found = CLIENT_VERSION_LABEL.search(page.read(CLIENT_VERSION_READ))
+    except OSError:
+        found = None
+    said = found.group(1).decode("ascii") if found else "unknown"
+    if path is None:
+        _client_version[:] = [said]
+    return said
 
 
 def clock():
@@ -1492,8 +1530,10 @@ class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
                  on_blocked=None, on_late=None, limits_file=None, on_words=None,
                  background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None, on_subagent=None,
-                 on_correction=None):
+                 on_correction=None, one_turn=False):
         self.argv = list(argv)
+        self.one_turn = one_turn            # an agent that ends the turn it runs when sent another prompt (agy): a
+                                            # prompt sent while a turn is open is held, and sent when that ends
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
         self.on_subagent = on_subagent      # called with (its key, its WORKER_INFO) as a subagent the agent itself
                                             # started begins, in the foreground or the background (a Codex one as
@@ -1526,6 +1566,7 @@ class Client:
         self._next_id = 0
         self._pending = {}
         self._turns = []                    # the prompts sent whose turn has not ended, oldest first
+        self._held = []                     # one_turn: [(request id, message)] of the prompts in _turns not sent yet
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
         self._history = None                # called with each update of that history, or None to drop them
@@ -1654,6 +1695,7 @@ class Client:
                 self._recheck.cancel()
             waiting, self._pending = list(self._pending.values()), {}
             asked, self._asking = list(self._asking.values()), {}
+            self._held = []
         for request in asked:
             request.close("ended")
         for waiter in waiting:
@@ -1708,6 +1750,8 @@ class Client:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
                 self._finish(waiter)
                 waiter.done.set()
+                if self.one_turn and self._held:
+                    self._send_held()
         elif "id" in message:
             self._answer_request(message)
         elif method == "$/cancel_request" and isinstance(message.get("params"), dict):
@@ -2996,7 +3040,7 @@ class Client:
         result = self.request("initialize", {
             "protocolVersion": PROTOCOL,
             "clientCapabilities": capabilities,
-            "clientInfo": {"name": CLIENT_NAME, "title": "Facilitator operator", "version": CLIENT_VERSION},
+            "clientInfo": {"name": CLIENT_NAME, "title": CLIENT_TITLE, "version": client_version()},
         })
         if result.get("protocolVersion") != PROTOCOL:
             raise AcpError("the agent speaks ACP version %s, and this operator speaks version %s"
@@ -3123,22 +3167,31 @@ class Client:
     def start_prompt(self, text, tag=None):
         """Send one prompt and return its Turn at once, not waiting for the
         agent. turn.wait() gives it back when the turn has ended. tag is kept as
-        turn.tag before the prompt goes."""
+        turn.tag before the prompt goes. For an agent that takes one turn at a
+        time (one_turn: a prompt sent during a turn ends that turn at once),
+        a prompt sent while another is open is held, not sent: its turn is open
+        from now (turns_open counts it), and it goes out when the turn before it
+        has ended, in the order given (_send_held)."""
         if self.session_id is None:
             raise AcpError("there is no session to prompt")
         turn = Turn(tag)
         waiter = _Waiter(turn)
+        message = None
         with self._lock:
             if self._ended:
                 raise AcpClosed(self._ended_words())
             self._next_id += 1
             ident = self._next_id
+            message = {"jsonrpc": "2.0", "id": ident, "method": "session/prompt",
+                       "params": {"sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]}}
             self._pending[ident] = waiter
+            held = self.one_turn and bool(self._turns)
             self._turns.append(turn)
+            if held:
+                self._held.append((ident, turn, message))
+                return turn
         try:
-            self._send({"jsonrpc": "2.0", "id": ident, "method": "session/prompt",
-                        "params": {"sessionId": self.session_id,
-                                   "prompt": [{"type": "text", "text": text}]}})
+            self._send(message)
         except AcpError:
             with self._lock:
                 self._pending.pop(ident, None)
@@ -3146,6 +3199,29 @@ class Client:
                     self._turns.remove(turn)
             raise
         return turn
+
+    def _send_held(self):
+        """one_turn: send the oldest held prompt when no prompt that was sent is open, and the next ones
+        the same way. A held prompt the program's input will not take fails its turn as the program's end
+        does (AcpClosed). Called on the reader thread after each answer to a prompt."""
+        while True:
+            with self._lock:
+                held = [one[1] for one in self._held]
+                if not self._held or any(turn not in held for turn in self._turns):
+                    return
+                ident, turn, message = self._held.pop(0)
+                waiter = self._pending.get(ident)
+            try:
+                self._send(message)
+                return
+            except AcpError as problem:
+                with self._lock:
+                    self._pending.pop(ident, None)
+                if waiter is None:
+                    continue
+                waiter.error = problem
+                self._finish(waiter)
+                waiter.done.set()
 
     def prompt(self, text, timeout=300, tag=None):
         """One turn: the text as one text block, waited for. Returns a Turn.

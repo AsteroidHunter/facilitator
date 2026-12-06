@@ -19127,6 +19127,8 @@ CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex", "gemini": GEMINI_NAME
 # a DRAFT, awaiting approval: the pop-up when the person's own agy is missing or too old
 CRASH_OWN_REASON = "{agent} isn't installed on this Mac or is too old"
 CRASH_OWN_FIX = "Install or update it (in Terminal: agy update), then send a new message on the card."
+# a DRAFT, awaiting approval: the pop-up when the agent says it is not signed in
+CRASH_SIGNED_OUT_FIX = "Sign in to it (in Terminal: agy), then send a new message on the card."
 # why an agent could not be restarted, and the one step that fixes it, by the operator's
 # kind and the agent. "sign-in" for Claude Code is the approved example
 CRASH_WHY = {
@@ -19142,6 +19144,7 @@ CRASH_WHY = {
     ("limit", "codex"): ("your ChatGPT plan's usage limit is reached",
                          "Send a new message on the card once the limit resets, and Facilitator will start it again."),
     ("own", ""): (CRASH_OWN_REASON, CRASH_OWN_FIX),
+    ("sign-in", "gemini"): ("{agent} isn't signed in", CRASH_SIGNED_OUT_FIX),
     ("again", ""): ("it stopped a second time while working on \"{title}\"",
                     "Send a new message on the card, and Facilitator will start it again."),
     ("other", ""): ("{agent} couldn't be started again",

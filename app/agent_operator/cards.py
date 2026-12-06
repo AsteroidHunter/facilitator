@@ -765,6 +765,9 @@ ENDED_NOTE = ("Your earlier request for permission on this card had ended before
 # for a failure the next try may get past. The other reasons are agents.py's
 START_FOLDER = "No agent can start in this project's folder, %s: %s."
 START_STOPPED = "%s did not start: %s"
+# a DRAFT for the final words: the reply when the agent says it is not signed in (agy's "Authentication
+# required"), whatever sign-in Facilitator comes to offer
+SIGNED_OUT = "%s is not signed in. Sign in to it (in Terminal: agy), then send a new message on the card."
 START_AGAIN = "The next message or reminder on this project tries again."
 START_SHORT = 240       # characters of the reason the shorter reply keeps, for a board that turned the first down
 
