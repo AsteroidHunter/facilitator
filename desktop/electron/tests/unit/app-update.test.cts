@@ -523,3 +523,38 @@ test("main starts the updater on every way the board fails, not for a board some
   assert.equal((main.match(/startAppUpdate\(true\)/g) || []).length, 7, "each of the seven ways, once");
   assert.equal((main.match(/new AppUpdate\(/g) || []).length, 1, "one place makes the updater");
 });
+
+// the first look goes to the app's own board: at a ready the address is set before the updater starts, so a
+// board that moved off the usual port (because another board holds it) is asked, not the one on the usual port
+test("the first update look asks the board's moved address when the usual port is taken, and the usual one when it is free", async () => {
+  const USUAL = "http://127.0.0.1:8877";
+  const MOVED = "http://127.0.0.1:8879";
+  for (const [name, readyAt, want] of [["taken", MOVED, MOVED], ["free", USUAL, USUAL]] as const) {
+    let origin = USUAL;
+    const asked: string[] = [];
+    const fetcher = (async (url: string) => { asked.push(new URL(url).origin); return { ok: false, json: async () => null }; }) as unknown as typeof fetch;
+    const { update } = made({ updater: fakeUpdater(), fetch: fetcher, origin: () => origin });
+    // what main's ready does: the address first, then the updater
+    origin = readyAt;
+    update.setBoardDown(false);
+    update.start();
+    await settle();
+    assert.deepEqual(asked, [want], `the first look with the usual port ${name}`);
+    origin = MOVED;
+    update.setBoardDown(true);
+    update.setBoardDown(false);
+    await settle();
+    assert.equal(asked[asked.length - 1], MOVED, `a later look follows the address (${name})`);
+    update.stop();
+  }
+});
+
+test("main sets the board's address at a ready before it starts the updater, so the first look is the app's own board's", () => {
+  const main = fs.readFileSync(path.join(PROJECT, "src", "main.js"), "utf8");
+  const ready = main.slice(main.search(/event\.event === "ready"\) \{/));
+  const setAt = ready.indexOf("origin = now;");
+  const startAt = ready.indexOf("startAppUpdate(false)");
+  assert.ok(setAt > 0 && startAt > 0, "both found in the ready branch");
+  assert.ok(setAt < startAt, "the updater started before the address was set");
+  assert.equal((main.match(/startAppUpdate\(false\)/g) || []).length, 1, "one start for a ready");
+});
