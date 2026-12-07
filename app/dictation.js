@@ -361,6 +361,14 @@
   function questionMet(took, permission) {
     return took >= ASK_MS && permission !== "granted";
   }
+  // n random bytes as hex, from the browser's own random numbers where it has them: the name a page
+  // gives itself at load, for its starts (session)
+  function randomHex(n) {
+    const bytes = new Uint8Array(n);
+    if (typeof crypto === "object" && crypto && typeof crypto.getRandomValues === "function") crypto.getRandomValues(bytes);
+    else for (let i = 0; i < n; i++) bytes[i] = Math.floor(Math.random() * 256);
+    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  }
 
   // ---- the audio --------------------------------------------------------------
   // A windowed sinc low-pass of n taps cutting at `cut`, in cycles per sample
@@ -734,6 +742,13 @@
     let cur = null;
     // set when an encoder failed or the board could not decode: the rest of the page's life is 16-bit audio
     let opusOff = false;
+    // the page's own name for itself, new at each load, and the number of its presses: each start says
+    // both (page, press), and the board ends every session this page started with a lower number, since
+    // a page listens once at a time. A start whose answer the link lost, so that this page never learned
+    // its session, and a press whose end with skip never reached the board, then hold no place past this
+    // page's next press, which they would otherwise turn away as busy (speech_to_text.py, Sessions.start)
+    const pageName = randomHex(16);
+    let presses = 0;
     // when the page last had a hold end (its load, until the first), on the wall clock
     const wall = () => (o.clock.wall ? o.clock.wall() : o.clock.now());
     let lastHold = wall();
@@ -1079,6 +1094,8 @@
       // hold=1 says this page keeps every piece until the board has answered it and sends
       // them in order, which a board that holds (a newer one) answers by waiting for them
       // audio=opus says this page can send its audio as Opus (the board answers it, or not)
+      // page and press say which page this is and which of its presses, so the board ends what this
+      // page started before (pageName)
       r.wantsOpus = !!(o.opus && o.opus.ok() && !opusOff);
       // the board's answer (the go) and the microphone's are two answers on the same press, each
       // dealt with where the press is as it lands: the press listens as soon as the microphone
@@ -1086,7 +1103,8 @@
       // the go is bounded: a go that does not come in OFFLINE_MS closes the press, and a late one is
       // ended with skip (went). The start's request is not aborted, so that late answer is seen
       r.goTimer = o.clock.wait(OFFLINE_MS, () => { r.goTimer = 0; if (cur === r && !r.went) close(r, "offline"); });
-      ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (r.wantsOpus ? "&audio=opus" : ""), null)
+      ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (r.wantsOpus ? "&audio=opus" : "") +
+          "&page=" + pageName + "&press=" + ++presses, null)
         .then(answer => went(r, answer));
       let heard;
       try { heard = o.mic(); } catch (error) { heard = Promise.reject(error); }
@@ -1095,7 +1113,8 @@
 
     // a press that sent nothing and will send nothing is ended with skip, once, as soon as the page
     // knows its session: the board frees its place at once and does not wait for pieces that are
-    // not coming
+    // not coming. An end the link loses is not sent again: this page's next start frees the place
+    // all the same (pageName)
     function skipEnd(r) {
       if (!r.id || r.endSent) return;
       r.endSent = true;

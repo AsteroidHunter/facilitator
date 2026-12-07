@@ -189,7 +189,9 @@ function fakeBoard(reply?: (url: string, entry: any) => any, now: () => number =
         json: () => (out.hangBody ? Promise.race([new Promise(() => {}), aborted]) : Promise.resolve(out.data)) } as any;
     } finally { board.live--; }
   };
-  board.urls = () => asked.map(entry => entry.url);
+  // each start ends with the page's own name and its press's number (page, press), which the tests of
+  // them read from asked: the rest read the addresses without them
+  board.urls = () => asked.map(entry => entry.url.replace(/&page=[0-9a-f]{32}&press=\d+$/, ""));
   return board as { asked: any[]; fetch: (url: string, init?: any) => Promise<any>; urls: () => string[]; live: number; peak: number };
 }
 
@@ -2524,6 +2526,33 @@ test("the end goes behind the pieces, never more than IN_FLIGHT posts at once, w
     await settle();
     assert.equal(s.talk.state(), "idle", name);
   }
+});
+
+// A page listens once at a time, so the board ends every session a page started before its newest start
+// (speech_to_text.py, Sessions.start): each start says which page it is, by a name the page gives itself at
+// load, and which of its presses, counting up. Dec 7, the phone on LTE: a start whose answer the link lost,
+// and an end with skip that never arrived, left the phone's own two sessions holding both of the board's
+// places, and its next presses were told "Already listening on another screen."
+test("each start says the page's own name, the same all its life, and its press, counting up; a page loaded again has another name", async () => {
+  const names: string[] = [];
+  for (const load of [1, 2]) {
+    // the link loses every start's answer, as LTE did: each press closes, and the next one starts again
+    const s = oneSession({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/start") ? "network" : undefined) });
+    for (let press = 1; press <= 3; press++) {
+      s.start();
+      await settle();
+      assert.equal(s.talk.state(), "idle", "load " + load + ", press " + press + ": closed, the start's answer lost");
+    }
+    const starts = s.board.asked.map((entry: any) => entry.url as string).filter((u: string) => u.startsWith("/speech/start"));
+    assert.equal(starts.length, 3, "load " + load);
+    const said = starts.map((u: string) => /^\/speech\/start\?box=b1&hold=1&page=([0-9a-f]{32})&press=(\d+)$/.exec(u));
+    assert.ok(said.every(Boolean), "each start says both, after what it always said: " + starts.join(" "));
+    assert.deepEqual(said.map((m: any) => m[2]), ["1", "2", "3"], "load " + load + ": the presses count up");
+    assert.equal(new Set(said.map((m: any) => m[1])).size, 1, "load " + load + ": one name all the page's life");
+    names.push(said[0]![1]);
+    assert.deepEqual(s.board.urls().filter((u: string) => u.startsWith("/speech/end")), [], "no session was learned, so none is ended");
+  }
+  assert.notEqual(names[0], names[1], "a page loaded again names itself anew");
 });
 
 test("a page that gives up sends its end with skip=1, on every board", async () => {
