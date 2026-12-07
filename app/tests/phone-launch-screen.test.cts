@@ -405,7 +405,10 @@ test("signed in, /m carries the shared card sheet's own text in place of its lin
   assert.match(worker, /if \(request\.mode === "navigate"\) \{\s*if \(url\.pathname === "\/m"\) \{\s*const box = cardAsked\(url\);\s*event\.respondWith\(box \? cardOrPage\(event, box\) : openPage\(event\)\);\s*\}\s*return;\s*\}/,
     "the worker does something other than ask the server for a page open");
   const openPage = worker.slice(worker.indexOf("async function openPage"), worker.indexOf("async function keptFile"));
-  assert.ok(openPage.includes("Promise.race([fetch(asked), silence])") && openPage.includes("answer.status === 304 && held"),
+  // the ask is askOpen, which tries again on a lost connection and races each try against the silence
+  const askOpen = worker.slice(worker.indexOf("async function askOpen"), worker.indexOf("async function openPage"));
+  assert.ok(openPage.includes("askOpen(") && askOpen.includes("Promise.race([fetch(make(fails)), silence])")
+    && openPage.includes("answer.status === 304 && held"),
     "the worker answers a page open from a kept copy without the server's 304");
   // the served page's scripts still parse
   for (const code of inlineScripts(served.text)) new vm.Script(code, { filename: "m.html" });

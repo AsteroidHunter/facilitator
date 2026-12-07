@@ -112,7 +112,7 @@ test('the lockup is the same picture on the board, the sign-in page and the setu
 
 test('the settings squid keeps its size, accessible button and click action', () => {
   assert.match(page, /<button id="setbtn" class="dockbtn round qn-glass" type="button" title="Settings" aria-label="Settings"><span class="squidmark" aria-hidden="true">/);
-  assert.match(page, /#dock \.squidmark\{[^}]*height:calc\(30 \* var\(--u\)\); aspect-ratio:123 \/ 120/);
+  assert.match(page, /#dock \.squidmark\{[^}]*height:calc\(var\(--dock-icon\) \* 30 \/ 22\); aspect-ratio:123 \/ 120/);
   assert.match(page, /#dock \.squidmark img\{display:block; width:100%; height:100%\}/);
   let click!: () => void, opened;
   const settings = {};
