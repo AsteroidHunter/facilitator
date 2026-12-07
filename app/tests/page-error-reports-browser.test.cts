@@ -1,7 +1,6 @@
-// What the three pages say when something breaks in them, driven headless
+// What the two pages say when something breaks in them, driven headless
 // against their own fixture server: a thrown error, a rejected promise, the
-// same throw over and over, the card that was open at the time, and the page
-// view's sandbox, which reports nothing because it asks the board for nothing.
+// same throw over and over, and the card that was open at the time.
 // The suite never touches port 8877 and opens no window.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
@@ -129,7 +128,7 @@ before(async () => {
   assert.notEqual(patched, source, "test server port was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
-  for (const name of ["index.html", "m.html", "page.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
                       "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
                       "compose-format.js", "cm-markdown.js"]) {
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
@@ -278,42 +277,6 @@ test("a page becoming hidden sends the batch, without going away first", async (
   }
 });
 
-test("the page view's sandbox reports nothing at all", async () => {
-  await settleReports();
-  const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  try {
-    await page.goto(origin + "/page?mock=1", { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => typeof MOCK !== "undefined", { timeout: 5000 });
-    assert.equal(await page.evaluate(() => MOCK), true, "the sandbox was not on");
-    await page.addScriptTag({
-      content: 'setTimeout(() => { throw new Error("the sandbox tripped"); });',
-    });
-    await new Promise(resolve => setTimeout(resolve, 300));
-    await page.evaluate(() => dispatchEvent(new Event("pagehide")));
-    await new Promise(resolve => setTimeout(resolve, 500));
-    assert.equal((await reports()).length - readSoFar, 0,
-      "the sandbox, which asks the board for nothing, sent something");
-  } finally {
-    await context.close();
-  }
-});
-
-test("the page view outside the sandbox reports like the other two", async () => {
-  await settleReports();
-  const { page, context } = await open("/page");
-  try {
-    await throwInPage(page, "the page view tripped");
-    await hide(page);
-    const fresh = await newReports(report => /the page view tripped/.test(report.message));
-    const thrown = fresh.find(report => /the page view tripped/.test(report.message));
-    assert.ok(thrown, `no report from the page view: ${JSON.stringify(fresh)}`);
-    assert.equal(thrown.page, "page");
-  } finally {
-    await context.close();
-  }
-});
-
 // ---- which window sent it -----------------------------------------------------
 // Every line names the kind of window and carries an id made once per page
 // load. The three agents are what the built apps and a phone report.
@@ -385,8 +348,8 @@ for (const [name, agent] of Object.entries(APP_AGENTS)) {
   });
 }
 
-test("the page view and the phone page, in Chrome, say chrome and carry an id", async () => {
-  for (const [route, viewport, pageName] of [["/page", null, "page"], ["/m", PHONE, "phone"]] as const) {
+test("the phone page, in Chrome, says chrome and carries an id", async () => {
+  for (const [route, viewport, pageName] of [["/m", PHONE, "phone"]] as const) {
     await settleReports();
     const message = `${pageName} in chrome names its window`;
     const { page, context } = await open(route, viewport);

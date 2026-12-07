@@ -309,7 +309,6 @@ function run() {
         terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
         board: () => { if (origin && boardWindow!.alive()) load(origin + "/"); },
-        pageView: () => { if (origin && boardWindow!.alive()) load(origin + "/page"); },
       },
     })));
   }

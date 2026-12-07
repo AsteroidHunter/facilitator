@@ -54,7 +54,7 @@ before(async () => {
   assert.notEqual(patched, source, "test server port was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   copyBridgeFiles(fixtureDir);
-  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "page.html",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
                       "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
                       "compose-format.js", "cm-markdown.js", "home-widgets.js", "home-widgets.css",
                       "tokens.py", "limits.py"]) {

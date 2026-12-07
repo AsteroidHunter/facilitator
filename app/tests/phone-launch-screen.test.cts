@@ -30,7 +30,7 @@ const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixtu
 const ROOT = path.resolve(__dirname, "..");
 const PASS = "LaunchFixture7!";
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "card-tokens.css",
-                "card-logic.js", "card-report.js", "compose-format.js", "index.html", "page.html",
+                "card-logic.js", "card-report.js", "compose-format.js", "index.html",
                 "manifest.json", "sw.js", "home-widgets.css"];
 // board content the signed-out pages must never carry
 const BOARD_SECRETS = ["m874 launch fixture board", "An invented private card title",

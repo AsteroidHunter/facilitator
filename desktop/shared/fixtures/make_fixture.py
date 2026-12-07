@@ -574,7 +574,7 @@ def _request(port, method, route, body=None, timeout=30.0, board=None):
 def fill_judging(port, seed=20260927, board=None):
     """Three lanes, sixty cards, one hundred and twenty replies of 200 to 2,000 words
     and ten uploaded PNG images, all through the server's own routes. The quick notes
-    of the first judging board are gone: the board keeps that feature switched off."""
+    of the first judging board are gone: the board no longer has that feature."""
     rng = random.Random(seed)
     request = functools.partial(_request, board=board)
     urls = []

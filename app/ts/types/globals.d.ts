@@ -14,7 +14,7 @@ declare var BOARD_ONBOARDING: boolean | undefined;
 declare var COMPOSE_FORMAT_DEFAULT: boolean | undefined;
 
 // the board's settings store, on a page the server wrote them in front of
-// board-settings.js for (index.html, page.html); a page without one keeps its
+// board-settings.js for (index.html); a page without one keeps its
 // settings in its browser's own storage
 declare var boardSettings: BoardSettingsStore | undefined;
 // the phone page inside the Mac's narrow view is not the one on show (Window's
@@ -24,8 +24,7 @@ declare var macPhoneInactive: boolean | undefined;
 interface Window {
   // card-logic.js's page guard is on (installCardPageGuard)
   cardPageGuardInstalled?: boolean;
-  // the page hands its keys to the folder picker while it is open (card-logic.js,
-  // page.html)
+  // the page hands its keys to the folder picker while it is open (card-logic.js)
   folderPickerKeys?: boolean;
   // the Mac board's test of the Chrome shortcuts it blocks (index.html), which the
   // folder picker asks of its own window or of the board around the phone view
@@ -63,7 +62,7 @@ interface Window {
 }
 
 // a function that keeps its own timer on itself, set inside its own body, where
-// typescript sees no property declared (projNote in index.html and page.html)
+// typescript sees no property declared (projNote in index.html)
 type TimedNote = ((msg: string) => void) & { t?: number };
 
 // a date the pages subtract from another: the language subtracts dates by their time in
@@ -126,7 +125,7 @@ declare function clearInterval(id: number | null | undefined): void;
 // and a value that may be missing (null or undefined) to look for among the members of an
 // array or a set that holds none: includes and has answer false and indexOf -1, as they do
 // for any value that is no member (TICKET_VIEWS.includes(view) with a view read off
-// storage, page.html's validActiveProjectIds.has(activeProject) while the server names no lane)
+// storage)
 interface Array<T> {
   includes(searchElement: T | null | undefined, fromIndex?: number): boolean;
   indexOf(searchElement: T | null | undefined, fromIndex?: number): number;

@@ -517,7 +517,7 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
   run in this Mac's home folder, under a line saying where the project's folder is;
   the app never logs in to the server.
 - The page's own question before it is left with unsaved work in the file
-  navigator's editor: a reload, View > Board or Page view, and Quit ask "Leave
+  navigator's editor: a reload, View > Board, and Quit ask "Leave
   site? Changes you made may not be saved." with Leave and Cancel, as Chrome asks.
   Cancel keeps the page and its words, and at Quit keeps everything running (the
   shells, the board). The question is a sheet that holds the app until it is

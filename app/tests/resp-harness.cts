@@ -17,7 +17,7 @@ const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 
-const COPY_FILES = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js",
+const COPY_FILES = ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js",
   "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
   "compose-format.js", "cm-markdown.js"];
 

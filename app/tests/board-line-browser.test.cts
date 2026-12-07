@@ -1,9 +1,9 @@
-// The board's live line in a real Chrome: the Mac board and the /page view on a
+// The board's live line in a real Chrome: the Mac board on a
 // throwaway board, heard through one SharedWorker that holds one line.
 //
-//   shared    two board windows (one on screen, one hidden) and a /page view:
+//   shared    two board windows (one on screen, one hidden):
 //             one worker, one line held open at the board, and a new card
-//             drawn on screen in two of them; the hidden one takes it into
+//             drawn on screen in the one that is shown; the hidden one takes it into
 //             its reading, takes a mute in, draws nothing, and draws the card
 //             once when it is shown
 //   fallback  a board that refuses the line (its copy answers /events with
@@ -167,40 +167,37 @@ test("the board serves the line's two files as scripts", { skip }, async () => {
   }
 });
 
-test("two board windows and a /page view share one line, and a change is drawn on screen and kept by the hidden window until it is shown", { skip }, async () => {
+test("two board windows share one line, and a change is drawn on screen and kept by the hidden window until it is shown", { skip }, async () => {
   const shown = await browser.tab(board.origin + "/");
   const hidden = await browser.tab(board.origin + "/", { shown: false });
-  const view = await browser.tab(board.origin + "/page");
   const up: (name: string) => string = name => `() => typeof ${name} !== "undefined" && !!${name} && ${name}.up && !!lastState`;
   await shown.until(up("deskLine"), "the line on the board on screen");
   await hidden.until(up("deskLine"), "the line on the hidden board");
-  await view.until(up("pageLine"), "the line on the /page view");
   assert.equal(await shown.eval(() => document.hidden), false);
   assert.equal(await hidden.eval(() => document.hidden), true);
-  for (const [t, timer] of [[shown, "deskTicker"], [hidden, "deskTicker"], [view, "pageTicker"]] as [BoardLineTab, string][])
+  for (const [t, timer] of [[shown, "deskTicker"], [hidden, "deskTicker"]] as [BoardLineTab, string][])
     assert.equal(await t.eval(n => globalThis.eval(n), timer), 0, "a page with the line up still runs its timer");
   const { targetInfos } = await browser.send<{ targetInfos: BoardLineTargetInfo[] }>("Target.getTargets");
   const workers = targetInfos.filter(x => x.type === "shared_worker" && x.url.startsWith(board.origin));
   assert.equal(workers.length, 1, "the pages did not share one worker");
   assert.equal(workers[0].url, board.origin + "/board-line-worker.js");
-  // the board holds one line open for all three pages
+  // the board holds one line open for both pages
   let sockets = 0;
   for (let i = 0; i < 40 && (sockets = openSockets(board.child!.pid)) !== 1; i++) await settle(250);
-  assert.equal(sockets, 1, `the board holds ${sockets} connections open for three pages`);
+  assert.equal(sockets, 1, `the board holds ${sockets} connections open for two pages`);
   // at rest none of them reads the board, once each has read on its line's
   // opening (at most a second after it)
   await settle(2000);
   const quiet = Date.now();
   await settle(4000);
-  for (const t of [shown, hidden, view]) assert.equal(t.reads(quiet), 0, "a page read a board that did not change");
-  // a new card: the board on screen and the /page view draw it; the hidden board
+  for (const t of [shown, hidden]) assert.equal(t.reads(quiet), 0, "a page read a board that did not change");
+  // a new card: the board on screen draws it; the hidden board
   // takes it into its reading and owes a draw, and draws nothing
   const made = await (await fetch(board.origin + "/create?project=facilitator", { method: "POST", body: "A card the line rings for" })).json();
   const asked = Date.now();
   const drawn = await Promise.all([
     shown.until(id => !!els[id], "the card on the board on screen", 5000, made.id),
     hidden.until(id => !!deskHeld && deskHeld.cards.has(id) && deskOwed, "the card in the hidden board's reading", 5000, made.id),
-    view.until(id => lastState.boxes.some(b => b.id === id), "the card on the /page view", 5000, made.id),
   ]);
   for (const at of drawn) assert.ok(at - asked < 3000, `a page took the change in ${at - asked} ms after it`);
   assert.equal(await hidden.eval(id => !!els[id], made.id), false, "the hidden board drew a card nobody can see");
@@ -216,7 +213,7 @@ test("two board windows and a /page view share one line, and a change is drawn o
   assert.ok(at - shownAt < 3000, `the board drew the card ${at - shownAt} ms after it was shown`);
   assert.equal(await hidden.eval(() => deskOwed), false, "the draw on show left a draw owed");
   await fetch(board.origin + "/close?box=" + encodeURIComponent(made.id), { method: "POST" });
-  // the three go: each says bye, and the worker closes the line
+  // the two go: each says bye, and the worker closes the line
   await browser.closeMine();
 });
 

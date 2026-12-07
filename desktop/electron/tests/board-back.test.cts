@@ -50,19 +50,19 @@ test("Back from the board has nowhere to go, and the board stays showing", { tim
     await h.sleep(1000);
     facts.forward = await look();
 
-    // a reload, and a load of another page of the board, leave nothing behind either
+    // a reload, and a load of another page of the board (the phone's), leave nothing behind either
     await board.reload();
     await h.waitFor(() => laidOut(board), ok => ok, 60000);
     facts.reloaded = await look();
-    await board.goto(info.origin + "/page", { waitUntil: "load" });
-    facts.page = await look("/page");
+    await board.goto(info.origin + "/m", { waitUntil: "load" });
+    facts.phone = await look("/m");
     await board.goBack();
     await h.sleep(1000);
-    facts.pageBack = await look("/page");
+    facts.phoneBack = await look("/m");
 
     const shown = page => ({ ...behind, onPage: true, drawn: true, url: page });
     assert.deepEqual(facts, { loaded: shown("/"), back: shown("/"), forward: shown("/"), reloaded: shown("/"),
-                              page: shown("/page"), pageBack: shown("/page") });
+                              phone: shown("/m"), phoneBack: shown("/m") });
   } finally {
     await h.closeApp(app, info);
     h.copyEvidence(info, "board-back");

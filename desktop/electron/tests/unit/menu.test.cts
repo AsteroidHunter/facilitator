@@ -11,7 +11,7 @@ const { contextMenuItems }: import("../../ts/pure/context-menu").Api = require("
 const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem }: import("../../ts/pure/login").Api = require("../../src/pure/login");
 const { trayTemplate, stateLine, boardStateAfter }: import("../../ts/pure/tray-menu").Api = require("../../src/pure/tray-menu");
 
-const on = { zoom: () => {}, board: () => {}, pageView: () => {}, terminal: () => {},
+const on = { zoom: () => {}, board: () => {}, terminal: () => {},
              login: () => {}, checkForUpdates: () => {} };
 const template = buildMenuTemplate({ appName: "Facilitator", fullScreen: false, on });
 const items: ClickedItem[] = flatten(template);
@@ -67,7 +67,6 @@ test("the menu holds exactly E8's items and accelerators", () => {
     ["View", "Zoom Out", null],
     ["View", "togglefullscreen", "Control+Command+F"],
     ["View", "Board", null],
-    ["View", "Page view", null],
     ["View", "Show Terminal", "Command+J"],
     ["Window", "minimize", "CommandOrControl+M"],
     ["Window", "zoom", null],

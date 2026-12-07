@@ -1,6 +1,6 @@
 // A ticket's right column, checked without a browser on every surface that draws
-// it: the desktop board (index.html), the phone's drawer (m.html) and the typed
-// page (page.html). Each surface's real row painter is run over a small pool, the
+// it: the desktop board (index.html) and the phone's drawer (m.html).
+// Each surface's real row painter is run over a small pool, the
 // way tests/ticket-unfold.test.cjs runs them, with the card logic the pages load
 // and card-logic.js's own shortAge. Nothing here renders a pixel.
 //
@@ -16,7 +16,7 @@ const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
-const HTML = { desktop: read("index.html"), phone: read("m.html"), page: read("page.html") };
+const HTML = { desktop: read("index.html"), phone: read("m.html") };
 
 // ---- a small document -------------------------------------------------------------
 class FakeElement {
@@ -133,20 +133,6 @@ const PAINT = {
     paint(pane, pool, view, noop);
     return pane.children;
   },
-  page: (pool: Partial<BoardBox>[], view: string, agents: Record<string, LaneAgent>) => {
-    const tiklist = new FakeElement("div"), chips = new FakeElement("div");
-    const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
-    const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
-      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
-      "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      "select", "onFold", "unfoldTicket",
-      "spinNote", "spinGreen", "spinSeen", "greenBefore", "spinGlyph", "clockText", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
-    )(document, Date, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
-      shortAge, noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
-      noop, noop, noop, () => {}, new Map(), new Map(), null, () => SPIN[0], CLOCK_TEXT);
-    render({ agents, boxes: pool });
-    return tiklist.children;
-  },
 };
 
 // the first element with this class at or under a node
@@ -200,9 +186,8 @@ for (const where of Object.keys(PAINT) as (keyof typeof PAINT)[]) {
   });
 }
 
-test("the phone and the typed page draw the same column as the desktop for the same cards", () => {
+test("the phone draws the same column as the desktop for the same cards", () => {
   const pool = [done({ id: "m1", agent: "astra" }), done({ id: "m2" }), done({ id: "m3", agentTs: 0, agent: "opus" })];
   const column: (where: keyof typeof PAINT) => ReturnType<typeof ticket>[] = where => pool.map(b => ticket(where, pool, "done", live("sonnet"), b.id!));
   assert.deepEqual(column("phone"), column("desktop"));
-  assert.deepEqual(column("page"), column("desktop"));
 });

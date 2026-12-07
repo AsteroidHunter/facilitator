@@ -1,6 +1,6 @@
 // the routing table of root S9 as four functions: where each navigation or new
 // window the page starts goes. the app's own navigations (its status page, its
-// loads of / and /page, the blank page at quit) never pass through here
+// loads of /, the blank page at quit) never pass through here
 function parse(url) {
   try { return new URL(url); } catch (e) { return null; }
 }
@@ -23,8 +23,8 @@ function boardNewWindow(url, frameName, origin) {
   if (frameName === "spotify-connect" && u &&
       (u.origin === "https://accounts.spotify.com" || u.origin === origin))
     return { action: "popup" };
-  // tab tear-out (app/index.html and app/page.html, a project dragged out) is out of scope
-  if (u && u.origin === origin && (u.pathname === "/" || u.pathname === "/page") && u.searchParams.has("project"))
+  // tab tear-out (app/index.html, a project dragged out) is out of scope
+  if (u && u.origin === origin && u.pathname === "/" && u.searchParams.has("project"))
     return { action: "deny", why: "tear-out" };
   if (web(u)) return { action: "outside" };
   return { action: "deny", why: "scheme" };

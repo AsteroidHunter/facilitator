@@ -91,10 +91,6 @@ const LABELS = {
   "home-widgets.js": ["Close (Escape)", "Another Look", "Download", "Download Chart"],
   "onboarding.html": ["Doing And Docked", "Deferred And Done", "Share Feedback", "Older Reply (Ctrl + Shift + Up)",
     "Newer Reply (Ctrl + Shift + Down)"],
-  // page.html's "Send (Enter)" went with its quick chat panel (Oct 26)
-  "page.html": ["Edit Layout", "Settings", "Edit Goal", "Cycle Status",
-    "Edit Task", "Previous Row", "Previous Card (Left)", "Next Card (Right)", "Next Row", "New Project",
-    "New Box", "Done", "Deferred", "Remove To-Do"],
 };
 const NAME = /^[A-Z][A-Za-z-]*(?: [A-Z][A-Za-z-]*){0,2}$/;
 const KEY = /^(?:(?:Cmd|Ctrl|Option|Shift) \+ )*(?:Enter|Escape|Delete|Left|Right|Up|Down|[A-Z0-9]|[[\]\\])$/;
@@ -114,7 +110,7 @@ test("every label is in the labels' format and is where it is said to be", () =>
 });
 
 test("no control on the Mac pages keeps a browser tooltip, and each keeps its aria-label", () => {
-  for (const file of ["index.html", "page.html", "onboarding.html"]) {
+  for (const file of ["index.html", "onboarding.html"]) {
     const html = read(file);
     // markup: no button or field carries a title, and a labelled one is named for
     // screen readers (the project pill by the project's name, which the script writes)
@@ -134,10 +130,9 @@ test("no control on the Mac pages keeps a browser tooltip, and each keeps its ar
 });
 
 test("the label's look is the glass the mock chose, the same on every page, in Berkeley Mono or the board's mono", () => {
-  const sheet = read("card-tokens.css"), page = read("page.html");
+  const sheet = read("card-tokens.css");
   const block: (css: string) => string = css => css.slice(css.indexOf(".hl-tip{"), css.indexOf(".hl-tip svg{"));
   const rules = block(sheet).replace(/\s+/g, " ");
-  assert.equal(block(page).replace(/\s+/g, " "), rules, "page.html's copy of the look is not card-tokens.css's");
   assert.match(rules, /font:400 11\.5px\/15px "Berkeley Mono", "TX-02", "IBM Plex Mono", monospace/);
   assert.match(rules, /\.hl-tip \.hl-glass\{position:absolute; inset:0; --qn-tint:\.86; --qn-blur:16px; --qn-edge:2;/);
   assert.match(rules, /\.hl-tip\.above\{--from:translateY\(3px\)\} \.hl-tip\.below\{--from:translateY\(-3px\)\}/);
@@ -145,5 +140,5 @@ test("the label's look is the glass the mock chose, the same on every page, in B
   assert.match(rules, /\.hl-tip \.hl-key\{color:var\(--sub\)\}/);
   assert.doesNotMatch(rules + read("hover-labels.js"), /#432BFF|--accent/i);
   // no font file of Berkeley Mono is shipped: it is asked for by name only
-  assert.doesNotMatch(sheet + page + read("index.html"), /@font-face[^}]*Berkeley/i);
+  assert.doesNotMatch(sheet + read("index.html"), /@font-face[^}]*Berkeley/i);
 });

@@ -65,8 +65,6 @@ test("both pages build the spinner after the four chips, the arrows last, and se
   for (const [name, html] of [["index.html", board], ["m.html", phone]]) {
     assert.match(html, /setCardSpinner\(el\.cardSpin, cardSpinning\(b\), ticketPaused\(b\)\)/, `${name}: the spinner is not driven by the shared rule`);
   }
-  const page = await readFile(path.join(ROOT, "page.html"), "utf8");
-  assert.doesNotMatch(page, /cardspin|cardSpin/, "page.html must not change");
 });
 
 // a green card can stand in Docked, Deferred or Done, where the person put it
@@ -136,6 +134,6 @@ test("the marks beside the clock slide, on the sheet's own curve, when the clock
   const paint = js.slice(js.indexOf("function cardPaint("), js.indexOf("function spinShown("));
   assert.match(paint, /\(spin\.dataset\.f \|\| ""\)\.length !== text\.length/, "a digit gained at ten hours does not slide the marks");
   assert.match(paint, /if \(room\) slideTopMarks\(spin, paint\); else paint\(\);/, "a changed clock is not painted through the slide");
-  const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- quick notes"));
+  const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- the settings page"));
   assert.match(turn, /if \(spin\.classList\.contains\("timed"\)\) slideTopMarks\(spin, turn\); else turn\(\);/, "a clock turned on or off does not slide the marks");
 });

@@ -209,7 +209,7 @@ test("a picture whose row or reply has gone, or that shows its own file by srcse
   assert.equal(worn.sets, wornSets);
 });
 
-test("the pages start the watcher, and the typed page guards its own Omni art", () => {
+test("the pages start the watcher", () => {
   for (const name of ["m.html", "index.html"]){
     const html = fs.readFileSync(path.join(ROOT, name), "utf8");
     assert.ok(html.indexOf("<script>watchPictures();</script>") > html.indexOf("<script>installCardPageGuard();</script>"), name);
@@ -218,6 +218,4 @@ test("the pages start the watcher, and the typed page guards its own Omni art", 
     const before = name === "m.html" ? html.indexOf('<div id="page">') : html.indexOf("</head>");
     assert.ok(html.indexOf("<script>watchPictures();</script>") < before, name);
   }
-  const page = fs.readFileSync(path.join(ROOT, "page.html"), "utf8");
-  assert.match(page, /function omniArt\(info, cls\)\{\s*const image = h\("img", cls\);\s*omniArtGuard\(image\);/);
 });

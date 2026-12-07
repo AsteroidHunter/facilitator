@@ -4,8 +4,6 @@ declare var activeProject: any;
 declare var cardPictureShown: any;
 declare var clickDownload: any;
 declare var ComposeFormat: any;
-declare var docEls: any;
-declare var docSel: any;
 declare var editTitle: any;
 declare var els: any;
 declare var FILENAV_MOUNTS: any;

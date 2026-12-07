@@ -1,4 +1,4 @@
-// the carousel's row (carouselRow in index.html and page.html): the workspace's
+// the carousel's row (carouselRow in index.html): the workspace's
 // other chats, the open one left out, those waiting on the reader first and newest
 // first, then those waiting on the agent oldest first, then the done ones. the row
 // is filtered once the pool is read, so the pool is a binding that can be written:
@@ -31,7 +31,7 @@ const CHATS = [
   { id: "e", done: true, ball: "you", agentTs: 5, ts: 5 },
 ];
 
-for (const page of ["index.html", "page.html"]) {
+for (const page of ["index.html"]) {
   test(page + ": the carousel's row is the pool without the open chat, in its three groups", () => {
     const ctx = vm.createContext({ selectedId: "open", curWs: () => ({ id: "w" }), poolOf: () => CHATS.slice() });
     vm.runInContext(carouselRowOf(page), ctx);
