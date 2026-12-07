@@ -49,10 +49,13 @@ limit (agents.INSTALL_SECONDS).
 
 A second case proves the cheaper model for a worker's helpers (agents.py, subagent_env): the program is
 started through the Orchestrator's own _launch on Opus 5.5, which sets CLAUDE_CODE_SUBAGENT_MODEL to sonnet, a
-session at the lowest effort is asked for one general-purpose subagent with no model named, and the Claude Code
-messages the adapter passes on (acp.RAW_SDK) must name Sonnet for it. It runs twice, the second time with a
-Settings pick (the session opened with ANTHROPIC_CUSTOM_MODEL_OPTION in _meta.claudeCode.options.env, which must
-not hide the program's own environment). It spends a few tokens on each of Opus and Sonnet.
+session at the lowest effort is asked for two general-purpose subagents, the first with no model named and the
+second naming opus, and the Claude Code messages the adapter passes on (acp.RAW_SDK) must name Sonnet as well as
+Opus; the first must say it runs on Sonnet and the second on Opus, so the variable never moves a subagent that is
+named a model. It runs twice, the second time with a Settings pick (the session opened with
+ANTHROPIC_CUSTOM_MODEL_OPTION in _meta.claudeCode.options.env, which must not hide the program's own environment).
+It starts no board, so its scratch folder is in the temporary folder (TMPDIR) rather than /tmp. It spends a few
+tokens on each of Opus and Sonnet.
 
     cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_live.py -v
 """
@@ -65,6 +68,7 @@ import secrets
 import shutil
 import signal
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -120,7 +124,7 @@ class TookTooLong(Exception):
 def transcript_folder_name(real_path):
     """The folder name Claude Code keeps a project's transcripts under: the
     project's real path with each / made -. Exact for paths of letters, digits,
-    hyphens and slashes, which is all a scratch folder here has."""
+    hyphens and slashes, which is all a scratch folder in /tmp has."""
     return str(real_path).replace("/", "-")
 
 
@@ -321,8 +325,9 @@ class ClaudeLive(unittest.TestCase):
         signal.setitimer(signal.ITIMER_REAL, 2 * TIME_LIMIT + agents.INSTALL_SECONDS)
         self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
 
+        # -- the scratch place: in the temporary folder (TMPDIR), since no board needs a short path here
         unique = secrets.token_hex(4)
-        root = Path("/tmp") / ("acp-proof-" + unique)
+        root = Path(tempfile.gettempdir()) / ("acp-proof-" + unique)
         self.assertRegex(root.name, r"^[A-Za-z0-9-]+$")
         os.mkdir(str(root), 0o700)
         self.addCleanup(shutil.rmtree, str(root), True)
@@ -338,9 +343,13 @@ class ClaudeLive(unittest.TestCase):
         # the Settings pick of the second run: Opus again, which opens the session naming it (pick_env)
         picked = lanes.agent_names.picked("claude-opus-5-5")
         self.assertIsNotNone(picked)
-        question = ("Start exactly one subagent now, of type general-purpose, in the foreground, and do not name a "
-                    "model for it. Ask it to answer with the exact id of the model it runs on, in one line. Then reply "
-                    "with that line alone.")
+        # the second subagent is started naming "opus", as the first message tells an orchestrator to start its
+        # builds, research and reviews: it must stay on Opus (code.claude.com/docs/en/sub-agents, Choose a model)
+        question = ("Start exactly two subagents now, one after the other, each of type general-purpose and in the "
+                    "foreground. Do not name a model for the first. Pass the model \"opus\" for the second. Ask each "
+                    "to answer with the exact id of the model it runs on, in one line. Then reply with two lines "
+                    "alone: \"first: \" followed by the first one's answer, then \"second: \" followed by the second "
+                    "one's answer.")
         for pick in (None, picked):
             with self.subTest(pick=pick[0] if pick else "Default"):
                 owner = Owner(self.environ, str(operator_folder))
@@ -394,7 +403,11 @@ class ClaudeLive(unittest.TestCase):
                 self.assertTrue(any("sonnet" in model.lower() for model in named),
                                 "no message named Sonnet for the subagent: %s" % sorted(named))
                 self.assertTrue(any("opus" in model.lower() for model in named), sorted(named))
-                self.assertIn("sonnet", said.lower(), "the subagent did not say it runs on Sonnet")
+                lines = [line.strip().lower() for line in said.splitlines()]
+                first = next((line for line in lines if line.startswith("first:")), "")
+                second = next((line for line in lines if line.startswith("second:")), "")
+                self.assertIn("sonnet", first, "the subagent that named no model did not say it runs on Sonnet")
+                self.assertIn("opus", second, "the subagent started naming opus did not say it runs on Opus")
                 self.end_agent(client)
 
     # -- cleanup
@@ -406,23 +419,21 @@ class ClaudeLive(unittest.TestCase):
             print("the agent's process group %d is gone" % client.pgid)
 
     def remove_transcripts(self, real_folder, unique):
-        """Claude Code's transcript folder for the scratch project, deleted when its name
-        holds the scratch folder's unique part, and said so when it is not there."""
-        name = transcript_folder_name(real_folder)
+        """Claude Code's transcript folders for the scratch project, each deleted when its name
+        holds the scratch folder's unique part, and said so when there is none. The part,
+        acp-proof-<hex>, holds only letters, digits and hyphens, so a folder name keeps it
+        whatever is made of the rest of the path (the temporary folder's may hold underscores)."""
         projects = Path.home() / ".claude" / "projects"
-        found = projects / name
-        if not found.is_dir() or found.is_symlink() or found.parent != projects or unique not in name:
-            print("no transcript folder %s under ~/.claude/projects to remove" % name)
-            return
-        for kept in sorted(found.rglob("*")):
-            print("  ~/.claude/projects/%s/%s" % (name, kept.relative_to(found)))
-        shutil.rmtree(str(found))
-        print("removed ~/.claude/projects/%s" % name)
-        # any other folder named from the scratch folder (the rule: -private-tmp-acp-proof-<hex>*)
-        for other in projects.glob(transcript_folder_name(Path("/private/tmp/acp-proof-" + unique)) + "*"):
-            if other.is_dir() and not other.is_symlink() and other.parent == projects and unique in other.name:
-                shutil.rmtree(str(other))
-                print("removed ~/.claude/projects/%s" % other.name)
+        part = "acp-proof-" + unique
+        found = [other for other in sorted(projects.glob("*" + part + "*"))
+                 if other.is_dir() and not other.is_symlink() and other.parent == projects and part in other.name]
+        if not found:
+            print("no transcript folder %s under ~/.claude/projects to remove" % transcript_folder_name(real_folder))
+        for other in found:
+            for kept in sorted(other.rglob("*")):
+                print("  ~/.claude/projects/%s/%s" % (other.name, kept.relative_to(other)))
+            shutil.rmtree(str(other))
+            print("removed ~/.claude/projects/%s" % other.name)
 
 
 if __name__ == "__main__":
