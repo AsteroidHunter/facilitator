@@ -2285,10 +2285,10 @@ class Orchestrator:
                     fresh["past_sessions"] = past[-PAST_KEPT:]
                 self.owner.record.put(fresh)
         except acp.AcpError as problem:
-            reason = _short(str(problem))
+            reason = self._start_refusal(table, problem)
         if reason is not None:
             self.client.close()
-            raise Refusal(cards.START_STOPPED % (self._label(table), reason), "stopped")
+            raise reason
         # what the agent is goes with its first card, made then (_hand_over); the record stays on the
         # previous conversation, whose name the first message says it continues, until this one answers
         if previous is not None and wake is None and notes:
@@ -2409,7 +2409,8 @@ class Orchestrator:
                           on_words=self._wrote,
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
                           on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
-                          on_subagent=self._subagent_started, on_correction=self._corrected)
+                          on_subagent=self._subagent_started, on_correction=self._corrected,
+                          one_turn=bool((self.table.get(self.agent) or {}).get("one_turn")))
 
     def _corrected(self, line):
         """Claude Code's own list or state, or Codex's own word, set a count right (acp.Client.reconcile): one line in
@@ -2631,7 +2632,7 @@ class Orchestrator:
                 except acp.AcpError as problem:
                     if acp.not_found(problem):
                         return Refusal("session/%s failed: %s" % (how, _short(problem)), "stopped", gone=True)
-                    if tries >= PICK_UP_TRIES or self.stopping.is_set():
+                    if tries >= PICK_UP_TRIES or self.stopping.is_set() or self._signed_out(known, problem):
                         raise
                     self.owner.note("session/%s failed (lane %s, try %d of %d): %s; trying again with a new program"
                                     % (how, self.lane, tries, PICK_UP_TRIES, _short(problem)))
@@ -2652,8 +2653,24 @@ class Orchestrator:
                     self._took(due[0], model, effort, mode)
                 self.reloaded_by = how
             except acp.AcpError as problem:
-                return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
+                return self._start_refusal(table, problem)
             return None
+
+    def _start_refusal(self, table, problem):
+        """The Refusal for a session that did not open or come back: the person's own program saying it is not
+        signed in (_signed_out: agy's "Authentication required") is a sign-in problem, kind "sign-in", in the
+        words of cards.SIGNED_OUT; any other failure is a program that did not start (cards.START_STOPPED)."""
+        if self._signed_out(table.get(self.agent) or {}, problem):
+            return Refusal(cards.SIGNED_OUT % self._label(table), "sign-in")
+        return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
+
+    @staticmethod
+    def _signed_out(entry, problem):
+        """Whether problem is the person's own program (an entry with own: agy) saying it is not signed in
+        (acp.sign_in_refused). Only there: Claude Code's and Codex's sign-ins are read before every start, and
+        their adapters' own "Authentication required" (a gateway or organisation sign-in, a login gone since
+        the read) stays a program that did not start, tried again on a pick-up, as before."""
+        return bool(entry.get("own")) and acp.sign_in_refused(problem)
 
     def _effort(self, entry, setting, pick):
         """The effort a session is set to by the agent model setting (setting,
@@ -2694,7 +2711,14 @@ class Orchestrator:
         self.model_id = listed if isinstance(listed, str) and listed else None
         self.full_model = self._full_model(item, pick, model)
         mode = self._mode(entry, was)
-        if effort is not None and effort not in self.client.offers("thought_level"):
+        offered = self.client.offers("thought_level")
+        if effort is not None and effort not in offered and (entry.get("effort_as") or {}).get(effort) in offered:
+            # an agent that offers no such level and says which of its own stands in for it (agy 1.5.25 offered
+            # no max: xhigh)
+            stood = entry["effort_as"][effort]
+            self.owner.note("the agent offers no %s effort, so it is set to %s (lane %s)" % (effort, stood, self.lane))
+            effort = stood
+        if effort is not None and effort not in offered:
             self.owner.note("the model offers no %s effort, so its own default stays (lane %s)" % (effort, self.lane))
             effort = None
         if effort is not None:

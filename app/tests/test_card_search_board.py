@@ -9,6 +9,8 @@ What is proved:
              works as before, and answers /search with a 503.
   current    a card made, a message sent, a card renamed, binned and restored
              are each found as the board now has them, through its routes.
+  replies    a reply saved once, with or without a line of three hyphens, is
+             found by its words.
   no model   a model named in run.config.json whose packages are missing
              leaves the board searching by keyword, saying why.
   meaning    with the fake model named, the board searches by both and finds
@@ -233,6 +235,36 @@ class Board(unittest.TestCase):
         self.assertIn('"searchindex"', logged)
         self.assertNotIn(SECRET, logged)
         self.assertNotIn("downpipe", logged)
+
+    def test_a_reply_saved_once_is_found_by_its_words(self):
+        """A reply is kept once on its card and once on its log line, as its text alone: the index finds it by
+        those words, and a reply with a line of three hyphens by the words above the line as well as below it."""
+        box = Sandbox(self)
+        box.start()
+        box.until(lambda: box.get("/search/status")[1].get("ready"))
+        made = box.post("/create?project=facilitator", "Roof survey")["id"]
+        box.post(f"/reply?box={made}", "the surveyor found marmotfeather in the attic")
+        box.until(lambda: box.ids(q="marmotfeather") == [made])
+        self.assertEqual(box.search(q="marmotfeather")["results"][0]["match"]["kind"], "agent")
+
+        box.post(f"/reply?box={made}", "weaselabove is the first part\n---\nbadgerbelow is the rest")
+        box.until(lambda: box.ids(q="badgerbelow") == [made])
+        self.assertEqual(box.ids(q="weaselabove"), [made], "the words above the line of three hyphens were not indexed")
+        self.assertEqual(box.ids(q="weaselabove badgerbelow"), [made])
+
+        # the card holds the reply once, so the words searched are the log line's
+        saved = json.loads((box.data / "state.json").read_text())
+        card = next(c for c in saved["boxes"] if c["id"] == made)
+        self.assertEqual(card["reply_full"], "weaselabove is the first part\n---\nbadgerbelow is the rest")
+        self.assertNotIn("reply", card)
+        self.assertNotIn("reply_short", card)
+
+        # and a restart finds the same words
+        box.stop()
+        box.start()
+        box.until(lambda: box.get("/search/status")[1].get("ready"))
+        self.assertEqual(box.ids(q="weaselabove"), [made])
+        self.assertEqual(box.ids(q="marmotfeather"), [made])
 
     def test_a_board_without_card_search_runs_as_before(self):
         box = Sandbox(self, search=False)

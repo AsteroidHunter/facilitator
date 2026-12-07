@@ -2007,8 +2007,11 @@ Endpoints:
                                transcript (read by the page view's reply
                                history and the dormant chat in magic box 3); a
                                user message an agent sent for the reader
-                               carries by and agent. With a headless ticket's id
-                               in box (see headless tickets) it reads the ticket:
+                               carries by and agent. An agent or note row's
+                               text is its full reply, with replyShort only
+                               when its small-card version differs. With a
+                               headless ticket's id in box (see headless
+                               tickets) it reads the ticket:
                                its own rows (kind ticket, ticket.event,
                                ticket.time, ticket.merge, each with the fields
                                it has) and, for a request ticket, the host's
@@ -2509,9 +2512,11 @@ Endpoints:
                                needs the person is not settled. A reply with
                                doing=1 or report= also ends a mark held on
                                the card, and any reply without settle=1 lands
-                               a mark held on it. short is an OPTIONAL,
-                               separately stored small-card version. When it
-                               is absent, the full text is used in both places.
+                               a mark held on it. short is an OPTIONAL
+                               small-card version, kept beside the full text
+                               only when it differs from it; when it is absent
+                               or the same, the full text is used in both
+                               places.
                                claim is an OPTIONAL receipt (ack) of the claim
                                the reply answers: the reply is then refused
                                (409, held false, nothing stored) unless the
@@ -4245,8 +4250,13 @@ TYPING_HOLD = 3.5
 # Version 1 removes the old convention that treated a line containing only ---
 # as a hidden short/full delimiter. Existing state is split once in _migrate;
 # every new reply has explicit fields and the Markdown renderer is never asked
-# to infer application state from authored punctuation.
+# to infer application state from authored punctuation. Never raise it for any
+# other change: _is_reply_schema_boundary compares the transcript's marker
+# against it, and a higher number would stop the marker already written counting.
 REPLY_VARIANTS_VERSION = 1
+# Version 1 keeps each reply once on a card (_set_reply_variants) and keeps one
+# copy of state.json the first time a card still held a copy to drop (_migrate).
+REPLY_COPIES_VERSION = 1
 # Transcript rows written before this physical marker used the retired ---
 # convention. Rows after it do not. File order, rather than event timestamps,
 # is the durable boundary because transcript timestamps are authored data and
@@ -5393,9 +5403,7 @@ def _seed_state() -> dict:
         "boxes": [
             {
                 "id": it["id"], "bucket": it["bucket"], "title": it["title"],
-                "reply": it.get("context", ""),
                 "reply_full": it.get("context", ""),
-                "reply_short": it.get("context", ""),
                 "pending": [], "done": False, "docked": False, "replies": 0,
                 "project": it.get("project", "facilitator"),
             }
@@ -5415,11 +5423,23 @@ def _seed_state() -> dict:
     }
 
 
+# whether this start has kept its copy of state.json yet (_backup_state). A start
+# saves nothing before the save that ends _migrate, so each one-time change it
+# makes would copy the same file: the first copy serves them all. Cleared when a
+# start begins (_load_state) and after that save
+_state_kept = False
+
+
 def _backup_state() -> None:
-    """A copy of state.json beside it, taken once before the first save that
-    adds the revision and the receipts: the way back to the server this file
-    replaced is to stop the board and rename the copy over state.json. The
-    name is the only thing written down about it; the folder is not."""
+    """A copy of state.json beside it, taken once before a one-time change to
+    saved cards (a board without a revision or receipts, cards that said owner,
+    the first trim of reply copies, the rules move): the way back to the server
+    this file replaced is to stop the board and rename the copy over state.json.
+    The name is the only thing written down about it; the folder is not. One
+    copy a start, however many of those changes it makes (_state_kept)."""
+    global _state_kept
+    if _state_kept:
+        return
     stamp = time.strftime("%Y%m%dT%H%M%S")
     kept = STATE_PATH.with_name(f"state.json.bak-{stamp}")
     try:
@@ -5427,6 +5447,7 @@ def _backup_state() -> None:
     except OSError as e:
         _error("backupfail", reason=e.strerror or type(e).__name__)
         return
+    _state_kept = True
     _info("backup", kept=kept.name)
 
 
@@ -5487,7 +5508,8 @@ def _load() -> None:
 
 
 def _load_state() -> None:
-    global _state, _LANE_DIRS, _title_rows
+    global _state, _LANE_DIRS, _title_rows, _state_kept
+    _state_kept = False
     _move_project_field()
     _LANE_DIRS = _lane_dirs()
     _title_rows = None
@@ -5533,20 +5555,38 @@ def _legacy_reply_variants(value: str) -> tuple[str, str]:
 
 
 def _set_reply_variants(box: dict, full: str, short: str | None = None) -> None:
-    """Store explicit full and small-card text; reply stays as a full-text shim."""
+    """The card keeps its reply once, in reply_full. reply_short is kept only
+    for a small-card version that was sent and differs from it, an empty one
+    included, so the test is never truthiness. The readings (_ui_state,
+    _phone_box) make reply, replyFull and replyShort when a page asks, and every
+    board since Sep 1 refills all three at start, so an older board reads the
+    card as before."""
     box["reply_full"] = full
-    box["reply_short"] = full if short is None else short
-    box["reply"] = full
+    if short is not None and short != full:
+        box["reply_short"] = short
+    else:
+        box.pop("reply_short", None)
+    box.pop("reply", None)
+
+
+def _row_explicit(event: dict) -> bool:
+    """True for a reply row in the explicit format: one written since Sep 1
+    carries reply_full or reply_short, and one written since Dec 6 carries its
+    words in text alone with reply_variants_version, so that mark is enough. Such
+    a row is never split at a line of three hyphens, even when it stands before
+    the schema marker (a log file replaced while the board ran)."""
+    return ("reply_full" in event or "reply_short" in event
+            or "reply_variants_version" in event)
 
 
 def _row_reply_full(event: dict, legacy: bool) -> str:
     """The full-text variant of one transcript reply row.
 
     legacy says the row stands before the durable schema marker, which is the
-    only thing that may revive the retired --- delimiter. Every reader of a
-    reply row goes through here, so /thread and the history count can never
-    read the same row two different ways."""
-    if "reply_full" in event or "reply_short" in event:
+    only thing that may revive the retired --- delimiter, and _row_explicit
+    rows never do. Every reader of a reply row goes through here, so /thread
+    and the history count can never read the same row two different ways."""
+    if _row_explicit(event):
         return event.get("reply_full", event.get("text", ""))
     if legacy:
         return _legacy_reply_variants(event.get("text", ""))[1]
@@ -5767,6 +5807,7 @@ DONE_ASKS_VERSION = 1
 
 def _migrate() -> None:
     """Apply each versioned, idempotent upgrade to saved board state."""
+    global _state_kept
     _state.pop("paused", None)   # the pause switch is gone; drop what an older board saved
     _state.pop("end", None)   # the end switch is gone; drop what an older board saved
     _state.setdefault("title", "facilitator")
@@ -5957,10 +5998,26 @@ def _migrate() -> None:
         b.setdefault("flag", False)
         for k in ("ball_due", "bg", "bg_ts"):
             b.pop(k, None)
+    # Each reply kept once (2026-12-06): the trim itself is the reply pass below,
+    # which runs at every start and saves every card, the Bin's included, with its
+    # words in reply_full alone (and a reply_short only where one differs). It
+    # loses nothing, since reply is always made again from reply_full, but it is
+    # the first change to every saved card's words, so one copy of state.json is
+    # kept the first time a card still holds a copy to drop: a way back if a bug
+    # dropped words. Taken once (the version below), never on a fresh board, and
+    # before the save that ends this function writes the trimmed cards.
+    if _state.get("reply_copies_version", 0) < REPLY_COPIES_VERSION:
+        if STATE_PATH.exists() and any(
+                "reply" in b or ("reply_short" in b
+                                 and b["reply_short"] == b.get("reply_full", b.get("reply", "")))
+                for b in _state["boxes"]):
+            _backup_state()
+        _state["reply_copies_version"] = REPLY_COPIES_VERSION
     # Reply variants (2026-09-01) are a one-time data representation migration.
     # A box that already has either explicit field is new-schema data even when
     # a top-level marker is absent, as happens for a fresh seed or a partially
     # migrated state. Only a genuine legacy box with neither field is split.
+    # Since 2026-12-06 this pass also keeps each reply once (_set_reply_variants).
     if _state.get("reply_variants_version", 0) < REPLY_VARIANTS_VERSION:
         for b in _state["boxes"]:
             if "reply_full" in b or "reply_short" in b:
@@ -5971,7 +6028,8 @@ def _migrate() -> None:
             _set_reply_variants(b, full, short)
         _state["reply_variants_version"] = REPLY_VARIANTS_VERSION
     else:
-        # Versioned state should already have both fields. Defaults make a box
+        # Versioned state keeps each reply once, and a card an older board wrote
+        # back with all three fields is trimmed again here. Defaults make a box
         # manually added by an older helper safe without reviving the delimiter.
         for b in _state["boxes"]:
             full = b.get("reply_full", b.get("reply", ""))
@@ -6102,6 +6160,8 @@ def _migrate() -> None:
     # every green stretch the last run left open ends when it was last seen running
     _green_close_at_start()
     _save()
+    # the file has changed now, so a copy taken after this is a copy of another file
+    _state_kept = False
 
 
 # the exact bytes of the last state.json this process durably wrote, kept so a
@@ -6518,7 +6578,7 @@ def _box_has_content(box: dict) -> bool:
     and answer in it. So does a reminder that went off and waits for the
     card's agent."""
     return (box.get("replies", 0) > 0 or
-            bool((box.get("reply") or "").strip()) or
+            bool((box.get("reply_full") or box.get("reply") or "").strip()) or
             bool(box.get("pending")) or
             bool(box.get("widget_pending")) or
             bool(box.get("reminder_pending")) or
@@ -10980,8 +11040,11 @@ def _ui_state() -> dict:
         "boxes": [
             {
                 "id": b["id"], "bucket": b["bucket"], "title": b["title"],
-                # reply remains the full-text compatibility field for older
-                # clients. Current surfaces consume the explicit variants.
+                # reply, replyFull and replyShort are made here from the one
+                # saved copy (reply_full, and reply_short only where a different
+                # small-card version was sent). reply remains the full-text
+                # compatibility field for older clients. Current surfaces
+                # consume the explicit variants.
                 "reply": b.get("reply_full", b.get("reply", "")),
                 "replyFull": b.get("reply_full", b.get("reply", "")),
                 "replyShort": b.get("reply_short", b.get("reply_full", b.get("reply", ""))),
@@ -11860,14 +11923,19 @@ def _get_thread(q: Query, _):
                         # Only rows physically before the persisted schema
                         # marker get legacy compatibility. Timestamps never
                         # decide data representation.
+                        # text is the reply's full words; replyShort rides along
+                        # only for a small-card version that differs. The pages
+                        # read replyFull ?? text, so they read the same words
                         full = _row_reply_full(e, legacy_reply_rows)
-                        if "reply_full" in e or "reply_short" in e:
+                        if _row_explicit(e):
                             short = e.get("reply_short", full)
                         elif legacy_reply_rows:
                             short = _legacy_reply_variants(e.get("text", ""))[0]
                         else:
                             short = full
-                        item.update({"text": full, "replyFull": full, "replyShort": short})
+                        item["text"] = full
+                        if short != full:
+                            item["replyShort"] = short
                         steps = _row_steps_out(e).get("steps")
                         if steps:
                             item["steps"] = steps
@@ -19162,10 +19230,11 @@ def _post_reply(q: Query, text: str):
         # states what it answered and when it was completed exactly as the card
         # states them for the live one. they ride on the transcript row and not
         # on the log line, like the words themselves, since what was said is not
-        # the log's business
-        _log("agent", bid, text, reply_full=text,
-             reply_short=box["reply_short"],
+        # the log's business. the words are kept once, in text; reply_short
+        # rides along only for a small-card version that differs
+        _log("agent", bid, text,
              reply_variants_version=REPLY_VARIANTS_VERSION,
+             **({"reply_short": versions[1]} if versions[1] != text else {}),
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"agent": answerer} if answerer else {}),
@@ -19183,7 +19252,7 @@ def _post_reply(q: Query, text: str):
         filed = _section_of(box)
         _move_after(box)
         linker = _agent_cut(q.one("agent")) or answerer or ""
-        _link_refs(box, refs, linker, now, _card_ref_kinds(text, box["reply_short"]))
+        _link_refs(box, refs, linker, now, _card_ref_kinds(text, versions[1]))
         if asked:
             _ask_links(box, refs, asked, now, linker)
         # an operator that tells no turns (one older than 51) ends its turn with this reply: unless its list
@@ -19308,6 +19377,8 @@ CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex", "gemini": GEMINI_NAME
 # a DRAFT, awaiting approval: the pop-up when the person's own agy is missing or too old
 CRASH_OWN_REASON = "{agent} isn't installed on this Mac or is too old"
 CRASH_OWN_FIX = "Install or update it (in Terminal: agy update), then send a new message on the card."
+# a DRAFT, awaiting approval: the pop-up when the agent says it is not signed in
+CRASH_SIGNED_OUT_FIX = "Sign in to it (in Terminal: agy), then send a new message on the card."
 # why an agent could not be restarted, and the one step that fixes it, by the operator's
 # kind and the agent. "sign-in" for Claude Code is the approved example
 CRASH_WHY = {
@@ -19323,6 +19394,7 @@ CRASH_WHY = {
     ("limit", "codex"): ("your ChatGPT plan's usage limit is reached",
                          "Send a new message on the card once the limit resets, and Facilitator will start it again."),
     ("own", ""): (CRASH_OWN_REASON, CRASH_OWN_FIX),
+    ("sign-in", "gemini"): ("{agent} isn't signed in", CRASH_SIGNED_OUT_FIX),
     ("again", ""): ("it stopped a second time while working on \"{title}\"",
                     "Send a new message on the card, and Facilitator will start it again."),
     ("other", ""): ("{agent} couldn't be started again",
@@ -21091,8 +21163,8 @@ def _create_box_record(project: str, title: str, reply: str = "") -> dict:
     ws0 = (_state.get("workspaces", {}).get(project) or [{}])[0].get("id")
     now = time.time()
     made = {
-        "id": bid_new, "bucket": "meta", "title": title, "reply": reply,
-        "reply_full": reply, "reply_short": reply,
+        "id": bid_new, "bucket": "meta", "title": title,
+        "reply_full": reply,
         "pending": [], "done": False, "docked": False, "parked": False, "replies": 0,
         "full_replies": 0, "reply_kind": "",
         "state": "new", "flag": False,
