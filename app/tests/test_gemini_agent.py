@@ -705,6 +705,16 @@ class Turn(unittest.TestCase):
             refusal = orchestrator._start_refusal(table, other)
             self.assertEqual(refusal.kind, "stopped")
             self.assertTrue(str(refusal).startswith(cards.START_STOPPED % (NAME, "")))
+        # Claude Code's and Codex's adapters answer with the same -32000 "Authentication required" (a gateway or
+        # organisation sign-in, a login gone since the read): theirs stays a program that did not start, as before
+        for agent in ("claude", "codex"):
+            orchestrator.agent = agent
+            table = {agent: agents.KNOWN[agent]}
+            refusal = orchestrator._start_refusal(table, signed_out)
+            self.assertEqual((refusal.kind, str(refusal)),
+                             ("stopped", cards.START_STOPPED % (agents.KNOWN[agent]["label"],
+                                                                "the agent refused: Authentication required")))
+            self.assertFalse(lanes.Orchestrator._signed_out(agents.KNOWN[agent], signed_out))
 
     # -- a conversation: the second message, the settings, a pick-up, the usage
     def test_more_words_on_a_card_while_agy_works_are_answered_after_the_first_turn_and_never_steer_it(self):

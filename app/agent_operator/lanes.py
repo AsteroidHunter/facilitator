@@ -2540,7 +2540,7 @@ class Orchestrator:
                 except acp.AcpError as problem:
                     if acp.not_found(problem):
                         return Refusal("session/%s failed: %s" % (how, _short(problem)), "stopped", gone=True)
-                    if tries >= PICK_UP_TRIES or self.stopping.is_set() or acp.sign_in_refused(problem):
+                    if tries >= PICK_UP_TRIES or self.stopping.is_set() or self._signed_out(known, problem):
                         raise
                     self.owner.note("session/%s failed (lane %s, try %d of %d): %s; trying again with a new program"
                                     % (how, self.lane, tries, PICK_UP_TRIES, _short(problem)))
@@ -2565,12 +2565,20 @@ class Orchestrator:
             return None
 
     def _start_refusal(self, table, problem):
-        """The Refusal for a session that did not open or come back: an agent that says it is not signed in
-        (acp.sign_in_refused: agy's "Authentication required") is a sign-in problem, kind "sign-in", in the
+        """The Refusal for a session that did not open or come back: the person's own program saying it is not
+        signed in (_signed_out: agy's "Authentication required") is a sign-in problem, kind "sign-in", in the
         words of cards.SIGNED_OUT; any other failure is a program that did not start (cards.START_STOPPED)."""
-        if acp.sign_in_refused(problem):
+        if self._signed_out(table.get(self.agent) or {}, problem):
             return Refusal(cards.SIGNED_OUT % self._label(table), "sign-in")
         return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
+
+    @staticmethod
+    def _signed_out(entry, problem):
+        """Whether problem is the person's own program (an entry with own: agy) saying it is not signed in
+        (acp.sign_in_refused). Only there: Claude Code's and Codex's sign-ins are read before every start, and
+        their adapters' own "Authentication required" (a gateway or organisation sign-in, a login gone since
+        the read) stays a program that did not start, tried again on a pick-up, as before."""
+        return bool(entry.get("own")) and acp.sign_in_refused(problem)
 
     def _effort(self, entry, setting, pick):
         """The effort a session is set to by the agent model setting (setting,
