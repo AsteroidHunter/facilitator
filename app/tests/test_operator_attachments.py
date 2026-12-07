@@ -21,11 +21,23 @@ Mac's own clone (/bin/cp -c) over scratch folders.
               failure is a reason and a note without the file's name, never an exception, one thread places a name
   prune       with a moved clock: a file untouched 30 days and a part file older than a day go, a reused file, a
               fresh part file, a link and a folder stay, and the clean-up runs once a day
+  seal        the seal made from a body's digest is the seal made from the body, and the two checks agree on
+              good, wrong and badly shaped seals
+  download    cards.Board.download against a stand-in board that seals its answers: a sealed file is written whole
+              (0600, equal bytes), an unsealed or wrongly sealed one is thrown away, a file too large (said or not),
+              too slow, silent, cut short or cut on purpose is a failure of its own kind that leaves no file, a
+              refusal gives its status and writes nothing, a 401 is met with the newer key, a link or a file at the
+              place is never written through
+  door        DoorBoard.download joins for a key and again once; DoorSource turns each status and failure into the
+              reason the agent reads, tries a dropped connection once more, and keeps to the message's time
 
     python3 -B -m unittest tests/test_operator_attachments.py -v
 """
 import ast
 import errno
+import hashlib
+import hmac
+import json
 import os
 import shutil
 import stat
@@ -34,6 +46,7 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -41,6 +54,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import attachments  # noqa: E402
+import board as wire  # noqa: E402
+import cards  # noqa: E402
+import door  # noqa: E402
 
 DAY = 24 * 3600
 
@@ -754,6 +770,756 @@ class Prune(Scratch):
         with mock.patch.object(shelf, "prune", side_effect=RuntimeError("boom")):
             path, why = shelf.place("card1", "a.png", 0)
         self.assertEqual((path, why), (str(self.folder / "a.png"), None))
+
+
+# ---- the sealed download (Phase 2) -----------------------------------------------------------
+
+SECRET = "5" * 64       # the key a stand-in board and the operator share
+OTHER_SECRET = "6" * 64
+KEY = "k" * 43          # a lane's key
+NEW_KEY = "n" * 43
+
+
+def old_seal(secret, nonce, method, target, status, body):
+    """The seal as board.answer_seal made it before the digest form: written out here, apart from board.py."""
+    parts = ["facilitator-board-answer", nonce, method, target, str(int(status)), hashlib.sha256(body or b"").hexdigest()]
+    return hmac.new(secret.encode(), "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+class Seals(unittest.TestCase):
+    BODIES = (b"", None, b"a", b"the board's answer", os.urandom(70000))
+
+    def test_the_seal_from_a_digest_is_the_seal_from_the_body(self):
+        for body in self.BODIES:
+            with self.subTest(size=len(body or b"")):
+                digest = hashlib.sha256(body or b"").hexdigest()
+                got = wire.answer_seal_digest(SECRET, "n1", "GET", "/uploads/x.png?box=m1", 200, digest)
+                self.assertEqual(got, wire.answer_seal(SECRET, "n1", "GET", "/uploads/x.png?box=m1", 200, body))
+                self.assertEqual(got, old_seal(SECRET, "n1", "GET", "/uploads/x.png?box=m1", 200, body))
+
+    def test_the_two_checks_agree_on_good_wrong_and_badly_shaped_seals(self):
+        body = b"the board's answer"
+        digest = hashlib.sha256(body).hexdigest()
+        good = old_seal(SECRET, "n1", "GET", "/p?box=m1", 200, body)
+        seals = [good, " " + good + "\n", old_seal(OTHER_SECRET, "n1", "GET", "/p?box=m1", 200, body),
+                 old_seal(SECRET, "n2", "GET", "/p?box=m1", 200, body), old_seal(SECRET, "n1", "POST", "/p?box=m1", 200, body),
+                 old_seal(SECRET, "n1", "GET", "/p?box=m2", 200, body), old_seal(SECRET, "n1", "GET", "/p?box=m1", 404, body),
+                 old_seal(SECRET, "n1", "GET", "/p?box=m1", 200, b"another body"),
+                 good.upper(), good[:-1], good + "0", "", None, 7, b"x" * 64, "é" * 64]
+        for seal in seals:
+            with self.subTest(seal=seal):
+                one = wire.sealed(SECRET, "n1", "GET", "/p?box=m1", 200, body, seal)
+                two = wire.sealed_digest(SECRET, "n1", "GET", "/p?box=m1", 200, digest, seal)
+                self.assertEqual(one, two)
+                self.assertEqual(one, isinstance(seal, str) and seal.strip() == good)
+        self.assertFalse(wire.sealed_digest("", "n1", "GET", "/p?box=m1", 200, digest, good))
+        self.assertFalse(wire.sealed_digest(SECRET, "n1", "GET", "/p?box=m1", 200, digest, None))
+        self.assertTrue(wire.sealed(SECRET, "n1", "GET", "/p?box=m1", 200, None if body is None else body, good))
+
+    def test_an_empty_body_is_sealed_by_the_digest_of_nothing(self):
+        seal = old_seal(SECRET, "n1", "GET", "/p", 404, b"")
+        self.assertTrue(wire.sealed(SECRET, "n1", "GET", "/p", 404, b"", seal))
+        self.assertTrue(wire.sealed(SECRET, "n1", "GET", "/p", 404, None, seal))
+        self.assertTrue(wire.sealed_digest(SECRET, "n1", "GET", "/p", 404, hashlib.sha256(b"").hexdigest(), seal))
+
+
+class Answer(object):
+    """What a stand-in board sends for one request.
+
+    seal    "good" (over the body), "none", "other-key", "other-body", "shape" (not a seal at all)
+    length  "body" (the body's size), None (no length: the body ends when the connection does) or a number (said)
+    piece / pause   the body goes out in slices of piece bytes, pause seconds apart
+    cut_after       the connection ends after this many body bytes (the body said it was longer)
+    hang_after      the board goes silent after this many body bytes, for hang seconds
+    """
+
+    def __init__(self, status=200, body=b"", seal="good", length="body", piece=None, pause=0, cut_after=None,
+                 hang_after=None, hang=10):
+        self.status, self.body, self.seal, self.length = status, body, seal, length
+        self.piece, self.pause, self.cut_after, self.hang_after, self.hang = piece, pause, cut_after, hang_after, hang
+
+
+class Stand(object):
+    """A board on a free port that answers GET like the agent door does: a lane's key as a bearer, every answer
+    carrying the seal (board.answer_seal) made with the key it shares with the operator. It records every request as
+    (path, Authorization). answers maps a route (the path before ?) to an Answer; takes is the lane's key it accepts,
+    and any other key gets a sealed 401. proves is the agent key it answers the proof of a Mac board's question with."""
+
+    def __init__(self, answers, takes=KEY, secret=SECRET, seal_401=True, proves=None, on_401=None):
+        self.answers, self.takes, self.secret, self.seal_401, self.proves = answers, takes, secret, seal_401, proves
+        self.on_401 = on_401
+        self.seen = []
+        self.stopping = threading.Event()
+        stand = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                stand.answer(self)
+
+        class Server(ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                pass        # a client that went away mid-answer is what some tests are for
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.base = "http://127.0.0.1:%d" % self.port
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stopping.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def downloads(self):
+        return [seen for seen in self.seen if not seen[0].startswith("/state")]
+
+    def answer(self, handler):
+        given = handler.headers.get("Authorization")
+        board_nonce = handler.headers.get(wire.BOARD_NONCE_HEADER)
+        nonce = handler.headers.get(wire.NONCE_HEADER) or ""
+        self.seen.append((handler.path, given))
+        route = handler.path.split("?")[0]
+        if board_nonce is not None and self.proves is not None:
+            data = b"{}"
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(data)))
+            handler.send_header(wire.BOARD_PROOF_HEADER, wire.board_proof(self.proves, self.port, board_nonce))
+            handler.end_headers()
+            handler.wfile.write(data)
+            return
+        if given != "Bearer " + self.takes:
+            if self.on_401 is not None:
+                self.on_401()
+            answer = Answer(401, b'{"error": "this key is not known: join again"}', seal="good" if self.seal_401 else "none")
+        else:
+            answer = self.answers.get(route) or Answer(404, b'{"error": "not found"}')
+        body = answer.body
+        handler.send_response(answer.status)
+        seal = {"good": lambda: old_seal(self.secret, nonce, "GET", handler.path, answer.status, body),
+                "other-key": lambda: old_seal(OTHER_SECRET, nonce, "GET", handler.path, answer.status, body),
+                "other-body": lambda: old_seal(self.secret, nonce, "GET", handler.path, answer.status, body + b"."),
+                "shape": lambda: "not a seal", "none": lambda: None}[answer.seal]()
+        if seal is not None:
+            handler.send_header(wire.SEAL_HEADER, seal)
+        if answer.length == "body":
+            handler.send_header("Content-Length", str(len(body)))
+        elif answer.length is not None:
+            handler.send_header("Content-Length", str(answer.length))
+        else:
+            handler.send_header("Connection", "close")
+            handler.close_connection = True
+        handler.end_headers()
+        if answer.hang_after == 0:
+            self.stopping.wait(answer.hang)     # the headers, then nothing
+            handler.close_connection = True
+            return
+        step = answer.piece or max(len(body), 1)
+        sent = 0
+        while sent < len(body):
+            stop = min(sent + step, len(body))
+            for limit in (answer.cut_after, answer.hang_after):
+                if limit is not None and sent < limit < stop:
+                    stop = limit
+            handler.wfile.write(body[sent:stop])
+            handler.wfile.flush()
+            sent = stop
+            if answer.cut_after is not None and sent >= answer.cut_after:
+                handler.close_connection = True
+                return
+            if answer.hang_after is not None and sent >= answer.hang_after:
+                self.stopping.wait(answer.hang)
+                handler.close_connection = True
+                return
+            if answer.pause:
+                time.sleep(answer.pause)
+
+
+class Plain(cards.Board):
+    """The Mac's board without the proof of its key, which the stand-in does not give (Proving has it)."""
+    _proves = False
+
+
+class DownloadCase(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.key_file = self.root / "agent.key"
+        self.key_file.write_text(KEY + "\n")
+        self.seal_file = self.root / "operator.key"
+        self.seal_file.write_text(SECRET + "\n")
+        self.dest = self.folder / "part"
+        self.body = os.urandom(200 * 1024)
+
+    def board(self, stand, cls=Plain):
+        return cls(stand.base, self.key_file, self.seal_file)
+
+    def get(self, board, route="/uploads/1700-a.png", most=1 << 30, **more):
+        return board.download(route, {"box": "m1"}, str(self.dest), most, **more)
+
+    def nothing_left(self, board):
+        self.assertEqual(board._calls, {}, "a download was left open")
+        self.assertFalse(self.dest.exists() or self.dest.is_symlink() and False, "a file was left")
+
+
+class Download(DownloadCase):
+    def test_a_sealed_file_is_written_whole_for_this_account_alone(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            board = self.board(stand)
+            self.assertEqual(self.get(board), 200)
+            self.assertEqual(self.dest.read_bytes(), self.body)
+            self.assertEqual(stat.S_IMODE(self.dest.stat().st_mode), 0o600)
+            self.assertEqual(stand.downloads(), [("/uploads/1700-a.png?box=m1", "Bearer " + KEY)])
+            self.assertEqual(board._calls, {})
+
+    def test_a_body_with_no_length_ends_when_the_connection_does_and_is_checked_whole(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, length=None)}) as stand:
+            self.assertEqual(self.get(self.board(stand)), 200)
+            self.assertEqual(self.dest.read_bytes(), self.body)
+
+    def test_an_empty_file_is_a_file(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, b"")}) as stand:
+            self.assertEqual(self.get(self.board(stand)), 200)
+            self.assertEqual(self.dest.read_bytes(), b"")
+
+    def test_it_is_read_a_piece_at_a_time(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            with mock.patch.object(cards, "DOWNLOAD_PIECE", 1000):
+                reads = []
+                real = cards.http.client.HTTPResponse.read1
+
+                def counted(response, n=-1):
+                    got = real(response, n)
+                    reads.append(len(got))
+                    return got
+                with mock.patch.object(cards.http.client.HTTPResponse, "read1", counted):
+                    self.assertEqual(self.get(self.board(stand)), 200)
+            self.assertLessEqual(max(reads), 1000)
+            self.assertGreater(len(reads), 100)
+            self.assertEqual(self.dest.read_bytes(), self.body)
+
+    def test_the_seal_covers_the_path_as_sent_with_its_escapes(self):
+        route = "/uploads/1700-my%20shot%20%281%29.png"
+        with Stand({route: Answer(200, b"data")}) as stand:
+            self.assertEqual(self.get(self.board(stand), route), 200)
+            self.assertEqual(stand.downloads(), [(route + "?box=m1", "Bearer " + KEY)])
+
+    def test_an_answer_with_no_seal_or_a_wrong_one_is_thrown_away(self):
+        for seal in ("none", "other-key", "other-body", "shape"):
+            with self.subTest(seal=seal), Stand({"/uploads/1700-a.png": Answer(200, self.body, seal=seal)}) as stand:
+                board = self.board(stand)
+                with self.assertRaises(cards.Unsealed) as raised:
+                    self.get(board)
+                self.assertEqual(raised.exception.status, 200)
+                self.assertFalse(self.dest.exists())
+                self.assertEqual(os.listdir(str(self.folder)), [])
+                self.assertEqual(board._calls, {})
+
+    def test_a_file_that_is_cut_but_sealed_for_the_whole_is_thrown_away_too(self):
+        # no length said, so the cut looks like the end: the seal is what finds it
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, length=None, cut_after=1000)}) as stand:
+            with self.assertRaises(cards.BoardError):
+                self.get(self.board(stand))
+        self.assertFalse(self.dest.exists())
+
+    def test_a_length_over_the_most_is_refused_before_anything_is_written(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            board = self.board(stand)
+            with mock.patch.object(cards.os, "open", side_effect=AssertionError("a file was made")):
+                with self.assertRaises(cards.TooBig):
+                    self.get(board, most=len(self.body) - 1)
+            self.assertEqual(board._calls, {})
+        self.assertFalse(self.dest.exists())
+
+    def test_a_body_past_the_most_with_no_length_stops_and_leaves_no_file(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, length=None)}) as stand:
+            with self.assertRaises(cards.TooBig):
+                self.get(self.board(stand), most=len(self.body) - 1)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual(os.listdir(str(self.folder)), [])
+
+    def test_a_file_of_exactly_the_most_is_kept(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, length=None)}) as stand:
+            self.assertEqual(self.get(self.board(stand), most=len(self.body)), 200)
+        self.assertEqual(self.dest.read_bytes(), self.body)
+
+    def test_a_board_that_goes_silent_is_a_dropped_connection_within_the_stall(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, hang_after=5000)}) as stand:
+            board = self.board(stand)
+            began = time.monotonic()
+            with self.assertRaises(cards.BoardError) as raised:
+                self.get(board, stall=0.5)
+            self.assertLess(time.monotonic() - began, 5)
+            self.assertNotIsInstance(raised.exception, (cards.Unsealed, cards.TooBig, cards.TooSlow))
+            self.assertEqual(board._calls, {})
+        self.assertFalse(self.dest.exists())
+
+    def test_a_board_that_never_answers_is_a_dropped_connection_too(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, hang_after=0, hang=10)}) as stand:
+            began = time.monotonic()
+            with self.assertRaises(cards.BoardError):
+                self.get(self.board(stand), stall=0.5)
+            self.assertLess(time.monotonic() - began, 5)
+        self.assertFalse(self.dest.exists())
+
+    def test_a_connection_that_ends_before_the_length_it_said_is_a_dropped_connection(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, cut_after=70000)}) as stand:
+            board = self.board(stand)
+            with self.assertRaises(cards.BoardError) as raised:
+                self.get(board)
+            self.assertNotIsInstance(raised.exception, cards.Unsealed)
+            self.assertEqual(board._calls, {})
+        self.assertFalse(self.dest.exists())
+
+    def test_a_slow_sender_past_the_total_is_too_slow_and_leaves_no_file(self):
+        body = os.urandom(20000)
+        with Stand({"/uploads/1700-a.png": Answer(200, body, piece=1000, pause=0.1)}) as stand:
+            board = self.board(stand)
+            began = time.monotonic()
+            with self.assertRaises(cards.TooSlow):
+                self.get(board, stall=5, total=0.5)
+            self.assertLess(time.monotonic() - began, 1.9)
+            self.assertEqual(board._calls, {})
+        self.assertFalse(self.dest.exists())
+
+    def test_no_time_at_all_is_too_slow_before_the_board_is_asked(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, b"x")}) as stand:
+            with self.assertRaises(cards.TooSlow):
+                self.get(self.board(stand), total=0)
+            self.assertEqual(stand.seen, [])
+
+    def test_a_refusal_gives_its_status_and_writes_nothing(self):
+        for status in (404, 403, 500):
+            with self.subTest(status=status), Stand({"/uploads/1700-a.png": Answer(status, b'{"error": "no"}')}) as stand:
+                board = self.board(stand)
+                self.assertEqual(self.get(board), status)
+                self.assertFalse(self.dest.exists())
+                self.assertEqual(os.listdir(str(self.folder)), [])
+                self.assertEqual(board._calls, {})
+
+    def test_a_refusal_with_no_seal_is_not_taken_as_the_boards(self):
+        for seal in ("none", "other-key", "shape"):
+            with self.subTest(seal=seal), Stand({"/uploads/1700-a.png": Answer(404, b"{}", seal=seal)}) as stand:
+                with self.assertRaises(cards.Unsealed) as raised:
+                    self.get(self.board(stand))
+                self.assertEqual(raised.exception.status, 404)
+
+    def test_an_answer_that_is_not_a_file_and_too_long_is_not_read_on(self):
+        with Stand({"/uploads/1700-a.png": Answer(403, b"x" * (cards.DOWNLOAD_ANSWER + 1))}) as stand:
+            with self.assertRaises(cards.BoardError) as raised:
+                self.get(self.board(stand))
+            self.assertNotIsInstance(raised.exception, cards.Unsealed)
+        with Stand({"/uploads/1700-a.png": Answer(403, b"x" * cards.DOWNLOAD_ANSWER)}) as stand:
+            self.assertEqual(self.get(self.board(stand)), 403)
+
+    def test_a_board_that_turns_the_key_away_is_met_with_the_newer_key_in_the_file(self):
+        def newer():
+            self.key_file.write_text(NEW_KEY + "\n")
+        for sealed_401 in (True, False):
+            with self.subTest(sealed_401=sealed_401):
+                self.key_file.write_text(KEY + "\n")
+                with Stand({"/uploads/1700-a.png": Answer(200, self.body)}, takes=NEW_KEY, seal_401=sealed_401,
+                           on_401=newer) as stand:
+                    self.assertEqual(self.get(self.board(stand)), 200)
+                    self.assertEqual([given for _, given in stand.downloads()], ["Bearer " + KEY, "Bearer " + NEW_KEY])
+                    self.assertEqual(self.dest.read_bytes(), self.body)
+                self.dest.unlink()
+
+    def test_a_key_that_stays_wrong_gives_the_401_after_one_more_try(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, b"x")}, takes=NEW_KEY) as stand:
+            self.assertEqual(self.get(self.board(stand)), 401)
+            self.assertEqual(len(stand.downloads()), 1)       # the file holds no other key to try
+        self.assertFalse(self.dest.exists())
+
+    def test_a_board_with_no_seal_file_keeps_a_file_as_it_comes(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, seal="none")}) as stand:
+            board = cards.Board(stand.base, self.key_file)
+            board._proves = False
+            self.assertEqual(self.get(board), 200)
+        self.assertEqual(self.dest.read_bytes(), self.body)
+
+    def test_a_file_already_at_the_place_is_never_written_through(self):
+        self.dest.write_bytes(b"mine")
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            with self.assertRaises(FileExistsError):
+                self.get(self.board(stand))
+        self.assertEqual(self.dest.read_bytes(), b"mine")
+
+    def test_a_link_at_the_place_is_never_written_through(self):
+        target = self.put(self.root / "target.bin", b"not an upload")
+        os.symlink(str(target), str(self.dest))
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            with self.assertRaises(OSError):
+                self.get(self.board(stand))
+        self.assertEqual(target.read_bytes(), b"not an upload")
+        self.assertTrue(self.dest.is_symlink())
+
+    def test_a_folder_that_cannot_be_written_is_an_oserror_not_a_board_error(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            board = self.board(stand)
+            with self.assertRaises(OSError) as raised:
+                board.download("/uploads/1700-a.png", {"box": "m1"}, str(self.root / "no" / "such" / "part"), 1 << 30)
+            self.assertNotIsInstance(raised.exception, cards.BoardError)
+            self.assertEqual(board._calls, {})
+
+    def test_a_disk_that_fills_deletes_the_file_and_is_an_oserror(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            board = self.board(stand)
+            real = os.fdopen
+
+            def full(fd, mode):
+                out = real(fd, mode)
+                out.write = mock.Mock(side_effect=OSError(errno.ENOSPC, "No space left on device"))
+                return out
+            with mock.patch.object(cards.os, "fdopen", full):
+                with self.assertRaises(OSError) as raised:
+                    self.get(board)
+            self.assertEqual(raised.exception.errno, errno.ENOSPC)
+            self.assertEqual(board._calls, {})
+        self.assertEqual(os.listdir(str(self.folder)), [])
+
+    def test_a_download_is_cut_like_any_call(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, hang_after=5000)}) as stand:
+            board = self.board(stand)
+            threading.Timer(0.4, board.abort).start()
+            began = time.monotonic()
+            with self.assertRaises(cards.BoardError):
+                self.get(board, stall=30)
+            self.assertLess(time.monotonic() - began, 5)
+            self.assertEqual(board._calls, {})
+            with self.assertRaises(cards.BoardError):
+                self.get(board)         # an aborted board is not called again
+        self.assertFalse(self.dest.exists())
+
+    def test_a_call_cut_on_purpose_is_a_cut_even_in_a_download(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body, hang_after=0, hang=10)}) as stand:
+            board = self.board(stand)
+            threading.Timer(0.4, board.cut, args=("/uploads/1700-a.png",)).start()
+            with self.assertRaises(cards.Cut):
+                self.get(board, stall=30)
+            self.assertEqual(board._calls, {})
+            self.assertEqual(board._cut, set())
+
+    def test_the_errors_are_kinds_of_board_error(self):
+        for kind in (cards.TooBig, cards.TooSlow, cards.Unsealed):
+            self.assertTrue(issubclass(kind, cards.BoardError))
+
+
+class Proving(DownloadCase):
+    """The Mac's board, which asks the board for its proof on the connection before it sends the key."""
+
+    def test_the_download_goes_on_the_connection_the_proof_came_on(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}, takes=KEY, proves=KEY) as stand:
+            board = self.board(stand, cards.Board)
+            self.assertEqual(self.get(board), 200)
+            self.assertEqual(self.dest.read_bytes(), self.body)
+            self.assertEqual([seen[0] for seen in stand.seen], ["/state", "/uploads/1700-a.png?box=m1"])
+            self.assertEqual(board._calls, {})
+
+    def test_a_board_that_cannot_prove_it_holds_the_key_is_sent_nothing(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}, takes=KEY, proves="p" * 43) as stand:
+            with self.assertRaises(cards.BoardError) as raised:
+                self.get(self.board(stand, cards.Board))
+            self.assertEqual(str(raised.exception), cards.NOT_PROVED)
+            self.assertEqual(stand.downloads(), [])
+        self.assertFalse(self.dest.exists())
+
+
+class FakeDoor(object):
+    """What a DoorBoard needs of its door: the lane's key and a join that gives another."""
+
+    def __init__(self, root, stand_base, key=None, next_key=NEW_KEY):
+        self.base, self.server, self.secret_file = stand_base, "srv1", root / "operator.key"
+        self.files = root / "lanes"
+        self.files.mkdir(exist_ok=True)
+        self.next_key = next_key
+        self.joins = []
+        if key:
+            self.key_file("demo").write_text(key + "\n")
+
+    def key_file(self, lane):
+        return self.files / (lane + ".key")
+
+    def key(self, lane):
+        try:
+            return self.key_file(lane).read_text().strip() or None
+        except OSError:
+            return None
+
+    def join(self, lane, stale=None):
+        self.joins.append(stale)
+        self.key_file(lane).write_text(self.next_key + "\n")
+        return self.next_key
+
+
+class DoorDownload(DownloadCase):
+    def setUp(self):
+        super().setUp()
+        self.board_dir = self.root / "door"
+        self.board_dir.mkdir()
+
+    def make(self, stand, key=None, next_key=NEW_KEY):
+        self.seal_file = self.root / "operator.key"
+        fake = FakeDoor(self.root, stand.base, key=key, next_key=next_key)
+        return fake, door.DoorBoard(fake, "demo")
+
+    def test_a_lane_with_no_key_joins_for_one_and_downloads(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}, takes=NEW_KEY) as stand:
+            fake, board = self.make(stand)
+            self.assertEqual(self.get(board), 200)
+            self.assertEqual(fake.joins, [None])
+            self.assertEqual(self.dest.read_bytes(), self.body)
+            self.assertEqual(stand.downloads(), [("/uploads/1700-a.png?box=m1", "Bearer " + NEW_KEY)])
+
+    def test_a_key_the_door_turns_down_is_joined_for_again_once(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}, takes=NEW_KEY) as stand:
+            fake, board = self.make(stand, key=KEY)
+            self.assertEqual(self.get(board), 200)
+            self.assertEqual(fake.joins, [KEY])
+            self.assertEqual([given for _, given in stand.downloads()], ["Bearer " + KEY, "Bearer " + NEW_KEY])
+            self.assertEqual(self.dest.read_bytes(), self.body)
+
+    def test_a_key_that_is_turned_down_twice_gives_the_401_and_joins_only_once(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}, takes="z" * 43) as stand:
+            fake, board = self.make(stand, key=KEY)
+            self.assertEqual(self.get(board), 401)
+            self.assertEqual(fake.joins, [KEY])
+            self.assertEqual(len(stand.downloads()), 2)
+        self.assertFalse(self.dest.exists())
+
+    def test_the_time_is_for_both_tries_together(self):
+        totals = []
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}, takes=NEW_KEY) as stand:
+            fake, board = self.make(stand, key=KEY)
+            real = cards.Board.download
+
+            def counted(self_, route, query, dest, most, stall=60, total=600):
+                totals.append(total)
+                return real(self_, route, query, dest, most, stall, total)
+            with mock.patch.object(cards.Board, "download", counted):
+                self.assertEqual(self.get(board, total=100), 200)
+        self.assertEqual(len(totals), 2)
+        self.assertEqual(totals[0], 100)
+        self.assertLessEqual(totals[1], 100)
+        self.assertGreater(totals[1], 90)
+
+    def test_an_aborted_door_board_is_not_called(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, b"x")}, takes=NEW_KEY) as stand:
+            fake, board = self.make(stand, key=KEY)
+            board.abort()
+            with self.assertRaises(cards.BoardError):
+                self.get(board)
+            self.assertEqual(fake.joins, [])
+            self.assertEqual(stand.seen, [])
+
+
+class FakeBoard(object):
+    """A stand-in for the board DoorSource downloads with: each call to download takes the next thing in
+    outcomes, which is a status (200 writes the file), or an exception to raise."""
+
+    def __init__(self, outcomes, body=b"the file"):
+        self.outcomes = list(outcomes)
+        self.body = body
+        self.calls = []
+        self.aborted = False
+
+    def download(self, route, query, dest, most, stall=60, total=600):
+        self.calls.append({"route": route, "query": query, "dest": dest, "most": most, "stall": stall, "total": total})
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        if outcome == 200:
+            Path(dest).write_bytes(self.body)
+        return outcome
+
+
+class DoorSourceTests(Scratch):
+    def fetch(self, board, name="1700-a.png", left=60):
+        source = attachments.DoorSource(board)
+        return source.fetch("m1", name, str(self.folder / ".x.part"), time.monotonic() + left)
+
+    def test_a_sealed_file_is_placed_and_the_board_is_asked_as_the_door_wants(self):
+        board = FakeBoard([200])
+        self.assertIsNone(self.fetch(board, "1700-my shot (1).png"))
+        call = board.calls[0]
+        self.assertEqual(call["route"], "/uploads/1700-my%20shot%20%281%29.png")
+        self.assertEqual(call["query"], {"box": "m1"})
+        self.assertEqual(call["dest"], str(self.folder / ".x.part"))
+        self.assertEqual(call["most"], 100 * 1024 * 1024)
+        self.assertEqual(call["stall"], attachments.STALL)
+        self.assertLessEqual(call["total"], 60)
+        self.assertGreater(call["total"], 55)
+
+    def test_each_status_and_failure_is_the_reason_the_agent_reads(self):
+        words = {404: "the board has no file by that name in this card's messages",
+                 403: "the board turned the download down",
+                 500: "the board answered 500 to its download",
+                 401: "the board answered 401 to its download"}
+        for status, why in words.items():
+            with self.subTest(status=status):
+                self.assertEqual(self.fetch(FakeBoard([status])), why)
+        failures = ((cards.Unsealed("an answer could not be checked", 200),
+                     "its download could not be checked as your board's, so it was thrown away"),
+                    (cards.TooBig("big"), "it is larger than 100 MiB"),
+                    (cards.TooSlow("slow"),
+                     "its download did not finish within the 10 minutes a message's files may take"))
+        for problem, why in failures:
+            with self.subTest(problem=type(problem).__name__):
+                board = FakeBoard([problem])
+                self.assertEqual(self.fetch(board), why)
+                self.assertEqual(len(board.calls), 1, "a download that can only fail again was tried again")
+
+    def test_no_reason_holds_the_files_name_or_the_boards_words(self):
+        board = FakeBoard([cards.BoardError("the board did not answer /uploads/1700-secret-name.png")] * 2)
+        with mock.patch.object(attachments, "RETRY_AFTER", 0.01):
+            why = self.fetch(board, "1700-secret-name.png")
+        self.assertEqual(why, "the board could not be reached to download it")
+        self.assertNotIn("secret-name", why)
+
+    def test_one_dropped_connection_is_tried_once_more_after_a_wait(self):
+        board = FakeBoard([cards.BoardError("the board did not answer"), 200])
+        with mock.patch.object(attachments, "RETRY_AFTER", 0.2):
+            began = time.monotonic()
+            self.assertIsNone(self.fetch(board))
+        self.assertGreaterEqual(time.monotonic() - began, 0.2)
+        self.assertEqual(len(board.calls), 2)
+        self.assertEqual(board.calls[0]["route"], board.calls[1]["route"])
+
+    def test_two_dropped_connections_give_unreachable_and_no_third_try(self):
+        board = FakeBoard([cards.BoardError("a"), cards.Cut("b"), 200])
+        with mock.patch.object(attachments, "RETRY_AFTER", 0.01):
+            self.assertEqual(self.fetch(board), attachments.WHY_UNREACHABLE)
+        self.assertEqual(len(board.calls), 2)
+
+    def test_a_dropped_connection_is_not_tried_again_when_the_wait_leaves_no_time(self):
+        board = FakeBoard([cards.BoardError("a"), 200])
+        slept = []
+        with mock.patch.object(attachments.time, "sleep", slept.append):
+            self.assertEqual(self.fetch(board, left=attachments.RETRY_AFTER - 1), attachments.WHY_UNREACHABLE)
+        self.assertEqual((len(board.calls), slept), (1, []))
+
+    def test_no_time_left_is_too_slow_and_no_download_starts(self):
+        board = FakeBoard([200])
+        self.assertEqual(self.fetch(board, left=0), attachments.WHY_TOO_SLOW)
+        self.assertEqual(self.fetch(board, left=-5), attachments.WHY_TOO_SLOW)
+        self.assertEqual(board.calls, [])
+
+    def test_the_time_a_download_gets_is_what_is_left_of_the_messages(self):
+        board = FakeBoard([200])
+        self.fetch(board, left=7)
+        self.assertLessEqual(board.calls[0]["total"], 7)
+        self.assertGreater(board.calls[0]["total"], 5)
+
+    def test_a_board_that_is_being_stopped_is_not_waited_on(self):
+        board = FakeBoard([cards.BoardError("a"), 200])
+        board.aborted = True
+        with mock.patch.object(attachments.time, "sleep", side_effect=AssertionError("it waited")):
+            self.assertEqual(self.fetch(board), attachments.WHY_UNREACHABLE)
+        self.assertEqual(len(board.calls), 1)
+
+    def test_a_name_the_board_could_not_have_given_is_never_asked_for(self):
+        board = FakeBoard([200])
+        for name in ("", ".", "..", ".hidden", "a/b", "a\\b", "a\x00b", "a`b", "x" * 300):
+            with self.subTest(name=name):
+                self.assertEqual(self.fetch(board, name), attachments.WHY_NAME)
+        self.assertEqual(board.calls, [])
+
+    def test_an_error_that_is_not_the_boards_goes_up_to_the_shelf(self):
+        with self.assertRaises(OSError):
+            self.fetch(FakeBoard([OSError(errno.ENOSPC, "No space left on device")]))
+
+
+class Placed(DownloadCase):
+    """The shelf with the source of a server: a file downloaded through a stand-in door is in the folder, whole,
+    for this account alone, and a download that fails leaves nothing in the folder at all."""
+
+    def setUp(self):
+        super().setUp()
+        self.until = time.monotonic() + 60
+
+    def shelf_for(self, stand, notes=None):
+        fake = FakeDoor(self.root, stand.base, key=KEY)
+        return self.shelf(attachments.DoorSource(door.DoorBoard(fake, "demo")), notes)
+
+    def test_a_file_comes_through_the_door_into_the_folder_and_is_named_in_the_message(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            shelf = self.shelf_for(stand)
+            got = shelf.render("m1", "Look\n/uploads/1700-a.png\nplease", self.until)
+            path = self.folder / "1700-a.png"
+            self.assertEqual(got, "Look\nAttached file: `%s` (picture, 205 KB)\nplease" % path)
+            self.assertEqual(path.read_bytes(), self.body)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(self.left_over(), [])
+            shelf.render("m2", "/uploads/1700-a.png", self.until)       # the copy is reused, nothing is asked again
+            self.assertEqual(len(stand.downloads()), 1)
+
+    def test_a_file_the_board_does_not_hand_over_is_named_with_why_and_leaves_nothing(self):
+        cases = ((Answer(404, b"{}"), "the board has no file by that name in this card's messages"),
+                 (Answer(403, b"{}"), "the board turned the download down"),
+                 (Answer(200, self.body, seal="other-key"),
+                  "its download could not be checked as your board's, so it was thrown away"),
+                 (Answer(200, self.body, cut_after=9000), "the board could not be reached to download it"))
+        for answer, why in cases:
+            with self.subTest(why=why), Stand({"/uploads/1700-a.png": answer}) as stand:
+                notes = []
+                shelf = self.shelf_for(stand, notes)
+                with mock.patch.object(attachments, "RETRY_AFTER", 0.01):
+                    got = shelf.render("m1", "/uploads/1700-a.png", self.until)
+                self.assertEqual(got, "Attached file `1700-a.png` could not be put on this computer: %s." % why)
+                self.assertEqual(os.listdir(str(self.folder)), [])
+                self.assertEqual(notes, ["an attachment for card m1 could not be put in lane demo's attachments folder: %s" % why])
+
+    def test_a_file_larger_than_the_most_is_named_and_not_kept(self):
+        with Stand({"/uploads/1700-a.png": Answer(200, self.body)}) as stand:
+            shelf = self.shelf_for(stand)
+            with mock.patch.object(attachments, "MOST", len(self.body) - 1):
+                got = shelf.render("m1", "/uploads/1700-a.png", self.until)
+        self.assertEqual(got, "Attached file `1700-a.png` could not be put on this computer: it is larger than 100 MiB.")
+        self.assertEqual(os.listdir(str(self.folder)), [])
+
+    def test_a_dropped_connection_then_a_good_one_places_the_file(self):
+        calls = []
+        answers = {"/uploads/1700-a.png": Answer(200, self.body, cut_after=9000)}
+        with Stand(answers) as stand:
+            shelf = self.shelf_for(stand)
+            original = stand.answer
+
+            def second_time_whole(handler):
+                calls.append(handler.path)
+                if len(calls) == 2:
+                    answers["/uploads/1700-a.png"] = Answer(200, self.body)
+                original(handler)
+            stand.answer = second_time_whole
+            with mock.patch.object(attachments, "RETRY_AFTER", 0.01):
+                path, why = shelf.place("m1", "1700-a.png", self.until)
+        self.assertEqual((path, why), (str(self.folder / "1700-a.png"), None))
+        self.assertEqual((self.folder / "1700-a.png").read_bytes(), self.body)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.left_over(), [])
+
+    def test_a_slow_file_is_named_and_the_next_one_is_not_asked_for(self):
+        body = os.urandom(20000)
+        answers = {"/uploads/1700-a.png": Answer(200, body, piece=1000, pause=0.1),
+                   "/uploads/1701-b.png": Answer(200, b"b")}
+        with Stand(answers) as stand:
+            shelf = self.shelf_for(stand)
+            until = time.monotonic() + 0.5
+            got = shelf.render("m1", "/uploads/1700-a.png\n/uploads/1701-b.png", until)
+            asked = [path for path, _ in stand.downloads()]
+        self.assertEqual(got, "\n".join([
+            "Attached file `1700-a.png` could not be put on this computer: its download did not finish within the "
+            "10 minutes a message's files may take.",
+            "Attached file `1701-b.png` could not be put on this computer: its download did not finish within the "
+            "10 minutes a message's files may take."]))
+        self.assertEqual(asked, ["/uploads/1700-a.png?box=m1"])
+        self.assertEqual(os.listdir(str(self.folder)), [])
 
 
 if __name__ == "__main__":

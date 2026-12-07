@@ -12,17 +12,19 @@ the agent starts can be given the path in its brief.
   lane_folder(...)      a project's attachments folder, made for this account alone
   Shelf                 places a message's files in that folder, reuses and prunes them, and renders a text
   MacSource             where a file comes from on the Mac: a clone of the board's own file
+  DoorSource            where a file comes from on a server: a sealed download through the agent door
   missing_all(...)      the text with every file named as missing, for a folder that could not be made
 
 Two sources fill the folder. On the Mac the file is a clone of the board's file (cp -c), which takes no
 disk until the copy is changed. On a server it is a download through the agent door that the board's seal
-is checked over before the file is kept (DoorSource, added with the sealed download).
+is checked over before the file is kept (cards.Board.download).
 
 Nothing here raises for a file that cannot be placed: the line names the file and says why, in words that
 never hold the file's name. The text a message is stored as is never changed; only the text sent to the
 agent is rewritten, each time it is sent.
 
-It runs on a server's python3 3.7 and newer, and imports the standard library only.
+It runs on a server's python3 3.7 and newer, and imports the standard library and cards (for the board's
+errors) only.
 """
 import os
 import re
@@ -32,6 +34,8 @@ import subprocess
 import threading
 import time
 import urllib.parse
+
+import cards
 
 ADDRESS = "/uploads/"                   # where the board's own address of an attached file starts
 ATTACHMENTS = "attachments"             # the folder of the project folders, in the operator's folder
@@ -268,6 +272,53 @@ class MacSource(object):
                 return WHY_SAVE % "the copy failed"
             return None
         return WHY_NOT_IN_UPLOADS
+
+
+class DoorSource(object):
+    """Where a file comes from on a server: a download through the agent door, with the lane's key, of
+    /uploads/NAME for the card whose message names it (the door serves a file only for such a card and
+    seals the whole answer). board is the lane's cards.Board through the door (door.DoorBoard), a board
+    of its own, so the listen's cuts never touch a download. The file is kept only when the board's seal
+    checked over all of it (cards.Board.download)."""
+
+    def __init__(self, board):
+        self.board = board
+
+    def fetch(self, card, name, part, until):
+        """Put the file called name at part (a path that does not exist yet) and give None, or give why
+        not. The download must finish before until (a time.monotonic() value). A dropped connection, a
+        silence of STALL seconds or no answer is tried once more after RETRY_AFTER seconds, when that
+        leaves time. What the board's errors say holds the file's address, so none of it is passed on:
+        each is a reason of its own."""
+        if not proper(name):
+            return WHY_NAME
+        route = ADDRESS + urllib.parse.quote(name, safe="")
+        retried = False
+        while True:
+            left = until - time.monotonic()
+            if left <= 0:
+                return WHY_TOO_SLOW
+            try:
+                status = self.board.download(route, {"box": card}, part, MOST, stall=STALL, total=left)
+            except cards.Unsealed:
+                return WHY_UNSEALED
+            except cards.TooBig:
+                return WHY_TOO_BIG
+            except cards.TooSlow:
+                return WHY_TOO_SLOW
+            except cards.BoardError:
+                if retried or getattr(self.board, "aborted", False) or until - time.monotonic() <= RETRY_AFTER:
+                    return WHY_UNREACHABLE
+                retried = True
+                time.sleep(RETRY_AFTER)
+                continue
+            if status == 200:
+                return None
+            if status == 404:
+                return WHY_NOT_ON_CARD
+            if status == 403:
+                return WHY_REFUSED
+            return WHY_STATUS % status
 
 
 class Shelf(object):

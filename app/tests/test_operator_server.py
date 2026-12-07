@@ -942,7 +942,7 @@ class Operator(unittest.TestCase):
         self.assertEqual((fresh / "handoffs" / "demo" / "handoff-20261113-demo-opus-auto-1200.md").read_text(),
                          "the doc\n")
 
-    def test_forgetting_removes_the_lanes_keys_and_keeps_the_handoff_docs(self):
+    def test_forgetting_removes_the_lanes_keys_and_attachments_and_keeps_the_handoff_docs(self):
         self.addCleanup(agent_operator.FORGOTTEN.clear)
         (self.folder / "lanes").mkdir()
         (self.folder / "lanes" / "demo.key").write_text("x\n")
@@ -950,9 +950,12 @@ class Operator(unittest.TestCase):
         (self.folder / "handoffs" / "demo" / "handover.md").write_text("the list\n")
         (self.folder / "coauthor-hooks").mkdir()
         (self.folder / "coauthor-hooks" / "on").write_text("")
+        (self.folder / "attachments" / "demo").mkdir(parents=True)
+        (self.folder / "attachments" / "demo" / "1700-shot.png").write_bytes(b"a picture")
         agent_operator.remove_downloads(self.folder)
         self.assertFalse((self.folder / "lanes").exists())
         self.assertFalse((self.folder / "coauthor-hooks").exists())
+        self.assertFalse((self.folder / "attachments").exists())
         self.assertEqual((self.folder / "handoffs" / "demo" / "handover.md").read_text(), "the list\n")
 
     def test_magic_finds_the_operators_lane_keys(self):
