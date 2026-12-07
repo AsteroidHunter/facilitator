@@ -5423,12 +5423,23 @@ def _seed_state() -> dict:
     }
 
 
+# whether this start has kept its copy of state.json yet (_backup_state). A start
+# saves nothing before the save that ends _migrate, so each one-time change it
+# makes would copy the same file: the first copy serves them all. Cleared when a
+# start begins (_load_state) and after that save
+_state_kept = False
+
+
 def _backup_state() -> None:
     """A copy of state.json beside it, taken once before a one-time change to
     saved cards (a board without a revision or receipts, cards that said owner,
     the first trim of reply copies, the rules move): the way back to the server
     this file replaced is to stop the board and rename the copy over state.json.
-    The name is the only thing written down about it; the folder is not."""
+    The name is the only thing written down about it; the folder is not. One
+    copy a start, however many of those changes it makes (_state_kept)."""
+    global _state_kept
+    if _state_kept:
+        return
     stamp = time.strftime("%Y%m%dT%H%M%S")
     kept = STATE_PATH.with_name(f"state.json.bak-{stamp}")
     try:
@@ -5436,6 +5447,7 @@ def _backup_state() -> None:
     except OSError as e:
         _error("backupfail", reason=e.strerror or type(e).__name__)
         return
+    _state_kept = True
     _info("backup", kept=kept.name)
 
 
@@ -5496,7 +5508,8 @@ def _load() -> None:
 
 
 def _load_state() -> None:
-    global _state, _LANE_DIRS, _title_rows
+    global _state, _LANE_DIRS, _title_rows, _state_kept
+    _state_kept = False
     _move_project_field()
     _LANE_DIRS = _lane_dirs()
     _title_rows = None
@@ -5794,6 +5807,7 @@ DONE_ASKS_VERSION = 1
 
 def _migrate() -> None:
     """Apply each versioned, idempotent upgrade to saved board state."""
+    global _state_kept
     _state.pop("paused", None)   # the pause switch is gone; drop what an older board saved
     _state.pop("end", None)   # the end switch is gone; drop what an older board saved
     _state.setdefault("title", "facilitator")
@@ -6146,6 +6160,8 @@ def _migrate() -> None:
     # every green stretch the last run left open ends when it was last seen running
     _green_close_at_start()
     _save()
+    # the file has changed now, so a copy taken after this is a copy of another file
+    _state_kept = False
 
 
 # the exact bytes of the last state.json this process durably wrote, kept so a
