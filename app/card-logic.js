@@ -358,8 +358,9 @@ let cardLinkCards = null;
 // where the pick would end, which is past a title already closed after the caret so a pick
 // made inside [[Title]] takes the whole of it, or, when the closed words have a bar, up to it
 // ([[Title|short words]], a backslash before the bar kept), so a pick writes the title and keeps
-// the short words. null when the caret is not inside brackets, or is past a bar, where short
-// words are being typed and no title is looked for
+// the short words (words: true says so; a bar after the closing brackets is no short words).
+// null when the caret is not inside brackets, or is past a bar, where short words are being
+// typed and no title is looked for
 function cardLinkQuery(text, caret){
   const before = text.slice(0, caret), open = before.lastIndexOf("[[");
   if (open < 0 || before[open - 1] === "\\") return null;
@@ -369,7 +370,7 @@ function cardLinkQuery(text, caret){
   let end = closed ? closed[0].length : 0;
   const bar = closed ? closed[0].indexOf("|") : -1;
   if (bar >= 0) end = bar > 0 && closed[0][bar - 1] === "\\" ? bar - 1 : bar;
-  return { from: open + 2, to: caret + end, query: typed };
+  return { from: open + 2, to: caret + end, query: typed, ...(bar >= 0 ? { words: true } : {}) };
 }
 // the titles that hold what was typed, best first: those that begin with it, then those with a
 // word that does, then the rest; the lane of the card being written on before the others, and
@@ -554,7 +555,7 @@ function cardLinkChoose(at){
   const where = cardLinkQuery(shown.ta.value, shown.ta.selectionStart);
   cardLinkClose();
   // a pick that stops at a bar writes the title alone: the short words and the closing brackets stay
-  if (where) cardLinkWrite(shown.ta, where.from, where.to, /^\\?\|/.test(shown.ta.value.slice(where.to)) ? row.title : row.title + "]]");
+  if (where) cardLinkWrite(shown.ta, where.from, where.to, where.words ? row.title : row.title + "]]");
 }
 // a card's typing row asks for the list. id is the card the row is on, for the list to leave
 // out and to put its own lane first

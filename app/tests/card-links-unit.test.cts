@@ -560,14 +560,18 @@ test("the list shuts once a bar is typed after [[, and a pick inside the title k
   assert.equal(cardLinkQuery("[[Gar|", 6), null, "past the bar the person is typing short words");
   assert.equal(cardLinkQuery("[[Garden plan|gar", 17), null);
   assert.equal(cardLinkQuery("[[Garden plan | gar]]", 18), null);
-  assert.deepEqual({ ...cardLinkQuery("[[Gar|words]] x", 5) }, { from: 2, to: 5, query: "Gar" },
+  assert.deepEqual({ ...cardLinkQuery("[[Gar|words]] x", 5) }, { from: 2, to: 5, query: "Gar", words: true },
     "the pick ends at the bar and keeps |words]]");
-  assert.deepEqual({ ...cardLinkQuery("[[Gar\\|words]] x", 5) }, { from: 2, to: 5, query: "Gar" },
+  assert.deepEqual({ ...cardLinkQuery("[[Gar\\|words]] x", 5) }, { from: 2, to: 5, query: "Gar", words: true },
     "a backslash before the bar is kept, for a table");
   assert.deepEqual({ ...cardLinkQuery("[[Gar]] x", 5) }, { from: 2, to: 7, query: "Gar" }, "no bar: the whole title, as before");
   assert.deepEqual({ ...cardLinkQuery("[[Gar", 5) }, { from: 2, to: 5, query: "Gar" });
-  assert.deepEqual({ ...cardLinkQuery("[[Gar x|words]] [[y]]", 5) }, { from: 2, to: 7, query: "Gar" },
+  assert.deepEqual({ ...cardLinkQuery("[[Gar x|words]] [[y]]", 5) }, { from: 2, to: 7, query: "Gar", words: true },
     "the rest of the title up to the bar is replaced");
+  assert.deepEqual({ ...cardLinkQuery("|[[Gar]]|b|", 6) }, { from: 3, to: 8, query: "Gar" },
+    "a bar right after the closing brackets is the table's: the pick takes the brackets and writes them again");
+  assert.deepEqual({ ...cardLinkQuery("|[[Gar|b|c|", 6) }, { from: 3, to: 6, query: "Gar" },
+    "with no closing brackets the pick closes the title, whatever follows");
 });
 
 test("a title holding a bar is left out of the list, as one holding a bracket is", () => {
