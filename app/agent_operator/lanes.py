@@ -175,9 +175,10 @@ again. INTRO also names the agent's harness's cheaper model, which its merge wor
 and its workers' helpers run on (agents.py, cheaper_model; cheaper_line), or says none
 is named; the record's told holds the line it was last told, and a line above its next
 card tells it once when the line changes (TOLD_CHEAPER). The operator does not make or
-check a worker's name: the agent gives it, as the first line of the worker's brief and the start of the call's description, which
-is what the operator keeps for the worker (below), so its wind-down, crash and
-late-work messages name workers by their code names.
+check a worker's name: the agent gives it, as the first line of the worker's brief
+and the start of the call's description, which is what the operator keeps for the
+worker (below), so its wind-down, crash and late-work messages name workers by
+their code names.
 
 The agent model setting. The board's answer to each poll carries what the person
 picked in Settings, Default orchestrator: the model (model: a value of
