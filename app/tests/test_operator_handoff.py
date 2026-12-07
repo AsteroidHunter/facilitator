@@ -6239,7 +6239,12 @@ class ClaudeLaterRuns(unittest.TestCase):
         os.utime(self.note, (at, at))
 
     def posted(self):
-        return [one.key for one in self.mine._results]
+        """The workers whose end waits to be posted: a pause's own result (the report handed back at the pause,
+        _paused) is no end, and is looked at on its own."""
+        return [one.key for one in self.mine._results if one.status != acp.PAUSED]
+
+    def paused(self):
+        return [one.key for one in self.mine._results if one.status == acp.PAUSED]
 
     def kept(self):
         return any("left its note, so nothing is posted" in n for n in self.owner.notes)
@@ -6267,6 +6272,7 @@ class ClaudeLaterRuns(unittest.TestCase):
         self.start("toolu_1")
         self.end("toolu_1", status=acp.PAUSED)
         self.assertEqual(self.posted(), [])
+        self.assertEqual(self.paused(), ["toolu_1"])        # its report, handed back before the note, is posted
         self.written(self.start("toolu_send") + 1)
         self.assertNotIn("toolu_1", self.mine._workers)
         self.end("toolu_send")
@@ -6300,6 +6306,7 @@ class ClaudeLaterRuns(unittest.TestCase):
         first = self.start("toolu_1")
         self.written(first + 1)
         self.end("toolu_1", status=acp.PAUSED)
+        self.assertEqual(self.paused(), [])     # its note says it stopped: its report is not posted either
         return first + 60
 
     def test_the_wake_of_a_paused_run_that_left_its_note_has_nothing_posted(self):

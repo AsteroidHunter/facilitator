@@ -472,7 +472,10 @@ LATE_RESTART_NOTE = ("This message is from Facilitator's operator, not from a ca
                      "branch, files and commits). What you write in answer to this message is posted on card %s, "
                      "unless you post on that card yourself. " + NOTHING_NEW)
 LATE_RESTART_WORK = "- %s (%s; agent ID %s)"
-LATE_STATUS = {"completed": "finished", "failed": "failed"}
+# a pause (acp.PAUSED): Claude Code handed the worker's report back while it still waits on work of its own (lanes.py,
+# _paused), so the worker has not ended yet
+LATE_STATUS = {"completed": "finished", "failed": "failed",
+               "paused": "handed back its report, and still waits on background work of its own"}
 LATE_UNNAMED = "a step it did not name"
 # the same, for work that ended with no card known for it (lanes.py _tell_unplaced): nothing the agent writes in answer
 # is posted, as no card holds the message
@@ -1786,7 +1789,7 @@ def late_text(card, works, restarted=False, cause=None):
     """The message, with no card attached, telling an agent that work it started
     for card ended after the turn it started it in closed: the card the agent
     tied it to (the runbook's /worker-card call), else the card of that turn.
-    works: (title, status) for each, status completed or failed, and for a
+    works: (title, status) for each, status completed, failed or paused, and for a
     restarted one an agent ID as a third item. restarted: the work ended
     before a restart (or the agent's stop) and what the agent wrote about it
     was not posted (LATE_RESTART_NOTE); cause is what stopped the agent
