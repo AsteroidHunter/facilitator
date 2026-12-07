@@ -728,7 +728,7 @@ class Pairing(unittest.TestCase):
         got = set(operator_link.OPERATOR_FILES)
         want = {"app/agent_operator/" + n for n in (
             "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "coauthor.py", "lanes.py",
-            "fetch.py", "door.py", "steps.py", "explain.py", "explain-prompt.txt",
+            "fetch.py", "door.py", "attachments.py", "steps.py", "explain.py", "explain-prompt.txt",
             "handoff-instructions.md", "node.json",
             "agents/claude/package.json", "agents/claude/package-lock.json", "agents/codex/package.json",
             "agents/codex/package-lock.json", "pair.py", "update.py")} | {"app/agent_names.py"}
@@ -740,7 +740,7 @@ class Pairing(unittest.TestCase):
         # every module lanes.py, agents.py, cards.py, acp.py and agent_operator.py import is in it
         local = {p.stem for p in OPERATOR.glob("*.py")}
         for name in ("lanes", "agents", "cards", "acp", "agent_operator", "fetch", "board", "folders", "door", "steps",
-                     "explain"):
+                     "explain", "attachments"):
             text = (OPERATOR / (name + ".py")).read_text()
             for module in re.findall(r"^\s*(?:import|from)\s+(\w+)", text, re.M):
                 if module in local:

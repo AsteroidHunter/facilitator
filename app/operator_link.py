@@ -137,7 +137,7 @@ AGENT_NAMES = "app/agent_names.py"
 # package-lock.json (never an .npmrc, which only a builder's own npm reads when a lockfile is made again)
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "coauthor.py", "lanes.py", "fetch.py",
-    "door.py", "steps.py", "explain.py", "explain-prompt.txt", "handoff-instructions.md", "node.json",
+    "door.py", "attachments.py", "steps.py", "explain.py", "explain-prompt.txt", "handoff-instructions.md", "node.json",
     "agents/claude/package.json", "agents/claude/package-lock.json",
     "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP, UPDATER)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
