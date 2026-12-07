@@ -43,6 +43,14 @@ test("the title and the ticket measures come from the shared sheet's tokens in b
   assert.doesNotMatch(OB, /30px/);
 });
 
+test("the card's sheet has no padding under the typing row, on the board and in the onboarding", () => {
+  // the row carries its own air; the sheet's padding under it doubled the white below it (20261207)
+  for (const page of [BOARD, OB]) {
+    assert.match(page, /body\.focus main\{[^}]*padding:calc\(var\(--ch\)\*0\.022\) var\(--pad-x\) 0;/);
+    assert.doesNotMatch(page, /padding:calc\(var\(--ch\)\*0\.022\) var\(--pad-x\);/);
+  }
+});
+
 test("a ticket is one line with an ellipsis, with no agent name slot", () => {
   assert.match(OB, /\.ttl\{[^}]*white-space:nowrap; overflow:hidden; text-overflow:ellipsis/);
   assert.doesNotMatch(OB, /teng|-webkit-line-clamp/);

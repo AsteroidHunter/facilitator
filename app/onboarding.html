@@ -200,7 +200,8 @@
     border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-round);
     box-shadow:var(--sheet);
     transition:box-shadow .2s;
-    padding:calc(var(--ch)*0.022) var(--pad-x);
+    /* none under the card, as the board's: the typing row carries its own air */
+    padding:calc(var(--ch)*0.022) var(--pad-x) 0;
     display:flex; flex-direction:column; align-items:stretch;
   }
   body.focus #sections{width:100%; max-width:100%; flex:1; display:flex; flex-direction:column; min-height:0}

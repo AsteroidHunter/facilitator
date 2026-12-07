@@ -593,7 +593,10 @@
        the two is ever standing up */
     box-shadow:var(--shade-raised);
     transition:box-shadow .2s, opacity .2s;
-    padding:calc(var(--ch)*0.022) var(--pad-x);
+    /* no padding under the card: the typing row is the last thing on it and
+       carries its own air, the same step under its line as over it. the sheet's
+       padding under that row doubled the white below it (20261207) */
+    padding:calc(var(--ch)*0.022) var(--pad-x) 0;
     display:flex; flex-direction:column; align-items:stretch;
   }
   /* the card and its magic box wear two looks, the one being worked in and the
