@@ -626,6 +626,30 @@ class Workers(unittest.TestCase):
         # the hand-back turns answered both ends: no message tells the agent of either afterwards
         self.assertFalse([p for p in self.prompts_seen() if p.startswith("Work you started")], self.prompts_seen())
 
+    def test_a_review_that_ends_answered_nothing_to_post_while_it_starts_the_merge_worker_keeps_the_card_green(self):
+        # the flow the runbook's Delegation section asks for: the review worker ends and is handed back, the agent
+        # starts the merge worker for the same card in that turn and writes "Nothing to post"; the merge worker's
+        # result is the card's done note
+        mine, lane, _ = self.started("merge-after-review")
+        orchestrator = mine._running[lane]
+        card = self.worker(lane, "alpha", "First job")
+        started = "ECHO: please start a background worker called alpha"
+        self.assertEqual(orchestrator.live_cards(), {card})
+        self.end("alpha", handback=True, text="Nothing to post", start="gamma")
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(card, "gamma")], 15), self.workers_kept(lane))
+        # nothing was posted for the review's turn, and the card is green while the merge worker runs
+        time.sleep(3)
+        self.assertEqual(self.rows(card), [started])
+        self.assertEqual(orchestrator.live_cards(), {card})
+        self.assertEqual(self.board.card(card).get("reply"), started)
+        # the merge worker's result is the card's next reply, and the card is no longer green after it
+        self.end("gamma", handback=True, text="Merged: the branch is in, tests pass.")
+        self.rows_are(card, [started, "Merged: the branch is in, tests pass."])
+        self.assertTrue(until(lambda: orchestrator.live_cards() == set() and self.settled(lane), 15),
+                        orchestrator.live_cards())
+        self.assertEqual(self.workers_kept(lane), [])
+        self.assertFalse([p for p in self.prompts_seen() if p.startswith("Work you started")], self.prompts_seen())
+
     def test_a_worker_a_cycle_starts_after_a_cards_message_was_sent_is_the_cycles(self):
         mine, lane, _ = self.started("queued")
         card = self.worker(lane, "alpha", "First job")
@@ -1516,9 +1540,14 @@ class Workers(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: LATER):
             card = self.say(lane, "Next", "words of the next card")
             self.assertEqual(self.reply_of(card), "ECHO: words of the next card")
-        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.TOLD_DAY.format(**lanes.name_words(name, day))
-                                                           + "\n\nCard %s: Next" % card), self.prompts_seen()[-1])
-        self.assertTrue(until(lambda: self.entry(lane)["told"] == {"name": name, "day": day}, 10), self.entry(lane))
+        # (this agent's table entry names no cheaper model, and the record had no line about it: it is told that too)
+        told = (lanes.TOLD_DAY.format(**lanes.name_words(name, day, ("haiku", "xhigh"))) + "\n"
+                + lanes.TOLD_CHEAPER + lanes.CHEAPER_NONE)
+        self.assertTrue(self.prompts_seen()[-1].startswith(told + "\n\nCard %s: Next" % card),
+                        self.prompts_seen()[-1])
+        self.assertTrue(until(lambda: self.entry(lane)["told"] == {"name": name, "day": day,
+                                                                   "cheaper": lanes.CHEAPER_NONE}, 10),
+                        self.entry(lane))
         # the project's next conversation of that model that day takes the first number the old names left free
         self.assertEqual(lanes.agent_names.code_name("haiku", None, lanes.local_time(LATER),
                                                      lanes._taken(self.entry(lane))), "haiku-default-%s-3" % day)

@@ -59,6 +59,17 @@ An entry says:
                settings file (code.claude.com/docs/en/model-config)
   effort       the effort it is set to (its thought_level option), when the
                model offers it; otherwise the model's own default (optional)
+  cheaper_model  an agent_names.MODELS id: the agent's cheaper model, which the
+               workers that merge finished work, and the helpers a worker starts
+               for checks and file scans, run on; the agent's first message names
+               it (lanes.py, cheaper_for) (optional)
+  cheaper_than the model classes, as agent_names.CLASSES names them, that
+               cheaper_model is cheaper than: only a conversation on one of them
+               is told of it (optional)
+  subagent_env the variable the agent's program reads as the model of a subagent
+               that names none; the program is started with it set to the cheaper
+               model's short id when it is started on a model of cheaper_than
+               (lanes.py, Orchestrator._launch) (optional)
   limit_error  which agent's usage-limit error says its plan has run out, "claude"
                or "codex" (acp.plan_used_up); an agent with none never says so
   server       (host, port) of the agent's own server: when a turn fails because the network dropped, the operator
@@ -248,6 +259,12 @@ KNOWN = {
         # through it, nor re-asserts it on a pick-up (lanes.py, Orchestrator._launch)
         "start_env": "ANTHROPIC_MODEL",
         "effort": "xhigh",
+        # the model its merge workers and its workers' helpers run on, for a conversation on Opus or Fable;
+        # a subagent that names no model starts on it when the program is started with subagent_env set
+        # (code.claude.com/docs/en/env-vars)
+        "cheaper_model": "claude-sonnet-5-5",
+        "cheaper_than": ("fable", "opus"),
+        "subagent_env": "CLAUDE_CODE_SUBAGENT_MODEL",
         "mode": "auto",
         "manual_mode": "default",
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
@@ -278,6 +295,11 @@ KNOWN = {
         "env": {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"},
         "model": "gpt-6-astra",
         "effort": "xhigh",
+        # the model its merge workers and its workers' helpers run on, for a conversation on Astra. No
+        # subagent_env: Codex names a model only when the agent is asked to, so its builds and reviews keep
+        # inheriting the conversation's model and effort
+        "cheaper_model": "gpt-6.1-sol",
+        "cheaper_than": ("astra",),
         "mode": "agent",                # Auto review: there is no mode called auto
         "manual_mode": "workspace-write",   # the person approves; never agent-full-access
         "mode_by": "option",            # session/set_mode answers nothing and sends no update
@@ -294,6 +316,9 @@ KNOWN = {
         "label": GEMINI_NAME,
         "own": "agy",
         "args": ["acp"],
+        # cheaper_model and subagent_env are left out on purpose too: agy offers one model over ACP (gemini-4-hydrogen) and its
+        # invoke_subagent takes no model (recording of Dec 6), so there is nothing cheaper to name and no way to
+        # name it
         # the oldest agy Facilitator starts, from Google's changelog: 1.5.13 runs commands in the session's
         # folder, not the folder agy was started from; 1.5.15 keeps a turn open while background work runs and
         # answers an unknown session with -32002; 1.5.16 passes workers' permission requests to the client

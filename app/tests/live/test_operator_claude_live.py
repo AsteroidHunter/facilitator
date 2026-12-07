@@ -47,6 +47,13 @@ part). Nothing else under ~/.claude is touched. The download is in the scratch
 operator folder, so it goes with it. The whole test has 180 seconds after the install, which has its own
 limit (agents.INSTALL_SECONDS).
 
+A second case proves the cheaper model for a worker's helpers (agents.py, subagent_env): the program is
+started through the Orchestrator's own _launch on Opus 5.5, which sets CLAUDE_CODE_SUBAGENT_MODEL to sonnet, a
+session at the lowest effort is asked for one general-purpose subagent with no model named, and the Claude Code
+messages the adapter passes on (acp.RAW_SDK) must name Sonnet for it. It runs twice, the second time with a
+Settings pick (the session opened with ANTHROPIC_CUSTOM_MODEL_OPTION in _meta.claudeCode.options.env, which must
+not hide the program's own environment). It spends a few tokens on each of Opus and Sonnet.
+
     cd app && FACILITATOR_LIVE_AGENTS=1 python3 -B -m unittest tests/live/test_operator_claude_live.py -v
 """
 
@@ -83,9 +90,13 @@ NAME_SHAPE = r"^%s-%s-\d{8}_\d{6}Z$"
 class Owner:
     """What an Orchestrator asks of the Lanes holding it while a session is set up."""
 
-    def __init__(self):
+    def __init__(self, environ=None, folder=None):
         self.base, self.key_file, self.seal_file = "http://127.0.0.1:9", "/nowhere", None
         self.notes = []
+        # what _launch and _meta ask of it: the environment and the operator folder the program is started from, the
+        # co-author switch and what each session is opened with (no user settings)
+        self.environ, self.folder, self.coauthor = environ, folder, False
+        self.session_meta = WITHOUT_USER_SETTINGS
 
     def note(self, words):
         self.notes.append(words)
@@ -300,6 +311,91 @@ class ClaudeLive(unittest.TestCase):
                 continue
             self.assertTrue(0 <= got["used_percentage"] <= 100, got)
             self.assertTrue(time.time() - 60 < got["resets_at"] <= time.time() + longest + 60, got)
+
+    def test_a_subagent_that_names_no_model_runs_on_sonnet_when_the_program_starts_on_opus(self):
+        # -- the whole test has a time limit, as the first has
+        def too_long(*_):
+            raise TookTooLong("the live test took more than %d seconds" % (2 * TIME_LIMIT))
+
+        signal.signal(signal.SIGALRM, too_long)
+        signal.setitimer(signal.ITIMER_REAL, 2 * TIME_LIMIT + agents.INSTALL_SECONDS)
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+
+        unique = secrets.token_hex(4)
+        root = Path("/tmp") / ("acp-proof-" + unique)
+        self.assertRegex(root.name, r"^[A-Za-z0-9-]+$")
+        os.mkdir(str(root), 0o700)
+        self.addCleanup(shutil.rmtree, str(root), True)
+        folder = root / "work"
+        folder.mkdir()
+        real_folder = folder.resolve()
+        operator_folder = root / "operator"
+        operator_folder.mkdir(mode=0o700)
+        self.addCleanup(self.remove_transcripts, real_folder, unique)
+        entry = agents.KNOWN["claude"]
+        table = {"claude": entry}
+        agents._signed_in.clear()
+        # the Settings pick of the second run: Opus again, which opens the session naming it (pick_env)
+        picked = lanes.agent_names.picked("claude-opus-5-5")
+        self.assertIsNotNone(picked)
+        question = ("Start exactly one subagent now, of type general-purpose, in the foreground, and do not name a "
+                    "model for it. Ask it to answer with the exact id of the model it runs on, in one line. Then reply "
+                    "with that line alone.")
+        for pick in (None, picked):
+            with self.subTest(pick=pick[0] if pick else "Default"):
+                owner = Owner(self.environ, str(operator_folder))
+                mine = lanes.Orchestrator(owner, "proof", "claude", None, "", str(real_folder), "proof")
+                start = mine._start_model(entry, pick)
+                self.assertEqual(start, pick[0] if pick else entry["model_alias"])
+                # the operator's own start: the first run installs the pinned program into the scratch folder
+                try:
+                    argv, env = mine._launch(table, start)
+                except lanes.Refusal as refused:
+                    self.fail("the operator did not start Claude Code: %s" % refused)
+                signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT)
+                self.assertEqual(env["CLAUDE_CODE_SUBAGENT_MODEL"], "sonnet")
+                self.assertEqual(mine.subagent_model, "sonnet")
+                self.assertEqual(env["ANTHROPIC_MODEL"], start)
+                seen = []      # every one of Claude Code's own messages the adapter passes on
+                client = acp.Client(argv, real_folder, env, environ=self.environ, on_update=lambda params: None,
+                                    background_subagents=bool(entry.get("background_subagents")))
+                kept = client._raw
+
+                def spy(params, kept=kept, seen=seen):
+                    if isinstance(params.get("message"), dict):
+                        seen.append(params["message"])
+                    kept(params)
+
+                client._raw = spy
+                self.addCleanup(self.end_agent, client)
+                client.start()
+                client.initialize()
+                client.new_session(str(real_folder), meta=mine._meta(entry, pick))
+                mine.client = client
+                lowest = next((e for e in EFFORTS if e in client.offers("thought_level")), None)
+                model_name, effort, mode = mine._set_up(dict(entry, effort=None), "", lowest, None, pick)
+                self.assertEqual((mine.word, mode), ("opus", "auto"))
+                self.assertEqual(effort, lowest)
+                print("\nstarted on %s (%s), effort %s; the program's subagent variable is %s"
+                      % (model_name, "pick" if pick else "Default", effort, mine.subagent_model))
+                try:
+                    turn = client.prompt(question, timeout=150)
+                except acp.AcpError as problem:
+                    self.fail("%s\nthe program said: %s" % (problem, client.stderr_tail()))
+                said = turn.last_message() or ""
+                print("the agent said: %r" % said)
+                named = set()      # the models Claude Code's messages name, in any result's modelUsage or model field
+                for message in seen:
+                    usage = message.get("modelUsage")
+                    named.update(usage if isinstance(usage, dict) else ())
+                    if isinstance(message.get("model"), str):
+                        named.add(message["model"])
+                print("models Claude Code's messages name: %s (%d messages)" % (sorted(named), len(seen)))
+                self.assertTrue(any("sonnet" in model.lower() for model in named),
+                                "no message named Sonnet for the subagent: %s" % sorted(named))
+                self.assertTrue(any("opus" in model.lower() for model in named), sorted(named))
+                self.assertIn("sonnet", said.lower(), "the subagent did not say it runs on Sonnet")
+                self.end_agent(client)
 
     # -- cleanup
     def end_agent(self, client):

@@ -488,6 +488,8 @@ class SetUp(unittest.TestCase):
         # the whole worker rule, in each text that gives it
         rule = ("count from 1, never reuse a number, and carry on from the highest number used that day "
                 "(a worker you started earlier today counts, in whatever form its name has)")
+        # no model of the conversation is known here, so the line about the cheaper model says none is named
+        none = lanes.CHEAPER_NONE
 
         def lead(at, intro=None, **told):
             owner.record.update("demo", **told)
@@ -497,57 +499,58 @@ class SetUp(unittest.TestCase):
         # a conversation set up before the names (no told), or one a compaction cleared: the name, the day and the rule
         for told in (None, "nonsense", {"name": 5, "day": "irm-15"}, {"name": fable}):
             text, now_told = lead(nov15, told=told)
-            self.assertEqual(text, lanes.TOLD_NAMES.format(**lanes.name_words(fable, "irm-15")), told)
-            self.assertEqual(now_told, {"name": fable, "day": "irm-15"})
+            self.assertEqual(text, lanes.TOLD_NAMES.format(**lanes.name_words(fable, "irm-15")) + "\n" + none, told)
+            self.assertEqual(now_told, {"name": fable, "day": "irm-15", "cheaper": none})
             self.assertTrue(text.startswith("Facilitator's operator now gives each conversation a code name.\n"
                                             "- Your code name is claude-fable-5-2-xhigh-irm-15-1:"))
             self.assertIn("It is fable-15-1 for you and fable-15-1/sonnet-15-1 for the worker below", text)
             self.assertIn("its number among the workers you started, " + rule + ": "
                           "claude-fable-5-2-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-1.", text)
         # told it all: nothing above the card, and nothing to record
-        self.assertEqual(lead(nov15, told={"name": fable, "day": "irm-15"}), (None, None))
+        self.assertEqual(lead(nov15, told={"name": fable, "day": "irm-15", "cheaper": none}), (None, None))
         # a rename, then a new day, then both: each said once, in a line, with the worker rule and the shown form
         renamed_text = ("Your code name is now claude-fable-5-2-xhigh-irm-15-1 (shown to the person as fable-15-1), "
                         "since this conversation's model or effort changed: it runs on Fable 5.2 now. A worker you "
                         "start now is named claude-fable-5-2-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-1 "
                         "(fable-15-1/sonnet-15-1 to the person), its number among the workers you started: "
                         + rule + ".")
-        self.assertEqual(lead(nov15, told={"name": "claude-opus-5-5-xhigh-irm-15-1", "day": "irm-15"}),
-                         (renamed_text, {"name": fable, "day": "irm-15"}))
+        self.assertEqual(lead(nov15, told={"name": "claude-opus-5-5-xhigh-irm-15-1", "day": "irm-15", "cheaper": none}),
+                         (renamed_text, {"name": fable, "day": "irm-15", "cheaper": none}))
         day_text = ("Today's date code is irm-16: use it in the names of workers you start today, written as "
                     "claude-fable-5-2-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-16-1 "
                     "(fable-15-1/sonnet-16-1 to the person), the number among the workers you started: "
                     + rule + ". In words the person reads, such as a reply or a note, name yourself and your workers "
                     "by the shown form (fable-15-1 for you); the code name is for the board's calls, your briefs "
                     "and file names.")
-        self.assertEqual(lead(nov16, told={"name": fable, "day": "irm-15"}), (day_text, {"name": fable, "day": "irm-16"}))
+        self.assertEqual(lead(nov16, told={"name": fable, "day": "irm-15", "cheaper": none}),
+                         (day_text, {"name": fable, "day": "irm-16", "cheaper": none}))
         # the old rule left out never reusing a number: a worker's number counts from 1, carries on from the highest
         # one already used that day and is never taken twice, and the day's line says so
         self.assertIn("never reuse a number", day_text)
         self.assertIn("carry on from the highest number used that day", day_text)
-        both = lead(nov16, told={"name": "opus-irm-15-1", "day": "irm-15"})
+        both = lead(nov16, told={"name": "opus-irm-15-1", "day": "irm-15", "cheaper": none})
         self.assertEqual(both[0], renamed_text.replace("claude-sonnet-5-5-xhigh-irm-15-1", "claude-sonnet-5-5-xhigh-irm-16-1")
                          .replace("fable-15-1/sonnet-15-1", "fable-15-1/sonnet-16-1") + " " + day_text)
         # a conversation told before the form of the date code changed (irm15, and a name like opus-irm15.2) is told
         # the day once, in the form it has now, and its old name is kept as it is and shown short (opus-15-2)
         mine.name = "opus-irm15.2"
-        self.assertEqual(lead(nov15, told={"name": "opus-irm15.2", "day": "irm15"}),
+        self.assertEqual(lead(nov15, told={"name": "opus-irm15.2", "day": "irm15", "cheaper": none}),
                          ("Today's date code is irm-15: use it in the names of workers you start today, written as "
                           "opus-irm15.2/claude-sonnet-5-5-xhigh-irm-15-1 "
                           "(opus-15-2/sonnet-15-1 to the person), the number among the workers you started: "
                           + rule + ". In words the person reads, such as a reply or a note, name yourself and your "
                           "workers by the shown form (opus-15-2 for you); the code name is for the board's calls, "
                           "your briefs and file names.",
-                          {"name": "opus-irm15.2", "day": "irm-15"}))
+                          {"name": "opus-irm15.2", "day": "irm-15", "cheaper": none}))
         mine.name = fable
         # a conversation not yet introduced gets what it is, named, with the date code of the day, and the line
         # naming the conversation it continues when that one has a code name
         text, now_told = lead(nov16, intro=("The handoff text.", "claude-opus-5-5-xhigh-irm-15-1"), told=None)
-        self.assertEqual(text, lanes.intro_text("demo", "demo", fable, "irm-16") + "\n\n"
+        self.assertEqual(text, lanes.intro_text("demo", "demo", fable, "irm-16", none) + "\n\n"
                          + lanes.previous_line("claude-opus-5-5-xhigh-irm-15-1") + "\n\nThe handoff text.")
-        self.assertEqual(now_told, {"name": fable, "day": "irm-16"})
+        self.assertEqual(now_told, {"name": fable, "day": "irm-16", "cheaper": none})
         text, _ = lead(nov16, intro=(None, None), told=None)
-        self.assertEqual(text, lanes.intro_text("demo", "demo", fable, "irm-16"))
+        self.assertEqual(text, lanes.intro_text("demo", "demo", fable, "irm-16", none))
 
     def test_default_sets_opus_5_5_at_xhigh_on_claude_and_gpt_6_astra_at_xhigh_on_codex(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
@@ -1155,12 +1158,15 @@ class Operator(unittest.TestCase):
         said = self.seen("claude", second)["prompt"]
         self.assertTrue(said.startswith("Your code name is now %s (shown to the person as haiku-%s-1), since this "
                                         "conversation's model or effort changed: it runs on Haiku 5.5 now. A worker "
-                                        "you start now is named %s/claude-sonnet-5-5-xhigh-%s-1 (haiku-%s-1/sonnet-%s-1 "
+                                        "you start now is named %s/claude-haiku-5-5-xhigh-%s-1 (haiku-%s-1/haiku-%s-1 "
                                         "to the person), its number among the workers you started: count from 1, "
                                         "never reuse a number, and carry on from the highest number used that day"
                                         % (after["name"], day[-2:], after["name"], day, day[-2:], day[-2:])), said)
         self.assertIn("\n\nCard %s: Second" % second, said)
-        self.assertEqual(after["told"], {"name": after["name"], "day": before["told"]["day"]})
+        # this agent's table entry names no cheaper model: the line it was told, and keeps, says so
+        self.assertEqual(after["told"], {"name": after["name"], "day": before["told"]["day"],
+                                         "cheaper": lanes.CHEAPER_NONE})
+        self.assertNotIn(lanes.CHEAPER_NONE, said)
         third = self.answered(lane, "Third")
         self.assertTrue(self.seen("claude", third)["prompt"].startswith("Card %s:" % third))
 

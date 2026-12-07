@@ -114,6 +114,12 @@ from scratch_board import WindowBoard, answering, until, untimed  # noqa: E402
 
 LOGS = Path(tempfile.mkdtemp(prefix="autostart-logs-"))
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+
+
+def fake_intro(project, lane, name, day):
+    """The first message the operator gives the scripted agent: its table entry names no cheaper model, so the line
+    says so, and the worker its code name is shown with is on the model the agent lists, haiku."""
+    return lanes.intro_text(project, lane, name, day, lanes.CHEAPER_NONE, ("haiku", "xhigh"))
 MINUTE = 60.0
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))
 
@@ -838,7 +844,7 @@ class Autostart(unittest.TestCase):
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         told = self.prompts_seen()
         self.assertEqual(len(told), 1, "what the agent is went in a turn of its own")
-        intro = lanes.intro_text("by-card", lane, "haiku-default-irm-06-1", "irm-06")
+        intro = fake_intro("by-card", lane, "haiku-default-irm-06-1", "irm-06")
         # the project has no lessons file yet, which the first message says, between what the agent is and the card
         none = cards.lessons_standing(os.path.join(self.lanes._running[lane].handoffs, lanes.LESSONS), None, 0)
         self.assertEqual(told[0], intro + "\n\n" + none + "\n\nCard %s: First\n\nMessage from the person:\nwords of "
@@ -900,7 +906,7 @@ class Autostart(unittest.TestCase):
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["names"], entry["session"], entry["state"]),
                          ("haiku-default-irm-06-1", ["haiku-default-irm-05-1", "haiku-default-irm-06-1"], "fake-session-1", "running"))
-        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.intro_text("forgot", lane, "haiku-default-irm-06-1", "irm-06")))
+        self.assertTrue(self.prompts_seen()[-1].startswith(fake_intro("forgot", lane, "haiku-default-irm-06-1", "irm-06")))
         self.assertTrue([n for n in self.notes if "no longer knows its conversation" in n and lane in n])
 
     # -- reminder
