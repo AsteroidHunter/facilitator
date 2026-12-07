@@ -5,14 +5,6 @@
       "output": ".github/workflows/no-browser-tests.cjs"
     },
     {
-      "source": "app/ts/parked/quick-note.ts",
-      "output": "app/parked/quick-note.js"
-    },
-    {
-      "source": "app/ts/parked/right-toolbar.ts",
-      "output": "app/parked/right-toolbar.js"
-    },
-    {
       "source": "app/ts/shared/board-line.ts",
       "output": "app/board-line.js"
     },
@@ -487,12 +479,6 @@
       "page": "app/onboarding.html",
       "regions": [
         "app/ts/pages/onboarding/1-onboarding.ts"
-      ]
-    },
-    {
-      "page": "app/parked/right-toolbar.html",
-      "regions": [
-        "app/ts/parked/right-toolbar-1.ts"
       ]
     },
     {

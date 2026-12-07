@@ -134,6 +134,6 @@ test("the marks beside the clock slide, on the sheet's own curve, when the clock
   const paint = js.slice(js.indexOf("function cardPaint("), js.indexOf("function spinShown("));
   assert.match(paint, /\(spin\.dataset\.f \|\| ""\)\.length !== text\.length/, "a digit gained at ten hours does not slide the marks");
   assert.match(paint, /if \(room\) slideTopMarks\(spin, paint\); else paint\(\);/, "a changed clock is not painted through the slide");
-  const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- quick notes"));
+  const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- the settings page"));
   assert.match(turn, /if \(spin\.classList\.contains\("timed"\)\) slideTopMarks\(spin, turn\); else turn\(\);/, "a clock turned on or off does not slide the marks");
 });

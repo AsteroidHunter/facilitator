@@ -76,7 +76,6 @@ still pending (below).
 | `desktop/electron/ts/scripts/*.mts`, `ts/measure/hook.mts` | `desktop/electron/scripts/*.mjs`, `measure/hook.mjs` |
 | `desktop/shared/ts/terminal/*.ts`, `ts/probes/*.ts` | `desktop/shared/terminal/*.js`, `probes/*.js` |
 | `app/ts/tools/probe3.ts` | `app/probe3.js`, a manual tool that is never run here (it starts Chrome) |
-| `app/ts/parked/*.ts` | `app/parked/*.js`, and `right-toolbar-1.ts` the inline script of `app/parked/right-toolbar.html` |
 | `.github/ts/workflows/*.cts` | `.github/workflows/*.cjs` |
 | `*/types/*.d.ts` | (types only, no output) |
 | `app/tests/*.cts`, `*.mts`; `desktop/electron/tests/unit/*.cts` | (none: Node runs them as they are) |

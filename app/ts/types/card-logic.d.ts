@@ -515,25 +515,6 @@ interface FollowRun {
   land?: (to: number) => void;
 }
 
-// the quick note's session (quickNoteSession): the note on show, its words as typed
-// and as saved, the card it is for, the line under it, the notes kept, who is told
-// of a change, and the moves on it
-interface QuickNoteSession {
-  id: string | null;
-  text: string;
-  saved: string;
-  card: string | null;
-  status: string;
-  notes: QuickNote[];
-  onChange: ((s: QuickNoteSession) => void) | null;
-  input?: (text: string) => unknown;
-  flush?: () => Promise<unknown>;
-  open?: () => Promise<unknown>;
-  openNote?: (id: string) => Promise<unknown>;
-  close?: () => Promise<unknown>;
-  step?: (dir: number) => Promise<unknown>;
-}
-
 // a page a magic box shows in its frame (magicView): the frame, its word, its loads
 // and what it said, its height and scroll, and when it was asked for
 interface MagicPage {
@@ -1208,39 +1189,6 @@ interface CaretParts {
   replyview?: HTMLElement;
   replyMark?: Range;
   cycleStop?: boolean;
-}
-
-// what one saved edit of a quick note asks of its attachment (quickNoteAttachStep): the
-// card its words now name, that the reference attaching it was deleted, or a figure no
-// card carries
-interface QuickNoteStep {
-  attach?: string;
-  detach?: boolean;
-  missing?: string;
-}
-// what a quick note's session is made with (quickNoteSession's deps): the page's fetch, a
-// storage, the cards the board holds now, and a timer
-interface QuickNoteDeps {
-  fetch: (url: string, init?: RequestInit) => Promise<Response>;
-  storage: QuickNoteStorage;
-  boxes: () => HostBox[];
-  schedule: (fn: () => void, ms: number) => number;
-  cancel: (id: number) => void;
-}
-// where a session keeps the note on show (one key, read, written and removed): the
-// page's localStorage, or a memory of the session's own (the parked notes panel's)
-interface QuickNoteStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
-}
-// what the quick note's overlay is made with (quickNoteOverlay's opts): the session's
-// needs, and who is told as it opens, closes, changes and comes to rest
-interface QuickNoteOverlayOptions extends QuickNoteDeps {
-  onOpen?: () => void;
-  onClose?: () => void;
-  onChange?: (s: QuickNoteSession) => void;
-  onMoved?: () => void;
 }
 
 // what says when the settings page is narrow (settingsPage's narrow): the window's query

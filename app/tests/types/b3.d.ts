@@ -139,65 +139,6 @@ interface ResponsiveWorkspacePaneRect {
   designX: number;
 }
 
-// ---- quick-notes-hidden.test.cts ---------------------------------------------------
-
-// what quick-notes-hidden.test.cts's entryPoints reads of a page: how many peeks and
-// chips, overlay parts and open overlays it holds, the typeof of the quick note's three
-// page functions, and whether the board's last reading carries quick notes (null
-// before the board has one)
-interface QuickNotesHiddenEntryPoints {
-  peek: number;
-  overlay: number;
-  open: number;
-  wiring: string[];
-  quicknotes: boolean | null;
-}
-
-// ---- right-toolbar-browser.test.cts ------------------------------------------------
-
-// an element's box as right-toolbar-browser.test.cts's geo reads it (R): its left and
-// top, its width and height, its right and bottom edges
-interface RightToolbarBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  right: number;
-  bottom: number;
-}
-// what right-toolbar-browser.test.cts's geo reads of the board: the open tool, the
-// boxes of the frame, the panel, the toolbar and the notes button, the panel's width and
-// the gap as the page's variables set them, the top bar's items, the board's scale, the
-// conversation's box, the button's pressed state and mark, and the tool kept in storage
-interface RightToolbarGeo {
-  rail: string;
-  frame: RightToolbarBox;
-  panel: RightToolbarBox;
-  toolbar: RightToolbarBox;
-  button: RightToolbarBox;
-  panelW: number;
-  inset: number;
-  bar: { house: RightToolbarBox; tabs: RightToolbarBox; pen: RightToolbarBox; gear: RightToolbarBox };
-  scale: number;
-  main: RightToolbarBox;
-  pressed: string | null;
-  on: boolean;
-  stored: string | null;
-}
-// what right-toolbar-browser.test.cts reads of a top bar button's icon (one): its svg's
-// size, stroke and fill attributes, the button's colour and padding, and its width
-interface RightToolbarIcon {
-  w: string | null;
-  h: string | null;
-  sw: string | null;
-  cap: string | null;
-  join: string | null;
-  fill: string | null;
-  color: string;
-  padding: string;
-  box: number;
-}
-
 // ---- pwa-colors-browser.test.cts ---------------------------------------------------
 
 // where pwa-colors-browser.test.cts reads a pixel of the phone page's screenshot: above
@@ -444,17 +385,7 @@ interface SettingsPageBarDress {
   mark: string;
   inBar: boolean;
 }
-// the stand-in needs settings-page-browser.test.cts hands the quick note's overlay to
-// build it in the board (quickNoteOverlay's options, as card-logic.js names them): a
-// fetch that answers no notes, the page's storage, no cards, and the window's timers
-interface SettingsPageQuickNoteStandIn {
-  fetch: () => Promise<{ ok: boolean; json: () => Promise<{ notes: unknown[] }> }>;
-  storage: Storage;
-  boxes: () => unknown[];
-  schedule: (fn: () => void, ms: number) => unknown;
-  cancel: (id: number) => void;
-}
-// the glass settings-page-browser.test.cts reads of the quick note's card and of the
+// the glass settings-page-browser.test.cts reads of a plain glass element and of the
 // settings page (dress, the wide case): corners, edge and shadow, backdrop filter,
 // tint and surface layers
 interface SettingsPageGlass {
@@ -517,9 +448,6 @@ interface SettingsPageLights {
 // them (each one's type is its page's own), and members of an element the DOM types as
 // a plain Element, each with the type the html element that has it gives it
 
-// qnOpen: the quick note's opener, which quick-notes-hidden.test.cts checks no page
-// still has (typeof qnOpen)
-declare var qnOpen: any;
 // __frames: the frames read-mark-fades-on-reply.test.cts's watchSheet gathers on the
 // window, which the test reads back (each a ReadMarkFrame there)
 declare var __frames: any;
