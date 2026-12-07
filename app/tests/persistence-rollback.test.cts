@@ -134,9 +134,9 @@ before(async () => {
     'TAILSCALE_APP = "/facilitator-test/no-tailscale-app"');
   // the title route logs the title, ties the cards that waited for it (_connect_waiting) and then saves
   source = patch(source,
-    '        _log("title", bid, box["title"])\n        _connect_waiting(box)\n        _save()',
+    '        _log("title", bid, box["title"])\n        _connect_waiting(box, mac_side=q.remote_lane is None)\n        _save()',
     '        _log("title", bid, box["title"])\n' +
-    '        _connect_waiting(box)\n' +
+    '        _connect_waiting(box, mac_side=q.remote_lane is None)\n' +
     '        if text == "fixture-raise-after-title-log":\n' +
     '            raise RuntimeError("synthetic mutation fault")\n' +
     '        _save()');

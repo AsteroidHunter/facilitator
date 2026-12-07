@@ -41,6 +41,8 @@ import json
 import os
 import shlex
 import shutil
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -945,6 +947,32 @@ class NoteTest(unittest.TestCase):
         import app_download
         self.assertEqual({app_download.STATE, app_download.STATE + ".tmp", app_download.LOCK, app_download.OUTPUT,
                           app_download.DOWNLOAD}, set(app_move.JOB_FILES))
+
+    def test_the_boards_run_folder_is_never_copied(self):
+        # a socket a killed board left in data/run/, which cannot be copied: bound by its short name from inside the
+        # folder, since the fixture's path is longer than a socket's name can be
+        f = self.f
+        run = f.old / "data" / "run"
+        run.mkdir(mode=0o700)
+        here = os.getcwd()
+        left = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            os.chdir(run)
+            left.bind("board.sock")
+        finally:
+            os.chdir(here)
+            left.close()
+        self.assertTrue(stat.S_ISSOCK(os.lstat(run / "board.sock").st_mode))
+        done = f.move()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        record = json.loads((f.board / "data" / ".moved-from.json").read_text())
+        self.assertFalse([name for name in record["files"] if name == "run" or name.startswith("run/")], record["files"])
+        self.assertFalse((f.board / "data" / "run").exists())
+
+    def test_not_copied_names_the_socket_modules_folder(self):
+        sys.path.insert(0, str(APP))
+        import unix_socket
+        self.assertIn(unix_socket.FOLDER, app_move.NOT_COPIED)
 
 
 class DecideTest(unittest.TestCase):
