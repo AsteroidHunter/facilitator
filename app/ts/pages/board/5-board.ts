@@ -9389,7 +9389,7 @@ function renderCarousel(state: BoardReading){
   paintViewTabs();
   // every section is drawn, so the middle group is really there to be passed on a
   // two-section jump; each is its own group's pool
-  if (sheet){
+  if (sheet && !pinStripHeld()){
     // the pinned strip over the sections, then the sections without the cards it holds;
     // a card that goes to the strip or comes back glides to its new place
     const glide = paintPinStrip(state);
@@ -9697,6 +9697,8 @@ if (FOCUS){
   const strip = document.getElementById("tikpins");
   let press: { row: HTMLElement; x: number; y: number } | null = null;
   let taken = false;   // a drag just ended: the click it makes is not a press on a ticket
+  // a drag whose row was drawn anew under the pointer makes no click: the next press anywhere starts clean
+  addEventListener("pointerdown", () => { taken = false; }, true);
   strip?.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
     press = null;
     taken = false;

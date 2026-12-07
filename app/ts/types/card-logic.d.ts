@@ -1192,6 +1192,7 @@ interface PinSort {
 interface PinAnswer {
   ok?: boolean;
   pinnedTs?: number;
+  unchanged?: boolean;
 }
 // a card's answer as the reader's caret stands in it (replyCaret, readOnlyReply): an
 // element of the page, kept read only from the first time the caret goes in

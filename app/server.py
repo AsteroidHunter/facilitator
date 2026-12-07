@@ -20889,7 +20889,7 @@ def _nest_fields(card: dict, kin: tuple) -> dict:
     """The three fields /props and every card of /links/all end with, from one
     _nest_kin reading: parent, the card it hangs under as {id, title, section}
     or null; children, the cards hung under it, each the same, in board order,
-    [] for none; and pinnedTs, when the person pinned it (0 when not), as the
+    [] for none; and pinnedTs, the pin's order key (0 when not pinned): when the person pinned it, until a drag in the strip gives it a time between its new neighbours', as the
     pages' readings carry it. One function for both routes, so they cannot
     drift apart. Caller holds _lock."""
     parents, children = kin

@@ -11939,7 +11939,12 @@ async function sendPin(id: string){
   hold.sending = 0;
   if (hold.want !== want || (hold.rev || 0) !== rev){ sendPin(id); return; }   // tapped or dragged again meanwhile: that is what goes
   if (lost){ hold.guard = Date.now(); poll(); return; }   // it may have landed: the readings settle it
-  if (status >= 200 && status < 300 && body && body.ok === true){
+  if (move !== undefined && status >= 200 && status < 300 && body && body.ok === true && body.unchanged === true){
+    // another device's move got there first and the board already holds this order: the page's own guess
+    // is let go at once (a reading with no new revision would never end it), and the board's order shows
+    dropPin(id);
+    flagRepaint();
+  } else if (status >= 200 && status < 300 && body && body.ok === true){
     hold.settled = true;
     hold.guard = Date.now();
   } else {
@@ -12031,6 +12036,23 @@ const PIN_SORT_SLOP = 4;       // how far the pointer goes before a press on a p
 const PIN_SORT_EDGE = 28;      // the strip's edge, where a drag in the strip's end scrolls it on
 const PIN_SORT_STEP = 9;       // how far each frame scrolls it
 let pinSort: PinSort | null = null;
+// a finger of the phone that has held a pinned ticket and may still slide to take it up (pinSortArmed): its
+// touch keeps the row it came down on, so that row stays in the page until the finger lifts
+let pinSortArmed = false;
+let pinSortLate = false;   // a draw of the strip was put off while a drag or an armed finger held it
+// the strip and the sections are not drawn again while a ticket is held by a drag (or a finger that may
+// take it up): a row taken out of the page and built anew would lose the pointer's moves and its drop. The
+// draw that was put off is made when the drag ends (pinSortRelease)
+function pinStripHeld(){
+  if (pinSort || pinSortArmed){ pinSortLate = true; return true; }
+  pinSortLate = false;
+  return false;
+}
+function pinSortRelease(){
+  if (pinSort || pinSortArmed || !pinSortLate) return;
+  pinSortLate = false;
+  flagRepaint();
+}
 // the groups the strip's rows make: each pinned row with the .qkid rows that follow it. top and height are
 // in the strip's own scrolled space, so the scroll of the strip moves nothing in them
 function pinSortGroups(strip: HTMLElement){
@@ -12134,7 +12156,7 @@ function pinSortClear(d: PinSort){
 function pinSortEnd(drop: boolean){
   const d = pinSort;
   if (!d) return false;
-  if (!pinSortIntact(d)){ pinSortClear(d); return false; }
+  if (!pinSortIntact(d)){ pinSortClear(d); pinSortRelease(); return false; }
   const rows = d.groups.flatMap(g => g.nodes);
   const was: Record<string, number> = {};
   for (const node of rows) was[node.dataset.id!] = node.getBoundingClientRect().top;
@@ -12145,6 +12167,7 @@ function pinSortEnd(drop: boolean){
     pinSortClear(d);
     moved = movePin(d.groups[d.from].id, before);
   } else pinSortClear(d);
+  pinSortRelease();
   // the strip is drawn again by the move (flagRepaint), its rows put in their places in the same turn:
   // each glides from where it stood at the drop, in place of the glide the redraw began from the places
   // they had before the drag
