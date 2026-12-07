@@ -1590,7 +1590,7 @@ Endpoints:
                                already open go on with the model they began with.
                                A model a provider no longer lists reads as its
                                first, so a retired pick never stops listening
-  POST /speech/start?box=B&hold=1&audio=opus -> {session, resend: true, hold: 120, audio: "opus"}:
+  POST /speech/start?box=B&hold=1&audio=opus&page=P&press=N -> {session, resend: true, hold: 120, audio: "opus"}:
                                listening starts for card B, on the provider in
                                use and its model, its token asked of the app and
                                its connection to the provider made in the
@@ -1616,7 +1616,21 @@ Endpoints:
                                when this board can decode Opus (opus_audio.py,
                                macOS's own decoder), and the pieces are then
                                Opus packets (below); without the answer, and
-                               from an older board or page, they are PCM. 409
+                               from an older board or page, they are PCM. page
+                               and press say which page starts it (its own name
+                               for itself, 32 hex characters, new at each load)
+                               and which of its presses this is (counting up):
+                               a page listens once at a time, so every session
+                               the same page started with a lower press is
+                               ended first and holds no place, one that took no
+                               audio at once and one that did as the board ends
+                               one for want of audio (below), its last words
+                               kept; one whose end is running goes on without
+                               the pieces it waits for. A start whose answer was
+                               lost on the way, or a press whose end never came,
+                               so leaves nothing that turns the page's next press
+                               away. Without them (an older page), or with either
+                               in any other shape, nothing is ended. 409
                                {kind: no-key} with no key held, 429 {kind: busy}
                                with two sessions open
   GET  /speech/line         -> the Facilitator app's line, Server-Sent Events:
@@ -23540,6 +23554,7 @@ SPEECH_KEY_BODY_MAX = 4096
 SPEECH_PIECE_MAX = 64 * 1024        # bytes of audio in one piece: about 2 s at 16 kHz
 SPEECH_SEQ_MAX = 10 ** 6
 SPEECH_SESSION = re.compile(r"[0-9a-f]{32}")
+SPEECH_PAGE = re.compile(r"[0-9a-f]{32}", re.ASCII)     # a page's own name for itself, at a start (page=)
 SPEECH_STAMP_MAX = 64
 
 
@@ -24066,8 +24081,12 @@ async def _post_speech_start(q: Query, _):
     board can decode it (its pieces are then Opus packets); its token is asked
     of the app and its connection made in the background (a failure, no-app when
     the app's line does not open within 15 seconds, comes back on the next
-    piece's answer). 409 {kind: no-key} with none held, 429 {kind: busy} with
-    MOST_SESSIONS open."""
+    piece's answer). page and press, when the page says them (its own name for
+    itself, 32 hex characters, and the number of this press on it): the sessions
+    the same page started with a lower number are ended first, so a session whose
+    answer or end the link lost holds no place (Sessions.start); a page that says
+    neither, or either in any other shape, is answered as before. 409 {kind:
+    no-key} with none held, 429 {kind: busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -24079,10 +24098,16 @@ async def _post_speech_start(q: Query, _):
     # Mac is on the board's own computer, where the size costs nothing) and only when this board
     # can decode it; every other page, and an older board, is on PCM
     opus = q.one("audio") == "opus" and q.gated and opus_audio is not None and opus_audio.available()
+    # page and press: which page this is, and which of its presses, so its own earlier sessions are
+    # ended rather than counted (a page listens once at a time); none for a page that does not say
+    page, press = q.one("page"), q.one("press")
+    if not (SPEECH_PAGE.fullmatch(page) and press.isascii() and press.isdigit() and int(press) <= SPEECH_SEQ_MAX):
+        page, press = "", "0"
     provider = speech_to_text.PROVIDERS[kept["provider"]]
     sid, kind = _speech.start(provider, _speech_token,
                               box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm",
-                              model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])))
+                              model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])),
+                              page=page, press=int(press))
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and

@@ -719,6 +719,18 @@ PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 # does not, the words the page has not been handed, the whole phrase in place of
 # the faint words it shows), and so is every later one until they are let go, so
 # a lost answer does not lose them.
+#
+# A page listens once at a time, and a page that says who it is at the start (page,
+# its own name for itself, new at each load, and press, the number of this press on
+# it, counting up) has every session it started with a lower number ended there,
+# before the start is counted against MOST_SESSIONS (_replace): whatever it was going
+# to send them has come or never will. A link that drops the start's answer leaves a
+# session the page never learned of, and one that drops the end a page sends for a
+# press that recorded nothing leaves one the board was never told of, and either
+# would otherwise hold its place until HOLD_END had passed with no audio, turning the
+# page's own next presses away as busy. A start that comes late, after one with a
+# higher number from the same page, ends nothing of the newer one's. A page that says
+# nothing of itself is handled as it always was.
 
 MOST_SESSIONS = 2        # at once: the Mac and the phone
 IDLE_END = 30.0          # seconds without audio before a session is ended
@@ -738,9 +750,10 @@ REAP_EVERY = 1.0         # seconds between the reaper's looks
 
 class Session:
     def __init__(self, sid: str, provider, box: str, stream: Stream, now: float, hold: bool = False,
-                 decoder=None) -> None:
+                 decoder=None, page: str = "", press: int = 0) -> None:
         self.id, self.provider, self.box, self.stream = sid, provider, box, stream
         self.hold = hold                 # the page keeps every piece until it is answered (see above)
+        self.page, self.press = page, press     # the page that started it and its press there ("" for one that does not say)
         self.decoder = decoder           # turns Opus pieces into PCM, for a session that takes Opus
         self.audio = "opus" if decoder is not None else "pcm"      # the format of the pieces the page sends
         self.wire = 0                    # bytes of Opus taken, for a session that takes it
@@ -823,7 +836,8 @@ class Sessions:
         self._closing: set = set()
 
     def start(self, provider, source, box: str, hold: bool = False,
-              audio: str = "pcm", model: str | None = None) -> tuple[str | None, str | None]:
+              audio: str = "pcm", model: str | None = None,
+              page: str = "", press: int = 0) -> tuple[str | None, str | None]:
         """(the new session's id, None), or (None, busy) with MOST_SESSIONS open.
         source: awaited by the session's own connect step for its token, as
         (token, None) or (None, kind) (see the adapters), so each session, and
@@ -833,7 +847,13 @@ class Sessions:
         hold: the page keeps every piece until it is answered (see above).
         audio: "opus" when the page sends Opus packets; the session takes them
         only if a decoder can be made, and otherwise takes PCM, which the page
-        is told (the session's audio)."""
+        is told (the session's audio).
+        page, press: the page's own name for itself and the number of this press
+        on it; the sessions the same page started with a lower number are ended
+        first (_replace), so they hold no place. "" for a page that does not say."""
+        if page:
+            for older in [s for s in self.open.values() if s.page == page and s.press < press]:
+                self._replace(older)
         if len(self.open) >= self.most:
             return None, "busy"
         decoder = None
@@ -850,7 +870,7 @@ class Sessions:
             if decoder is not None:
                 decoder.close()
             raise
-        session = Session(sid, provider.name, box, stream, self.clock(), hold, decoder)
+        session = Session(sid, provider.name, box, stream, self.clock(), hold, decoder, page, press)
         stream.on_fail = lambda kind, fields, s=session: self._failed(s, kind, fields)
         self.open[sid] = session
         self.note("info", "speechstart", box, provider=provider.name,
@@ -1076,6 +1096,21 @@ class Sessions:
         elif kept.words:
             out["words"] = kept.words
         return 410, out
+
+    def _replace(self, session: Session) -> None:
+        """The page that started this session has started another (see above): one
+        that has taken no audio and holds none is let go at once, as an end with skip
+        lets it go; one that took audio ends as a stall ends it, its provider's last
+        words asked for and kept for the page; one whose end is running goes on
+        without the pieces it still waits for, as the reaper has it do after HOLD_END,
+        and its line says how its end ended. The others' lines say why: replaced."""
+        if session.ending:
+            session.gave_up = True
+            session.taken.set()
+        elif session.next == 0 and not session.held:
+            self._drop(session, "replaced")
+        else:
+            self._stall(session, "replaced")
 
     def _stall(self, session: Session, why: str = "idle") -> None:
         """No audio has come for IDLE_END (HOLD_END, for a holding session), or a
