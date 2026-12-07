@@ -12,6 +12,8 @@ driven through the board's own application.
   later     an Omni card made later in the project starts empty
   old       a project added before the steps existed gains nothing, across a
             restart and another project being added
+  closed    a card whose only words are a starting reply goes to Done when it is
+            closed, never deleted as an empty card, saved in one copy or three
 
 The server is loaded as a module, every file it writes moved into a temporary
 folder, and its home is a temporary folder too.
@@ -209,6 +211,64 @@ class NewProjectReply(unittest.TestCase):
         status, made = self.page("POST", "/create", "project=facilitator", b"omni")
         self.assertEqual(status, 200, made)
         self.assertEqual([b["replyFull"] for b in self.board_lane("facilitator")], [""])
+
+    def close_from_page(self, box_id):
+        status, answer = self.page("POST", "/close", f"box={box_id}")
+        self.assertEqual(status, 200, answer)
+        return answer
+
+    def test_a_card_whose_only_words_are_a_starting_reply_goes_to_done_when_closed(self):
+        # a card with no reply counted and only a starting reply holds words: closing
+        # it files it in Done with them, and never deletes it as an empty card
+        lane = self.add_project("newer")
+        self.restart()
+        first = self.board_lane(lane)[0]
+        steps = first["replyFull"]
+        self.assertTrue(starts_like_first_reply(steps, "newer"), steps)
+        self.assertEqual(self.close_from_page(first["id"])["action"], "done")
+        closed = [b for b in self.board_lane(lane) if b["id"] == first["id"]]
+        self.assertEqual(len(closed), 1, "the closed card is gone from the board")
+        self.assertTrue(closed[0]["done"])
+        self.assertEqual(closed[0]["replyFull"], steps)
+
+        # the same card saved in the three-field shape every board wrote until now,
+        # with no reply counted: the start trims it and it still holds its words
+        status, made = self.page("POST", "/create", f"project={lane}", b"Old shape card")
+        self.assertEqual(status, 200, made)
+        words = "Words of an old shape card\n---\nbelow the line"
+        with S._lock:
+            card = S._box(made["id"])
+            card["reply"] = card["reply_full"] = card["reply_short"] = words
+            card["replies"] = 0
+            S._save()
+        self.restart()
+        saved = [b for b in self.saved_lane(lane) if b["id"] == made["id"]][0]
+        self.assertEqual(saved["reply_full"], words)
+        self.assertNotIn("reply", saved)
+        self.assertNotIn("reply_short", saved)
+        self.assertEqual(self.close_from_page(made["id"])["action"], "done")
+        closed = [b for b in self.board_lane(lane) if b["id"] == made["id"]]
+        self.assertEqual(len(closed), 1, "the old shape card was deleted as if it were empty")
+        self.assertTrue(closed[0]["done"])
+        self.assertEqual(closed[0]["replyFull"], words)
+
+        # and one that still holds its words in reply alone (an older helper's card,
+        # before any start has trimmed it) is no more empty than the others
+        status, made = self.page("POST", "/create", f"project={lane}", b"Reply only card")
+        self.assertEqual(status, 200, made)
+        with S._lock:
+            card = S._box(made["id"])
+            card.pop("reply_full", None)
+            card["reply"] = "Only in reply"
+            card["replies"] = 0
+            self.assertTrue(S._box_has_content(card))
+        self.assertEqual(self.close_from_page(made["id"])["action"], "done")
+        self.assertEqual([b["done"] for b in self.board_lane(lane) if b["id"] == made["id"]], [True])
+
+        # a card with no words at all is still deleted when closed
+        status, made = self.page("POST", "/create", f"project={lane}", b"")
+        self.assertEqual(status, 200, made)
+        self.assertEqual(self.close_from_page(made["id"])["action"], "deleted")
 
     def test_a_project_added_before_gains_nothing(self):
         # the project as it was added before the steps existed: the same route
