@@ -4,7 +4,7 @@ These instructions produce a handoff (catch-up) doc in two passes: first you wri
 
 Write a thorough catch-up doc, as a markdown file. Keep it descriptive, not prescriptive: describe where things actually stand rather than dictating what the next agent should do.
 
-Include enough detail that when the user points a fresh agent with zero context at this file, that agent can pick up exactly where the current conversation is leaving off. Write in a clear, conversational manner. Be succinct, but do not drop information.
+Include enough detail that when the user points a fresh agent with zero context at this file, that agent can pick up exactly where the current conversation is leaving off. Write in a clear, conversational manner. Be succinct, but do not drop information. When open work depends on a file the user attached, give the path its `Attached file` line named, so the next agent can open it.
 
 ## The lessons file
 

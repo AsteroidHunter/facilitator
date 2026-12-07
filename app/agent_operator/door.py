@@ -45,6 +45,7 @@ import json
 import os
 import re
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -208,3 +209,20 @@ class DoorBoard(cards.Board):
             self.door.join(self.lane, stale=key)
             status, answer = super().call(method, route, query, body, timeout)
         return status, answer
+
+    def download(self, route, query, dest, most, stall=60, total=600):
+        """cards.Board.download through the door, the lane's key joined for when there is none and, when
+        the door turns it down, joined for again once, as call does (a 401 is the door's answer before the
+        request reaches any route, so a download made again is safe). The door serves /uploads/NAME only
+        with box= naming a card whose messages name the file, and seals the whole answer
+        (operator_link._sealing), which download checks before it keeps the file. The time total is for
+        both tries together."""
+        if self.aborted:
+            raise cards.BoardError("the board is no longer called")
+        ends = time.monotonic() + total
+        key = self.door.key(self.lane) or self.door.join(self.lane)
+        status = super().download(route, query, dest, most, stall, total)
+        if status == 401:
+            self.door.join(self.lane, stale=key)
+            status = super().download(route, query, dest, most, stall, max(0, ends - time.monotonic()))
+        return status

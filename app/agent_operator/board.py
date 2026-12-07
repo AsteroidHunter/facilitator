@@ -117,17 +117,29 @@ def board_proof(key, port, nonce):
     return _mac(key, "facilitator-board-proof", str(int(port)), nonce)
 
 
+def answer_seal_digest(secret, nonce, method, target, status, digest_hex):
+    """The seal on an answer whose body has this SHA-256 (as lowercase hex): the seal covers the
+    body only through its digest, so an answer too large to hold whole can be checked as it is
+    read (cards.Board.download)."""
+    return _mac(secret, "facilitator-board-answer", nonce, method, target, str(int(status)), digest_hex)
+
+
 def answer_seal(secret, nonce, method, target, status, body):
-    return _mac(secret, "facilitator-board-answer", nonce, method, target, str(int(status)),
-                hashlib.sha256(body or b"").hexdigest())
+    return answer_seal_digest(secret, nonce, method, target, status, hashlib.sha256(body or b"").hexdigest())
+
+
+def sealed_digest(secret, nonce, method, target, status, digest_hex, seal):
+    """Whether the seal on an answer is the board's for this call, the body given by its SHA-256
+    (lowercase hex): target is the path and query as sent. A seal of any other shape is not,
+    whatever it holds."""
+    if not secret or not isinstance(seal, str) or not KEY_SHAPE.fullmatch(seal.strip()):
+        return False
+    return hmac.compare_digest(answer_seal_digest(secret, nonce, method, target, status, digest_hex), seal.strip())
 
 
 def sealed(secret, nonce, method, target, status, body, seal):
-    """Whether the seal on an answer is the board's for this call: target is the
-    path and query as sent. A seal of any other shape is not, whatever it holds."""
-    if not secret or not isinstance(seal, str) or not KEY_SHAPE.fullmatch(seal.strip()):
-        return False
-    return hmac.compare_digest(answer_seal(secret, nonce, method, target, status, body), seal.strip())
+    """sealed_digest, the body given whole."""
+    return sealed_digest(secret, nonce, method, target, status, hashlib.sha256(body or b"").hexdigest(), seal)
 
 
 def sealed_post(base, target, secret, challenge, body, timeout):

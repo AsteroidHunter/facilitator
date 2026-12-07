@@ -52,10 +52,11 @@ What it does, in order, and what it prints for each:
   the hang-up, and what it says goes on in update.log.
 
   It keeps operator.key and server.key (never touched), lanes/, handoffs/,
-  agents.json, Node and the agent copies of the pins the new files name, and
-  whatever else the operator left in its folder. If the new operator does not
-  start, the old one is put back. On any failure it says so in plain words,
-  exits 1 and has changed nothing.
+  attachments/ (the files downloaded for its agents), agents.json, Node and the
+  agent copies of the pins the new files name, and whatever else the operator
+  left in its folder. If the new operator does not start, the old one is put
+  back. On any failure it says so in plain words, exits 1 and has changed
+  nothing.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -732,8 +733,8 @@ class Update:
     def carry(self):
         """What the old operator folder holds that is not code, moved into the new one: Node (unless a new one was
         downloaded there), each agent copy of the pin the new lockfile names (a folder named for the first digits
-        of its lockfile's SHA-256), the agents' record, the handoff docs, the lanes' keys, and whatever else is
-        there. All but the pins and the code, which the new files replace."""
+        of its lockfile's SHA-256), the agents' record, the handoff docs, the attachments, the lanes' keys, and
+        whatever else is there. All but the pins and the code, which the new files replace."""
         if not self.operator.is_dir() or self.operator.is_symlink():
             return
         for entry in sorted(self.operator.iterdir()):

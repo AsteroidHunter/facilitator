@@ -179,7 +179,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "98"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "99"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on, and asks it to move a
                                 # worker from operator_link.WORKER_MOVE_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
@@ -492,7 +492,8 @@ def mac_lanes(rec):
     return lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
                               note=lambda words: note(LIVE["rec"], words), node_from=rec["home"],
                               waiting=lambda: mac_node_missing(rec), waiting_words=lanes_module.MAC_WAITING_WORDS,
-                              limits_file=str(Path(rec["home"]).parent / "claude-limits.json"))
+                              limits_file=str(Path(rec["home"]).parent / "claude-limits.json"),
+                              uploads=[Path(rec["home"]).parent / "uploads", Path(rec["home"]).parent / "uploads-old"])
 
 
 def mac_node_missing(rec):
@@ -507,9 +508,9 @@ def mac_node_missing(rec):
 
 
 def remove_downloads(folder=None):
-    """node/, agents/, lanes/ and coauthor-hooks/ (coauthor.py) of this operator's
-    folder, removed (the server was forgotten). The projects' handoff docs
-    (handoffs/) stay."""
+    """node/, agents/, lanes/, coauthor-hooks/ and attachments/ (the files a message
+    named, downloaded for its agent) of this operator's folder, removed (the server
+    was forgotten). The projects' handoff docs (handoffs/) stay."""
     folder = folder or HERE
     FORGOTTEN.set()
     held = []
@@ -532,7 +533,7 @@ def remove_downloads(folder=None):
                     if time.monotonic() > ends:
                         break
                     time.sleep(0.2)
-        for name in ("node", "agents", "lanes", "coauthor-hooks"):
+        for name in ("node", "agents", "lanes", "coauthor-hooks", "attachments"):
             path = folder / name
             if path.is_symlink():
                 path.unlink()

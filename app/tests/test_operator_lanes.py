@@ -73,6 +73,9 @@ starts.
   nothing   a card turn, a reminder's turn or a turn that answers a message about work that ended, whose whole last
             message is "Nothing to post", posts nothing: the claim is let go, as for a turn with no message,
             and the steps auto mode blocked in it are still shown
+  files     a message naming files the person attached reaches the agent as one line per file with its place in the
+            project's attachments folder (cloned from the board's uploads, 0600), and the session was given the
+            handoffs and attachments folders
   failed    the operator's own word that an agent failed on a card (it could not
             start, it could not be started again, or it kept failing) is posted
             to bring the card back to Doing, since it needs the person wherever
@@ -130,7 +133,8 @@ class Lanes(unittest.TestCase):
             cls.table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE], "env": {}}}
             cls.notes = []
             cls.lanes = lanes.Lanes(cls.folder, cls.board.base, cls.board.key_file, table=cls.table,
-                                    home=str(cls.allowed), note=cls.notes.append, agent="fake", model="haiku")
+                                    home=str(cls.allowed), note=cls.notes.append, agent="fake", model="haiku",
+                                    uploads=[cls.board.data / "uploads", cls.board.data / "uploads-old"])
             agent_operator.FOLDER = cls.folder
             cls.stopping = threading.Event()
             rec = agent_operator.record()
@@ -256,6 +260,41 @@ class Lanes(unittest.TestCase):
                                          "words of the first card" % card), told[0])
         self.assertEqual(self.lanes.stop(lane), {"state": "stopped"})
         self.assertEqual(self.entry(lane)["state"], "stopped")
+
+    # -- the files a message names
+    def test_a_message_naming_uploaded_files_reaches_the_agent_as_lines_with_their_places(self):
+        lane = self.lane("with-files")
+        log = self.root / ("fake-%s.log" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_LOG=str(log))
+        uploads = self.board.data / "uploads"
+        uploads.mkdir(exist_ok=True)
+        picture, video = b"\x89PNG" + b"p" * 2996, b"\x00\x00\x00\x18ftypmp42" + b"v" * 1990
+        (uploads / "m1-a.png").write_bytes(picture)
+        (uploads / "m1-b.mp4").write_bytes(video)
+        card = self.running(lane, "Files", "look at these\n/uploads/m1-a.png\n/uploads/m1-b.mp4")
+        self.assertTrue(self.reply_of(card), self.notes[-5:])
+        folder = (self.folder / "attachments" / lane).resolve()
+        told = self.prompts_seen()[0]
+        self.assertTrue(told.endswith("look at these\nAttached file: `%s` (picture, 3 KB)\n"
+                                      "Attached file: `%s` (video, 2 KB)" % (folder / "m1-a.png", folder / "m1-b.mp4")),
+                        told)
+        self.assertNotIn("/uploads/", told)
+        # the session was given the handoffs and attachments folders and no other
+        given = [json.loads(line)["directories"] for line in log.read_text().splitlines() if '"directories"' in line]
+        self.assertEqual(given, [{"how": "new", "folders": [str((self.folder / "handoffs" / lane).resolve()),
+                                                            str(folder)]}])
+        self.assertEqual(((folder / "m1-a.png").read_bytes(), (folder / "m1-b.mp4").read_bytes()), (picture, video))
+        for level in (self.folder / "attachments", folder):
+            self.assertEqual(stat.S_IMODE(os.lstat(level).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.lstat(folder / "m1-a.png").st_mode), 0o600)
+        # the board keeps the person's words, not the operator's
+        said = [m["text"] for m in self.thread_of(card) if m["kind"] == "user"]
+        self.assertTrue(any("/uploads/m1-a.png" in text for text in said), said)
+
+    def thread_of(self, card):
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual(status, 200)
+        return thread["messages"]
 
     # -- refusals
     def test_what_is_refused_is_refused_in_plain_words_and_leaves_nothing(self):

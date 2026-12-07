@@ -51,6 +51,8 @@ What it does is chosen with environment variables:
   FAKE_AGY_SIGNED_OUT      "1": session/new answers -32000 "Authentication required" until an
                            authenticate request for a method it offers has been answered
   FAKE_AGY_NO_AUTO         "1": the mode auto is not offered, and asking for it is refused
+  FAKE_AGY_DIRECTORIES     "1": it offers folders beside a session's own (sessionCapabilities.additionalDirectories),
+                           as the Claude and Codex adapters do (agy is not known to)
   FAKE_AGY_SLOW            seconds a turn takes; a prompt sent meanwhile steers it, as agy does (the running
                            prompt ends at once, the work goes on under the new one), and {"steered": text,
                            "running": text} is logged
@@ -63,6 +65,8 @@ What it does is chosen with environment variables:
   FAKE_ACP_ENV_FILE        write the environment it was started with to this file, as JSON (for
                            `agy --version` too)
   FAKE_ACP_LOG             append what it learned of the client, one JSON object per line:
+                           {"directories": {"how": "new" or "load", "folders": the session's additionalDirectories}}
+                           for a session/new or session/load given any,
                            {"permission": <outcome>}, {"cancel": true}, {"closed": id},
                            {"authenticated": method}, {"picked_up": {"how", "sessionId", "cwd"}},
                            {"client": clientInfo} for each initialize
@@ -250,6 +254,14 @@ def prompt(ident, text, session):
     reply(ident, {"stopReason": "end_turn"})
 
 
+def capabilities():
+    """The session capabilities it offers: those of agy, and the added folders when FAKE_AGY_DIRECTORIES is 1."""
+    offered = {"resume": {}, "list": {}, "close": {}}
+    if os.environ.get("FAKE_AGY_DIRECTORIES") == "1":
+        offered["additionalDirectories"] = {}
+    return offered
+
+
 def serve():
     write_environment()
     threading.Thread(target=_inbox, daemon=True).start()
@@ -267,8 +279,7 @@ def serve():
             log({"client": params.get("clientInfo")})
             reply(ident, {"protocolVersion": 1,
                           "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.20"},
-                          "agentCapabilities": {"loadSession": True,
-                                                 "sessionCapabilities": {"resume": {}, "list": {}, "close": {}}},
+                          "agentCapabilities": {"loadSession": True, "sessionCapabilities": capabilities()},
                           "authMethods": [{"id": m, "name": m} for m in METHODS]})
         elif method == "authenticate":
             if params.get("methodId") not in METHODS:
@@ -282,6 +293,8 @@ def serve():
                 error(ident, -32000, "Authentication required")
                 continue
             log({"cwd": params.get("cwd")}, "FAKE_ACP_CWD_LOG")
+            if "additionalDirectories" in params:
+                log({"directories": {"how": "new", "folders": params["additionalDirectories"]}})
             ids = known()
             CURRENT[0] = "fake-agy-%d" % (len(ids) + 1)
             remember(ids + [CURRENT[0]])
@@ -292,6 +305,8 @@ def serve():
                 error(ident, -32002, "Session not found")
                 continue
             CURRENT[0] = params["sessionId"]
+            if "additionalDirectories" in params:
+                log({"directories": {"how": method.split("/")[1], "folders": params["additionalDirectories"]}})
             # a pick-up comes back at agy's defaults (recorded): the settings are made again
             session.update(mode="default", model=MODELS[0][0], thinking="high")
             log({"picked_up": {"how": method.split("/")[1], "sessionId": CURRENT[0], "cwd": params.get("cwd")}})

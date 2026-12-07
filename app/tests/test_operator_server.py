@@ -109,6 +109,7 @@ sys.path.insert(0, str(OPERATOR))
 
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
+import attachments  # noqa: E402
 import board as wire  # noqa: E402
 import cards  # noqa: E402
 import door  # noqa: E402
@@ -942,7 +943,7 @@ class Operator(unittest.TestCase):
         self.assertEqual((fresh / "handoffs" / "demo" / "handoff-20261113-demo-opus-auto-1200.md").read_text(),
                          "the doc\n")
 
-    def test_forgetting_removes_the_lanes_keys_and_keeps_the_handoff_docs(self):
+    def test_forgetting_removes_the_lanes_keys_and_attachments_and_keeps_the_handoff_docs(self):
         self.addCleanup(agent_operator.FORGOTTEN.clear)
         (self.folder / "lanes").mkdir()
         (self.folder / "lanes" / "demo.key").write_text("x\n")
@@ -950,9 +951,12 @@ class Operator(unittest.TestCase):
         (self.folder / "handoffs" / "demo" / "handover.md").write_text("the list\n")
         (self.folder / "coauthor-hooks").mkdir()
         (self.folder / "coauthor-hooks" / "on").write_text("")
+        (self.folder / "attachments" / "demo").mkdir(parents=True)
+        (self.folder / "attachments" / "demo" / "1700-shot.png").write_bytes(b"a picture")
         agent_operator.remove_downloads(self.folder)
         self.assertFalse((self.folder / "lanes").exists())
         self.assertFalse((self.folder / "coauthor-hooks").exists())
+        self.assertFalse((self.folder / "attachments").exists())
         self.assertEqual((self.folder / "handoffs" / "demo" / "handover.md").read_text(), "the list\n")
 
     def test_magic_finds_the_operators_lane_keys(self):
@@ -1335,6 +1339,46 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse(self.box(card).get("reply"))
         self.assertNotIn(lane, self.lanes.running())
         self.assertFalse((self.folder / "lanes" / (lane + ".key")).exists())
+
+    PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8
+
+    def upload(self, name, body):
+        """A file the person attached on the board: its address, /uploads/NAME."""
+        status, said = self.call("POST", "/upload?name=" + name, body, page=True)
+        self.assertEqual(status, 200, said)
+        return said["url"]
+
+    def test_a_card_naming_a_picture_reaches_the_servers_agent_with_the_file_on_the_server(self):
+        (self.home / "attached").mkdir(exist_ok=True)
+        lane = self.project("attached")
+        address = self.upload("shot.png", self.PNG)
+        card = self.card(lane, "Look", "see this\n" + address)
+        place = os.path.realpath(self.folder / "attachments" / lane / address[len("/uploads/"):])
+        self.assertEqual(self.reply_of(card), "ECHO: Attached file: `%s` (picture, 2 KB)" % place, self.log())
+        self.assertTrue(place.startswith(os.path.realpath(self.top) + os.sep + "operator" + os.sep + "attachments"), place)
+        self.assertEqual(Path(place).read_bytes(), self.PNG)
+        self.assertEqual(stat.S_IMODE(os.lstat(place).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.lstat(os.path.dirname(place)).st_mode), 0o700)
+        self.assertNotIn(address, self.prompts_seen()[-1])
+        # the board keeps the person's words
+        _, thread = self.call("GET", "/thread?box=" + card + "&n=20", page=True)
+        self.assertTrue(any(address in m["text"] for m in thread["messages"] if m["kind"] == "user"))
+
+    def test_a_file_the_card_does_not_name_is_not_given_to_the_servers_agent(self):
+        (self.home / "unnamed").mkdir(exist_ok=True)
+        lane = self.project("unnamed")
+        address = self.upload("other.png", self.PNG)
+        named = self.card(lane, "Names it", "here\n" + address)
+        self.assertTrue(self.reply_of(named), self.log())
+        unnamed = self.card(lane, "Does not", "no file here")
+        self.assertTrue(self.reply_of(unnamed), self.log())
+        # the operator's own source, with the card that never named the file: the board answers as for a file that
+        # is not there, and nothing is kept
+        source = self.lanes.attachment_source(lane)
+        part = str(self.folder / "attachments" / lane / ".try.part")
+        why = source.fetch(unnamed, address[len("/uploads/"):], part, time.monotonic() + 60)
+        self.assertEqual(why, attachments.WHY_NOT_ON_CARD)
+        self.assertFalse(os.path.exists(part))
 
 
 if __name__ == "__main__":

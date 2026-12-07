@@ -15,7 +15,7 @@ this process with the network stood in for, and a scratch home for the server's
             runs, says what it waits on once, and then stops the operator,
             swaps and starts the new one; a record in the wrong folder, and a
             stale word or another operator's, are not read
-  keeps     both keys, lanes/, handoffs/, agents.json, green.json (a server's count
+  keeps     both keys, lanes/, handoffs/, attachments/, agents.json, green.json (a server's count
             of the time its agents worked on each card), Node and the agent copy
             of the pin the new files name stay; a copy of an old pin goes
   refuses   a board that does not answer, an answer with no seal or another
@@ -262,6 +262,8 @@ class Server(unittest.TestCase):
         (old / "lanes" / "app.key").write_text("a-lanes-key-0123456789abcdef\n")
         (old / "handoffs" / "app").mkdir(parents=True)
         (old / "handoffs" / "app" / "doc.md").write_text("a handoff\n")
+        (old / "attachments" / "app").mkdir(parents=True)
+        (old / "attachments" / "app" / "shot.png").write_bytes(b"\x89PNG a picture")
         (old / "green.json").write_text(json.dumps({"version": 1, "lanes": {"app": {"m1": 130.0}}}) + "\n")
         self.record([])
 
@@ -426,7 +428,7 @@ class OperatorChange(Server):
         self.assertEqual(self.sleeps, [])
         self.assertEqual(self.events, ["stop", "start"])
 
-    def test_the_keys_lanes_handoffs_record_node_and_the_current_pin_stay_and_an_old_pin_goes(self):
+    def test_the_keys_lanes_handoffs_attachments_record_node_and_the_current_pin_stay_and_an_old_pin_goes(self):
         self.record([{"lane": "app", "state": "stopped"}])
         before = {k: v for k, v in tree(self.top).items() if k.startswith("operator/")}
         keys = {name: (self.top / name).read_bytes() for name in ("operator.key", "server.key")}
@@ -436,6 +438,7 @@ class OperatorChange(Server):
             self.assertEqual((self.top / name).read_bytes(), keys[name])
         self.assertEqual((op / "lanes" / "app.key").read_text(), "a-lanes-key-0123456789abcdef\n")
         self.assertEqual((op / "handoffs" / "app" / "doc.md").read_text(), "a handoff\n")
+        self.assertEqual((op / "attachments" / "app" / "shot.png").read_bytes(), b"\x89PNG a picture")
         self.assertEqual(json.loads((op / "agents.json").read_text())["agents"][0]["lane"], "app")
         self.assertEqual(json.loads((op / "green.json").read_text()), {"version": 1, "lanes": {"app": {"m1": 130.0}}})
         version, _ = fetch.node_pin()

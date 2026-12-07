@@ -653,6 +653,10 @@ class Handoff(unittest.TestCase):
         """The lane's own handoffs folder, in the operator's folder."""
         return (self.folder / "handoffs" / lane).resolve()
 
+    def attachments_of(self, lane):
+        """The lane's own attachments folder, in the operator's folder."""
+        return (self.folder / "attachments" / lane).resolve()
+
     def internal(self, folder):
         """The project's internal folder, made beside its folder, as this
         project's own is, holding a note of the person's: (the folder, what is
@@ -1754,16 +1758,18 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.said(mine, "did not start"), 0)
         self.assertFalse((folder.parent / (folder.name + "-internal")).exists())
 
-    def test_the_agent_is_given_its_own_handoffs_folder_and_no_other_at_each_start(self):
+    def test_the_agent_is_given_its_own_handoffs_and_attachments_folders_and_no_other_at_each_start(self):
         mine, lane, folder = self.started("given")
         other, beside = self.lane("given-other")
         with mock.patch.object(lanes, "now", lambda: FIXED):
             mine.start(other, "fake", "", "haiku", str(beside), "given-other")
         handoffs = self.handoffs_of(lane)
-        self.assertEqual(self.logged("directories"), [{"how": "new", "folders": [str(handoffs)]},
-                                                      {"how": "new", "folders": [str(self.handoffs_of(other))]}])
+        self.assertEqual(self.logged("directories"),
+                         [{"how": "new", "folders": [str(handoffs), str(self.attachments_of(lane))]},
+                          {"how": "new", "folders": [str(self.handoffs_of(other)), str(self.attachments_of(other))]}])
         # each level for this account alone, and the folder's list of docs made with it
-        for level in (self.folder / "handoffs", handoffs, self.handoffs_of(other)):
+        for level in (self.folder / "handoffs", handoffs, self.handoffs_of(other),
+                      self.folder / "attachments", self.attachments_of(lane), self.attachments_of(other)):
             self.assertEqual(stat.S_IMODE(os.lstat(level).st_mode), 0o700, level)
         moc = handoffs / "handover.md"
         self.assertEqual(stat.S_IMODE(os.lstat(moc).st_mode), 0o600)
@@ -1783,7 +1789,8 @@ class Handoff(unittest.TestCase):
         card = self.next_card(again, lane, folder, "words after the restart")
         self.assertEqual(self.reply_of(card), "ECHO: words after the restart")
         self.assertEqual(self.picked_up(), [("resume", "fake-session-1")])
-        self.assertEqual(self.logged("directories")[2:], [{"how": "resume", "folders": [str(handoffs)]}])
+        self.assertEqual(self.logged("directories")[2:],
+                         [{"how": "resume", "folders": [str(handoffs), str(self.attachments_of(lane))]}])
         self.assertEqual(moc.read_text(), kept)
 
     def test_an_agent_that_offers_no_added_folders_is_given_none_and_starts_no_handoff(self):
@@ -3828,7 +3835,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual([json.loads(line)["cwd"] for line in self.cwds.read_text().splitlines()],
                          [str(folder), str(folder)])
         self.assertEqual([d for d in self.logged("directories") if d["how"] == "new"],
-                         [{"how": "new", "folders": [str(handoffs)]}] * 2)
+                         [{"how": "new", "folders": [str(handoffs), str(self.attachments_of(lane))]}] * 2)
         # its message names the conversation file as it was while it ran, its size, the old conversation and
         # what the old agent said
         seen = self.logged("transcript")
