@@ -155,7 +155,9 @@ class NewProjectReply(unittest.TestCase):
         self.assertEqual((card["replies"], card["olderReplies"], card["agentTs"], card["agent"]), (0, 0, 0, ""))
         self.assertEqual((card["replyKind"], card["state"], card["pending"]), ("", "new", 0))
         saved = self.saved_lane(lane)[0]
-        self.assertEqual((saved["reply"], saved["reply_full"], saved["reply_short"]), (steps, steps, steps))
+        self.assertEqual(saved["reply_full"], steps)
+        self.assertNotIn("reply", saved)
+        self.assertNotIn("reply_short", saved)
         self.assertEqual((saved["full_replies"], saved["seen"], saved["ball"]), (0, 0, "me"))
         # the phone reads the same reply
         with S._lock:

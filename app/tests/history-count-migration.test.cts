@@ -216,8 +216,11 @@ test("a board answered before the count existed is counted once, from its transc
   await writeFile(statePath(), JSON.stringify(before, null, 1));
   // what the counting must not touch: the discussion itself
   const transcriptBefore = await readFile(transcriptPath(), "utf8");
-  const conversationsBefore = before.boxes.map(box =>
-    [box.id, box.title, box.reply_full, box.reply_short, box.replies, box.pending.length]);
+  // the words as the board reads them (_ui_state): the full reply, and the small-card
+  // version, which a card that keeps its reply once leaves out when it is the same
+  const conversation = (box: HistoryCountSavedBox) =>
+    [box.id, box.title, box.reply_full, box.reply_short ?? box.reply_full, box.replies, box.pending.length];
+  const conversationsBefore = before.boxes.map(conversation);
   await startServer();
 
   await agreed(twice, ["First answer."], "a card answered twice");
@@ -236,9 +239,7 @@ test("a board answered before the count existed is counted once, from its transc
   assert.equal(saved.history_counts_version, 1);
   assert.equal(await readFile(transcriptPath(), "utf8"), transcriptBefore,
     "counting the replies wrote something into the transcript");
-  assert.deepEqual(saved.boxes.map(box =>
-    [box.id, box.title, box.reply_full, box.reply_short, box.replies, box.pending.length]),
-  conversationsBefore, "counting the replies changed what the cards say");
+  assert.deepEqual(saved.boxes.map(conversation), conversationsBefore, "counting the replies changed what the cards say");
   const counts = Object.fromEntries(saved.boxes.map(box => [box.id, [box.full_replies, box.reply_kind]]));
   assert.deepEqual(counts[twice], [2, "agent"]);
   assert.deepEqual(counts[noteOnTop], [1, "note"]);

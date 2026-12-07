@@ -144,7 +144,7 @@ test("reply migration distinguishes explicit state and uses one durable transcri
 
   const firstThread = await api("/thread?box=m1&n=30");
   const before: ThreadMessage[] = firstThread.body.messages.slice(0, 5);
-  assert.deepEqual(before.map(message => [message.replyShort, message.replyFull]), [
+  assert.deepEqual(before.map(message => [message.replyShort, message.text]), [
     ["Future compact", "Future full"],
     ["Equal compact one", "Equal full one"],
     ["Equal compact two", "Equal full two"],
@@ -152,9 +152,14 @@ test("reply migration distinguishes explicit state and uses one durable transcri
     ["Malformed compact", "Malformed full"],
   ]);
   const afterBoundary: ThreadMessage[] = firstThread.body.messages.slice(-4);
-  assert.ok(afterBoundary.every(message =>
-    message.replyShort === message.text && message.replyFull === message.text),
-  "a post-boundary row was split by its timestamp");
+  assert.deepEqual(afterBoundary.map(message => message.text), [
+    "Post future\n---\nKept future",
+    "Post equal\n---\nKept equal",
+    "Post missing\n---\nKept missing",
+    "Post malformed\n---\nKept malformed",
+  ], "a post-boundary row was split by its timestamp");
+  assert.ok(afterBoundary.every(message => !("replyShort" in message) && !("replyFull" in message)),
+    "a post-boundary row has no different small-card version and its full words are sent once, as text");
   assert.deepEqual((await api("/thread?box=m1&n=30")).body, firstThread.body,
     "repeated reads changed the compatibility result");
 
@@ -214,7 +219,7 @@ test("new explicit variants keep authored horizontal rules in full text", async 
   const thread = await api("/thread?box=m1&n=10");
   const newest = thread.body.messages.at(-1);
   assert.equal(newest.text, full);
-  assert.equal(newest.replyFull, full);
+  assert.equal("replyFull" in newest, false);
   assert.equal(newest.replyShort, "Compact answer");
 
   result = await api("/reply?box=m1", { method: "POST", body: "A\n---\nB" });
