@@ -317,17 +317,19 @@ KNOWN = {
         # instead of stalling 60 seconds
         "own_floor": GEMINI_FLOOR,
         # the mode: agy's Default, which asks before edits and commands. Its Auto mode is safer-looking than it
-        # is: a command that reaches outside the project's folder is silently skipped, shows no mark, and agy
-        # then says it did it (recorded with agy 1.5.25), while Claude Code's Auto and Codex's Auto review stop
-        # and ask. Which start mode Gemini gets is still open (see the hand-back note of the job that built
-        # this); until then the one that never lies is built. The mode ids are agy's own.
+        # is: its sandbox hides the folders outside the project's, so a command on one of them can do nothing
+        # and still succeed (rm -rf of such a folder exits 0), shows no mark, and agy then says it did it
+        # (recorded with agy 1.5.25), while Claude Code's Auto and Codex's Auto review stop and ask. Which start
+        # mode Gemini gets is still open; until it is settled, the one that never lies is built. The mode ids
+        # are agy's own.
         "mode": "default",
         "manual_mode": "default",
         # agy answers session/set_mode with nothing and sends its mode update after, so the mode is read back from
         # its mode option, which answers with the mode it holds (the recording)
         "mode_by": "option",
-        # Facilitator's xhigh is agy's xhigh, which agy's picker names "Extra". agy has no Max: a session that
-        # is asked for max is set to agy's highest, xhigh (Lanes._set_up reads effort_as)
+        # Facilitator's xhigh is agy's xhigh, which agy's picker names "Extra". agy 1.5.25 offered no Max (Google's
+        # ACP page lists one, so a later agy or model may): a session asked for max while agy offers none is set to
+        # agy's highest, xhigh, and to max once agy offers it (Lanes._set_up reads effort_as)
         "effort": "xhigh",
         "effort_as": {"max": "xhigh"},
         # a prompt sent while a turn runs ends that turn at once, and the work goes on under the new prompt

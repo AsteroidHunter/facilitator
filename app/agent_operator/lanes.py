@@ -2621,7 +2621,8 @@ class Orchestrator:
         mode = self._mode(entry, was)
         offered = self.client.offers("thought_level")
         if effort is not None and effort not in offered and (entry.get("effort_as") or {}).get(effort) in offered:
-            # an agent that has no such level and says which of its own stands in for it (agy has no max: xhigh)
+            # an agent that offers no such level and says which of its own stands in for it (agy 1.5.25 offered
+            # no max: xhigh)
             stood = entry["effort_as"][effort]
             self.owner.note("the agent offers no %s effort, so it is set to %s (lane %s)" % (effort, stood, self.lane))
             effort = stood
