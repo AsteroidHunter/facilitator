@@ -922,6 +922,8 @@ interface SentAttachmentsTrayItem {
   veil: SentAttachmentsElement;
   arc: SentAttachmentsElement;
   still?: SentAttachmentsStill;
+  // the draw record trayAdd starts for it (mediaMake); the tests only hand it on and ask if it is there
+  rec?: object;
 }
 
 // ---- sent-box-scroll-motion.test.cts -----------------------------------------------
