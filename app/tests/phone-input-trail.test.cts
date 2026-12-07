@@ -370,3 +370,108 @@ print("trail written; other words, fields and shapes refused")
     assert.match(stdout, /refused/);
   } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
 });
+
+// ---- the draw records of a picked photo or video (card-logic.js mediaTrail) ----------------
+// entries of kind media: types, sizes, durations and times only, never a name. The trail adds who
+// the phone is (its software and whether the page is the installed app) once, ahead of the first
+const MEDIA_SAMPLE = [
+  { w: "pick", id: 1, t: "video", b: 5587872 },
+  { w: "meta", id: 1, ms: 420, d: 7250 },
+  { w: "draw", id: 1, ms: 1630, how: "loadeddata" },
+  { w: "press", id: 1, ms: 2100, drew: true, kept: true, rs: 2 },
+  { w: "keep", id: 1, ms: 1700, ok: true, p: false },
+  { w: "keep", id: 2, ms: 900, ok: false, p: true, why: "decode" },
+  { w: "err", id: 3, ms: 50, code: 4 },
+  { w: "bnew", id: 4, open: true, poster: false },
+  { w: "bmeta", id: 4, ms: 800, d: 7250 },
+  { w: "bdraw", id: 4, ms: 3300, how: "rvfc" },
+  { w: "brs", id: 4, sec: "10", rs: 4 },
+  { w: "berr", id: 4, ms: 10 },
+];
+test("media entries are kept with the phone's software and whether the page is the installed app, and anything off-shape is dropped", async () => {
+  const w = phone();
+  const win = w.win as { navigator: Record<string, unknown> };
+  Object.assign(win.navigator, { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1", standalone: true });
+  for (const entry of MEDIA_SAMPLE) w.trail.media(entry);
+  const bad: Record<string, unknown>[] = [
+    { w: "pick", id: 1, t: "document", b: 5 },
+    { w: "pick", id: "1", t: "video", b: 5 }, { w: "pick", id: 1, t: "video" }, { w: "nope" }, {},
+    { w: "keep", id: 1, ms: 5, ok: false, p: true }, { w: "keep", id: 1, ms: 5, ok: true, p: true, why: "size" },
+    { w: "draw", id: 1, ms: 5, how: "clip.mov" }, { w: "brs", id: 1, sec: "2", rs: 1 },
+  ];
+  for (const entry of bad) w.trail.media(entry);
+  // a field outside the entry's shape is left behind, a name above all
+  w.trail.media({ w: "pick", id: 6, t: "video", b: 5, name: "clip.mov", text: "words" });
+  await w.to(MINUTE + 200);
+  const [r] = w.posts();
+  const media = r.events.filter(e => e.e === "media");
+  assert.equal(media.length, MEDIA_SAMPLE.length + 2, "the bad ones were kept, or the phone's software was not added once");
+  assert.deepEqual(media.at(-1), { at: media.at(-1)!.at, e: "media", w: "pick", id: 6, t: "video", b: 5 });
+  assert.deepEqual(media[0], { at: media[0].at, e: "media", w: "env", os: "18_6", saf: "27.2", app: true });
+  assert.deepEqual(media.slice(1, -1).map(({ at, ...rest }) => rest), MEDIA_SAMPLE.map(e => ({ e: "media", ...e })));
+  // a number past its bound is cut to it
+  w.trail.media({ w: "pick", id: 5, t: "image", b: 1e15 });
+  await w.to(2 * MINUTE + 400);
+  const last = w.posts().at(-1)!.events.find(e => e.e === "media")!;
+  assert.equal(last.b, 10000000000);
+  assert.ok(!JSON.stringify(w.posts()).match(/clip\.mov|\.jpg|uploads/));
+});
+test("with the trail off nothing is kept of the media", async () => {
+  const w = phone({ on: false });
+  for (const entry of MEDIA_SAMPLE) w.trail.media(entry);
+  await w.to(MINUTE + 200);
+  assert.equal(w.posts().length, 0);
+});
+test("the server writes media entries to the client log and refuses an entry with another field, word or value", async () => {
+  const w = phone();
+  for (const entry of MEDIA_SAMPLE) w.trail.media(entry);
+  w.f.hidden(true);
+  const batches = await beaconed(w);
+  assert.equal(batches.length, 1);
+  const { appFolder, copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+  const dir = appFolder("facilitator-media-trail-");
+  try {
+    await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));
+    copyBridgeFiles(dir);
+    await writeFile(path.join(dir, "batch.json"), JSON.stringify(batches[0]));
+    const { stdout } = await promisify(execFile)(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
+import copy, json
+from pathlib import Path
+import server as s
+batch = json.loads(Path("batch.json").read_text())
+r = batch["reports"][0]
+assert [e["w"] for e in r["events"] if e["e"] == "media"] == ["env", "pick", "meta", "draw", "press", "keep", "keep", "err", "bnew", "bmeta", "bdraw", "brs", "berr"], r["events"]
+post = lambda b: s._post_clientlog(s.Query(), json.dumps(b).encode())
+assert post(batch) == (200, {"ok": True, "written": 1, "dropped": 0})
+lines = [json.loads(line) for p in sorted(s.LOG_DIR.glob("client-*.jsonl")) for line in p.read_text().splitlines()]
+assert len(lines) == 1 and lines[0]["kind"] == "inputtrail" and lines[0]["events"] == r["events"], lines
+def edit(w, fn):
+    bad = copy.deepcopy(r)
+    fn(next(e for e in bad["events"] if e.get("w") == w))
+    return bad
+refused = [
+    edit("pick", lambda e: e.update(name="clip.mov")), edit("pick", lambda e: e.update(t="document")),
+    edit("pick", lambda e: e.update(b=-1)), edit("pick", lambda e: e.update(b=10000000001)), edit("pick", lambda e: e.update(id="1")),
+    edit("pick", lambda e: e.update(id=True)), edit("pick", lambda e: e.pop("t")), edit("pick", lambda e: e.update(w="other")),
+    edit("meta", lambda e: e.update(d=1.5)), edit("meta", lambda e: e.update(ms=3600001)),
+    edit("draw", lambda e: e.update(how="clip.mov")), edit("draw", lambda e: e.pop("how")),
+    edit("press", lambda e: e.update(drew="yes")), edit("press", lambda e: e.update(rs=5)), edit("press", lambda e: e.pop("kept")),
+    edit("env", lambda e: e.update(os="18 6")), edit("env", lambda e: e.update(saf="x" * 13)), edit("env", lambda e: e.update(app=1)),
+    edit("err", lambda e: e.update(code=10)), edit("brs", lambda e: e.update(sec="2")), edit("brs", lambda e: e.update(sec=10)),
+    edit("bnew", lambda e: e.update(poster=None)),
+]
+# a keep says why exactly when it did not make the picture
+bad = copy.deepcopy(r)
+[e.update(ok=True) for e in bad["events"] if e.get("w") == "keep" and not e["ok"]]
+refused.append(bad)
+bad = copy.deepcopy(r)
+[e.update(why="size") for e in bad["events"] if e.get("w") == "keep" and e["ok"]]
+refused.append(bad)
+for bad in refused:
+    assert not s._trail_valid("phone", bad), bad
+    assert post({**batch, "reports": [bad]}) == (400, {"error": "bad input trail"}), bad
+print("media written; others refused")
+`], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
+    assert.match(stdout, /refused/);
+  } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
+});

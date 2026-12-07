@@ -1223,6 +1223,9 @@
   //          [ms since the close, height] each time it changed, and the last
   //   row    the bottom row of buttons hiding, showing or held for other
   //          reasons, with what holds it (why), as m.html's syncDock says
+  //   media  how a picked photo or video draws, and the sent bubble's player
+  //          (card-logic.js mediaTrail): fixed words and bounded numbers only
+  //          (see MEDIA_SHAPE), never a name or any content
   // A place is reply (the reply box), field (anything else on the board that
   // holds the keys), frame (a box page), body or none. No text, no field's
   // contents and no pasted words are ever read.
@@ -1337,6 +1340,76 @@
       if (why) entry.why = why;
       add(entry);
     }
+    // media entries: the draw records of a picked file's square and of the sent
+    // bubble's player (card-logic.js mediaTrail). Each field is a fixed word, a
+    // boolean or a bounded number, and an entry with a field outside its shape
+    // is dropped here: the board refuses a whole batch for one such entry, and a
+    // board that refuses the kind is not sent to again on this page load
+    const MEDIA_WORDS: Record<string, string[]> = { t: ["video", "image"], how: ["loadeddata", "rvfc", "load"], why: ["size", "draw", "blob", "decode"], sec: ["1", "3", "10"] };
+    const MEDIA_MAX: Record<string, number> = { id: 1000000000, b: 10000000000, d: 100000000, ms: 3600000, code: 9, rs: 4 };
+    const MEDIA_BOOLS = ["drew", "kept", "p", "ok", "poster", "open", "app"];
+    const MEDIA_SHAPE: Record<string, [string[], string[]]> = {
+      env: [["os", "saf", "app"], []],
+      pick: [["id", "t", "b"], []],
+      meta: [["id", "ms"], ["d"]],
+      draw: [["id", "ms", "how"], []],
+      err: [["id", "ms"], ["code"]],
+      press: [["id", "ms", "drew", "kept"], ["rs"]],
+      keep: [["id", "ms", "ok", "p"], ["why"]],
+      bnew: [["id", "open", "poster"], []],
+      bmeta: [["id", "ms"], ["d"]],
+      bdraw: [["id", "ms", "how"], []],
+      berr: [["id", "ms"], ["code"]],
+      brs: [["id", "sec", "rs"], []],
+    };
+    let mediaEnv = false;
+    function mediaField(name: string, value: unknown): number | boolean | string | undefined {
+      if (name in MEDIA_MAX) return typeof value === "number" && isFinite(value) ? cap(value, MEDIA_MAX[name]) : undefined;
+      if (MEDIA_BOOLS.includes(name)) return typeof value === "boolean" ? value : undefined;
+      if (name in MEDIA_WORDS) return typeof value === "string" && MEDIA_WORDS[name].includes(value) ? value : undefined;
+      if (name === "os" || name === "saf") return typeof value === "string" && /^[0-9_.]{1,12}$/.test(value) ? value : undefined;
+      return undefined;
+    }
+    function mediaEntry(raw: Record<string, unknown>): TrailInput | null {
+      const shape = typeof raw.w === "string" ? MEDIA_SHAPE[raw.w] : undefined;
+      if (!shape) return null;
+      const entry: Record<string, unknown> = { e: "media", w: raw.w };
+      for (const name of shape[0]) {
+        const v = mediaField(name, raw[name]);
+        if (v === undefined) return null;
+        entry[name] = v;
+      }
+      for (const name of shape[1]) {
+        if (raw[name] === undefined) continue;
+        const v = mediaField(name, raw[name]);
+        if (v === undefined) return null;
+        entry[name] = v;
+      }
+      if (raw.w === "keep" && (entry.ok === true) !== (entry.why === undefined)) return null;
+      return entry as unknown as TrailInput;
+    }
+    // the phone's software and whether this page is the installed app, once, ahead of the first media entry
+    function mediaWho(): TrailInput | null {
+      let agent = "", installed = false;
+      try { agent = String(navigator.userAgent || ""); } catch (_) {}
+      try {
+        installed = (navigator as unknown as { standalone?: boolean }).standalone === true ||
+          (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+      } catch (_) {}
+      const os = /OS (\d+(?:_\d+){0,2})/.exec(agent), saf = /Version\/(\d+(?:\.\d+){0,2})/.exec(agent);
+      return mediaEntry({ w: "env", os: os ? os[1] : "0", saf: saf ? saf[1] : "0", app: installed });
+    }
+    function media(raw: Record<string, unknown>) {
+      if (!enabled || refused) return;
+      const entry = mediaEntry(raw);
+      if (!entry) return;
+      if (!mediaEnv) {
+        mediaEnv = true;
+        const who = mediaWho();
+        if (who) add(who);
+      }
+      add(entry);
+    }
     function permit() {
       const now = performance.now();
       sends = sends.filter(t => now - t < 60000);
@@ -1413,7 +1486,7 @@
       era++;
       clearTimeout(timer); timer = null;
       if (watch) { clearTimeout(watch.timer); try { window.visualViewport?.removeEventListener("resize", watch.read); } catch (_) {} }
-      watch = null; pending = []; lost = 0; rowWhy = "";
+      watch = null; pending = []; lost = 0; rowWhy = ""; mediaEnv = false;
       stopReturns();
     }
     const quiet: <E extends Event>(fn: (e: E) => void) => (e: E) => void = fn => function (this: unknown) { try { fn.apply(this, arguments as never); } catch (_) {} };
@@ -1553,6 +1626,7 @@
       }),
       closed: safely(closed),
       row: safely(row),
+      media: safely(media),
       // a key typed in a box page, which the board never hears: its kind and
       // modifier keys as the page said them (MagicBox.pageDoc)
       frameKey: safely((kind: string, mods?: string) => {

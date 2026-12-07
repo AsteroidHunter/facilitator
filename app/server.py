@@ -1937,7 +1937,9 @@ Endpoints:
                                place that held the keys, focus moving, the
                                app's own focus, the keyboard's height for 3 s
                                after each close and the bottom row hiding and
-                               showing with why, at most 128 entries each at
+                               showing with why, how a picked photo or video
+                               draws and its sent bubble's player draws (types,
+                               sizes, durations and times only), at most 128 entries each at
                                ms after its start, sent at most once a minute
                                on screen and once when the app is put away.
                                An appreturn (phone only, developer mode) is
@@ -3630,7 +3632,22 @@ TRAIL_ROW_WHY = ("keyboard", "settle", "touch", "field")
 # each event's fields, those it must have and those it may have
 TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at", "e", "to"}, set()),
                "blur": ({"at", "e", "from"}, set()), "app": ({"at", "e", "s"}, set()),
-               "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"})}
+               "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"}),
+               "media": ({"at", "e", "w"}, {"os", "saf", "app", "id", "t", "b", "ms", "d", "how", "code", "drew",
+                                            "kept", "rs", "p", "ok", "why", "poster", "open", "sec"})}
+# a media entry (how a picked photo or video draws, and the sent bubble's player):
+# per kind of entry (w) the fields it must have and those it may, each a boolean,
+# a word or a bounded number, never a name or any content
+TRAIL_MEDIA = {"env": ({"os", "saf", "app"}, set()), "pick": ({"id", "t", "b"}, set()),
+               "meta": ({"id", "ms"}, {"d"}), "draw": ({"id", "ms", "how"}, set()),
+               "err": ({"id", "ms"}, {"code"}), "press": ({"id", "ms", "drew", "kept"}, {"rs"}),
+               "keep": ({"id", "ms", "ok", "p"}, {"why"}), "bnew": ({"id", "open", "poster"}, set()),
+               "bmeta": ({"id", "ms"}, {"d"}), "bdraw": ({"id", "ms", "how"}, set()),
+               "berr": ({"id", "ms"}, {"code"}), "brs": ({"id", "sec", "rs"}, set())}
+TRAIL_MEDIA_WORDS = {"t": ("video", "image"), "how": ("loadeddata", "rvfc", "load"),
+                     "why": ("size", "draw", "blob", "decode"), "sec": ("1", "3", "10")}
+TRAIL_MEDIA_MAX = {"id": 1000000000, "b": 10000000000, "d": 100000000, "ms": 3600000, "code": 9, "rs": 4}
+TRAIL_MEDIA_BOOLS = ("drew", "kept", "p", "ok", "poster", "open", "app")
 TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held")}
 
 
@@ -3640,6 +3657,31 @@ def _trail_words(value, words) -> bool:
         return False
     parts = value.split("+")
     return all(p in words for p in parts) and [words.index(p) for p in parts] == sorted({words.index(p) for p in parts})
+
+
+def _trail_media_valid(entry: dict) -> bool:
+    """A media entry: a known kind with its own fields, every value of its fixed shape."""
+    shape = TRAIL_MEDIA.get(entry["w"]) if isinstance(entry["w"], str) else None
+    if shape is None:
+        return False
+    must, may = shape
+    fields = set(entry) - {"at", "e", "w"}
+    if not must <= fields <= must | may:
+        return False
+    for name in fields:
+        value = entry[name]
+        if name in TRAIL_MEDIA_MAX:
+            if not _incident_integer(value, 0, TRAIL_MEDIA_MAX[name]):
+                return False
+        elif name in TRAIL_MEDIA_BOOLS:
+            if type(value) is not bool:
+                return False
+        elif name in TRAIL_MEDIA_WORDS:
+            if value not in TRAIL_MEDIA_WORDS[name]:
+                return False
+        elif not isinstance(value, str) or not re.fullmatch(r"[0-9_.]{1,12}", value):   # os, saf
+            return False
+    return entry["w"] != "keep" or (entry["ok"] is True) == ("why" not in entry)
 
 
 def _trail_valid(page: str, report: dict) -> bool:
@@ -3669,6 +3711,9 @@ def _trail_valid(page: str, report: dict) -> bool:
                 return False
         elif kind == "focus" or kind == "blur":
             if entry["to" if kind == "focus" else "from"] not in TRAIL_PLACES:
+                return False
+        elif kind == "media":
+            if not _trail_media_valid(entry):
                 return False
         elif kind == "kb":
             h = entry["h"]

@@ -4644,6 +4644,43 @@ function traySize(bytes: number){
   return bytes < 1e6 ? Math.max(bytes ? 1 : 0, Math.round(bytes / 1e3)) + " KB" : (bytes / 1e6).toFixed(1) + " MB";
 }
 
+// the draw records (card-report.js inputTrail, media), which the phone's input trail
+// keeps in developer mode and the board's client log takes by itself: for each photo or
+// video picked, when its square got its metadata, drew its first frame or failed, whether it
+// had drawn when the send was pressed, whether the kept picture was made (or which step
+// stopped it), and for each player a sent bubble makes, when it knew its file, drew its first
+// frame and what it held after 1, 3 and 10 s. types, sizes, durations and times only, never
+// a name; it changes nothing on screen and does nothing where the page keeps no trail
+let MEDIA_ID = 0;
+function mediaTrail(entry: Record<string, unknown>){
+  try { if (typeof inputTrail !== "undefined" && inputTrail) inputTrail.media(entry); } catch (e) {}
+}
+function mediaNow(){ return typeof performance !== "undefined" ? performance.now() : Date.now(); }
+function mediaMs(since: number){ return Math.round(mediaNow() - since); }
+function mediaMake(kind: string, size: number){
+  const rec: DrawRec = { id: ++MEDIA_ID, t0: mediaNow(), drew: false, pressed: false };
+  mediaTrail({ w: "pick", id: rec.id, t: kind === "video" ? "video" : "image", b: size });
+  return rec;
+}
+// a player's first frame and its readyState after 1, 3 and 10 s are read from outside, with
+// listeners that only record
+function mediaPlayer(video: HTMLVideoElement, rec: DrawRec, names: { meta: string; draw: string; err: string }, seen: Record<string, unknown>){
+  const at = () => mediaMs(rec.t0);
+  video.addEventListener("loadedmetadata", () => {
+    const d = isFinite(video.duration) ? Math.round(video.duration * 1000) : undefined;
+    mediaTrail({ w: names.meta, ...seen, ms: at(), ...(d === undefined ? {} : { d }) });
+  }, { once: true });
+  // loadeddata and the first presented frame are each said once, so which of them a phone gives is seen
+  const drawn = new Set<string>();
+  const draw = (how: string) => { if (drawn.has(how)) return; drawn.add(how); rec.drew = true; mediaTrail({ w: names.draw, ...seen, ms: at(), how }); };
+  video.addEventListener("loadeddata", () => draw("loadeddata"), { once: true });
+  try {
+    const frames = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
+    if (typeof frames.requestVideoFrameCallback === "function") frames.requestVideoFrameCallback(() => draw("rvfc"));
+  } catch (e) {}
+  video.addEventListener("error", () => mediaTrail({ w: names.err, ...seen, ms: at(), ...(video.error ? { code: video.error.code } : {}) }), { once: true });
+}
+
 function trayAdd(id: string, files: File[] | FileList){
   const el = els[id];
   if (!el || !files.length) return;
@@ -4657,6 +4694,7 @@ function trayAdd(id: string, files: File[] | FileList){
       total: file.size, sent: 0, tries: 0, measured: false, urls: [], owner: trayOwner(el),
       state: info.error ? "refused" : "queued" };
     el.trayItems!.push(it);
+    if (!info.error && (it.kind === "image" || it.kind === "video")) it.rec = mediaMake(it.kind, file.size);
     traySquare(el, it);
     it.sq!.animate([{ opacity: 0, transform: "translateX(-" + TRAY_SLIDE_PX + "px)" },
                    { opacity: 1, transform: "none" }], trayBeat());
@@ -4778,7 +4816,12 @@ async function trayPreview(it: TrayItem){
     it.urls.push(url);
     pic = new Image();
     pic.alt = "";
-    pic.onload = () => { it.sq!.classList.add("drawn"); trayStill(it); };
+    pic.onload = () => {
+      it.sq!.classList.add("drawn");
+      if (it.rec){ it.rec.drew = true; mediaTrail({ w: "draw", id: it.rec.id, ms: mediaMs(it.rec.t0), how: "load" }); }
+      trayStill(it);
+    };
+    pic.onerror = () => { if (it.rec) mediaTrail({ w: "err", id: it.rec.id, ms: mediaMs(it.rec.t0) }); };
     pic.src = url;
   } else {
     const url = URL.createObjectURL(it.file!);
@@ -4786,6 +4829,10 @@ async function trayPreview(it: TrayItem){
     pic = document.createElement("video");
     pic.muted = true; pic.playsInline = true; pic.preload = "metadata";
     pic.addEventListener("loadeddata", () => { it.sq!.classList.add("drawn"); trayStill(it, pic as HTMLVideoElement); }, { once: true });
+    if (it.rec){
+      it.rec.pic = pic as HTMLVideoElement;
+      mediaPlayer(pic as HTMLVideoElement, it.rec, { meta: "meta", draw: "draw", err: "err" }, { id: it.rec.id });
+    }
     pic.src = url + "#t=" + TRAY_STILL_AT;
   }
   pic.className = "tsqpic";
@@ -4806,20 +4853,25 @@ const TRAY_STILL_PX = 960;            // sharp at 3x in the widest bubble
 function trayStill(it: TrayItem, video?: HTMLVideoElement){
   if (!video){ trayKeep(it, URL.createObjectURL(it.file!)); return; }
   const width = video.videoWidth, height = video.videoHeight;
-  if (!width || !height) return;
+  if (!width || !height){ mediaKept(it, "size"); return; }
   const k = Math.min(1, TRAY_STILL_PX / width);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(width * k); canvas.height = Math.round(height * k);
   try { canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height); }
-  catch (e) { return; }   // this engine cannot draw this player: the bubble waits for the board
-  canvas.toBlob(blob => { if (blob) trayKeep(it, URL.createObjectURL(blob), width, height); }, "image/jpeg", .85);
+  catch (e) { mediaKept(it, "draw"); return; }   // this engine cannot draw this player: the bubble waits for the board
+  canvas.toBlob(blob => { if (blob) trayKeep(it, URL.createObjectURL(blob), width, height); else mediaKept(it, "blob"); }, "image/jpeg", .85);
+}
+// the kept picture's end for the records: made (no step), or the step that stopped it
+function mediaKept(it: TrayItem, why?: string){
+  if (it.rec) mediaTrail({ w: "keep", id: it.rec.id, ms: mediaMs(it.rec.t0), ok: !why, p: it.rec.pressed, ...(why ? { why } : {}) });
 }
 function trayKeep(it: TrayItem, url: string, width?: number, height?: number){
   const img = new Image();
   img.src = url;
   const keep = () => {
     // an engine that cannot draw the file: the bubble waits for the board's copy
-    if (!img.naturalWidth){ URL.revokeObjectURL(url); return; }
+    if (!img.naturalWidth){ URL.revokeObjectURL(url); mediaKept(it, "decode"); return; }
+    mediaKept(it);
     it.still = { url, width: width || img.naturalWidth, height: height || img.naturalHeight, img };
     sentStillFor(it);
     // a file that has left the tray with its send shows the picture in its square under the words
@@ -5129,6 +5181,7 @@ function trayTake(el: CardParts){
   if (!going.length) return;
   for (const it of going) trayForget(it);
   el.trayItems = el.trayItems!.filter(it => it.state !== "done");
+  for (const it of going) mediaPressed(it);
   trayLeave(el, going);
   trayDraw(el);
 }
@@ -5381,9 +5434,19 @@ function outboxLost(op: string, box: string, typed: string){
 }
 // the files leave the tray with the press, as they do with any send, and are not
 // let go: the squares shrink away and the uploads go on under the record
+// the send was pressed with this file: had its square drawn, how far its player had got,
+// and did it have its kept picture
+function mediaPressed(it: TrayItem){
+  const rec = it.rec;
+  if (!rec || rec.pressed) return;
+  rec.pressed = true;
+  mediaTrail({ w: "press", id: rec.id, ms: mediaMs(rec.t0), drew: rec.drew, kept: !!it.still,
+    ...(rec.pic ? { rs: rec.pic.readyState } : {}) });
+}
 function trayHandOff(el: CardParts, items: TrayItem[]){
   if (!items.length) return;
   el.trayItems = el.trayItems!.filter(it => !items.includes(it));
+  for (const it of items) mediaPressed(it);
   trayLeave(el, items);
   trayDraw(el);
   el.tick!();
@@ -6523,11 +6586,33 @@ function sentPicture(url: string){
   try { name = decodeURIComponent(file); } catch (e) {}
   return CardMarkdown.attachmentInfo(name)?.kind === "image";
 }
+// each player a sent bubble makes, the bubble opened included, is recorded once: whether it
+// had a kept picture as its poster, when it knew its file and drew its first frame, and its
+// readyState after 1, 3 and 10 s
+const MEDIA_SEEN = new WeakSet<Element>();
+function mediaBubble(video: HTMLVideoElement){
+  if (MEDIA_SEEN.has(video)) return;
+  MEDIA_SEEN.add(video);
+  try {
+    const rec: DrawRec = { id: ++MEDIA_ID, t0: mediaNow(), drew: false, pressed: false };
+    // a row is drawn before it is stood in its panel, so where it stands (and whether that
+    // bubble is open) is read once the task that drew it has ended
+    const poster = !!video.getAttribute("poster");
+    Promise.resolve().then(() => {
+      const panel = video.closest(".answered");
+      mediaTrail({ w: "bnew", id: rec.id, open: !!panel && panel.classList.contains("open"), poster });
+    });
+    mediaPlayer(video, rec, { meta: "bmeta", draw: "bdraw", err: "berr" }, { id: rec.id });
+    for (const sec of [1, 3, 10])
+      setTimeout(() => mediaTrail({ w: "brs", id: rec.id, sec: String(sec), rs: video.readyState }), sec * 1000);
+  } catch (e) {}
+}
 function sentStills(msg: Element){
   for (const node of msg.querySelectorAll<HTMLElement & Partial<HTMLVideoElement>>("video[src], img[src]")){
     const still = SENT_STILLS.get(node.getAttribute("src")!);
-    if (still){ sentWear(node, still); continue; }
+    if (still){ sentWear(node, still); if (node.tagName === "VIDEO") mediaBubble(node as HTMLVideoElement); continue; }
     if (node.tagName !== "VIDEO") continue;
+    mediaBubble(node as HTMLVideoElement);
     node.addEventListener("loadedmetadata", () => {
       if (node.readyState! < 2 && !node.currentTime && !node.getAttribute("poster")) node.currentTime = TRAY_STILL_AT;
     }, { once: true });
