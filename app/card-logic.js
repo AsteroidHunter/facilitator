@@ -356,25 +356,32 @@ let cardLinkCards = null;
 
 // where a [[ is being written at the caret: the words typed after it, where they start, and
 // where the pick would end, which is past a title already closed after the caret so a pick
-// made inside [[Title]] takes the whole of it. null when the caret is not inside brackets
+// made inside [[Title]] takes the whole of it, or, when the closed words have a bar, up to it
+// ([[Title|short words]], a backslash before the bar kept), so a pick writes the title and keeps
+// the short words (words: true says so; a bar after the closing brackets is no short words).
+// null when the caret is not inside brackets, or is past a bar, where short words are being
+// typed and no title is looked for
 function cardLinkQuery(text, caret){
   const before = text.slice(0, caret), open = before.lastIndexOf("[[");
   if (open < 0 || before[open - 1] === "\\") return null;
   const typed = before.slice(open + 2);
-  if (/[\[\]\n]/.test(typed)) return null;
+  if (/[\[\]\n|]/.test(typed)) return null;
   const closed = /^[^\[\]\n]*\]\]/.exec(text.slice(caret));
-  return { from: open + 2, to: caret + (closed ? closed[0].length : 0), query: typed };
+  let end = closed ? closed[0].length : 0;
+  const bar = closed ? closed[0].indexOf("|") : -1;
+  if (bar >= 0) end = bar > 0 && closed[0][bar - 1] === "\\" ? bar - 1 : bar;
+  return { from: open + 2, to: caret + end, query: typed, ...(bar >= 0 ? { words: true } : {}) };
 }
 // the titles that hold what was typed, best first: those that begin with it, then those with a
 // word that does, then the rest; the lane of the card being written on before the others, and
 // the card changed last before the rest. a card is never offered to itself, nor one the board
-// has not named, nor a title that cannot be written between the brackets, and two cards with
+// has not named, nor a title that cannot be written between the brackets (a bracket or a bar), and two cards with
 // one title are one row, the first of them as the board would name it
 function cardLinkMatches(cards, query, selfId, lane){
   const wanted = query.toLowerCase(), found = [];
   for (const card of cards){
     const title = card.title || "";
-    if (!title || title === "…" || card.id === selfId || /[\[\]\n]/.test(title)) continue;
+    if (!title || title === "…" || card.id === selfId || /[\[\]\n|]/.test(title)) continue;
     const at = title.toLowerCase().indexOf(wanted);
     if (at < 0) continue;
     found.push({ id: card.id, title, rank: at === 0 ? 0 : /[\s\p{P}]/u.test(title[at - 1]) ? 1 : 2,
@@ -547,7 +554,8 @@ function cardLinkChoose(at){
   if (!shown || !row) return;
   const where = cardLinkQuery(shown.ta.value, shown.ta.selectionStart);
   cardLinkClose();
-  if (where) cardLinkWrite(shown.ta, where.from, where.to, row.title + "]]");
+  // a pick that stops at a bar writes the title alone: the short words and the closing brackets stay
+  if (where) cardLinkWrite(shown.ta, where.from, where.to, where.words ? row.title : row.title + "]]");
 }
 // a card's typing row asks for the list. id is the card the row is on, for the list to leave
 // out and to put its own lane first
@@ -8469,7 +8477,10 @@ function cardIdForTitle(title, lane, across){
 // message says it is a link
 function sentNewMarks(text){
   const marked = new Set();
-  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*\[\[([^\[\]\n]+)\]\]/giu)) marked.add(found[2]);
+  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*\[\[([^\[\]\n]+)\]\]/giu)){
+    const title = CardMarkdown.cardLinkParts(found[2])?.title;
+    if (title) marked.add(title);
+  }
   return marked;
 }
 // the cards a page's own send names, before the board has saved it, as the board will find
