@@ -1216,7 +1216,15 @@
      its layout but gives up its fill and outline, exposing paper between the
      two independently clipped cards. Their borders replace the pane's border
      without changing the content's resting dimensions. the pull out is the
-     pane's edge as drawn, so each card's edge lands on the pane's own. */
+     pane's edge as drawn, so each card's edge lands on the pane's own.
+     the glide after the finger lifts eases the two numbers the drag writes,
+     not the transform made of them: a transform transition is one the
+     iPhone's WebKit runs on its own, and while it ran the card left out
+     Delivered under the newest bubble, which came back as the card landed.
+     eased this way the page draws each frame of the glide as it draws the
+     drag's, where the word was always drawn */
+  @property --card-swipe-x{syntax:"<length>"; inherits:false; initial-value:0px}
+  @property --card-swipe-z{syntax:"<number>"; inherits:false; initial-value:1}
   main.cardswiping{background:transparent; border-color:transparent; box-shadow:none; overflow:visible}
   .box.cardswipe{
     display:flex; position:absolute; inset:calc(-1 * var(--edge-drawn)); z-index:2;
@@ -1224,7 +1232,7 @@
     box-shadow:var(--sheet);
     overflow:hidden; --replyfade:calc(22 * var(--u)); --replyair:calc(3.5 * var(--u)); --boxleft:calc(var(--pad-x)*2/3);
     transform:translate3d(var(--card-swipe-x, 0px), 0, 0) scale(var(--card-swipe-z, 1));
-    transform-origin:50% 50%; transition:transform .24s cubic-bezier(.22,.72,.2,1);
+    transform-origin:50% 50%; transition:--card-swipe-x .24s cubic-bezier(.22,.72,.2,1), --card-swipe-z .24s cubic-bezier(.22,.72,.2,1);
     will-change:transform; pointer-events:none;
   }
   .box.cardswipe-in{z-index:3}
