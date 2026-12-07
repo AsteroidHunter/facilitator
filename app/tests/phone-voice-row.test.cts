@@ -105,10 +105,12 @@ function dock({ speech = true, kb = false } = {}) {
     } },
     addEventListener() {}, offsetHeight: 56, style: { setProperty() {} },
   };
+  // the row's bed, the row with its room over and under it, whose height the row's rise is measured by
+  const dockBed = { offsetHeight: 55 };
   const ctx = vm.createContext({
     performance: { now: clock.now }, setTimeout: clock.set, clearTimeout: clock.clear,
     document: {
-      getElementById: (id: string) => (id === "dock" ? dockEl : null),
+      getElementById: (id: string) => (id === "dock" ? dockEl : id === "dockbed" ? dockBed : null),
       addEventListener: (type: string, fn: (e: object) => void) => (listeners[type] ||= []).push(fn),
       hasFocus: () => true,
       get activeElement() { return state.focus; },
