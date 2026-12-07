@@ -205,3 +205,22 @@ test("a line right after a list is a paragraph of its own unless it is indented 
   assert.equal(markdown.render("> - a\nlazy"), "<blockquote><ul><li>a</li></ul></blockquote><p>lazy</p>");
   assert.equal(markdown.render("- a\nlazy\n- b"), "<ul><li>a</li></ul><p>lazy</p><ul><li>b</li></ul>");
 });
+
+// ---- guards for the words between [[ ]] (a card link's own words) ---------------------------
+
+test("a table row with a bare bar outside brackets splits the cell, whatever else it holds", () => {
+  const cells = (row: string, refs: Record<string, string> | null = { A: "m1" }) =>
+    ((markdown.render("| h1 | h2 | h3 |\n| --- | --- | --- |\n" + row, refs).match(/<td>/g)) || []).length;
+  assert.equal(cells("| [[A]] | b | c |"), 3, "a link with no bar leaves the cells as they are");
+  assert.equal(cells("| x | y | z |"), 3);
+  assert.equal(cells("| [[A | b | c |"), 3, "an unclosed [[ does not hold the bar");
+  assert.equal(cells("| `[[A` | b | c |"), 3);
+  assert.equal(cells("| a \\| b | c |"), 2, "an escaped bar outside brackets stays in its cell");
+  assert.equal(cells("| `x|y` | c |"), 2, "a bar in a code span does not split");
+  assert.equal(cells("| \\[[A]] | b | c |"), 3);
+});
+
+test("a web link stays a web link next to a card link on the same line", () => {
+  assert.equal(markdown.render("[[A]] and [words](https://example.com)", { A: "m1" }),
+    '<p><span class="cardlink" role="link" data-card="m1">A</span> and <a href="https://example.com/" target="_blank" rel="noopener">words</a></p>');
+});
