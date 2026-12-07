@@ -5055,6 +5055,9 @@ function openCardLink(id: string){
   const b = lastState?.boxes.find(x => x.id === id);
   if (!b || !validProjects.has(b.project!) || (macHost && parent.macPhoneProject && b.project !== parent.macPhoneProject)) return false;
   if (homeOpen) setHome(false);
+  // a project not trusted in this page yet (a server's, on every load) asks its folder question
+  // before the tab opens; the card opens when it is answered (true: it is on its way), not just the project's own
+  if (b.project !== activeProject && trustHold(lastState, b.project!, () => openCardLink(id), null, trustPlace())) return true;
   if (b.project !== activeProject) setTab(b.project!);
   if (activeProject !== b.project) return false;
   const section = cardSection(b);

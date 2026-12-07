@@ -60,8 +60,9 @@ JOB_FILES = ("app-move.json", "app-move.json.tmp", ".app-move.lock", "app-move-o
 # never copied and never watched: the old board's Python, the Node the facilitator
 # command downloaded for builds and tests (build-node), the pass hashes of the
 # Chrome window (the app has its own), the server's lock, the marker, the job's own
-# files, and anything of an unfinished move
-NOT_COPIED = (".venv", "build-node", "window-keys.json", MARKER, *data_folder.LOCKS, *JOB_FILES)
+# files, anything of an unfinished move, and the board's private connection, data/run/board.sock
+# (unix_socket.FOLDER), a socket a killed board may have left, which cannot be copied
+NOT_COPIED = (".venv", "build-node", "window-keys.json", "run", MARKER, *data_folder.LOCKS, *JOB_FILES)
 # why a card may be missing from the app's board: deleted for good by the person
 GONE_KINDS = ("expire", "delete")
 
