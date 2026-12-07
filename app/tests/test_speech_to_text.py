@@ -46,6 +46,15 @@ services, and each key is an obviously fake one made for the run.
              events; pieces out of order, held and given up on; end returns the
              last final, and waits no more than 3 s for it; the idle cap and the
              total cap; every session closed when the board stops
+  presses    a start that says its page and press ends every session the same
+             page started with a lower press before it is counted: the presses
+             whose start's answer and whose end with skip the link lost (the
+             phone on LTE, Dec 7) no longer turn its next press away as busy; an
+             earlier press that took audio keeps its last words for the page, and
+             an end still waiting for pieces that never come goes on without
+             them; another page's session, a late start with a lower press and a
+             start that says nothing of its page, or says it in another shape,
+             end nothing, and a third page is still turned away
   stall      a session with no audio for 30 s (IDLE_END; the board-level tests set
              FACILITATOR_SPEECH_IDLE_END, which only tests set) is ended as a
              release ends it: its provider is asked for its last words, up to 3 s,
@@ -555,6 +564,120 @@ class OnTheBoard(Helpers, unittest.TestCase):
         third = self.start("m3")
         for sid in (second, third):
             self.assertEqual(self.end(sid, 0)[0], 200)
+
+    # -- a page's own earlier presses ------------------------------------------------
+
+    def page_start(self, page, press, box="m1"):
+        """A start as the pages make one: holding, and saying which page and which of its presses."""
+        return self.b.call("POST", f"/speech/start?box={box}&hold=1&page={page}&press={press}")
+
+    def replaced(self, count):
+        """Waits for count speechend lines that say the board ended a session for its page's next press."""
+        return until(lambda: len([line for line in self.b.lines("speechend") if line["why"] == "replaced"]) >= count, 5)
+
+    def test_a_page_whose_start_answer_and_skip_end_were_lost_is_not_turned_away_by_its_own_sessions(self):
+        # the phone on LTE, Dec 7: one press whose start's answer the link lost, so the page never
+        # learned its session, and one let go before the microphone opened whose end with skip never
+        # arrived. Each holding session waits two minutes for audio, and the page's next presses were
+        # turned away as busy ("Already listening on another screen.") with no other screen listening
+        self.b.add_key()
+        phone = secrets.token_hex(16)
+        status, lost_answer = self.page_start(phone, 1)
+        self.assertEqual(status, 200, lost_answer)
+        status, lost_end = self.page_start(phone, 2)
+        self.assertEqual(status, 200, lost_end)
+        status, said = self.page_start(phone, 3)
+        self.assertEqual(status, 200, f"the page's own earlier presses held both places: {said}")
+        # both earlier ones are over, at once, and say why; the newest listens
+        self.assertTrue(self.replaced(2))
+        for earlier in (lost_answer, lost_end):
+            self.assertEqual(self.piece(earlier["session"], 0, tone(0)), (410, {"kind": "ended"}))
+        self.assertEqual(self.piece(said["session"], 0, tone(0))[0], 200)
+        line = [line for line in self.b.lines("speechend") if line["why"] == "replaced"][-1]
+        self.assertEqual((line["bytes"], line["hold"]), (0, True))
+        self.assertLess(line["seconds"], 5)
+        self.assertEqual(self.end(said["session"], 1)[0], 200)
+
+    def test_a_start_ends_only_its_own_pages_earlier_presses_and_the_places_stay_two(self):
+        self.b.add_key()
+        mac, phone = secrets.token_hex(16), secrets.token_hex(16)
+        status, listening = self.page_start(mac, 1)
+        self.assertEqual(status, 200, listening)
+        mac_sid = listening["session"]
+        self.assertEqual(self.piece(mac_sid, 0, tone(0))[0], 200)
+        status, first = self.page_start(phone, 7)
+        self.assertEqual(status, 200, first)
+        # a third page is turned away while two listen, as before
+        self.assertEqual(self.page_start(secrets.token_hex(16), 1), (429, {"kind": "busy"}))
+        # and so is a start of the phone's that comes late, after its newer one: it ends none of it
+        self.assertEqual(self.page_start(phone, 6), (429, {"kind": "busy"}))
+        # a page that says nothing of itself, or says it in another shape, ends nothing either
+        for query in ("", f"&page={phone}", "&press=8", f"&page={phone.upper()}&press=8", f"&page={phone[:-1]}&press=8",
+                      f"&page={phone}&press=x", f"&page={phone}&press=1000001"):
+            with self.subTest(query=query):
+                self.assertEqual(self.b.call("POST", "/speech/start?box=m3&hold=1" + query), (429, {"kind": "busy"}))
+        self.assertEqual(self.piece(mac_sid, 1, tone(1))[0], 200)
+        self.assertEqual(self.piece(first["session"], 0, tone(0))[0], 200)
+        # the phone's next press takes its place from its own earlier one, and the Mac's listening goes on
+        status, second = self.page_start(phone, 8)
+        self.assertEqual(status, 200, second)
+        self.assertTrue(self.replaced(1))
+        self.assertEqual(self.piece(first["session"], 1, tone(1))[0], 410)
+        self.assertEqual(self.piece(mac_sid, 2, tone(2))[0], 200)
+        self.assertEqual(self.end(mac_sid, 3)[0], 200)
+        self.assertEqual(self.end(second["session"], 0)[0], 200)
+
+    def test_an_earlier_press_that_took_audio_keeps_its_last_words_for_its_page(self):
+        self.b.add_key()
+        self.b.fake.script = [(PIECE, {"type": "turn.update", "transcript": "let's ship the globe"})]
+        self.b.fake.on_close = [{"type": "turn.update", "transcript": "let's ship the globe today"},
+                                {"type": "turn.end", "transcript": "Let's ship the globe today."}]
+        phone = secrets.token_hex(16)
+        status, first = self.page_start(phone, 1)
+        self.assertEqual(status, 200, first)
+        sid = first["session"]
+        events = []
+        for seq in range(2):
+            status, said = self.piece(sid, seq, tone(seq))
+            self.assertEqual(status, 200)
+            events += said["events"]
+        more, error, seq = self.listen(sid, 2, lambda got, error: any(e["text"] == "let's ship the globe"
+                                                                       for e in events + got))
+        self.assertEqual([(e["kind"], e["text"]) for e in events + more][-1], ("update", "let's ship the globe"))
+        heard_by = self.b.fake.sessions[-1]
+        # the link went, and the page gave up on this press; its next one ends it as a stall ends one
+        status, second = self.page_start(phone, 2)
+        self.assertEqual(status, 200, second)
+        self.assertEqual(self.piece(sid, seq, tone(seq)), (410, {"kind": "ended", "words": "Let's ship the globe today."}))
+        self.assertTrue(heard_by["close_command"], "Cartesia was told no more audio comes")
+        self.assertTrue(self.replaced(1))
+        line = [line for line in self.b.lines("speechend") if line["why"] == "replaced"][-1]
+        self.assertEqual(line["bytes"], 2 * PIECE)      # the two pieces of sound; the listening ones were empty
+        self.assertNotIn("globe", self.b.log())
+        self.assertEqual(self.end(second["session"], 0)[0], 200)
+
+    def test_an_end_still_waiting_for_pieces_that_never_come_is_let_go_by_its_pages_next_press(self):
+        # the page sent its end and gave up on it before the board answered: the end waits for the
+        # missing piece for as long as two minutes, and the page's next press does not wait with it
+        self.b.add_key()
+        phone = secrets.token_hex(16)
+        status, first = self.page_start(phone, 1)
+        self.assertEqual(status, 200, first)
+        sid = first["session"]
+        self.piece(sid, 0, tone(0))
+        self.piece(sid, 2, tone(2))      # 1 never comes
+        ended = {}
+        thread = threading.Thread(target=lambda: ended.update(answer=self.end(sid, 3, tone(3))))
+        thread.start()
+        time.sleep(0.5)
+        self.assertNotIn("answer", ended, "the end waits for the missing piece")
+        status, second = self.page_start(phone, 2)
+        self.assertEqual(status, 200, second)
+        thread.join(10)
+        self.assertEqual(ended["answer"][0], 200, "the end went on without the missing piece")
+        self.assertTrue(ended["answer"][1]["done"])
+        self.assertTrue(until(lambda: self.b.lines("speechend") and self.b.lines("speechend")[-1].get("skipped") == 1, 5))
+        self.assertEqual(self.end(second["session"], 0)[0], 200)
 
     def test_pieces_give_update_and_final_events_and_end_returns_the_last_final(self):
         self.b.add_key()
