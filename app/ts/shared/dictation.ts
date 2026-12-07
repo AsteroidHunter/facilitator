@@ -13,6 +13,10 @@
  * card back from the agents exactly as typed words are. Letting go stops it,
  * and so do two minutes with no sound as loud as a voice and no new words
  * (SILENT_MS, VOICE_LEVEL), and an hour of listening at most (CAP_MS).
+ * A press made while the last listening is still ending (its microphone closed,
+ * its last words not yet in) waits for it: still held when that listening has
+ * closed, it listens then, so a press made right after letting go is never one
+ * nothing comes of (wire, begin).
  * Nothing is ever sent by itself. While the microphone is open the box's
  * paperclip is the record button, a microphone that fills with red as loud as
  * the voice is (FILL_BASE), and a tap on it stops the listening (record).
@@ -591,10 +595,12 @@
   // opens the file picker, a tap in the reply box puts the caret there. The
   // click that follows a hold is kept from what was pressed (click answers
   // true for it), so a hold never opens the picker. onPress and onLetGo
-  // bracket a press that has not become a hold.
+  // bracket a press that has not become a hold; onLetGo is told why it did not
+  // (tap: let go of, moved: moved off or past slop, cancel: the browser took the
+  // touch for itself) and how long after the press that was.
   function pressHold(o: PressHoldOptions): PressHold {
     let state: HoldState = "idle", timer = 0, target: DictationTarget | null = null;
-    let pressed: Element | null = null, pointer = -1, fromX = 0, fromY = 0, swallow = false;
+    let pressed: Element | null = null, pointer = -1, fromX = 0, fromY = 0, swallow = false, downAt = 0;
     const reset = () => {
       if (timer) o.clock.cancel(timer);
       timer = 0;
@@ -603,13 +609,13 @@
       pressed = null;
       pointer = -1;
     };
-    const letGo = () => {
+    const letGo = (why: string) => {
       const was = target;
       reset();
-      if (was && o.onLetGo) o.onLetGo(was);
+      if (was && o.onLetGo) o.onLetGo(was, why, o.clock.now() - downAt);
     };
-    const over = (why: string) => {
-      if (state === "armed") { letGo(); return; }
+    const over = (why: string, cancelled = false) => {
+      if (state === "armed") { letGo(cancelled ? "cancel" : "tap"); return; }
       if (state !== "held") return;
       reset();
       o.onEnd(why);
@@ -627,6 +633,7 @@
         pointer = event.pointerId;
         fromX = event.clientX;
         fromY = event.clientY;
+        downAt = o.clock.now();
         if (o.onPress) o.onPress(to);
         timer = o.clock.wait(HOLD_MS, () => {
           timer = 0;
@@ -640,13 +647,16 @@
         if (state !== "armed" || event.pointerId !== pointer || !pressed) return;
         const x = event.clientX, y = event.clientY;
         if ((o.inside && !o.inside(pressed, x, y)) ||
-            (o.slop != null && Math.hypot(x - fromX, y - fromY) > o.slop)) letGo();
+            (o.slop != null && Math.hypot(x - fromX, y - fromY) > o.slop)) letGo("moved");
       },
       up(event) {
         if (event.pointerId === pointer) over("release");
       },
       cancel(event) {
-        if (event.pointerId === pointer) over("release");
+        if (event.pointerId !== pointer) return;
+        // the browser took a press that was already a hold for itself: it ends as a release does
+        if (state === "held" && o.onCancel) o.onCancel();
+        over("release", true);
       },
       click(event) {
         if (!swallow) return false;
@@ -756,6 +766,14 @@
     // report says how long before it that was (since), which tells whether fast second presses
     // carry the fault of a hold that hears nothing
     let lastMicClosed: number | null = null;
+
+    // one step of a listening, for the page's own record (trail): the step's fixed word, the ms
+    // since the hold began, and a fixed word of what it was (a kind, a state's name), never a word
+    // heard or typed. Never allowed to break a listening
+    function mark(r: DictationRun, step: string, why?: string) {
+      if (!o.trail) return;
+      try { o.trail(step, Math.max(0, Math.round(o.clock.now() - r.startedAt)), why); } catch (error) {}
+    }
 
     // a POST, answered or not: null for a request that got no answer, whether the
     // link failed, or the limit (when one is given) passed with the answer, its body
@@ -906,6 +924,7 @@
       if (r.endedAt) return;
       r.endedAt = o.clock.now();
       r.endBy = why;
+      mark(r, "end", why);
     }
 
     // One report of how the hold ended, when the listening closes, whatever closed it: the
@@ -994,6 +1013,7 @@
       if (!says && r.spoke && !r.frames && r.endBy === "release") says = "early";
       const said = line(says, o.platform, o.provider ? o.provider() : "");
       if (said) o.note(r.target, said, reported(said, says));
+      mark(r, "close", kind || says || "done");
       holdReport(r, kind);
       const claim = r.claim;
       r.claim = null;
@@ -1103,9 +1123,25 @@
       // the go is bounded: a go that does not come in OFFLINE_MS closes the press, and a late one is
       // ended with skip (went). The start's request is not aborted, so that late answer is seen
       r.goTimer = o.clock.wait(OFFLINE_MS, () => { r.goTimer = 0; if (cur === r && !r.went) close(r, "offline"); });
-      ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (r.wantsOpus ? "&audio=opus" : "") +
-          "&page=" + pageName + "&press=" + ++presses, null)
-        .then(answer => went(r, answer));
+      // A start that got no answer at all (the link failed under it: a phone's mobile data drops
+      // several requests at once) is asked again after RETRY_MS, inside that bound, as a piece of
+      // audio is: each try with the next press's number, so a try that did reach the board, its answer
+      // lost, is ended there by the one after it (the board ends what this page started with a lower
+      // number), and holds no place. A press let go of before it listened has nothing to send and
+      // closes as it did, the device offline
+      const go = () => {
+        ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (r.wantsOpus ? "&audio=opus" : "") +
+            "&page=" + pageName + "&press=" + ++presses, null)
+          .then(answer => {
+            if (!answer && cur === r && !r.went && (r.state !== "ending" || r.spoke)) {
+              mark(r, "go", "retry");
+              o.clock.wait(RETRY_MS, () => { if (cur === r && !r.went) go(); });
+              return;
+            }
+            went(r, answer);
+          });
+      };
+      go();
       let heard: Promise<DictationMic>;
       try { heard = o.mic(); } catch (error) { heard = Promise.reject(error); }
       heard.then(mic => opened(r, mic), error => refused(r, error));
@@ -1133,6 +1169,7 @@
       r.went = true;
       if (r.goTimer) o.clock.cancel(r.goTimer);
       r.goTimer = 0;
+      mark(r, "go", id ? "ok" : answer ? kindOf(answer) : "offline");
       if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
       r.id = id;
       // the seconds the board waits for audio, when it holds; none from an older board
@@ -1205,6 +1242,7 @@
       }
       r.micAt = o.clock.now();
       r.err = typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
+      mark(r, "nomic", blocked ? "blocked" : "quiet");
       close(r, blocked ? "blocked" : "quiet");
     }
 
@@ -1219,6 +1257,7 @@
       r.micReady = true;
       r.micAt = o.clock.now();
       r.ask = typeof heard.ask === "string" ? heard.ask : "unknown";
+      mark(r, "mic", r.ask);
       if (r.state !== "opening") {
         // The hold ended before the microphone opened: nothing is listened for, so the microphone is
         // closed as it arrives, not when the board's session has answered, and no record button
@@ -1253,6 +1292,7 @@
       show(r);
       r.rec = true;
       if (o.recording) o.recording(r.target, true);
+      mark(r, "listen");
       cue("on");
       heard.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
@@ -1442,6 +1482,12 @@
       // the last words are coming: the record button says so until they land
       look(r, "coming");
       if (why === "cap" || why === "silence") o.note(r.target, line(why, o.platform)!);
+      // nothing was heard (no sound came from the microphone: a hold let go of as it opened): no
+      // words can come, so nothing is waited for. It closes now, its end saying skip, so the board
+      // lets its place go at once and the page is free for the next press, which would otherwise
+      // wait for the provider's last answer about nothing (seconds, on the phone). A send that took
+      // the listening is handed its words as it always was, once the end is answered
+      if (!r.frames && !r.claim) { close(r, r.over || ""); return; }
       // before the go nothing goes, and whether the board holds is not known: the go's give-up
       // bounds the wait, and the go does what is put off here (went)
       if (!r.id) {
@@ -2208,6 +2254,44 @@
     const keys = spaceKeys(clock);
     let heldTrail: SpaceTrail | null = null;
     const waiting = new Set<() => void>();
+    // what became of a press that may start a listening, and each step of a listening, for the page's
+    // own record of where the keys and presses went (trail: the phone's input trail, kept only in
+    // developer mode): a step's fixed word, the way it was pressed (space, finger or clip), a time in
+    // ms and a fixed word of what it was, never a word heard or typed. Never allowed to break a press
+    const step = (s: string, way?: string, ms?: number, why?: string) => {
+      if (!page.trail) return;
+      try { page.trail(s, way, ms === undefined ? undefined : Math.max(0, Math.round(ms)), why); } catch (error) {}
+    };
+    // A hold that began while the last listening was still ending (its microphone closed, its last
+    // words not yet in: talk's state "ending") waits for it, and starts the moment that listening
+    // has closed, if it is still held then (listens, below). A press made right after letting go of
+    // the last one is then a hold like any other, where it used to be a press nothing came of: the
+    // last words of the listening before it land first, so nothing is put in out of order. One
+    // waits at a time; letting go of it, or anything that stops the holds, puts it away (drop)
+    let pendingHold: { to: DictationTarget; way: string; at: number } | null = null;
+    const begin = (to: DictationTarget, way: string) => {
+      if (talk.state() === "idle") { step("held", way); talk.start(to); return; }
+      pendingHold = { to, way, at: clock.now() };
+      step("held", way, 0, "wait");
+    };
+    // the waiting hold of this way, let go of or stopped: put away, and nothing of it reaches the
+    // listening still ending. True when there was one
+    const drop = (way: string, why: string) => {
+      if (!pendingHold || pendingHold.way !== way) return false;
+      step("unwait", way, clock.now() - pendingHold.at, why);
+      pendingHold = null;
+      if (way === "space" && heldTrail) { keys.shut(heldTrail); heldTrail = null; }
+      return true;
+    };
+    const resume = () => {
+      const was = pendingHold;
+      if (!was || talk.state() !== "idle") return;
+      pendingHold = null;
+      step("start", was.way, clock.now() - was.at);
+      talk.start(was.to);
+      // the Space trail the hold took is the listening's now (keys, below): one it did not take is of no hold
+      if (was.way === "space" && heldTrail) { keys.shut(heldTrail); heldTrail = null; }
+    };
     // the hold's microphone calls made so far: only the newest one's answer can end a Space hold
     let micCalls = 0;
     const talk = session({
@@ -2262,7 +2346,11 @@
         // comes back, where they left it
         if (!on) { sounds.settle(); caretHome(); }
         if (page.listens) page.listens(on);
+        // a hold that waited for it starts now, once the listening that closed is wholly done
+        if (!on && pendingHold) clock.wait(0, resume);
       },
+      // each step of a listening, for the page's record
+      trail: (s, ms, why) => step(s, undefined, ms, why),
       provider: () => using,
       report: (held, trail, wait) => {
         if (!trail) { reportHold(win, { ...held, device: device() }); return; }
@@ -2287,8 +2375,9 @@
     const primeSounds = () => sounds.prime();
     const space = spaceHold({
       clock,
+      // a Space pressed while the last listening is ending may be a hold, which waits for it (begin)
       armed: () => {
-        if (talk.state() !== "idle") return null;
+        if ((talk.state() !== "idle" && talk.state() !== "ending") || pendingHold) return null;
         const to = page.focusedBox();
         if (!to) return null;
         const field = to.ta as HTMLTextAreaElement;
@@ -2299,24 +2388,25 @@
         primeSounds();
         heldTrail = keys.adopt();
         if (heldTrail) heldTrail.heldAt = clock.now();
-        talk.start(to);
-        // not taken (a listening was already open): the trail is of no hold
-        if (heldTrail) { keys.shut(heldTrail); heldTrail = null; }
+        begin(to, "space");
+        // not taken (a listening was already open): the trail is of no hold. A hold that waits keeps it
+        // for its listening
+        if (heldTrail && !pendingHold) { keys.shut(heldTrail); heldTrail = null; }
       },
-      onEnd: why => talk.end(why),
+      onEnd: why => { if (!drop("space", why)) talk.end(why); },
     });
     // the paperclip hold, on the Mac
     const clip = page.clipBox ? pressHold({
       clock,
-      armed: el => (talk.state() === "idle" && page.clipBox ? page.clipBox(el) : null),
+      armed: el => ((talk.state() === "idle" || talk.state() === "ending") && !pendingHold && page.clipBox ? page.clipBox(el) : null),
       inside: (el, x, y) => {
         const r = el.getBoundingClientRect();
         return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
       },
       onPress: () => { audio.prime(); primeSounds(); },
       onLetGo: () => { audio.rest(); sounds.settle(); },
-      onHold: to => talk.start(to),
-      onEnd: why => talk.end(why),
+      onHold: to => begin(to, "clip"),
+      onEnd: why => { if (!drop("clip", why)) talk.end(why); },
     }) : null;
     // The reply box hold, on the phone: a finger held on a reply box the page
     // says may listen now (pressBox), one without the caret while the keyboard
@@ -2340,20 +2430,34 @@
       quiet = null;
       if (was && page.holdBox) page.holdBox(was, false);
     };
+    // A finger on the reply box while a listening is still on (opening or listening) is no hold, and
+    // the page's record says so (busy); one while the last listening is ending is a hold that waits
+    // for it (begin). Each press that does not become a hold says why in the record: let go of (tap),
+    // moved (a scroll), or taken by the browser for itself (cancel)
     const box = page.pressBox ? pressHold({
       clock,
-      armed: (el, event) =>
-        (talk.state() === "idle" && event.pointerType === "touch" && page.pressBox ? page.pressBox(el) : null),
+      armed: (el, event) => {
+        if (event.pointerType !== "touch" || !page.pressBox) return null;
+        const now = talk.state();
+        if ((now !== "idle" && now !== "ending") || pendingHold) {
+          if (page.pressBox(el)) step("busy", "finger", 0, pendingHold ? "wait" : now);
+          return null;
+        }
+        const to = page.pressBox(el);
+        if (to) step("press", "finger", 0, now === "ending" ? "ending" : undefined);
+        return to;
+      },
       slop: MOVE_PX,
       onPress: () => { audio.prime(); primeSounds(); },
-      onLetGo: () => { audio.rest(); sounds.settle(); },
+      onLetGo: (to, why, ms) => { audio.rest(); sounds.settle(); step(why || "tap", "finger", ms); },
+      onCancel: () => step("cancel", "finger"),
       onHold: to => {
         hush(to);
-        talk.start(to);
+        begin(to, "finger");
       },
       onEnd: why => {
         if (quiet && !quietTimer) quietTimer = clock.wait(TAIL_MS, () => { quietTimer = 0; unhush(); });
-        talk.end(why);
+        if (!drop("finger", why)) talk.end(why);
       },
     }) : null;
     const stopAll = (why: string) => {
@@ -2535,17 +2639,21 @@
         if (event.repeat) { event.preventDefault(); return; }
         stopper = false;
       }
-      if (space.state() === "idle" && talk.state() !== "idle") {
+      // a plain Space pressed while the last listening is ending goes to the space hold as any press
+      // does: held, it waits for that listening to close and then listens (begin)
+      const waits = talk.state() === "ending" && !pendingHold && plainSpace(event) && !event.repeat;
+      if (space.state() === "idle" && talk.state() !== "idle" && !waits) {
         // a hold of the paperclip or the reply box is on: another key typed stops it
         if (!MODIFIERS.has(event.key)) stopAll("key");
-        // a plain Space pressed into a reply box while a listening is still on or ending cannot start
-        // a hold, and its repeats would type a space each: they type nothing until it is let go, and
-        // the press's own first space is taken back once it is held past HOLD_MS, as a hold does. a
-        // quick tap keeps its one space
+        // a plain Space pressed into a reply box while a listening is still on (opening or listening,
+        // or another hold already waits for one ending) cannot start a hold, and its repeats would
+        // type a space each: they type nothing until it is let go, and the press's own first space is
+        // taken back once it is held past HOLD_MS, as a hold does. a quick tap keeps its one space
         if (plainSpace(event) && !event.repeat) {
           const to = page.focusedBox();
           const field = to ? to.ta as HTMLTextAreaElement : null;
           if (to && field && field.selectionStart === field.selectionEnd) {
+            step("busy", "space", 0, pendingHold ? "wait" : talk.state());
             stopper = true;
             if (lateTimer) clock.cancel(lateTimer);
             lateTimer = clock.wait(HOLD_MS, () => {

@@ -214,13 +214,14 @@ interface InputTrail {
   configure(hooks: InputTrailHooks): void;
   closed(): void;
   row(why: string): void;
+  talk(step: string, way?: string, ms?: number, why?: string): void;
   frameKey(kind: string, mods?: string): void;
 }
 type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrail[M]>) => ReturnType<InputTrail[M]> | undefined };
 // one entry the trail holds, as it is made (time is set when it is added), then held;
 // the keyboard's readings after a close are watched by a TrailWatch
 interface TrailInput {
-  e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string;
+  e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string; w?: string;
   h?: [number, number][]; time?: number; until?: number;
 }
 type TrailEntry = TrailInput & { time: number };

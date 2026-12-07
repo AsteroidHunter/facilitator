@@ -7716,6 +7716,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   talked: () => activityTouch(),
   // the soft sounds of the microphone turning on and off follow the board's sound switch
   muted: () => soundMuted,
+  // what became of each press that may start speech to text, and each step of a listening, in the
+  // input trail (developer mode only): fixed words and times, never a word heard or typed
+  trail: (step, way, ms, why) => { trailPhone("talk", step, way, ms, why); },
 }) : null;
 function speechWatch(data: PhoneState){
   if (phoneDictation){

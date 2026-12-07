@@ -702,15 +702,17 @@ interface SpaceHold {
 // a press held on the Mac's paperclip or the phone's reply box (pressHold): the clock,
 // the reply box a press on an element may listen into now, whether a point is still
 // on what was pressed, how far in px the press may move from where it came down, the
-// press itself and a press that ended before it was a hold, and what a hold starts
-// and ends
+// press itself and a press that ended before it was a hold (why: tap, moved or cancel, and
+// the ms since it came down), a hold the browser took for itself (cancel), and what a hold
+// starts and ends
 interface PressHoldOptions {
   clock: DictationClock;
   armed(pressed: Element, event: HoldPointer): DictationTarget | null;
   inside?(pressed: Element, x: number, y: number): boolean;
   slop?: number;
   onPress?(target: DictationTarget): void;
-  onLetGo?(target: DictationTarget): void;
+  onLetGo?(target: DictationTarget, why: string, ms: number): void;
+  onCancel?(): void;
   onHold(target: DictationTarget): void;
   onEnd(why: string): void;
 }
@@ -909,6 +911,10 @@ interface DictationSessionOptions {
   // when the page last came on screen, on the clock's own time (null where it does not know),
   // which the report says how long before the hold it was (shown)
   shownAt?(): number | null;
+  // each step of a listening, for the page's own record (DictationPage's trail): the step's fixed
+  // word (go, mic, nomic, listen, end, close), the ms since the hold began and a fixed word of what
+  // it was (a kind or a state's name), never a word heard or typed
+  trail?(step: string, ms?: number, why?: string): void;
 }
 // how one hold ended, sent to the board's log once and never carrying audio, words or a key.
 // end: early (the hold ended before the microphone opened), asked (the same, the microphone
@@ -1165,6 +1171,10 @@ interface DictationPage {
   // sounds play on (a page with none gets its own), and whether the person has muted sounds
   chimeContext?(): AudioContext | null;
   muted?(): boolean;
+  // the page's own record of what became of each press that may start a listening and each step of
+  // a listening (the phone's input trail, in developer mode): a step's fixed word, the way it was
+  // pressed (space, finger or clip), a time in ms and a fixed word of what it was
+  trail?(step: string, way?: string, ms?: number, why?: string): void;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {
