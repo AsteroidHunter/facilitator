@@ -58,7 +58,7 @@ async function phone(route: string, body: string) {
   return { status: r.status, body: JSON.parse(r.text) };
 }
 async function stored(box: string) {
-  const state: { boxes: { id: string; pending: { text: string }[]; reply?: string }[] } =
+  const state: { boxes: { id: string; pending: { text: string }[]; reply_full?: string }[] } =
     JSON.parse(await readFile(path.join(board.data, "state.json"), "utf8"));
   return state.boxes.find(b => b.id === box)!;
 }
@@ -108,5 +108,5 @@ test("a message of nothing but whitespace is still refused, and nothing is saved
 test("an agent's reply is cut at both ends as it always was", async () => {
   const said = await agent("/reply?box=9", "\n  an invented reply, indented  \n\n");
   assert.equal(said.status, 200, JSON.stringify(said.body));
-  assert.equal((await stored("9")).reply, "an invented reply, indented");
+  assert.equal((await stored("9")).reply_full, "an invented reply, indented");
 });

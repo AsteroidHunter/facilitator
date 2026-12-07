@@ -7,7 +7,7 @@ const { downloadVerdict, savePath, safeName }: import("../../ts/pure/downloads")
 const O = "http://127.0.0.1:38167";
 
 test("navigation within the board's origin is allowed, any path", () => {
-  for (const url of [O + "/", O + "/page", O + "/?project=x", O + "/#top", O + "/uploads/a.png", O + "/state"])
+  for (const url of [O + "/", O + "/?project=x", O + "/#top", O + "/uploads/a.png", O + "/state"])
     assert.deepEqual(boardNavigation(url, O), { action: "allow" }, url);
 });
 
@@ -32,12 +32,11 @@ test("the spotify sign-in window stays inside as a popup, by its name and addres
 
 test("tab tear-out is denied", () => {
   assert.deepEqual(boardNewWindow(O + "/?project=alpha", "_blank", O), { action: "deny", why: "tear-out" });
-  assert.deepEqual(boardNewWindow(O + "/page?project=alpha", "", O), { action: "deny", why: "tear-out" });
 });
 
 test("other new windows to web addresses open outside, the board's uploads and # links included", () => {
   for (const url of ["https://example.com/", O + "/uploads/report.pdf", O + "/uploads/a.docx?download=1",
-                     "https://developer.spotify.com/dashboard", O + "/#section", O + "/page"])
+                     "https://developer.spotify.com/dashboard", O + "/#section"])
     assert.deepEqual(boardNewWindow(url, "_blank", O), { action: "outside" }, url);
 });
 

@@ -8,8 +8,6 @@ Sheets and the pages that load them
   board.css       Mac board (index.html), phone page (m.html) and its server-down
                   screen (m-sw.js), onboarding.html: Newsreader, IBM Plex Sans, IBM Plex Mono
   inter.css       the same three pages: Inter (variable, weights 100 to 900)
-  page.css        the typed page (page.html): Newsreader, IBM Plex Sans 400 to 600, IBM Plex Mono
-  page-inter.css  the typed page: Inter 400, 500, 600, 700
   The terminal panel (desktop/shared/terminal) keeps its own sheet and copies of the
   IBM Plex files it uses in desktop/shared/terminal/fonts/, byte for byte the same.
 

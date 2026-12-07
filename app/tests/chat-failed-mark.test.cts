@@ -28,7 +28,7 @@ before(async () => {
   assert.notEqual(source, patched);
   await writeFile(path.join(app, "server.py"), patched);
   require("./fixture-auth.cts").copyBridgeFiles(app);
-  for (const name of ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "cm-markdown.js",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "cm-markdown.js",
     "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js", "card-tokens.css"])
     await copyFile(path.join(ROOT, name), path.join(app, name));
   await mkdir(path.join(app, "assets"));

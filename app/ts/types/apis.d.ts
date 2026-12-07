@@ -37,6 +37,7 @@ interface PictureEntry { file: File | null; done: Promise<File>; src: string }
 interface CardMarkdownApi {
   render(source: unknown, refs?: CardRefs | CardResolver | null, titles?: CardTitles | null): string;
   renderInline(source: unknown, depth?: number): string;
+  cardLinkParts(inner: string): { title: string; label: string } | null;
   escapeHTML(value: unknown): string;
   escapeAttribute(value: unknown): string;
   safeLinkTarget(raw: unknown): string | null;
@@ -113,7 +114,7 @@ interface HoverLabelSpot {
 }
 interface HoverLabelsApi {
   install(win: Window): void;
-  parse(text: unknown): { name: string; key: string };
+  parse(text: unknown, plain?: boolean): { name: string; key: string };
   place(r: DOMRectReadOnly, w: number, h: number, view: HoverLabelView): HoverLabelSpot;
   bubble(w: number, bh: number, P: number, px: number, down: boolean, r: number): string;
   DELAY: number;
@@ -551,8 +552,8 @@ interface ComposeChange {
 // for its words or an element read for its tag, its attributes and its children
 type PastedNode = ChildNode & Partial<Pick<Element, "tagName" | "getAttribute" | "children">> & Partial<Pick<Text, "data">>;
 // a walk over an element's text nodes alone (NodeFilter.SHOW_TEXT): every node it gives
-// is text (compose-format.js's pointOffset and offsetPoint; the board and page.html
-// name the same in their own declarations)
+// is text (compose-format.js's pointOffset and offsetPoint; the board
+// names the same in its own declarations)
 interface TextWalker extends TreeWalker {
   currentNode: Text;
   nextNode(): Text | null;

@@ -2,7 +2,7 @@
  * Format text while typing: the card composer draws its own Markdown as it is
  * written, and still sends the Markdown itself.
  *
- * On the two desktop pages the setting is one of the board's own settings,
+ * On the desktop page the setting is one of the board's own settings,
  * kept beside the board (board-settings.js), so every address the board is
  * opened at types the same way; the phone keeps its own in its localStorage,
  * as every other phone choice is kept. A page that has stored no choice

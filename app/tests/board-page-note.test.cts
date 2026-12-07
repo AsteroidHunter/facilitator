@@ -179,7 +179,7 @@ test("hiding the page keeps the note; a normal close clears it and stops the tim
   const writes = f.writes();
   clock.now += 60000; f.tick();
   assert.equal(f.writes(), writes);
-  // a load from the page view's history that is not a cache restore does nothing
+  // a load from the history that is not a cache restore does nothing
   f.pageshow({ persisted: false });
   assert.equal(f.record(), null);
   // back from the back/forward cache, the page is running again and says so

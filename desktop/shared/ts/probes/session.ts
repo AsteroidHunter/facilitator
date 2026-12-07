@@ -3,7 +3,7 @@
 // cards in turn, scrolling each long reply to its end and back; put 500 characters
 // into a composer through the DOM and clear it; open and close the home page and the
 // file navigator; switch tabs thirty times; then sit still. the quick note step of the
-// first build is gone: the board keeps that feature switched off. one promise with
+// first build is gone: the board no longer has that feature. one promise with
 // page timers and DOM calls; it never throws, and resolves with a summary per step
 // and the time it took
 (async () => { try {

@@ -388,6 +388,20 @@ SERVER = {}
 TURNS_END = {"background_subagents": True}
 
 
+def fake_intro(project, lane, told):
+    """The first message the operator gives a scripted agent, from what its record says it was told (name, day and
+    the line about the cheaper model): the worker its code name is shown with is on the cheaper model the line
+    names, when it names one (the scripted Codex, on Astra: gpt-6.1-sol), else on the conversation's own model,
+    which its code name starts with (haiku, claude-opus-5-5, gpt-6-astra)."""
+    line = told.get("cheaper") or ""
+    named = re.search(r'by passing the model "([^"]+)"', line)
+    if named:
+        model = next(m[0] for m in agent_names.MODELS if named.group(1) in (m[0], m[3]))
+    else:
+        model = "-".join(told["name"].split("-")[:-4])     # the name without its effort, date code and number
+    return lanes.intro_text(project, lane, told["name"], told["day"], line or None, (model, "xhigh"))
+
+
 def server():
     """The board's server.py, loaded once, its logs in a /tmp folder."""
     if "module" not in SERVER:
@@ -577,7 +591,7 @@ class Handoff(unittest.TestCase):
         (these tests write none), which is given after the text and before the card."""
         told = self.told_of(lane)
         none = lanes.cards.lessons_standing(str(self.handoffs_of(lane) / lanes.LESSONS), None, 0)
-        return (lanes.intro_text(folder.name, lane, told["name"], told["day"]) + "\n\n" + lanes.previous_line(previous)
+        return (fake_intro(folder.name, lane, told) + "\n\n" + lanes.previous_line(previous)
                 + "\n\n" + text.strip() + "\n\n" + none + "\n\nCard %s: %s\n\n" % (card, title))
 
     def doc_of(self, handoffs, lane, name="haiku-default-irm-06-1", at=LATER):
@@ -767,7 +781,7 @@ class Handoff(unittest.TestCase):
         again = lanes.agent_names.joined("haiku", None, "irm-06", 2)
         self.assertEqual(again, "haiku-default-irm-06-2")
         self.assertEqual((moved["name"], moved["names"]), (again, ["haiku-default-irm-06-1", again]))
-        self.assertEqual(moved["told"], {"name": again, "day": "irm-06"})
+        self.assertEqual(moved["told"], {"name": again, "day": "irm-06", "cheaper": lanes.CHEAPER_NONE})
         # its first message says what it is, named so, and names the conversation it continues
         first = self.prompts_seen()[-1]
         self.assertTrue(first.startswith(self.first_prompt(lane, folder, card)), first)
@@ -3468,7 +3482,7 @@ class Handoff(unittest.TestCase):
         first = self.prompts_seen()[-1]
         self.assertNotIn(PREVIOUS_WORDS, first)
         told = self.told_of(lane)
-        self.assertTrue(first.startswith(lanes.intro_text(folder.name, lane, told["name"], told["day"])), first)
+        self.assertTrue(first.startswith(fake_intro(folder.name, lane, told)), first)
         self.assertEqual(self.picked_up(), [])      # the old conversation was not picked up again
         self.assertTrue(until(lambda: self.entry(lane)["session"] == self.SESSIONS[new], 10), self.entry(lane))
         done = self.entry(lane)
@@ -3959,7 +3973,7 @@ class Handoff(unittest.TestCase):
         first = self.prompts_seen()[-1]
         self.assertNotIn(PREVIOUS_WORDS, first)
         told = self.told_of(lane)
-        self.assertTrue(first.startswith(lanes.intro_text(folder.name, lane, told["name"], told["day"])), first)
+        self.assertTrue(first.startswith(fake_intro(folder.name, lane, told)), first)
         self.assertTrue(until(lambda: self.entry(lane)["agent"] == new and self.entry(lane).get("handoff") is None,
                               10), self.entry(lane))
         self.assertEqual(self.posts(), {**before, card: 1})

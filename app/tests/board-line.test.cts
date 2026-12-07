@@ -1,8 +1,8 @@
 // The board's live line as the pages hear it (board-line.js), and what the Mac
-// board, the /page view and the Mac's narrow view do with it.
+// board and the Mac's narrow view do with it.
 //
 // The pages' own code runs in a vm: board-line.js, then index.html's block from
-// "the board's live line" to its end (and page.html's), with the reading
+// "the board's live line" to its end, with the reading
 // (poll), the card motion (cardsMoving) and the clock's draw (drawClock)
 // replaced by fakes that note each call, an EventSource and a SharedWorker the
 // test drives by hand, and a clock of the test's own, so a second, the 15 s
@@ -19,7 +19,6 @@ const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const LINE = fs.readFileSync(path.join(ROOT, "board-line.js"), "utf8");
 const DESK = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
-const PAGE = fs.readFileSync(path.join(ROOT, "page.html"), "utf8");
 const PHONE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
 const HOST = fs.readFileSync(path.join(ROOT, "mac-phone-view.js"), "utf8");
 
@@ -32,7 +31,6 @@ function block(html: string, from: string, to: string, name: string){
   return html.slice(at, end);
 }
 const DESK_LINE = block(DESK, "// ---- the board's live line ----", "// ---- the board's live line ends", "index.html");
-const PAGE_LINE = block(PAGE, "// ---- the board's live line ----", "// ---- the board's live line ends", "page.html");
 
 // a clock and timers of the test's own, an EventSource and a SharedWorker it
 // drives, and a document that is on screen unless hidden says otherwise
@@ -710,65 +708,6 @@ test("the list is drawn again every 30 s from the reading held, on screen and wi
   p.ctx.macPhoneInactive = false;
   await p.advance(30_000);
   assert.equal(p.drawn.length, 2);
-});
-
-// page.html's block, as index.html's, with its own poll and apply
-function page(opts: BoardLineTestWorldOptions = {}){
-  const w = world(opts);
-  const polls: BoardLineTestPagePoll[] = [], applied: BoardLineTestReading[] = [];
-  Object.assign(w.ctx, {
-    MOCK: false, docMockBoot(){},
-    poll(){
-      const call = { at: w.now, args: arguments.length } as BoardLineTestPagePoll;
-      call.promise = new Promise(done => { call.done = done; });
-      polls.push(call);
-      return call.promise;
-    },
-    apply(state: BoardLineTestReading){ applied.push(state); },
-  });
-  vm.runInContext(
-    "let lastState = null, pollFails = 0;\n" + PAGE_LINE +
-    "\nglobalThis.probe = { get line(){ return pageLine; }, get ticker(){ return pageTicker; }," +
-    " set last(v){ lastState = v; }, get last(){ return lastState; }, set fails(v){ pollFails = v; } };",
-    w.ctx);
-  return { ...w, polls, applied, probe: w.ctx.probe };
-}
-
-test("the /page view reads whole on every ring, runs today's timer while the line is down, and redraws its ages every 30 s", async () => {
-  assert.ok(PAGE.includes('<script src="/board-line.js"></script>'), "the /page view does not load the line's file");
-  assert.ok(PAGE_LINE.includes("pageTicker = setInterval(poll, 1200);"), "the /page view's timer is not today's line");
-  const p = page();
-  assert.equal(p.polls.length, 1, "the /page view did not read at load");
-  assert.ok(p.probe.ticker);
-  p.probe.last = { rev: 5, now: p.now / 1000, listenerGap: { facilitator: 200 }, boxes: [] };
-  p.polls[0].done(); await p.flush();
-  p.sources[0].say({ rev: 5, quiet: "q" });
-  assert.equal(p.probe.ticker, 0);
-  await p.advance(1000);
-  assert.equal(p.polls.length, 2);
-  assert.equal(p.polls[1].args, 0, "a ring on the /page view did not read the plain whole board");
-  p.polls[1].done(); await p.flush();
-  // the board's beat every 15 s, which reads nothing and keeps the line alive
-  const beats: (ms: number) => Promise<void> = async ms => {
-    for (let left = ms; left > 0; left -= 15000){
-      await p.advance(Math.min(15000, left));
-      p.sources[0].say({ rev: 5, quiet: "q" });
-    }
-  };
-  await beats(29000);
-  assert.equal(p.applied.length, 1, "the /page view's ages were not drawn again");
-  // the tick runs 30 s after the load, when the reading held is 30 s old
-  assert.ok(Math.abs(p.applied[0].listenerGap.facilitator - 230) < 0.01, `the quiet lane's gap was ${p.applied[0].listenerGap.facilitator}`);
-  assert.equal(p.probe.last.listenerGap.facilitator, 200, "the tick wrote into the reading held");
-  assert.equal(p.polls.length, 2, "a beat read the /page view's board");
-  p.probe.fails = 3;
-  await beats(30000);
-  assert.equal(p.applied.length, 1, "the /page view drew over the unreachable banner");
-  assert.equal(p.polls.length, 2);
-  p.sources[0].fail(false);
-  assert.ok(p.probe.ticker, "the /page view's timer did not come back with the line down");
-  await p.advance(1200);
-  assert.equal(p.polls.length, 3);
 });
 
 test("the board's timed refresh, the one that runs while the line is down, is today's line", () => {

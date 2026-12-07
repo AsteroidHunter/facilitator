@@ -776,6 +776,74 @@ class ManyTitles(Base):
             self.assertEqual(S._refs_out(few, "refs", "facilitator"), {"Old title 0": "m300"})
 
 
+class Labels(Base):
+    """[[Title|short words]]: the board reads the part before the first bar as
+    the card's title everywhere it reads a title, and keeps the words as typed."""
+
+    def test_the_title_before_the_bar_is_the_title_the_scan_reads(self):
+        for inner, title in (("A b", "A b"), ("A b|words", "A b"), ("A b | words", "A b"), ("A b\\|words", "A b"),
+                             ("A b \\| words", "A b"), ("A b|c|d", "A b"), ("A b|", "A b"), ("|words", ""),
+                             (" |words", ""), ("\\|words", ""), (" A b ", " A b ")):
+            self.assertEqual(S._card_ref_title(inner), title, inner)
+        self.assertEqual(S._card_ref_titles("See [[A b|words]], [[A b | more]] and [[C d\\|e]] and [[|f]]."), ["A b", "C d"])
+
+    def test_the_forms_read_the_title_before_the_bar(self):
+        self.assertEqual(S._card_ref_scan("continues:: [[A b|first]] split from:: [[C d | second]]", 20),
+                         (["A b", "C d"], {"A b": "continues", "C d": "split"}, set(), set()))
+        self.assertEqual(S._card_ref_scan("merged into:: [[A b|x]] new:: [[E f|y]] asks for:: [[G h|z]]", 20),
+                         (["A b", "E f", "G h"], {"A b": "merge"}, {"E f"}, {"G h"}))
+        self.assertEqual(S._card_ref_scan("continues:: [[|x]] new:: [[ |y]]", 20), ([], {}, set(), set()))
+
+    def test_code_a_backslash_and_a_fence_still_hide_a_labelled_link(self):
+        for words in ("`[[A b|words]]`", "\\[[A b|words]]", "```\n[[A b|words]]\n```", "    [[A b|words]]"):
+            self.assertEqual(S._card_ref_scan(words, 20), ([], {}, set(), set()), words)
+
+    def test_a_labelled_link_to_a_card_links_it_and_keeps_the_ref_by_title(self):
+        self.assertEqual(self.kept("See [[Mic check|the mic]]."), {"Mic check": "m102"})
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], ["m102"])
+        self.assertEqual(S._box("m101")["reply_full"], "See [[Mic check|the mic]].", "the words are kept as typed")
+
+    def test_a_labelled_link_in_a_table_row_links_the_same(self):
+        self.assertEqual(self.kept("| a | b |\n| - | - |\n| [[Mic check|mic]] | [[Mic\\|x]] |"), {"Mic check": "m102", "Mic": "m104"})
+
+    def test_a_near_miss_title_in_a_labelled_agent_reply_is_refused_by_its_title(self):
+        self.assertEqual(self.refused("See [[Mic chek|the mic]] for the setup."),
+                         "[[Mic chek]] names no card; close: [[Mic check]]. Fix it, or " + HINT)
+
+    def test_a_labelled_title_no_card_has_waits_by_its_title_and_connects(self):
+        status, said = self.page("POST", "/send", "box=m101", "Later [[Quarterly review|the review]]")
+        self.assertEqual(status, 200, said)
+        card = S._box("m101")
+        self.assertEqual(list(card["waiting"]), ["Quarterly review"])
+        self.assertEqual(self.agent("POST", "/create", "project=facilitator", "Quarterly review")[0], 200)
+        made = next(b for b in S._state["boxes"] if b["title"] == "Quarterly review")
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], [made["id"]])
+
+    def test_a_waiting_title_kept_with_its_words_connects_by_its_title(self):
+        with S._lock:
+            S._box("m101")["waiting"] = {"Quarterly review|the review": "opus"}
+            S._box("m101")["waiting_kinds"] = {"Quarterly review|the review": "continues"}
+            S._save()
+        self.assertEqual(self.agent("POST", "/create", "project=facilitator", "Quarterly review")[0], 200)
+        made = next(b for b in S._state["boxes"] if b["title"] == "Quarterly review")
+        link = S._card_links(S._box("m101"))[0]
+        self.assertEqual((link["to"], link.get("kind")), (made["id"], "continues"))
+
+    def test_a_stored_ref_key_with_its_words_reads_by_its_title(self):
+        record = {"text": "See [[Mic check|the mic]] and [[Nothing yet|soon]]",
+                  "refs": {"Mic check|the mic": "", "Nothing yet|soon": ""}}
+        read = S._refs_out(record, "refs", "facilitator")
+        self.assertEqual(read["Mic check"], "m102")
+        self.assertEqual(read["Nothing yet"], "")
+        self.assertEqual(read["Mic check|the mic"], "", "the key as stored is left as it was")
+        self.assertEqual(S._refs_out({"refs": {"Mic check": "m102"}}, "refs", "facilitator"), {"Mic check": "m102"},
+                         "a record with no bar in a key reads as before")
+
+    def test_a_title_with_no_bar_reads_exactly_as_it_did(self):
+        self.assertEqual(S._card_ref_scan("[[A b]] [[ C d ]] continues:: [[E f]]", 20),
+                         (["A b", " C d ", "E f"], {"E f": "continues"}, set(), set()))
+
+
 def tearDownModule():
     shutil.rmtree(LOGS, ignore_errors=True)
 

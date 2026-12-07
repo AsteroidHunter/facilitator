@@ -1,5 +1,5 @@
 /* The folder picker's sheet (folder-picker.js draws it): "Open a new folder"
-   on the Mac board, the typed page and the phone page. It is fetched with the
+   on the Mac board and the phone page. It is fetched with the
    picker the first time a folder is asked for, never on boot.
    The approved mocks are the spec, copied as measured: the panel is mocks A and
    B in one, a list or columns in its well, and the drop is the phone's file

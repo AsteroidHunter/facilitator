@@ -488,6 +488,37 @@ class Codex(unittest.TestCase):
         self.assertEqual(self.prompts_seen().count(told), 1)
         self.assertTrue(self.free(lane))
 
+    def test_a_review_whose_end_wakes_codex_answered_nothing_to_post_while_it_starts_the_merge_worker_keeps_the_card_green(self):
+        # the flow the runbook's Delegation section asks for, Codex's way: the review's end wakes Codex with the
+        # card, Codex ties the merge worker to that card with the runbook's call, starts it and writes
+        # "Nothing to post"; the card stays green while the merge worker runs, and what Codex writes when the merge
+        # worker ends is the card's next reply
+        lane, mine = self.running("merge-wake", FAKE_CODEX_LATE_DELAY="6", FAKE_CODEX_WAKE_STARTS="merge",
+                                  FAKE_ACP_BOARD=self.board.base, FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        orchestrator = mine._running[lane]
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        review_ended = cards.late_text(card, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: review_ended in self.prompts_seen(), 30), self.prompts_seen())
+        # Codex tied the merge worker to the card, and started it
+        self.assertTrue(until(lambda: [(one["card"], one["id"]) for one in self.entry(lane).get("workers") or []]
+                              == [(card, "child-thread-merge")], 20), self.entry(lane).get("workers"))
+        self.assertEqual(self.logged("worker_card"), [{"status": 200, "answer": {"ok": True, "box": card}}])
+        # nothing was posted for the turn that ended "Nothing to post", and the card is green while the merge runs
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10), self.entry(lane))
+        self.assertEqual(self.rows(card), ["A subagent checks the docs."])
+        self.assertEqual(orchestrator.live_cards(), {card})
+        # the merge worker's end wakes Codex again with the same card, and what Codex writes is the done note
+        merged = cards.late_text(card, [("Complete subagent merge", "completed")])
+        self.assertTrue(until(lambda: merged in self.prompts_seen(), 30), self.prompts_seen()[-3:])
+        answer = "ECHO: " + merged.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20), self.rows(card))
+        self.assertTrue(until(lambda: orchestrator.live_cards() == set() and self.entry(lane)["workers"] == [], 15),
+                        (orchestrator.live_cards(), self.entry(lane)["workers"]))
+        self.assertEqual(self.prompts_seen().count(review_ended), 1)
+        self.assertEqual(self.prompts_seen().count(merged), 1)
+        self.assertTrue(self.free(lane))
+
     def test_a_subagent_that_ends_later_wakes_codex_with_the_card_that_started_it(self):
         lane, _ = self.running("subagent", FAKE_CODEX_LATE_DELAY="3")
         card = self.say(lane, "Docs", "start a subagent")

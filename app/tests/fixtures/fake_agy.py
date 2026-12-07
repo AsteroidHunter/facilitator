@@ -30,14 +30,15 @@ Recorded (agy 1.5.25):
     High and Extra; no Max), at high, and mode
   session/set_config_option sets any of the three, answers with all three, then sends
     current_mode_update (for the mode) and config_option_update
+  session/set_mode answers {} first, then sends current_mode_update and config_option_update (the
+    Gemini entry sets the mode by the mode option, which answers with the mode it holds)
+  session/load and session/resume come back at the defaults (thinking high, mode default), whatever the
+    session was set to
   the permission options: "allow" (allow_once) and "deny" (reject_once)
   an agent message chunk carries no messageId; a usage report is {used, size}, size 1048576
 
 Still not as agy does:
 
-  session/set_mode: agy answers {} first and only then sends current_mode_update and
-    config_option_update; the stand-in sends current_mode_update before its answer, which the Gemini
-    entry needs while it sets the mode by session/set_mode rather than by the mode option
   the turn: "ECHO: " and the prompt's last line in one chunk, ending end_turn, with no thinking,
     tool calls or token counts in the answer
   the lines `agy acp --help` and `agy acp --login` print (guesses)
@@ -52,6 +53,10 @@ What it does is chosen with environment variables:
   FAKE_AGY_NO_AUTO         "1": the mode auto is not offered, and asking for it is refused
   FAKE_AGY_DIRECTORIES     "1": it offers folders beside a session's own (sessionCapabilities.additionalDirectories),
                            as the Claude and Codex adapters do (agy is not known to)
+  FAKE_AGY_SLOW            seconds a turn takes; a prompt sent meanwhile steers it, as agy does (the running
+                           prompt ends at once, the work goes on under the new one), and {"steered": text,
+                           "running": text} is logged
+  FAKE_AGY_USED            the tokens a usage report says are used (2345 when left out)
   FAKE_AGY_ASK             "1": a prompt first sends session/request_permission with Allow and Deny
   FAKE_AGY_SESSIONS        a file holding the ids of the sessions it opened (a JSON list), kept across
                            its programs: each session/new adds one; load, resume and close of an id
@@ -63,7 +68,8 @@ What it does is chosen with environment variables:
                            {"directories": {"how": "new" or "load", "folders": the session's additionalDirectories}}
                            for a session/new or session/load given any,
                            {"permission": <outcome>}, {"cancel": true}, {"closed": id},
-                           {"authenticated": method}, {"picked_up": {"how", "sessionId", "cwd"}}
+                           {"authenticated": method}, {"picked_up": {"how", "sessionId", "cwd"}},
+                           {"client": clientInfo} for each initialize
   FAKE_ACP_CWD_LOG         append {"cwd": folder} for each session/new
   FAKE_ACP_PROMPTS         append each prompt's text to this file, as {"prompt": text, "mode",
                            "model", "thinking"}
@@ -73,7 +79,9 @@ What it does is chosen with environment variables:
 
 import json
 import os
+import queue
 import sys
+import threading
 import time
 
 MODES = [("default", "Default"), ("accept-edits", "Accept edits"), ("auto", "Auto"), ("plan", "Plan")]
@@ -163,9 +171,25 @@ def settled(what, value, by):
     log({"set": [what, value], "by": by}, "FAKE_ACP_SETTINGS")
 
 
-def read():
-    line = sys.stdin.readline()
-    return json.loads(line) if line else None
+INBOX = queue.Queue()       # what the client sent, read by a thread of its own so a turn can look for a steer
+
+
+def _inbox():
+    for line in sys.stdin:
+        try:
+            INBOX.put(json.loads(line))
+        except ValueError:
+            pass
+    INBOX.put(None)
+
+
+def read(wait=None):
+    """The next message the client sent; None once its input has closed; False when none came in `wait`
+    seconds (never, when wait is None)."""
+    try:
+        return INBOX.get(timeout=wait)
+    except queue.Empty:
+        return False
 
 
 def ask(ident, params):
@@ -203,9 +227,30 @@ def prompt(ident, text, session):
         picked = "Allowed. " if outcome.get("optionId") == "allow" else "Denied. "
     else:
         picked = ""
+    slow = float(os.environ.get("FAKE_AGY_SLOW") or 0)
+    if slow:
+        # a turn that takes its time. A prompt that comes meanwhile steers it, as agy does (recorded): the
+        # running prompt ends at once, end_turn with no word, and the work goes on under the new prompt
+        end = time.monotonic() + slow
+        while time.monotonic() < end:
+            sent = read(0.05)
+            if sent is None:
+                sys.exit(0)
+            if sent is False:
+                continue
+            if sent.get("method") == "session/cancel":
+                log({"cancel": True})
+                reply(ident, {"stopReason": "cancelled"})
+                return
+            if sent.get("method") == "session/prompt":
+                log({"steered": sent["params"]["prompt"][0]["text"], "running": text})
+                reply(ident, {"stopReason": "end_turn"})
+                log({"prompt": sent["params"]["prompt"][0]["text"], "mode": session["mode"],
+                     "model": session["model"], "thinking": session["thinking"]}, "FAKE_ACP_PROMPTS")
+                ident, text, end = sent["id"], sent["params"]["prompt"][0]["text"], 0
     last = text.splitlines()[-1] if text.splitlines() else ""
     update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": picked + "ECHO: " + last}})
-    update({"sessionUpdate": "usage_update", "used": 2345, "size": 1048576})
+    update({"sessionUpdate": "usage_update", "used": int(os.environ.get("FAKE_AGY_USED") or 2345), "size": 1048576})
     reply(ident, {"stopReason": "end_turn"})
 
 
@@ -219,15 +264,19 @@ def capabilities():
 
 def serve():
     write_environment()
+    threading.Thread(target=_inbox, daemon=True).start()
     session = {"mode": "default", "model": MODELS[0][0], "thinking": "high"}
     while True:
         message = read()
         if message is None:
             break
+        if message is False:
+            continue
         method, ident, params = message.get("method"), message.get("id"), message.get("params") or {}
         if method is None:
             continue
         if method == "initialize":
+            log({"client": params.get("clientInfo")})
             reply(ident, {"protocolVersion": 1,
                           "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.20"},
                           "agentCapabilities": {"loadSession": True, "sessionCapabilities": capabilities()},
@@ -258,6 +307,8 @@ def serve():
             CURRENT[0] = params["sessionId"]
             if "additionalDirectories" in params:
                 log({"directories": {"how": method.split("/")[1], "folders": params["additionalDirectories"]}})
+            # a pick-up comes back at agy's defaults (recorded): the settings are made again
+            session.update(mode="default", model=MODELS[0][0], thinking="high")
             log({"picked_up": {"how": method.split("/")[1], "sessionId": CURRENT[0], "cwd": params.get("cwd")}})
             reply(ident, session_answer(session))
         elif method == "session/list":
@@ -275,9 +326,10 @@ def serve():
                 error(ident, -32602, "Invalid params")
                 continue
             session["mode"] = params["modeId"]
-            # before the answer, unlike agy (see Still not as agy does, above)
-            update({"sessionUpdate": "current_mode_update", "currentModeId": session["mode"]})
+            # the answer first, then the updates, as agy does
             reply(ident, {})
+            update({"sessionUpdate": "current_mode_update", "currentModeId": session["mode"]})
+            update({"sessionUpdate": "config_option_update", "configOptions": options(session)})
         elif method == "session/set_config_option":
             what, value = params.get("configId"), params.get("value")
             settled(what, value, "option")

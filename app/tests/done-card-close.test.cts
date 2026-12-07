@@ -202,7 +202,7 @@ test("concurrent send and close serialize without deleting accepted content", as
 const CLOSE_CALL = /fetch\("\/close\?box=" \+ encodeURIComponent\([\w.]+\), \{ method: "POST" \}\)/g;
 const REOPEN_CALL = /^\/done\?box=" \+ encodeURIComponent\([\w.]+\) \+ "&v=0", \{ method: "POST" \}\)/;
 test("every browser close path delegates classification to close", async () => {
-  for (const name of ["index.html", "page.html", "m.html"]) {
+  for (const name of ["index.html", "m.html"]) {
     const source = await readFile(path.join(ROOT, name), "utf8");
     // a card's close; the magic box's red light (/magic/close) puts its box away and closes no card
     const closes = source.match(/(?<!\/magic)\/close\?box=|closeCardUrl\(/g) || [];

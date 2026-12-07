@@ -18,7 +18,7 @@ FIFO; the operator (app/agent_operator) drains each lane's queue one box at a
 time via GET /wait (long-poll) for the project's agent it started, and the
 answer goes back via POST /reply.
 
-Every page, script and sheet the board reads from its files (/, /page, /m and the
+Every page, script and sheet the board reads from its files (/, /m and the
 shared files they load) is gzip compressed on either port when the request's
 Accept-Encoding takes gzip; pictures go as they are.
 
@@ -31,7 +31,6 @@ door ask as they always did.
 
 Endpoints:
   GET  /                    -> index.html, the card board
-  GET  /page                -> page.html, the same lanes drawn as one typed page
   GET  /state               -> full UI state (pages read this), with rev, the
                                board's revision: every saved change moves it,
                                and settingsRev, the settings' own revision
@@ -1086,7 +1085,7 @@ Endpoints:
   GET  /cm-markdown.js      -> the vendored CodeMirror 6 bundle beside index.html,
                                fetched the first time the file navigator opens a file
   GET  /card-markdown.js    -> the shared, finite card-prose renderer used by
-                               the board, page view and small card
+                               the board and small card
   GET  /card-tokens.css     -> the card's shared sheet: the colour and font
                                tokens, the card's constants, the card prose
                                rules and the sent box's arrival dress, loaded
@@ -1130,7 +1129,7 @@ Endpoints:
                                tooltips
   GET  /folder-picker.js, /folder-picker.css -> the board's own folder picker
                                and its sheet, what "Open a new folder" opens on
-                               the board, the typed page and the phone page,
+                               the board and the phone page,
                                fetched the first time a folder is asked for
   GET  /graph.js, /graph.css, /graph-force.js -> the links between cards
                                drawn as a graph and a timeline on a sheet over
@@ -1363,10 +1362,9 @@ Endpoints:
                                none for Default), the auto-handoff
                                threshold (autohandoff, the digits of a whole
                                percent from 10 to 80, agent_names.handoff_percent,
-                               none for the default), the home chart,
-                               the typed page's tasks and the one-time layout
-                               passes, under the key names and
-                               text values the browsers kept them under. They
+                               none for the default), the home chart and
+                               the one-time layout passes, under the key
+                               names and text values the browsers kept them under. They
                                live in settings.json beside state.json, so
                                every address the board is opened at shows the
                                same board. It is written after them with
@@ -1859,39 +1857,6 @@ Endpoints:
                             -> the onboarding's picture of the phone app, the
                                first line of its 101: Phone App card. Local
                                only, like the page that shows it
-  The five quick note routes below are OFF in this version
-  (QUICK_NOTES_ON is False): each answers 404, the same as an unknown route,
-  and /state carries no quicknotes. The notes already stored in state.json
-  are left as they are. The entries say what the routes do with the switch on.
-  GET  /quicknotes          -> {notes, rev}: every quick note, oldest first, each
-                               {id, text, created, updated, card}. A quick note
-                               is plain text the person jots down from the
-                               board's corner; card is the id of the card it is
-                               attached to, or null while it stands alone. With
-                               the switch on, /state carries the same list
-                               without the text, which is enough for a card to
-                               show it has a note; the text itself travels only
-                               on these routes
-  POST /quicknote/new[?card=ID] -> body = the note's text, kept as typed and
-                               never stripped. Makes a note, ids qn1, qn2...
-                               never reused, attached to card ID when one is
-                               named; an unknown card is a 400 with nothing
-                               stored. Answers {ok, note, rev}
-  POST /quicknote/save?id=N -> body = the note's whole new text, as typed.
-                               Replaces the text and moves updated; the same
-                               text again changes nothing and saves nothing.
-                               Answers {ok, note, rev}; an unknown id is a 400
-  POST /quicknote/attach?id=N[&card=ID] -> attaches note N to card ID, or, with
-                               no card, detaches it so it stands alone again. An
-                               unknown note or card is a 400 with nothing
-                               stored. Answers {ok, note, rev}
-  POST /quicknote/del?id=N  -> removes note N for good. Answers {ok, id, rev}.
-                               No quick note route writes a note's text to the
-                               log or the transcript: the log line names the
-                               note, its card and its length. They are served on
-                               the local port like every route here, and the
-                               phone bridge hands a signed-in session through to
-                               them exactly as it does to every other route
   POST /active?age=N       -> a page is in front and its last touch, key,
                                scroll or spoken word was N seconds ago (a whole
                                number, 0 to 120; anything else is a 400 with
@@ -2004,11 +1969,13 @@ Endpoints:
                                from a phone adds nothing to the daily counts.
                                Confirmation follows a successful log write/flush
   GET  /thread?box=ID&n=N   -> last N user/agent/note messages of a box from the
-                               transcript (read by the page view's reply
-                               history and the dormant chat in magic box 3); a
-                               user message an agent sent for the reader
-                               carries by and agent. With a headless ticket's id
-                               in box (see headless tickets) it reads the ticket:
+                               transcript (read by the dormant chat in magic
+                               box 3); a user message an agent sent for the reader
+                               carries by and agent. An agent or note row's
+                               text is its full reply, with replyShort only
+                               when its small-card version differs. With a
+                               headless ticket's id in box (see headless
+                               tickets) it reads the ticket:
                                its own rows (kind ticket, ticket.event,
                                ticket.time, ticket.merge, each with the fields
                                it has) and, for a request ticket, the host's
@@ -2509,9 +2476,11 @@ Endpoints:
                                needs the person is not settled. A reply with
                                doing=1 or report= also ends a mark held on
                                the card, and any reply without settle=1 lands
-                               a mark held on it. short is an OPTIONAL,
-                               separately stored small-card version. When it
-                               is absent, the full text is used in both places.
+                               a mark held on it. short is an OPTIONAL
+                               small-card version, kept beside the full text
+                               only when it differs from it; when it is absent
+                               or the same, the full text is used in both
+                               places.
                                claim is an OPTIONAL receipt (ack) of the claim
                                the reply answers: the reply is then refused
                                (409, held false, nothing stored) unless the
@@ -3035,12 +3004,12 @@ LOG_LEVEL = _configured_level()
 IMAGE_PANEL_LANE = _image_panel_lane()
 SPOTIFY_CLIENT_ID = _spotify_client_id()
 COMPOSE_FORMAT_DEFAULT = _compose_format_default()
-# The colour of the board's paper, the same for every board: the two desktop pages
-# (index.html and page.html) paint it over their own paper (--paper in
-# card-tokens.css and page.html) once /board-settings.js has written it in front
-# of the store. It is set here and nowhere else: a different colour is this one
-# line. Nothing on a board chooses it, a bgcolor an earlier version kept in
-# settings.json is not read, and run.config.json has no say.
+# The colour of the board's paper, the same for every board: the desktop page
+# (index.html) paints it over its own paper (--paper in card-tokens.css) once
+# /board-settings.js has written it in front of the store. It is set here and
+# nowhere else: a different colour is this one line. Nothing on a board chooses
+# it, a bgcolor an earlier version kept in settings.json is not read, and
+# run.config.json has no say.
 BACKGROUND_DEFAULT = "#ffffff"
 LOGGER = logging.getLogger("facilitator")
 LOGGER.setLevel(LOG_LEVELS[LOG_LEVEL])
@@ -4245,8 +4214,13 @@ TYPING_HOLD = 3.5
 # Version 1 removes the old convention that treated a line containing only ---
 # as a hidden short/full delimiter. Existing state is split once in _migrate;
 # every new reply has explicit fields and the Markdown renderer is never asked
-# to infer application state from authored punctuation.
+# to infer application state from authored punctuation. Never raise it for any
+# other change: _is_reply_schema_boundary compares the transcript's marker
+# against it, and a higher number would stop the marker already written counting.
 REPLY_VARIANTS_VERSION = 1
+# Version 1 keeps each reply once on a card (_set_reply_variants) and keeps one
+# copy of state.json the first time a card still held a copy to drop (_migrate).
+REPLY_COPIES_VERSION = 1
 # Transcript rows written before this physical marker used the retired ---
 # convention. Rows after it do not. File order, rather than event timestamps,
 # is the durable boundary because transcript timestamps are authored data and
@@ -5384,18 +5358,11 @@ def _seed_state() -> dict:
     return {
         "title": seed.get("title", "facilitator"),
         # seeded ids are kept as written, and a numeric one is shown as its own
-        # card number (ticketNum in card-logic.js). quick notes attach by that
-        # number, so a change to how seeded ids are numbered has to be carried
-        # into the quick note system as well: card-logic.js quickNoteRef and
-        # quickNoteCard (which also settles a seeded 12 against a made m12),
-        # _post_quicknote_new and _post_quicknote_attach in this file, and
-        # parked/quick-note.js syncQuickNoteChip
+        # card number (ticketNum in card-logic.js)
         "boxes": [
             {
                 "id": it["id"], "bucket": it["bucket"], "title": it["title"],
-                "reply": it.get("context", ""),
                 "reply_full": it.get("context", ""),
-                "reply_short": it.get("context", ""),
                 "pending": [], "done": False, "docked": False, "replies": 0,
                 "project": it.get("project", "facilitator"),
             }
@@ -5415,11 +5382,23 @@ def _seed_state() -> dict:
     }
 
 
+# whether this start has kept its copy of state.json yet (_backup_state). A start
+# saves nothing before the save that ends _migrate, so each one-time change it
+# makes would copy the same file: the first copy serves them all. Cleared when a
+# start begins (_load_state) and after that save
+_state_kept = False
+
+
 def _backup_state() -> None:
-    """A copy of state.json beside it, taken once before the first save that
-    adds the revision and the receipts: the way back to the server this file
-    replaced is to stop the board and rename the copy over state.json. The
-    name is the only thing written down about it; the folder is not."""
+    """A copy of state.json beside it, taken once before a one-time change to
+    saved cards (a board without a revision or receipts, cards that said owner,
+    the first trim of reply copies, the rules move): the way back to the server
+    this file replaced is to stop the board and rename the copy over state.json.
+    The name is the only thing written down about it; the folder is not. One
+    copy a start, however many of those changes it makes (_state_kept)."""
+    global _state_kept
+    if _state_kept:
+        return
     stamp = time.strftime("%Y%m%dT%H%M%S")
     kept = STATE_PATH.with_name(f"state.json.bak-{stamp}")
     try:
@@ -5427,6 +5406,7 @@ def _backup_state() -> None:
     except OSError as e:
         _error("backupfail", reason=e.strerror or type(e).__name__)
         return
+    _state_kept = True
     _info("backup", kept=kept.name)
 
 
@@ -5487,7 +5467,8 @@ def _load() -> None:
 
 
 def _load_state() -> None:
-    global _state, _LANE_DIRS, _title_rows
+    global _state, _LANE_DIRS, _title_rows, _state_kept
+    _state_kept = False
     _move_project_field()
     _LANE_DIRS = _lane_dirs()
     _title_rows = None
@@ -5533,20 +5514,38 @@ def _legacy_reply_variants(value: str) -> tuple[str, str]:
 
 
 def _set_reply_variants(box: dict, full: str, short: str | None = None) -> None:
-    """Store explicit full and small-card text; reply stays as a full-text shim."""
+    """The card keeps its reply once, in reply_full. reply_short is kept only
+    for a small-card version that was sent and differs from it, an empty one
+    included, so the test is never truthiness. The readings (_ui_state,
+    _phone_box) make reply, replyFull and replyShort when a page asks, and every
+    board since Sep 1 refills all three at start, so an older board reads the
+    card as before."""
     box["reply_full"] = full
-    box["reply_short"] = full if short is None else short
-    box["reply"] = full
+    if short is not None and short != full:
+        box["reply_short"] = short
+    else:
+        box.pop("reply_short", None)
+    box.pop("reply", None)
+
+
+def _row_explicit(event: dict) -> bool:
+    """True for a reply row in the explicit format: one written since Sep 1
+    carries reply_full or reply_short, and one written since Dec 6 carries its
+    words in text alone with reply_variants_version, so that mark is enough. Such
+    a row is never split at a line of three hyphens, even when it stands before
+    the schema marker (a log file replaced while the board ran)."""
+    return ("reply_full" in event or "reply_short" in event
+            or "reply_variants_version" in event)
 
 
 def _row_reply_full(event: dict, legacy: bool) -> str:
     """The full-text variant of one transcript reply row.
 
     legacy says the row stands before the durable schema marker, which is the
-    only thing that may revive the retired --- delimiter. Every reader of a
-    reply row goes through here, so /thread and the history count can never
-    read the same row two different ways."""
-    if "reply_full" in event or "reply_short" in event:
+    only thing that may revive the retired --- delimiter, and _row_explicit
+    rows never do. Every reader of a reply row goes through here, so /thread
+    and the history count can never read the same row two different ways."""
+    if _row_explicit(event):
         return event.get("reply_full", event.get("text", ""))
     if legacy:
         return _legacy_reply_variants(event.get("text", ""))[1]
@@ -5767,6 +5766,7 @@ DONE_ASKS_VERSION = 1
 
 def _migrate() -> None:
     """Apply each versioned, idempotent upgrade to saved board state."""
+    global _state_kept
     _state.pop("paused", None)   # the pause switch is gone; drop what an older board saved
     _state.pop("end", None)   # the end switch is gone; drop what an older board saved
     _state.setdefault("title", "facilitator")
@@ -5810,12 +5810,7 @@ def _migrate() -> None:
         if b.get("project"):
             _register_lane(b["project"])
     # monotonic box-id counter: count-based ids collided after a deletion.
-    # it is the source of every card number, so a change to it has to be carried
-    # into the quick note system too: card-logic.js quickNoteRef and quickNoteCard
-    # (the "card N" / "cN" parser and its lookup), _post_quicknote_new and
-    # _post_quicknote_attach in this file (the attach routes) and
-    # parked/quick-note.js syncQuickNoteChip (the note chip);
-    # _create_box_record lists them in full
+    # it is the source of every card number
     _state.setdefault("next_bid", 1 + max(
         [int(b["id"][1:]) for b in _state["boxes"]
          if b["id"].startswith("m") and b["id"][1:].isdigit()] or [0]))
@@ -5957,10 +5952,26 @@ def _migrate() -> None:
         b.setdefault("flag", False)
         for k in ("ball_due", "bg", "bg_ts"):
             b.pop(k, None)
+    # Each reply kept once (2026-12-06): the trim itself is the reply pass below,
+    # which runs at every start and saves every card, the Bin's included, with its
+    # words in reply_full alone (and a reply_short only where one differs). It
+    # loses nothing, since reply is always made again from reply_full, but it is
+    # the first change to every saved card's words, so one copy of state.json is
+    # kept the first time a card still holds a copy to drop: a way back if a bug
+    # dropped words. Taken once (the version below), never on a fresh board, and
+    # before the save that ends this function writes the trimmed cards.
+    if _state.get("reply_copies_version", 0) < REPLY_COPIES_VERSION:
+        if STATE_PATH.exists() and any(
+                "reply" in b or ("reply_short" in b
+                                 and b["reply_short"] == b.get("reply_full", b.get("reply", "")))
+                for b in _state["boxes"]):
+            _backup_state()
+        _state["reply_copies_version"] = REPLY_COPIES_VERSION
     # Reply variants (2026-09-01) are a one-time data representation migration.
     # A box that already has either explicit field is new-schema data even when
     # a top-level marker is absent, as happens for a fresh seed or a partially
     # migrated state. Only a genuine legacy box with neither field is split.
+    # Since 2026-12-06 this pass also keeps each reply once (_set_reply_variants).
     if _state.get("reply_variants_version", 0) < REPLY_VARIANTS_VERSION:
         for b in _state["boxes"]:
             if "reply_full" in b or "reply_short" in b:
@@ -5971,7 +5982,8 @@ def _migrate() -> None:
             _set_reply_variants(b, full, short)
         _state["reply_variants_version"] = REPLY_VARIANTS_VERSION
     else:
-        # Versioned state should already have both fields. Defaults make a box
+        # Versioned state keeps each reply once, and a card an older board wrote
+        # back with all three fields is trimmed again here. Defaults make a box
         # manually added by an older helper safe without reviving the delimiter.
         for b in _state["boxes"]:
             full = b.get("reply_full", b.get("reply", ""))
@@ -6051,16 +6063,6 @@ def _migrate() -> None:
             b.setdefault("reply_id", "")
             b.setdefault("reply_ts", 0)
     _state.setdefault("next_reply_id", 1)
-    # quick notes (2026-09-26): the person's jotted notes, each standing alone or
-    # attached to one card. a board from before them simply has none, and the
-    # id counter is never reused, like the box and page counters, so a stale
-    # page holding a deleted note's id can never land on a newer note
-    if not isinstance(_state.get("quicknotes"), list):
-        _state["quicknotes"] = []
-    _state.setdefault("next_qnid", 1 + max(
-        [int(n["id"][2:]) for n in _state["quicknotes"]
-         if isinstance(n, dict) and str(n.get("id", "")).startswith("qn")
-         and str(n["id"])[2:].isdigit()] or [0]))
     # when each deferred or done card was put there, for the Deferred and Done
     # tabs to list by: cards saved before the board stamped them are filled once
     # from the transcript and from then on the routes keep the stamps
@@ -6102,6 +6104,8 @@ def _migrate() -> None:
     # every green stretch the last run left open ends when it was last seen running
     _green_close_at_start()
     _save()
+    # the file has changed now, so a copy taken after this is a copy of another file
+    _state_kept = False
 
 
 # the exact bytes of the last state.json this process durably wrote, kept so a
@@ -6518,7 +6522,7 @@ def _box_has_content(box: dict) -> bool:
     and answer in it. So does a reminder that went off and waits for the
     card's agent."""
     return (box.get("replies", 0) > 0 or
-            bool((box.get("reply") or "").strip()) or
+            bool((box.get("reply_full") or box.get("reply") or "").strip()) or
             bool(box.get("pending")) or
             bool(box.get("widget_pending")) or
             bool(box.get("reminder_pending")) or
@@ -6570,13 +6574,6 @@ def _remove_empty_meta_box(box: dict) -> str:
     if _state["busy"][lane] == bid:
         _state["busy"][lane] = None
         _state["claimed"][lane] = []
-    # a quick note attached to the card that is going stands alone again,
-    # rather than naming a card the board no longer has. with the quick note
-    # hidden the stored notes are left exactly as they are
-    if QUICK_NOTES_ON:
-        for note in _state.get("quicknotes", []):
-            if note.get("card") == bid:
-                note["card"] = None
     # its links go with it, both ways, what waits on its work is told, and
     # its own reminders end with it
     _drop_links(box)
@@ -6681,7 +6678,7 @@ def _restore_binned(entry: dict, mac_side: bool = False) -> dict:
 
 
 def _bin_purge(entry: dict, kind: str = "expire") -> None:
-    """Delete one card in the Bin for good: its entry, its quick note link, its
+    """Delete one card in the Bin for good: its entry, its
     links to and from other cards, the rules waiting on it, its reminders, the
     headless tickets it hosts and, once the save lands, its magic box's files.
     Its rows stay in the transcript. kind is the row it leaves: expire when its
@@ -6689,9 +6686,6 @@ def _bin_purge(entry: dict, kind: str = "expire") -> None:
     Caller holds _lock and saves."""
     _bin_entries().remove(entry)
     card = entry["card"]
-    for note in _state.get("quicknotes", []):
-        if note.get("card") == card["id"]:
-            note["card"] = None
     _drop_links(card)
     _rules_orphaned(card)
     _history_gone_with(card)
@@ -7345,6 +7339,22 @@ _CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ 
 _CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "asks": None, "new": None}
 
 
+def _card_ref_title(inner: str) -> str:
+    """The card's title written between [[ and ]]: the part before the first
+    bar when the person wrote [[Title|short words]], less one backslash right
+    before the bar (a table's way of writing it) and the spaces and tabs
+    before it; all of it when there is no bar. "" when the title is empty
+    (so no title is named). The pages read it by the same rule
+    (card-markdown.ts, cardLinkParts)."""
+    bar = inner.find("|")
+    if bar < 0:
+        return inner
+    title = inner[:bar]
+    if title.endswith("\\"):
+        title = title[:-1]
+    return title.rstrip(" \t")
+
+
 def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
     """The distinct titles written inside [[ ]] in some words, in the order they
     first appear and no more than limit of them, left out where the pages draw
@@ -7432,7 +7442,10 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
             elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
-                title = form.group(2)
+                title = _card_ref_title(form.group(2))
+                if not title:
+                    i = form.end()
+                    continue
                 word = form.group(1).split()[0].lower()
                 kind = _CARD_REF_FORM_KINDS[word]
                 if kind:
@@ -7449,8 +7462,9 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
             elif c == "[" and line.startswith("[[", i):
                 found = _CARD_REF.match(line, i)
                 if found:
-                    if found.group(1) not in titles:
-                        titles.append(found.group(1))
+                    title = _card_ref_title(found.group(1))
+                    if title and title not in titles:
+                        titles.append(title)
                         if len(titles) >= limit:
                             return titles, kinds, marked, asked
                     i = found.end()
@@ -7619,16 +7633,21 @@ def _connect_waiting(card: dict, ts: float | None = None, mac_side: bool = False
         and _server_cards_titled(title) == [card["id"]]
     for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
         waiting = writer.get("waiting")
-        if writer is card or not isinstance(waiting, dict) or title not in waiting:
+        if writer is card or not isinstance(waiting, dict):
+            continue
+        # a title kept before short words were read may hold them, "Title|words": it waits on its title
+        key = title if title in waiting else next((k for k in waiting if isinstance(k, str) and "|" in k
+                                                     and _card_ref_title(k) == title), None)
+        if key is None:
             continue
         project = writer.get("project", "facilitator")
         named = _card_id_for_title(title, project)
         if named != card["id"] and not (across and not named and _lane_server(project) is None
                                         and not _mac_binned_title(title)):
             continue
-        agent = waiting[title]
+        agent = waiting[key]
         waiting_kinds = writer.get("waiting_kinds")
-        kind = waiting_kinds.get(title) if isinstance(waiting_kinds, dict) else None
+        kind = waiting_kinds.get(key) if isinstance(waiting_kinds, dict) else None
         _add_link(writer, card["id"], agent if isinstance(agent, str) else "", ts, kind)
 
 
@@ -7664,22 +7683,28 @@ def _refs_out(record: dict | None, field: str = "refs", project: str | None = No
     `linked` is the ids of the cards the record's card links to, which a waiting
     title on a card on this Mac reads a card on a server by (_refs_live)."""
     refs = _refs_of(record, field)
+    titles: list = []
+    # a key kept before short words were read may hold them ("Title|words"): its title is read as well
+    for key in refs:
+        if "|" in key:
+            title = _card_ref_title(key)
+            if title and title not in refs and title not in titles:
+                titles.append(title)
     if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
-        titles: list = []
         for key in ("text", "reply_full", "reply_short", "reply"):
             words = record.get(key)
             if isinstance(words, str) and "[[" in words:
                 titles += [t for t in _card_ref_titles(words) if t not in refs and t not in titles]
-        if titles:
-            refs = dict(refs)
-            for title in titles:
-                if not title.strip() or title == "…":
-                    continue
-                found = _card_id_for_title(title, project)
-                if found:
-                    refs[title] = found
-                elif title == title.strip():
-                    refs[title] = ""
+    if titles:
+        refs = dict(refs)
+        for title in titles:
+            if not title.strip() or title == "…":
+                continue
+            found = _card_id_for_title(title, project)
+            if found:
+                refs[title] = found
+            elif title == title.strip():
+                refs[title] = ""
     return _refs_live(refs, project, linked)
 
 
@@ -10980,8 +11005,11 @@ def _ui_state() -> dict:
         "boxes": [
             {
                 "id": b["id"], "bucket": b["bucket"], "title": b["title"],
-                # reply remains the full-text compatibility field for older
-                # clients. Current surfaces consume the explicit variants.
+                # reply, replyFull and replyShort are made here from the one
+                # saved copy (reply_full, and reply_short only where a different
+                # small-card version was sent). reply remains the full-text
+                # compatibility field for older clients. Current surfaces
+                # consume the explicit variants.
                 "reply": b.get("reply_full", b.get("reply", "")),
                 "replyFull": b.get("reply_full", b.get("reply", "")),
                 "replyShort": b.get("reply_short", b.get("reply_full", b.get("reply", ""))),
@@ -11169,10 +11197,6 @@ def _ui_state() -> dict:
         # draws them. A lane with an empty list has had all of its pages
         # removed; a lane absent from the map has never been migrated
         "pages": st.get("pages", {}),
-        # the quick notes without their words: enough for a card to show that a
-        # note is attached to it. the words travel only on the note routes, so
-        # a reading, taken far more often, never carries them
-        **({"quicknotes": [_quicknote_meta(n) for n in st.get("quicknotes", [])]} if QUICK_NOTES_ON else {}),
         "listenerGap": {lane: round(time.time() - _last_wait.get(lane, 0.0), 1) for lane in LANES},
         "agents": _agents_reading(),
         # speech to text, only while it is on: {provider}, which arms the
@@ -11402,12 +11426,6 @@ def _get_font(q: Query, _):
 
 def _get_root(q: Query, _):
     return _packed(q, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
-
-
-def _get_page(q: Query, _):
-    # the second UI: the same lanes and the same cards drawn as one typed
-    # page, in its own file so editing it can never touch the card board
-    return _packed(q, (HERE / "page.html").read_bytes(), "text/html; charset=utf-8")
 
 
 def _get_compose_format(q: Query, _):
@@ -11860,14 +11878,19 @@ def _get_thread(q: Query, _):
                         # Only rows physically before the persisted schema
                         # marker get legacy compatibility. Timestamps never
                         # decide data representation.
+                        # text is the reply's full words; replyShort rides along
+                        # only for a small-card version that differs. The pages
+                        # read replyFull ?? text, so they read the same words
                         full = _row_reply_full(e, legacy_reply_rows)
-                        if "reply_full" in e or "reply_short" in e:
+                        if _row_explicit(e):
                             short = e.get("reply_short", full)
                         elif legacy_reply_rows:
                             short = _legacy_reply_variants(e.get("text", ""))[0]
                         else:
                             short = full
-                        item.update({"text": full, "replyFull": full, "replyShort": short})
+                        item["text"] = full
+                        if short != full:
+                            item["replyShort"] = short
                         steps = _row_steps_out(e).get("steps")
                         if steps:
                             item["steps"] = steps
@@ -12344,7 +12367,7 @@ def _get_limits(q: Query, _):
 
 # ---- the folder picker -------------------------------------------------------
 # "Open a new folder" opens a picker the board draws itself (folder-picker.js),
-# on the Mac board, the typed page and the phone page alike. It reads three
+# on the Mac board and the phone page alike. It reads three
 # routes: /machines names the machines it may list and their places, /dirs
 # lists one folder of one machine, and /mkdir makes a folder in one. This
 # machine is "this"; each of the person's servers (operator_link.py) is one more
@@ -13866,8 +13889,8 @@ def _magic_store(bid: str, kind: str, title: str, record: dict, picture: bytes |
                         **({"widget": widget, "wrev": wrev} if widget else {})}
         _magic_sweep_due.append(bid)
         # the transcript keeps that a box was opened and what kind, never what
-        # it holds, the way a quick note is kept by its length. The log line
-        # leaves out the host as well: which site someone opened is theirs
+        # it holds. The log line leaves out the host as well: which site
+        # someone opened is theirs
         _log("magic", bid, "", log_fields={k: v for k, v in note.items() if k != "host"}, **note)
         _op_here()
         _save()
@@ -19162,10 +19185,11 @@ def _post_reply(q: Query, text: str):
         # states what it answered and when it was completed exactly as the card
         # states them for the live one. they ride on the transcript row and not
         # on the log line, like the words themselves, since what was said is not
-        # the log's business
-        _log("agent", bid, text, reply_full=text,
-             reply_short=box["reply_short"],
+        # the log's business. the words are kept once, in text; reply_short
+        # rides along only for a small-card version that differs
+        _log("agent", bid, text,
              reply_variants_version=REPLY_VARIANTS_VERSION,
+             **({"reply_short": versions[1]} if versions[1] != text else {}),
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"agent": answerer} if answerer else {}),
@@ -19183,7 +19207,7 @@ def _post_reply(q: Query, text: str):
         filed = _section_of(box)
         _move_after(box)
         linker = _agent_cut(q.one("agent")) or answerer or ""
-        _link_refs(box, refs, linker, now, _card_ref_kinds(text, box["reply_short"]))
+        _link_refs(box, refs, linker, now, _card_ref_kinds(text, versions[1]))
         if asked:
             _ask_links(box, refs, asked, now, linker)
         # an operator that tells no turns (one older than 51) ends its turn with this reply: unless its list
@@ -19308,6 +19332,8 @@ CRASH_AGENTS = {"claude": "Claude Code", "codex": "Codex", "gemini": GEMINI_NAME
 # a DRAFT, awaiting approval: the pop-up when the person's own agy is missing or too old
 CRASH_OWN_REASON = "{agent} isn't installed on this Mac or is too old"
 CRASH_OWN_FIX = "Install or update it (in Terminal: agy update), then send a new message on the card."
+# a DRAFT, awaiting approval: the pop-up when the agent says it is not signed in
+CRASH_SIGNED_OUT_FIX = "Sign in to it (in Terminal: agy), then send a new message on the card."
 # why an agent could not be restarted, and the one step that fixes it, by the operator's
 # kind and the agent. "sign-in" for Claude Code is the approved example
 CRASH_WHY = {
@@ -19323,6 +19349,7 @@ CRASH_WHY = {
     ("limit", "codex"): ("your ChatGPT plan's usage limit is reached",
                          "Send a new message on the card once the limit resets, and Facilitator will start it again."),
     ("own", ""): (CRASH_OWN_REASON, CRASH_OWN_FIX),
+    ("sign-in", "gemini"): ("{agent} isn't signed in", CRASH_SIGNED_OUT_FIX),
     ("again", ""): ("it stopped a second time while working on \"{title}\"",
                     "Send a new message on the card, and Facilitator will start it again."),
     ("other", ""): ("{agent} couldn't be started again",
@@ -21076,13 +21103,7 @@ def _create_box_record(project: str, title: str, reply: str = "") -> dict:
     reply is a starting reply, kept the way a seeded card's context is
     (_seed_state): the card shows it, and no agent has answered it."""
     # the card's number is made here: m plus the counter, and the pages show the
-    # figure after the m (ticketNum in card-logic.js). quick notes attach by that
-    # figure, so a change to the numbering has to be carried into the quick note
-    # system as well: card-logic.js quickNoteRef and QUICK_NOTE_REF (the
-    # "card N" / "cN" parser), quickNoteCard and quickNoteAttachStep; in this
-    # file _post_quicknote_new and _post_quicknote_attach (the attach routes)
-    # and _remove_empty_meta_box; parked/quick-note.js syncQuickNoteChip (the
-    # note chip)
+    # figure after the m (ticketNum in card-logic.js)
     bid_new = f"m{_state['next_bid']}"  # never reused, even after deletes
     _state["next_bid"] += 1
     # keep each meta section grouped: insert after its last same-lane meta box
@@ -21091,8 +21112,8 @@ def _create_box_record(project: str, title: str, reply: str = "") -> dict:
     ws0 = (_state.get("workspaces", {}).get(project) or [{}])[0].get("id")
     now = time.time()
     made = {
-        "id": bid_new, "bucket": "meta", "title": title, "reply": reply,
-        "reply_full": reply, "reply_short": reply,
+        "id": bid_new, "bucket": "meta", "title": title,
+        "reply_full": reply,
         "pending": [], "done": False, "docked": False, "parked": False, "replies": 0,
         "full_replies": 0, "reply_kind": "",
         "state": "new", "flag": False,
@@ -23229,7 +23250,7 @@ def _post_draft(q: Query, text: str):
 # ---- the board's settings ---------------------------------------------------------
 # What the reader arranges on the desktop pages: where each box sits and how
 # big it is, which boxes are put away, the outline's
-# width, formatting while typing, the home chart, the typed page's tasks, and
+# width, formatting while typing, the home chart and
 # the one-time layout passes that go with them. They lived in each browser's
 # own storage, filed under the board's address, so the board opened at another
 # address (a port it moved to) started from nothing. Now they are the board's,
@@ -23250,7 +23271,6 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 # of its folder's name), a box is one of the page's element ids
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
-    r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
     r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|expletives|agentmodel"
     r"|agentharness|agenteffort|autohandoff|coauthor|approvedaddresses|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
@@ -25952,109 +25972,6 @@ def _post_app_move_again(q: Query, _):
     return 200, {"ok": True}
 
 
-# hidden in v0: False refuses the quick note routes, drops quicknotes from /state, leaves stored notes alone
-QUICK_NOTES_ON = False
-
-# ---- quick notes ------------------------------------------------------------------
-# a few lines the person jots down without leaving what they are doing: plain
-# text, standing alone unless it names a card, and then attached to that card.
-# one record per note in state.json under quicknotes, oldest first:
-#   id       qn1, qn2...: never reused, like the box and page counters
-#   text     the whole note as typed, unstripped, since its own blank lines and
-#            indents are part of it the way they are part of a file
-#   created  when it was first saved
-#   updated  when its text or its card last changed
-#   card     the id of the card it is attached to, or None while it stands alone
-# a note attached to a card is the record that card's scratchpad is meant to
-# grow from: the scratchpad is the card's newest attached note, found through
-# the card field and drawn beside the card, and whoever keeps it current, the
-# person or later an agent, writes it through the same save route.
-# the text is never written anywhere but state.json: no transcript row and no
-# log line carries it, only the note's id, its card and its length. a note's
-# save rings as every save does (_save), which wakes each agent's long poll for
-# one short pass and tells the pages' live line the revision moved
-def _quicknote(nid: str) -> dict | None:
-    return next((n for n in _state.get("quicknotes", []) if n.get("id") == nid), None)
-
-
-def _quicknote_meta(note: dict) -> dict:
-    """what /state carries of one note: never its text"""
-    return {"id": note["id"], "card": note.get("card"),
-            "created": note.get("created", 0), "updated": note.get("updated", 0)}
-
-
-def _quicknote_text(raw: bytes) -> str:
-    # kept as typed, where every other text route strips its body
-    return raw.decode("utf-8", "replace")
-
-
-def _get_quicknotes(q: Query, _):
-    with _lock:
-        return 200, *_snapshot({"notes": _state.get("quicknotes", []), "rev": _state.get("rev", 0)})
-
-
-def _post_quicknote_new(q: Query, raw: bytes):
-    text = _quicknote_text(raw)
-    card = q.one("card") or None
-    with _lock:
-        if card is not None and _box(card) is None:
-            return 400, {"error": "unknown card"}
-        nid = f"qn{_state['next_qnid']}"
-        _state["next_qnid"] += 1
-        now = time.time()
-        note = {"id": nid, "text": text, "created": now, "updated": now, "card": card}
-        _state["quicknotes"].append(note)
-        _save()
-        # written once the save has landed, so a note the board could not keep
-        # is never said to exist
-        _info("quicknote+", card or "", note=nid, length=len(text))
-        return 200, {"ok": True, "note": note, "rev": _state["rev"]}
-
-
-def _post_quicknote_save(q: Query, raw: bytes):
-    text = _quicknote_text(raw)
-    with _lock:
-        note = _quicknote(q.one("id"))
-        if note is None:
-            return 400, {"error": "unknown note"}
-        if note["text"] != text:
-            note["text"] = text
-            note["updated"] = time.time()
-            _save()
-            # an autosave lands every pause in the typing, which is noise at the
-            # default level and worth seeing only while hunting
-            _debug("quicknote", note.get("card") or "", note=note["id"], length=len(text))
-        return 200, {"ok": True, "note": note, "rev": _state["rev"]}
-
-
-def _post_quicknote_attach(q: Query, text: str):
-    card = q.one("card") or None
-    with _lock:
-        note = _quicknote(q.one("id"))
-        if note is None:
-            return 400, {"error": "unknown note"}
-        if card is not None and _box(card) is None:
-            return 400, {"error": "unknown card"}
-        was = note.get("card")
-        if was != card:
-            note["card"] = card
-            note["updated"] = time.time()
-            _save()
-            _info("quicknote@", card or was or "", note=note["id"], attached=card is not None)
-        return 200, {"ok": True, "note": note, "rev": _state["rev"]}
-
-
-def _post_quicknote_del(q: Query, text: str):
-    with _lock:
-        note = _quicknote(q.one("id"))
-        if note is None:
-            return 400, {"error": "unknown note"}
-        _state["quicknotes"].remove(note)
-        _save()
-        _info("quicknote-", note.get("card") or "", note=note["id"])
-        return 200, {"ok": True, "id": note["id"], "rev": _state["rev"]}
-
-
 # ---- the transport --------------------------------------------------------------
 # One process, one worker, one holder of the board's state: uvicorn accepts the
 # connections and speaks HTTP, a small Starlette application routes them, and
@@ -26769,7 +26686,7 @@ class WaitRoute:
 # with no beat for a while is known to be dead. The page reads the board as it
 # always has when what it holds differs; nothing about a reading changes.
 #
-# It is the pages' own: the Mac board's, the /page view's and the phone's. On
+# It is the pages' own: the Mac board's and the phone's. On
 # the board's port it is behind the lock as every route is (a page's
 # EventSource sends the window cookie); through the phone's door the gate
 # signs it in as every request, and the line checks that sign-in again at
@@ -27087,7 +27004,6 @@ def _static(name: str, ctype: str):
 
 ROUTES = [
     Route("/", _endpoint(_get_root), methods=["GET"]),
-    Route("/page", _endpoint(_get_page), methods=["GET"]),
     Route("/state", _state_endpoint(_get_state), methods=["GET"]),
     # stateful all the same: the route takes its reading through
     # _run_state_request itself, so the compression runs outside the lock
@@ -27347,13 +27263,6 @@ ROUTES = [
     # the onboarding's picture of the phone app, a plain file under assets/
     # with the no-store every answer carries, as the squid it opens with
     Route("/assets/phone_app_on_stand.webp", _static("assets/phone_app_on_stand.webp", "image/webp"), methods=["GET"]),
-    *([
-        Route("/quicknotes", _endpoint(_get_quicknotes), methods=["GET"]),
-        Route("/quicknote/new", _state_endpoint(_post_quicknote_new, "raw", MAX_TEXT_BODY, "note too large"), methods=["POST"]),
-        Route("/quicknote/save", _state_endpoint(_post_quicknote_save, "raw", MAX_TEXT_BODY, "note too large"), methods=["POST"]),
-        Route("/quicknote/attach", _state_endpoint(_post_quicknote_attach, "text"), methods=["POST"]),
-        Route("/quicknote/del", _state_endpoint(_post_quicknote_del, "text"), methods=["POST"]),
-    ] if QUICK_NOTES_ON else []),
 ]
 
 

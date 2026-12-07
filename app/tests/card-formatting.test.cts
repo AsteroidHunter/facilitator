@@ -20,7 +20,6 @@ before(async () => {
       const files: Record<string, string> = {
         "/": "index.html",
         "/index.html": "index.html",
-        "/page.html": "page.html",
         "/cm-markdown.js": "cm-markdown.js",
         "/card-markdown.js": "card-markdown.js",
         "/card-tokens.css": "card-tokens.css",
@@ -59,12 +58,11 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-for (const pageName of ["index.html", "page.html"]) {
+for (const pageName of ["index.html"]) {
   test(`${pageName} renders protected inline code spans`, async () => {
     const page = await browser.newPage();
     try {
-      const suffix = pageName === "page.html" ? "?mock=1" : "";
-      await page.goto(`${origin}/${pageName}${suffix}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${origin}/${pageName}`, { waitUntil: "domcontentloaded" });
       const result = await page.evaluate(() => {
         const source = "Use `<tag> **bold** https://example.com /uploads/x.png` " +
           "and **outside** https://openai.com plus ``double``.";
@@ -106,7 +104,7 @@ for (const pageName of ["index.html", "page.html"]) {
         "double",
       ]);
       assert.deepEqual(result.codeChildren, [0, 0], "code content became active markup");
-      assert.equal(result.hostFontSize, pageName === "index.html" ? "18px" : "17px",
+      assert.equal(result.hostFontSize, "18px",
         "test fixture did not use focused card typography");
       assert.equal(result.codeFontSize, result.hostFontSize,
         "inline code font size differs from its card text");
@@ -129,8 +127,7 @@ for (const pageName of ["index.html", "page.html"]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(String(error)));
     try {
-      const suffix = pageName === "page.html" ? "?mock=1" : "";
-      await page.goto(`${origin}/${pageName}${suffix}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${origin}/${pageName}`, { waitUntil: "domcontentloaded" });
       const result = await page.evaluate(async () => {
         globalThis.__cardPwned = 0;
         const source = [
@@ -303,14 +300,13 @@ test("index main and mini card prose have real DOM and style parity", async () =
   }
 });
 
-for (const pageName of ["index.html", "page.html"]) {
+for (const pageName of ["index.html"]) {
   test(`${pageName} reply-history thread call site uses shared safe Markdown`, async () => {
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(String(error)));
     try {
-      const suffix = pageName === "page.html" ? "?mock=1" : "";
-      await page.goto(`${origin}/${pageName}${suffix}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${origin}/${pageName}`, { waitUntil: "domcontentloaded" });
       const result = await page.evaluate(async board => {
         globalThis.__historyPwned = 0;
         const id = "browser-history-proof";
@@ -345,8 +341,7 @@ for (const pageName of ["index.html", "page.html"]) {
           // board's history stepper rejects an unsuccessful response outright,
           // and this case is about what it renders from one it did receive.
           // The board asks the history route, which hands it final replies
-          // with the live one already left out; the page view still reads the
-          // whole thread and picks the replies out of it itself
+          // with the live one already left out
           if (board && asked.startsWith("/history?box=" + id)) {
             return { ok: true, status: 200, json: async () => ({ replies: [rich] }) } as Response;
           }
@@ -472,78 +467,28 @@ test("index alternate thread call site uses shared safe Markdown", async () => {
   }
 });
 
-test("page document view formats every pending message through the real surface", async () => {
-  const page = await browser.newPage();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(String(error)));
-  try {
-    await page.goto(`${origin}/page.html?doc=1&mock=1`, { waitUntil: "domcontentloaded" });
-    const result = await page.evaluate(() => {
-      const first = docMockState.boxes[0];
-      first.pendingTexts = [
-        "# Pending\n\n*italic* and [link](https://example.com)\n\n- one\n- two\n\n```js\nconst x = 1;\n```",
-        "Second\n\n---",
-      ];
-      first.pending = first.pendingTexts.length;
-      docMockPaint();
-      const host = document.querySelector('.docsec[data-id="m1"] .docpend')!;
-      const heading = host.querySelector("h1");
-      return {
-        messages: host.querySelectorAll(".docpending-message").length,
-        headings: host.querySelectorAll("h1").length,
-        emphasis: host.querySelectorAll("em").length,
-        links: host.querySelectorAll("a").length,
-        lists: host.querySelectorAll("ul").length,
-        fences: host.querySelectorAll("pre.codeblock").length,
-        rules: host.querySelectorAll("hr").length,
-        headingFamily: getComputedStyle(heading!).fontFamily,
-        visible: getComputedStyle(host).display !== "none",
-      };
-    });
-    assert.deepEqual(result, {
-      messages: 2, headings: 1, emphasis: 1, links: 1, lists: 1,
-      fences: 1, rules: 1,
-      headingFamily: "Inter, -apple-system, sans-serif",
-      visible: true,
-    });
-    assert.deepEqual(errors, []);
-  } finally {
-    await page.close();
-  }
-});
-
 test("every pending surface calls the shared formatter", async () => {
   const index = await readFile(path.join(ROOT, "index.html"), "utf8");
   const logic = await readFile(path.join(ROOT, "card-logic.js"), "utf8");
-  const page = await readFile(path.join(ROOT, "page.html"), "utf8");
   // both message panels, on every card that loads the shared logic, are drawn
   // by the one stacking pass, and the small card's sent messages go through it
   assert.match(logic, /h\("div", "answmsg cardmd"\)[\s\S]*?msg\.innerHTML = fmt\(text\)/);
   assert.match(index, /el\.sentItems = sentFrom\(b\);\s*syncSent\(el, el\.sentItems\);/);
-  assert.match(page, /h\("div", "pending-message cardmd"\)[\s\S]*?content\.innerHTML = fmt\(text\)/);
-  assert.match(page, /class="pending-message cardmd"[^\n]+fmt\(t\)/);
-  assert.match(page, /class="docpending-message"[^\n]+fmt\(t\)/);
 });
 
 test("browser coverage inventory includes every thread fetch call site", async () => {
   const index = await readFile(path.join(ROOT, "index.html"), "utf8");
   const logic = await readFile(path.join(ROOT, "card-logic.js"), "utf8");
-  const page = await readFile(path.join(ROOT, "page.html"), "utf8");
   assert.equal((index.match(/fetch\("\/thread\?box=/g) || []).length, 1,
     "index gained an unreviewed thread renderer");
   assert.equal((logic.match(/fetch\("\/thread\?box=/g) || []).length, 0,
     "the shared card logic gained an unreviewed thread renderer");
-  assert.equal((page.match(/fetch\("\/thread\?box=/g) || []).length, 1,
-    "page gained an unreviewed thread renderer");
   // the shared reply history reads the board's history route instead, which
   // hands it the pages themselves rather than a window to pick them out of
   assert.equal((logic.match(/fetch\("\/history\?box=/g) || []).length, 1,
     "the shared card logic gained an unreviewed history renderer");
   assert.equal((index.match(/fetch\("\/history\?box=/g) || []).length, 0,
     "index gained a history renderer of its own");
-  assert.equal((page.match(/fetch\("\/history\?box=/g) || []).length, 0,
-    "page gained a history renderer of its own");
   assert.match(logic, /el\.reply\.innerHTML = fmt\(list\[list\.length - step\]\)/);
-  assert.match(page, /el\.reply\.innerHTML = fmt\(list\[list\.length - step\]\)/);
   assert.match(index, /else msg\.innerHTML = fmt\(b\.text\)/);
 });

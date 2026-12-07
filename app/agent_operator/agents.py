@@ -59,6 +59,17 @@ An entry says:
                settings file (code.claude.com/docs/en/model-config)
   effort       the effort it is set to (its thought_level option), when the
                model offers it; otherwise the model's own default (optional)
+  cheaper_model  an agent_names.MODELS id: the agent's cheaper model, which the
+               workers that merge finished work, and the helpers a worker starts
+               for checks and file scans, run on; the agent's first message names
+               it (lanes.py, cheaper_for) (optional)
+  cheaper_than the model classes, as agent_names.CLASSES names them, that
+               cheaper_model is cheaper than: only a conversation on one of them
+               is told of it (optional)
+  subagent_env the variable the agent's program reads as the model of a subagent
+               that names none; the program is started with it set to the cheaper
+               model's short id when it is started on a model of cheaper_than
+               (lanes.py, Orchestrator._launch) (optional)
   limit_error  which agent's usage-limit error says its plan has run out, "claude"
                or "codex" (acp.plan_used_up); an agent with none never says so
   server       (host, port) of the agent's own server: when a turn fails because the network dropped, the operator
@@ -73,6 +84,14 @@ An entry says:
   manual_mode  the mode a session is put in when the agent will not take mode,
                one that asks before every step that needs an OK (MANUAL_MODE
                when left out); never one that accepts edits or skips the asking
+  effort_as    levels the person may pick that the agent does not offer, each to the
+               level it is set to instead ({"max": "xhigh"}: the agent's highest);
+               a level the agent does not offer and this does not name leaves the
+               agent's own (optional)
+  one_turn     True for an agent that ends the turn it is running when it is sent
+               another prompt (Gemini's agy): the client holds each prompt sent
+               while a turn is open and sends it when that turn has ended
+               (acp.py, Client.start_prompt) (optional)
   mode_by      how a mode is set: "set_mode" (session/set_mode, which the Claude
                agent answers with the mode it put the session in; the default),
                or "option", the session's option of category mode
@@ -248,6 +267,12 @@ KNOWN = {
         # through it, nor re-asserts it on a pick-up (lanes.py, Orchestrator._launch)
         "start_env": "ANTHROPIC_MODEL",
         "effort": "xhigh",
+        # the model its merge workers and its workers' helpers run on, for a conversation on Opus or Fable;
+        # a subagent that names no model starts on it when the program is started with subagent_env set
+        # (code.claude.com/docs/en/env-vars)
+        "cheaper_model": "claude-sonnet-5-5",
+        "cheaper_than": ("fable", "opus"),
+        "subagent_env": "CLAUDE_CODE_SUBAGENT_MODEL",
         "mode": "auto",
         "manual_mode": "default",
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
@@ -278,6 +303,11 @@ KNOWN = {
         "env": {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"},
         "model": "gpt-6-astra",
         "effort": "xhigh",
+        # the model its merge workers and its workers' helpers run on, for a conversation on Astra. No
+        # subagent_env: Codex names a model only when the agent is asked to, so its builds and reviews keep
+        # inheriting the conversation's model and effort
+        "cheaper_model": "gpt-6.1-sol",
+        "cheaper_than": ("astra",),
         "mode": "agent",                # Auto review: there is no mode called auto
         "manual_mode": "workspace-write",   # the person approves; never agent-full-access
         "mode_by": "option",            # session/set_mode answers nothing and sends no update
@@ -287,21 +317,51 @@ KNOWN = {
         "group_check": True,    # it reports no end of a background terminal: its group is looked at
     },
     # Gemini runs through the person's own agy (Google's Antigravity CLI), which Facilitator never downloads,
-    # bundles or changes. Left out on purpose until agy's recorded messages show what they need: node, package,
-    # claude_code, codex_native, limit_error, server, server_settings, plan, model, effort, late_work,
-    # background_subagents and group_check. Nothing lists it until "gemini" is in CHOICE.
+    # bundles or changes. Left out on purpose: node, package, claude_code, codex_native, limit_error, server,
+    # server_settings, plan, late_work, background_subagents and group_check, which wait for the later pieces
+    # (limits and errors, workers). Nothing lists it until "gemini" is in CHOICE.
+    #
+    # Sign-in: agy's own. Facilitator never sends ACP authenticate, so agy uses whatever sign-in it already has,
+    # and a session it will not open for want of one is read as a sign-in problem (acp.sign_in_refused). Which
+    # sign-in Facilitator offers (agy acp --login, a Gemini API key, a Cloud project) is not chosen yet, nor
+    # made here: when it is, authenticate goes in Lanes.start and Lanes._come_back, before session/new, and the
+    # method ids agy offers are in its initialize answer (oauth-personal, oauth-business, gemini-api-key,
+    # agent-platform).
     "gemini": {
         "label": GEMINI_NAME,
         "own": "agy",
-        "args": ["acp"],
+        # telemetry off: agy acp collects usage data for Google unless it is told not to (Google's ACP page,
+        # --disable-telemetry "Disable telemetry for this server"), and Facilitator needs none of it
+        "args": ["acp", "--disable-telemetry"],
+        # cheaper_model and subagent_env are left out on purpose too: agy offers one model over ACP
+        # (gemini-4-hydrogen) and its invoke_subagent takes no model (recording of Dec 6), so there is nothing
+        # cheaper to name and no way to name it
         # the oldest agy Facilitator starts, from Google's changelog: 1.5.13 runs commands in the session's
         # folder, not the folder agy was started from; 1.5.15 keeps a turn open while background work runs and
         # answers an unknown session with -32002; 1.5.16 passes workers' permission requests to the client
         # instead of stalling 60 seconds
         "own_floor": GEMINI_FLOOR,
-        # agy's own mode ids from Google's CLI reference, to be confirmed by the recording
+        # the mode: agy's Auto, as Claude Code starts in its Auto and Codex in its Auto review, so a card is not
+        # held at a press for almost every step (the start-mode study, Dec 6). Its sandbox hides the folders
+        # outside the project's, so a command on one of them can do nothing and still succeed, and the card
+        # shows no mark: accepted. Auto is not offered on business or enterprise Google accounts: there the
+        # session is put in Manual (agy's Default) and the first reply says so (Lanes._mode). The mode ids are
+        # agy's own.
         "mode": "auto",
         "manual_mode": "default",
+        # agy answers session/set_mode with nothing and sends its mode update after, so the mode is read back from
+        # its mode option, which answers with the mode it holds (the recording)
+        "mode_by": "option",
+        # Facilitator's xhigh is agy's xhigh, which agy's picker names "Extra". agy 1.5.25 offered no Max (Google's
+        # ACP page lists one, so a later agy or model may): a session asked for max while agy offers none is set to
+        # agy's highest, xhigh, and to max once agy offers it (Lanes._set_up reads effort_as)
+        "effort": "xhigh",
+        "effort_as": {"max": "xhigh"},
+        # a prompt sent while a turn runs ends that turn at once, and the work goes on under the new prompt
+        # (the recording), so a second message is held until the turn ends (acp.Client, one_turn); a cancel
+        # then leaves the held messages be
+        "one_turn": True,
+        "cancel_ends_queued": False,
     },
 }
 

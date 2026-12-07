@@ -71,9 +71,11 @@ interface FirstRunBoardServerOptions {
 interface HistoryCountSavedBox {
   id: string;
   title: string;
-  reply: string;
+  // a card keeps its reply once, in reply_full; reply and reply_short are on a card
+  // an older board saved (or a different small-card version), and the test writes them
+  reply?: string;
   reply_full: string;
-  reply_short: string;
+  reply_short?: string;
   pending: unknown[];
   replies: number;
   full_replies?: number;

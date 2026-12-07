@@ -28,7 +28,7 @@ const UPLOAD_DELAY = 300;   // ms the server holds /upload so the switch wins
 const FONT_DELAY = 1200;    // ms the slow font is held, keeping fonts.ready pending
 
 const FILES: Record<string, string> = {
-  "/": "index.html", "/index.html": "index.html", "/page.html": "page.html",
+  "/": "index.html", "/index.html": "index.html",
   "/cm-markdown.js": "cm-markdown.js", "/card-markdown.js": "card-markdown.js",
   "/card-tokens.css": "card-tokens.css", "/card-logic.js": "card-logic.js",
   "/card-report.js": "card-report.js", "/compose-format.js": "compose-format.js",

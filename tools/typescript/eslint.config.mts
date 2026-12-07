@@ -7,7 +7,7 @@ import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 // page scripts share one global scope: their top-level names are read by other scripts
-const PAGE_SCRIPTS = ["app/ts/shared/**", "app/ts/pages/**", "app/ts/workers/**", "app/ts/parked/**",
+const PAGE_SCRIPTS = ["app/ts/shared/**", "app/ts/pages/**", "app/ts/workers/**",
                       "desktop/shared/ts/terminal/**", "desktop/shared/ts/probes/**",
                       "desktop/electron/ts/status/status.ts", "desktop/electron/ts/status/1-state.ts", "desktop/electron/ts/status/2-curtain.ts"];
 const TESTS = ["app/tests/**", "desktop/electron/tests/**"];
@@ -41,9 +41,8 @@ export default defineConfig(
   } },
   // a global that is a property of the global object is declared with var
   { files: ["**/*.d.ts"], rules: { "no-var": "off" } },
-  // the board page's script for the music sign-in's window, and the parked right
-  // toolbar's page script, keep their own var
-  { files: ["app/ts/pages/board/3-spotify-return.ts", "app/ts/parked/right-toolbar-1.ts"], rules: { "no-var": "off" } },
+  // the board page's script for the music sign-in's window keeps its own var
+  { files: ["app/ts/pages/board/3-spotify-return.ts"], rules: { "no-var": "off" } },
   // tests type their fakes, sandboxes and page callbacks with any, and a fake's stored
   // listeners and callbacks with Function; and the names their
   // code leaves unused, its own `const self = this`, its fakes' `a && a()` calls and a
