@@ -12,7 +12,7 @@ one named constant.
   agy        the person's own agy is found on PATH or in ~/.local/bin, never downloaded; missing,
              too old (1.5.15), silent about its version and hanging each are one refusal of kind
              "own" in the drafted words; the version is read with the clean environment and
-             AGY_CLI_DISABLE_AUTO_UPDATE only; the start line is agy acp, with no Node
+             AGY_CLI_DISABLE_AUTO_UPDATE only; the start line is agy acp --disable-telemetry, with no Node
   commands   setup's agents command, the app's sign-in forms and facilitator _agents take the
              third answer when Gemini is on and refuse it when it is off
   turn       a card on the stand-in gets "ECHO: ..." back, the session is put in agy's Default mode and
@@ -218,7 +218,7 @@ class Records(Scratch):
 
 
 class Finding(Scratch):
-    """The person's own agy: found, read for its version, refused in words, started as agy acp."""
+    """The person's own agy: found, read for its version, refused in words, started as agy acp --disable-telemetry."""
 
     def entry(self):
         return agents.KNOWN["gemini"]
@@ -290,7 +290,9 @@ class Finding(Scratch):
         with mock.patch.object(agents, "install", side_effect=AssertionError("downloaded")), \
                 mock.patch.object(agents, "find_node", side_effect=AssertionError("looked for Node")):
             argv, env, where = agents.launch_from("gemini", None, folder=self.operator)
-        self.assertEqual(argv, [str(path), "acp"])
+        self.assertEqual(argv, [str(path), "acp", "--disable-telemetry"])
+        # telemetry off for agy alone: Claude Code and Codex start as before, with no arguments added
+        self.assertEqual([agents.KNOWN[name].get("args") for name in ("claude", "codex")], [None, None])
         self.assertEqual(env, {})
         self.assertIsNone(where)
         self.assertFalse((self.operator / "agents" / "gemini").exists())
@@ -309,7 +311,7 @@ class Finding(Scratch):
                     "plan", "model", "late_work", "background_subagents", "group_check"):
             self.assertNotIn(key, entry)
         self.assertEqual((entry["own"], entry["args"], entry["own_floor"], entry["mode"], entry["manual_mode"]),
-                         ("agy", ["acp"], "1.5.16", "default", "default"))
+                         ("agy", ["acp", "--disable-telemetry"], "1.5.16", "default", "default"))
         self.assertEqual((entry["mode_by"], entry["effort"], entry["effort_as"], entry["one_turn"]),
                          ("option", "xhigh", {"max": "xhigh"}, True))
 

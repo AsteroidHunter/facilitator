@@ -308,7 +308,9 @@ KNOWN = {
     "gemini": {
         "label": GEMINI_NAME,
         "own": "agy",
-        "args": ["acp"],
+        # telemetry off: agy acp collects usage data for Google unless it is told not to (Google's ACP page,
+        # --disable-telemetry "Disable telemetry for this server"), and Facilitator needs none of it
+        "args": ["acp", "--disable-telemetry"],
         # the oldest agy Facilitator starts, from Google's changelog: 1.5.13 runs commands in the session's
         # folder, not the folder agy was started from; 1.5.15 keeps a turn open while background work runs and
         # answers an unknown session with -32002; 1.5.16 passes workers' permission requests to the client
