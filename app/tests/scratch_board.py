@@ -204,9 +204,10 @@ class ScratchBoard:
         self.logs = self.root / "logs"
         self.key_file = self.data / "agent.key"
         self.proc = None
+        self.extra_env = {}   # the bench's test clock and change log, as it names them
 
     def start(self):
-        env = {**os.environ, "HOME": str(self.home),
+        env = {**os.environ, **self.extra_env, "HOME": str(self.home),
                "FACILITATOR_TEST_PORT": str(self.port), "FACILITATOR_LOG_DIR": str(self.logs),
                "PYTHONDONTWRITEBYTECODE": "1"}
         self.proc = subprocess.Popen([sys.executable, "-B", str(self.outer / "app" / "server.py")],
