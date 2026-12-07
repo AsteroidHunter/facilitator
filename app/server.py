@@ -1631,7 +1631,11 @@ Endpoints:
                                lost on the way, or a press whose end never came,
                                so leaves nothing that turns the page's next press
                                away. Without them (an older page), or with either
-                               in any other shape, nothing is ended. 409
+                               in any other shape, nothing is ended. The
+                               languages the request's Accept-Language names
+                               (the device's own, which every browser and the
+                               app send) are hinted to the provider, never as a
+                               limit (speech_to_text.languages_of). 409
                                {kind: no-key} with no key held, 429 {kind: busy}
                                with two sessions open
   GET  /speech/line         -> the Facilitator app's line, Server-Sent Events:
@@ -11355,7 +11359,9 @@ class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
     the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
-    the caller takes, for the one route whose answer is compressed, the marks
+    the caller takes, for the one route whose answer is compressed, the
+    languages its device is set to (Accept-Language), for speech to text's
+    start, which hints them to the provider, the marks
     of the copies it holds (If-None-Match), for the routes that answer 304,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
@@ -11364,6 +11370,7 @@ class Query(dict):
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
+    accept_language: str = ""
     if_none_match: str = ""
     local: bool = False
     same_origin: bool = False
@@ -24086,8 +24093,10 @@ async def _post_speech_start(q: Query, _):
     itself, 32 hex characters, and the number of this press on it): the sessions
     the same page started with a lower number are ended first, so a session whose
     answer or end the link lost holds no place (Sessions.start); a page that says
-    neither, or either in any other shape, is answered as before. 409 {kind:
-    no-key} with none held, 429 {kind: busy} with MOST_SESSIONS open."""
+    neither, or either in any other shape, is answered as before. The languages
+    the device is set to, from the request's own Accept-Language, go to the
+    provider as a hint (speech_to_text.languages_of). 409 {kind: no-key} with
+    none held, 429 {kind: busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -24108,7 +24117,7 @@ async def _post_speech_start(q: Query, _):
     sid, kind = _speech.start(provider, _speech_token,
                               box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm",
                               model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])),
-                              page=page, press=int(press))
+                              page=page, press=int(press), languages=speech_to_text.languages_of(q.accept_language))
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
@@ -26020,6 +26029,8 @@ def _query(scope: dict) -> Query:
                               if k == b"accept-encoding"), "")
     q.if_none_match = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
                             if k == b"if-none-match"), "")
+    q.accept_language = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
+                              if k == b"accept-language"), "")
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)
