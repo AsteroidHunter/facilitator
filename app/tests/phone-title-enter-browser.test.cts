@@ -1,9 +1,11 @@
 // Enter in a card's name takes the caret into the typing box. On the phone that
 // focus is one the page makes itself, so it carries preventScroll, as the Tab out
-// of the name does (phone-keyboard.test.cts): a bare focus there lets the phone
-// run its own caret reveal, which slides the whole card up under the keyboard and
-// back. The name is kept, the box takes no line break, and the Mac board, which
-// shares the same Enter, still lands in its box with the card where it stood.
+// of the name does (phone-keyboard.test.cts): after a bare focus the phone keeps a
+// reveal of the box and runs it at the keyboard's next change of height (its word
+// bar dropping and coming back just after the Enter), and that reveal slides the
+// whole card up under the keyboard and back; preventScroll is the one thing that
+// cancels it. The name is kept, the box takes no line break, and the Mac board,
+// which shares the same Enter, still lands in its box with the card where it stood.
 //
 // It launches no browser: it connects to the test Chrome already running with a
 // remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by default), opens
