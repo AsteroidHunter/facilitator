@@ -6,8 +6,9 @@ driven through the board's own application with its files in a temporary folder.
             and seed.json items say owner starts with project in each and none
             left, keeps a copy of state.json first, writes one line per file,
             and a second start changes nothing, keeps no second copy and
-            writes no line; the keys keep their places
-  seed      a first start from a seed.json that says owner makes its cards in
+            writes no line; the keys keep their places. A start that makes
+            several one-time changes keeps one copy, not one for each
+  seed     a first start from a seed.json that says owner makes its cards in
             the project it names
   refused   /fresh, /create, /unread and /wait that still say owner= are
             answered 400 in words naming project=, and change nothing: no card
@@ -35,6 +36,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -191,6 +193,36 @@ class Move(Base):
         self.assertEqual(self.moved(), [])
         self.assertEqual(sorted(self.dir.glob("state.json.bak-*")), copies)
         self.assertEqual(self.read("state.json")["boxes"][1]["project"], "garden")
+
+    def test_a_start_that_makes_several_one_time_changes_keeps_one_copy(self):
+        # a board from before revisions whose cards say owner, hold each reply three times and ask
+        # for a finish sound: the start makes four one-time changes, each of which keeps a copy of
+        # state.json, and the clock moves on between them. Nothing is saved before the start's
+        # last step, so they would all copy the same file: one copy is kept, and one line says so
+        three = {"reply": "Words", "reply_full": "Words", "reply_short": "Words"}
+        self.write("state.json", {
+            "title": "old", "next_mid": 1, "next_bid": 3, "inbox": [], "reply_variants_version": 1,
+            "boxes": [card("m1", "facilitator", **three),
+                      card("m2", "facilitator", **three, sound={"level": "attention", "by": "opus", "made": 5000.0})]})
+        before = (self.dir / "state.json").read_text()
+        real, ticks = time.strftime, iter(range(10, 60))
+
+        def ticking(form, *moment):
+            return f"20261206T1200{next(ticks):02d}" if form == "%Y%m%dT%H%M%S" and not moment else real(form, *moment)
+        with mock.patch.object(S.time, "strftime", ticking):
+            self.start()
+        copies = sorted(self.dir.glob("state.json.bak-*"))
+        self.assertEqual(len(copies), 1, [p.name for p in copies])
+        self.assertEqual(copies[0].read_text(), before)
+        self.assertEqual([kind for kind, fields in self.lines if kind == "backup"], ["backup"])
+        saved = self.read("state.json")
+        self.assertTrue(all("owner" not in b and "reply" not in b and "reply_short" not in b and "sound" not in b
+                            for b in saved["boxes"]), saved["boxes"])
+        self.assertEqual([b["reply_full"] for b in saved["boxes"]], ["Words", "Words"])
+        # and the next start, with nothing left to change, keeps none
+        with mock.patch.object(S.time, "strftime", ticking):
+            self.start()
+        self.assertEqual(sorted(self.dir.glob("state.json.bak-*")), copies)
 
     def test_the_mode_of_a_file_is_kept_and_a_file_that_is_not_json_is_left(self):
         self.write("run.config.json", {"lanes": [{"owner": "garden"}]})
