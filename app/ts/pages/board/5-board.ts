@@ -9686,6 +9686,51 @@ if (FOCUS){
   addEventListener("blur", shutPinMenu);
 }
 
+// ---- dragging a pinned ticket ---------------------------------------------------------
+// a press on a pinned ticket of the strip that moves PIN_SORT_SLOP takes the ticket up (pinSortBegin,
+// card-logic.js, which keeps the drag): it follows the pointer up and down the strip, the tickets it
+// passes step aside, and letting go puts it in the place it is over (movePin), kept by the board, so the
+// phone shows the same order. Until the press has moved that far it is a click as ever, which opens the
+// card, and the pin's own press (pinZone) still unpins. The click that ends a drag opens nothing. Escape
+// puts the ticket back
+if (FOCUS){
+  const strip = document.getElementById("tikpins");
+  let press: { row: HTMLElement; x: number; y: number } | null = null;
+  let taken = false;   // a drag just ended: the click it makes is not a press on a ticket
+  strip?.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+    press = null;
+    taken = false;
+    if (e.button !== 0 || e.pointerType === "touch" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+    if (document.body.matches(".editmode, .choosing, .setopen") || pinSort) return;
+    const row = pinSortRow(e.target);
+    if (!row || pinZone(row, e.clientX, e.clientY) || e.target.closest?.("input, textarea, button, a, [contenteditable]")) return;
+    press = { row, x: e.clientX, y: e.clientY };
+  });
+  addEventListener("pointermove", e => {
+    if (pinSort){ pinSortMove(e.clientY); return; }
+    if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) < PIN_SORT_SLOP) return;
+    const p = press;
+    press = null;
+    if (!p.row.isConnected || !pinSortBegin(p.row, p.y)) return;
+    taken = true;
+    getSelection()?.removeAllRanges();
+    pinSortMove(e.clientY);
+  });
+  addEventListener("pointerup", () => { press = null; pinSortEnd(true); });
+  for (const type of ["pointercancel", "blur"]) addEventListener(type, () => { press = null; pinSortEnd(false); });
+  addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !pinSort) return;
+    e.preventDefault(); e.stopPropagation();
+    pinSortEnd(false);
+  }, true);
+  addEventListener("selectstart", e => { if (pinSort) e.preventDefault(); });
+  addEventListener("click", e => {
+    if (!taken) return;
+    taken = false;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
+}
+
 // one card to the Bin: gone from the list at once, and when it was the card on
 // screen, the next card in its section shows, as when a card is moved to
 // another section. a delete the board refuses puts the card back

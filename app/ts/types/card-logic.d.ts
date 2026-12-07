@@ -1173,6 +1173,20 @@ interface PinHold {
   settled: boolean;
   until: number;
   guard: number;
+  // set while a drag's drop is what the hold stands behind (movePin): the card the dragged one
+  // was put in front of, "" for last; it goes to POST /pin/move and not to POST /pin. rev counts
+  // the changes made to the hold, so a drop made while an earlier ask is on its way is sent after it
+  move?: string;
+  rev?: number;
+}
+// a drag of a pinned ticket (pinSortBegin): the strip, its groups (a pinned card with the question cards that
+// stand under it, each with its top and height in the strip's scrolled space), the place it was taken
+// from and the place it is over, where the pointer went down and where it is, the strip's scroll then,
+// the scrolling frame on its way, the gap between groups
+interface PinSortGroup { id: string; nodes: HTMLElement[]; top: number; height: number; }
+interface PinSort {
+  strip: HTMLElement; groups: PinSortGroup[]; from: number; to: number;
+  y0: number; y: number; scroll0: number; frame: number; gap: number;
 }
 // the board's answer to a pin (POST /pin)
 interface PinAnswer {
