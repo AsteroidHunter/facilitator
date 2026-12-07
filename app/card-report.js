@@ -95,12 +95,88 @@
   // where a thrown error came from, out of its own stack: without this every
   // render failure would carry no place at all and they would all dedupe into
   // one report saying nothing about where they happened
+  // the first line of the stack that names a file: Chrome's stack opens with the message and
+  // Safari's with the first place, and a place inside the browser's own code names none. this
+  // file's own catch (catchEntries) is no place an error comes from
   function frameOf(error) {
-    const at = String((error && error.stack) || "").split("\n")[1] || "";
-    const found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+    let found = null;
+    const lines = String((error && error.stack) || "").split("\n");
+    if (error && error.message && lines[0].includes(String(error.message))) lines.shift();
+    for (const at of lines.slice(0, 12)) {
+      found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+      if (found && /\/card-report\.js$/.test(found[1].split("?")[0])) found = null;
+      if (found) break;
+    }
     return found
       ? { file: found[1], line: Number(found[2]), col: Number(found[3]) }
       : { file: "", line: 0, col: 0 };
+  }
+
+  // Safari hides a thrown error's words and place from the page's error listener when it
+  // counts the code that threw as another site's: the listener hears "Script error.", with no
+  // file and no line, and nothing says which code it was. A throw caught by the page's own
+  // code is never hidden, so on the phone the page's event handlers, timers and frames run
+  // inside a catch that writes down the real error, its file and line and what ran it, and
+  // throws it on unchanged. The same throw then reaching the error listener is not written
+  // twice (caughtNow, until the task that threw has ended)
+  let caughtNow = false;
+  const caughtErrors = new WeakSet();
+  function caught(error, entry) {
+    try {
+      if (error && typeof error === "object") {
+        if (caughtErrors.has(error)) return;
+        caughtErrors.add(error);
+      }
+      const thrown = error;
+      const where = frameOf(thrown);
+      add("error", { message: (thrown && thrown.message) || String(error == null ? "a throw with nothing in it" : error),
+                     file: where.file, line: where.line, col: where.col, doing: doing + " in " + entry });
+      caughtNow = true;
+      Promise.resolve().then(function () { caughtNow = false; });
+    } catch (_) {}
+  }
+  function catchEntries() {
+    const wrapped = new WeakMap();
+    function guarded(fn, entry) {
+      let run = wrapped.get(fn);
+      if (!run) {
+        run = function (...args) {
+          try { return fn.apply(this, args); }
+          catch (error) { caught(error, entry(args)); throw error; }
+        };
+        wrapped.set(fn, run);
+      }
+      return run;
+    }
+    const listener = (args) => cut((args[0])?.type || "an event").slice(0, 30) + " handler";
+    const target = EventTarget.prototype, addOne = target.addEventListener, removeOne = target.removeEventListener;
+    target.addEventListener = function (type, handler,
+                                        options) {
+      if (typeof handler !== "function") return addOne.call(this, type, handler, options);
+      // a handler added before this ran, and added again now, stays one handler
+      removeOne.call(this, type, handler, options);
+      return addOne.call(this, type, guarded(handler, listener), options);
+    };
+    target.removeEventListener = function (type, handler,
+                                           options) {
+      const run = typeof handler === "function" ? wrapped.get(handler) : null;
+      if (run) removeOne.call(this, type, run, options);
+      return removeOne.call(this, type, handler, options);
+    };
+    const timer = (name) => {
+      const real = window[name];
+      window[name] = function (handler, ms, ...rest) {
+        return real.call(window, typeof handler === "function" ? guarded(handler, () => "a timer") : handler, ms, ...rest);
+      };
+    };
+    timer("setTimeout");
+    timer("setInterval");
+    const frame = window.requestAnimationFrame;
+    if (typeof frame === "function") {
+      window.requestAnimationFrame = function (handler) {
+        return frame.call(window, guarded(handler, () => "a frame"));
+      };
+    }
   }
 
   // one report, or one more count on a report already held: two throws from the
@@ -242,9 +318,14 @@
       // a picture or a script that failed to load fires this too, carrying no
       // message at all; that is not a page error and there is nothing to say
       if (!event || !event.message) return;
+      // written down already, with its real words and place, where it was caught (catchEntries)
+      if (caughtNow || (event.error && typeof event.error === "object" && caughtErrors.has(event.error))) return;
       add("error", { message: event.message, file: event.filename,
-                     line: event.lineno, col: event.colno });
+                     line: event.lineno, col: event.colno, doing: doing });
     });
+    if (name === "phone") {
+      try { catchEntries(); } catch (_) {}
+    }
     addEventListener("unhandledrejection", function (event) {
       const why = event && event.reason;
       const where = frameOf(why);

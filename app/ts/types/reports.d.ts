@@ -30,6 +30,9 @@ interface ReportDetail {
   doing?: unknown;
   [field: string]: unknown;
 }
+// a handler, timer or frame callback the phone runs inside its catch (catchEntries), as the
+// page passed it: called with what the browser hands it, its answer passed back
+type ReportEntry = (this: unknown, ...args: unknown[]) => unknown;
 // the page's latest thrown error, for the phone's last breath note (add, reportPulse):
 // its message and file cut short, its line, and when
 interface ReportError {

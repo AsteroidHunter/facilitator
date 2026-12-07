@@ -4651,8 +4651,12 @@ function landStand(op, rec, result){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
-  if (els[real] && els[real] !== els[stand]) dropCard(real, true);
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
+  if (els[real] && els[real] !== els[stand]){
+    if (els[stand]) trayCarry(els[real], els[stand]);
+    dropCard(real, true);
+  }
   if (lastState) lastState.boxes = lastState.boxes.filter(b => b === rec || b.id !== real);
   Object.assign(rec, result.card || {}, { id: real });
   delete rec.standIn;
@@ -4662,6 +4666,7 @@ function landStand(op, rec, result){
     els[real] = el; delete els[stand];
     el.box.id = "box-" + real;
     if (editorsWorn.delete(stand)) editorsWorn.add(real);
+    if (el.trayItems.length) el.trayCard = real;   // a send held for its files goes to the board's card
   }
   for (const pane of document.querySelectorAll(".tikpane")){
     const kept = phonePanes.get(pane), part = kept?.rows.get(stand);

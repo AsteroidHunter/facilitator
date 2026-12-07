@@ -3276,13 +3276,15 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
   const twin = els[real];
   if (twin && twin !== els[stand]){
     twin.field?.detach();
     dropAnswered(twin, null);
     twin.sentRoom = null;
     dropSent(twin);
+    trayCarry(twin, els[stand]);
     trayDrop(twin);
     twin.box.remove(); twin.toc!.remove();
     delete els[real];
@@ -3294,6 +3296,7 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   const el = els[stand];
   els[real] = el; delete els[stand];
   el.box.id = "box-" + real;
+  if (el.trayItems!.length) el.trayCard = real;   // a send held for its files goes to the board's card
   const num = el.toc!.querySelector(".tnum");
   if (num) num.textContent = real;
   if (selectedId === stand){ selectedId = real; localStorage.setItem("selbox", real); }

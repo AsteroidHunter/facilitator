@@ -1636,10 +1636,25 @@ function imeKey(e: KeyboardEvent){
 const handMade = new Map<string, boolean>();   // card id -> the reader typed its title
 function handMadeNote(id: string){ if (!handMade.has(String(id))) handMade.set(String(id), false); }
 function handMadeTyped(id: string){ if (handMade.has(String(id))) handMade.set(String(id), true); }
+// the files the reader has put in each card's box and not taken out again with the cross:
+// card id -> the files' keys. the tray draws them, but a card's row can be taken down, or
+// swapped for another row of the same card, while a picture is still on its way, and a
+// picture that has not reached the board is nowhere the board can see it. the files are
+// counted here, apart from any row, so a card holding one, uploaded, on its way or failed,
+// is never judged empty
+const handMadeFiles = new Map<string, Set<string>>();
+function handMadeFile(id: string | null | undefined, key: string, held: boolean){
+  if (id == null) return;
+  const card = String(id), keys = handMadeFiles.get(card);
+  if (held){ if (keys) keys.add(key); else handMadeFiles.set(card, new Set([key])); return; }
+  if (!keys) return;
+  keys.delete(key);
+  if (!keys.size) handMadeFiles.delete(card);
+}
 // whether the page's row for the card holds anything the reader typed: a name being
 // typed, words or a file in the box, a kept draft, a send the board has not confirmed
 function handMadeHolds(id: string){
-  if (draftOf(id)) return true;
+  if (draftOf(id) || handMadeFiles.has(String(id))) return true;
   const el = typeof els === "object" && els ? els[id] : null;
   if (!el) return false;
   if (el.titleEl && el.titleEl.isContentEditable && cardTitled(el)) return true;
@@ -1794,6 +1809,9 @@ if (typeof window !== "undefined" && typeof window.fetch === "function") window.
 // (standReplay): the presses go through the page's own functions, which read the card from its record
 function standLanded(stand: string, real: string){
   standMade.set(stand, real);
+  // the files put in the card before it was made are the board's card's now
+  for (const key of handMadeFiles.get(stand) || []) handMadeFile(real, key, true);
+  handMadeFiles.delete(stand);
   const kept = draftOf(stand);
   if (kept){
     draftPut(real, kept.text, kept.files);
@@ -4657,6 +4675,7 @@ function trayAdd(id: string, files: File[] | FileList){
       total: file.size, sent: 0, tries: 0, measured: false, urls: [], owner: trayOwner(el),
       state: info.error ? "refused" : "queued" };
     el.trayItems!.push(it);
+    handMadeFile(id, it.key, true);
     traySquare(el, it);
     it.sq!.animate([{ opacity: 0, transform: "translateX(-" + TRAY_SLIDE_PX + "px)" },
                    { opacity: 1, transform: "none" }], trayBeat());
@@ -5047,6 +5066,7 @@ function trayRemove(el: CardParts, it: TrayItem){
   if (it.gone) return;
   trayForget(it);
   el.trayItems = el.trayItems!.filter(o => o !== it);
+  handMadeFile(draftCardOf(el) ?? el.trayCard, it.key, false);
   trayLeave(el, [it]);
   trayDraw(el);
   el.tick!();
@@ -5207,6 +5227,30 @@ function trayDrop(el: CardParts){
   }
   el.trayItems = [];
   el.trayHold = null;
+}
+// a card drawn twice, the board's own copy (read before the answer to the card being made) beside
+// the row the reader made it in, keeps the one row: the files put in the copy move to it, each
+// square with its picture and its upload going on where it was, so the copy taken down lets no
+// file go
+function trayCarry(from: CardParts, to: CardParts){
+  const moving = from.trayItems!.splice(0);
+  from.trayHold = null;
+  if (!moving.length) return;
+  trayOpen(to);
+  for (const it of moving){
+    const old = it.sq, pic = old ? old.querySelector(".tsqpic") : null;
+    if (old) old.remove();
+    it.owner = trayOwner(to);
+    to.trayItems!.push(it);
+    traySquare(to, it);
+    if (pic){
+      it.face!.insertBefore(pic, it.veil!);
+      if (old!.classList.contains("drawn")) it.sq!.classList.add("drawn");
+    }
+  }
+  trayDraw(to);
+  trayPump(to);
+  to.tick!();
 }
 
 // the pace of a try that did not get through, shared by the rail and the phone's messages
