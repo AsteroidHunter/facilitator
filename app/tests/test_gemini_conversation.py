@@ -130,7 +130,7 @@ class Holding(Stand_in):
         client.start_prompt("a")
         until(lambda: self.lines(self.prompts), 10)
         client.start_prompt("b")
-        self.assertEqual(client._held, [])
+        self.assertEqual(client._prompts_held, [])
         self.assertTrue(until(lambda: self.logged("steered") == ["b"], 10))
 
 
@@ -301,6 +301,13 @@ class Other_agents(unittest.TestCase):
         self.assertNotIn("mode_by", claude)
         self.assertTrue(claude.get("cancel_ends_queued", True))
         self.assertEqual((codex["mode_by"], codex["cancel_ends_queued"], codex["effort"]), ("option", False, "xhigh"))
+
+    def test_the_client_keeps_its_own_held_task_check_beside_the_held_prompts(self):
+        """The list of held prompts once took the name of the method that says whether a background task is
+        held, so a Claude Code worker's list failed with "'list' object is not callable"."""
+        client = acp.Client(["none"], "/", one_turn=True)
+        self.assertTrue(callable(client._held))
+        self.assertEqual(client._prompts_held, [])
 
     def test_the_one_turn_entry_is_gemini_alone(self):
         self.assertEqual([name for name, entry in agents.KNOWN.items() if entry.get("one_turn")], ["gemini"])

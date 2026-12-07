@@ -1566,7 +1566,7 @@ class Client:
         self._next_id = 0
         self._pending = {}
         self._turns = []                    # the prompts sent whose turn has not ended, oldest first
-        self._held = []                     # one_turn: [(request id, message)] of the prompts in _turns not sent yet
+        self._prompts_held = []             # one_turn: [(request id, turn, message)] of the prompts in _turns not sent yet
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
         self._history = None                # called with each update of that history, or None to drop them
@@ -1695,7 +1695,7 @@ class Client:
                 self._recheck.cancel()
             waiting, self._pending = list(self._pending.values()), {}
             asked, self._asking = list(self._asking.values()), {}
-            self._held = []
+            self._prompts_held = []
         for request in asked:
             request.close("ended")
         for waiter in waiting:
@@ -1750,7 +1750,7 @@ class Client:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
                 self._finish(waiter)
                 waiter.done.set()
-                if self.one_turn and self._held:
+                if self.one_turn and self._prompts_held:
                     self._send_held()
         elif "id" in message:
             self._answer_request(message)
@@ -3188,7 +3188,7 @@ class Client:
             held = self.one_turn and bool(self._turns)
             self._turns.append(turn)
             if held:
-                self._held.append((ident, turn, message))
+                self._prompts_held.append((ident, turn, message))
                 return turn
         try:
             self._send(message)
@@ -3206,10 +3206,10 @@ class Client:
         does (AcpClosed). Called on the reader thread after each answer to a prompt."""
         while True:
             with self._lock:
-                held = [one[1] for one in self._held]
-                if not self._held or any(turn not in held for turn in self._turns):
+                held = [one[1] for one in self._prompts_held]
+                if not self._prompts_held or any(turn not in held for turn in self._turns):
                     return
-                ident, turn, message = self._held.pop(0)
+                ident, turn, message = self._prompts_held.pop(0)
                 waiter = self._pending.get(ident)
             try:
                 self._send(message)
