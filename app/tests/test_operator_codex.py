@@ -126,7 +126,8 @@ class Codex(unittest.TestCase):
         """A Lanes on the shared record whose Codex entry starts the scripted agent."""
         notes = []
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file,
-                           table={"codex": codex_entry(**self.env, **env)}, home=str(self.allowed), note=notes.append)
+                           table={"codex": codex_entry(**self.env, **env)}, home=str(self.allowed), note=notes.append,
+                           uploads=[self.board.data / "uploads", self.board.data / "uploads-old"])
         mine.notes = notes
         self.addCleanup(mine.close_all)
         return mine
@@ -324,11 +325,25 @@ class Codex(unittest.TestCase):
         self.reply_is(card, "ECHO: hello there")
         # the session was opened with the handoffs folder, so Codex can write the file there
         self.assertIn(handoffs, [f for d in self.logged("directories") for f in d["folders"]])
+        # and the project's attachments folder, where the files a message names are put
+        given = [f for d in self.logged("directories") for f in d["folders"]]
+        self.assertIn(os.path.realpath(os.path.join(self.folder, "attachments", lane)), given)
         standing = cards.lessons_standing(os.path.join(handoffs, lanes.LESSONS), text + "\n", len(text.split()))
         self.assertIn("\n\n" + standing + "\n\nCard %s: First\n\n" % card, self.prompts_seen()[0])
         card2 = self.say(lane, "Second", "again")
         self.reply_is(card2, "ECHO: again")
         self.assertNotIn("lessons", self.prompts_seen()[-1])
+
+    def test_a_codex_message_naming_an_uploaded_picture_reaches_it_as_a_line_with_the_files_place(self):
+        lane, mine = self.running("pictured")
+        uploads = self.board.data / "uploads"
+        uploads.mkdir(exist_ok=True)
+        (uploads / "m1-look.png").write_bytes(b"\x89PNG" + b"c" * 1996)
+        card = self.say(lane, "Look", "see this\n/uploads/m1-look.png")
+        place = os.path.realpath(os.path.join(self.folder, "attachments", lane, "m1-look.png"))
+        self.reply_is(card, "ECHO: Attached file: `%s` (picture, 2 KB)" % place)
+        self.assertEqual(Path(place).read_bytes(), b"\x89PNG" + b"c" * 1996)
+        self.assertNotIn("/uploads/m1-look.png", self.prompts_seen()[-1])
 
     def test_codex_that_will_not_take_auto_review_is_put_in_workspace_write_and_says_so(self):
         lane, mine = self.running("manual", FAKE_CODEX_MODES="no-agent")

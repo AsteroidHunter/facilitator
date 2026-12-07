@@ -28,6 +28,12 @@ Mac's own clone (/bin/cp -c) over scratch folders.
               too slow, silent, cut short or cut on purpose is a failure of its own kind that leaves no file, a
               refusal gives its status and writes nothing, a 401 is met with the newer key, a link or a file at the
               place is never written through
+  wiring      Orchestrator._prompt sends the text with each file's line in place of its address (the first message,
+              more words, a resend, a network resend and a crash message all pass _prompt), hand.text keeps the
+              board's words, a hand with no card and a text with no address go unchanged, a folder that cannot be
+              made gives each file its reason, a shelf made again when its folder is gone, a message that runs out of
+              time names the slow file and fetches no next one, and the Lanes' source is the door's on a server and
+              the clone on the Mac
   door        DoorBoard.download joins for a key and again once; DoorSource turns each status and failure into the
               reason the agent reads, tries a dropped connection once more, and keeps to the message's time
 
@@ -57,6 +63,7 @@ import attachments  # noqa: E402
 import board as wire  # noqa: E402
 import cards  # noqa: E402
 import door  # noqa: E402
+import lanes  # noqa: E402
 
 DAY = 24 * 3600
 
@@ -1520,6 +1527,143 @@ class Placed(DownloadCase):
             "10 minutes a message's files may take."]))
         self.assertEqual(asked, ["/uploads/1700-a.png?box=m1"])
         self.assertEqual(os.listdir(str(self.folder)), [])
+
+
+class Client(object):
+    """A stand-in for the agent's connection: keeps each text start_prompt was sent."""
+    background_subagents = False
+
+    def __init__(self):
+        self.sent = []
+
+    def start_prompt(self, text, tag=None):
+        self.sent.append(text)
+        return object()
+
+
+class Owner(object):
+    """A stand-in for the Lanes that holds an Orchestrator: its folder, its notes and its source."""
+
+    def __init__(self, folder, source):
+        self.folder = folder
+        self.source = source
+        self.base, self.key_file, self.seal_file, self.door = "http://127.0.0.1:1", None, None, None
+        self.notes = []
+        self.sources = []
+
+    def note(self, words):
+        self.notes.append(words)
+
+    def attachment_source(self, lane):
+        self.sources.append(lane)
+        return self.source
+
+
+class Wiring(Scratch):
+    """lanes.Orchestrator._prompt with a stand-in connection: the text sent has each file's line in place of its
+    address, whatever the message is for."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner_folder = self.root / "operator"
+        self.owner_folder.mkdir(mode=0o700)
+        self.source = Source({"1700-a.png": b"a" * 2000, "1700-b.mp4": b"b" * 3000})
+        self.owner = Owner(self.owner_folder, self.source)
+        self.client = Client()
+        self.orchestrator = self.made(self.owner)
+
+    def made(self, owner):
+        one = lanes.Orchestrator(owner, "demo", "fake", "name", "model", str(self.root), "demo")
+        one.client = self.client
+        return one
+
+    def hand(self, text, card="m1"):
+        return lanes._Hand({"box": card} if card else {"box": None}, None, text)
+
+    def sent_for(self, hand, text=None):
+        self.orchestrator._prompt(hand, hand.text if text is None else text)
+        return self.client.sent[-1]
+
+    def place(self, name):
+        return os.path.join(os.path.realpath(str(self.owner_folder)), "attachments", "demo", name)
+
+    def test_the_first_message_and_each_later_one_for_a_card_has_its_files_in_place_of_its_addresses(self):
+        text = "look\n/uploads/1700-a.png\n/uploads/1700-b.mp4\nthen say"
+        want = ("look\nAttached file: `%s` (picture, 2 KB)\nAttached file: `%s` (video, 3 KB)\nthen say"
+                % (self.place("1700-a.png"), self.place("1700-b.mp4")))
+        hand = self.hand(text)
+        # the first message, more words, a resend and the message after a network failure or a crash all go through
+        # _prompt, with the text they hold (a network resend wraps it first)
+        for sent in (text, text, cards.network_text(text), text):
+            self.assertIn(want, self.sent_for(hand, sent))
+        self.assertEqual(hand.text, text)           # the board's words are what the hand keeps
+        self.assertEqual(len(self.source.calls), 2)     # each file fetched once, then reused
+        self.assertEqual(self.owner.sources, ["demo"])  # one shelf, made once
+        self.assertEqual(self.owner.notes, [])
+        self.assertNotIn("/uploads/", "".join(self.client.sent))
+
+    def test_a_hand_with_no_card_and_a_text_with_no_address_are_sent_unchanged(self):
+        text = "see /uploads/1700-a.png in a sentence"
+        self.assertEqual(self.sent_for(self.hand(text)), text)
+        self.assertEqual(self.sent_for(self.hand("plain words")), "plain words")
+        self.assertEqual(self.sent_for(self.hand("x\n/uploads/1700-a.png", card=None)), "x\n/uploads/1700-a.png")
+        self.assertEqual(self.source.calls, [])
+
+    def test_a_folder_that_cannot_be_made_gives_each_file_the_folders_reason_and_is_tried_again(self):
+        (self.owner_folder / "attachments").write_text("in the way")
+        text = "a\n/uploads/1700-a.png\n/uploads/1700-b.mp4"
+        sent = self.sent_for(self.hand(text))
+        why = "something other than a folder is in the place of %s" % os.path.join(str(self.owner_folder), "attachments")
+        self.assertEqual(sent, "a\nAttached file `1700-a.png` could not be put on this computer: %s.\n"
+                               "Attached file `1700-b.mp4` could not be put on this computer: %s." % (why, why))
+        self.assertEqual(len(self.owner.notes), 1)
+        self.assertIn(why, self.owner.notes[0])
+        self.assertEqual(self.source.calls, [])
+        # the next message tries again, and now it can
+        (self.owner_folder / "attachments").unlink()
+        self.assertIn("Attached file: `%s`" % self.place("1700-a.png"), self.sent_for(self.hand(text)))
+
+    def test_a_shelf_whose_folder_was_removed_is_made_again(self):
+        hand = self.hand("/uploads/1700-a.png")
+        self.assertEqual(self.sent_for(hand), "Attached file: `%s` (picture, 2 KB)" % self.place("1700-a.png"))
+        shutil.rmtree(os.path.dirname(self.place("1700-a.png")))
+        self.assertEqual(self.sent_for(hand), "Attached file: `%s` (picture, 2 KB)" % self.place("1700-a.png"))
+        self.assertTrue(os.path.isfile(self.place("1700-a.png")))
+        self.assertEqual(self.owner.notes, [])
+
+    def test_a_message_that_runs_out_of_time_names_the_slow_file_and_fetches_no_next_one(self):
+        class Slow(object):
+            aborted = False
+
+            def __init__(self):
+                self.calls = []
+
+            def download(self, route, query, dest, most, stall=60, total=600):
+                self.calls.append(route)
+                time.sleep(0.3)
+                raise cards.TooSlow("slow")
+
+        slow = Slow()
+        self.owner.source = attachments.DoorSource(slow)
+        with mock.patch.object(attachments, "MESSAGE_TOTAL", 0.2):
+            sent = self.sent_for(self.hand("/uploads/1700-a.png\n/uploads/1700-b.mp4"))
+        why = attachments.WHY_TOO_SLOW
+        self.assertEqual(sent, "Attached file `1700-a.png` could not be put on this computer: %s.\n"
+                               "Attached file `1700-b.mp4` could not be put on this computer: %s." % (why, why))
+        self.assertEqual(slow.calls, ["/uploads/1700-a.png"])
+
+    def test_a_server_gets_the_door_for_its_files_and_the_mac_the_clone(self):
+        mine = lanes.Lanes(self.owner_folder, "http://127.0.0.1:1", None, uploads=[self.root / "up", self.root / "old"])
+        source = mine.attachment_source("demo")
+        self.assertIsInstance(source, attachments.MacSource)
+        self.assertEqual(source.folders, [str(self.root / "up"), str(self.root / "old")])
+        stand_in = mock.Mock()
+        mine.door = stand_in
+        stand_in.board.return_value = "its board"
+        source = mine.attachment_source("demo")
+        self.assertIsInstance(source, attachments.DoorSource)
+        stand_in.board.assert_called_once_with("demo")
+        self.assertEqual(source.board, "its board")
 
 
 if __name__ == "__main__":

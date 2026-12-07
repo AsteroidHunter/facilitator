@@ -492,7 +492,8 @@ def mac_lanes(rec):
     return lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
                               note=lambda words: note(LIVE["rec"], words), node_from=rec["home"],
                               waiting=lambda: mac_node_missing(rec), waiting_words=lanes_module.MAC_WAITING_WORDS,
-                              limits_file=str(Path(rec["home"]).parent / "claude-limits.json"))
+                              limits_file=str(Path(rec["home"]).parent / "claude-limits.json"),
+                              uploads=[Path(rec["home"]).parent / "uploads", Path(rec["home"]).parent / "uploads-old"])
 
 
 def mac_node_missing(rec):

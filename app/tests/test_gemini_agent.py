@@ -548,7 +548,8 @@ class Turn(unittest.TestCase):
             cls.notes = []
             cls.lanes = lanes.Lanes(cls.folder, cls.board.base, cls.board.key_file, table=cls.table,
                                     home=str(cls.allowed), note=cls.notes.append, agent="gemini",
-                                    environ={"HOME": str(cls.home), "PATH": str(cls.bin)})
+                                    environ={"HOME": str(cls.home), "PATH": str(cls.bin)},
+                                    uploads=[cls.board.data / "uploads", cls.board.data / "uploads-old"])
             agent_operator.FOLDER = cls.folder
             cls.stopping = threading.Event()
             cls.thread = threading.Thread(target=agent_operator.run, args=(agent_operator.record(), cls.lanes,
@@ -639,6 +640,23 @@ class Turn(unittest.TestCase):
         self.assertEqual(self.lines(self.prompts)[-1]["mode"], "auto")
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 15))
         self.assertFalse((self.folder / "agents" / "gemini").exists())
+
+    def test_a_message_naming_an_uploaded_file_reaches_agy_as_a_line_with_the_files_place(self):
+        """The file is put in the lane's attachments folder before the message goes, and the session was
+        opened with the handoffs and attachments folders (the stand-in offers added folders when asked to)."""
+        self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log), FAKE_AGY_DIRECTORIES="1")
+        lane = self.lane("attached")
+        uploads = self.board.data / "uploads"
+        uploads.mkdir(exist_ok=True)
+        (uploads / "m1-shot.png").write_bytes(b"\x89PNG" + b"x" * 1996)
+        card = self.say(lane, "Look", "see this\n/uploads/m1-shot.png")
+        place = os.path.realpath(self.folder / "attachments" / lane / "m1-shot.png")
+        self.assertEqual(self.reply_of(card, 40), "ECHO: Attached file: `%s` (picture, 2 KB)" % place, self.notes[-6:])
+        self.assertEqual(Path(place).read_bytes(), b"\x89PNG" + b"x" * 1996)
+        given = [f for d in self.logged("directories") for f in d["folders"]]
+        self.assertEqual(given, [os.path.realpath(self.folder / "handoffs" / lane),
+                                 os.path.realpath(self.folder / "attachments" / lane)])
+        self.assertNotIn("/uploads/m1-shot.png", self.lines(self.prompts)[-1]["prompt"])
 
     def test_a_permission_request_with_allow_and_deny_is_answered(self):
         self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log), FAKE_AGY_ASK="1")

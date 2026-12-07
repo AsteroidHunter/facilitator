@@ -1400,6 +1400,7 @@ from pathlib import Path
 
 import acp
 import agents
+import attachments
 import cards
 import coauthor
 import explain
@@ -2117,6 +2118,9 @@ class Orchestrator:
                                         # been renamed since and the next message is to say so (_take_move)
         self.handoffs = None            # the lane's handoffs folder its session was opened with (_directories), or None
         self._handoffs_why = None       # why its session was opened without it, or None
+        self.attachments = None         # the lane's attachments folder its session was opened with (_directories), or None
+        self._shelf = None              # the attachments.Shelf that places the files a message names, made by _shelf_of
+        self._shelf_lock = threading.Lock()     # one thread makes the shelf
         self._wake_left = ()            # (name, card, path) of the notes its first message after a handoff listed
         self._run_starts = {}           # a worker's key -> when its latest run started (time.time(), _noted_in_run)
         self._paused_runs = {}          # a paused worker's ID -> when the run that paused started (_worker_started)
@@ -2687,22 +2691,36 @@ class Orchestrator:
 
     def _directories(self):
         """The folders a session is opened with beside the project's, after
-        initialize: the lane's own handoffs folder and no other, made when it
-        is not there yet (handoff_folder), when the agent offers added folders
-        (acp.offers_directories); else None. The folder given is kept
+        initialize: the lane's own handoffs folder and its own attachments
+        folder (where the files a message names are put, _attach) and no
+        other, each made when it is not there yet (handoff_folder,
+        attachments.lane_folder), when the agent offers added folders
+        (acp.offers_directories); else None. The handoffs folder given is kept
         (handoffs), and why none was (_handoffs_why), for the handoff
-        (_handoff_places)."""
+        (_handoff_places); the attachments folder is kept too (attachments).
+        A file a message names is still placed and named when the attachments
+        folder could not be given to the session (_attach)."""
         self.handoffs = None
+        self.attachments = None
         if not acp.offers_directories(self.client.capabilities):
             self._handoffs_why = "its agent offers no added folders for a session, so it was not given the " \
                                  "project's handoffs folder"
             return None
+        folders = []
         path, why = handoff_folder(self.owner.folder, self.lane, self.project, now())
         if path is None:
             self._handoffs_why = why
-            return None
-        self.handoffs, self._handoffs_why = path, None
-        return [path]
+        else:
+            self.handoffs, self._handoffs_why = path, None
+            folders.append(path)
+        path, why = attachments.lane_folder(self.owner.folder, self.lane)
+        if path is None:
+            self.owner.note("the agent of lane %s was not given the project's attachments folder: %s"
+                            % (self.lane, why))
+        else:
+            self.attachments = path
+            folders.append(path)
+        return folders or None
 
     def _meta(self, entry, pick):
         """What a session is opened with: the Lanes' session_meta, and, when the
@@ -3428,7 +3446,9 @@ class Orchestrator:
         """Send text to the agent for a hand-over, its turn tied to it, and return the turn.
         A message for a card sent while turns on other cards are open opens with the lines
         naming the cards the agent's turn may hold (_bundled). Each message is numbered in the
-        order sent (hand.sent)."""
+        order sent (hand.sent). The files the text names are put on this computer first (_attach); the
+        text sent is not kept."""
+        text = self._attach(hand, text)
         if not getattr(hand, "passed", False):
             self._doc_aged()
         with self._sending:
@@ -3438,6 +3458,44 @@ class Orchestrator:
             turn = self.client.start_prompt(lead + "\n\n" + text if lead else text, tag=hand)
             hand.turns.append(turn)
         return turn
+
+    def _shelf_of(self):
+        """(the shelf that places this lane's files, None), or (None, why) when the lane's attachments folder
+        cannot be made, which is tried again at the next message. The shelf is made once and kept, but made
+        again when its folder is gone (removed by hand while the operator runs), so a placement never fails
+        for a folder that is no longer there."""
+        with self._shelf_lock:
+            if self._shelf is not None and os.path.isdir(self._shelf.folder):
+                return self._shelf, None
+            self._shelf = None
+            path, why = attachments.lane_folder(self.owner.folder, self.lane)
+            if path is None:
+                return None, why
+            self._shelf = attachments.Shelf(path, self.owner.attachment_source(self.lane), note=self.owner.note,
+                                            lane=self.lane)
+            return self._shelf, None
+
+    def _attach(self, hand, text):
+        """text with each file the person attached (a line of /uploads/NAME words) replaced by a line giving
+        the file's place on this computer, the file put there first (attachments.Shelf.render); a file that
+        could not be put there is named with the reason. Nothing changes for a hand-over with no card or a
+        text with no such address, which come back as they are.
+
+        Done here, because every message for a card passes _prompt (the first, more words, a resend, a
+        message after a network failure, a message after a crash), so none can miss it. On the thread that
+        sends, so the lane's next cards wait for the downloads, as they wait for the turn itself; the
+        total time is bounded (attachments.MESSAGE_TOTAL). The text is made new at each send:
+        hand.text keeps the board's words."""
+        card = getattr(hand, "card", None)
+        if card is None or not isinstance(text, str) or attachments.ADDRESS not in text:
+            return text
+        until = time.monotonic() + attachments.MESSAGE_TOTAL
+        shelf, why = self._shelf_of()
+        if shelf is None:
+            self.owner.note("the files of card %s were not put on this computer for lane %s: %s"
+                            % (card, self.lane, why))
+            return attachments.missing_all(text, why)
+        return shelf.render(card, text, until)
 
     def _doc_aged(self):
         """A message goes to this conversation while its record's handoff says its doc is kept: fresh due, it ended
@@ -8474,7 +8532,7 @@ class Lanes:
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
                  seal_file=None, agent=None, model=None, limits_file=None,
                  door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None,
-                 waiting_words=None, explainer=None):
+                 waiting_words=None, explainer=None, uploads=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -8509,6 +8567,9 @@ class Lanes:
         self.limits_file = limits_file  # this operator's claude-limits.json (Mac or server), or None
         self._away = False              # the Node was not ready, so agents left running in the record wait to be brought back
         self.door = door                # on a paired server: the lanes' keys at the agent door (door.py)
+        self.uploads = [str(f) for f in uploads] if uploads else []     # on the Mac: the board's folders of attachments,
+                                        # newest first, which a message's files are cloned from (attachments.MacSource);
+                                        # empty on a server
         self.node_from = node_from      # on a paired server: the operator folder whose Node alone is used
         self.machine = machine          # on a paired server: its name on the board
         self.wait_seconds = DOOR_WAIT_SECONDS if door is not None else WAIT_SECONDS
@@ -8570,6 +8631,14 @@ class Lanes:
         self._green_dirty = False       # a count moved since green.json was written
         self._live_thread = threading.Thread(target=self._live_loop, name="live-work", daemon=True)
         self._live_thread.start()
+
+    def attachment_source(self, lane):
+        """Where the files of a message for lane are got from: through the agent door on a paired server
+        (attachments.DoorSource, on a board of its own, so the listen's cuts never touch a download), else
+        cloned from the board's uploads folders on the Mac (attachments.MacSource)."""
+        if self.door is not None:
+            return attachments.DoorSource(board_of(self, lane))
+        return attachments.MacSource(self.uploads)
 
     def note(self, words):
         if self._note is not None:
