@@ -279,6 +279,20 @@
   // card in the Bin or deleted. A waiting title is always drawn as typed.
   let cardTitles = null;
   const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
+  // What is written between [[ and ]] as the card's title and the short words to show in its
+  // place: the first bar splits them ([[Title|short words]]; a second bar belongs to the words).
+  // The title drops one backslash right before the bar (a table's way of writing it) and the
+  // spaces and tabs before it; the words drop the spaces and tabs after it and are "" when
+  // blank. With no bar the title is all of it and the words are "". An empty title names no card
+  // and answers null. server.py, _card_ref_title, reads the title by the same rule.
+  function cardLinkParts(inner) {
+    const bar = String(inner).indexOf("|");
+    if (bar < 0) return inner ? { title: inner, label: "" } : null;
+    let title = inner.slice(0, bar);
+    if (title.endsWith("\\")) title = title.slice(0, -1);
+    title = title.replace(/[ \t]+$/, "");
+    return title ? { title, label: inner.slice(bar + 1).replace(/^[ \t]+/, "") } : null;
+  }
   // The word and two colons that make a title a trajectory one: continues::, split from::,
   // merged into:: or asks for::, with any spaces after them, in any case, and not after a letter
   // or a digit (server.py, cards named in messages). When the title behind it is drawn
@@ -360,18 +374,24 @@
         if (text[at] === "[" && text[at + 1] === "[") {
           CARD_LINK.lastIndex = at;
           const named = CARD_LINK.exec(text);
-          const card = !named ? null : typeof cardRefs === "function" ? cardRefs(named[1]) :
-            Object.hasOwn(cardRefs, named[1]) ? cardRefs[named[1]] : null;
-          if (named && card) {
+          const parts = named ? cardLinkParts(named[1]) : null;
+          const card = !parts ? null : typeof cardRefs === "function" ? cardRefs(parts.title) :
+            Object.hasOwn(cardRefs, parts.title) ? cardRefs[parts.title] : null;
+          // short words written after the bar are drawn in the title's place, as plain text, and
+          // the hover label names the card (data-tip-plain keeps a title ending in (...) whole)
+          const tip = (name) => parts && parts.label ? ' data-tip="' + escapeAttribute(name) + '" data-tip-plain=""' : "";
+          const shown = (name) => escapeHTML(parts && parts.label ? parts.label : name);
+          if (named && parts && card) {
             const now = cardTitles ? cardTitles(card) : null;
-            html += opening + '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '">' +
-                    escapeHTML(typeof now === "string" && now ? now : named[1]) + "</span>" + closing;
+            const name = typeof now === "string" && now ? now : parts.title;
+            html += opening + '<span class="cardlink" role="link" data-card="' + escapeAttribute(card) + '"' + tip(name) + ">" +
+                    shown(name) + "</span>" + closing;
             i = at + named[0].length;
             continue;
           }
           // a title no card has yet: the title drawn fainter, as no link and with nothing to open
-          if (named && card === "") {
-            html += opening + '<span class="cardwait">' + escapeHTML(named[1]) + "</span>" + closing;
+          if (named && parts && card === "") {
+            html += opening + '<span class="cardwait"' + tip(parts.title) + ">" + shown(parts.title) + "</span>" + closing;
             i = at + named[0].length;
             continue;
           }
@@ -533,6 +553,20 @@
     };
   }
 
+  // whether a backslash right before i escapes it: an odd run of them
+  function escapedAt(line, i) {
+    let run = 0;
+    while (line[i - 1 - run] === "\\") run++;
+    return run % 2 === 1;
+  }
+
+  // the whole [[...]] written at i, or null
+  function cardLinkAt(line, i) {
+    CARD_LINK.lastIndex = i;
+    const found = CARD_LINK.exec(line);
+    return found ? found[0] : null;
+  }
+
   function splitTableRow(line) {
     const cells = [];
     let cell = "";
@@ -545,6 +579,11 @@
         else if (codeRun === run) codeRun = 0;
         cell += "`".repeat(run);
         i += run - 1;
+      } else if (!codeRun && line[i] === "[" && line[i + 1] === "[" && !escapedAt(line, i) && cardLinkAt(line, i)) {
+        // a card link keeps its own bar: [[Title|words]] is one cell's words, with no backslash
+        const found = cardLinkAt(line, i);
+        cell += found;
+        i += found.length - 1;
       } else if (!codeRun && line[i] === "\\" && line[i + 1] === "|") {
         cell += "\\|";
         i++;
@@ -899,6 +938,6 @@
     }
   }
 
-  return { render, renderInline, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
+  return { render, renderInline, cardLinkParts, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
     downloadPicture, warmPicture, downloadButton, pictureName, renderAttachment, attachmentInfo, attachmentFile, ATTACHMENT_TYPES, ATTACHMENT_ACCEPT, MAX_ATTACHMENT_SIZE };
 });

@@ -553,3 +553,41 @@ test("in a plain row the list stands by its last line while the caret is at the 
   const one = listCase({ height: 900 }, { top: 660, bottom: 700 }, { top: 670, bottom: 690 }, true);
   assert.equal(one.type("[[").bottom, 660 - 6);
 });
+
+// ---- short words on a card link: the list, a send's own reading ---------------------------
+
+test("the list shuts once a bar is typed after [[, and a pick inside the title keeps the short words", () => {
+  assert.equal(cardLinkQuery("[[Gar|", 6), null, "past the bar the person is typing short words");
+  assert.equal(cardLinkQuery("[[Garden plan|gar", 17), null);
+  assert.equal(cardLinkQuery("[[Garden plan | gar]]", 18), null);
+  assert.deepEqual({ ...cardLinkQuery("[[Gar|words]] x", 5) }, { from: 2, to: 5, query: "Gar", words: true },
+    "the pick ends at the bar and keeps |words]]");
+  assert.deepEqual({ ...cardLinkQuery("[[Gar\\|words]] x", 5) }, { from: 2, to: 5, query: "Gar", words: true },
+    "a backslash before the bar is kept, for a table");
+  assert.deepEqual({ ...cardLinkQuery("[[Gar]] x", 5) }, { from: 2, to: 7, query: "Gar" }, "no bar: the whole title, as before");
+  assert.deepEqual({ ...cardLinkQuery("[[Gar", 5) }, { from: 2, to: 5, query: "Gar" });
+  assert.deepEqual({ ...cardLinkQuery("[[Gar x|words]] [[y]]", 5) }, { from: 2, to: 7, query: "Gar", words: true },
+    "the rest of the title up to the bar is replaced");
+  assert.deepEqual({ ...cardLinkQuery("|[[Gar]]|b|", 6) }, { from: 3, to: 8, query: "Gar" },
+    "a bar right after the closing brackets is the table's: the pick takes the brackets and writes them again");
+  assert.deepEqual({ ...cardLinkQuery("|[[Gar|b|c|", 6) }, { from: 3, to: 6, query: "Gar" },
+    "with no closing brackets the pick closes the title, whatever follows");
+});
+
+test("a title holding a bar is left out of the list, as one holding a bracket is", () => {
+  const more = [...cards, { id: "m9", title: "Plan a|b", project: "facilitator", ts: 99 }];
+  assert.deepEqual(ids(cardLinkMatches(more, "plan", "m8", "facilitator")), ids(cardLinkMatches(cards, "plan", "m8", "facilitator")));
+  assert.ok(!titles(cardLinkMatches(more, "a|b", "m8", null)).length);
+});
+
+test("a send names its cards by the title before the bar, and new:: marks that title", () => {
+  sandbox.lastState = machines();
+  assert.deepEqual({ ...sentRefsFor("See [[Demo work|demo]] and [[Later | soon]] and [[Mac only\\|x]].", null) },
+    { "Demo work": "m2", "Later": "", "Mac only": "m1" });
+  assert.deepEqual({ ...sentRefsFor("Later: new:: [[Demo work|demo]] but [[Mac only|mac]].", null) },
+    { "Demo work": "", "Mac only": "m1" }, "new:: marks the title, not the words");
+  assert.equal(sentRefsFor("[[|words]] and [[Demo work]]", null)?.["Demo work"], "m2");
+  assert.deepEqual(Array.from(sentNewMarks("new::[[A|a]] New:: [[B | b]] new:: [[|c]] renew:: [[C|c]] [[D|d]]")), ["A", "B"]);
+  assert.deepEqual(Array.from(sentNewMarks("new::[[A]] New:: [[B]]")), ["A", "B"], "no bar: as before");
+  sandbox.lastState = null;
+});
