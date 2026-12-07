@@ -699,3 +699,112 @@ test("on the phone with the keyboard up a join the seat then fits in moves no bu
     footStill(run);
   } finally { await tab.page.close(); }
 });
+
+// a long message sent with the keyboard up: the typing row had grown to its cap with it and falls back to one line
+// at the press, so the seat gets room, and the bubble that was the seat's last stops being it. in a seat that
+// scrolls the last bubble's room under it is the seat's padding, and that room was eased over a third of a second:
+// the seat's end walked under the flight while the end holder followed it a pixel at a time. under a long message
+// the bubble above stepped back down against its glide and rose on uneven steps; under a short one the seat went to
+// its end with the room still there (every bubble jumped up 9 to 12px in one frame) and slid back down as it eased
+// away, and the flight was aimed again on nearly every frame. the bubble the flight lands on stands still from the
+// press, and the ones above glide up one way only.
+// the card's typing row takes the words and they are sent, and every frame from the press is read in the page itself:
+// the head of the card's first bubble, the head of the newest (laid out from the press under the flight), the
+// seat's scroll and whether it scrolls
+type LongFrame = { t: number; head: number; landing: number; count: number; top: number; scrolls: boolean };
+const LONG_SEND = "One more odd thing is that the sent bubble VISIBLY TREMBLES as it lands, which looks rather odd!!????? " +
+  "There are several parts to look at and mend here but the trembling is the first one we should settle";
+async function sendLong(above: string) {
+  for (const one of claimed) await reply(one, "Answered.");
+  claimed.clear();
+  await clearLane();
+  const id = await create("Send animation check");
+  await send(id, above);
+  await read(id, "opus");
+  const tab = await open(`/m?box=${id}`, PHONE, { fakeViewport: true, quiet: true });
+  await pickPhoneCard(tab.page, id);
+  await waitSeat(tab.page, id);
+  await tab.page.evaluate((cardId: string) => {
+    (document.querySelector(`#box-${cardId} .compose textarea`) as HTMLElement).focus();
+    (window as any).__keyboard.set(377);
+  }, id);
+  await settle(1500);
+  await tab.page.keyboard.type(LONG_SEND);
+  await settle(1000);
+  const typed = await tab.page.evaluate((cardId: string) => {
+    const box = document.querySelector(`#box-${cardId}`)!;
+    return { row: box.querySelector(".compose textarea")!.getBoundingClientRect().height,
+      scrolls: box.querySelector(".sentwrap")!.classList.contains("scrolls") };
+  }, id);
+  await tab.page.evaluate((cardId: string) => {
+    const w = window as any, box = document.querySelector(`#box-${cardId}`)!;
+    const seat = box.querySelector(".sentwrap") as HTMLElement;
+    const oldest = seat.querySelector(".answered") as HTMLElement;
+    const t0 = performance.now();
+    w.__frames = [];
+    const look = () => {
+      const bubbles = [...seat.children].filter(n => n.classList.contains("answered"));
+      w.__frames.push({ t: Math.round(performance.now() - t0), head: oldest.getBoundingClientRect().top,
+        landing: bubbles[bubbles.length - 1].getBoundingClientRect().top, count: bubbles.length,
+        top: seat.scrollTop, scrolls: seat.classList.contains("scrolls") });
+    };
+    const tick = () => {
+      look();
+      if (performance.now() - t0 < 1200) requestAnimationFrame(tick);
+    };
+    // as it stood before the press, then as the press laid it out in the same task, then every frame after
+    look();
+    (box.querySelector(".sendbtn") as HTMLElement).click();
+    look();
+    requestAnimationFrame(tick);
+  }, id);
+  await settle(1800);
+  const frames: LongFrame[] = await tab.page.evaluate(() => (window as any).__frames);
+  const show = () => JSON.stringify(frames.slice(0, 40).map(f =>
+    [f.t, Math.round(f.head * 10) / 10, Math.round(f.landing * 10) / 10, Math.round(f.top), f.scrolls ? 1 : 0]));
+  return { tab, id, typed, frames, show };
+}
+// the newest bubble stands where the press laid it out, and the one above rises one way only, never more than half
+// of its way in one frame, and lands with the seat at its end and the newest bubble clear of the typing row
+async function longSendHolds(run: Awaited<ReturnType<typeof sendLong>>) {
+  const { frames, show } = run;
+  const press = frames[0], laid = frames[1], last = frames[frames.length - 1];
+  assert.ok(run.typed.row > 100, "the typing row did not grow with the long message: " + JSON.stringify(run.typed));
+  assert.ok(laid.count === press.count + 1 && last.count === laid.count, "the long message did not come into a bubble of its own: " + show());
+  for (let i = 2; i < frames.length; i++)
+    assert.ok(Math.abs(frames[i].landing - laid.landing) <= .5,
+      `the bubble the flight lands on moved ${(frames[i].landing - laid.landing).toFixed(1)}px after the press: ` + show());
+  const rise = press.head - last.head;
+  let step = 0;
+  for (let i = 1; i < frames.length; i++) {
+    assert.ok(frames[i].head - frames[i - 1].head <= .5,
+      `the bubble above went back down ${(frames[i].head - frames[i - 1].head).toFixed(1)}px in one frame: ` + show());
+    step = Math.max(step, frames[i - 1].head - frames[i].head);
+  }
+  assert.ok(rise > 3 && step < rise / 2, `the bubble above jumped ${step.toFixed(1)} of its ${rise.toFixed(1)}px in one frame: ` + show());
+  const end = await run.tab.page.evaluate((cardId: string) => {
+    const box = document.querySelector(`#box-${cardId}`)!, seat = box.querySelector(".sentwrap") as HTMLElement;
+    const panels = [...seat.querySelectorAll(".answered")] as HTMLElement[];
+    return { scrolls: seat.classList.contains("scrolls"), top: seat.scrollTop, end: seat.scrollHeight - seat.clientHeight,
+      gap: box.querySelector(".compose")!.getBoundingClientRect().top - panels[panels.length - 1].getBoundingClientRect().bottom };
+  }, run.id);
+  assert.ok(end.scrolls && Math.abs(end.top - end.end) <= 1.5, "the seat does not stand at its end: " + JSON.stringify(end));
+  assert.ok(end.gap >= 0, "the newest message runs over the typing row: " + JSON.stringify(end));
+}
+
+test("on the phone with the keyboard up a long message sent under a long one lands still and the one above glides up one way", async () => {
+  const run = await sendLong("Where did the old slide of a sent message go? It was changed a few days back and so only today do " +
+    "I notice how odd it now is.");
+  try {
+    assert.ok(run.frames[0].scrolls, "the seat did not scroll over the grown typing row: " + run.show());
+    await longSendHolds(run);
+  } finally { await run.tab.page.close(); }
+});
+
+// under a short message the seat fits it over the grown row, and the long message's bubble makes it scroll
+test("on the phone with the keyboard up a long message sent under a short one moves no bubble back either", async () => {
+  const run = await sendLong("Quick question about the send motion");
+  try {
+    await longSendHolds(run);
+  } finally { await run.tab.page.close(); }
+});

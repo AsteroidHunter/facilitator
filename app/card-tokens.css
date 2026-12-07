@@ -1107,11 +1107,16 @@
    card-logic.js), and the older ones dissolve at its top under the board's own ramp, --upband
    being how far it has scrolled. nothing is drawn while everything fits */
 .pendwrap > .sentwrap.scrolls > :last-child{margin-bottom:0}
-/* a bubble joining the one under it (card-logic.js: sentMerge) is the seat's last one the moment that one is taken
-   out. in a seat that scrolls its margin goes to the seat's padding, and a seat the joined bubble fits in stops
-   scrolling and gives it back; either way it changes at once, before the merge reads where the bubbles stand.
-   eased, the seat's end walked under the merge and every bubble slid with it */
-.pendwrap > .sentwrap > .answered.coalesce{transition:--answ-fill var(--answ-move) var(--gentle)}
+/* a bubble's room under it changes at once in the seat, never eased: while the seat scrolls the last
+   bubble's room is the seat's padding, so it changes whenever another bubble comes in after it, a bubble
+   joining the one under it (card-logic.js: sentMerge) becomes the last, or the seat starts or stops
+   scrolling, as it does when a long message is sent and the typing row falls back to one line. eased over
+   a third of a second, the seat's end walked under the flight and the merge while the end holder followed
+   it a pixel at a time: the bubbles stepped back against their glide or jumped up to 13px in one frame and
+   slid back, and the flight was aimed again on nearly every frame. a bubble opening or folding in the seat
+   keeps its own move */
+.pendwrap > .sentwrap > .answered{transition:--answ-fill var(--answ-move) var(--gentle)}
+.pendwrap > .sentwrap > .answered.motion{transition:transform var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle)}
 .pendwrap > .sentwrap.scrolls, body.focus .box.sel .pendwrap > .sentwrap.scrolls{
   padding-bottom:calc(var(--sp-s) + var(--seat-tail, 0px));
 }
