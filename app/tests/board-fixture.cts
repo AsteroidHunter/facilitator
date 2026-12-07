@@ -11,7 +11,7 @@ const path: typeof import("node:path") = require("node:path");
 const { copyBridgeFiles, freePortPair, windowLetIn, windowPass }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const PAGE_FILES = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
+const PAGE_FILES = ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
   "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js", "card-tokens.css"];
 const SEED = { title: "fixture board", items: [
   { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },

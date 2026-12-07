@@ -41,7 +41,7 @@ const EDGE = 0.75;                        // px two edges may differ by and stil
 // turns its log folders off, so it reads nothing of the machine's own
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                "index.html", "page.html", "tokens.py"];
+                "index.html", "tokens.py"];
 
 // invented content, long enough to wrap several times at the width of a phone
 const WRAPPER = "- An ordinary list item that wraps across several lines at phone " +

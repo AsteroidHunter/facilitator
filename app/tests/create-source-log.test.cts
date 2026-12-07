@@ -89,7 +89,7 @@ test("a request answered from its receipt makes no second card and no second lin
 test("every request the pages make for a new card names its part of the board", async () => {
   const root = path.resolve(__dirname, "..");
   const read = (name: string) => readFile(path.join(root, name), "utf8");
-  for (const name of ["index.html", "m.html", "page.html"]) {
+  for (const name of ["index.html", "m.html"]) {
     const asks = (await read(name)).split("\n").filter(line => line.includes('"/create?project='));
     assert.ok(asks.length >= 1, `${name} asks for no new card`);
     for (const line of asks) assert.match(line, /src=|createSource/, `${name} asks for a card and does not say what for: ${line.trim()}`);
@@ -100,7 +100,4 @@ test("every request the pages make for a new card names its part of the board", 
   const phone = await read("m.html");
   for (const word of ['"phone-plus"', '"phone-key"', ",resent=", "pressed=", ",moved="])
     assert.ok(phone.includes(word), `the phone never says ${word}`);
-  const typed = await read("page.html");
-  for (const word of ["src=page-outline-plus", "src=page-section-plus", "src=page-key", "src=page-chat"])
-    assert.ok(typed.includes(word), `the typed page never says ${word}`);
 });

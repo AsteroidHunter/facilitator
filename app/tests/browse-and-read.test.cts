@@ -220,7 +220,7 @@ function desktop(): BrowseAndReadDesktop<Node> {
     FOCUS: true, activeProject: "lane", draft: null, DRAFT: "__draft__", editMode: false, setEditMode: noop,
     miniFocused: false, p3Zoom: null,
     // what the board's own boardKeysLive asks, beside the home page's homeOpen
-    pageWarn: null, pageMenu: null, qnOpen: false, setOpen: false, onBoardPage: () => true,
+    pageWarn: null, pageMenu: null, setOpen: false, onBoardPage: () => true,
     cancelAutoNext: noop, histExit: noop, syncDesktopHistoryAvailability: noop, updatePwd: noop,
     snapCard: noop, renderTabs: noop, rowsOf: () => ["lane"], magicSync: noop,
     // what setTab asks of the rest of the board
@@ -414,7 +414,7 @@ test("Escape leaves the card selected when something else answered it or holds t
   const d = loaded();
   d.press("Enter");
   const holders: [string, () => unknown][] = [
-    ["answered first (a menu, a picture, the quick note)", () => d.press("Escape", { defaultPrevented: true })],
+    ["answered first (a menu, a picture)", () => d.press("Escape", { defaultPrevented: true })],
     ["held down", () => d.press("Escape", { repeat: true })],
     ["with the small card holding the keys", () => { d.sandbox.miniFocused = true; d.press("Escape"); d.sandbox.miniFocused = false; }],
     ["with a picture open", () => { d.sandbox.p3Zoom = {}; d.press("Escape"); d.sandbox.p3Zoom = null; }],
@@ -425,8 +425,8 @@ test("Escape leaves the card selected when something else answered it or holds t
     assert.equal(d.browsing(), false, `Escape ${name} unselected the card`);
   }
   // the settings page shuts on Escape before the board hears the key, so it
-  // says the key is spent and lets no key past it; the menu, the picture and the
-  // quick note already do. an Escape an input method takes is the field's (imeKey)
+  // says the key is spent and lets no key past it; the menu and the picture
+  // already do. an Escape an input method takes is the field's (imeKey)
   assert.match(LOGIC, /veil\.addEventListener\("keydown", e => \{\n    e\.stopPropagation\(\);\n    if \(e\.key === "Escape" && !imeKey\(e\)\)\{ e\.preventDefault\(\); close\(\); \}\n  \}\);/);
   assert.match(HTML.desktop, /if \(e\.key !== "Escape" \|\| !pageMenu\) return;\n  e\.preventDefault\(\); e\.stopPropagation\(\);/);
   assert.match(HTML.desktop, /if \(e\.key !== "Escape" \|\| !p3Zoom\) return;\n  e\.preventDefault\(\); e\.stopPropagation\(\);/);

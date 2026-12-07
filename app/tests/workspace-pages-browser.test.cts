@@ -182,7 +182,7 @@ before(async () => {
   assert.notEqual(patched, source, "test server port was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
-  for (const name of ["index.html", "page.html", "m.html", "m-manifest.json", "m-sw.js", "manifest.json", "sw.js",
+  for (const name of ["index.html", "m.html", "m-manifest.json", "m-sw.js", "manifest.json", "sw.js",
                       "card-markdown.js", "card-logic.js", "card-report.js", "card-tokens.css",
                       "compose-format.js", "cm-markdown.js"]) {
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));

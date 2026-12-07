@@ -551,8 +551,8 @@ interface ComposeChange {
 // for its words or an element read for its tag, its attributes and its children
 type PastedNode = ChildNode & Partial<Pick<Element, "tagName" | "getAttribute" | "children">> & Partial<Pick<Text, "data">>;
 // a walk over an element's text nodes alone (NodeFilter.SHOW_TEXT): every node it gives
-// is text (compose-format.js's pointOffset and offsetPoint; the board and page.html
-// name the same in their own declarations)
+// is text (compose-format.js's pointOffset and offsetPoint; the board
+// names the same in its own declarations)
 interface TextWalker extends TreeWalker {
   currentNode: Text;
   nextNode(): Text | null;

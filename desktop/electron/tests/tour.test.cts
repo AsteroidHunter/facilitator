@@ -221,17 +221,6 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       return { opened: true, closed: true, sent: sentFeedback.length };
     });
 
-    await item("the page view", async () => {
-      await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("page-view").click()), 5000);
-      await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
-      await until(() => typeof projectReady !== "undefined" && projectReady && document.body.classList.contains("docview"), undefined, 15000);
-      await h.capture(app, path.join(shots, "page-view.png"));
-      const t = Date.now();
-      await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("board").click()), 5000);
-      await h.usable(info, "reload", t, 30000);
-      return { pageView: true, backToBoard: board.url() };
-    });
-
     // card search (v0.2.453): the search bar opens the panel once the index is built,
     // the words find the card, Enter opens it, and Escape puts the panel away
     await item("card search: the search bar, a card found, Enter and Escape", async () => {

@@ -369,8 +369,6 @@ declare var closeCard: any;
 // how many times the page emptied its selection, a count
 // next-card-after-leaving-doing.test.cts keeps on the window
 declare var emptied: any;
-// page.html's docSelect(id) (no-scrollbars.test.cts)
-declare var docSelect: any;
 // index.html's fileNavList() (file-navigator-regressions.test.cts)
 declare var fileNavList: any;
 // the frames the fourth test's sampler keeps on the window (limits-at-once.test.cts)

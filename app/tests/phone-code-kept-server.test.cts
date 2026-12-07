@@ -26,7 +26,7 @@ const ROOT = path.resolve(__dirname, "..");
 const PASS = "CodeKeptFixture7!";
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "card-tokens.css",
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "dictation.js",
-                "dictation-worklet.js", "index.html", "page.html", "manifest.json", "sw.js"];
+                "dictation-worklet.js", "index.html", "manifest.json", "sw.js"];
 const FONT = "ibm-plex-sans-latin.woff2";
 
 let outer = "";

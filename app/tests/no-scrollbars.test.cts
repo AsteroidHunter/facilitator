@@ -1,6 +1,6 @@
 // No scroller on the board may draw a scrollbar or hold a gutter for one, at any
 // width, while every one of them still scrolls. This walks every scrolling
-// element on the Mac page, the phone page at two widths and the pages panel,
+// element on the Mac page and the phone page at two widths,
 // proves each one hides its bar (scrollbar-width none and the webkit bar not
 // drawn) and reserves no gutter beyond its border (offsetWidth minus clientWidth
 // is only the border), and proves the reply, a sent-message lane, the compose
@@ -47,7 +47,7 @@ before(async () => {
   await writeFile(path.join(fixtureDir, "server.py"),
     source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])"));
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
-  for (const name of ["index.html", "m.html", "page.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
       "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
       "compose-format.js", "cm-markdown.js"])
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
@@ -129,27 +129,19 @@ async function openPage(cfg: NoScrollbarsPage){
   await page.evaluateOnNewDocument(id => { localStorage.clear(); localStorage.setItem("facilitator-selected", id); }, cardId);
   await page.goto(origin + cfg.route, { waitUntil:"domcontentloaded" });
   await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null, { timeout:8000 });
-  if (cfg.route === "/page"){
-    // the panel opens straight into its document view; drop that class to lay out
-    // the board stage beneath so the list and tab scrollers are walked too. the
-    // document view's own scrollers get their own test below
-    await page.evaluate(() => document.body.classList.remove("docview"));
-    await wait(250);
-  } else {
-    await page.waitForFunction(id => typeof els !== "undefined" && els[id], { timeout:8000 }, cardId);
-    await page.evaluate(id => select(id), cardId);
-    await page.waitForFunction(id => {
-      const el = els[id];
-      return el?.answ && el?.sent && !el.answ.classList.contains("motion") && !el.sent.classList.contains("motion");
-    }, {}, cardId);
-    // open the sent panel so its lane is live, not cut to its preview. the
-    // answered messages over the reply open uncapped and have no lane of their own
-    const open = await page.evaluate(id => {
-      const p = els[id].sent;
-      return !!(p && p.classList.contains("open"));
-    }, cardId);
-    if (!open){ try { await page.click(`#box-${cardId} .sentwrap .answered`); } catch {} await wait(650); }
-  }
+  await page.waitForFunction(id => typeof els !== "undefined" && els[id], { timeout:8000 }, cardId);
+  await page.evaluate(id => select(id), cardId);
+  await page.waitForFunction(id => {
+    const el = els[id];
+    return el?.answ && el?.sent && !el.answ.classList.contains("motion") && !el.sent.classList.contains("motion");
+  }, {}, cardId);
+  // open the sent panel so its lane is live, not cut to its preview. the
+  // answered messages over the reply open uncapped and have no lane of their own
+  const open = await page.evaluate(id => {
+    const p = els[id].sent;
+    return !!(p && p.classList.contains("open"));
+  }, cardId);
+  if (!open){ try { await page.click(`#box-${cardId} .sentwrap .answered`); } catch {} await wait(650); }
   await page.evaluate(() => document.fonts && document.fonts.ready);
   await wait(350);
   return page;
@@ -176,7 +168,6 @@ const PAGES = [
   { name:"mac", route:"/", w:1440, h:900 },
   { name:"phone-375", route:"/m", w:375, h:812, mobile:true },
   { name:"phone-402", route:"/m", w:402, h:874, mobile:true },
-  { name:"pages", route:"/page", w:1440, h:900 },
 ];
 
 for (const cfg of PAGES){
@@ -190,8 +181,8 @@ for (const cfg of PAGES){
         `x=[${s.innerLeft},${s.innerRight}] overflows=${s.overflows}`);
     assert.ok(found.length > 0, `no scrollers were found on ${cfg.name}`);
     for (const s of found){
-      // this Chrome honours scrollbar-width:none (the panel's own #docscroll shows
-      // it), so a hidden bar reads as none here and an unhidden one as auto; the
+      // this Chrome honours scrollbar-width:none, so a hidden bar reads as none
+      // here and an unhidden one as auto; the
       // gutter beyond the border must also be nothing, on both axes
       assert.equal(s.scrollbarWidth, "none", `${cfg.name} ${s.sel}: scrollbar-width is ${s.scrollbarWidth}, not none`);
       assert.ok(Math.abs(s.barX) <= 0.5, `${cfg.name} ${s.sel}: holds a ${s.barX}px vertical-bar gutter`);
@@ -200,28 +191,6 @@ for (const cfg of PAGES){
     await page.close();
   });
 }
-
-test("pages: the document view scrollers hide their bars and hold no gutter", async () => {
-  const page = await browser.newPage();
-  await page.setViewport({ width:1440, height:900 });
-  await page.evaluateOnNewDocument(id => { localStorage.clear(); localStorage.setItem("facilitator-selected", id); }, cardId);
-  await page.goto(origin + "/page", { waitUntil:"domcontentloaded" });
-  await page.waitForFunction(id => typeof docEls !== "undefined" && docEls[id], { timeout:8000 }, cardId);
-  await page.evaluate(id => docSelect(id), cardId);
-  await page.waitForFunction(() => document.body.classList.contains("docview"), { timeout:8000 });
-  await wait(350);
-  const found = await page.evaluate(scan);
-  console.log(`\n[no-scrollbars ${LABEL}] pages document view: ${found.length} scrollers`);
-  for (const s of found)
-    console.log(`  ${s.sel} | sw=${s.scrollbarWidth} wk=${s.webkitDisplay} barX=${s.barX} barY=${s.barY} overflows=${s.overflows}`);
-  assert.ok(found.length > 0, "no scrollers were found in the pages document view");
-  for (const s of found){
-    assert.equal(s.scrollbarWidth, "none", `pages doc ${s.sel}: scrollbar-width is ${s.scrollbarWidth}, not none`);
-    assert.ok(Math.abs(s.barX) <= 0.5, `pages doc ${s.sel}: holds a ${s.barX}px vertical-bar gutter`);
-    assert.ok(Math.abs(s.barY) <= 0.5, `pages doc ${s.sel}: holds a ${s.barY}px horizontal-bar gutter`);
-  }
-  await page.close();
-});
 
 test("the reply, a sent lane, the compose field and the ticket list all still scroll", async () => {
   const page = await openPage(PAGES[0]);

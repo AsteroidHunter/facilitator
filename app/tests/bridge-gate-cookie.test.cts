@@ -70,7 +70,7 @@ before(async () => {
   copyBridgeFiles(app);
   for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "card-tokens.css",
     "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "home-widgets.js", "home-widgets.css",
-    "tokens.py", "seed.example.json", "page.html", "manifest.json", "sw.js"])
+    "tokens.py", "seed.example.json", "manifest.json", "sw.js"])
     fs.copyFileSync(path.join(ROOT, name), path.join(app, name));
   fs.cpSync(path.join(ROOT, "assets"), path.join(app, "assets"), { recursive: true });
   execFileSync(PYTHON, ["-c", `import bridge_auth; bridge_auth.set_password(${JSON.stringify(PASS)})`], { cwd: app });
@@ -237,7 +237,7 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
   const before = board();
   const lineCount = reasonLines().length;
   const routes = ["/wait?project=facilitator&timeout=0", "/fresh?project=facilitator", "/machines", "/state", "/m/state",
-    "/unread?project=facilitator", "/dirs", "/log", "/push/key", "/page", `/thread?box=${card}`,
+    "/unread?project=facilitator", "/dirs", "/log", "/push/key", `/thread?box=${card}`,
     "/uploads/none.png"];
   for (const route of routes) {
     for (const method of ["GET", "HEAD"]) {
@@ -254,7 +254,7 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
 
   const fresh = reasonLines().slice(lineCount);
   const routesLogged = fresh.map(line => line.route).sort();
-  assert.deepEqual(routesLogged, ["/dirs", "/fresh", "/log", "/m/state", "/machines", "/page", "/push/key",
+  assert.deepEqual(routesLogged, ["/dirs", "/fresh", "/log", "/m/state", "/machines", "/push/key",
     "/state", "/thread", "/unread", "/uploads/*", "/wait"].sort(), "one line per route, none for the repeats");
   assert.deepEqual({ ...fresh.find(line => line.route === "/fresh"), ts: 0 }, { ts: 0, level: "info", kind: "signinrefused",
     method: "GET", route: "/fresh", cookie_header: true, cookies: 1, session_cookie: true, session_known: true,
