@@ -66,7 +66,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
   try {
     await fs.mkdir(app); await fs.mkdir(bin);
     for (const file of ['facilitator','server.py','bridge_auth.py','bridge_gate.py','m-gate.html','m.html',
-      'm-splash.js','m-sw.js','m-manifest.json','seed.example.json','index.html','page.html','manifest.json',
+      'm-splash.js','m-sw.js','m-manifest.json','seed.example.json','index.html','manifest.json',
       'sw.js','card-markdown.js','card-tokens.css','card-logic.js','card-report.js',
       'compose-format.js','cm-markdown.js']) await fs.copyFile(path.join(ROOT,file), path.join(app,file));
     require('./fixture-auth.cts').copyBridgeFiles(app);
@@ -115,7 +115,7 @@ test('bridge gates every route, persists sessions, signs out and rejects legacy 
     assert.equal((await request(port,'/state')).status,200, 'local agents still read the board');
     assert.equal((await request(port,'/state','GET',null,{'X-Forwarded-For':'100.101.102.103'})).status,401,
       'a Serve proxy retargeted to the local port must be gated');
-    for (const route of ['/state','/m/state','/uploads/file.png','/page','/thread?box=1',
+    for (const route of ['/state','/m/state','/uploads/file.png','/thread?box=1',
       '/wait?project=facilitator&timeout=0','/log','/dirs','/push/key'])
       assert.equal((await request(port+1,route)).status,401, route);
     // the file navigator is the Mac page's alone: the phone's port answers none of its four routes, signed in or not

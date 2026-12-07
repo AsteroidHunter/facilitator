@@ -341,13 +341,13 @@ KNOWN = {
         # answers an unknown session with -32002; 1.5.16 passes workers' permission requests to the client
         # instead of stalling 60 seconds
         "own_floor": GEMINI_FLOOR,
-        # the mode: agy's Default, which asks before edits and commands. Its Auto mode is safer-looking than it
-        # is: its sandbox hides the folders outside the project's, so a command on one of them can do nothing
-        # and still succeed (rm -rf of such a folder exits 0), shows no mark, and agy then says it did it
-        # (recorded with agy 1.5.25), while Claude Code's Auto and Codex's Auto review stop and ask. Which start
-        # mode Gemini gets is still open; until it is settled, the one that never lies is built. The mode ids
-        # are agy's own.
-        "mode": "default",
+        # the mode: agy's Auto, as Claude Code starts in its Auto and Codex in its Auto review, so a card is not
+        # held at a press for almost every step (the start-mode study, Dec 6). Its sandbox hides the folders
+        # outside the project's, so a command on one of them can do nothing and still succeed, and the card
+        # shows no mark: accepted. Auto is not offered on business or enterprise Google accounts: there the
+        # session is put in Manual (agy's Default) and the first reply says so (Lanes._mode). The mode ids are
+        # agy's own.
+        "mode": "auto",
         "manual_mode": "default",
         # agy answers session/set_mode with nothing and sends its mode update after, so the mode is read back from
         # its mode option, which answers with the mode it holds (the recording)

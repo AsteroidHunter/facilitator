@@ -71,8 +71,6 @@ before(async () => {
       const files: Record<string, string | null> = {
         "/": "index.html",
         "/index.html": "index.html",
-        "/page": "page.html",
-        "/page.html": "page.html",
         "/setup.html": null,
       };
       if (Object.hasOwn(files, url.pathname)) {
@@ -172,7 +170,7 @@ function projectRequests(requests: string[], project: string) {
   });
 }
 
-for (const pageName of ["index.html", "page.html"]) {
+for (const pageName of ["index.html"]) {
   test(`${pageName} falls a stale active lane back to facilitator`, async () => {
     const fixture = await preparedPage({ activeproj: "missing-lane" }, { holdState: true });
     const { page, requests } = fixture;

@@ -1,6 +1,6 @@
 // unfolding the ready-to-test fold, checked without a browser on every surface
-// that draws it: the desktop board (index.html), the phone's drawer (m.html) and
-// the typed page (page.html). each surface's real row painter is run over a
+// that draws it: the desktop board (index.html) and the phone's drawer (m.html).
+// each surface's real row painter is run over a
 // small pool, the way tests/ticket-test-fold.test.cjs runs them, with the card
 // logic the pages load. nothing here renders a pixel.
 //
@@ -27,7 +27,7 @@ const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
-const HTML = { desktop: read("index.html"), phone: read("m.html"), page: read("page.html") };
+const HTML = { desktop: read("index.html"), phone: read("m.html") };
 
 // ---- a small document -------------------------------------------------------------
 // rows stack 72px apart, 300 by 64 each, so a click can be placed on a row's corner
@@ -133,17 +133,6 @@ const NOW = 1_000_000_000;
 const DateStub = { now: () => NOW * 1000 };
 const SPIN = ["|", "/", "-", "\\"];
 
-// the typed page carries its own copies of the unfold helpers; the board and the
-// phone take them from card-logic.js
-function pageHelpers() {
-  const html = HTML.page;
-  if (!html.includes("function unfoldTicket(")) return {};
-  const src = functionSource(html, "foldHit", "awaitsYou");
-  return new Function("getComputedStyle", "fetch", "poll", "MOCK", "encodeURIComponent",
-    `${src}\nreturn { foldHit, onFold, unfoldTicket };`,
-  )(sandbox.getComputedStyle, sandbox.fetch, sandbox.poll, false, encodeURIComponent);
-}
-
 // the phone's painter keeps its rows on the section it is handed, so a second
 // pass over the same section changes those rows in place
 const phonePainter = () => new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
@@ -172,21 +161,6 @@ const PAINT = {
     const pane = new FakeElement("div");
     phonePainter()(pane, pool, view, noop);
     return pane.children;
-  },
-  page: (pool: Partial<BoardBox>[], view = "todo") => {
-    const tiklist = new FakeElement("div"), chips = new FakeElement("div");
-    const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
-    const own = pageHelpers();
-    const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
-      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
-      "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      "select", "onFold", "unfoldTicket",
-      "spinNote", "spinGreen", "spinSeen", "greenBefore", "spinGlyph", "clockText", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
-    )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
-      () => "5m", noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
-      record("select"), own.onFold, own.unfoldTicket, () => {}, new Map(), new Map(), null, () => SPIN[0], CLOCK_TEXT);
-    render({ agents: {}, boxes: pool });
-    return tiklist.children;
   },
 };
 const SURFACES = Object.keys(PAINT) as (keyof typeof PAINT)[];
@@ -382,38 +356,6 @@ test("each card page hands control+u to its unfold action, for the selected card
   assert.deepEqual(seen.splice(0), [[e, "m1", el]], "the phone did not unfold its selected card");
 });
 
-test("the typed page answers control+u itself, from where nothing is typed or its card's text box", async () => {
-  const html = HTML.page;
-  const start = html.indexOf('addEventListener("keydown", e => {\n  if (!FOCUS) return;');
-  const end = html.indexOf("\n});", start);
-  assert.ok(start >= 0 && end > start, "the typed page's key handler was not found");
-  const unfolds: string[] = [];
-  const ta = { tagName: "TEXTAREA" }, other = { tagName: "INPUT" }, body = { tagName: "BODY" };
-  const handler = (selectedId: string, boxes: Partial<BoardBox>[]) => new Function("FOCUS", "lastState", "selectedId", "els", "testReady", "unfoldTicket",
-    `return ${html.slice(start + 'addEventListener("keydown", '.length, end + 2)};`,
-  )(true, { boxes }, selectedId, { m1: { ta } }, testReady, (id: string) => unfolds.push(id));
-  const press = (target: { tagName: string }, modifiers: Record<string, boolean> = { ctrlKey: true }) =>
-    ({ ...key("u", modifiers), target, prevented: false, preventDefault() { this.prevented = true; } });
-  for (const target of [body, ta]) {
-    const e = press(target);
-    handler("m1", [card()])(e);
-    assert.equal(e.prevented, true);
-  }
-  assert.deepEqual(unfolds.splice(0), ["m1", "m1"]);
-  handler("m1", [card()])(press(other));
-  handler("m1", [card({ testing: false })])(press(body));
-  handler("m1", [card()])(press(body, { ctrlKey: true, shiftKey: true }));
-  assert.deepEqual(unfolds, [], "control+u acted from another field, on a card with no fold, or with shift");
-  // the page's own copies of the corner and the request match the shared ones
-  for (const [name, next] of [["foldHit", "onFold"], ["onFold", "unfoldTicket"]])
-    assert.equal(functionSource(html, name, next), functionSource(read("card-logic.js"), name, next),
-      `the typed page's ${name} drifted from card-logic.js`);
-  calls.length = 0;
-  await pageHelpers().unfoldTicket("m1");
-  assert.deepEqual(asked(), ["/testing?box=m1&v=0 POST"]);
-  assert.equal(named("poll").length, 1);
-});
-
 // ---- once unfolded, nothing remains -----------------------------------------------
 // what a row draws: the names on it and on everything inside it, with their
 // text, so two rows can be compared whole
@@ -437,11 +379,10 @@ for (const where of SURFACES) {
   });
 }
 
-// the signature a list is repainted on, for one pool: the board and the typed
-// page keep it on the list they paint
-const SIG: Record<"desktop" | "page", (pool: Partial<BoardBox>[]) => string> = {
+// the signature a list is repainted on, for one pool: the board keeps it on the
+// list it paints
+const SIG: Record<"desktop", (pool: Partial<BoardBox>[]) => string> = {
   desktop: pool => PAINT.desktop(pool)[0].parentElement!.dataset.sig,
-  page: pool => PAINT.page(pool)[0].parentElement!.dataset.sig,
 };
 for (const where of Object.keys(SIG) as (keyof typeof SIG)[]) {
   test(`${where}: an unfold repaints the row, so the fold does not stay on screen`, () => {
@@ -492,7 +433,7 @@ function rulesOf(css: string) {
 const styleOf: (html: string) => string = html => [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n");
 const TOKENS = read("card-tokens.css");
 // each page's own sheet, then the shared one where the page links it
-const SHEETS = { desktop: styleOf(HTML.desktop) + "\n" + TOKENS, phone: styleOf(HTML.phone) + "\n" + TOKENS, page: styleOf(HTML.page) };
+const SHEETS = { desktop: styleOf(HTML.desktop) + "\n" + TOKENS, phone: styleOf(HTML.phone) + "\n" + TOKENS };
 
 // the Mac's working shimmer draws in the inner box's ::after, which clips it, since the row
 // clips nothing (the pin stands in the margin); a ready-to-test row is never a working one
@@ -501,8 +442,7 @@ test("ticket inner layers carry only the fold, the Mac's working shimmer and the
     const layers = new Set(rulesOf(css).flatMap(r => r.sels).filter(s => /trowin::?(before|after)/.test(s)));
     const expected = where === "phone" ? ["#tickets .trow.drawer-pick > .trowin::after",
       "#tickets .trow.drawer-pick.testc > .trowin::before", ".trow.testc > .trowin::before"]
-      : where === "desktop" ? [".trow.working.sweep > .trowin::after", ".trow.testc > .trowin::before"]
-      : [".trow.testc > .trowin::before"];
+      : [".trow.working.sweep > .trowin::after", ".trow.testc > .trowin::before"];
     assert.deepEqual([...layers], expected,
       `${where}: an unexpected mark draws on a ticket's inner layers`);
   }

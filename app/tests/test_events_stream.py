@@ -78,7 +78,7 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 #           page names
 DESK = {
     "saved": {"boxes", "rev", "pwds", "projects", "trustedLanes", "folderTrouble", "busy", "queued", "title", "tabs",
-              "everListened", "workspaces", "pages", "quicknotes"},
+              "everListened", "workspaces", "pages"},
     "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "setup", "agentTyping",
                "speech", "crashes", "checks", "code", "appMove"},
     "clock": {"now", "listenerGap"},
@@ -445,8 +445,7 @@ class Fields(Board):
                                                                    "done": 5, "total": 10, "why": None}), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
                 mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
-                mock.patch.dict(S._folder_trouble, {"facilitator": {"kind": "gone", "was": "/Users/robin/gone"}}), \
-                mock.patch.object(S, "QUICK_NOTES_ON", True):
+                mock.patch.dict(S._folder_trouble, {"facilitator": {"kind": "gone", "was": "/Users/robin/gone"}}):
             readings = self.run_(go())
             with S._lock:
                 quiet = S._quiet_fields()

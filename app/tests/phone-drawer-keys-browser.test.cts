@@ -29,7 +29,7 @@ const SHOTS = process.env.DRAWER_KEYS_SHOTS || "";
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                "index.html", "page.html"];
+                "index.html"];
 
 let browser: import("puppeteer-core").Browser | null = null;
 let browserSession: import("puppeteer-core").CDPSession | null = null;

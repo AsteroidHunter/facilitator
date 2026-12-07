@@ -1,5 +1,4 @@
-/* The board's live line, as the Mac board, the /page view and the Mac's
-   narrow view hear it.
+/* The board's live line, as the Mac board and the Mac's narrow view hear it.
 
    The board keeps a line open to each listening page (GET /events, Server-Sent
    Events, server.py EventsRoute) and writes one short line on it whenever the

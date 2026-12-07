@@ -20,7 +20,7 @@ const ROOT = path.resolve(__dirname, "..");
 const PASS = "OmniArtFixture7!";
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "card-tokens.css",
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                "index.html", "page.html", "manifest.json", "sw.js"];
+                "index.html", "manifest.json", "sw.js"];
 // what one open of the app asks the board for, besides the page itself: the
 // files its head and body name
 const OPEN_FILES = ["/card-markdown.js", "/card-logic.js", "/magic-box.js", "/card-report.js",

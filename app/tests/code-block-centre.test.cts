@@ -9,13 +9,11 @@ const { test }: typeof import("node:test") = require("node:test");
 // label at the top left, in a row of its own, and the button sits in that row with
 // its centre on the label's centre. The renderer marks a one line block, and the
 // shared sheet does the placing, padding and labelling outside any media query:
-// only the button's reveal and its 32px tap area are touch only. The /page
-// view does not load the sheet and repeats the rules. No browser: the sheets are
-// read as text and the offsets are worked out from their numbers.
+// only the button's reveal and its 32px tap area are touch only. No browser: the
+// sheets are read as text and the offsets are worked out from their numbers.
 const ROOT = path.join(__dirname, "..");
 const strip: (text: string) => string = text => text.replace(/\/\*[\s\S]*?\*\//g, "");
 const SHEET = strip(readFileSync(path.join(ROOT, "card-tokens.css"), "utf8"));
-const PAGE = strip(readFileSync(path.join(ROOT, "page.html"), "utf8"));
 const BOARD = strip(readFileSync(path.join(ROOT, "index.html"), "utf8"));
 const { render }: CardMarkdownApi = require(path.join(ROOT, "card-markdown.js"));
 
@@ -121,15 +119,4 @@ test("a block with more lines keeps the corner", () => {
 
 test("the board keeps no code block rules of its own, so it draws the shared sheet's", () => {
   assert.doesNotMatch(BOARD, /\.codeblockwrap|\.copybtn\s*[{,:]|\.reply \.codeblock|\.codelang/);
-});
-
-test("the /page view repeats the shared numbers, one pixel a unit", () => {
-  assert.equal(rule(PAGE, BLOCK)["padding-top"], "12px");
-  assert.equal(rule(PAGE, BLOCK)["padding-bottom"], "12px");
-  assert.equal(rule(PAGE, BLOCK_RIGHT)["border-right"], "46px solid #EFF1F4");
-  assert.equal(rule(PAGE, LANG_BLOCK)["padding-top"], "40px");
-  assert.equal(rule(PAGE, LANG_LABEL).top, "14.65px");
-  assert.equal(rule(PAGE, LANG_BUTTON).top, "22px");
-  assert.equal(rule(PAGE, BUTTON).top, "50%");
-  assert.equal(rule(PAGE, ".cardmd .codeblockwrap .copybtn").top, "6px");
 });

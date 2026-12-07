@@ -407,7 +407,7 @@ fixed seed: three lanes (the built-in `facilitator` lane, `alpha` and `beta`), s
 cards, and one hundred and twenty replies of 200 to 2,000 words (headings, lists,
 fenced code, links to `https://example.com/`, inline code; ten carry one of ten
 uploaded PNG images). The first judging board's two quick notes are gone: the board
-keeps that feature switched off. It starts the fixture's server itself the way the CLI
+no longer has that feature. It starts the fixture's server itself the way the CLI
 does, fills it, stops it with SIGTERM and waits until both ports are free, so a cold
 start finds no board running. `--remove` deletes only a folder named
 `facilitator-app-fixture-*` directly inside the system temporary folder, and refuses

@@ -1,6 +1,6 @@
 /*
- * The hover labels of the Mac pages (index.html, onboarding.html and
- * page.html), in place of Chrome's own tooltips. A control names itself in
+ * The hover labels of the Mac pages (index.html and onboarding.html), in
+ * place of Chrome's own tooltips. A control names itself in
  * data-tip, in the labels' one format: its name in a word or two, each word
  * capitalised, then its key in brackets when it has one, written the short
  * way with " + " between the keys, as "Home (Cmd + 0)", "Older Reply
@@ -17,7 +17,7 @@
  * label has shown, the next control's shows at once, until 450ms after the
  * last one went. Moving off the control, a press, a key or a scroll under it
  * puts it away; a pressed control shows no label again until the pointer has
- * left it. The look is card-tokens.css's (.hl-tip), restated in page.html.
+ * left it. The look is card-tokens.css's (.hl-tip).
  *
  * The phone page never loads this file: a phone has no pointer to rest.
  */

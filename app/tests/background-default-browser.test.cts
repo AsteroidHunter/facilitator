@@ -1,13 +1,13 @@
 // The one colour of every board's paper.
 //
 // BACKGROUND_DEFAULT in server.py is the colour: the server writes it in front of
-// the settings file and the Mac board and the typed page paint it over their own
+// the settings file and the Mac board paints it over its own
 // paper. Nothing on a board chooses it: a config that names a background_default,
 // a background saved with the board's settings by an earlier version and a board
 // with no config file at all all show the same colour, and the Settings page has
 // no picker for it. The test reads the colour out of server.py, so a different
-// colour is that one line and no change here. The Mac board and the typed page
-// are each read from a browser profile of their own, against a copy of the
+// colour is that one line and no change here. The Mac board
+// is read from a browser profile of its own, against a copy of the
 // server on a spare port.
 //
 // This launches its own headless Chrome. The fixture boards run on free ports and
@@ -28,7 +28,7 @@ const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "dat
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const MAC = { width: 1512, height: 982 };
 const RGB: (hex: string) => string = hex => `rgb(${[1, 3, 5].map(n => parseInt(hex.slice(n, n + 2), 16)).join(", ")})`;
-const COPIED = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
+const COPIED = ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
                 "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js",
                 "card-tokens.css"];
 
@@ -152,13 +152,11 @@ test("the example config names no background", async () => {
   assert.ok(!("background_default" in example), "the example config still has a background_default");
 });
 
-// the typed page draws its document view on a paper of its own, so on that page
-// the colour is read from the page's setting rather than from the body
-test("every board opens on the one colour, on the board and on the typed page, with no picker", async () => {
+test("every board opens on the one colour, with no picker", async () => {
   for (const name of ["shipped", "noFile"]) {
-    for (const route of ["/", "/page"]) {
+    for (const route of ["/"]) {
       const got = await paperOn(boards[name], route);
-      if (route === "/") assert.equal(got.background, RGB(colour), `${name} ${route} is ${got.background}`);
+      assert.equal(got.background, RGB(colour), `${name} ${route} is ${got.background}`);
       assert.equal(got.inline, colour, `${name} ${route} paints ${got.inline}`);
       assert.equal(got.picker, false, `${name} ${route} has a colour picker`);
       assert.equal(got.stored, null, `${name} ${route} saved a colour nobody picked`);
@@ -167,18 +165,18 @@ test("every board opens on the one colour, on the board and on the typed page, w
 });
 
 test("a background_default in the config has no say", async () => {
-  for (const route of ["/", "/page"]) {
+  for (const route of ["/"]) {
     const got = await paperOn(boards.named, route);
-    if (route === "/") assert.equal(got.background, RGB(colour), `${route} is ${got.background}`);
+    assert.equal(got.background, RGB(colour), `${route} is ${got.background}`);
     assert.equal(got.inline, colour);
   }
   assert.ok(!(await served(boards.named)).includes("#e8f0ff"), "the config's colour was written to the page");
 });
 
 test("a background saved by an earlier version is kept but not read", async () => {
-  for (const route of ["/", "/page"]) {
+  for (const route of ["/"]) {
     const got = await paperOn(boards.saved, route);
-    if (route === "/") assert.equal(got.background, RGB(colour), `${route} is ${got.background}`);
+    assert.equal(got.background, RGB(colour), `${route} is ${got.background}`);
     assert.equal(got.inline, colour);
     assert.equal(got.stored, "#102030", "the saved value was dropped from the board's settings");
   }

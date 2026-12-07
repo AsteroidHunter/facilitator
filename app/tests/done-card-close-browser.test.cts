@@ -85,7 +85,6 @@ before(async () => {
   await copyFile(path.join(ROOT, "index.html"), path.join(fixtureDir, "index.html"));
   await copyFile(path.join(ROOT, "manifest.json"), path.join(fixtureDir, "manifest.json"));
   await copyFile(path.join(ROOT, "sw.js"), path.join(fixtureDir, "sw.js"));
-  await copyFile(path.join(ROOT, "page.html"), path.join(fixtureDir, "page.html"));
   await copyFile(path.join(ROOT, "card-markdown.js"), path.join(fixtureDir, "card-markdown.js"));
   await copyFile(path.join(ROOT, "card-tokens.css"), path.join(fixtureDir, "card-tokens.css"));
   await copyFile(path.join(ROOT, "card-logic.js"), path.join(fixtureDir, "card-logic.js"));
@@ -138,7 +137,6 @@ after(async () => {
 
 for (const fixture of [
   { name: "index main", route: "/", selector: id => `#box-${id} .xbtn` },
-  { name: "page main", route: "/page", selector: id => `#box-${id} .xbtn` },
 ] satisfies { name: string; route: string; selector: (id: string) => string }[]) {
   test(`${fixture.name} closes a freshly replied card without rebuilding its empty birth node`, async () => {
     const page = await openBoard(fixture.route);
@@ -233,35 +231,6 @@ test("index Delete and Backspace keys close nothing", async () => {
     await page.keyboard.press("Backspace");
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.deepEqual(closeRequests, [], "a keyboard key closed the card");
-    const saved = await savedBox(id);
-    assert.ok(saved);
-    assert.equal(saved.done, false);
-    const kinds = (await transcriptFor(id)).map(event => event.kind);
-    assert.equal(kinds.includes("done"), false);
-    assert.equal(kinds.includes("delete"), false);
-  } finally {
-    await page.close();
-  }
-});
-
-test("page Delete key remains inert in document view", async () => {
-  const page = await openBoard("/page");
-  try {
-    const id = await addEmptyBirth(page, "page keyboard stays inert");
-    await postFreshReply(id, "Fresh reply for inert page keyboard");
-    await page.evaluate(() => poll());
-    await page.evaluate(cardId => {
-      select(cardId);
-      document.activeElement?.blur();
-    }, id);
-    const closeRequests: string[] = [];
-    page.on("request", request => {
-      if (new URL(request.url()).pathname === "/close") closeRequests.push(request.url());
-    });
-
-    await page.keyboard.press("Delete");
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.deepEqual(closeRequests, [], "document view enabled its deliberately disabled close key");
     const saved = await savedBox(id);
     assert.ok(saved);
     assert.equal(saved.done, false);

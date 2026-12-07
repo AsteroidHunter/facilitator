@@ -18,7 +18,6 @@ const ROOT = process.env.PICTURE_DOWNLOAD_SOURCE_ROOT || path.join(__dirname, ".
 const read: (name: string) => string = name => readFileSync(path.join(ROOT, name), "utf8");
 const MARKDOWN = read("card-markdown.js");
 const SHEET = read("card-tokens.css").replace(/\/\*[\s\S]*?\*\//g, "");
-const PAGE = read("page.html");
 const PHONE = read("m.html");
 const BOARD = read("index.html");
 const markdown: CardMarkdownApi = require(path.join(ROOT, "card-markdown.js"));
@@ -144,17 +143,6 @@ test("the wrapper is the picture's own box and keeps its stack to itself", () =>
 test("the phone sizes the icon in its units and keeps a sent bubble's picture at the left", () => {
   assert.match(PHONE, /\.copybtn svg, \.dlbtn svg\{width:calc\(12 \* var\(--u\)\); height:calc\(12 \* var\(--u\)\)\}/);
   assert.match(PHONE, /\.sentwrap \.cardmd \.shotwrap, \.answwrap \.cardmd \.shotwrap\{margin-left:0\}/);
-});
-
-test("the /page view repeats the shared numbers, one pixel a unit", () => {
-  const style = PAGE.slice(PAGE.indexOf("<style>"), PAGE.indexOf("</style>")).replace(/\/\*[\s\S]*?\*\//g, "");
-  const [rule] = plain(".cardmd .shotwrap .dlbtn", style);
-  const [copy] = plain(".cardmd .codeblockwrap .copybtn", style);
-  for (const property of ["position", "top", "right", "padding", "color", "background", "box-shadow", "border-radius", "opacity", "pointer-events", "transition"])
-    assert.equal(rule[property], copy[property], property);
-  assert.equal(rule.top, "6px");
-  assert.equal(plain(".cardmd .shotwrap:hover .dlbtn", style)[0].opacity, "1");
-  assert.equal(plain(".cardmd .shotwrap", style)[0].width, "fit-content");
 });
 
 // ---- the press -----------------------------------------------------------------
@@ -330,11 +318,7 @@ test("the phone saves a picture on a tap on its button, and fetches it on the to
   assert.equal(JSON.stringify(handlers[1][2]), JSON.stringify({ capture: true, passive: true }), "the touch is only listened to, never held up");
 });
 
-test("the /page view saves a picture on a click on its button", () => {
-  assert.match(PAGE, /document\.addEventListener\("click", e => \{\n  const b = e\.target\.closest\?\.\("\.dlbtn"\);\n  if \(!b\) return;\n  e\.stopPropagation\(\);\n  CardMarkdown\.downloadPicture\(b\);\n\}\);/);
-});
-
 test("every page that draws a picture loads the renderer that saves it", () => {
-  for (const [name, source] of [["board", BOARD], ["phone", PHONE], ["page", PAGE]] as const)
+  for (const [name, source] of [["board", BOARD], ["phone", PHONE]] as const)
     assert.match(source, /<script src="\/card-markdown\.js"><\/script>/, name);
 });
