@@ -253,8 +253,8 @@ test("a stale /progress is refused and leaves the card, its claim, its messages 
   assert.equal(answered.board.busy.facilitator, null);
 });
 
-// the board keeps its cardState in the shared card-logic.js; the page view keeps its own
-for (const [pageName, file] of [["index.html", "card-logic.js"], ["page.html", "page.html"]]) {
+// the board keeps its cardState in the shared card-logic.js
+for (const [pageName, file] of [["index.html", "card-logic.js"]]) {
   test(`${pageName} paints a saved note state as working green`, async () => {
     const html = await readFile(path.join(ROOT, file), "utf8");
     const start = html.indexOf("function cardState(b){");

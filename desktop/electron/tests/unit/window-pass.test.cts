@@ -157,7 +157,7 @@ test("a ready after a move: the pass for the new address names the old one's coo
 test("the lock's refusal is a 401 from the board's own address: main for the page, other for what it asks for", () => {
   const ok = { url: O1 + "/", resourceType: "mainFrame", statusCode: 401 };
   assert.equal(lockRefusal(ok, O1), "main");
-  assert.equal(lockRefusal({ ...ok, url: O1 + "/page?x=1" }, O1), "main");
+  assert.equal(lockRefusal({ ...ok, url: O1 + "/m?x=1" }, O1), "main");
   assert.equal(lockRefusal({ ...ok, resourceType: "xhr", url: O1 + "/state?since=2" }, O1), "other", "the page's own read");
   assert.equal(lockRefusal({ ...ok, resourceType: "subFrame" }, O1), "other");
   assert.equal(lockRefusal({ ...ok, statusCode: 200 }, O1), null);

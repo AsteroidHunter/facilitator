@@ -26,7 +26,6 @@ const PAGES: Page[] = [
   { page: "app/m.html", projects: ["app/ts/pages/phone/tsconfig.json", "app/ts/pages/phone/tsconfig.drawer.json"],
     made: { fpsheet: FOLDER_PICKER_SHEET } },
   { page: "app/onboarding.html", projects: ["app/ts/pages/onboarding/tsconfig.json"], made: { fpsheet: FOLDER_PICKER_SHEET } },
-  { page: "app/page.html", projects: ["app/ts/pages/page/tsconfig.json"], made: { fpsheet: FOLDER_PICKER_SHEET } },
   { page: "app/m-gate.html", projects: ["app/ts/pages/gate/tsconfig.json"], made: {} },
 ];
 

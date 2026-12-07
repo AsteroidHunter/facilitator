@@ -4,8 +4,8 @@
 // inside every limit.
 //
 // What it guards:
-//   - one step is 5.76 stage points, half the star pitch, on the board and on
-//     the typed page, and a pull of one step moves an edge by exactly that.
+//   - one step is 5.76 stage points, half the star pitch, on the board, and a
+//     pull of one step moves an edge by exactly that.
 //   - the star lines are every old line and one halfway between each two, so a
 //     place saved on the old lines snaps back to the very same number.
 //   - a drag past a box's largest size stops at that size, and past its
@@ -24,7 +24,6 @@ const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = path.join(__dirname, "..");
 const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
-const PAGE = fs.readFileSync(path.join(ROOT, "page.html"), "utf8");
 const noop = () => {};
 const sandbox: any = {
   document: { createElement: () => ({ style: {}, classList: {} }), getElementById: () => null,
@@ -66,12 +65,9 @@ const run = (s: ResizeLimitsBox, dir: string, dx: number, dy: number, id: string
   return res;
 };
 
-test("one step is 5.76 stage points, half the star pitch, on the board and the typed page", () => {
+test("one step is 5.76 stage points, half the star pitch, on the board", () => {
   assert.equal(G, PITCH / 2);
   assert.ok(Math.abs(G - 5.76) < 1e-12, "the step is " + G);
-  const page = snapOf(PAGE);
-  assert.equal(page.GRID, G, "page.html steps as the board does");
-  for (const v of [0, 3, 100, 466.56, 1000.1]) assert.equal(page.onStar(v), onStar(v), "page.html snaps " + v + " as the board does");
   // the star field is drawn at the same step
   assert.match(HTML, /--step:calc\(var\(--grid\) \/ 2\);/);
   assert.match(HTML, /background-size:var\(--step\) var\(--step\);/);

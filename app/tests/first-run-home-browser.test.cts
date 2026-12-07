@@ -26,7 +26,7 @@ const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const WHITE = "rgb(255, 255, 255)";
-const COPIED = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
+const COPIED = ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
                 "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js",
                 "card-tokens.css"];
 

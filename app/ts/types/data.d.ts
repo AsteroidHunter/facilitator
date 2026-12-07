@@ -290,23 +290,6 @@ interface AppMoveReading {
   why: string | null;
 }
 
-// a quick note without its words (_quicknote_meta)
-interface QuickNoteMeta {
-  id: string;
-  card: string | null;
-  created: number;
-  updated: number;
-}
-// a quick note with its words, as /quicknotes answers it (_get_quicknotes)
-interface QuickNote extends QuickNoteMeta {
-  text: string;
-}
-// /quicknotes: every quick note with its words, and the board's revision (_get_quicknotes)
-interface QuickNotesReading {
-  notes: QuickNote[];
-  rev: number;
-}
-
 // one task of a workspace (_post_ws_task): its id, its words, and where it stands
 interface WorkspaceTask {
   id: string;
@@ -349,7 +332,6 @@ interface BoardState {
   everListened: Record<string, unknown>;
   workspaces: Record<string, Workspace[]>;
   pages: Record<string, unknown>;
-  quicknotes?: QuickNoteMeta[];
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
   // the card each lane's agent is writing words on now (_agent_typing_reading), or a list of

@@ -77,7 +77,7 @@ test("unknown keys and long values are refused whole, with nothing stored", asyn
   assert.equal((await call(url("/settings"), { method: "POST", body: "not json" })).status, 400);
   assert.deepEqual(await read(), before, "a refused write changed the store");
   // the longest value allowed, and a lane id with letters of its own, are fine
-  assert.equal((await write({ "doc.tasks.facilitator": "x".repeat(65536) })).status, 200);
+  assert.equal((await write({ "pos.facilitator.longest": "x".repeat(65536) })).status, 200);
   assert.equal((await write({ "pos.café-2.magic1": '{"x":1,"y":2}' })).status, 200);
 });
 

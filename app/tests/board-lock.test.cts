@@ -202,22 +202,6 @@ test("a window the lock refuses opens itself again once, and the refusal is neve
   await assert.rejects(board.read(), /the board's lock refused this window/);
   await assert.rejects(board.read(), /the board's lock refused this window/);
   assert.deepEqual(board.opened, ["reload", "reload"]);
-
-  // the /page view goes to / rather than opening itself again, since an open
-  // of /page gets the bare refusal and an open of / the board's own page
-  const view = await readFile(path.join(ROOT, "page.html"), "utf8");
-  assert.match(view, /state = await lockChecked\(await fetch\("\/state"\)\);/);
-  const pageView = pageCode(view, "const LOCK_RELOAD_MARK", "let pollFails = 0;",
-                            'globalThis.read = async () => lockChecked(await fetch("/state"));', () => cookie);
-  await assert.rejects(pageView.read(), /the board's lock refused this window/);
-  await assert.rejects(pageView.read(), /the board's lock refused this window/);
-  assert.deepEqual(pageView.opened, ["/"]);
-  const openedPage = await raw("GET", "/page", { headers: OPEN });
-  assert.deepEqual([openedPage.status, json(openedPage)], [401, { error: REFUSAL }]);
-  cookie = await windowCookie();
-  assert.equal((await pageView.read()).title, "fixture board");
-  assert.equal(pageView.marks.size, 0, "a good reading kept the mark");
-  assert.deepEqual(pageView.opened, ["/"]);
 });
 
 test("/unread answers without the key, and reads only", async () => {

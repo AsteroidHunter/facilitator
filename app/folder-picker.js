@@ -1,5 +1,5 @@
 /* The board's own folder picker: what "Open a new folder" opens on the Mac
-   board, the typed page and the phone page, in place of the system's folder
+   board and the phone page, in place of the system's folder
    window. The approved mocks are its spec: the panel is mocks A and B in one,
    with a list (Name, Modified, Items) or columns in its well and a switch
    between them, and the drop is the phone's picker from the file picker mock

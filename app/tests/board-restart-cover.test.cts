@@ -233,47 +233,6 @@ test("a board back within a restart's longest wait brings no cover and no red li
   assert.deepEqual(b.lines(), AWAY);
 });
 
-test("the /page view's red line waits for 5 s of silence too, and one answer starts the count again", async () => {
-  const PAGE = fs.readFileSync(path.join(ROOT, "page.html"), "utf8");
-  const POLL_PAGE = between(PAGE, "let pollFails = 0;", "\n}\n") + "\n}\n";
-  const c = clock();
-  const banner = { shown: false, said: "" };
-  const reading: { fails: boolean } = { fails: true };
-  const ctx = vm.createContext({
-    Date: { now: c.now },
-    noteDoing(){},
-    document: { body: { classList: { add: (k: string) => { if (k === "offline") banner.shown = true; } } },
-                getElementById: () => ({ set textContent(v: string){ banner.said = v; } }) },
-    // an answer that is not a refusal, read as a state the page then does not draw (no project is active)
-    fetch: async () => { if (reading.fails) throw new TypeError("Failed to fetch"); return {}; },
-    lockChecked: async (answer: object) => answer,
-    validateActiveProject: () => false,
-  });
-  vm.runInContext(POLL_PAGE + "\nglobalThis.poll = poll; globalThis.fails = () => pollFails;", ctx, { filename: "page.html" });
-  const poll = ctx.poll as () => Promise<void>;
-  // readings every 1.2 s for 4.8 s: three or more in a row not answered, and still no red line
-  for (let i = 0; i < 5; i++){
-    if (i) c.advance(1200);
-    await poll();
-  }
-  assert.equal((ctx.fails as () => number)(), 5);
-  assert.equal(banner.shown, false, "the /page view's red line came up 4.8 s into a restart");
-  // an answer clears the count
-  reading.fails = false;
-  await poll();
-  assert.equal((ctx.fails as () => number)(), 0);
-  reading.fails = true;
-  for (let i = 0; i < 5; i++){
-    if (i) c.advance(1200);
-    await poll();
-  }
-  assert.equal(banner.shown, false, "the silence before the answer was counted into the next one");
-  c.advance(1200);
-  await poll();
-  assert.equal(banner.shown, true, "the red line did not come up after 6 s of silence");
-  assert.match(banner.said, /^Your board isn't answering\./);
-});
-
 test("readings the board did not answer never say it is restarting: the page does not know why", async () => {
   const b = board();
   await b.read({ run: "E1", code: "A" });

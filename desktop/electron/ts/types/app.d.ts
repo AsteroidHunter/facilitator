@@ -271,7 +271,6 @@ interface MenuHandlers {
   checkForUpdates: () => void;
   zoom: (direction: number) => void;
   board: () => void;
-  pageView: () => void;
 }
 interface TrayHandlers {
   open: () => void;

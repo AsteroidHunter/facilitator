@@ -102,7 +102,7 @@ before(async () => {
   require("./fixture-auth.cts").copyBridgeFiles(fixtureDir);
   for (const name of ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js",
                       "card-tokens.css", "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                      "index.html", "page.html"]) {
+                      "index.html"]) {
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
   }
   await mkdir(path.join(fixtureDir, "assets"));

@@ -110,7 +110,7 @@ before(async () => {
   await writeFile(path.join(fixtureDir, "server.py"),
     source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])"));
   copyBridgeFiles(fixtureDir);
-  for (const name of ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js",
     "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
     "compose-format.js", "cm-markdown.js", "limits.py", "tokens.py", "qr.py", "shell_integration.py",
     "home-widgets.css", "home-widgets.js"])

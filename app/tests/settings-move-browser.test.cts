@@ -1,15 +1,15 @@
 // The settings half of a move, end to end in a browser. A sandbox board is
 // arranged on one port: some of it by an older browser whose own storage held
-// a layout, a background colour it no longer uses, an outline width, typed page
-// tasks and a Spotify sign-in before this code (handed to the board by the
+// a layout, a background colour it no longer uses, an outline width and a
+// Spotify sign-in before this code (handed to the board by the
 // one-time copy on its first load), and the rest live, through the page's own
 // controls: a box dragged with Option, a box put away with the pencil's cross,
-// formatting while typing turned on, a task heading typed on the typed page.
+// formatting while typing turned on.
 // Then something else takes the port, `facilitator run` moves the board, and
 // the board is opened at the new address from a browser profile with nothing
 // in it. Every box's place, size and visibility, the board's paper (the one
 // colour of every board, which the colour the older browser kept does not
-// change), the outline width, the format setting, the typed page's tasks and
+// change), the outline width, the format setting and
 // the Spotify sign-in are the same, and nothing of it came from that browser's
 // storage.
 // Screenshots of both go to FACILITATOR_MOVE_SHOTS (a temporary folder when
@@ -47,7 +47,6 @@ const OLD: Record<string, string> = {
   "show.facilitator.magic2": "1",
   "tocw": "300",
   "bgcolor": "#e9efe4",
-  "doc.tasks.facilitator": JSON.stringify([{ id: "k1", title: "task Plan the move", boxes: ["0"] }]),
   "spot.access": "AT-old-browser", "spot.refresh": "RT-old-browser",
   "spot.expires": String(Date.now() + 3600e3), "spot.scopes": SCOPES,
 };
@@ -112,26 +111,6 @@ async function boardFacts(page: import("puppeteer-core").Page) {
              format: ComposeFormat.enabled(),
              formatSwitch: document.getElementById<HTMLInputElement>("setformat")!.checked };
   }, REGIONS);
-}
-
-async function typedFacts(page: import("puppeteer-core").Page): Promise<SettingsMoveTyped> {
-  return page.evaluate(() => ({
-    tasks: docTasks.load("facilitator"),
-    // the task headings drawn in the document flow
-    headings: [...document.querySelectorAll(".doctask")].map(h => h.textContent.trim()),
-    paper: document.body.style.getPropertyValue("--paper"),
-    tocw: document.documentElement.style.getPropertyValue("--tocw"),
-    format: ComposeFormat.enabled(),
-  }));
-}
-
-// the typed page draws each card's folder line from its second reading on,
-// so it is given two before anything is compared or pictured
-async function openTyped(page: import("puppeteer-core").Page, origin: string) {
-  await page.goto(origin + "/page", { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => typeof lastState !== "undefined" && lastState && typeof docTasks === "object", { timeout: 20000 });
-  await settled(page);
-  await new Promise(resolve => setTimeout(resolve, 2600));
 }
 
 before(async () => {
@@ -212,17 +191,6 @@ test("a board arranged on one port shows the same at the port it moved to, from 
   assert.ok(dragged.x > 100, "the drag did not reach the board: " + JSON.stringify(dragged));
   await page.screenshot({ path: path.join(SHOTS, `board-before-move-port-${base}.png`) });
 
-  // the typed page, same address, same browser: one more task heading typed
-  await openTyped(page, oldOrigin);
-  await page.click("#docnew");
-  await page.keyboard.type("task Ship the settings");
-  await page.keyboard.press("Enter");
-  await page.waitForFunction(() => docTasks.load("facilitator").length === 2, { timeout: 10000 });
-  await settled(page);
-  const typedBefore = await typedFacts(page);
-  assert.deepEqual(typedBefore.tasks.map(t => t.title), ["task Plan the move", "task Ship the settings"]);
-  assert.deepEqual(typedBefore.headings, ["task Plan the move", "task Ship the settings"], "the headings are not drawn");
-  await page.screenshot({ path: path.join(SHOTS, `typed-page-before-move-port-${base}.png`) });
   const keptBefore = (await (await fetch(oldOrigin + "/settings")).json()).values;
   await page.close();
 
@@ -248,7 +216,7 @@ test("a board arranged on one port shows the same at the port it moved to, from 
   const after = await boardFacts(page2);
   assert.deepEqual(after, before, "the board at the new address does not show what was arranged at the old one");
   const local = await page2.evaluate(() => Object.keys(localStorage));
-  assert.ok(!local.some(k => /^(pos|size|hide|show)\.|^(bgcolor|tocw|composeformat|doc\.tasks)/.test(k)),
+  assert.ok(!local.some(k => /^(pos|size|hide|show)\.|^(bgcolor|tocw|composeformat)/.test(k)),
             "the new address read settings out of its own browser storage: " + local.join(", "));
   // the Spotify sign-in came with the board, and the return address follows it
   await page2.evaluate(() => spotLoaded);
@@ -256,11 +224,7 @@ test("a board arranged on one port shows the same at the port it moved to, from 
   assert.deepEqual(spot, { refresh: "RT-old-browser", redirect: newOrigin + "/" });
   await page2.screenshot({ path: path.join(SHOTS, `board-after-move-port-${moved}.png`) });
 
-  await openTyped(page2, newOrigin);
-  const typedAfter = await typedFacts(page2);
-  assert.deepEqual(typedAfter, typedBefore, "the typed page at the new address differs");
-  await page2.screenshot({ path: path.join(SHOTS, `typed-page-after-move-port-${moved}.png`) });
   assert.deepEqual((await (await fetch(newOrigin + "/settings")).json()).values, keptBefore);
-  fs.writeFileSync(path.join(SHOTS, "facts.json"), JSON.stringify({ base, moved, said, before, after, typedBefore, typedAfter }, null, 2));
+  fs.writeFileSync(path.join(SHOTS, "facts.json"), JSON.stringify({ base, moved, said, before, after }, null, 2));
   await fresh.close();
 });

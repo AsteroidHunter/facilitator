@@ -462,7 +462,7 @@ test("option enter is no card key, alone or with control, command or shift", asy
 });
 
 test("every page's Enter send and title save leaves out the Option key", async () => {
-  for (const page of ["index.html", "m.html", "page.html", "card-logic.js"]) {
+  for (const page of ["index.html", "m.html", "card-logic.js"]) {
     const lines = (await readFile(path.join(ROOT, page), "utf8")).split("\n");
     // a key listener that gives up on the Option key before anything else (the card link list's, which
     // takes Enter and Tab with no modifier held) leaves out Option+Enter on the lines under that guard

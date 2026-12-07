@@ -2,8 +2,8 @@
 // against a real fixture server with four invented lanes. Picking done in one
 // project must leave every other project on the view it was left on, and a
 // project this browser has never opened must start on doing. The same record
-// is checked on the three surfaces that draw the list: the board, the phone's
-// drawer and the page view's document, whose two sets of buttons share it.
+// is checked on the two surfaces that draw the list: the board and the phone's
+// drawer.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -64,13 +64,6 @@ const expected: Record<ProjectListViewName, (project: string) => string[]> = {
   deferred: project => [`${project} deferred 1`],
   done: project => [`${project} done 2`, `${project} done 1`],
 };
-// the page view's document keeps the board's own order instead, which is the
-// order the cards were made in
-const docExpected: Record<ProjectListViewName, (project: string) => string[]> = {
-  todo: project => [`${project} todo 1`, `${project} todo 2`],
-  deferred: project => [`${project} deferred 1`],
-  done: project => [`${project} done 1`, `${project} done 2`],
-};
 
 async function openPage(route: string, viewport: import("puppeteer-core").Viewport, storage?: Record<string, string>) {
   const context = await browser.createBrowserContext();
@@ -98,16 +91,14 @@ async function openPage(route: string, viewport: import("puppeteer-core").Viewpo
 
 const openBoard: (storage?: Record<string, string>) => ReturnType<typeof openPage> = storage => openPage("/", DESK, storage);
 const openPhone: (storage?: Record<string, string>) => ReturnType<typeof openPage> = storage => openPage("/m", PHONE, storage);
-const openPageView: (storage?: Record<string, string>) => ReturnType<typeof openPage> = storage => openPage("/page", DESK, storage);
 
 // the button standing lit, the rows the list is showing, and the set the arrow
 // keys walk: the three that have to agree. the board's names are capitalised
-// (Doing, Deferred, Done) while the phone and the page keep them lower case, so
+// (Doing, Deferred, Done) while the phone keeps them lower case, so
 // the lit name is compared case-blind
 const litButton: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.$$eval("#tikhead .tvb.on", buttons => buttons.map(b => b.textContent.toLowerCase()));
 // the board and phone now draw all three sections of the sheet at once, so the
-// rows on show are the current section's pane; the page's document view keeps its
-// single hidden list. read whichever holds the shown view's cards.
+// rows on show are the current section's pane. read whichever holds the shown view's cards.
 const rowTitles: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(() => {
   const sheet = document.getElementById("tiksheet");
   const view = typeof curView === "function" ? curView() : null;
@@ -171,7 +162,7 @@ before(async () => {
   assert.notEqual(patched, source, "test server port was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
-  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "page.html",
+  for (const name of ["index.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
                       "card-markdown.js", "card-tokens.css", "card-logic.js", "card-report.js",
                       "compose-format.js", "cm-markdown.js"]) {
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
@@ -464,49 +455,6 @@ test("the phone: the drawer's tabs are one project's choice, not the phone's", a
     await page.evaluate(() => showMenu(tickets));
     await settle(700);
     await assertShowing(page, C, "todo", "a project the phone has picked nothing for");
-    assert.deepEqual(problems, []);
-  } finally {
-    await context.close();
-  }
-});
-
-test("the page view: the document's tabs and the list panel share one choice per project", async () => {
-  const docLit: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.$$eval("#doctabs button.on", buttons => buttons.map(b => b.textContent));
-  const docRows: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.$$eval("#docoutline .docrow .rttl", rows => rows.map(r => r.textContent));
-  // the document view's own scrolling wrapper is laid over its left column at
-  // every window size, so a pointer never reaches these three buttons: that is
-  // this page's own layout and older than this test, and the button's click is
-  // raised directly instead of waiting on it
-  const clickDocTab = async (page: import("puppeteer-core").Page, view: string) => {
-    await page.$eval(`#doctabs button[data-page="${view}"]`, button => button.click());
-    await settle(350);
-  };
-  const { page, problems, context } = await openPageView();
-  try {
-    await clickTab(page, A);
-    assert.deepEqual(await docLit(page), ["Doing"]);
-    assert.deepEqual(await docRows(page), docExpected.todo(A));
-    await page.screenshot({ path: path.join(SHOTS, "pageview-1-a-doing.png") });
-
-    await clickDocTab(page, "done");
-    assert.deepEqual(await docLit(page), ["Done"]);
-    assert.deepEqual(await docRows(page), docExpected.done(A));
-    // the same page's own list panel is drawn from the same choice. it sorts
-    // finished cards oldest first where the board sorts them newest first, so
-    // what is compared here is which cards it holds and not their order
-    assert.deepEqual(await litButton(page), ["done"], "the two sets of buttons disagree");
-    assert.deepEqual((await rowTitles(page)).slice().sort(), expected.done(A).slice().sort());
-    await page.screenshot({ path: path.join(SHOTS, "pageview-2-a-done.png") });
-
-    await clickTab(page, B);
-    assert.deepEqual(await docLit(page), ["Doing"], "the document view carried done into another project");
-    assert.deepEqual(await docRows(page), docExpected.todo(B));
-    assert.deepEqual(await litButton(page), ["doing"]);
-    await page.screenshot({ path: path.join(SHOTS, "pageview-3-b-doing.png") });
-
-    await clickTab(page, A);
-    assert.deepEqual(await docLit(page), ["Done"]);
-    assert.deepEqual(await docRows(page), docExpected.done(A));
     assert.deepEqual(problems, []);
   } finally {
     await context.close();
