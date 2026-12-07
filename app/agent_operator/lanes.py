@@ -171,10 +171,14 @@ in INTRO; in a line above its next card when it was set up before the names (the
 record's told: the name and day it was last told), when its name changes with a
 switch of its model or effort, and when a new day's date code comes, once each
 (_lead); a compaction of its conversation clears told, so the next card says it
-again. The operator does not make or check a worker's name: the agent gives it, as
-the first line of the worker's brief and the start of the call's description, which
-is what the operator keeps for the worker (below), so its wind-down, crash and
-late-work messages name workers by their code names.
+again. INTRO also names the agent's harness's cheaper model, which its merge workers
+and its workers' helpers run on (agents.py, cheaper_model; cheaper_line), or says none
+is named; the record's told holds the line it was last told, and a line above its next
+card tells it once when the line changes (TOLD_CHEAPER). The operator does not make or
+check a worker's name: the agent gives it, as the first line of the worker's brief
+and the start of the call's description, which is what the operator keeps for the
+worker (below), so its wind-down, crash and late-work messages name workers by
+their code names.
 
 The agent model setting. The board's answer to each poll carries what the person
 picked in Settings, Default orchestrator: the model (model: a value of
@@ -1549,7 +1553,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - A message marked "typed in the small card" gets a reply of at most 100 words.
 - A card's title is its name, not a summary: about four words, in the person's own words where they have them, with no cause or claim. This counts for a card you make with /create, whose body's first line is its title. The runbook's Titles section has examples.
 - The rules for a reply, and the two calls that post one yourself, are in the sections "Agents the operator starts" and "Replies" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
-{naming}
+{cheaper}{naming}
 
 The first card for you follows. Answer it by these rules."""
 
@@ -1580,6 +1584,26 @@ TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you star
             "({worker_shown} to the person), the number among the workers you started: " + WORKER_COUNT + ". In "
             "words the person reads, such as a reply or a note, name yourself and your workers by the shown form "
             "({shown} for you); the code name is for the board's calls, your briefs and file names.")
+
+# the line of INTRO that names the agent's harness's cheaper model (agents.py, cheaper_model), which a worker that
+# merges finished work and the helpers a worker starts for checks and file scans run on (the runbook's Delegation
+# section says which workers, and names no model). {name} is the model's name, {call} what to pass to start a worker
+# on it and {unnamed} one of the two sentences below. agent-facing. A harness with no such model, or a conversation
+# already on it or on a lighter one, gets CHEAPER_NONE: today's way, every worker on its own model and the review agent
+# merging too. When the program was started with the variable that sets a subagent's model when it names none
+# (agents.py, subagent_env), the lines tell the agent to pass its own model ({own}) for builds, research and reviews
+CHEAPER = ("- Your harness's cheaper model is {name}: start a worker on it by passing the model \"{call}\". {unnamed} "
+           "The runbook's Delegation section says which workers run on it.")
+CHEAPER_UNNAMED = ("A subagent that names no model runs on your own model, so name none for builds, research and "
+                   "reviews.")
+CHEAPER_UNNAMED_SET = ("A subagent that names no model starts on it too, so pass \"{own}\", your own model, for "
+                       "builds, research and reviews.")
+CHEAPER_NONE = ("- No model cheaper than yours is named for your harness: every worker runs on your own model, and the "
+                "review agent also merges (the runbook's Delegation section).")
+CHEAPER_NONE_SET = " Pass \"{own}\" when you start one: a subagent that names no model starts on {name}."
+# above a later card of a conversation that was last told another line (or none); agent-facing. With a new code name,
+# TOLD_RENAMED comes first and the line follows it alone
+TOLD_CHEAPER = "Facilitator's operator now tells you which model merge workers and helpers run on:\n"
 
 # between INTRO and the handoff text on the first card of a conversation started from the previous one's
 # handoff (Lanes.start_fresh); agent-facing. previous_line puts the previous conversation's code name in
@@ -1616,21 +1640,88 @@ def previous_line(name=None):
     return PREVIOUS_LINE % (", %s," % name if agent_names.is_code_name(name) else "")
 
 
-def name_words(name, day):
+def name_words(name, day, example=EXAMPLE_WORKER):
     """What NAMING, TOLD_RENAMED and TOLD_DAY are filled with for a conversation
     named name on the day whose date code is day: the name and the day, the name
     as the person sees it (agent_names.shown_name), and a worker's name made as the
-    rule makes it (EXAMPLE_WORKER, the day's date code, number 1) with that name
-    as the person sees it and as a file is named."""
-    worker = "%s/%s" % (name, agent_names.joined(*EXAMPLE_WORKER, day, 1))
+    rule makes it (example, the model and effort of the worker it is shown with:
+    EXAMPLE_WORKER, or example_worker's answer; the day's date code, number 1) with
+    that name as the person sees it and as a file is named."""
+    worker = "%s/%s" % (name, agent_names.joined(*example, day, 1))
     return {"name": name, "day": day, "shown": agent_names.shown_name(name), "worker": worker,
             "worker_shown": agent_names.shown_name(worker), "file": worker.replace("/", "_")}
 
 
-def intro_text(project, lane, name, day):
+def intro_text(project, lane, name, day, cheaper=None, example=EXAMPLE_WORKER):
     """INTRO for a conversation of the project's lane, naming it (name) and
-    today's date code (day)."""
-    return INTRO.format(project=project, lane=lane, naming=NAMING.format(**name_words(name, day)))
+    today's date code (day); cheaper, when given, is the line naming its
+    harness's cheaper model (cheaper_line), put before the code name's lines;
+    example is the model and effort a worker's name is shown with (name_words)."""
+    return INTRO.format(project=project, lane=lane, cheaper=cheaper + "\n" if cheaper else "",
+                        naming=NAMING.format(**name_words(name, day, example)))
+
+
+def _call(row):
+    """What to pass to start a worker on the model of an agent_names.MODELS row:
+    the agent's short id for it where it has one (sonnet, opus, fable), else its
+    id (gpt-6.1-sol)."""
+    return row[3] or row[0]
+
+
+def _model_row(text):
+    """The agent_names.MODELS row whose id or short id is text, or None."""
+    return next((m for m in agent_names.MODELS if text in (m[0], m[3])), None)
+
+
+def cheaper_for(entry, word):
+    """The agent_names.MODELS row (id, harness, name, short id, first version) of
+    the agent entry's cheaper_model, when a conversation on a model of class word
+    is told of it (word is in the entry's cheaper_than) and the pinned program
+    offers it; else None, for an entry with none, a conversation on the cheaper
+    model or on a lighter one, and a model the pin does not know."""
+    entry = entry if isinstance(entry, dict) else {}
+    wanted = entry.get("cheaper_model")
+    if not wanted or word not in (entry.get("cheaper_than") or ()):
+        return None
+    row = next((m for m in agent_names.MODELS if m[0] == wanted), None)
+    return row if row is not None and agent_names.offered(row) else None
+
+
+def own_call(full_model, word):
+    """What to pass to start a worker on the conversation's own model: its short
+    id or id in agent_names.MODELS (_call) when the list has the model's full
+    id (full_model), else its class (word)."""
+    row = next((m for m in agent_names.MODELS if m[0] == full_model), None)
+    return _call(row) if row is not None else word or full_model or "your own model"
+
+
+def cheaper_line(entry, word, own, variable=None):
+    """The line of INTRO about the cheaper model, for a conversation on a model of
+    class word (cheaper_for): CHEAPER, with the cheaper model's name and what to
+    pass for it, or CHEAPER_NONE. own is what to pass for the conversation's own
+    model (own_call);
+    variable is what the program was started with its subagent_env set to
+    (Orchestrator.subagent_model), or None: with it set, a subagent that names no
+    model starts on the cheaper model, which the line says, and tells the agent to
+    pass its own model for builds, research and reviews."""
+    row = cheaper_for(entry, word)
+    if row is None:
+        shown = _model_row(variable) if variable else None
+        return CHEAPER_NONE + (CHEAPER_NONE_SET.format(own=own, name=shown[2] if shown else variable)
+                               if variable else "")
+    unnamed = CHEAPER_UNNAMED_SET.format(own=own) if variable else CHEAPER_UNNAMED
+    return CHEAPER.format(name=row[2], call=_call(row), unnamed=unnamed)
+
+
+def example_worker(entry, word, full_model):
+    """(model id, effort) a worker's name is shown with in NAMING and the lines
+    that repeat it (name_words): the entry's cheaper model when one applies to a
+    conversation on class word (cheaper_for), else the conversation's own full
+    model (full_model), else EXAMPLE_WORKER; at xhigh. So the example is never
+    another harness's model."""
+    row = cheaper_for(entry, word)
+    model = row[0] if row is not None else full_model if isinstance(full_model, str) and full_model else None
+    return (model, EXAMPLE_WORKER[1]) if model else EXAMPLE_WORKER
 
 
 def local_time(at):
@@ -1998,6 +2089,8 @@ class Orchestrator:
         self._named = None              # the id of the model the session was opened naming (_meta), or None
         self._started_on = None         # the model the program was started on (_launch, start_env) until the first set-up
                                         # after that start has looked at it (_set_up), or None
+        self.subagent_model = None      # what the program was started with its subagent_env set to (the cheaper model's
+                                        # short id, _launch), or None when it was not set
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.node_folder = None         # the Node folder its program runs on (the one node_from names), or None
@@ -2821,7 +2914,11 @@ class Orchestrator:
         when start names the model the session is to be set up on, the entry's
         start_env set to it, which the agent's program reads before any setting
         of the person's own (agents.py). The variable reaches the commands the
-        agent runs too, as MARK_ENV does."""
+        agent runs too, as MARK_ENV does. When the entry names a subagent_env
+        and start is a model its cheaper_model is cheaper than, that variable is
+        set to the cheaper model's short id too (subagent_model), so a subagent
+        that names no model starts on it; the operator's own environment never
+        passes one on (acp.KEEP)."""
         node_from = getattr(self.owner, "node_from", None)
         downloads = getattr(self.owner, "downloads", None)     # the older copy stands in for one being downloaded
         try:
@@ -2836,9 +2933,17 @@ class Orchestrator:
         # the program is the Node, then the adapter's entry: the Node's folder is <folder>/bin/node's
         self.node_folder = str(Path(argv[0]).parent.parent) if node_from is not None and argv else None
         self.launched = True
-        name = (table.get(self.agent) or {}).get("start_env")
+        entry = table.get(self.agent) or {}
+        name = entry.get("start_env")
         started = {name: start} if name and start else {}
         self._started_on = start if started else None
+        # a subagent that names no model starts on the cheaper model when the program is started on a model the
+        # cheaper one is cheaper than (cheaper_for); the first message says so (cheaper_line)
+        helper = entry.get("subagent_env")
+        row = cheaper_for(entry, agent_names.agent_class(start)) if helper and start else None
+        self.subagent_model = _call(row) if row is not None else None
+        if self.subagent_model:
+            started[helper] = self.subagent_model
         return argv, {**env, **started, MARK_ENV: "1", **lane_env(self.owner, self.lane),
                       **coauthor.environment(self.owner.folder, self.owner.coauthor)}
 
@@ -3654,13 +3759,18 @@ class Orchestrator:
         (intro_text, then the handoff's line and text, then the project's lessons
         file, when the agent was given the handoffs folder); else, from the record's
         told ({name, day}), the code names given in a line, a rename, or a new
-        day's date code, each only once (TOLD_NAMES, TOLD_RENAMED, TOLD_DAY).
-        (None, None) when it was told it all."""
+        day's date code, each only once (TOLD_NAMES, TOLD_RENAMED, TOLD_DAY), and
+        the line about its harness's cheaper model (cheaper_line), when it is not
+        the one it was last told (TOLD_CHEAPER; after TOLD_RENAMED it follows
+        alone, and TOLD_NAMES carries it). (None, None) when it was told it all."""
         name, day = self.name, agent_names.date_code(local_time(now()))
-        told = {"name": name, "day": day}
+        entry = self.table.get(self.agent) or {}
+        cheaper = cheaper_line(entry, self.word, own_call(self.full_model, self.word), self.subagent_model)
+        example = example_worker(entry, self.word, self.full_model)
+        told = {"name": name, "day": day, "cheaper": cheaper}
         if intro:
             previous, was = intro
-            text = intro_text(self.project, self.lane, name, day)
+            text = intro_text(self.project, self.lane, name, day, cheaper, example)
             if previous is not None:
                 text += "\n\n" + previous_line(was) + "\n\n" + previous.strip()
             if self.handoffs is not None:
@@ -3668,13 +3778,19 @@ class Orchestrator:
             return text, told
         known = self._own().get("told")
         if not (isinstance(known, dict) and isinstance(known.get("name"), str) and isinstance(known.get("day"), str)):
-            return TOLD_NAMES.format(**name_words(name, day)), told
+            return TOLD_NAMES.format(**name_words(name, day, example)) + "\n" + cheaper, told
         lines = []
         if known["name"] != name:
-            lines.append(TOLD_RENAMED.format(**name_words(name, day), model=self.model))
+            lines.append(TOLD_RENAMED.format(**name_words(name, day, example), model=self.model))
         if known["day"] != day:
-            lines.append(TOLD_DAY.format(**name_words(name, day)))
-        return (" ".join(lines), told) if lines else (None, None)
+            lines.append(TOLD_DAY.format(**name_words(name, day, example)))
+        text = " ".join(lines)
+        if known.get("cheaper") != cheaper:
+            if known["name"] != name:
+                text += "\n" + cheaper                 # TOLD_RENAMED says the conversation's model changed
+            else:
+                text += ("\n" if text else "") + TOLD_CHEAPER + cheaper
+        return (text, told) if text else (None, None)
 
     def _take_move(self):
         """The line telling the agent its project's folder was renamed, once: it

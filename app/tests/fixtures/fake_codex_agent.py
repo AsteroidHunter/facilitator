@@ -103,6 +103,13 @@ What it does besides is asked for with environment variables:
   FAKE_CODEX_WAKE_SECONDS  seconds a prompt telling it that work ended after its turn (one that
                            starts "Work you started") waits before its message, as a turn that
                            checks the result takes a while
+  FAKE_CODEX_WAKE_STARTS   NAME: the first prompt telling it that work ended after its turn (one that starts
+                           "Work you started for card ID ended") is answered as the runbook's review-then-merge
+                           flow asks: the agent ties a subagent called NAME to that card with the runbook's call
+                           (POST /worker-card, as below), starts it as a spawn_agent does (a call "Start subagent
+                           NAME", thread child-thread-NAME, path /root/NAME; its end comes FAKE_CODEX_LATE_DELAY
+                           seconds later, "Complete subagent NAME") and writes "Nothing to post". Later prompts of
+                           that kind are answered as usual
   FAKE_CODEX_REPLY         the final message of a turn that is answered with "ECHO: " and the prompt's last
                            line, in place of them (a message about work that ended, say, answered "Nothing to post")
 A prompt whose last line holds "background" starts a command ("npm test", call_bg<n>), says
@@ -383,6 +390,7 @@ def activity(call, title, thread, path, kind, ended=False):
 
 
 IDENTITY = {}           # "lane" and "name": what the operator's intro told this agent it is
+WOKEN = []              # the prompt number of the one that FAKE_CODEX_WAKE_STARTS answered
 
 
 def learn_identity(text):
@@ -545,6 +553,19 @@ def prompt(ident, text, session):
         prefix = "Declined. " if picked == "decline" else "Picked %s. " % picked
     if text.startswith("Work you started") and os.environ.get("FAKE_CODEX_WAKE_SECONDS"):
         time.sleep(float(os.environ["FAKE_CODEX_WAKE_SECONDS"]))
+    merging = re.match(r"Work you started for card ([A-Za-z0-9_-]+) ended", text)
+    if merging and os.environ.get("FAKE_CODEX_WAKE_STARTS") and not WOKEN:
+        WOKEN.append(n)
+        name = os.environ["FAKE_CODEX_WAKE_STARTS"]
+        thread, path = "child-thread-" + name, "/root/" + name
+        name_card(merging.group(1), name)
+        activity("spawn%d" % n, "Start subagent " + name, thread, path, "started")
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
+                "content": {"type": "text", "text": "Nothing to post"}})
+        reply(ident, {"stopReason": "end_turn"})
+        later(lambda: activity("subagent-completed-turn-%d" % n, "Complete subagent " + name, thread, path,
+                               "completed", ended=True))
+        return
     if "background" in last:
         call = "call_bg%d" % n
         update({"sessionUpdate": "tool_call", "toolCallId": call, "kind": "execute", "title": "npm test",
