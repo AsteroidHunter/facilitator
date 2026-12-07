@@ -724,7 +724,8 @@ PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 # its own name for itself, new at each load, and press, the number of this press on
 # it, counting up) has every session it started with a lower number ended there,
 # before the start is counted against MOST_SESSIONS (_replace): whatever it was going
-# to send them has come or never will. A link that drops the start's answer leaves a
+# to send them has come or never will. One whose end is already running stays counted
+# until that end answers, which is right after. A link that drops the start's answer leaves a
 # session the page never learned of, and one that drops the end a page sends for a
 # press that recorded nothing leaves one the board was never told of, and either
 # would otherwise hold its place until HOLD_END had passed with no audio, turning the
@@ -850,7 +851,8 @@ class Sessions:
         is told (the session's audio).
         page, press: the page's own name for itself and the number of this press
         on it; the sessions the same page started with a lower number are ended
-        first (_replace), so they hold no place. "" for a page that does not say."""
+        first (_replace), so they hold no place, except one whose end is already running:
+        it stays counted until that end answers. "" for a page that does not say."""
         if page:
             for older in [s for s in self.open.values() if s.page == page and s.press < press]:
                 self._replace(older)

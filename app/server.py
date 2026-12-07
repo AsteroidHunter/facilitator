@@ -1625,8 +1625,9 @@ Endpoints:
                                ended first and holds no place, one that took no
                                audio at once and one that did as the board ends
                                one for want of audio (below), its last words
-                               kept; one whose end is running goes on without
-                               the pieces it waits for. A start whose answer was
+                               kept; one whose end is already running goes on
+                               without the pieces it waits for and stays counted
+                               until that end answers. A start whose answer was
                                lost on the way, or a press whose end never came,
                                so leaves nothing that turns the page's next press
                                away. Without them (an older page), or with either
