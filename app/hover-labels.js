@@ -41,10 +41,12 @@
   const EDGE = 4;       // px it keeps from the top and the foot, or takes the other side
   const ROUND = 8;      // px of the chip's corners
 
-  // "Name (Key)" as its two parts; a label with no key in brackets is all name
-  function parse(text) {
+  // "Name (Key)" as its two parts; a label with no key in brackets is all name. plain keeps
+  // the whole text as the name, for a card's title (a link's hover label), which may end in
+  // brackets that are no key
+  function parse(text, plain) {
     const s = String(text == null ? "" : text).trim();
-    const m = /^(.*\S)\s+\((.+)\)$/.exec(s);
+    const m = plain ? null : /^(.*\S)\s+\((.+)\)$/.exec(s);
     return m ? { name: m[1], key: m[2] } : { name: s, key: "" };
   }
 
@@ -130,10 +132,18 @@
     function show(t, warm) {
       timer = 0;
       if (t !== cur || !t.isConnected) return;
-      const { name, key } = parse(t.getAttribute("data-tip"));
+      const plain = t.hasAttribute("data-tip-plain");
+      const { name, key } = parse(t.getAttribute("data-tip"), plain);
       const r = t.getBoundingClientRect();
       if (!name || (!r.width && !r.height)) return;
       if (!tip) make();
+      // a card's title may be long: it wraps within the window, as a block that is as wide as its
+      // longest line (the label's own width is kept for the other labels, which never wrap)
+      const wrap = Math.max(120, Math.min(360, win.innerWidth - 2 * INSET));
+      tip.style.width = plain ? wrap + "px" : "";
+      face.style.whiteSpace = plain ? "normal" : "";
+      face.style.overflowWrap = plain ? "anywhere" : "";
+      face.style.maxWidth = plain ? wrap - 20 + "px" : "";
       // still while it is filled and moved, so it rises from its new place
       tip.classList.add("hl-still");
       tip.classList.remove("on");

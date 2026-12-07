@@ -21,6 +21,11 @@ test("a label is its name, then its key in brackets when it has one", () => {
   assert.deepEqual(L.parse("Deferred (Ctrl + Shift + \\)"), { name: "Deferred", key: "Ctrl + Shift + \\" });
   assert.deepEqual(L.parse("Search Cards"), { name: "Search Cards", key: "" });
   assert.deepEqual(L.parse(null), { name: "", key: "" });
+  assert.deepEqual(L.parse("Phone page (draft)"), { name: "Phone page", key: "draft" }, "a plain label still splits off its key");
+  assert.deepEqual(L.parse("Phone page (draft)", true), { name: "Phone page (draft)", key: "" },
+    "a card's title is kept whole, brackets and all (data-tip-plain)");
+  assert.deepEqual(L.parse("  Garden plan  ", true), { name: "Garden plan", key: "" });
+  assert.deepEqual(L.parse(null, true), { name: "", key: "" });
 });
 
 test("the label waits 600ms, rises over 160ms, and the next one comes at once for 450ms", () => {

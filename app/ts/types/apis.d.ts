@@ -37,6 +37,7 @@ interface PictureEntry { file: File | null; done: Promise<File>; src: string }
 interface CardMarkdownApi {
   render(source: unknown, refs?: CardRefs | CardResolver | null, titles?: CardTitles | null): string;
   renderInline(source: unknown, depth?: number): string;
+  cardLinkParts(inner: string): { title: string; label: string } | null;
   escapeHTML(value: unknown): string;
   escapeAttribute(value: unknown): string;
   safeLinkTarget(raw: unknown): string | null;
@@ -113,7 +114,7 @@ interface HoverLabelSpot {
 }
 interface HoverLabelsApi {
   install(win: Window): void;
-  parse(text: unknown): { name: string; key: string };
+  parse(text: unknown, plain?: boolean): { name: string; key: string };
   place(r: DOMRectReadOnly, w: number, h: number, view: HoverLabelView): HoverLabelSpot;
   bubble(w: number, bh: number, P: number, px: number, down: boolean, r: number): string;
   DELAY: number;

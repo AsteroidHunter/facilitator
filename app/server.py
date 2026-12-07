@@ -7405,6 +7405,22 @@ _CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ 
 _CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "asks": None, "new": None}
 
 
+def _card_ref_title(inner: str) -> str:
+    """The card's title written between [[ and ]]: the part before the first
+    bar when the person wrote [[Title|short words]], less one backslash right
+    before the bar (a table's way of writing it) and the spaces and tabs
+    before it; all of it when there is no bar. "" when the title is empty
+    (so no title is named). The pages read it by the same rule
+    (card-markdown.ts, cardLinkParts)."""
+    bar = inner.find("|")
+    if bar < 0:
+        return inner
+    title = inner[:bar]
+    if title.endswith("\\"):
+        title = title[:-1]
+    return title.rstrip(" \t")
+
+
 def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
     """The distinct titles written inside [[ ]] in some words, in the order they
     first appear and no more than limit of them, left out where the pages draw
@@ -7492,7 +7508,10 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
             elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
-                title = form.group(2)
+                title = _card_ref_title(form.group(2))
+                if not title:
+                    i = form.end()
+                    continue
                 word = form.group(1).split()[0].lower()
                 kind = _CARD_REF_FORM_KINDS[word]
                 if kind:
@@ -7509,8 +7528,9 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
             elif c == "[" and line.startswith("[[", i):
                 found = _CARD_REF.match(line, i)
                 if found:
-                    if found.group(1) not in titles:
-                        titles.append(found.group(1))
+                    title = _card_ref_title(found.group(1))
+                    if title and title not in titles:
+                        titles.append(title)
                         if len(titles) >= limit:
                             return titles, kinds, marked, asked
                     i = found.end()
@@ -7679,16 +7699,21 @@ def _connect_waiting(card: dict, ts: float | None = None, mac_side: bool = False
         and _server_cards_titled(title) == [card["id"]]
     for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
         waiting = writer.get("waiting")
-        if writer is card or not isinstance(waiting, dict) or title not in waiting:
+        if writer is card or not isinstance(waiting, dict):
+            continue
+        # a title kept before short words were read may hold them, "Title|words": it waits on its title
+        key = title if title in waiting else next((k for k in waiting if isinstance(k, str) and "|" in k
+                                                     and _card_ref_title(k) == title), None)
+        if key is None:
             continue
         project = writer.get("project", "facilitator")
         named = _card_id_for_title(title, project)
         if named != card["id"] and not (across and not named and _lane_server(project) is None
                                         and not _mac_binned_title(title)):
             continue
-        agent = waiting[title]
+        agent = waiting[key]
         waiting_kinds = writer.get("waiting_kinds")
-        kind = waiting_kinds.get(title) if isinstance(waiting_kinds, dict) else None
+        kind = waiting_kinds.get(key) if isinstance(waiting_kinds, dict) else None
         _add_link(writer, card["id"], agent if isinstance(agent, str) else "", ts, kind)
 
 
@@ -7724,22 +7749,28 @@ def _refs_out(record: dict | None, field: str = "refs", project: str | None = No
     `linked` is the ids of the cards the record's card links to, which a waiting
     title on a card on this Mac reads a card on a server by (_refs_live)."""
     refs = _refs_of(record, field)
+    titles: list = []
+    # a key kept before short words were read may hold them ("Title|words"): its title is read as well
+    for key in refs:
+        if "|" in key:
+            title = _card_ref_title(key)
+            if title and title not in refs and title not in titles:
+                titles.append(title)
     if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
-        titles: list = []
         for key in ("text", "reply_full", "reply_short", "reply"):
             words = record.get(key)
             if isinstance(words, str) and "[[" in words:
                 titles += [t for t in _card_ref_titles(words) if t not in refs and t not in titles]
-        if titles:
-            refs = dict(refs)
-            for title in titles:
-                if not title.strip() or title == "…":
-                    continue
-                found = _card_id_for_title(title, project)
-                if found:
-                    refs[title] = found
-                elif title == title.strip():
-                    refs[title] = ""
+    if titles:
+        refs = dict(refs)
+        for title in titles:
+            if not title.strip() or title == "…":
+                continue
+            found = _card_id_for_title(title, project)
+            if found:
+                refs[title] = found
+            elif title == title.strip():
+                refs[title] = ""
     return _refs_live(refs, project, linked)
 
 
