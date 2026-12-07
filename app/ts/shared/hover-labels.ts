@@ -144,6 +144,8 @@
       face!.style.whiteSpace = plain ? "normal" : "";
       face!.style.overflowWrap = plain ? "anywhere" : "";
       face!.style.maxWidth = plain ? wrap - 20 + "px" : "";
+      face!.style.boxSizing = plain ? "border-box" : "";
+      face!.style.width = "";
       // still while it is filled and moved, so it rises from its new place
       tip!.classList.add("hl-still");
       tip!.classList.remove("on");
@@ -158,7 +160,10 @@
         face!.append(" ", k);
       }
       const view = { left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight };
-      const p = place(r, face!.offsetWidth, face!.offsetHeight + POINTER, view);
+      // the width is rounded up and kept, so the text does not wrap again when the chip is sized to it
+      const w = plain ? Math.ceil(face!.getBoundingClientRect().width) : face!.offsetWidth;
+      if (plain) face!.style.width = w + "px";
+      const p = place(r, w, face!.offsetHeight + POINTER, view);
       tip!.style.left = p.left + "px";
       tip!.style.top = p.top + "px";
       tip!.classList.toggle("above", p.side === "above");
