@@ -47,6 +47,8 @@ function phonePage({ view = 'todo' } = {}): PhoneDoubleEnterDrawerPage {
     document: { body: { classList: { contains: () => false } }, activeElement: null },
     activeProject: 'one', selectedId: 'card', lastState: { boxes: [{ id: 'card', ws: 'work' }] },
     ops: [], createDiagnostics: new Map(),
+    // the press's record and the box's hand-back (phone-keyboard-stays.test.cts)
+    sendPressed() {},
     els: { card: { ta, field: { focused: () => false }, sentItems: [], meta: { textContent: '' } } },
     controlShiftEnter: e => e.key === 'Enter' && e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey,
     bareControlEnter: e => e.key === 'Enter' && e.ctrlKey && !e.shiftKey && !e.metaKey && !e.altKey,

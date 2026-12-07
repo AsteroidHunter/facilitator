@@ -208,6 +208,10 @@ type PhoneHistoryMoves = { [M in keyof PhoneHistory]: (...what: Parameters<Phone
 interface InputTrailHooks {
   reply?: (el: HTMLElement) => boolean;
   keyboard?: () => number;
+  // the reply box's own row: "send" for its arrow, "row" for the bare row around it, else ""
+  part?: (el: HTMLElement) => string;
+  // ms since the last send's press and since the last reading of the board was drawn, null for none
+  since?: () => { send: number | null; reading: number | null };
 }
 interface InputTrail {
   setEnabled(on: boolean): void;
@@ -215,6 +219,8 @@ interface InputTrail {
   closed(): void;
   row(why: string): void;
   frameKey(kind: string, mods?: string): void;
+  send(via: string, from: Element | null | undefined, to: Element | null, refused?: boolean): void;
+  back(state: string, from: Element | null, ms: number, kb?: boolean): void;
 }
 type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrail[M]>) => ReturnType<InputTrail[M]> | undefined };
 // one entry the trail holds, as it is made (time is set when it is added), then held;
@@ -222,6 +228,7 @@ type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrai
 interface TrailInput {
   e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string;
   h?: [number, number][]; time?: number; until?: number;
+  by?: string; fn?: string; vis?: number; win?: number; sm?: number; rm?: number; tm?: number; via?: string; md?: number; kb?: number;
 }
 type TrailEntry = TrailInput & { time: number };
 // a return to the app (card-report.js, inputTrail's appreturn): an element as its tag, id
