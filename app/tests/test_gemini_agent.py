@@ -15,7 +15,7 @@ one named constant.
              AGY_CLI_DISABLE_AUTO_UPDATE only; the start line is agy acp --disable-telemetry, with no Node
   commands   setup's agents command, the app's sign-in forms and facilitator _agents take the
              third answer when Gemini is on and refuse it when it is off
-  turn       a card on the stand-in gets "ECHO: ..." back, the session is put in agy's Default mode and
+  turn       a card on the stand-in gets "ECHO: ..." back, the session is put in agy's Auto mode and
              xhigh by its options, a permission request with Allow and Deny is answered; a signed-out
              stand-in answers the card once, in the drafted sign-in words (kind "sign-in"); more words on
              a card while agy works are answered after the first turn and never steer it; max effort is
@@ -311,9 +311,16 @@ class Finding(Scratch):
                     "plan", "model", "late_work", "background_subagents", "group_check"):
             self.assertNotIn(key, entry)
         self.assertEqual((entry["own"], entry["args"], entry["own_floor"], entry["mode"], entry["manual_mode"]),
-                         ("agy", ["acp", "--disable-telemetry"], "1.5.16", "default", "default"))
+                         ("agy", ["acp", "--disable-telemetry"], "1.5.16", "auto", "default"))
         self.assertEqual((entry["mode_by"], entry["effort"], entry["effort_as"], entry["one_turn"]),
                          ("option", "xhigh", {"max": "xhigh"}, True))
+
+    def test_gemini_starts_in_auto_while_claude_code_and_codex_start_as_before(self):
+        table = agents.KNOWN
+        self.assertEqual((table["gemini"]["mode"], table["gemini"]["manual_mode"]), ("auto", "default"))
+        self.assertEqual((table["claude"]["mode"], table["claude"]["manual_mode"]), ("auto", "default"))
+        self.assertEqual((table["codex"]["mode"], table["codex"]["manual_mode"]), ("agent", "workspace-write"))
+        self.assertEqual(table["gemini"]["args"], ["acp", "--disable-telemetry"])
 
     def test_when_no_agent_can_start_the_sentence_names_three(self):
         self.gemini_on()
@@ -639,15 +646,15 @@ class Turn(unittest.TestCase):
             return None
         return next((e for e in found if e["lane"] == lane), None)
 
-    def test_a_card_gets_the_echo_back_and_the_session_is_put_in_default_mode_and_xhigh_by_its_options(self):
+    def test_a_card_gets_the_echo_back_and_the_session_is_put_in_auto_mode_and_xhigh_by_its_options(self):
         lane = self.lane("echo")
         card = self.say(lane, "Hello", "hello there")
         self.assertEqual(self.reply_of(card, 40), "ECHO: hello there", self.notes[-6:])
         self.assertEqual(self.entry(lane)["agent"], "gemini")
         changes = [(e["set"][0], e["set"][1], e["by"]) for e in self.lines(self.settings)]
-        self.assertIn(("mode", "default", "option"), changes)
+        self.assertIn(("mode", "auto", "option"), changes)
         self.assertIn(("thought_level", "xhigh", "option"), changes)
-        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "default")
+        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "auto")
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 15))
         self.assertFalse((self.folder / "agents" / "gemini").exists())
 
@@ -757,7 +764,7 @@ class Turn(unittest.TestCase):
         self.assertEqual(self.reply_of(card, 40), "ECHO: hello there", self.notes[-6:])
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 15))
         first = [(e["set"][0], e["set"][1]) for e in self.lines(self.settings)]
-        self.assertIn(("mode", "default"), first)
+        self.assertIn(("mode", "auto"), first)
         self.assertIn(("thought_level", "xhigh"), first)
         self.lanes.stop(lane)           # the program ends, the conversation stays in agy
         again = self.say(lane, "Again", "again words")
@@ -766,10 +773,10 @@ class Turn(unittest.TestCase):
         self.assertEqual(len(picked), 1, (picked, self.notes[-6:]))
         self.assertIn(picked[0]["how"], ("load", "resume"))
         changes = [(e["set"][0], e["set"][1], e["by"]) for e in self.lines(self.settings)]
-        self.assertEqual(changes.count(("mode", "default", "option")), 2, changes)
+        self.assertEqual(changes.count(("mode", "auto", "option")), 2, changes)
         self.assertEqual(changes.count(("thought_level", "xhigh", "option")), 2, changes)
         self.assertEqual(self.lines(self.prompts)[-1]["thinking"], "xhigh")
-        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "default")
+        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "auto")
 
     def test_a_usage_report_over_the_threshold_makes_the_conversation_due_for_a_handoff(self):
         self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log), FAKE_AGY_USED="900000")
