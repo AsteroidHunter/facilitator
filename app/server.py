@@ -2768,6 +2768,13 @@ try:
     import app_download
 except ImportError:
     app_download = None
+# the board's private connection, a Unix socket in a folder only this account can enter (unix_socket.py): on for every
+# board the app or the command starts, made when it can (_configured_unix_socket). A program without the file cannot
+# make it, which a start treats as any other reason it cannot (_make_private_connection)
+try:
+    import unix_socket
+except ImportError:
+    unix_socket = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -4088,6 +4095,26 @@ PORT = _configured_port()
 BRIDGE_PORT = PORT + 1  # a distinct socket; never infer trust from Host or proxy headers
 
 
+def _configured_unix_socket() -> str | None:
+    """Whether this start makes the board's private connection, data/run/board.sock (unix_socket.py), read once with the
+    ports. "required" when run.config.json says a plain true for unix_socket (a server's install asks for it that way):
+    a board that cannot make it, for whatever reason, stays down. None when it says false, when this system has no Unix
+    sockets, and for a copy board (FACILITATOR_TEST_PORT set) that does not say true, so a test's key file never
+    depends on how long its folder's path is. "wanted" for every other board, which is every board the app or the
+    command starts: made when it can, and a start that cannot says why in its log and runs on its ports. Whether the
+    module is there is not part of the rule: a missing one is a reason the start cannot make it."""
+    try:
+        config = json.loads((DATA / "run.config.json").read_text())
+    except Exception:
+        config = None
+    asked = config.get("unix_socket") if isinstance(config, dict) else None
+    if asked is True:
+        return "required"
+    if asked is False or getattr(socket, "AF_UNIX", None) is None or os.environ.get("FACILITATOR_TEST_PORT"):
+        return None
+    return "wanted"
+
+
 def _door_port() -> tuple:
     """(port, loopback) for the agent door the person's servers connect out to
     (operator_link.py): run.config.json's agent_port when it is a whole number
@@ -4599,18 +4626,25 @@ def _wanted_now(server: str = "") -> list:
 # board is back starts with no old connection and no service worker of that
 # address.
 #
-# The limit, which no secret sent over a loopback port can close: while the
-# board is down, during a restart say, a program of another account can take
-# its port and catch what an agent sends it. What an agent sends is a key the
-# next start makes useless. The facilitator command, this Mac's operator and
-# the app's reads send the key only after the board has shown it holds it
-# without being sent it (BoardLock: a call with a board nonce and no key is
-# answered with the key's HMAC over the board's own port and the nonce), so
-# those send such a program nothing; an agent's own curl does not ask, and its
-# key is the one the next start makes useless. A cookie also belongs to the
-# host and not the port, so a browser holding a window cookie sends it to
-# every port of 127.0.0.1, and a page another account serves on one of them
-# could catch it when opened there.
+# An agent's own curl cannot ask the board for its proof, so its calls go to the
+# board's private connection instead of its port: a Unix socket in data/run/,
+# a folder only this account can enter, which the curl config names
+# (unix_socket.py, made at each start by main()). While the board is down the
+# socket is gone or refuses, so an agent's call fails to connect and sends
+# nothing anywhere, and no program of another account can answer it.
+#
+# The limit that remains holds for a board that could not make that connection
+# (the path to its folder is longer than a socket's name can be, an odd file is
+# in the way; its log says so) and whose config names its port as before: while
+# it is down, during a restart say, a program of another account can take its
+# port and catch what an agent sends it. What an agent sends is a key the next
+# start makes useless. The facilitator command, this Mac's operator and the
+# app's reads send the key only after the board has shown it holds it without
+# being sent it (BoardLock: a call with a board nonce and no key is answered
+# with the key's HMAC over the board's own port and the nonce), so those send
+# such a program nothing. A cookie also belongs to the host and not the port,
+# so a browser holding a window cookie sends it to every port of 127.0.0.1, and
+# a page another account serves on one of them could catch it when opened there.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
 # the key with the operator's mark that the agents the operator started were given
@@ -4679,14 +4713,27 @@ def _write_private(path: Path, text: str) -> None:
         raise
 
 
-def _agent_curl(key: str) -> str:
+def _curl_quoted(text: str) -> str:
+    """text in curl's double-quoted config form: backslash, quote, tab, new line,
+    carriage return and vertical tab are written as their escapes."""
+    for plain, escape in (("\\", "\\\\"), ('"', '\\"'), ("\t", "\\t"), ("\n", "\\n"), ("\r", "\\r"),
+                          ("\v", "\\v")):
+        text = text.replace(plain, escape)
+    return f'"{text}"'
+
+
+def _agent_curl(key: str, unix_path: str | None = None) -> str:
     """The curl config an agent passes with -K: the key, no proxy, and every
-    call sent to this board's port, 127.0.0.1:PORT, whatever address the
-    call names. An agent that kept an earlier port in mind (a board that moved
-    to the next pair) then reaches this board and its refusal of the host,
-    never another program on that port, which would be sent the live key."""
-    return (f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n'
-            f'connect-to = "::127.0.0.1:{PORT}"\n')
+    call sent to one place whatever address the call names: this board's
+    private connection, the socket at unix_path, when it has one, else its port,
+    127.0.0.1:PORT. The port is never named beside the socket, so a call
+    made while the board is down finds nothing to connect to and sends nothing
+    anywhere. An agent that kept an earlier port in mind (a board that moved to
+    the next pair) then reaches this board and its refusal of the host, never
+    another program on that port, which would be sent the live key."""
+    where = (f"unix-socket = {_curl_quoted(unix_path)}\n" if unix_path is not None
+             else f'connect-to = "::127.0.0.1:{PORT}"\n')
+    return f'header = "Authorization: Bearer {key}"\nnoproxy = "*"\n{where}'
 
 
 def _read_window_keys() -> list:
@@ -4747,9 +4794,10 @@ def _keeps_window_keys() -> bool:
         return False
 
 
-def _lock_up() -> None:
+def _lock_up(unix_path: str | None = None) -> None:
     """As the board starts: whether this run asks for the key and the cookie,
-    a new agent key for this run and its curl config, and no window cookie.
+    a new agent key for this run and its curl config (naming the board's private
+    connection, unix_path, when it has one), and no window cookie.
     The key files are written anew at every start and the window cookies'
     file is emptied, so a key or a window cookie caught while the board was
     down, or kept from an earlier run, is refused from now on; the app's
@@ -4766,7 +4814,7 @@ def _lock_up() -> None:
     key = secrets.token_urlsafe(32)
     try:
         _write_private(AGENT_KEY_PATH, key + "\n")
-        _write_private(AGENT_CURL_PATH, _agent_curl(key))
+        _write_private(AGENT_CURL_PATH, _agent_curl(key, unix_path))
         OLD_OPERATOR_CURL_PATH.unlink(missing_ok=True)
         for path in (AGENT_KEY_PATH, AGENT_CURL_PATH):
             if stat.S_IMODE(path.stat().st_mode) != 0o600:
@@ -27749,6 +27797,12 @@ class BoardProtocol(H11Protocol):
             self._door_transport = _DoorTransport(transport, self.loop,
                                                   lambda: self.conn.their_state is h11.SEND_BODY)
         super().connection_made(self._door_transport or transport)
+        sock = transport.get_extra_info("socket")
+        if sock is not None and sock.family == getattr(socket, "AF_UNIX", None):
+            # a connection on the board's Unix socket (unix_socket.py, the only Unix socket the server is given): whoever
+            # can open it can enter a folder only this account can, so it counts as one on the board's own port from this
+            # machine, which is where a request with no address of its own (uvicorn gives it none) is told so
+            self.server, self.client = ("127.0.0.1", PORT), ("127.0.0.1", 0)
         # a connection on the agent door, told by its port, which is never
         # one of the board's own pair: its requests carry operator_link's mark
         # for an address, which none on the board's own ports can, and
@@ -28100,6 +28154,36 @@ def _tailnet_status():
     return _tailscale_json(ts, ["status", "--json"]) if ts else {}
 
 
+def _make_private_connection(sock, bridge_sock):
+    """The board's private connection, made after the folder's lock so no other board of this folder holds a socket there
+    that is not left over, and before the key file is written so that file never names a socket this start does not
+    make. None when this start makes none. When it cannot (no Unix sockets here, the module missing, or the module's own
+    refusal): "required" closes both ports and stays down; "wanted" says why in the log and the board runs on its ports,
+    its key file naming its port as before."""
+    mode = _configured_unix_socket()
+    if mode is None:
+        return None
+    if getattr(socket, "AF_UNIX", None) is None:
+        reason = "this system has no Unix sockets"
+    elif unix_socket is None:
+        reason = "the module is missing"
+    else:
+        try:
+            unix = unix_socket.listen(DATA)
+        except unix_socket.UnixSocketError as error:
+            reason = str(error)
+        else:
+            _info("unixsocket")
+            return unix
+    if mode == "required":
+        sock.close()
+        bridge_sock.close()
+        _error("bindfail", reason=f"facilitator could not listen on its Unix socket: {reason}")
+        raise SystemExit(1)
+    _warning("unixsocket", outcome="off", reason=reason)
+    return None
+
+
 def main() -> None:
     global _remote, _door
     _quiet_uvicorn()
@@ -28138,6 +28222,7 @@ def main() -> None:
         _error("lockfail", port=PORT,
                reason="another server from this folder is already running; this one stayed down")
         raise SystemExit(1) from None
+    unix = _make_private_connection(sock, bridge_sock)
     server = _make_server(bridge_gate)
 
     # the person's servers, which connect out to the agent door. Its sockets
@@ -28175,7 +28260,7 @@ def main() -> None:
         UPLOADS.mkdir(parents=True, exist_ok=True)
         _sweep_upload_parts()
         _tighten_private_files()
-        _lock_up()
+        _lock_up(unix.path if unix is not None else None)
         _load()
         with _lock:
             # the reminder history opened, and filled once with what came before it
@@ -28216,7 +28301,7 @@ def main() -> None:
             threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()
         if _remote is not None:
             _remote.reload()   # the paired servers, each waiting for its link
-        server.run(sockets=[sock, bridge_sock])
+        server.run(sockets=[sock, bridge_sock] + ([unix.sock] if unix is not None else []))
     except Exception as error:
         # the last word about a start that died of something rather than being
         # asked to stop: the stop line below says only which type ended it, and
@@ -28231,6 +28316,8 @@ def main() -> None:
         _info("stop", reason=_stop_reason or (ended.__name__ if ended else "end of stream"))
         sock.close()
         bridge_sock.close()
+        if unix is not None:
+            unix.close()
         if _remote is not None:
             _remote.stop()   # every question still waiting is answered
 
