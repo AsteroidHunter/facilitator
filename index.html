@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Facilitator</title>
 <link rel="icon" type="image/png" href="logo.png">
+<!-- visit counts by GoatCounter: no cookies, no IP kept; pinned to its v5 script with that file's hash, so a changed script never runs here -->
+<script data-goatcounter="https://facilitator.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js" crossorigin="anonymous" integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ"></script>
 <style>
 /* the board's glass, copied from app/card-tokens.css (.qn-glass), so the button and the pop-up are the board's own material */
 @property --qn-tint{syntax:"<number>"; inherits:true; initial-value:.77}
@@ -457,10 +459,18 @@ body.solo .veil{position:fixed}
     a.href = REL + FILE[arch]; a.download = ""; a.rel = "noopener"; a.style.display = "none";
     document.body.appendChild(a); a.click(); a.remove();
   }
+  /* each download counts once in GoatCounter, as an event named for the kind of Mac; nothing goes when its script was blocked, and a fault there never stops the download */
+  function countDownload(arch) {
+    try {
+      const gc = window.goatcounter;
+      if (gc && typeof gc.count === "function") gc.count({ path: "download-" + (arch === "arm" ? "apple-silicon" : "intel"), title: "Download for " + (arch === "arm" ? W.armName : W.x86Name), event: true });
+    } catch (e) {}
+  }
   function startDownload(arch) {
     $(".cta .t").textContent = "Downloading ..."; cta.classList.add("busy");
     clearTimeout(dlTimer); dlTimer = setTimeout(endDownload, 3000);
     fetchFile(arch);
+    countDownload(arch);
   }
   function endDownload() { clearTimeout(dlTimer); $(".cta .t").textContent = LABEL; cta.classList.remove("busy"); }
   async function press() {
