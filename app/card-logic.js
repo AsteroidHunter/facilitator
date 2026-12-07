@@ -12400,8 +12400,13 @@ function editTitle(id, opts){
     // the name keeps the keys it is typed with; a command of the page's goes on
     if (!pageChord(e)) e.stopPropagation();
     // Enter saves the name and goes to the box; on the phone the line break its
-    // keyboard sends after the key is refused before the box takes the focus
-    if (e.key === "Enter" && !e.altKey){ e.preventDefault(); if (!keyboardTitle) swallowEnterInput(); commit(); el.ta.focus(); }
+    // keyboard sends after the key is refused before the box takes the focus, and
+    // the focus carries preventScroll, as the phone's Tab out of the name does: a
+    // bare focus there leaves the phone a reveal of the box that it runs at the
+    // keyboard's next change of height (its word bar dropping and coming back
+    // just after the Enter), and that reveal slides the whole card up under the
+    // keyboard and back
+    if (e.key === "Enter" && !e.altKey){ e.preventDefault(); if (!keyboardTitle) swallowEnterInput(); commit(); el.ta.focus({ preventScroll: true }); }
     else if (keyboardTitle && e.key === "Tab"){ e.preventDefault(); commit(); if (e.shiftKey) cardStop(el); else el.ta.focus(); }
     else if (e.key === "Escape"){
       if (!old && !t.textContent.trim()) commit();

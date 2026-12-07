@@ -624,7 +624,7 @@ test("the desktop bar lays the chips out cross, moon, cloud, sun from the left",
   assert.match(html, /box\.addEventListener\("keydown", e => cardTab\(e, b\.id, el => el\.ta\.focus\(\)\)\);/);
   assert.doesNotMatch(html, /const ring = \[/);
   const logic = await readFile(path.join(ROOT, "card-logic.js"), "utf8");
-  assert.match(logic, /commit\(\); el\.ta\.focus\(\); \}/);
+  assert.match(logic, /commit\(\); el\.ta\.focus\(\{ preventScroll: true \}\); \}/);
 });
 
 test("the small card seats its chips at its top left in the large card's order, the round yellow sun past the moon", async () => {
