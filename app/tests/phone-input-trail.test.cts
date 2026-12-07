@@ -385,7 +385,7 @@ const MEDIA_SAMPLE = [
   { w: "bnew", id: 4, open: true, poster: false },
   { w: "bmeta", id: 4, ms: 800, d: 7250 },
   { w: "bdraw", id: 4, ms: 3300, how: "rvfc" },
-  { w: "brs", id: 4, sec: "10", rs: 4 },
+  { w: "brs", id: 4, sec: "10", rs: 4, poster: true, on: false },
   { w: "berr", id: 4, ms: 10 },
 ];
 test("media entries are kept with the phone's software and whether the page is the installed app, and anything off-shape is dropped", async () => {
@@ -457,7 +457,7 @@ refused = [
     edit("draw", lambda e: e.update(how="clip.mov")), edit("draw", lambda e: e.pop("how")),
     edit("press", lambda e: e.update(drew="yes")), edit("press", lambda e: e.update(rs=5)), edit("press", lambda e: e.pop("kept")),
     edit("env", lambda e: e.update(os="18 6")), edit("env", lambda e: e.update(saf="x" * 13)), edit("env", lambda e: e.update(app=1)),
-    edit("err", lambda e: e.update(code=10)), edit("brs", lambda e: e.update(sec="2")), edit("brs", lambda e: e.update(sec=10)),
+    edit("err", lambda e: e.update(code=10)), edit("brs", lambda e: e.update(on="yes")), edit("brs", lambda e: e.update(poster=1)), edit("brs", lambda e: e.update(sec="2")), edit("brs", lambda e: e.update(sec=10)),
     edit("bnew", lambda e: e.update(poster=None)),
 ]
 # a keep says why exactly when it did not make the picture
@@ -474,4 +474,31 @@ print("media written; others refused")
 `], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
     assert.match(stdout, /refused/);
   } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
+});
+
+// ---- a long card cannot push out the entries that answer the question, and the trail says when it is on ----
+test("the trail says whether it is on, so the draw records start nothing when it is off", () => {
+  assert.equal(phone().trail.on(), true);
+  assert.equal(phone({ on: false }).trail.on(), false);
+  const w = phone();
+  w.trail.setEnabled(false);
+  assert.equal(w.trail.on(), false);
+});
+test("media entries keep a share of the queue of their own, and a flood of other entries drops the others first", async () => {
+  const w = phone();
+  // 30 picks' worth of records in one minute: the share is full, the rest is counted as lost
+  for (let i = 0; i < 300; i++) w.trail.media({ w: "bmeta", id: i, ms: 5 });
+  await w.to(MINUTE + 200);
+  const first = w.posts();
+  const held = first.flatMap(r => r.events).filter(e => e.e === "media");
+  assert.ok(held.length <= 100, "the media share was not held: " + held.length);
+  assert.ok(first.at(-1)!.lost > 0 || first.length > 1, "nothing was counted as dropped");
+  // 20 media entries, then a flood of keys: the media entries all stay, the keys are what is dropped
+  const v = phone();
+  for (let i = 0; i < 20; i++) v.trail.media({ w: "pick", id: i, t: "video", b: 5 });
+  for (let i = 0; i < 400; i++) { v.focus(i % 2 ? v.reply : v.title); v.blur(); }
+  await v.to(MINUTE + 200);
+  const posted = v.posts().flatMap(r => r.events);
+  assert.equal(posted.filter(e => e.e === "media" && e.w === "pick").length, 20, "the flood pushed media entries out");
+  assert.ok(v.posts().some(r => r.lost > 0), "the keys that went were not counted");
 });

@@ -1237,7 +1237,7 @@
   // the one send that survives the page going. A board that refuses the kind
   // (one from before it) is not sent to again on this page load.
   function inputTrail(enabled) {
-    const PERIOD = 60000, AGE = 300000, ENTRIES = 150, BATCH_EVENTS = 120, BYTES = 12 * 1024;
+    const PERIOD = 60000, AGE = 300000, ENTRIES = 150, MEDIA_ENTRIES = 100, BATCH_EVENTS = 120, BYTES = 12 * 1024;
     const RUN_GAP = 2000, KB_WATCH = 3000, KB_STEP = 250, KB_SAMPLES = 16, SENDS_PER_MINUTE = 6;
     const MODS = ["ctrl", "alt", "shift", "meta"];
     let pending = [], lost = 0, n = 0, timer = null, busy = false, refused = false, sends = [];
@@ -1261,8 +1261,12 @@
     function prune(now) {
       let old = 0;
       while (old < pending.length && now - pending[old].time > AGE) old++;
-      const over = Math.max(0, pending.length - old - ENTRIES);
-      if (old + over) { pending.splice(0, old + over); drop(old + over); }
+      if (old) { pending.splice(0, old); drop(old); }
+      // past ENTRIES the oldest that is not a media entry goes first
+      while (pending.length > ENTRIES) {
+        const other = pending.findIndex(e => e.e !== "media");
+        pending.splice(other < 0 ? 0 : other, 1); drop(1);
+      }
     }
     function schedule() {
       if (timer !== null || refused || !pending.length || document.hidden) return;
@@ -1347,7 +1351,7 @@
     // board that refuses the kind is not sent to again on this page load
     const MEDIA_WORDS = { t: ["video", "image"], how: ["loadeddata", "rvfc", "load"], why: ["size", "draw", "blob", "decode"], sec: ["1", "3", "10"] };
     const MEDIA_MAX = { id: 1000000000, b: 10000000000, d: 100000000, ms: 3600000, code: 9, rs: 4 };
-    const MEDIA_BOOLS = ["drew", "kept", "p", "ok", "poster", "open", "app"];
+    const MEDIA_BOOLS = ["drew", "kept", "p", "ok", "poster", "open", "app", "on"];
     const MEDIA_SHAPE = {
       env: [["os", "saf", "app"], []],
       pick: [["id", "t", "b"], []],
@@ -1360,7 +1364,7 @@
       bmeta: [["id", "ms"], ["d"]],
       bdraw: [["id", "ms", "how"], []],
       berr: [["id", "ms"], ["code"]],
-      brs: [["id", "sec", "rs"], []],
+      brs: [["id", "sec", "rs"], ["poster", "on"]],
     };
     let mediaEnv = false;
     function mediaField(name, value) {
@@ -1399,10 +1403,14 @@
       const os = /OS (\d+(?:_\d+){0,2})/.exec(agent), saf = /Version\/(\d+(?:\.\d+){0,2})/.exec(agent);
       return mediaEntry({ w: "env", os: os ? os[1] : "0", saf: saf ? saf[1] : "0", app: installed });
     }
+    // the media entries wait in their own share of the queue, and a full queue drops the others
+    // before them (prune), so a long card cannot push out what answers the question
+    function mediaHeld() { let held = 0; for (const e of pending) if (e.e === "media") held++; return held; }
     function media(raw) {
       if (!enabled || refused) return;
       const entry = mediaEntry(raw);
       if (!entry) return;
+      if (mediaHeld() >= MEDIA_ENTRIES - 1) { drop(1); return; }
       if (!mediaEnv) {
         mediaEnv = true;
         const who = mediaWho();
@@ -1627,6 +1635,8 @@
       closed: safely(closed),
       row: safely(row),
       media: safely(media),
+      // whether the trail is on and takes entries: the draw records start nothing when it is not
+      on: safely(() => enabled && !refused, false),
       // a key typed in a box page, which the board never hears: its kind and
       // modifier keys as the page said them (MagicBox.pageDoc)
       frameKey: safely((kind, mods) => {

@@ -822,6 +822,7 @@ interface SentAttachmentsCanvasParts {
 // picture's size, decode and onload, an address) (sent-attachments.test.cts)
 interface SentAttachmentsElement {
   tagName: string;
+  readonly isConnected: boolean;
   nodeType: 1;
   parentNode: SentAttachmentsElement | null;
   dataset: Record<string, string>;

@@ -3634,7 +3634,7 @@ TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at
                "blur": ({"at", "e", "from"}, set()), "app": ({"at", "e", "s"}, set()),
                "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"}),
                "media": ({"at", "e", "w"}, {"os", "saf", "app", "id", "t", "b", "ms", "d", "how", "code", "drew",
-                                            "kept", "rs", "p", "ok", "why", "poster", "open", "sec"})}
+                                            "kept", "rs", "p", "ok", "why", "poster", "open", "sec", "on"})}
 # a media entry (how a picked photo or video draws, and the sent bubble's player):
 # per kind of entry (w) the fields it must have and those it may, each a boolean,
 # a word or a bounded number, never a name or any content
@@ -3643,11 +3643,11 @@ TRAIL_MEDIA = {"env": ({"os", "saf", "app"}, set()), "pick": ({"id", "t", "b"}, 
                "err": ({"id", "ms"}, {"code"}), "press": ({"id", "ms", "drew", "kept"}, {"rs"}),
                "keep": ({"id", "ms", "ok", "p"}, {"why"}), "bnew": ({"id", "open", "poster"}, set()),
                "bmeta": ({"id", "ms"}, {"d"}), "bdraw": ({"id", "ms", "how"}, set()),
-               "berr": ({"id", "ms"}, {"code"}), "brs": ({"id", "sec", "rs"}, set())}
+               "berr": ({"id", "ms"}, {"code"}), "brs": ({"id", "sec", "rs"}, {"poster", "on"})}
 TRAIL_MEDIA_WORDS = {"t": ("video", "image"), "how": ("loadeddata", "rvfc", "load"),
                      "why": ("size", "draw", "blob", "decode"), "sec": ("1", "3", "10")}
 TRAIL_MEDIA_MAX = {"id": 1000000000, "b": 10000000000, "d": 100000000, "ms": 3600000, "code": 9, "rs": 4}
-TRAIL_MEDIA_BOOLS = ("drew", "kept", "p", "ok", "poster", "open", "app")
+TRAIL_MEDIA_BOOLS = ("drew", "kept", "p", "ok", "poster", "open", "app", "on")
 TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held")}
 
 

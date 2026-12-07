@@ -4655,9 +4655,29 @@ let MEDIA_ID = 0;
 function mediaTrail(entry: Record<string, unknown>){
   try { if (typeof inputTrail !== "undefined" && inputTrail) inputTrail.media(entry); } catch (e) {}
 }
+// the records exist only while the phone's trail is on (developer mode): with it off, or on the
+// Mac, no record, listener, frame callback or timer is made at all
+function mediaOn(){
+  try { return typeof inputTrail !== "undefined" && !!inputTrail && inputTrail.on() === true; } catch (e) { return false; }
+}
+// how much one page load records, so a long card or many sends never fill the trail with
+// them: a few picks per 5 minutes, and a few sent players per 10 minutes, those of a send this
+// page pressed (a fresh one) apart from the players an opened card draws
+const MEDIA_PICKS: number[] = [], MEDIA_FRESH: number[] = [], MEDIA_OLD: number[] = [];
+const MEDIA_PICK_MAX = 12, MEDIA_FRESH_MAX = 10, MEDIA_OLD_MAX = 4;
+const MEDIA_PICK_SPAN = 300000, MEDIA_BUBBLE_SPAN = 600000, MEDIA_FRESH_SPAN = 900000;
+let MEDIA_PRESSED = 0;
+function mediaRoom(times: number[], max: number, span: number){
+  const now = Date.now();
+  while (times.length && now - times[0] > span) times.shift();
+  if (times.length >= max) return false;
+  times.push(now);
+  return true;
+}
 function mediaNow(){ return typeof performance !== "undefined" ? performance.now() : Date.now(); }
 function mediaMs(since: number){ return Math.round(mediaNow() - since); }
 function mediaMake(kind: string, size: number){
+  if (!mediaOn() || !mediaRoom(MEDIA_PICKS, MEDIA_PICK_MAX, MEDIA_PICK_SPAN)) return undefined;
   const rec: DrawRec = { id: ++MEDIA_ID, t0: mediaNow(), drew: false, pressed: false };
   mediaTrail({ w: "pick", id: rec.id, t: kind === "video" ? "video" : "image", b: size });
   return rec;
@@ -4821,7 +4841,7 @@ async function trayPreview(it: TrayItem){
       if (it.rec){ it.rec.drew = true; mediaTrail({ w: "draw", id: it.rec.id, ms: mediaMs(it.rec.t0), how: "load" }); }
       trayStill(it);
     };
-    pic.onerror = () => { if (it.rec) mediaTrail({ w: "err", id: it.rec.id, ms: mediaMs(it.rec.t0) }); };
+    if (it.rec){ const rec = it.rec; pic.onerror = () => mediaTrail({ w: "err", id: rec.id, ms: mediaMs(rec.t0) }); }
     pic.src = url;
   } else {
     const url = URL.createObjectURL(it.file!);
@@ -5440,6 +5460,7 @@ function mediaPressed(it: TrayItem){
   const rec = it.rec;
   if (!rec || rec.pressed) return;
   rec.pressed = true;
+  MEDIA_PRESSED = Date.now();
   mediaTrail({ w: "press", id: rec.id, ms: mediaMs(rec.t0), drew: rec.drew, kept: !!it.still,
     ...(rec.pic ? { rs: rec.pic.readyState } : {}) });
 }
@@ -6591,9 +6612,11 @@ function sentPicture(url: string){
 // readyState after 1, 3 and 10 s
 const MEDIA_SEEN = new WeakSet<Element>();
 function mediaBubble(video: HTMLVideoElement){
-  if (MEDIA_SEEN.has(video)) return;
+  if (MEDIA_SEEN.has(video) || !mediaOn()) return;
   MEDIA_SEEN.add(video);
   try {
+    const fresh = MEDIA_PRESSED > 0 && Date.now() - MEDIA_PRESSED < MEDIA_FRESH_SPAN;
+    if (!mediaRoom(fresh ? MEDIA_FRESH : MEDIA_OLD, fresh ? MEDIA_FRESH_MAX : MEDIA_OLD_MAX, MEDIA_BUBBLE_SPAN)) return;
     const rec: DrawRec = { id: ++MEDIA_ID, t0: mediaNow(), drew: false, pressed: false };
     // a row is drawn before it is stood in its panel, so where it stands (and whether that
     // bubble is open) is read once the task that drew it has ended
@@ -6604,7 +6627,13 @@ function mediaBubble(video: HTMLVideoElement){
     });
     mediaPlayer(video, rec, { meta: "bmeta", draw: "bdraw", err: "berr" }, { id: rec.id });
     for (const sec of [1, 3, 10])
-      setTimeout(() => mediaTrail({ w: "brs", id: rec.id, sec: String(sec), rs: video.readyState }), sec * 1000);
+      setTimeout(() => {
+        if (!mediaOn()) return;
+        // the readyState, and whether the player then wore a picture and was still on the page: a
+        // player that wears a kept picture is never asked for its frame, and one a redraw took
+        // off the page is not grey for staying at readyState 1
+        mediaTrail({ w: "brs", id: rec.id, sec: String(sec), rs: video.readyState, poster: !!video.getAttribute("poster"), on: video.isConnected });
+      }, sec * 1000);
   } catch (e) {}
 }
 function sentStills(msg: Element){
