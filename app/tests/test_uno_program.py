@@ -234,6 +234,7 @@ class BoardInUno(scratch_board.ScratchBoard):
         self.logs = self.root / "board logs"
         self.key_file = self.data / "agent.key"
         self.proc = None
+        self.extra_env = {}   # as ScratchBoard keeps it; start() reads it
 
 
 @unittest.skipUnless(NODE, NO_NODE)

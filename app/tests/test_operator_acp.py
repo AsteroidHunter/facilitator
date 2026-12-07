@@ -118,9 +118,10 @@ sys.path.insert(0, str(HERE.parent))     # limits.py, the home page's reader of 
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import acp  # noqa: E402
+import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
-from scratch_board import ScratchBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FAKE_CODEX = str(HERE / "fixtures" / "fake_codex_agent.py")
@@ -1449,16 +1450,27 @@ class OneCard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = Path(tempfile.mkdtemp(prefix="operator-acp-board-", dir="/tmp")).resolve()
-        cls.board = ScratchBoard(cls.root)
+        # the board with its lock on, as a real board runs, and the operator's calls with its mark
+        # (the key it shares with the board, data/operator/operator.key): the operator asks the board
+        # for its proof with no key at every call, and only the lock's answer keeps the connection the
+        # call then goes on (a test board with its lock off ends every connection with its answer),
+        # and on a locked board only the operator listens on a lane
+        cls.board = WindowBoard(cls.root)
+        cls.board.extra_env = {"FACILITATOR_TEST_LOCK": "1"}
         assert cls.board.port != 8877
         try:
             cls.board.start()
+            folder = cls.board.data / "operator"
+            folder.mkdir(mode=0o700)
+            (folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            assert agent_operator.make_secret(folder / "operator.key")
         except BaseException:
+            cls.board.stop()
             shutil.rmtree(cls.root, ignore_errors=True)
             raise
         (cls.board.home / "demo").mkdir()
         cls.lane = cls.board.add_project("demo", cls.board.home / "demo")
-        cls.api = cards.Board(cls.board.base, cls.board.key_file)
+        cls.api = cards.Board(cls.board.base, cls.board.key_file, folder / "operator.key")
 
     @classmethod
     def tearDownClass(cls):
