@@ -10,20 +10,6 @@ interface ComposeLinesSandbox {
   localStorage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }
 
-// ---- compose-multi-field-browser ----------------------------------------------------
-
-// what one of the typed page's two lines says of the pick (pickState's read, in the
-// page): its words, whether it wears an editor, the editor's pick, the document's pick
-// when it is inside the line, and whether the line holds the caret
-// (compose-multi-field-browser.test.cts)
-interface ComposeMultiFieldPick {
-  text: string | null;
-  formatted: boolean;
-  editorPick: string | null;
-  documentPick: string | null;
-  holdsCaret: boolean;
-}
-
 // ---- compose-option-arrows ----------------------------------------------------------
 
 // a chord the arrow checks press: its key and the modifiers held with it
@@ -744,11 +730,9 @@ interface MacProjectPillFixtureCalls {
 
 // ---- page globals and element members page-globals.d.ts and dom.d.ts lack ----------
 
-// the pages' own globals and the tests' hooks on a page's window, as the page callbacks
-// read them, typed any as page-globals.d.ts types its own: page.html's docSelect
-// (compose-multi-field-browser.test.cts), the press sampler's transition hook
+// the tests' hooks on a page's window, as the page callbacks read them, typed any as
+// page-globals.d.ts types its own: the press sampler's transition hook
 // (mac-glass-press-browser.test.cts)
-declare var docSelect: any;
 declare var __pressTransition: any;
 
 // chromium's client hints on the navigator, where the browser has them, as the pages'

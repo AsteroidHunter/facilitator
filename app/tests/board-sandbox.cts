@@ -29,7 +29,7 @@ function sandbox(name: string, { config = {}, seed }: BoardSandboxOptions = {}) 
   const data = dataOf(app);
   fs.mkdirSync(app);
   fs.mkdirSync(data, { mode: 0o700 });
-  for (const file of ["server.py", "facilitator", "qr.py", "index.html", "page.html", "card-logic.js",
+  for (const file of ["server.py", "facilitator", "qr.py", "index.html", "card-logic.js",
                       "card-markdown.js", "card-report.js", "card-tokens.css", "compose-format.js",
                       "cm-markdown.js", "manifest.json", "sw.js", "board-settings.js"])
     if (fs.existsSync(path.join(ROOT, file))) fs.copyFileSync(path.join(ROOT, file), path.join(app, file));

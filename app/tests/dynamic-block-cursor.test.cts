@@ -20,7 +20,6 @@ before(async () => {
       const files: Record<string, string> = {
         "/": "index.html",
         "/index.html": "index.html",
-        "/page.html": "page.html",
         "/cm-markdown.js": "cm-markdown.js",
         "/card-markdown.js": "card-markdown.js",
         "/card-tokens.css": "card-tokens.css",
@@ -85,8 +84,7 @@ async function fixture(pageName: string, options: { disableSegmenter?: boolean }
     };
   }, !!options.disableSegmenter);
   await page.setViewport({ width: 1000, height: 720, deviceScaleFactor: 2 });
-  const suffix = pageName === "page.html" ? "?mock=1" : "";
-  await page.goto(`${origin}/${pageName}${suffix}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/${pageName}`, { waitUntil: "domcontentloaded" });
   await page.evaluate(() => {
     const host = document.createElement("div");
     host.id = "cursor-test-host";
@@ -258,7 +256,7 @@ const boardCard = (id: string, title: string) => ({
   state: "new", queuePos: 0,
 });
 
-for (const pageName of ["index.html", "page.html"]) {
+for (const pageName of ["index.html"]) {
   test(`${pageName} sizes field cursors from live glyphs`, async () => {
     const page = await fixture(pageName);
     try {
@@ -342,7 +340,7 @@ for (const pageName of ["index.html", "page.html"]) {
   });
 }
 
-for (const pageName of ["index.html", "page.html"]) {
+for (const pageName of ["index.html"]) {
   test(`${pageName} contenteditable cursor measures complete graphemes`, async () => {
     const page = await fixture(pageName);
     try {

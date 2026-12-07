@@ -29,7 +29,7 @@ const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixtu
 const ROOT = path.resolve(__dirname, "..");
 const PASS = "AppNameFixture7!";
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "card-tokens.css",
-                "card-logic.js", "card-report.js", "compose-format.js", "index.html", "page.html",
+                "card-logic.js", "card-report.js", "compose-format.js", "index.html",
                 "manifest.json", "sw.js"];
 const APP_NAME = "Facilitator";
 

@@ -1,5 +1,5 @@
-// What a page does when something breaks. One copy for the board (index.html),
-// the phone page (m.html) and the page view (page.html): three copies would
+// What a page does when something breaks. One copy for the board (index.html)
+// and the phone page (m.html): two copies would
 // drift, and the phone is where a failure is hardest to reproduce and therefore
 // where this matters most. Each page starts it with its own name.
 //
@@ -10,8 +10,7 @@
 //
 // It never carries card text, a message, or any URL beyond the route that
 // failed. Nothing here runs on load: a page that does not call startReporter
-// (the page view's mock sandbox, which makes no requests at all by design) is
-// left exactly as it was.
+// is left exactly as it was.
 (function () {
   const BATCH = 20;    // distinct reports held at once; the server caps again
   const FIELD = 500;   // characters kept of any one string, as the route does

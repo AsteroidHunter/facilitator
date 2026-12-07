@@ -853,15 +853,6 @@ interface BoardLineTestPoll {
   answered?: boolean;
 }
 
-// one reading the /page view asked for through its stand-in poll (board-line.test.cts's
-// page): when, with how many arguments, held until the test answers it
-interface BoardLineTestPagePoll {
-  at: number;
-  args: number;
-  promise: Promise<void>;
-  done: () => void;
-}
-
 // the port of the stand-in SharedWorker the page joins (board-line.test.cts's
 // fakeWorker): what the page posts, its close, and the listener the page sets
 interface BoardLineTestWorkerPort {

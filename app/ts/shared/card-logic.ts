@@ -12866,7 +12866,6 @@ function spinSeenClock(id: string){
 // once (spinBlink). the minutes and hours are written into their text nodes, so
 // the colon is never drawn again when a minute turns. a time since the last message
 // ("5m") is plain text.
-// kept in step with page.html, which loads no card-logic.js
 const CLOCK_TEXT = /^(\d+):(\d\d)$/;
 function colonLit(){ return Date.now() % 1000 < CLOCK_BLINK_MS; }
 function colonSync(colon: Element){
@@ -13098,7 +13097,7 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean, paused = false){
 // the number is the board's card numbering, which is defined elsewhere: ids are
 // made in server.py _create_box_record (m plus the next_bid counter kept in
 // _migrate, and seeded ids as written in _seed_state), and the figure shown for
-// an id is ticketNum in this file (copied in page.html). when that numbering
+// an id is ticketNum in this file. when that numbering
 // changes, this parser, quickNoteCard below, the attach routes in server.py and
 // parked/quick-note.js syncQuickNoteChip have to change with it
 const QUICK_NOTE_REF = /(^|[^\p{L}\p{N}_])(?:card[ \t\u00a0]*|c)(\d+)(?![\p{L}\p{N}_]|\.\d)/iu;

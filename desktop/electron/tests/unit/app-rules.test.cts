@@ -34,7 +34,7 @@ test("the usable clock's triggers", () => {
   assert.equal(triggerFor({ type: "commit", url: O + "/" }, { boardCommitted: false }, O), "launch");
   assert.equal(triggerFor({ type: "commit", url: O + "/" }, { boardCommitted: true }, O), "reload");
   assert.equal(triggerFor({ type: "commit", url: O + "/?card=m1" }, { boardCommitted: true }, O), "reload");
-  assert.equal(triggerFor({ type: "commit", url: O + "/page" }, { boardCommitted: true }, O), null);
+  assert.equal(triggerFor({ type: "commit", url: O + "/m" }, { boardCommitted: true }, O), null);
   assert.equal(triggerFor({ type: "commit", url: "about:blank" }, { boardCommitted: false }, O), null);
   assert.equal(triggerFor({ type: "commit", url: "http://127.0.0.1:1/" }, { boardCommitted: false }, O), null);
   assert.equal(triggerFor({ type: "shown", wasClosed: true }, {}, O), "reopen");
@@ -245,7 +245,7 @@ test("the command parser refuses unknown verbs and relative paths", () => {
 
 test("the permission allowlist: clipboard write, full screen and the microphone, the board's origin only", () => {
   assert.equal(allowed("clipboard-sanitized-write", O + "/", O), true);
-  assert.equal(allowed("fullscreen", O + "/page", O), true);
+  assert.equal(allowed("fullscreen", O + "/m", O), true);
   assert.equal(allowed("notifications", O + "/", O), false);
   assert.equal(allowed("media", O + "/", O), false, "a media request that names no kind is refused");
   assert.equal(allowed("clipboard-read", O + "/", O), false);
@@ -301,8 +301,8 @@ test("the permissions and the routing follow the board's address when the board 
   now = null;
   assert.equal(ses.check!(null, "fullscreen", moved), false, "no board, no permission");
   // the routing verdicts take the address they are asked with
-  assert.deepEqual(boardNavigation(moved + "/page", moved), { action: "allow" });
-  assert.deepEqual(boardNavigation(O + "/page", moved), { action: "outside" });
+  assert.deepEqual(boardNavigation(moved + "/m", moved), { action: "allow" });
+  assert.deepEqual(boardNavigation(O + "/m", moved), { action: "outside" });
 });
 
 test("the guard's flags: the app owns the board, gates its window at a stop, and may move it only when the port is the config's", () => {
@@ -313,7 +313,7 @@ test("the guard's flags: the app owns the board, gates its window at a stop, and
                    ["--own-board", "--gate", "--may-move", "--bundle", "/Users/o/Applications/Facilitator.app"]);
   assert.equal(originFromReady("http://127.0.0.1:38169/"), "http://127.0.0.1:38169");
   for (const url of ["http://localhost:38169/", "http://127.0.0.1:38169", "http://127.0.0.1:80/", "https://127.0.0.1:38169/",
-                     "http://127.0.0.1:38169/page", "http://127.0.0.2:38169/", null, 7])
+                     "http://127.0.0.1:38169/m", "http://127.0.0.2:38169/", null, 7])
     assert.equal(originFromReady(url), null, String(url));
 });
 

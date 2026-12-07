@@ -8,7 +8,6 @@
     { "path": "./workers/dictation" },
     { "path": "./workers/phone" },
     { "path": "./pages/gate" },
-    { "path": "./pages/page" },
     { "path": "./pages/onboarding" },
     { "path": "./pages/phone" },
     { "path": "./pages/phone/tsconfig.drawer.json" },

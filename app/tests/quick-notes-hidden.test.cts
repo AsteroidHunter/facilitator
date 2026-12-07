@@ -173,7 +173,7 @@ describe("the pages", () => {
   }));
 
   test("no page's markup or script carries a way into the quick note", async () => {
-    for (const route of ["/", "/m", "/page"]) {
+    for (const route of ["/", "/m"]) {
       const html = await (await fetch(fx.origin + route)).text();
       for (const trace of PAGE_TRACES) assert.ok(!trace.test(html), `${route} still has ${trace}`);
     }
@@ -199,11 +199,11 @@ describe("the pages", () => {
     } finally { await context.close(); }
   });
 
-  test("the phone page and the typed page have no way into the quick note", async () => {
+  test("the phone page has no way into the quick note", async () => {
     const { context, page } = await fx.openBoard(null, VIEW);
     try {
       await page.setViewport(PHONE);
-      for (const route of ["/m", "/page?mock=1"]) {
+      for (const route of ["/m"]) {
         await page.goto(fx.origin + route, { waitUntil: "load" });
         await wait(700);
         await page.mouse.move(PHONE.width - 1, PHONE.height - 1);

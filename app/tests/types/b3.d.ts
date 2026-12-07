@@ -273,23 +273,6 @@ interface SettingsMoveRegion {
   w: number;
   h: number;
 }
-// a task heading of the typed page as settings-move-browser.test.cts reads it
-// (docTasks.load): its id, its name and the chats filed under it
-interface SettingsMoveTask {
-  id: string;
-  title: string;
-  boxes: string[];
-}
-// what settings-move-browser.test.cts's typedFacts reads of the typed page: its task
-// headings as kept and as drawn, its paper and outline width, and whether formatting
-// while typing is on
-interface SettingsMoveTyped {
-  tasks: SettingsMoveTask[];
-  headings: string[];
-  paper: string;
-  tocw: string;
-  format: boolean;
-}
 
 // ---- page-error-reports-browser.test.cts -------------------------------------------
 

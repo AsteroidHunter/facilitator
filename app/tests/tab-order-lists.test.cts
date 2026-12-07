@@ -47,7 +47,7 @@ before(async () => {
   await writeFile(path.join(fixture, "server.py"), source);
   copyBridgeFiles(fixture);
   for (const name of ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css",
-                      "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "index.html", "page.html"])
+                      "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js", "index.html"])
     await copyFile(path.join(ROOT, name), path.join(fixture, name));
   await mkdir(path.join(fixture, "assets"));
   for (const name of await readdir(path.join(ROOT, "assets"))) await copyFile(path.join(ROOT, "assets", name), path.join(fixture, "assets", name));

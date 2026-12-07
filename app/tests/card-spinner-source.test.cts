@@ -65,8 +65,6 @@ test("both pages build the spinner after the four chips, the arrows last, and se
   for (const [name, html] of [["index.html", board], ["m.html", phone]]) {
     assert.match(html, /setCardSpinner\(el\.cardSpin, cardSpinning\(b\), ticketPaused\(b\)\)/, `${name}: the spinner is not driven by the shared rule`);
   }
-  const page = await readFile(path.join(ROOT, "page.html"), "utf8");
-  assert.doesNotMatch(page, /cardspin|cardSpin/, "page.html must not change");
 });
 
 // a green card can stand in Docked, Deferred or Done, where the person put it

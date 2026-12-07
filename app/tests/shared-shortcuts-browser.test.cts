@@ -295,7 +295,7 @@ before(async () => {
   assert.notEqual(patched, source, "test server port was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
-  for (const name of ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "compose-format.js", "index.html", "page.html", "cm-markdown.js"]) {
+  for (const name of ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "compose-format.js", "index.html", "cm-markdown.js"]) {
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
   }
   try {
@@ -968,7 +968,6 @@ for (const surface of ["phone", "desktop"]) {
 for (const { surface, route } of [
   { surface: "phone", route: "/m" },
   { surface: "desktop", route: "/" },
-  { surface: "document page", route: "/page" },
 ]) {
   test(`${surface} Snooze button shows another Doing card`, async () => {
     await clearLane();
@@ -992,8 +991,7 @@ for (const { surface, route } of [
       assert.equal(await page.evaluate(() => activeProject), "facilitator");
 
       // Opening the Deferred list is a deliberate selection, and the sun may
-      // reverse the park in place. the document page never shows its cards and
-      // keeps its moon's old toggle
+      // reverse the park in place
       await page.evaluate(id => {
         document.getElementById("tv-deferred")!.click();
         select(id);
@@ -1001,7 +999,7 @@ for (const { surface, route } of [
       await settle(100);
       assert.equal(await shownId(page), deferred);
       await page.evaluate(({ id, wake }) => document.getElementById("box-" + id)!.querySelector<HTMLElement>(wake)!.click(),
-        { id: deferred, wake: route === "/page" ? ".arcbtn" : ".sunbtn" });
+        { id: deferred, wake: ".sunbtn" });
       await page.waitForFunction(id => !els[id].box.classList.contains("parked"), { timeout: 5000 }, deferred);
       assert.equal(await shownId(page), deferred);
       assert.equal((await savedBox(deferred)).parked, false);
@@ -1914,48 +1912,6 @@ test("after the desktop send's move, command z and control z move no card and st
     await page.evaluate(() => document.activeElement!.blur());
     assertLeftToTheEditor(await pressUndoChords(page), "the desktop with no caret in a composer");
     assert.equal(await shownId(page), waiting, "an undo chord moved the board with no caret in a composer");
-    assert.deepEqual(problems, []);
-  } finally {
-    await page.close();
-  }
-});
-
-// the typed page is the third client and carried its own copy of this key, so
-// it is asked the same question: first with the caret in the line it writes in,
-// then straight after the send's own move, which is what the old chord walked
-// back from
-test("the typed page leaves command z and control z to the line, before and after a send's move", async () => {
-  await clearLane();
-  const from = await create("Typed page send source");
-  await api(`/reply?box=${from}`, "A reply to answer.");
-  const waiting = await create("Typed page send destination");
-  await api(`/reply?box=${waiting}`, "Another reply to answer.");
-  const { page, problems } = await openCardPage("/page", DESKTOP);
-  const line = `.docsec[data-id="${from}"] .docreply`;
-  try {
-    await selectDesktop(page, from);
-    await watchUndoKeys(page);
-    await page.waitForSelector(line, { timeout: 5000 });
-    await page.focus(line);
-    await page.keyboard.type("half a thought, unsent");
-    assertLeftToTheField(await pressUndoChords(page), "the typed page line");
-    assert.equal(await shownId(page), from, "an undo chord walked the cards from the line");
-    await page.$eval(line, el => { el.textContent = ""; });
-    await page.focus(line);
-    await page.keyboard.type("half a thought, unsent");
-    assertUndoStackIntact(await editorUndoRedo(page, line), "the typed page line");
-    assert.equal(await page.$eval(line, el => el.textContent), "half a thought, unsent",
-      "the line's redo did not leave the words it started with");
-    await page.$eval(line, el => { el.textContent = ""; el.blur(); });
-
-    // the card's own send is the one that moves this page on, and the move is
-    // the state the old chord read
-    await page.evaluate(id => { els[id].ta.value = "sent from the typed page"; doSend(id); }, from);
-    await page.waitForFunction(id => selectedId !== id, { timeout: 5000 }, from);
-    const landed = await shownId(page);
-    assert.notEqual(landed, from, "the send did not move on, so there was no move to walk back from");
-    assertLeftToTheEditor(await pressUndoChords(page), "the typed page after its send moved on");
-    assert.equal(await shownId(page), landed, "an undo chord walked back to the card the send's move left");
     assert.deepEqual(problems, []);
   } finally {
     await page.close();

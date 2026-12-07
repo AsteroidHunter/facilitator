@@ -18,7 +18,7 @@ FIFO; the operator (app/agent_operator) drains each lane's queue one box at a
 time via GET /wait (long-poll) for the project's agent it started, and the
 answer goes back via POST /reply.
 
-Every page, script and sheet the board reads from its files (/, /page, /m and the
+Every page, script and sheet the board reads from its files (/, /m and the
 shared files they load) is gzip compressed on either port when the request's
 Accept-Encoding takes gzip; pictures go as they are.
 
@@ -31,7 +31,6 @@ door ask as they always did.
 
 Endpoints:
   GET  /                    -> index.html, the card board
-  GET  /page                -> page.html, the same lanes drawn as one typed page
   GET  /state               -> full UI state (pages read this), with rev, the
                                board's revision: every saved change moves it,
                                and settingsRev, the settings' own revision
@@ -1086,7 +1085,7 @@ Endpoints:
   GET  /cm-markdown.js      -> the vendored CodeMirror 6 bundle beside index.html,
                                fetched the first time the file navigator opens a file
   GET  /card-markdown.js    -> the shared, finite card-prose renderer used by
-                               the board, page view and small card
+                               the board and small card
   GET  /card-tokens.css     -> the card's shared sheet: the colour and font
                                tokens, the card's constants, the card prose
                                rules and the sent box's arrival dress, loaded
@@ -1130,7 +1129,7 @@ Endpoints:
                                tooltips
   GET  /folder-picker.js, /folder-picker.css -> the board's own folder picker
                                and its sheet, what "Open a new folder" opens on
-                               the board, the typed page and the phone page,
+                               the board and the phone page,
                                fetched the first time a folder is asked for
   GET  /graph.js, /graph.css, /graph-force.js -> the links between cards
                                drawn as a graph and a timeline on a sheet over
@@ -1363,10 +1362,9 @@ Endpoints:
                                none for Default), the auto-handoff
                                threshold (autohandoff, the digits of a whole
                                percent from 10 to 80, agent_names.handoff_percent,
-                               none for the default), the home chart,
-                               the typed page's tasks and the one-time layout
-                               passes, under the key names and
-                               text values the browsers kept them under. They
+                               none for the default), the home chart and
+                               the one-time layout passes, under the key
+                               names and text values the browsers kept them under. They
                                live in settings.json beside state.json, so
                                every address the board is opened at shows the
                                same board. It is written after them with
@@ -2004,10 +2002,9 @@ Endpoints:
                                from a phone adds nothing to the daily counts.
                                Confirmation follows a successful log write/flush
   GET  /thread?box=ID&n=N   -> last N user/agent/note messages of a box from the
-                               transcript (read by the page view's reply
-                               history and the dormant chat in magic box 3); a
-                               user message an agent sent for the reader
-                               carries by and agent. With a headless ticket's id
+                               transcript (read by the dormant chat in magic
+                               box 3); a user message an agent sent for the
+                               reader carries by and agent. With a headless ticket's id
                                in box (see headless tickets) it reads the ticket:
                                its own rows (kind ticket, ticket.event,
                                ticket.time, ticket.merge, each with the fields
@@ -3028,12 +3025,12 @@ LOG_LEVEL = _configured_level()
 IMAGE_PANEL_LANE = _image_panel_lane()
 SPOTIFY_CLIENT_ID = _spotify_client_id()
 COMPOSE_FORMAT_DEFAULT = _compose_format_default()
-# The colour of the board's paper, the same for every board: the two desktop pages
-# (index.html and page.html) paint it over their own paper (--paper in
-# card-tokens.css and page.html) once /board-settings.js has written it in front
-# of the store. It is set here and nowhere else: a different colour is this one
-# line. Nothing on a board chooses it, a bgcolor an earlier version kept in
-# settings.json is not read, and run.config.json has no say.
+# The colour of the board's paper, the same for every board: the desktop page
+# (index.html) paints it over its own paper (--paper in card-tokens.css) once
+# /board-settings.js has written it in front of the store. It is set here and
+# nowhere else: a different colour is this one line. Nothing on a board chooses
+# it, a bgcolor an earlier version kept in settings.json is not read, and
+# run.config.json has no say.
 BACKGROUND_DEFAULT = "#ffffff"
 LOGGER = logging.getLogger("facilitator")
 LOGGER.setLevel(LOG_LEVELS[LOG_LEVEL])
@@ -11356,12 +11353,6 @@ def _get_root(q: Query, _):
     return _packed(q, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
 
 
-def _get_page(q: Query, _):
-    # the second UI: the same lanes and the same cards drawn as one typed
-    # page, in its own file so editing it can never touch the card board
-    return _packed(q, (HERE / "page.html").read_bytes(), "text/html; charset=utf-8")
-
-
 def _get_compose_format(q: Query, _):
     # the composer's file with the board's default written in front of it on the
     # same line, so every page knows it before its first composer is built and
@@ -12296,7 +12287,7 @@ def _get_limits(q: Query, _):
 
 # ---- the folder picker -------------------------------------------------------
 # "Open a new folder" opens a picker the board draws itself (folder-picker.js),
-# on the Mac board, the typed page and the phone page alike. It reads three
+# on the Mac board and the phone page alike. It reads three
 # routes: /machines names the machines it may list and their places, /dirs
 # lists one folder of one machine, and /mkdir makes a folder in one. This
 # machine is "this"; each of the person's servers (operator_link.py) is one more
@@ -23181,7 +23172,7 @@ def _post_draft(q: Query, text: str):
 # ---- the board's settings ---------------------------------------------------------
 # What the reader arranges on the desktop pages: where each box sits and how
 # big it is, which boxes are put away, the outline's
-# width, formatting while typing, the home chart, the typed page's tasks, and
+# width, formatting while typing, the home chart and
 # the one-time layout passes that go with them. They lived in each browser's
 # own storage, filed under the board's address, so the board opened at another
 # address (a port it moved to) started from nothing. Now they are the board's,
@@ -23202,7 +23193,6 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 # of its folder's name), a box is one of the page's element ids
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
-    r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
     r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|expletives|agentmodel"
     r"|agentharness|agenteffort|autohandoff|coauthor|approvedaddresses|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
@@ -26721,7 +26711,7 @@ class WaitRoute:
 # with no beat for a while is known to be dead. The page reads the board as it
 # always has when what it holds differs; nothing about a reading changes.
 #
-# It is the pages' own: the Mac board's, the /page view's and the phone's. On
+# It is the pages' own: the Mac board's and the phone's. On
 # the board's port it is behind the lock as every route is (a page's
 # EventSource sends the window cookie); through the phone's door the gate
 # signs it in as every request, and the line checks that sign-in again at
@@ -27039,7 +27029,6 @@ def _static(name: str, ctype: str):
 
 ROUTES = [
     Route("/", _endpoint(_get_root), methods=["GET"]),
-    Route("/page", _endpoint(_get_page), methods=["GET"]),
     Route("/state", _state_endpoint(_get_state), methods=["GET"]),
     # stateful all the same: the route takes its reading through
     # _run_state_request itself, so the compression runs outside the lock

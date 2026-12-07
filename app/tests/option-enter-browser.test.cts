@@ -1,4 +1,4 @@
-// Option+Enter on the Mac board, the phone page and the typed page, driven headless against their
+// Option+Enter on the Mac board and the phone page, driven headless against their
 // own fixture server. The key sends nothing and moves nothing: the page leaves it uncancelled, so the
 // text box does with it what it does by default, a new line in a plain box. Enter, Shift+Enter,
 // Command+Enter, Control+Shift+Enter and double Enter are checked beside it so they are seen unchanged.
@@ -155,7 +155,7 @@ before(async () => {
   assert.notEqual(patched, source, "test server port was not patched");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
   require("./fixture-auth.cts").copyBridgeFiles(fixtureDir);
-  for (const name of ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "compose-format.js", "index.html", "page.html", "cm-markdown.js"]) {
+  for (const name of ["m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json", "card-markdown.js", "card-tokens.css", "card-logic.js", "compose-format.js", "index.html", "cm-markdown.js"]) {
     await copyFile(path.join(ROOT, name), path.join(fixtureDir, name));
   }
   try {
@@ -497,136 +497,6 @@ test("Mac board chat thread: Option+Enter sends nothing and is left to the box, 
     assert.equal(posted(page, from, "/send").length, 1);
     // the fixture's chat box is not a real card, so the board answers each real send with a 400
     assert.deepEqual(page.problems.filter(p => !/status of 400 \(Bad Request\)/.test(p)), []);
-  } finally {
-    await page.close();
-  }
-});
-
-// ---- the typed page --------------------------------------------------------------------------
-for (const editor of ["formatted", "plain"]) {
-  test(`typed page, ${editor} box: Option+Enter sends nothing from a reply line and creates nothing from the new card line`, async () => {
-    await clearLane();
-    const card = await create(`typed-${editor}`);
-    await api(`/reply?box=${card}`, "A reply.");
-    const page = await open(DESKTOP, "/page");
-    try {
-      await page.evaluate(value => ComposeFormat.setEnabled(value), editor === "formatted");
-      await page.evaluate(() => ComposeFormat.settled());
-      await page.evaluate(() => poll());
-      await page.waitForFunction(id => typeof docEls !== "undefined" && !!docEls[id], { timeout: 6000 }, card);
-      await settle(200);
-      const line = `.docsec[data-id="${card}"] .docreply`;
-      const lineText = () => page.evaluate(id => docEls[id].line.textContent, card);
-      const lineEmpty = async () => {
-        await page.evaluate(id => { docEls[id].line.textContent = ""; }, card);
-        await page.click(line);
-      };
-      const nlText = () => page.evaluate(() => document.getElementById("docnew")!.textContent);
-      const nlEmpty = async () => {
-        await page.evaluate(() => { document.getElementById("docnew")!.textContent = ""; });
-        await page.click("#docnew");
-      };
-
-      // the reply line
-      await page.click(line);
-      let from = page.posts.length;
-      await page.keyboard.type("first");
-      await optionEnter(page);
-      await page.keyboard.type("second");
-      await settle(800);
-      assert.equal(posted(page, from, "/send").length, 0, "Option+Enter sent from the reply line");
-      assert.equal(await lineText(), "first\nsecond");
-      assert.equal(await cancelledByPage(page), false);
-
-      await lineEmpty();
-      await page.keyboard.type("by Enter");
-      from = page.posts.length;
-      await page.keyboard.press("Enter");
-      await settle(800);
-      assert.deepEqual(posted(page, from, "/send").map(s => s.body), ["by Enter"]);
-
-      await lineEmpty();
-      await page.keyboard.type("one");
-      await chord(page, "Enter", "Shift");
-      await page.keyboard.type("two");
-      assert.equal(await lineText(), "one\ntwo");
-
-      for (const [label, mod] of [["by Command", "Meta"], ["by Control", "Control"]] satisfies [string, import("puppeteer-core").KeyInput][]) {
-        await lineEmpty();
-        await page.keyboard.type(label);
-        from = page.posts.length;
-        await chord(page, "Enter", mod);
-        await settle(800);
-        assert.deepEqual(posted(page, from, "/send").map(s => s.body), [label]);
-      }
-
-      // the new card line
-      await page.click("#docnew");
-      from = page.posts.length;
-      await page.keyboard.type("first");
-      await optionEnter(page);
-      await page.keyboard.type("second");
-      await settle(800);
-      assert.equal(posted(page, from, "/create").length + posted(page, from, "/send").length, 0, "Option+Enter made a card");
-      assert.equal(await nlText(), "first\nsecond");
-      assert.equal(await cancelledByPage(page), false);
-
-      await nlEmpty();
-      await page.keyboard.type("One");
-      await chord(page, "Enter", "Shift");
-      await page.keyboard.type("two");
-      assert.equal(await nlText(), "One\ntwo");
-
-      for (const [label, mod] of [[`Name by Enter ${editor}`, null], [`Name by Command ${editor}`, "Meta"], [`Name by Control ${editor}`, "Control"]] satisfies [string, import("puppeteer-core").KeyInput | null][]) {
-        await nlEmpty();
-        await page.keyboard.type(label);
-        from = page.posts.length;
-        if (mod) await chord(page, "Enter", mod); else await page.keyboard.press("Enter");
-        await settle(900);
-        assert.deepEqual(posted(page, from, "/create").map(s => s.body), [label]);
-      }
-      assert.deepEqual(page.problems, []);
-    } finally {
-      await page.close();
-    }
-  });
-}
-
-test("typed page: Option+Enter in a chat title leaves it open and saves nothing, Enter saves", async () => {
-  await clearLane();
-  const card = await create("typed-title");
-  await api(`/reply?box=${card}`, "A reply.");
-  const page = await open(DESKTOP, "/page");
-  try {
-    await page.evaluate(() => poll());
-    await page.waitForFunction(id => typeof docEls !== "undefined" && !!docEls[id], { timeout: 6000 }, card);
-    await settle(200);
-    await page.evaluate(id => docEditTitle(id), card);
-    await page.waitForFunction(id => docEls[id].title.isContentEditable, { timeout: 3000 }, card);
-    await page.evaluate(id => {
-      const t = docEls[id].title;
-      t.focus();
-      const range = document.createRange();
-      range.selectNodeContents(t);
-      const selection = getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-    }, card);
-    const state = () => page.evaluate(id => ({ open: docEls[id].title.isContentEditable, text: docEls[id].title.textContent }), card);
-    let from = page.posts.length;
-    await page.keyboard.type("Fresh");
-    await optionEnter(page);
-    await page.keyboard.type("name");
-    await settle(500);
-    assert.deepEqual(await state(), { open: true, text: "Fresh\nname" });
-    assert.equal(posted(page, from, "/title").length, 0, "Option+Enter saved the title");
-    assert.equal(await cancelledByPage(page), false);
-    from = page.posts.length;
-    await page.keyboard.press("Enter");
-    await settle(700);
-    assert.equal((await state()).open, false);
-    assert.equal(posted(page, from, "/title").length, 1);
-    assert.deepEqual(page.problems, []);
   } finally {
     await page.close();
   }

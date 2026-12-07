@@ -22,9 +22,9 @@ const TERMINAL = path.resolve(ROOT, "..", "desktop", "shared", "terminal");
 const PASS = "WebFontsFixture7!";
 const COPIED = ["m.html", "m-sw.js", "m-manifest.json", "card-markdown.js", "card-tokens.css",
                 "card-logic.js", "card-report.js", "compose-format.js", "cm-markdown.js",
-                "index.html", "page.html", "manifest.json", "sw.js"];
-const SHEETS = ["board.css", "inter.css", "page.css", "page-inter.css"];
-const PAGES = ["index.html", "page.html", "m.html", "m-sw.js", "onboarding.html", "m-gate.html"];
+                "index.html", "manifest.json", "sw.js"];
+const SHEETS = ["board.css", "inter.css"];
+const PAGES = ["index.html", "m.html", "m-sw.js", "onboarding.html", "m-gate.html"];
 
 type Answer = { status: number | undefined; headers: import("node:http").IncomingHttpHeaders; bytes: Buffer };
 

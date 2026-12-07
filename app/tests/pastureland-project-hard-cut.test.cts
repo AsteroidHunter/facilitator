@@ -220,7 +220,7 @@ test("shipped source and examples carry no built-in project lane", async () => {
   assert.deepEqual<FixtureBoardSeedItem[]>(seed.items, [], "the example seed holds a card");
   assert.ok(seed.items.every(item => item.project !== "pastureland"));
 
-  for (const page of ["index.html", "page.html", "m.html"]) {
+  for (const page of ["index.html", "m.html"]) {
     const html = await readFile(path.join(ROOT, page), "utf8");
     assert.doesNotMatch(html, /pastureland/, `${page} still names a project lane`);
   }
