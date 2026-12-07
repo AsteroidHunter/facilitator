@@ -117,7 +117,9 @@ async def ask(app, method, path, query="", body=b"", headers=None, server=None, 
         if not given[0]:
             given[0] = True
             return {"type": "http.request", "body": body, "more_body": False}
-        return {"type": "http.disconnect"}
+        # as a real server does, say nothing more until the caller is gone: a file answer waits on this while it
+        # streams (starlette 1.10 stops it at once on a disconnect)
+        await asyncio.Event().wait()
 
     async def send(message):
         sent.append(message)

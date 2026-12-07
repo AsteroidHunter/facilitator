@@ -134,9 +134,8 @@ class FirstMessage(MomentCase):
 
     def test_a_card_after_the_first_message_gets_no_lessons(self):
         self.write(TEXT)
-        self.mine._lead((None, None))
-        self.owner.record.update("demo", told={"name": self.mine.name, "day": lanes.agent_names.date_code(
-            lanes.local_time(lanes.now()))})
+        _, told = self.mine._lead((None, None))
+        self.owner.record.update("demo", told=told)
         self.assertEqual(self.mine._lead(None), (None, None))
 
     def test_the_log_line_says_the_files_word_count(self):

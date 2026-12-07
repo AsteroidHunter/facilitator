@@ -27,7 +27,8 @@ const QUOTED = "invalid literal for int() with base 10: 'ff'";
 // port, and with two ways to make it throw. A route that raises is the only way
 // to reach the application's own error path without waiting for a real bug,
 // and a raise where the server is run is the fatal case the stop line has to
-// follow.
+// follow. The fatal raise goes in front of the line that runs the server, whatever more sockets it is given (the
+// private connection adds one).
 async function fixture(name: string) {
   const dir = await mkdtemp(path.join(tmpdir(), `facilitator-${name}-`));
   const app = path.join(dir, "app");
@@ -49,10 +50,10 @@ async function fixture(name: string) {
   const fatal = [
     '        if os.environ.get("FACILITATOR_TEST_FATAL"):',
     `            raise ValueError("${PLAIN}")`,
-    "        server.run(sockets=[sock, bridge_sock])",
+    "        server.run(sockets=[sock, bridge_sock]",
   ].join("\n");
   const beforeFatal = patched;
-  patched = patched.replace("        server.run(sockets=[sock, bridge_sock])", fatal);
+  patched = patched.replace("        server.run(sockets=[sock, bridge_sock]", fatal);
   assert.notEqual(patched, beforeFatal, "the fatal start was not patched in");
   await writeFile(path.join(app, "server.py"), patched);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
