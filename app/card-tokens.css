@@ -1107,6 +1107,10 @@
    card-logic.js), and the older ones dissolve at its top under the board's own ramp, --upband
    being how far it has scrolled. nothing is drawn while everything fits */
 .pendwrap > .sentwrap.scrolls > :last-child{margin-bottom:0}
+/* a bubble joining the one under it (card-logic.js: sentMerge) is the seat's last one the moment that one is taken
+   out, and its margin goes to the seat's padding at once: eased, the seat's end walked down under the merge and
+   every bubble slid with it */
+.pendwrap > .sentwrap.scrolls > .answered.coalesce{transition:--answ-fill var(--answ-move) var(--gentle)}
 .pendwrap > .sentwrap.scrolls, body.focus .box.sel .pendwrap > .sentwrap.scrolls{
   padding-bottom:calc(var(--sp-s) + var(--seat-tail, 0px));
 }

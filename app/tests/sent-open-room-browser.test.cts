@@ -609,3 +609,57 @@ test("on the phone with the keyboard up a message sent into a full seat flies in
     assert.ok(end.gap >= 0, "the newest message runs over the typing row: " + JSON.stringify(end));
   } finally { await tab.page.close(); }
 });
+
+// the bubble shook once sent: a message sent under one still waiting where it waits (both Delivered) joins it about
+// a second later, and in the seat that scrolls with the keyboard up the join read where the bubbles stood while the
+// browser had pulled the seat's scroll back, then the seat went to its end (every bubble jumped up) and its end
+// walked down as the joined bubble's margin eased away (every bubble slid down). the join keeps the later bubble
+// where it stands and brings the ones above down onto it, and nothing goes back up
+test("on the phone with the keyboard up a message that joins the one above it in a full seat moves no bubble back", async () => {
+  const { id } = await twoWaiting();
+  const tab = await open(`/m?box=${id}`, PHONE, { fakeViewport: true, quiet: true });
+  try {
+    await pickPhoneCard(tab.page, id);
+    await waitSeat(tab.page, id);
+    await keyboardUp(tab.page, id);
+    await tab.page.keyboard.type("And one more sent under the one waiting");
+    await settle(800);
+    // every frame from the press until well after the join has landed, read in the page itself: the head of the
+    // oldest bubble (Read, which the join brings down), the foot of the seat's last bubble, the seat's scroll and
+    // whether the join is being drawn
+    await tab.page.evaluate((cardId: string) => {
+      const w = window as any, box = document.querySelector(`#box-${cardId}`)!;
+      const seat = box.querySelector(".sentwrap") as HTMLElement;
+      const oldest = seat.querySelector(".answered") as HTMLElement;
+      const t0 = performance.now();
+      w.__frames = [];
+      const tick = () => {
+        const bubbles = [...seat.children].filter(n => n.classList.contains("answered"));
+        w.__frames.push({ t: Math.round(performance.now() - t0), head: oldest.getBoundingClientRect().top,
+          foot: bubbles[bubbles.length - 1].getBoundingClientRect().bottom, count: bubbles.length,
+          joining: !!seat.querySelector(".sentgoo"), top: seat.scrollTop });
+        if (performance.now() - t0 < 3500) requestAnimationFrame(tick);
+      };
+      (box.querySelector(".sendbtn") as HTMLElement).click();
+      requestAnimationFrame(tick);
+    }, id);
+    await settle(4000);
+    const frames: { t: number; head: number; foot: number; count: number; joining: boolean; top: number }[] =
+      await tab.page.evaluate(() => (window as any).__frames);
+    const first = frames.findIndex(f => f.joining);
+    const show = (from: number) => JSON.stringify(frames.slice(Math.max(0, from), from + 40).map(f =>
+      [f.t, Math.round(f.head * 10) / 10, Math.round(f.foot * 10) / 10, Math.round(f.top)]));
+    assert.ok(first > 0, "the new message never joined the one above it: " + JSON.stringify(frames.at(-1)));
+    const before = frames[first - 1], last = frames[frames.length - 1];
+    assert.ok(before.count === 3 && last.count === 2 && !last.joining,
+      "the join did not land as one bubble: " + JSON.stringify({ before, last }));
+    for (let i = first; i < frames.length; i++) {
+      // the later bubble stands where it is: the joined bubble's foot is its foot, the whole way
+      assert.ok(Math.abs(frames[i].foot - before.foot) <= 1.5,
+        `the foot of the newest bubble moved ${(frames[i].foot - before.foot).toFixed(1)}px during the join: ` + show(first - 1));
+      // the ones above come down onto it and never go back up
+      assert.ok(frames[i].head - frames[i - 1].head >= -0.5,
+        `the oldest bubble went back up ${(frames[i - 1].head - frames[i].head).toFixed(1)}px in one frame of the join: ` + show(first - 1));
+    }
+  } finally { await tab.page.close(); }
+});

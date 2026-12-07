@@ -9697,6 +9697,9 @@ function sentMerge(el, run){
   const bFoot = sentFootOf(b), aFoot = sentFootOf(a);
   const aCut = aFoot.cut ? A.height / sentScale(a, A).y - aFoot.rise : null;
   sentJoin(el, a, b);
+  // a seat that scrolls (the keyboard up) stands at its end with the joined bubble in it before it is read: taking
+  // the later bubble out pulls the seat's scroll back, and the merge read there jumped when the seat went to its end
+  seatToEnd(el.sentwrap);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const aTo = rows[0].getBoundingClientRect();
@@ -10048,6 +10051,8 @@ function sentColumnMerge(el, run){
   const firsts = [];
   panels.reduce((count, one) => { firsts.push(count); return count + one.sentMsgs.length; }, 0);
   for (const one of panels.slice(1)) sentJoin(el, a, one);
+  // a seat that scrolls stands at its end with the joined bubble in it first, as in a pair's merge
+  seatToEnd(el.sentwrap);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const cut = a.querySelector(".answclip").getBoundingClientRect();
