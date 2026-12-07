@@ -16,7 +16,8 @@ one named constant.
   commands   setup's agents command, the app's sign-in forms and facilitator _agents take the
              third answer when Gemini is on and refuse it when it is off
   turn       a card on the stand-in gets "ECHO: ..." back, the session is put in agy's Auto mode and
-             xhigh by its options, a permission request with Allow and Deny is answered; a signed-out
+             xhigh by its options (in Default with the one line on the first reply when agy offers no
+             Auto), a permission request with Allow and Deny is answered; a signed-out
              stand-in answers the card once, in the drafted sign-in words (kind "sign-in"); more words on
              a card while agy works are answered after the first turn and never steer it; max effort is
              set as xhigh; mode and effort are set again after a pick-up; a usage report over the
@@ -657,6 +658,22 @@ class Turn(unittest.TestCase):
         self.assertEqual(self.lines(self.prompts)[-1]["mode"], "auto")
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 15))
         self.assertFalse((self.folder / "agents" / "gemini").exists())
+
+    def test_an_agy_without_auto_starts_in_default_and_the_first_reply_says_so(self):
+        """Auto is not offered on business or enterprise Google accounts (Google's modes page): the
+        session is put in agy's Default by its mode option, and the first reply carries the one line."""
+        self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log),
+                     FAKE_ACP_SETTINGS=str(self.settings), FAKE_AGY_NO_AUTO="1")
+        lane = self.lane("no-auto")
+        card = self.say(lane, "Hello", "hello there")
+        self.assertEqual(self.reply_of(card, 40), "ECHO: hello there\n\n" + cards.MANUAL_LINE, self.notes[-6:])
+        changes = [(e["set"][0], e["set"][1], e["by"]) for e in self.lines(self.settings)]
+        self.assertIn(("mode", "default", "option"), changes)
+        self.assertNotIn(("mode", "auto", "option"), changes)
+        self.assertEqual(self.lines(self.prompts)[-1]["mode"], "default")
+        self.assertTrue(any("not auto, so it is put in default mode (lane %s)" % lane in n for n in self.notes),
+                        self.notes[-6:])
+        self.assertEqual(self.entry(lane)["mode"], "default")
 
     def test_a_permission_request_with_allow_and_deny_is_answered(self):
         self.use_env(FAKE_ACP_PROMPTS=str(self.prompts), FAKE_ACP_LOG=str(self.log), FAKE_AGY_ASK="1")
