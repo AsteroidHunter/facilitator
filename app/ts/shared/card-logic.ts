@@ -9697,6 +9697,9 @@ function sentMerge(el: Partial<CardParts>, run: SentMergeRun){
   const bFoot = sentFootOf(b), aFoot = sentFootOf(a);
   const aCut = aFoot.cut ? A.height / sentScale(a, A).y - aFoot.rise : null;
   sentJoin(el, a, b);
+  // a seat that scrolls (the keyboard up) stands at its end with the joined bubble in it before it is read: taking
+  // the later bubble out pulls the seat's scroll back, and the merge read there jumped when the seat went to its end
+  seatToEnd(el.sentwrap);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const aTo = rows[0].getBoundingClientRect();
@@ -10048,6 +10051,8 @@ function sentColumnMerge(el: Partial<CardParts>, run: SentMergeRun){
   const firsts: number[] = [];
   panels.reduce((count, one) => { firsts.push(count); return count + one.sentMsgs.length; }, 0);
   for (const one of panels.slice(1)) sentJoin(el, a, one);
+  // a seat that scrolls stands at its end with the joined bubble in it first, as in a pair's merge
+  seatToEnd(el.sentwrap);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const cut = a.querySelector(".answclip")!.getBoundingClientRect();
@@ -12395,8 +12400,13 @@ function editTitle(id: string, opts?: { fromClick?: boolean; keepOnLeave?: boole
     // the name keeps the keys it is typed with; a command of the page's goes on
     if (!pageChord(e)) e.stopPropagation();
     // Enter saves the name and goes to the box; on the phone the line break its
-    // keyboard sends after the key is refused before the box takes the focus
-    if (e.key === "Enter" && !e.altKey){ e.preventDefault(); if (!keyboardTitle) swallowEnterInput(); commit(); el.ta.focus(); }
+    // keyboard sends after the key is refused before the box takes the focus, and
+    // the focus carries preventScroll, as the phone's Tab out of the name does: a
+    // bare focus there leaves the phone a reveal of the box that it runs at the
+    // keyboard's next change of height (its word bar dropping and coming back
+    // just after the Enter), and that reveal slides the whole card up under the
+    // keyboard and back
+    if (e.key === "Enter" && !e.altKey){ e.preventDefault(); if (!keyboardTitle) swallowEnterInput(); commit(); el.ta.focus({ preventScroll: true }); }
     else if (keyboardTitle && e.key === "Tab"){ e.preventDefault(); commit(); if (e.shiftKey) cardStop(el); else el.ta.focus(); }
     else if (e.key === "Escape"){
       if (!old && !t.textContent.trim()) commit();
