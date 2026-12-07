@@ -531,13 +531,15 @@ class Policy(unittest.TestCase):
                 with self.subTest(file=text, copy_board=is_copy):
                     self.copy_board(is_copy)
                     self.assertEqual(what(), expected)
-        # a system with no Unix sockets, and a program without the module, make none, whatever the file says
-        self.config('{"unix_socket": true}')
+        # the rule never looks at the module: a missing one is a reason a start cannot make the socket (the cases below).
+        # A system with no Unix sockets makes none, unless the file demands it, and then the start stays down
         self.copy_board(False)
-        with mock.patch.object(self.S, "socket", types.SimpleNamespace()):
-            self.assertIsNone(what())
-        with mock.patch.object(self.S, "unix_socket", None):
-            self.assertIsNone(what())
+        for text, real in (('{"unix_socket": true}', "required"), ('{"unix_socket": false}', None), ("{}", "wanted")):
+            self.config(text)
+            with self.subTest(file=text, module="missing"), mock.patch.object(self.S, "unix_socket", None):
+                self.assertEqual(what(), real)
+            with self.subTest(file=text, unix_sockets="none"), mock.patch.object(self.S, "socket", types.SimpleNamespace()):
+                self.assertEqual(what(), "required" if real == "required" else None)
 
     def too_deep(self):
         """A data folder whose socket path no socket can have, made on disk so that nothing is left to chance."""
@@ -590,17 +592,40 @@ class Policy(unittest.TestCase):
             port.close.assert_called_once()
         self.assertFalse((deep / "run").exists())
 
-    def test_a_board_without_the_module_says_so_unless_it_is_a_copy(self):
+    def test_a_board_without_the_module_says_so_and_stays_down_when_it_demands_the_socket(self):
         deep = self.data
         with mock.patch.object(self.S, "unix_socket", None):
-            made, warned, errored, _ = self.start_with(deep, "{}")
+            made, warned, errored, ports = self.start_with(deep, "{}")
             self.assertEqual((made, errored), (None, []))
             self.assertEqual([(kind, fields.get("outcome"), fields.get("reason")) for kind, fields in warned],
                              [("unixsocket", "off", "the module is missing")])
+            for port in ports:
+                port.close.assert_not_called()
+            # a copy board, and a file that says false, ask for none: nothing to say about a module that is not used
             self.assertEqual(self.start_with(deep, "{}", copy=True)[:3], (None, [], []))
-            # no Unix sockets on this system: nothing to say about a module that is not used
-            with mock.patch.object(self.S, "socket", types.SimpleNamespace()):
-                self.assertEqual(self.start_with(deep, "{}")[:3], (None, [], []))
+            self.assertEqual(self.start_with(deep, '{"unix_socket": false}')[:3], (None, [], []))
+            # a plain true demands it, and a missing module is one more way of not being able to make it
+            stopped, warned, errored, ports = self.start_with(deep, '{"unix_socket": true}')
+            self.assertIsInstance(stopped, SystemExit)
+            self.assertEqual(stopped.code, 1)
+            self.assertEqual([kind for kind, _ in errored], ["bindfail"])
+            self.assertIn("the module is missing", errored[0][1]["reason"])
+            self.assertEqual(warned, [])
+            for port in ports:
+                port.close.assert_called_once()
+
+    def test_a_system_without_unix_sockets_makes_none_unless_it_is_demanded(self):
+        deep = self.data
+        with mock.patch.object(self.S, "socket", types.SimpleNamespace()):
+            self.assertEqual(self.start_with(deep, "{}")[:3], (None, [], []))
+            stopped, warned, errored, ports = self.start_with(deep, '{"unix_socket": true}')
+            self.assertIsInstance(stopped, SystemExit)
+            self.assertEqual([kind for kind, _ in errored], ["bindfail"])
+            self.assertIn("this system has no Unix sockets", errored[0][1]["reason"])
+            self.assertEqual(warned, [])
+            for port in ports:
+                port.close.assert_called_once()
+        self.assertFalse((deep / "run").exists())
 
     @needs_room
     def test_the_key_file_quotes_awkward_paths(self):

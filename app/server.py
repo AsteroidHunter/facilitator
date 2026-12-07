@@ -2769,8 +2769,8 @@ try:
 except ImportError:
     app_download = None
 # the board's private connection, a Unix socket in a folder only this account can enter (unix_socket.py): on for every
-# board the app or the command starts, made when it can (_configured_unix_socket). A copy of the board without the file
-# has none
+# board the app or the command starts, made when it can (_configured_unix_socket). A program without the file cannot
+# make it, which a start treats as any other reason it cannot (_make_private_connection)
 try:
     import unix_socket
 except ImportError:
@@ -4098,21 +4098,21 @@ BRIDGE_PORT = PORT + 1  # a distinct socket; never infer trust from Host or prox
 def _configured_unix_socket() -> str | None:
     """Whether this start makes the board's private connection, data/run/board.sock (unix_socket.py), read once with the
     ports. "required" when run.config.json says a plain true for unix_socket (a server's install asks for it that way):
-    a board that cannot make it stays down. None when it says false, when this system has no Unix sockets or the module
-    is missing, and for a copy board (FACILITATOR_TEST_PORT set) that does not say true, so a test's key file never
+    a board that cannot make it, for whatever reason, stays down. None when it says false, when this system has no Unix
+    sockets, and for a copy board (FACILITATOR_TEST_PORT set) that does not say true, so a test's key file never
     depends on how long its folder's path is. "wanted" for every other board, which is every board the app or the
-    command starts: made when it can, and a start that cannot says why in its log and runs on its ports."""
-    if getattr(socket, "AF_UNIX", None) is None or unix_socket is None:
-        return None
+    command starts: made when it can, and a start that cannot says why in its log and runs on its ports. Whether the
+    module is there is not part of the rule: a missing one is a reason the start cannot make it."""
     try:
         config = json.loads((DATA / "run.config.json").read_text())
     except Exception:
         config = None
-    if unix_socket.wanted(config):
+    asked = config.get("unix_socket") if isinstance(config, dict) else None
+    if asked is True:
         return "required"
-    if isinstance(config, dict) and config.get("unix_socket") is False:
+    if asked is False or getattr(socket, "AF_UNIX", None) is None or os.environ.get("FACILITATOR_TEST_PORT"):
         return None
-    return None if os.environ.get("FACILITATOR_TEST_PORT") else "wanted"
+    return "wanted"
 
 
 def _door_port() -> tuple:
@@ -28157,26 +28157,31 @@ def _tailnet_status():
 def _make_private_connection(sock, bridge_sock):
     """The board's private connection, made after the folder's lock so no other board of this folder holds a socket there
     that is not left over, and before the key file is written so that file never names a socket this start does not
-    make. None when this start makes none. When it cannot: "required" closes both ports and stays down; "wanted" says why
-    in the log and the board runs on its ports, its key file naming its port as before."""
+    make. None when this start makes none. When it cannot (no Unix sockets here, the module missing, or the module's own
+    refusal): "required" closes both ports and stays down; "wanted" says why in the log and the board runs on its ports,
+    its key file naming its port as before."""
     mode = _configured_unix_socket()
     if mode is None:
-        if unix_socket is None and getattr(socket, "AF_UNIX", None) is not None \
-                and not os.environ.get("FACILITATOR_TEST_PORT"):
-            _warning("unixsocket", outcome="off", reason="the module is missing")
         return None
-    try:
-        unix = unix_socket.listen(DATA)
-    except unix_socket.UnixSocketError as error:
-        if mode == "required":
-            sock.close()
-            bridge_sock.close()
-            _error("bindfail", reason=f"facilitator could not listen on its Unix socket: {error}")
-            raise SystemExit(1) from None
-        _warning("unixsocket", outcome="off", reason=str(error))
-        return None
-    _info("unixsocket")
-    return unix
+    if getattr(socket, "AF_UNIX", None) is None:
+        reason = "this system has no Unix sockets"
+    elif unix_socket is None:
+        reason = "the module is missing"
+    else:
+        try:
+            unix = unix_socket.listen(DATA)
+        except unix_socket.UnixSocketError as error:
+            reason = str(error)
+        else:
+            _info("unixsocket")
+            return unix
+    if mode == "required":
+        sock.close()
+        bridge_sock.close()
+        _error("bindfail", reason=f"facilitator could not listen on its Unix socket: {reason}")
+        raise SystemExit(1)
+    _warning("unixsocket", outcome="off", reason=reason)
+    return None
 
 
 def main() -> None:
