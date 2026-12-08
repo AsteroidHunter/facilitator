@@ -1119,6 +1119,19 @@ MEGABYTE = 1000000          # the bytes a megabyte is in the count of a download
 DOWNLOAD_LINES = "FACILITATOR_DOWNLOAD_LINES"   # "1": setup's installer reads the count's lines and draws them itself
 
 
+def redraw_start(length):
+    """What a line drawn again in place begins with: a carriage return and the line erased. On
+    Windows the console keeps its own screen and puts a line wider than it is on more rows, of
+    which the erase takes only the last one, so there the cursor first goes up the rows the
+    last drawing (length characters) took at the console's width and everything below is erased."""
+    if sys.platform == "win32":
+        columns = shutil.get_terminal_size().columns
+        up = (length - 1) // columns if length > 0 and columns > 0 else 0
+        if up:
+            return "\r\x1b[%dA\x1b[J" % up
+    return "\r\x1b[2K"
+
+
 class Count:
     """How much of a copy has come down, in the words of its "Downloading X" line:
     "Downloading X: 45 of 188 MB", or "Downloading X: 45 MB so far" when the size to
@@ -1133,14 +1146,18 @@ class Count:
         self.size = total
         self.total = None if total is None else max(1, (total + MEGABYTE // 2) // MEGABYTE)
         self.shown = None
+        self.length = len(words)    # the characters on the line now: the words alone, until a count is drawn
 
     def text(self, done):
         brought = done // MEGABYTE
         if self.total is None:
             return "%s: %d MB so far" % (self.words, brought)
         if done >= self.size:
-            brought = self.total        # all of it is as many megabytes as it is said to be
-        return "%s: %d of %d MB" % (self.words, min(brought, self.total), self.total)
+            # all of it is as many megabytes as it is said to be; a copy that brings more than it said
+            # is to bring as much as it brought (the board's own tracker, agents.Downloads.moved, does the same)
+            self.total = max(self.total, brought)
+            brought = self.total
+        return "%s: %d of %d MB" % (self.words, brought, self.total)
 
     def moved(self, done):
         """The bytes brought so far, as fetch.install_pin tells them. What cannot be shown (the
@@ -1151,7 +1168,8 @@ class Count:
         self.shown = text
         try:
             if self.way == "place":
-                sys.stdout.write("\r\x1b[2K" + text)
+                sys.stdout.write(redraw_start(self.length) + text)
+                self.length = len(text)
             else:
                 sys.stdout.write(text + "\n")
             sys.stdout.flush()
@@ -1191,6 +1209,7 @@ def download_copy(name, entry, folder):
         print(words)
     sys.stdout.flush()
     refused = None
+    count = None
     try:
         if way is None:
             agents.install(name, entry, folder)
@@ -1206,7 +1225,7 @@ def download_copy(name, entry, folder):
         refused = problem
     finally:
         if way == "place":
-            sys.stdout.write("\r\x1b[2K" + words + "\n")
+            sys.stdout.write(redraw_start(count.length if count else len(words)) + words + "\n")
             sys.stdout.flush()
     if refused is not None:
         first, *rest = str(refused).splitlines() or [""]

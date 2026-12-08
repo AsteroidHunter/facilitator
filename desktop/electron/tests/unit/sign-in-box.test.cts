@@ -277,6 +277,26 @@ test("the plain line and the line with a count take each other's place, whicheve
   assert.deepEqual(w.screen(), [PYTHON, "\u2826 Downloading Facilitator's copy of Claude", "Code: 2 of 188 MB"]);
 });
 
+test("a line that ends with a space has its last word shown at once, only the space held back; without the space the word waits for its moment", async () => {
+  // the spinner draws its line again every moment, and a word held for a moment is a word missing from the line in the frames painted then
+  const count = `${DOWNLOADING}: 45 of 188 MB`;
+  const held = wrapperOf(80);
+  held.feed(frameOf(0, count));
+  assert.doesNotMatch(held.text(), /MB/, "the word at the end of a write waits to see whether more of it follows");
+  const shown = wrapperOf(80);
+  shown.feed(frameOf(0, count) + " ");
+  assert.match(shown.text(), /45 of 188 MB/, "the word before the space is already on the screen");
+  assert.deepEqual(shown.screen(), [`\u280b ${count}`]);
+  await MOMENT();
+  assert.deepEqual(shown.screen(), [`\u280b ${count}`], "the space shows nothing");
+  assert.deepEqual(held.screen(), [`\u280b ${count}`]);
+  // drawn again as the spinner does, each frame with its space: the word is on the screen at every one of them
+  for (let n = 1; n < 25; n++) {
+    shown.feed(frameOf(n, count) + " ");
+    assert.match(shown.screen().at(-1) ?? "", /45 of 188 MB$/, `frame ${n}`);
+  }
+});
+
 test("a wrapped line that ends with a line end is not pulled up by the carriage return before it", async () => {
   const w = wrapperOf(30);
   w.feed("Facilitator works with a paid Claude plan or a ChatGPT plan.\r\nnext line\r\n");

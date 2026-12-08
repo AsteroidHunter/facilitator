@@ -6601,6 +6601,19 @@ def cmd_update_steps(args):
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
+def redraw_start(length):
+    """What a line drawn again in place begins with: a carriage return and the line erased. On
+    Windows the console keeps its own screen and puts a line wider than it is on more rows, of
+    which the erase takes only the last one, so there the cursor first goes up the rows the
+    last drawing (length characters) took at the console's width and everything below is erased."""
+    if sys.platform == "win32":
+        columns = shutil.get_terminal_size().columns
+        up = (length - 1) // columns if length > 0 and columns > 0 else 0
+        if up:
+            return "\r\033[%dA\033[J" % up
+    return "\r\033[2K"
+
+
 class Spinner:
     """One line, a frame and a label, redrawn in place until stop, which clears
     the whole line. Only on a terminal: elsewhere it prints the plain line once, so
@@ -6610,6 +6623,7 @@ class Spinner:
     def __init__(self, label):
         self.label = label
         self.first = label
+        self.length = 0     # the characters drawn on the line now
         self.live = sys.stdout.isatty()
         self.done = threading.Event()
         self.thread = None
@@ -6626,7 +6640,14 @@ class Spinner:
         self.label = label
 
     def draw(self, n):
-        sys.stdout.write("\r\033[2K" + SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label)
+        line = SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label
+        if in_app_box():
+            # the app's setup window holds the last word of what it is written for a moment, to see whether
+            # more of it follows, which has that word gone from the line for a frame or two of each redraw;
+            # with a space after it the word is shown at once (a Terminal has no such hold and keeps its columns)
+            line += " "
+        sys.stdout.write(redraw_start(self.length) + line)
+        self.length = len(line)
         sys.stdout.flush()
 
     def run(self):
@@ -6639,7 +6660,7 @@ class Spinner:
         if self.live:
             self.done.set()
             self.thread.join()
-            sys.stdout.write("\r\033[2K")
+            sys.stdout.write(redraw_start(self.length))
             sys.stdout.flush()
             self.live = False
 

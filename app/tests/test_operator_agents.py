@@ -68,10 +68,13 @@ would.
 import contextlib
 import fcntl
 import hashlib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
 import plistlib
+import re
 import shutil
 import socket
 import ssl
@@ -1184,16 +1187,29 @@ class DownloadCount(Scratch):
         self.assertEqual(self.download(out), 0)
         self.assertEqual(out.getvalue(), "Facilitator's copy of Claude Code is ready.\n")
 
-    def test_the_words_are_whole_megabytes_with_a_size_never_below_one_and_a_count_never_past_it(self):
+    def test_the_words_are_whole_megabytes_with_a_size_never_below_one(self):
         count = agent_operator.Count(self.WORDS, 3000, "lines")
         self.assertEqual(count.text(0), self.WORDS + ": 0 of 1 MB")
         self.assertEqual(count.text(3000), self.WORDS + ": 1 of 1 MB")
         count = agent_operator.Count(self.WORDS, 187600000, "lines")
         self.assertEqual(count.text(187599999), self.WORDS + ": 187 of 188 MB")
         self.assertEqual(count.text(187600000), self.WORDS + ": 188 of 188 MB")
-        self.assertEqual(count.text(250000000), self.WORDS + ": 188 of 188 MB")
         count = agent_operator.Count(self.WORDS, 187400000, "lines")
         self.assertEqual(count.text(187400000), self.WORDS + ": 187 of 187 MB")
+
+    def test_a_copy_bigger_than_its_size_said_has_the_size_grow_with_the_count(self):
+        # as the board's own tracker does (agents.Downloads.moved): more than it said is as much as it brought
+        count = agent_operator.Count(self.WORDS, 100000000, "lines")
+        self.assertEqual(count.text(99999999), self.WORDS + ": 99 of 100 MB")
+        self.assertEqual(count.text(100000000), self.WORDS + ": 100 of 100 MB")
+        self.assertEqual(count.text(100999999), self.WORDS + ": 100 of 100 MB")
+        self.assertEqual(count.text(101000000), self.WORDS + ": 101 of 101 MB")
+        self.assertEqual(count.text(144500000), self.WORDS + ": 144 of 144 MB")
+        self.assertEqual(count.text(188300000), self.WORDS + ": 188 of 188 MB")
+        # the size does not shrink again when the copy starts over from fewer bytes
+        self.assertEqual(count.text(40000000), self.WORDS + ": 40 of 188 MB")
+        count = agent_operator.Count(self.WORDS, 187600000, "lines")
+        self.assertEqual(count.text(250000000), self.WORDS + ": 250 of 250 MB")
 
     def test_a_reader_that_has_gone_never_stops_the_download(self):
         count = agent_operator.Count(self.WORDS, 188000000, "lines")
@@ -1201,6 +1217,193 @@ class DownloadCount(Scratch):
             count.moved(1000000)
             count.moved(2000000)
         self.assertEqual(count.shown, self.WORDS + ": 2 of 188 MB")
+
+
+class Screen:
+    """A plain terminal screen of `columns` cells, as a console keeps one: a line that is full goes on to the
+    next row when the next character comes, and the codes a line drawn again in place uses are read: carriage
+    return, new line, cursor up (ESC [ n A), erase the line (ESC [ 2 K) and erase from the cursor down (ESC [ J)."""
+
+    def __init__(self, columns):
+        self.columns = columns
+        self.rows = [[" "] * columns]
+        self.row = self.col = 0
+        self.waiting = False
+
+    def row_at(self, index):
+        while len(self.rows) <= index:
+            self.rows.append([" "] * self.columns)
+
+    def write(self, text):
+        i = 0
+        while i < len(text):
+            char = text[i]
+            code = re.match(r"\x1b\[(\d*)([AJK])", text[i:]) if char == "\x1b" else None
+            if code:
+                number, letter = code.group(1), code.group(2)
+                if letter == "A":
+                    self.row, self.waiting = max(0, self.row - int(number or 1)), False
+                elif letter == "J":
+                    self.rows[self.row][self.col:] = [" "] * (self.columns - self.col)
+                    del self.rows[self.row + 1:]
+                elif number == "2":
+                    self.rows[self.row] = [" "] * self.columns
+                i += len(code.group(0))
+                continue
+            i += 1
+            if char == "\r":
+                self.col, self.waiting = 0, False
+            elif char == "\n":
+                self.row += 1
+                self.row_at(self.row)
+                self.col, self.waiting = 0, False
+            else:
+                if self.waiting:
+                    self.row += 1
+                    self.row_at(self.row)
+                    self.col, self.waiting = 0, False
+                self.rows[self.row][self.col] = char
+                if self.col == self.columns - 1:
+                    self.waiting = True
+                else:
+                    self.col += 1
+
+    def lines(self):
+        """The rows that hold anything, as text."""
+        return ["".join(row).rstrip() for row in self.rows if "".join(row).strip()]
+
+
+class OnScreen(io.StringIO):
+    """A standard output that says it is a terminal and writes to a Screen, keeping the most rows it held at once."""
+
+    def __init__(self, columns):
+        super().__init__()
+        self.screen = Screen(columns)
+        self.most = 0
+
+    def isatty(self):
+        return True
+
+    def write(self, text):
+        self.screen.write(text)
+        self.most = max(self.most, len(self.screen.lines()))
+        return super().write(text)
+
+
+class WindowsSys:
+    """The sys of a program's own module with the platform said to be Windows, whose console is as wide as columns:
+    the libraries (ssl, subprocess) keep their own sys, and the Screen stands for the console."""
+
+    def __getattr__(self, name):
+        return "win32" if name == "platform" else getattr(sys, name)
+
+
+def on_windows(module, columns):
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(module, "sys", WindowsSys()))
+    stack.enter_context(mock.patch.object(shutil, "get_terminal_size", return_value=os.terminal_size((columns, 24))))
+    return stack
+
+
+class RedrawOnWindows(Scratch):
+    """A line drawn again in place (the count under a copy's "Downloading X" line, the setup spinner) on a
+    console that puts a line wider than itself on more rows, as Windows' does: the redraw goes up those
+    rows first and clears below, so none of them is left behind. On the Mac the redraw is the
+    carriage return and the erased line it always was."""
+
+    WORDS = "Downloading Facilitator's copy of Claude Code"
+
+    def setUp(self):
+        super().setUp()
+        self.install_control(bytes=[1000, 999999, 1000000, 45000000, 45500000, 120000000, 188300000])
+        self.entry = {"node": 22, "package": str(self.package), "program": PROGRAM, "label": "Claude Code"}
+        patch = mock.patch.object(agents, "download_size", return_value=188300000)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.environ = mock.patch.dict(os.environ)
+        self.environ.start()
+        self.addCleanup(self.environ.stop)
+        os.environ.pop("FACILITATOR_DOWNLOAD_LINES", None)
+
+    def test_the_redraw_goes_up_the_rows_the_last_drawing_took_on_windows_and_is_the_erased_line_on_the_mac(self):
+        with on_windows(agent_operator, 51):
+            self.assertEqual(agent_operator.redraw_start(0), "\r\x1b[2K")
+            self.assertEqual(agent_operator.redraw_start(51), "\r\x1b[2K")        # the cursor waits at the last cell
+            self.assertEqual(agent_operator.redraw_start(52), "\r\x1b[1A\x1b[J")
+            self.assertEqual(agent_operator.redraw_start(59), "\r\x1b[1A\x1b[J")
+            self.assertEqual(agent_operator.redraw_start(102), "\r\x1b[1A\x1b[J")
+            self.assertEqual(agent_operator.redraw_start(103), "\r\x1b[2A\x1b[J")
+        self.assertNotEqual(sys.platform, "win32")
+        self.assertEqual(agent_operator.redraw_start(59), "\r\x1b[2K")
+        self.assertEqual(agent_operator.redraw_start(500), "\r\x1b[2K")
+
+    def test_a_count_wider_than_the_console_never_leaves_a_row_behind(self):
+        for columns in (20, 40, 51, 58, 59, 60, 100):
+            shutil.rmtree(self.operator)        # a copy that is there already is no download
+            self.operator.mkdir()
+            with self.subTest(columns=columns), on_windows(agent_operator, columns):
+                out = OnScreen(columns)
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(agent_operator.download_copy("claude", self.entry, self.operator), 0)
+                widest = len(self.WORDS + ": 188 of 188 MB")
+                self.assertEqual(out.most, max(-(-widest // columns), -(-len("Facilitator's copy of Claude Code is ready.") // columns)
+                                               + -(-len(self.WORDS) // columns)))
+                self.assertEqual("".join(out.screen.lines()).replace(" ", ""),
+                                 (self.WORDS + "Facilitator's copy of Claude Code is ready.").replace(" ", ""))
+
+    def test_on_the_mac_the_same_count_is_drawn_as_it_was_with_the_erased_line(self):
+        out = OnScreen(51)
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(agent_operator.download_copy("claude", self.entry, self.operator), 0)
+        self.assertIn("\r\x1b[2K" + self.WORDS + ": 45 of 188 MB", out.getvalue())
+        self.assertNotIn("A\x1b[J", out.getvalue())
+
+    def load_cli(self):
+        os.environ["FACILITATOR_LOG_DIR"] = str(self.dir / "logs")
+        loader = importlib.machinery.SourceFileLoader("cli_under_test", str(HERE.parent / "facilitator"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        return module
+
+    def spin(self, cli, out, labels):
+        """A spinner drawing each label once, as its thread would, then stopped."""
+        with contextlib.redirect_stdout(out):
+            spinner = cli.Spinner(labels[0])
+            for n, label in enumerate(labels):
+                spinner.relabel(label)
+                spinner.draw(n)
+            spinner.thread = threading.Thread(target=lambda: None)
+            spinner.thread.start()
+            spinner.stop()
+
+    def test_the_spinner_line_never_leaves_a_row_behind_on_windows(self):
+        cli = self.load_cli()
+        labels = [self.WORDS + ": %d of 188 MB" % megabytes for megabytes in (0, 1, 9, 10, 45, 99, 100, 188)]
+        for columns in (20, 40, 51, 61, 62, 100):
+            for in_app in (False, True):
+                with self.subTest(columns=columns, in_app=in_app), on_windows(cli, columns), mock.patch.dict(os.environ):
+                    os.environ.pop("FACILITATOR_INSTALL_FROM_APP", None)
+                    if in_app:
+                        os.environ["FACILITATOR_INSTALL_FROM_APP"] = "1"
+                    out = OnScreen(columns)
+                    self.spin(cli, out, labels)
+                    widest = len("⠋ " + labels[-1])       # the space after it shows nothing
+                    self.assertEqual(out.most, -(-widest // columns))
+                    self.assertEqual(out.screen.lines(), [])
+
+    def test_on_the_mac_the_spinner_line_is_drawn_as_it_was_and_the_app_gets_a_space_after_it(self):
+        cli = self.load_cli()
+        label = self.WORDS + ": 45 of 188 MB"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("FACILITATOR_INSTALL_FROM_APP", None)
+            out = OnScreen(80)
+            self.spin(cli, out, [label])
+            self.assertEqual(out.getvalue(), "\r\x1b[2K\u280b " + label + "\r\x1b[2K")
+            os.environ["FACILITATOR_INSTALL_FROM_APP"] = "1"
+            out = OnScreen(80)
+            self.spin(cli, out, [label])
+            self.assertEqual(out.getvalue(), "\r\x1b[2K\u280b " + label + " \r\x1b[2K")
 
 
 class SignInCommand(Scratch):
