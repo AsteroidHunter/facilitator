@@ -46,7 +46,8 @@ function element(id: string): PhoneHomeDrawerElement {
 
 function fixture() {
   const nodes = Object.fromEntries(["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc",
-    "tikbtn", "tikadd", "setbtn", "homeico", "cards", "tiksheet"].map(id => [id, element(id)]));
+    "tikbtn", "tikadd", "setbtn", "homeico", "cards", "tiksheet",
+    "searchshade", "searchpanel", "searchq", "searchlist", "srchbtn"].map(id => [id, element(id)]));
   nodes.tickets.dataset.side = "left";
   nodes.settings.dataset.side = "right";
   nodes.tiksheet.querySelector = () => element("section");
@@ -81,6 +82,9 @@ function fixture() {
     TICKET_VIEWS: ["todo", "docked", "deferred", "done"],
     stepCard: () => calls.push("step-card"), browse: () => calls.push("browse"), chooseShown: () => calls.push("choose"),
     responseScrollKey: () => calls.push("scroll-key"), listenResponseScroll() {},
+    // the search block that follows the keyboard handlers (cardSearchBar is card-logic.js'; nothing here opens it)
+    cardSearchBar: () => ({ open() {}, close() {}, isOpen: () => false }), pinMenuShut() {}, openCardLink() {},
+    MutationObserver: class { observe() {} },
   } satisfies PhonePageVmSandbox);
   vm.runInContext(LOGIC.slice(0, LOGIC.indexOf("// the two standing boxes")), context);
   vm.runInContext(LOGIC.match(/function responseScrollChord\(e\)\{[\s\S]*?\n\}/)![0], context);

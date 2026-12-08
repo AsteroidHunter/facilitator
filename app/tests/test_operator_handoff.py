@@ -1435,9 +1435,12 @@ class Handoff(unittest.TestCase):
         mine, lane, calls = self.due_and_idle("moment-log-call", FAKE_ACP_BACKGROUND="1")
         card = self.say(lane, "Build", "open a call")
         self.assertTrue(self.reply_of(card))
-        # the turn's end: a line said while the turn was still open names it, and is not this one
+        # the turn's end: a line said while the turn was still open names it, and is not this one, nor
+        # is one said while the turn's hand-over was still being finished (_open_hands, _kept), which
+        # a listen call may look in on as the reply lands: what blocks then changes once more
         held = lambda: [n for n in list(mine.notes)
-                        if "found no safe moment" in n and "open_calls" in n and "turns_open" not in n]
+                        if "found no safe moment" in n and "open_calls" in n
+                        and not any(word in n for word in ("turns_open", "_open_hands", "_kept"))]
         self.assertTrue(until(held, 15), mine.notes)
         said = len([n for n in list(mine.notes) if "found no safe moment" in n])
         time.sleep(2.5)         # more listen calls look, with nothing changed
@@ -1464,8 +1467,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.reply_of(card))
         pid = self.logged("spawned")[0]
         self.addCleanup(self.end_process, pid)
-        # the turn's end: a line said while the turn was still open names it, and is not this one
-        held = lambda: [n for n in list(mine.notes) if "found no safe moment" in n and "turns_open" not in n]
+        # the turn's end: a line said while the turn was still open names it, and is not this one, nor is
+        # one said while the turn's hand-over was still being finished (_open_hands, _kept)
+        held = lambda: [n for n in list(mine.notes) if "found no safe moment" in n
+                        and not any(word in n for word in ("turns_open", "_open_hands", "_kept"))]
         self.assertTrue(until(held, 15), mine.notes)
         [line] = held()
         self.assertIn("new_processes = 1: [pid %d, started " % pid, line)
