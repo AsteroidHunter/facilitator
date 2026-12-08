@@ -63,12 +63,15 @@ interface CardPictureView {
 // view's parts): its bar and the bar's two buttons, the picture it shows alone, and
 // the buttons that ride on that picture's top right corner (its save button); and the
 // page's cast for it, which draws its outline on the way (a filter on the cast round a
-// copy of the box, its one child), none where the page has none
+// copy of the box, its one child), none where the page has none (the phone's); or its
+// cut instead, the four boxes round it that cut it on the way, the outermost first,
+// the outermost drawing its outline (the board's)
 interface BoxParts {
   moves: HTMLElement[];
   picture: HTMLImageElement | null;
   rides: HTMLElement[];
   cast?: HTMLElement | null;
+  cut?: HTMLElement[] | null;
   // the cover that draws the box's strength on the way, where the box is whole (boxGlide): the
   // Mac's, none on the phone
   veil?: HTMLElement | null;
