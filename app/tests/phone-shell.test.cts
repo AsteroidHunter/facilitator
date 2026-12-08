@@ -120,14 +120,15 @@ function shellShape() {
   const pane = document.getElementById("pane")!.getBoundingClientRect();
   const ta = document.querySelector("article.box.sel textarea")!.getBoundingClientRect();
   const view = document.querySelector("article.box.sel .replyview")!;
-  const page = document.getElementById("page")!;
+  const paneEl = document.getElementById("pane")!;
   const body = document.body;
   return {
     foot: pane.bottom - vvTop, rowBottom: ta.bottom - vvTop,
     kb: body.classList.contains("kb"), obstructed: body.classList.contains("obstructed"),
     lifting: body.classList.contains("lifting"),
-    kbInset: page.style.getPropertyValue("--kb-inset"),
-    kbLift: getComputedStyle(page).getPropertyValue("--kb-lift").trim(),
+    // the keyboard's values are the card pane's own (m.html): the page holds the card list too
+    kbInset: paneEl.style.getPropertyValue("--kb-inset"),
+    kbLift: getComputedStyle(paneEl).getPropertyValue("--kb-lift").trim(),
     // the room the card keeps under its own foot for the keyboard, which is the
     // whole of the lift now
     paneRoom: getComputedStyle(document.getElementById("pane")!).marginBottom,
@@ -277,7 +278,7 @@ test("the card keeps the keyboard's room under its own foot, and nothing above i
   // clock, so its foot and the typing row come up and its top edge does not
   assert.match(sheet, /main\{[^}]*margin-bottom:calc\(0px - var\(--kb-lift, 0px\)\)/,
     "the card's foot does not keep the lift as its own room");
-  assert.match(sheet, /main\{[^}]*transition:margin-bottom var\(--kb-anim\)/,
+  assert.match(sheet, /main\{[^}]*transition:margin-bottom var\(--kb-foot-anim\)/,
     "the card's foot is not on the keyboard clock");
   assert.doesNotMatch(sheet, /main\{[^}]*transform:\s*translateY\(var\(--kb-lift/,
     "the whole card still rides the keyboard's lift");
@@ -381,7 +382,7 @@ test("the close never carries the card below where it rests", async () => {
   const lift = () => page.evaluate(() => {
     const room = parseFloat(getComputedStyle(document.getElementById("pane")!).marginBottom) || 0;
     return {
-      declared: getComputedStyle(document.getElementById("page")!).getPropertyValue("--kb-lift").trim(),
+      declared: getComputedStyle(document.getElementById("pane")!).getPropertyValue("--kb-lift").trim(),
       moved: -Math.round(room),
       lifting: document.body.classList.contains("lifting"),
     };

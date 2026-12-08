@@ -123,13 +123,14 @@ for (const size of [{ width: 375, height: 812 }, { width: 390, height: 844 }]) {
       const results = await tab.evaluate(() => [...document.querySelectorAll("#searchlist .stitle")].map(t => t.textContent));
       assert.ok(results.length >= 3 && results.some(t => /Gutters/.test(t || "")), JSON.stringify(results));
       assert.equal(await tab.evaluate(() => document.querySelectorAll("#searchlist .srow.hot").length), 1, "the first card is picked");
-      // the room the on-screen keyboard leaves: the panel's room is --vvh less its top less 48
-      await tab.evaluate(() => document.documentElement.style.setProperty("--vvh", "476px"));
+      // the room the on-screen keyboard leaves: the panel's room is --vvh less its top less 48. the page
+      // writes the visual viewport's height on the panel itself, not on the root (the root holds the card list)
+      await tab.evaluate(() => document.getElementById("searchpanel")!.style.setProperty("--vvh", "476px"));
       await settled(200);
       const cut = await look(tab);
       assert.ok(Math.abs(parseFloat(cut.maxHeight) - (476 - cut.top - 48)) < 0.6, cut.maxHeight);
       assert.ok(cut.bottom <= 476 - 48 + 0.6, "the panel ends " + (476 - cut.bottom) + " above the keyboard");
-      await tab.evaluate(() => document.documentElement.style.removeProperty("--vvh"));
+      await tab.evaluate(() => document.getElementById("searchpanel")!.style.removeProperty("--vvh"));
       // Enter opens the picked card as a link to it opens it
       const picked = await tab.evaluate(() => {
         const row = document.querySelector<HTMLElement>("#searchlist .srow.hot")!;
