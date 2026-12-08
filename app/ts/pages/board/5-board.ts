@@ -3030,7 +3030,9 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
                   tray, trayItems: [], trayHold: null };
     const sentCard = els[b.id];
     sentCard.sentRoom = () => sentRoom(sentCard);
+    // the files of the card's row taken down while this page was open (trayDrop), then
     // the words and files left unsent on this card before a reload or a close
+    trayUnpark(sentCard, b.id);
     draftRestore(sentCard, b.id);
     syncOmniCard(els[b.id], b);
     paintSectionChips(els[b.id], b);
@@ -3276,13 +3278,15 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
   const twin = els[real];
   if (twin && twin !== els[stand]){
     twin.field?.detach();
     dropAnswered(twin, null);
     twin.sentRoom = null;
     dropSent(twin);
+    trayCarry(twin, els[stand]);
     trayDrop(twin);
     twin.box.remove(); twin.toc!.remove();
     delete els[real];
@@ -3294,6 +3298,7 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   const el = els[stand];
   els[real] = el; delete els[stand];
   el.box.id = "box-" + real;
+  if (el.trayItems!.length) el.trayCard = real;   // a send held for its files goes to the board's card
   const num = el.toc!.querySelector(".tnum");
   if (num) num.textContent = real;
   if (selectedId === stand){ selectedId = real; localStorage.setItem("selbox", real); }
@@ -3872,7 +3877,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       dropAnswered(els[id], null);
       els[id].sentRoom = null;
       dropSent(els[id]);
-      // an upload for a card that is gone has nowhere to land
+      // its uploads are let go, and its files wait for the card's next row (trayDrop)
       trayDrop(els[id]);
       els[id].box.remove(); els[id].toc!.remove(); delete els[id];
     }

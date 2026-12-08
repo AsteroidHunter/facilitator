@@ -812,9 +812,11 @@ function makeBox(b: PhoneBox){
   card.replyTop = 0;
   replyview.addEventListener("scroll", () => { card.replyTop = replyview.scrollTop; }, { passive: true });
   if (kept && kept.top) card.scrollDue = { raw: kept.raw, top: kept.top };
+  // the files of the card's row taken down while this page was open (trayDrop), then
   // the words and files left unsent on this card before a reload or a close,
   // the shelf's words first. inside the Mac the board hands its drafts over
   // itself (mac-phone-view.js), so the store is not read there
+  trayUnpark(card, b.id);
   if (!macHost) draftRestore(card, b.id);
   syncOmniCard(els[b.id], b);
   paintSectionChips(els[b.id], b);
@@ -945,7 +947,7 @@ function dropCard(id: string, gone?: boolean){
   dropAnswered(el, null);
   el.sentRoom = null;
   dropSent(el);
-  // an upload for a card that is gone has nowhere to land
+  // its uploads are let go, and its files wait for the card's next row (trayDrop)
   trayDrop(el);
   if (arrivedCard === el) arrivedCard = null;
   editorsWorn.delete(id);
@@ -1843,8 +1845,12 @@ function landStand(op: PhoneOp, rec: PhoneBox, result: OpResult){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
-  if (els[real] && els[real] !== els[stand]) dropCard(real, true);
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
+  if (els[real] && els[real] !== els[stand]){
+    if (els[stand]) trayCarry(els[real], els[stand]);
+    dropCard(real, true);
+  }
   if (lastState) lastState.boxes = lastState.boxes.filter(b => b === rec || b.id !== real);
   Object.assign(rec, result.card || {}, { id: real });
   delete rec.standIn;
@@ -1854,6 +1860,7 @@ function landStand(op: PhoneOp, rec: PhoneBox, result: OpResult){
     els[real] = el; delete els[stand];
     el.box.id = "box-" + real;
     if (editorsWorn.delete(stand)) editorsWorn.add(real);
+    if (el.trayItems.length) el.trayCard = real;   // a send held for its files goes to the board's card
   }
   for (const pane of document.querySelectorAll(".tikpane")){
     const kept = phonePanes.get(pane), part = kept?.rows.get(stand);

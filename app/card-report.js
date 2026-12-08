@@ -95,12 +95,99 @@
   // where a thrown error came from, out of its own stack: without this every
   // render failure would carry no place at all and they would all dedupe into
   // one report saying nothing about where they happened
+  // the first line of the stack that names a file: Chrome's stack opens with the message and
+  // Safari's with the first place, and a place inside the browser's own code names none. this
+  // file's own catch (catchEntries) is no place an error comes from
   function frameOf(error) {
-    const at = String((error && error.stack) || "").split("\n")[1] || "";
-    const found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+    let found = null;
+    const lines = String((error && error.stack) || "").split("\n");
+    if (error && error.message && lines[0].includes(String(error.message))) lines.shift();
+    for (const at of lines.slice(0, 12)) {
+      found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+      if (found && /\/card-report\.js$/.test(found[1].split("?")[0])) found = null;
+      if (found) break;
+    }
     return found
       ? { file: found[1], line: Number(found[2]), col: Number(found[3]) }
       : { file: "", line: 0, col: 0 };
+  }
+
+  // a bare "Script error.", with no words, no file and no line, is what the browser tells the
+  // page's error listener of a throw from code it counts as another site's. on the phone that is
+  // never the page's own code: Mobile Safari tells the page's own errors in full, whether or not
+  // the phone's worker served the file, so a bare one is code the page did not load itself, put
+  // into the page from outside it. the phone runs the listeners added once the reporter has
+  // started, its timers and its frames inside a catch that writes such a throw down with its
+  // words, file and line and what ran it, and throws it on unchanged. that is the one place it
+  // is named: a throw from outside in a listener added before the reporter started, a handler
+  // set as a property (onmessage, onload), an observer's callback, a microtask, or code running
+  // in a world of its own still comes as a bare "Script error.". a throw written down here
+  // reaches the error listener again from this file, the page's own, with the thrown value
+  // itself, and is not written twice (caughtBefore): an object is kept in caughtErrors, and
+  // a value that is no object, which no such set can hold, waits in caughtValue for its one
+  // error event
+  const caughtErrors = new WeakSet();
+  let caughtValue = null;
+  function caughtBefore(error) {
+    if (error && typeof error === "object") return caughtErrors.has(error);
+    if (!caughtValue || !Object.is(caughtValue.value, error)) return false;
+    caughtValue = null;
+    return true;
+  }
+  function caught(error, entry) {
+    try {
+      if (error && typeof error === "object") {
+        if (caughtErrors.has(error)) return;
+        caughtErrors.add(error);
+      } else caughtValue = { value: error };
+      const thrown = error;
+      const where = frameOf(thrown);
+      add("error", { message: (thrown && thrown.message) || String(error == null ? "a throw with nothing in it" : error),
+                     file: where.file, line: where.line, col: where.col, doing: doing + " in " + entry });
+    } catch (_) {}
+  }
+  function catchEntries() {
+    const wrapped = new WeakMap();
+    function guarded(fn, entry) {
+      let run = wrapped.get(fn);
+      if (!run) {
+        run = function (...args) {
+          try { return fn.apply(this, args); }
+          catch (error) { caught(error, entry(args)); throw error; }
+        };
+        wrapped.set(fn, run);
+      }
+      return run;
+    }
+    const listener = (args) => cut((args[0])?.type || "an event").slice(0, 30) + " handler";
+    const target = EventTarget.prototype, addOne = target.addEventListener, removeOne = target.removeEventListener;
+    target.addEventListener = function (type, handler,
+                                        options) {
+      if (typeof handler !== "function") return addOne.call(this, type, handler, options);
+      // a handler added before this ran, and added again now, stays one handler
+      removeOne.call(this, type, handler, options);
+      return addOne.call(this, type, guarded(handler, listener), options);
+    };
+    target.removeEventListener = function (type, handler,
+                                           options) {
+      const run = typeof handler === "function" ? wrapped.get(handler) : null;
+      if (run) removeOne.call(this, type, run, options);
+      return removeOne.call(this, type, handler, options);
+    };
+    const timer = (name) => {
+      const real = window[name];
+      window[name] = function (handler, ms, ...rest) {
+        return real.call(window, typeof handler === "function" ? guarded(handler, () => "a timer") : handler, ms, ...rest);
+      };
+    };
+    timer("setTimeout");
+    timer("setInterval");
+    const frame = window.requestAnimationFrame;
+    if (typeof frame === "function") {
+      window.requestAnimationFrame = function (handler) {
+        return frame.call(window, guarded(handler, () => "a frame"));
+      };
+    }
   }
 
   // one report, or one more count on a report already held: two throws from the
@@ -239,12 +326,18 @@
     watchFetch();
     watchFreeze();
     addEventListener("error", function (event) {
+      if (!event) return;
+      // written down already, with its real words and place, where it was caught (catchEntries)
+      if (caughtBefore(event.error)) return;
       // a picture or a script that failed to load fires this too, carrying no
       // message at all; that is not a page error and there is nothing to say
-      if (!event || !event.message) return;
+      if (!event.message) return;
       add("error", { message: event.message, file: event.filename,
-                     line: event.lineno, col: event.colno });
+                     line: event.lineno, col: event.colno, doing: doing });
     });
+    if (name === "phone") {
+      try { catchEntries(); } catch (_) {}
+    }
     addEventListener("unhandledrejection", function (event) {
       const why = event && event.reason;
       const where = frameOf(why);
