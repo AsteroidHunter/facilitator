@@ -269,7 +269,8 @@ interface TrailWatch {
 
 // a magic box's move being timed for its stall line (watchMove): what it is (open or
 // close) and how it moves (words or glides), when it started, its last frame's time
-// and how far it had got then, each stall (two frames more than STALL apart, and how
+// (before its first, when the tap, timer or frame that began it began) and how far it
+// had got then, each stall (two frames more than STALL apart, and how
 // far the box had got), the long frames and tasks the browser named while it moved
 // and the observers that took them, the page's own work meanwhile, and whether its
 // line is done

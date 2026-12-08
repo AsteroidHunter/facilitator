@@ -205,6 +205,47 @@ test("on the phone the tap that starts a move and runs long is named, not the re
   assert.match(words, PLAIN);
 });
 
+test("on the iPhone a tap whose own work holds the move's first frame is a stall, timed from the tap", async () => {
+  // Dec 8, the phone page on the iPhone simulator: 23 of 24 closes began 33 to 68 ms after
+  // the frame before the tap, the tap's own layout running before the move began, and no
+  // line was written for any. WebKit gives a frame its time as it is drawn, so the move's first
+  // frame came after the tap's work and the frames from there on were all on time
+  const f = fixture("phone", []);
+  const m = move();
+  f.pass(2);
+  // the close: the box fitted back into the drawer (a long forced layout), then its move begun
+  f.context.setTimeout(function closeTap() { f.pass(45); f.context.watchMove(m, "close", "words"); }, 0);
+  f.timers();
+  // the first frame, timed as it is drawn, after the tap's work; then the move on time
+  f.pass(5); f.frame();
+  for (let i = 0; i < 18; i++) { f.pass(16.7); m.at((i + 1) / 18); f.frame(); }
+  m.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].late, 50);
+  const words = lines[0].message;
+  assert.match(words, /^the magic box stood still 50 ms on its way close \(words, 0 percent of the way\)/);
+  assert.match(words, /this browser names no long frames/);
+  assert.match(words, /the page: closeTap \(a timer\) ran 45 ms at 0 ms/);
+  assert.match(words, PLAIN);
+  // a move begun outside any tap, timer or frame of the page is timed from where it begun,
+  // and a first frame on time is no stall
+  const calm = move();
+  f.context.watchMove(calm, "open", "words");
+  f.pass(12); f.frame();
+  for (let i = 0; i < 18; i++) { f.pass(16.7); f.frame(); }
+  calm.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+  // a tap whose work is quick and whose first frame comes on time is no stall either
+  const quick = move();
+  f.context.setTimeout(function openTap() { f.pass(4); f.context.watchMove(quick, "open", "words"); }, 0);
+  f.timers();
+  f.pass(12); f.frame();
+  for (let i = 0; i < 18; i++) { f.pass(16.7); f.frame(); }
+  quick.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+});
+
 test("a script whose name or address holds characters the file would refuse is written in plain words", async () => {
   const f = fixture();
   const m = move();

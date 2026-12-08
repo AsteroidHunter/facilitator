@@ -37,6 +37,7 @@
   let noticeBusy = false;          // one notification request at a time
   let plainFetch: typeof fetch | null = null;           // the page's fetch as it was before the reporter wrapped it
   let moving: BoxMoveWatch | null = null;   // the magic box's move being timed now (watchMove)
+  let entered = 0;                 // when the phone's outermost timer, frame or handler running now began (catchEntries), 0 when none runs
   let stalls = 0;                  // stall lines this page load has sent
 
   function cut(text: unknown) {
@@ -161,10 +162,14 @@
           // timed for a magic box's stall line (watchMove), kept when a box
           // moves as it starts or as it ends: the tap that starts a move runs
           // before there is one, and its own work holds the move's first frame
-          const at = performance.now(), was = moving;
+          const at = performance.now(), was = moving, outer = !entered;
+          if (outer) entered = at;
           try { return fn.apply(this, args); }
           catch (error) { caught(error, entry(args)); throw error; }
-          finally { if (moving || was) ranLong(moving || was!, fn.name, entry(args), at); }
+          finally {
+            if (outer) entered = 0;
+            if (moving || was) ranLong(moving || was!, fn.name, entry(args), at);
+          }
         };
         wrapped.set(fn, run);
       }
@@ -333,8 +338,15 @@
   // long tasks (both Chromium's, over 50 ms; WebKit has neither), and the page's
   // own work in that time, which every browser gives: what the page said it was
   // doing (noteDoing), the requests that came back, and on the phone its timers,
-  // frames and handlers that ran RAN ms or more (catchEntries). A move that never
-  // stalls sends nothing and keeps nothing once it lands. The line is sent at
+  // frames and handlers that ran RAN ms or more (catchEntries). Its first frame
+  // is timed from when the tap, timer or frame that began it began (on the
+  // phone, catchEntries), or else from the call: WebKit gives a frame its time
+  // as it is drawn, so a tap whose own work held the move's first frame left
+  // every frame after it on time: on Dec 8 on the iPhone simulator 23 of 24
+  // closes began 33 to 68 ms after the frame before the tap, and no line was
+  // written for any. Never longer than the screen really went without a frame, since
+  // the last frame drawn came before that tap. A move that never stalls sends
+  // nothing and keeps nothing once it lands. The line is sent at
   // once rather than at page hide, so a stutter just seen is in the file when it
   // is asked about; a page load sends at most STALLS of them.
   //
@@ -373,7 +385,8 @@
     if (!page || !move || !move.finished || typeof requestAnimationFrame !== "function") return;
     // a move turned round mid-way: the one before ends where it stopped
     if (moving) landed(moving);
-    const w: BoxMoveWatch = { what: plain(what), how: plain(how), start: performance.now(), last: 0, share: 0,
+    const start = performance.now();
+    const w: BoxMoveWatch = { what: plain(what), how: plain(how), start: start, last: entered || start, share: 0,
       gaps: [], frames: [], tasks: [], work: [], seen: [], done: false };
     moving = w;
     const kinds = typeof PerformanceObserver === "function" ? PerformanceObserver.supportedEntryTypes || [] : [];
