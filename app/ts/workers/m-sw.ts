@@ -229,12 +229,16 @@ ${pageReload}
   addEventListener("online", () => retry.now());
   // a card from a notification's tap (the worker's TAKE_MS): the screen takes it by standing at the
   // card's address, so its reload into the app opens on that card and the tap leaves no page behind
-  // it. under a page whose own script runs, that script takes it
+  // it. under a page whose own script runs, that script takes it. the worker keeps listing the
+  // screen at the address it was opened with, so the reload the screen makes at the card it has
+  // taken is handed the card again: the screen says no to the card it already stands at, and that
+  // reload loads
   if (typeof tapArrived !== "function" && navigator.serviceWorker)
     navigator.serviceWorker.addEventListener("message", e => {
       const box = e.data && e.data.box, port = e.ports && e.ports[0];
       if (typeof box !== "string" || !port) return;
-      try { history.replaceState(null, "", "/m?box=" + encodeURIComponent(box)); port.postMessage(true); }
+      if (new URLSearchParams(location.search).get("box") === box) { port.postMessage(false); return; }
+      try { history.replaceState(history.state, "", "/m?box=" + encodeURIComponent(box)); port.postMessage(true); }
       catch (error) { port.postMessage(false); }
     });
 </script>`;

@@ -21,6 +21,8 @@ interface FakePage {
   answer?: Answer;
   focused?: boolean;
   visible?: boolean;
+  // a page that answers by running a script (the white screen's own): it is handed the message and the port
+  runs?: (message: { box?: string; tap?: string }, port: MessagePort) => void;
   handed: { message: { box?: string; tap?: string }; port: boolean }[];
 }
 
@@ -44,6 +46,7 @@ async function worker(pages: FakePage[]) {
       if (fake.answer === "throw") throw new Error("client disappeared");
       const port = transfer?.[0];
       if (!port) return;
+      if (fake.runs) { fake.runs(message, port); return; }
       if (fake.answer === "take") port.postMessage(true);
       if (fake.answer === "decline") port.postMessage(false);
     },
@@ -246,12 +249,25 @@ async function downScreenScript() {
   assert.ok(start > 0, "the white screen takes a tap's card");
   return html.slice(start, html.indexOf("</script>", start));
 }
-function runDownScreen(script: string, pageScript: boolean) {
+// the screen as the browser has it: it stands at an address (location), has the entry's state (history.state,
+// which the spare page keeps its mark in), and moves its address with replaceState
+function runDownScreen(script: string, pageScript: boolean, search = "") {
   const listeners: ((event: object) => void)[] = [];
   const addresses: unknown[][] = [];
+  const state = { spare: "board" };
   const context: Record<string, unknown> = {
+    URLSearchParams,
+    location: { search },
     navigator: { serviceWorker: { addEventListener: (type: string, fn: (event: object) => void) => { if (type === "message") listeners.push(fn); } } },
-    history: { replaceState: (...args: unknown[]) => { addresses.push(args); } },
+    history: {
+      state,
+      replaceState: (...args: unknown[]) => {
+        addresses.push(args);
+        // the screen now stands at the new address
+        const address = String(args[2]);
+        (context.location as { search: string }).search = address.slice(address.indexOf("?"));
+      },
+    },
   };
   if (pageScript) context.tapArrived = () => {};
   vm.runInNewContext(script, context);
@@ -260,14 +276,16 @@ function runDownScreen(script: string, pageScript: boolean) {
     for (const fn of listeners) fn({ data, ports: [{ postMessage: (value: unknown) => said.push(value) }] });
     return said;
   };
-  return { listeners, addresses, hand };
+  return { listeners, addresses, hand, state };
 }
 
 test("the white screen takes a tap's card by standing at the card's address", async () => {
   const screen = runDownScreen(await downScreenScript(), false);
   assert.equal(screen.listeners.length, 1);
   assert.deepEqual(screen.hand({ box: "m101", tap: "0a1b2c3d" }), [true]);
-  assert.deepEqual(screen.addresses, [[null, "", "/m?box=m101"]]);
+  // the entry keeps the state it has (the spare page's mark lives in it)
+  assert.deepEqual(screen.addresses, [[screen.state, "", "/m?box=m101"]]);
+  assert.equal(screen.addresses[0][0], screen.state);
   // a message with no card, or no port, is not one
   assert.deepEqual(screen.hand({ kind: "diagnostic" }), []);
   assert.equal(screen.addresses.length, 1);
@@ -276,6 +294,116 @@ test("the white screen takes a tap's card by standing at the card's address", as
 test("the white screen over a page whose own script runs leaves the card to that script", async () => {
   const screen = runDownScreen(await downScreenScript(), true);
   assert.equal(screen.listeners.length, 0);
+});
+
+// the worker lists a page at the address it was opened with, and the white screen has moved its own since
+// (a replaced address does not reach the worker's list), so the reload the screen makes into the app at the
+// card it took is, to the worker, a tap for a card on another page: it is handed to the screen, which must
+// say no to the card it already stands at, or the reload is answered 204 for good and the screen never
+// leaves (Dec 8, review of this branch)
+test("the white screen says no to the card it already stands at, and yes to another", async () => {
+  const screen = runDownScreen(await downScreenScript(), false, "?box=m5");
+  assert.deepEqual(screen.hand({ box: "m5", tap: "0a1b2c3d" }), [false]);
+  assert.deepEqual(screen.addresses, [], "the screen moved to the address it stands at");
+  assert.deepEqual(screen.hand({ box: "m6", tap: "0a1b2c3e" }), [true]);
+  assert.deepEqual(screen.hand({ box: "m6", tap: "0a1b2c3f" }), [false], "the card it has taken is the one it stands at now");
+  assert.equal(screen.addresses.length, 1);
+});
+
+test("a tap's address for a card the white screen took, loaded by the screen's own reload, is let through", async () => {
+  // the screen opened at card m1 and the worker lists it there; a tap for m2 is taken by the screen; its
+  // reload into the app then asks for /m?box=m2
+  const script = await downScreenScript();
+  const screen = runDownScreen(script, false, "?box=m1");
+  const standing = page(BOARD + "?box=m1", "take", {
+    visible: true, focused: true,
+    runs: (message, port) => { port.postMessage(screen.hand(message)[0]); },
+  });
+  const harness = await worker([standing]);
+  const tapped = await harness.navigate("/m?box=m2");
+  assert.equal(tapped?.status, 204, "the tap is taken by the screen");
+  assert.deepEqual(harness.loaded, []);
+  assert.deepEqual(screen.addresses.map(item => item[2]), ["/m?box=m2"]);
+  // the screen's reload, as the browser makes it from the screen's page, goes to the card's address
+  const reload = await harness.navigate("/m?box=m2", "navigate", standing.id);
+  assert.equal(reload?.status, 200, "the screen's own reload was answered as a tap");
+  assert.deepEqual(harness.loaded, ["/m?box=m2"]);
+  assert.equal(standing.handed.length, 2);
+  // and a tap for a third card is taken by the screen again
+  const third = await harness.navigate("/m?box=m3");
+  assert.equal(third?.status, 204);
+  assert.deepEqual(screen.addresses.map(item => item[2]), ["/m?box=m2", "/m?box=m3"]);
+});
+
+// the page's own white screen: a shared file that did not load stops the page's script at the check on
+// lostFiles, before the listener that takes a tap's card, so the page said nothing and the worker, which
+// now holds a tap for a page that says nothing, swallowed the tap: the page mended itself on its old card
+// and the tapped one was never shown. the page's block is read from m.html and run against a page that
+// has not started
+const PAGE_HTML = process.env.PHONE_PAGE_SOURCE || path.resolve(__dirname, "..", "m.html");
+async function pageBrokenBlock() {
+  const html = await readFile(PAGE_HTML, "utf8");
+  const start = html.indexOf("function boardDrawn(){");
+  const end = html.indexOf("// the first board has been drawn after all", start);
+  assert.ok(start > 0 && end > start, "no block for a page that did not start");
+  return html.slice(start, end);
+}
+async function brokenPage(over: Record<string, unknown> = {}) {
+  const listeners: ((event: object) => void)[] = [];
+  const context: Record<string, unknown> = {
+    pageRetry: null, lostFiles: ["/card-logic.js"], downWhy: null,
+    downRetry: () => ({ start() {}, stop() {}, now() {} }),
+    downFace() {}, downScreen() {}, pageReload: () => false,
+    document: { querySelector: () => ({}), addEventListener() {}, hidden: false },
+    addEventListener() {},
+    navigator: { serviceWorker: { addEventListener: (type: string, fn: (event: object) => void) => { if (type === "message") listeners.push(fn); } } },
+    ...over,
+  };
+  vm.createContext(context);
+  vm.runInContext(await pageBrokenBlock(), context);
+  const said: unknown[] = [];
+  return {
+    context, listeners, said,
+    break: () => vm.runInContext("pageBroken()", context),
+    hand: (data: unknown) => { for (const fn of listeners) fn({ data, ports: [{ postMessage: (value: unknown) => said.push(value) }] }); },
+  };
+}
+
+test("a page that did not start says no to a tap's card, so the worker lets the tap's address load", async () => {
+  const broken = await brokenPage();
+  broken.break();
+  assert.equal(broken.listeners.length, 1);
+  broken.hand({ box: "m101", tap: "0a1b2c3d" });
+  assert.deepEqual(broken.said, [false]);
+  // a message that is no card is not answered
+  broken.hand({ kind: "diagnostic-worker" });
+  assert.deepEqual(broken.said, [false]);
+  // the screen is raised again by the next error: the listener is added once
+  broken.break();
+  assert.equal(broken.listeners.length, 1);
+});
+
+test("the page's own listener answers once the board is drawn, or when it is there to answer", async () => {
+  const drawn = await brokenPage();
+  drawn.break();
+  vm.runInContext("var drewBoard = true", drawn.context);
+  drawn.hand({ box: "m101", tap: "0a1b2c3d" });
+  assert.deepEqual(drawn.said, [], "a drawn board is answered by the page's own listener");
+  // a page that has got past its listener's line and has not drawn yet answers for itself
+  const loading = await brokenPage();
+  loading.break();
+  vm.runInContext("var tapListening = true", loading.context);
+  loading.hand({ box: "m101", tap: "0a1b2c3d" });
+  assert.deepEqual(loading.said, [], "the page's listener says yes, and no is not said first");
+});
+
+test("the page's listener is set where the page's script gets to it, and the page's own answer is yes", async () => {
+  const html = await readFile(PAGE_HTML, "utf8");
+  const listener = html.indexOf('tapArrived(e.data.box, e.data.tap, "message");');
+  assert.ok(listener > 0);
+  const after = html.slice(listener, listener + 400);
+  assert.ok(after.indexOf("postMessage(true)") > 0 && after.indexOf("tapListening = true") > after.indexOf("postMessage(true)"),
+    "the flag that says the listener is there is set after the listener is added");
 });
 
 test("of several pages the one in front and in focus is asked first, and the first to take the card ends it", async () => {
