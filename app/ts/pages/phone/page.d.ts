@@ -56,7 +56,7 @@ interface MagicFetch {
 // made for it on the line after it), the card and revision it shows, the last fetch asked, each card's fetch, whether it is drawn, whether
 // it is held to come out once it can, the fetch the cards beside it wait for, the picture
 // on show, and around its expanding: its move on the way, its foot in the drawer, the
-// focus it goes back to and the one the press came from, the shade, its cast and the shade's timer, and
+// focus it goes back to and the one the press came from, the shade, its cut and the shade's timer, and
 // the most it may be tall
 interface PhoneMagicBox {
   el: HTMLElement;

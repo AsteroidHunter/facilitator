@@ -12481,8 +12481,15 @@ function phoneMagicParts() {
 // outline drawn round it by the outermost of the four. a clip eased on the
 // compositor cut it before, which a Chromium (the Mac app's narrow view,
 // Android) drew a frame or more behind the box, so the box was cut short as it
-// opened and its bar and buttons went missing. going back, where it lands is read off its place in the drawer before
-// it is laid out on the whole screen again. the old move eased its own left,
+// opened and its bar and buttons went missing. and the box went up into the top
+// layer itself, where an iPhone read it, in the same task, at its size in the
+// drawer at its place on the whole screen, so the clip's shares were worked out
+// on the drawer's rectangle and drawn on the screen's, and the box stood nearly
+// the whole screen from its first frame: the outermost of the four goes up now,
+// and the box in it reads its own size. going out, the glide waits for its first
+// frame to be drawn (phoneMagicFirstFrame). going back, where it lands is read
+// off its place in the drawer before it is laid out on the whole screen again.
+// the old move eased its own left,
 // top, width and height on the page's thread, so where a frame took longer
 // than the screen's the box stood still while the shade went on fading.
 // turned round on its way, it goes back in the time it had spent, as the
@@ -12530,6 +12537,7 @@ function phoneMagicMove(from){
   }
   PB.move = move;
   PB.moveParts = parts;
+  if (glides && PB.view.big) phoneMagicFirstFrame(move, [move, ...parts, ...PB.shade ? PB.shade.getAnimations() : []]);
   move.onfinish = () => {
     if (PB.move !== move) return;
     PB.move = null;
@@ -12538,6 +12546,26 @@ function phoneMagicMove(from){
     phoneMagicFit();
     phoneMagicMoveOff([move, ...parts]);
   };
+}
+// a glide out waits for its first frame to be drawn, as the drawer's runs do
+// (playList): that frame lays the box out on the whole screen and draws it there,
+// and a clock started before it showed the box already some way out on its first
+// frame (on the Simulator 22 to 74% of the way, over half in 6 of 10, where the
+// way back, which lays nothing out, sets off one frame's step along). the box, its
+// parts and the shade stand at their start meanwhile, the shade's fade with them,
+// so the two keep one clock
+function phoneMagicFirstFrame(move, playing){
+  const now = document.timeline?.currentTime;
+  if (now == null || typeof requestAnimationFrame !== "function") return;
+  for (const a of playing){
+    const fill = a.effect?.getTiming().fill;
+    a.effect?.updateTiming({ fill: fill === "forwards" || fill === "both" ? "both" : "backwards" });
+    a.startTime = now + 60000;
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const at = document.timeline.currentTime;
+    if (PB.move === move && at != null) for (const a of playing) a.startTime = at;
+  }));
 }
 // a move and its parts' moves let go, and the cut and the outline it draws with them
 function phoneMagicMoveOff(moves){

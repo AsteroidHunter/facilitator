@@ -905,39 +905,31 @@ function cardPictureTurn(going: Animation | null | undefined){
 // expanded one, on both pages (magicMove, index.html; phoneMagicMove, m.html), is
 // moved the way a card's picture opens (openCardPicture): laid out once, at the
 // larger of its two places, and drawn on every frame of the way out of that one
-// layout by the compositor alone. its outline is a clip cut out of it, its corners
-// rounded as they are drawn, moved with its top left corner (a translate) along
-// the path from the rectangle it was drawn in to the one it lands in; its bar and
-// the bar's buttons are moved to where they stand on the way, its picture is moved
-// and scaled from where it was drawn to where it lands, and its save button rides
-// on the picture's top right corner. each is eased between its two ends on the
-// same time and curve, and each a straight blend of them, so all of them stay on
-// the one rectangle's path on every frame. nothing is laid out or painted again on
-// the way, so the browser draws every frame itself, on the clock the shade fades
-// on: the box's own left, top, width and height, eased on the page's thread, laid
-// it out and painted it again at every size, and where a frame of that took longer
-// than the screen's the box stood still for three or four of them at a time while
-// the shade went on fading. the clip is its inside, so the larger layout's
-// own edge line is cut away with the rest of it, and its outline, the edge line
-// and the shadow it wears where it stands, is drawn round that inside on every
-// frame by its cast (boxLook): a plain copy of it under the box, cut and moved as
-// the box is, round which a filter draws that outline. the box cannot draw it
-// itself: a filter runs before a clip on the same element, so the box would cut
-// its own outline away (the ticket's fold, card-tokens.css, meets the same rule).
-// the clip is written in shares of the box's own size: Chromium 152 (the Mac app's)
-// drew an animated clip's px at half their depth on a Retina screen, so the box's
-// white ran on past its edge to the right and down, and a share is drawn alike by
-// every engine. on the board the box is cut by four boxes round it instead (its
-// cut, parts.cut), each cutting one corner of the rectangle on its path, which are
-// only ever slid: a clip eased on the compositor is drawn from a mask that waits on
-// the page, a frame or more behind the moves, so the box was drawn short of its far
-// edges on the way and its green button, riding that edge, went missing. slid, the
-// cut moves on the same frame as the box and its parts, the page busy or not, and
-// the outermost of the four draws the outline round it (a filter on a box is drawn
-// round what the boxes inside it have cut)
+// layout by the compositor alone. it is cut to the rectangle on its path by four
+// boxes round it (its cut, parts.cut), each cutting one corner of that rectangle,
+// which are only ever slid; its bar and the bar's buttons are moved to where they
+// stand on the way, its picture is moved and scaled from where it was drawn to
+// where it lands, and its save button rides on the picture's top right corner.
+// each is eased between its two ends on the same time and curve, and each a
+// straight blend of them, so all of them stay on the one rectangle's path on every
+// frame. nothing is laid out or painted again on the way, so the browser draws
+// every frame itself, on the clock the shade fades on: the box's own left, top,
+// width and height, eased on the page's thread, laid it out and painted it again
+// at every size, and where a frame of that took longer than the screen's the box
+// stood still for three or four of them at a time while the shade went on fading.
+// the cut is its inside, so the larger layout's own edge line is cut away with the
+// rest of it, and the outermost of the four draws its outline, the edge line and
+// the shadow it wears where it stands, round what they cut (boxLook): a filter on a
+// box is drawn round what the boxes inside it have cut, where the box itself could
+// not draw it, as a filter runs before a cut on the same element. the box was once
+// cut by a clip eased on the compositor, its outline drawn by a copy of it under it
+// (its cast): such a clip is drawn from a mask that waits on the page, a frame or
+// more behind the moves, so the box was drawn short of its far edges on the way and
+// its green button, riding that edge, went missing, and Chromium 152 (the Mac
+// app's) drew the clip's px at half their depth on a Retina screen, so the box's
+// white ran on past its edge to the right and down. slid, the cut moves on the same
+// frame as the box and its parts, the page busy or not
 const boxPx = (v: number) => Math.round(v * 1000) / 1000 + "px";
-// a share of a box's own size, as a clip's length
-const boxShare = (v: number) => Math.round(v * 1e8) / 1e6 + "%";
 // a picture's rectangle on the screen as it is drawn: its element's box with the
 // picture fitted in it as its object-fit has it (contain, or scale-down, centred),
 // any transform on it (a zoom, a glide on its way) counted in. null for one not drawn
@@ -948,18 +940,6 @@ function boxPictureRect(img: HTMLImageElement): PictureRect | null {
   const s = fit === "scale-down" ? Math.min(W / w, H / h, 1) : fit === "contain" ? Math.min(W / w, H / h) : 0;
   return s ? { x: r.left + (W - w * s) / 2 * q, y: r.top + (H - h * s) / 2 * q, w: w * s * q, h: h * s * q }
     : { x: r.left, y: r.top, w: r.width, h: r.height };
-}
-// how far in from each edge a box on its way is cut, and its corners' radius, in its
-// own pixels, read off its clip as it is drawn now (its lengths shares of the box's
-// own width and height, boxGlide); null for a box with none
-function boxCut(box: HTMLElement){
-  const cs = getComputedStyle(box), m = /^inset\((.*)\)$/.exec(cs.clipPath);
-  if (!m) return null;
-  const W = parseFloat(cs.width) || box.offsetWidth, H = parseFloat(cs.height) || box.offsetHeight;
-  const len = (v: string, of: number) => v.endsWith("%") ? parseFloat(v) / 100 * of : parseFloat(v) || 0;
-  const [edges, round = "0"] = m[1].split(" round ");
-  const [t, r = t, b = t, l = r] = edges.trim().split(/\s+/);
-  return { t: len(t, H), r: len(r, W), b: len(b, H), l: len(l, W), round: len(round.split("/")[0].trim(), W) };
 }
 // a box's cut (parts.cut), the outermost of its four boxes first, while it is on its
 // way (boxGlide), or null
@@ -972,8 +952,8 @@ function boxCutting(parts: BoxParts){
 function boxScale(box: HTMLElement, r: DOMRect){
   return r.width / (parseFloat(getComputedStyle(box).width) || box.offsetWidth) || 1;
 }
-// a box's outline as it is drawn standing still, as the filter its cast wears
-// (boxGlide): its edge line, as wide as it is drawn (its border's width snapped to
+// a box's outline as it is drawn standing still, as the filter the outermost of its
+// cut wears (boxGlide): its edge line, as wide as it is drawn (its border's width snapped to
 // the screen's pixels, as the page reads it), as four drop shadows of its colour
 // moved out by that width each way, which together ring the shape they are cast
 // from; then its shadows, the last first, each a drop shadow whose blur is half the
@@ -991,15 +971,13 @@ function boxLook(cs: CSSStyleDeclaration){
   return [...ring, ...shadows.reverse()].join(" ") || "none";
 }
 // where a box and its parts are drawn now, however far a glide has got: its inside
-// (the box within its edge line, or on its way its clip or its cut) and that inside's
-// corner radius, its outline (boxLook, or on its way its cast's or its cut's) and how
-// strongly that is drawn, its strength, where each of its moving parts stands, and
-// where its picture is drawn
+// (the box within its edge line, or on its way its cut) and that inside's corner
+// radius, its outline (boxLook, or on its way its cut's), its strength, where each of
+// its moving parts stands, and where its picture is drawn
 function boxSeen(box: HTMLElement, parts: BoxParts): BoxSeen {
   const r = box.getBoundingClientRect(), k = boxScale(box, r), cs = getComputedStyle(box), px = (v: string) => parseFloat(v) || 0;
-  const cutting = boxCutting(parts), clip = cutting ? null : boxCut(box);
-  const cast = clip && parts.cast ? getComputedStyle(parts.cast) : null, casting = !!cast && cast.filter !== "none";
-  const c = clip || { t: px(cs.borderTopWidth), r: px(cs.borderRightWidth), b: px(cs.borderBottomWidth), l: px(cs.borderLeftWidth),
+  const cutting = boxCutting(parts);
+  const c = { t: px(cs.borderTopWidth), r: px(cs.borderRightWidth), b: px(cs.borderBottomWidth), l: px(cs.borderLeftWidth),
     round: Math.max(0, px(cs.borderTopLeftRadius) - px(cs.borderTopWidth)) };
   // cut by its four boxes, its inside starts within its edge line and reaches as far right and down
   // as the outermost box, which cuts that corner, rounded as they are
@@ -1008,11 +986,11 @@ function boxSeen(box: HTMLElement, parts: BoxParts): BoxSeen {
     const o = cutting[0].getBoundingClientRect();
     Object.assign(c, { r: (r.right - o.right) / k, b: (r.bottom - o.bottom) / k, round: px(outer.borderTopLeftRadius) });
   }
-  const look = outer && outer.filter !== "none" ? outer.filter : casting ? cast.filter : boxLook(cs);
+  const look = outer && outer.filter !== "none" ? outer.filter : boxLook(cs);
   // on its way the box is whole and its veil draws its strength (boxGlide)
   const veiled = !!parts.veil && getComputedStyle(parts.veil).display !== "none";
   const seen: BoxSeen = { box: { x: r.left + c.l * k, y: r.top + c.t * k, w: r.width - (c.l + c.r) * k, h: r.height - (c.t + c.b) * k },
-    round: c.round, look, outline: look === "none" ? 0 : casting ? px(cast.opacity) : 1, opacity: veiled ? String(+cs.opacity * (1 - +getComputedStyle(parts.veil!).opacity)) : cs.opacity, parts: new Map(),
+    round: c.round, look, opacity: veiled ? String(+cs.opacity * (1 - +getComputedStyle(parts.veil!).opacity)) : cs.opacity, parts: new Map(),
     picture: parts.picture && boxPictureRect(parts.picture) };
   for (const el of parts.moves){
     const p = el.getBoundingClientRect();
@@ -1021,8 +999,8 @@ function boxSeen(box: HTMLElement, parts: BoxParts): BoxSeen {
   return seen;
 }
 // a box as it will stand where it is laid out now (boxSeen), its own fades (its
-// shadow's, as it is held or let go) finished first: on its way its cast or its cut
-// draws its outline, and the box lands wearing what they would have reached
+// shadow's, as it is held or let go) finished first: on its way its cut draws its
+// outline, and the box lands wearing what they would have reached
 function boxLanded(box: HTMLElement, parts: BoxParts){
   for (const a of box.getAnimations()) if (a instanceof CSSTransition) a.finish();
   return boxSeen(box, parts);
@@ -1033,20 +1011,15 @@ function boxGlides(parts: BoxParts){
 }
 // the box glided from where it was drawn (from) to where it lands (to, or, with none,
 // the place it is laid out at now, where it then simply stands), on the layout it has
-// now with nothing moving it, on the time and curve given: its animations, the box's
-// first, each held at its last frame until the page lets them go as the box lands.
-// its cast (parts.cast) is laid over the box's place and its copy given the box's
-// own moves, and the cast wears one outline the whole way, the one the box lands
-// with, so nothing changes as it lands, or where it lands with none (the phone's,
-// on the whole screen) the one it set off with: a filter that draws shadows is
-// eased on the page's thread alone, so the outline is set, not eased. an end with
-// none has the cast fade out to it or in from it instead (its strength, which the
-// compositor eases). a box with a cut (parts.cut, the board's) is cut by it instead
-// of a clip, and its outermost box wears the outline. the page takes the outline,
-// and the cut, off as the box lands
+// now with nothing moving it, on the time and curve given: its animations, the
+// outermost box of its cut's first, each held at its last frame until the page lets
+// them go as the box lands. that outermost box wears one outline the whole way, the
+// one the box lands with, so nothing changes as it lands, or where it lands with none
+// (the phone's, on the whole screen) the one it set off with: a filter that draws
+// shadows is eased on the page's thread alone, so the outline is set, not eased. the
+// page takes the outline, and the cut, off as the box lands
 function boxGlide(box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen | null, time: KeyframeAnimationOptions){
   const laid = boxLanded(box, parts), end = to || laid, r = box.getBoundingClientRect(), k = boxScale(box, r);
-  const cs = getComputedStyle(box), bt = parseFloat(cs.borderTopWidth) || 0, bl = parseFloat(cs.borderLeftWidth) || 0;
   const img = parts.picture, at = laid.picture, el = img && at ? img.getBoundingClientRect() : null, d = (v: number) => boxPx(v / k);
   // the cut: four boxes, the outermost first, each as large as the largest rectangle on
   // the way and rounded as the box's inside is at the rounder of its two ends (the
@@ -1057,16 +1030,11 @@ function boxGlide(box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen 
   // veil draws its strength): one place, set (--mbcut-at, .mbcut.gliding), not moved,
   // for an animation that changes nothing is never handed to the compositor, and the
   // move the page lands on (the first returned) is the outermost box's slide
-  const cut = parts.cut && parts.cut.length === 4 ? parts.cut : null;
-  const size = Math.ceil(Math.max(from.box.w, from.box.h, end.box.w, end.box.h) / k) + 2;
-  let origin = { x: 0, y: 0 };
-  if (cut){
-    for (const c of cut) Object.assign(c.style, { width: size + "px", height: size + "px", borderRadius: boxPx(Math.max(from.round, end.round, 0)) });
-    cut[0].classList.add("gliding");
-    const o = cut[0].getBoundingClientRect();
-    origin = { x: o.left, y: o.top };
-    cut[0].style.setProperty("--mbcut-at", d(origin.x - laid.box.x) + " " + d(origin.y - laid.box.y));
-  }
+  const cut = parts.cut!, size = Math.ceil(Math.max(from.box.w, from.box.h, end.box.w, end.box.h) / k) + 2;
+  for (const c of cut) Object.assign(c.style, { width: size + "px", height: size + "px", borderRadius: boxPx(Math.max(from.round, end.round, 0)) });
+  cut[0].classList.add("gliding");
+  const o = cut[0].getBoundingClientRect(), origin = { x: o.left, y: o.top };
+  cut[0].style.setProperty("--mbcut-at", d(origin.x - laid.box.x) + " " + d(origin.y - laid.box.y));
   const slide = (x: number, y: number) => "translate(" + boxPx(x) + ", " + boxPx(y) + ")";
   // a part's place against what it moves with: the bar's buttons with the bar, the bar with the box
   const holder = (part: HTMLElement) => parts.moves.find(m => m !== part && m.contains(part)) || box;
@@ -1086,28 +1054,16 @@ function boxGlide(box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen 
     return { x: room.x + (room.w - img.naturalWidth * f) / 2, y: room.y + (room.h - img.naturalHeight * f) / 2,
       w: img.naturalWidth * f, h: img.naturalHeight * f };
   };
-  // the box moved so its inside's top left corner is the state's, and cut to that
-  // inside: in from its own edge line at the top and left, and in from its far edges
-  // as far as its inside there reaches short of them, each as a share of the box's own
-  // width or height. its corners are never quite square: a clip rounded at one end and
-  // square at the other is two shapes to the browser, which then cuts every frame on
-  // the page's thread (the phone's box, to the whole screen), so a square corner is
-  // rounded by a hundredth of a pixel. with a cut, the outermost box is slid so its
-  // bottom right corner is the inside's, the next its top right, the next its bottom
-  // left and the innermost its top left, each from where the one round it stands, and
-  // the box stands in the innermost (its place set above), moved by nothing
+  // the box cut to the state's inside: the outermost box is slid so its bottom right
+  // corner is the inside's, the next its top right, the next its bottom left and the
+  // innermost its top left, each from where the one round it stands, and the box
+  // stands in the innermost (its place set above), moved by nothing
   const frame = (s: BoxSeen) => {
     const shift = { x: s.box.x - laid.box.x, y: s.box.y - laid.box.y };
-    const round = Math.max(s.round, 0.01) * k;
-    const keys = new Map<Element, Keyframe>(cut ? [] : [[box, { transform: "translate(" + d(shift.x) + ", " + d(shift.y) + ")",
-      clipPath: "inset(" + boxShare(bt * k / r.height) + " " + boxShare((r.right - laid.box.x - s.box.w) / r.width) + " " +
-        boxShare((r.bottom - laid.box.y - s.box.h) / r.height) + " " + boxShare(bl * k / r.width) +
-        " round " + boxShare(round / r.width) + " / " + boxShare(round / r.height) + ")" }]]);
-    if (cut){
-      const x = (s.box.x - origin.x) / k, y = (s.box.y - origin.y) / k, w = s.box.w / k, h = s.box.h / k;
-      const corners = [[x + w - size, y + h - size], [x + w - size, y], [x, y + h - size], [x, y]];
-      cut.forEach((c, i) => keys.set(c, { transform: slide(corners[i][0] - (i ? corners[i - 1][0] : 0), corners[i][1] - (i ? corners[i - 1][1] : 0)) }));
-    }
+    const keys = new Map<Element, Keyframe>();
+    const x = (s.box.x - origin.x) / k, y = (s.box.y - origin.y) / k, w = s.box.w / k, h = s.box.h / k;
+    const corners = [[x + w - size, y + h - size], [x + w - size, y], [x, y + h - size], [x, y]];
+    cut.forEach((c, i) => keys.set(c, { transform: slide(corners[i][0] - (i ? corners[i - 1][0] : 0), corners[i][1] - (i ? corners[i - 1][1] : 0)) }));
     for (const part of parts.moves){
       const p = place(s, part), q = place(laid, part);
       const v = p && q ? { x: p.x - q.x, y: p.y - q.y } : { x: 0, y: 0 };
@@ -1123,35 +1079,22 @@ function boxGlide(box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen 
     }
     return keys;
   };
-  // its strength from what it was drawn at to its own where it lands (end): both
-  // ends are given, so the compositor can run it (a missing end is the page's to
-  // work out, on its own thread)
   // a part that stays where it is laid out the whole way (the board's bar, at the
-  // box's top left corner) is not moved at all
+  // box's top left corner) is not moved at all. the move the page lands on comes
+  // first: the outermost box's slide
   const a = frame(from), b = frame(end), held = { ...time, fill: "forwards" as const }, still = "translate(0px, 0px)";
-  const ends: Keyframe[] = [{ ...a.get(box), opacity: from.opacity }, { ...b.get(box), opacity: end.opacity }];
-  // with a veil (parts.veil) the box itself is whole at both ends, and its strength is the veil's: a
-  // cover of the board's own colour eased from how faint it was to how faint it lands, so the box is
-  // never see-through on the way
-  const veil = parts.veil, solid: Keyframe[] = veil ? ends.map(k => ({ ...k, opacity: 1 })) : ends;
-  // the move the page lands on comes first, whatever it moves: the box's own, or with a cut the
-  // outermost box's slide
-  const clock = cut ? cut[0] : box;
-  const moves = [...a.keys()].filter(part => part === clock || a.get(part)!.transform !== still || b.get(part)!.transform !== still)
-    .map(part => part.animate(part === box ? solid : [a.get(part)!, b.get(part)!], held));
+  const moves = [...a.keys()].filter(part => part === cut[0] || a.get(part)!.transform !== still || b.get(part)!.transform !== still)
+    .map(part => part.animate([a.get(part)!, b.get(part)!], held));
+  // its strength from what it was drawn at to its own where it lands (end), both ends
+  // given, so the compositor can run it (a missing end is the page's to work out, on
+  // its own thread). with a veil (parts.veil) the box itself is whole at both ends, and
+  // its strength is the veil's: a cover of the board's own colour eased from how faint
+  // it was to how faint it lands, so the box is never see-through on the way. with
+  // none (the phone's) the box's own, where its two ends differ
+  const veil = parts.veil;
   if (veil) moves.push(veil.animate([{ opacity: 1 - +from.opacity }, { opacity: 1 - +end.opacity }], held));
-  if (cut){
-    cut[0].style.filter = end.look !== "none" ? end.look : from.look;
-    return moves;
-  }
-  const cast = parts.cast, copy = cast && cast.firstElementChild instanceof HTMLElement ? cast.firstElementChild : null;
-  if (cast && copy){
-    const c = cast.getBoundingClientRect();
-    Object.assign(copy.style, { left: d(r.left - c.left), top: d(r.top - c.top), width: d(r.width), height: d(r.height) });
-    cast.style.filter = end.look !== "none" ? end.look : from.look;
-    moves.push(copy.animate(ends, held));
-    if (from.outline !== end.outline) moves.push(cast.animate([{ opacity: from.outline }, { opacity: end.outline }], held));
-  }
+  else if (from.opacity !== end.opacity) moves.push(box.animate([{ opacity: from.opacity }, { opacity: end.opacity }], held));
+  cut[0].style.filter = end.look !== "none" ? end.look : from.look;
   return moves;
 }
 const cardPictureZoomed: (z: CardPictureView) => boolean = z => z.at.w > z.to.w + 0.5;

@@ -4,16 +4,15 @@
 // scaled, so no frame of the way is laid out or painted again. The box once eased its
 // own left, top, width and height on the page's thread, which stood still whenever a
 // frame took longer than the screen's while the shade went on fading.
-// On the phone it is cut by a clip, written in shares of the box's own size, and its
-// edge line and shadow are drawn round that clip by its cast, a copy cut and moved as
-// the box is under a filter that draws them. On the board it is cut by four boxes round
-// it, only ever slid, the outermost drawing its outline (20261207): a clip eased on the
-// compositor waits on the page, a frame or more behind the box, so the box was drawn
-// short of its far edges and its green button went missing on the way, and Chromium 152
-// (the Mac app's) drew a clip's px at half their depth, so its white ran on past it to
-// the right and down. card-logic's own glide run on stand-ins, and both pages' wiring
-// read off them. No browser, no server (the frames drawn are read in
-// magic-box-glide-frames-browser.test.cts).
+// On both pages it is cut by four boxes round it, only ever slid, the outermost drawing
+// its outline (the board's 20261207, the phone's 20261208): it was cut by a clip eased on
+// the compositor, its outline drawn by a copy under it (its cast), and such a clip waits
+// on the page, a frame or more behind the box, so the box was drawn short of its far
+// edges and its green button went missing on the way, and Chromium 152 (the Mac app's)
+// drew a clip's px at half their depth, so its white ran on past it to the right and
+// down. card-logic's own glide run on stand-ins, and both pages' wiring read off them.
+// No browser, no server (the frames drawn are read in magic-box-glide-frames-browser and
+// magic-box-phone-frames-browser.test.cts).
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -41,15 +40,14 @@ interface Part {
   offsetHeight?: number;
   naturalWidth?: number;
   naturalHeight?: number;
-  firstElementChild?: Part | null;
 }
-interface Seen { box: Rect; round: number; look: string; outline: number; opacity: string }
+interface Seen { box: Rect; round: number; look: string; opacity: string }
 interface Glide {
   boxLook: (cs: Record<string, string>) => string;
   boxSeen: (box: Part, parts: object) => Seen;
   boxGlide: (box: Part, parts: object, from: Seen, to: Seen | null, time: object) => { keys: Frames }[];
 }
-// one of the board's four boxes that cut the box on its way (parts.cut): where it is drawn
+// one of the four boxes that cut the box on its way (parts.cut): where it is drawn
 // before it is slid (the stage's top left), its classes and its style, which takes a custom
 // property as the page's does
 function cutBox(name: string, at: Rect): Part {
@@ -61,18 +59,17 @@ function cutBox(name: string, at: Rect): Part {
 }
 
 // the glide's functions out of card-logic.js, run where getComputedStyle reads a stand-in's
-// own style and every element the copy is, is an element
-function glide(): { api: Glide; Element: new () => object } {
+// own style
+function glide(): { api: Glide } {
   const source = read("card-logic.js");
   assert.ok(source.includes("function boxGlide(") && source.includes("function boxLook("), "card-logic glides a box and draws its outline");
-  class Element {}
-  const ctx = vm.createContext({ getComputedStyle: (el: Part) => el.css, HTMLElement: Element, CSSTransition: class {} });
+  const ctx = vm.createContext({ getComputedStyle: (el: Part) => el.css, CSSTransition: class {} });
   vm.runInContext(source.slice(source.indexOf("const boxPx ="), source.indexOf("const cardPictureZoomed")) +
     ";this.api = { boxLook, boxSeen, boxGlide };", ctx);
-  return { api: ctx.api as Glide, Element };
+  return { api: ctx.api as Glide };
 }
-function part(name: string, rect: Rect, css: Record<string, string> = {}, proto?: object): Part {
-  const p: Part = Object.assign(proto ? Object.create(proto) : {}, {
+function part(name: string, rect: Rect, css: Record<string, string> = {}): Part {
+  const p: Part = Object.assign({}, {
     name, rect, css, style: {}, played: [],
     contains: (other: Part) => other !== p && other.name.startsWith(name + "/"),
     getBoundingClientRect: () => ({ left: p.rect.x, top: p.rect.y, width: p.rect.w, height: p.rect.h, right: p.rect.x + p.rect.w, bottom: p.rect.y + p.rect.h }),
@@ -103,52 +100,41 @@ function laidOut(box: Part, parts: { bar: Part; close: Part; grow: Part; picture
   Object.assign(parts.picture, { offsetWidth: w, offsetHeight: h - 36 });
 }
 
-test("a box showing a picture glides by transform, clip and strength alone, and lands as it is laid out", () => {
-  const { api, Element } = glide();
+// the four boxes of a cut, standing at the stage's top left (O) until they are slid
+const O = { x: 20, y: 10 };
+const cutAt: () => Part[] = () => [0, 1, 2, 3].map(i => cutBox("cut" + i, { x: O.x, y: O.y, w: 0, h: 0 }));
+
+test("a box showing a picture glides by its cut's slides and its parts' moves alone, and lands as it is laid out", () => {
+  const { api } = glide();
   const box = part("box", { x: 0, y: 0, w: 0, h: 0 }, { borderTopWidth: "0.5px", borderRightWidth: "0.5px", borderBottomWidth: "0.5px",
-    borderLeftWidth: "0.5px", borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px", boxShadow: RAISED, opacity: "1", clipPath: "none" });
+    borderLeftWidth: "0.5px", borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px", boxShadow: RAISED, opacity: "1" });
   const bar = part("box/bar", box.rect), close = part("box/bar/close", box.rect), grow = part("box/bar/grow", box.rect);
   const picture = part("box/picture", box.rect, { objectFit: "contain" });
   Object.assign(picture, { naturalWidth: 800, naturalHeight: 400 });
-  const save = part("box/save", box.rect), copy = part("cast/copy", box.rect, {}, Element.prototype);
-  const cast = part("cast", { x: 0, y: 0, w: 1440, h: 900 }, { filter: "none", opacity: "1" });
-  cast.firstElementChild = copy;
-  const parts = { moves: [bar, close, grow], picture, rides: [save], cast }, all = { bar, close, grow, picture };
+  const save = part("box/save", box.rect), cut = cutAt();
+  const parts = { moves: [bar, close, grow], picture, rides: [save], cut }, all = { bar, close, grow, picture };
   // beside its card, 400 by 300, as it is drawn there: its inside, the corner of that inside, its outline
   laidOut(box, all, { x: 1300, y: 160, w: 400, h: 300 }, 0.5);
   const from = api.boxSeen(box, parts);
   assert.deepEqual(flat(from.box), { x: 1300.5, y: 160.5, w: 399, h: 299 }, "its inside, within its edge line");
   assert.equal(from.round, 13.5);
   assert.equal(from.look, RING(0.5, "rgb(202, 202, 202)") + " " + SHADE, "its edge line, ringed, and its shadows, each with half the blur");
-  assert.equal(from.outline, 1);
   // expanded, 1000 by 700, and glided there
   laidOut(box, all, { x: 100, y: 50, w: 1000, h: 700 }, 0.5);
   const time = { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)" };
   const moves = api.boxGlide(box, parts, from, null, time);
-  // nothing on the way is laid out again: every frame of every part moves, cuts or fades it
-  const played = [box, bar, close, grow, picture, save, copy, cast].flatMap(p => p.played.map(a => ({ name: p.name, ...a })));
+  // nothing on the way is laid out again: every frame of every part slides or moves it
+  const played = [box, bar, close, grow, picture, save, ...cut].flatMap(p => p.played.map(a => ({ name: p.name, ...a })));
   assert.equal(moves.length, played.length);
   for (const a of played) {
     for (const frame of a.keys) for (const key of Object.keys(frame))
-      assert.ok(["transform", "clipPath", "opacity"].includes(key), a.name + " moves its " + key + " on the page's thread");
+      assert.ok(key === "transform", a.name + " moves its " + key + " on the page's thread");
     assert.deepEqual(a.opts, { ...time, fill: "forwards" }, "on the picture's time and curve, held at its last frame until it lands");
   }
-  // the box: moved and cut from its inside beside the card to its own inside, its own edge line cut
-  // away, at its strength at both ends, so the compositor runs it. the clip's lengths are shares of
-  // the box's own width (1000) and height (700): 0.5px down is 0.071429%, 600.5px in is 60.05%, the
-  // 13.5px corner 1.35% across and 1.928571% down. Chromium 152 drew an eased clip's px at half
-  // their depth on a Retina screen, and draws a share alike
-  assert.equal(moves[0].keys, box.played[0].keys, "the box's own move first, which the page lands on");
-  assert.deepEqual(box.played[0].keys, [
-    { transform: "translate(1200px, 110px)", clipPath: "inset(0.071429% 60.05% 57.214286% 0.05% round 1.35% / 1.928571%)", opacity: "1" },
-    { transform: "translate(0px, 0px)", clipPath: "inset(0.071429% 0.05% 0.071429% 0.05% round 1.35% / 1.928571%)", opacity: "1" }]);
-  // and a box drawn with that clip is read back in its own px (a turn on its way starts from it)
-  box.css.clipPath = String(box.played[0].keys[0].clipPath);
-  const cut = api.boxSeen(box, parts);
-  for (const [key, want] of Object.entries({ x: 100.5, y: 50.5, w: 399, h: 299 }))
-    assert.ok(Math.abs((cut.box as Record<string, number>)[key] - want) < 1e-3, key + " read back as " + (cut.box as Record<string, number>)[key]);
-  assert.ok(Math.abs(cut.round - 13.5) < 1e-3, "its corner read back as " + cut.round);
-  box.css.clipPath = "none";
+  // the box itself is not moved, nor its strength eased (alike at both ends); the move the page lands on
+  // is the outermost cut box's slide
+  assert.equal(box.played.length, 0);
+  assert.equal(moves[0].keys, cut[0].played[0].keys);
   // its bar and the cross stay where they are laid out, at the box's corner, and are not moved at
   // all; the green button goes with the far edge
   assert.deepEqual([bar.played.length, close.played.length], [0, 0]);
@@ -160,25 +146,22 @@ test("a box showing a picture glides by transform, clip and strength alone, and 
   assert.ok(Math.abs(scale - 399 / 999) < 1e-9, k0);
   assert.equal(k1, "translate(0px, 0px) scale(1)");
   assert.deepEqual(save.played[0].keys, [{ transform: "translate(-600px, -50px)" }, { transform: "translate(0px, 0px)" }]);
-  // the cast: its copy laid on the box's place and given the box's own frames, and the
-  // outline it lands with drawn round it, which the page takes off as it lands
-  assert.deepEqual([copy.style.left, copy.style.top, copy.style.width, copy.style.height], ["100px", "50px", "1000px", "700px"]);
-  assert.deepEqual(copy.played[0].keys, box.played[0].keys);
-  assert.equal(cast.style.filter, from.look);
-  assert.equal(cast.played.length, 0, "the same outline both ways, set and not eased");
+  // the outline it lands with, drawn round the cut by the outermost box, set and not eased, which
+  // the page takes off as it lands
+  assert.equal(cut[0].style.filter, from.look);
+  assert.ok(cut[0].played.every(a => a.keys.every(k => !("filter" in k) && !("opacity" in k))), "the same outline both ways, set and not eased");
 });
 
-test("a box landing with no outline (the phone's, on the whole screen) keeps the one it set off with and fades it, its corner never quite square", () => {
-  const { api, Element } = glide();
+test("a box landing with no outline (the phone's, on the whole screen) keeps the one it set off with, its cut rounded as the drawer's the whole way", () => {
+  const { api } = glide();
   const edge = { borderTopWidth: "0.5px", borderRightWidth: "0.5px", borderBottomWidth: "0.5px", borderLeftWidth: "0.5px" };
   const box = part("box", { x: 0, y: 0, w: 0, h: 0 }, { ...edge, borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px",
-    boxShadow: "rgba(60, 45, 20, 0.1) 0px 3px 14px 0px, rgba(60, 45, 20, 0.06) 0px 1px 2px 0px", opacity: "1", clipPath: "none" });
+    boxShadow: "rgba(60, 45, 20, 0.1) 0px 3px 14px 0px, rgba(60, 45, 20, 0.06) 0px 1px 2px 0px", opacity: "1" });
   const bar = part("box/bar", box.rect), close = part("box/bar/close", box.rect), grow = part("box/bar/grow", box.rect);
   const picture = part("box/picture", box.rect, { objectFit: "contain" });
   Object.assign(picture, { naturalWidth: 800, naturalHeight: 400 });
-  const copy = part("cast/copy", box.rect, {}, Element.prototype), cast = part("cast", { x: 0, y: 0, w: 402, h: 874 }, { filter: "none", opacity: "1" });
-  cast.firstElementChild = copy;
-  const parts = { moves: [bar, close, grow], picture, rides: [], cast }, all = { bar, close, grow, picture };
+  const cut = cutAt();
+  const parts = { moves: [bar, close, grow], picture, rides: [], cut }, all = { bar, close, grow, picture };
   laidOut(box, all, { x: 28, y: 140, w: 346, h: 220 }, 0.5);
   const from = api.boxSeen(box, parts);
   // the whole screen: no edge line, square corners, no shadow
@@ -187,16 +170,15 @@ test("a box landing with no outline (the phone's, on the whole screen) keeps the
   laidOut(box, all, { x: 0, y: 0, w: 402, h: 874 }, 0);
   assert.equal(api.boxLook(box.css), "none");
   api.boxGlide(box, parts, from, null, { duration: 300, easing: "ease" });
-  assert.equal(cast.style.filter, from.look, "the drawer's outline, which goes past the screen's edges as it gets there");
-  assert.deepEqual(cast.played[0].keys, [{ opacity: 1 }, { opacity: 0 }], "and fades as it goes");
-  // a clip rounded at one end and square at the other is two shapes to the browser, which then
-  // cuts on the page's thread: square is a hundredth of a pixel, here of the box's 402 by 874
-  assert.equal(String(box.played[0].keys[1].clipPath), "inset(0% 0% 0% 0% round 0.002488% / 0.001144%)");
-  assert.match(String(box.played[0].keys[0].clipPath), / round 3\.358209% \/ 1\.544622%\)$/);
+  assert.equal(cut[0].style.filter, from.look, "the drawer's outline, which goes past the screen's edges as it gets there");
+  // a cut box is only slid, never rounded on its way: rounded as the drawer's box is the whole way, as
+  // the rounder of its two ends, which the screen's own corners, rounder still, hide as it lands
+  for (const c of cut) assert.equal(c.style.borderRadius, "13.5px");
+  assert.equal(box.played.length, 0, "the box itself is not moved, its strength alike at both ends");
 });
 
-test("the board glides its box inside its cut and the phone with its cast between the shade and the box, and both take them off as it lands", () => {
-  const board = read("index.html"), phone = read("m.html");
+test("the board and the phone glide their box inside its cut, the outermost box over the shade, and take the cut off as it lands", () => {
+  const board = read("index.html"), phone = read("m.html"), logic = read("card-logic.js");
   // the board: the box inside its four boxes, which are no boxes at rest, and which, gliding, stand
   // over the shade and let clicks through to it and to the box, the box still in the innermost and whole
   assert.match(board, /if \(magicGlides\(parts\)\) \[move, \.\.\.MB\.moveParts\] = boxGlide\(MB\.el, parts, from\.seen, to \|\| null, time\);/);
@@ -208,30 +190,46 @@ test("the board glides its box inside its cut and the phone with its cast betwee
   assert.match(board, /body\.focus \.mbcut\.gliding, body\.focus \.mbcut\.gliding \.mbcut\{display:block; position:absolute; left:0; top:0;\s*overflow:hidden; pointer-events:none\}/);
   assert.match(board, /body\.focus \.mbcut\.gliding\{position:fixed; z-index:61\}/);
   assert.match(board, /body\.focus \.mbcut\.gliding #magicbox\{pointer-events:auto; translate:var\(--mbcut-at\); opacity:1\}/);
-  assert.doesNotMatch(board, /mbcast|MB\.cast/, "the board has no cast now");
   // where the box lands beside the card is read as it will stand there, the keys back where they were,
   // with its page's size there in the same read
   assert.match(board, /magicFocusBack\(\);[\s\S]{0,600}?to = boxLanded\(MB\.el, parts\);\s*land = magicPageLand\(\);\s*Object\.assign\(s, big\);/);
-  // the phone
+  // the phone: the box inside its four boxes in the drawer, which are no boxes at rest; the outermost
+  // goes up into the top layer with the box in it, over the shade, a clear layer over the whole screen
+  // that takes no tap but the box's, and the box itself never goes up on its own (an iPhone read a box
+  // that went up itself at its size in the drawer at its new place, in the same task, so its glide set
+  // off from nearly the whole screen)
+  assert.match(phone, /<div class="mbcut"><div class="mbcut"><div class="mbcut"><div class="mbcut">\s*<section id="mbface" class="magicbox" aria-label="magic box">[\s\S]*?<\/section>\s*<\/div><\/div><\/div><\/div>/);
+  assert.match(phone, /PB\.cut = \[\.\.\.document\.querySelectorAll\("\.mbcut"\)\];/);
+  assert.match(phone, /return \{ \.\.\.PB\.view\.parts\(\), cut: PB\.cut \};/);
   assert.match(phone, /\[move, \.\.\.parts\] = boxGlide\(PB\.el, phoneMagicParts\(\), from\.seen, to, time\);/);
   assert.match(phone, /if \(!was \|\| PB\.view\.waiting\(\) \|\| boxGlides\(phoneMagicParts\(\)\)\) PB\.el\.classList\.add\("full"\);/);
-  assert.match(phone, /if \(cast && !cast\.matches\(":popover-open"\)\) cast\.showPopover\(\);\s*PB\.el\.showPopover\(\);/);
-  assert.match(phone, /function phoneMagicMoveOff\(moves\)\{\s*for \(const a of moves\) a\.cancel\(\);\s*if \(PB\.cast\) PB\.cast\.style\.filter = "";/);
-  assert.match(phone, /#mbcast > div\{position:absolute; background:var\(--card\); opacity:0\}/);
+  assert.match(phone, /function phoneMagicLift\(on\)\{\s*const top = PB\.cut\[0\];\s*if \(on\)\{\s*top\.setAttribute\("popover", "manual"\);\s*if \(!top\.matches\(":popover-open"\)\) top\.showPopover\(\);\s*return;\s*\}\s*try \{ top\.hidePopover\(\); \} catch \(e\) \{\}\s*top\.removeAttribute\("popover"\);\s*\}/);
+  assert.doesNotMatch(phone, /PB\.el\.showPopover\(\)|PB\.el\.setAttribute\("popover"/, "the box never goes up on its own");
+  assert.match(phone, /function phoneMagicMoveOff\(moves\)\{\s*for \(const a of moves\) a\.cancel\(\);\s*PB\.cut\[0\]\.classList\.remove\("gliding"\);\s*PB\.cut\[0\]\.style\.filter = "";\s*\}/);
+  assert.match(phone, /\.mbcut\{display:contents\}/);
+  assert.match(phone, /\.mbcut:popover-open\{display:block; position:fixed; inset:0; width:auto; height:auto; margin:0; padding:0; border:0;\s*background:none; color:inherit; overflow:visible; max-width:none; max-height:none; pointer-events:none\}/);
+  assert.match(phone, /\.mbcut:popover-open #mbface\{pointer-events:auto\}/);
+  assert.match(phone, /\.mbcut\.gliding, \.mbcut\.gliding \.mbcut\{display:block; position:absolute; left:0; top:0; overflow:hidden; pointer-events:none\}/);
+  assert.match(phone, /\.mbcut\.gliding\{position:fixed; right:auto; bottom:auto\}/);
+  assert.match(phone, /\.mbcut\.gliding #mbface\{position:absolute; translate:var\(--mbcut-at\)\}/);
+  // the drawer's faces find the box inside its four boxes
+  assert.match(phone, /#tickets\.boxface #mbface\{display:flex; flex:none; align-self:center\}/);
+  // the clip and the cast are gone from both pages and from the glide itself
+  assert.doesNotMatch(board + phone, /mbcast|MB\.cast|PB\.cast/, "no page has a cast now");
+  const glideCode = logic.slice(logic.indexOf("const boxPx ="), logic.indexOf("const cardPictureZoomed"));
+  assert.doesNotMatch(glideCode, /clipPath|parts\.cast|boxCut\(|boxShare/, "the glide cuts by its cut alone");
 });
 
-test("with a veil the box is whole at both ends and the veil draws its strength; with none (the phone's) the keyframes are as they were", () => {
-  const { api, Element } = glide();
+test("with a veil the box is whole at both ends and the veil draws its strength; with none (the phone's) the box's own, where its ends differ", () => {
+  const { api } = glide();
   const edge = { borderTopWidth: "0.5px", borderRightWidth: "0.5px", borderBottomWidth: "0.5px", borderLeftWidth: "0.5px" };
   const mk = () => {
-    const box = part("box", { x: 0, y: 0, w: 0, h: 0 }, { ...edge, borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px", boxShadow: RAISED, opacity: "1", clipPath: "none" });
+    const box = part("box", { x: 0, y: 0, w: 0, h: 0 }, { ...edge, borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px", boxShadow: RAISED, opacity: "1" });
     const bar = part("box/bar", box.rect), close = part("box/bar/close", box.rect), grow = part("box/bar/grow", box.rect);
     const picture = part("box/picture", box.rect, { objectFit: "contain" });
     Object.assign(picture, { naturalWidth: 800, naturalHeight: 400 });
-    const copy = part("cast/copy", box.rect, {}, Element.prototype), cast = part("cast", { x: 0, y: 0, w: 1440, h: 900 }, { filter: "none", opacity: "1" });
     const veil = part("box/veil", box.rect, { display: "none" });
-    cast.firstElementChild = copy;
-    return { box, copy, veil, all: { bar, close, grow, picture }, parts: { moves: [bar, close, grow], picture, rides: [], cast } };
+    return { box, veil, all: { bar, close, grow, picture }, parts: { moves: [bar, close, grow], picture, rides: [], cut: cutAt() } };
   };
   const run = (faint: boolean, veiled: boolean, back: boolean) => {
     const m = mk(), big = { x: 100, y: 50, w: 1000, h: 700 }, small = { x: 1300, y: 160, w: 400, h: 300 };
@@ -244,43 +242,43 @@ test("with a veil the box is whole at both ends and the veil draws its strength;
     api.boxGlide(m.box, parts, from, null, { duration: 300, easing: "ease" });
     return m;
   };
-  // a faint box expanding: whole all the way, its veil going from 0.4 to nothing, its cast's copy still easing its strength
+  // a faint box expanding: whole all the way, its veil going from 0.4 to nothing
   let m = run(true, true, false);
-  assert.deepEqual(m.box.played[0].keys.map(k => k.opacity), [1, 1]);
+  assert.equal(m.box.played.length, 0, "the box itself is whole");
   assert.deepEqual(m.veil.played[0].keys, [{ opacity: 0.4 }, { opacity: 0 }]);
   assert.deepEqual(m.veil.played[0].opts, { duration: 300, easing: "ease", fill: "forwards" });
-  assert.deepEqual(m.copy.played[0].keys.map(k => k.opacity), ["0.6", "1"]);
   // closing to faint: the veil comes up to 0.4 as it lands, so nothing is left to fade
   m = run(true, true, true);
-  assert.deepEqual(m.box.played[0].keys.map(k => k.opacity), [1, 1]);
+  assert.equal(m.box.played.length, 0);
   assert.deepEqual(m.veil.played[0].keys, [{ opacity: 0 }, { opacity: 0.4 }]);
-  assert.deepEqual(m.copy.played[0].keys.map(k => k.opacity), ["1", "0.6"]);
   // a held box: no veil at either end
   m = run(false, true, true);
   assert.deepEqual(m.veil.played[0].keys, [{ opacity: 0 }, { opacity: 0 }]);
-  // with no veil the box's own keyframes carry the strength as they did
+  // with no veil the box's own strength is eased where its two ends differ, and left alone where not
   m = run(true, false, false);
-  assert.deepEqual(m.box.played[0].keys.map(k => k.opacity), ["0.6", "1"]);
+  assert.deepEqual(m.box.played[0].keys, [{ opacity: "0.6" }, { opacity: "1" }]);
+  assert.deepEqual(m.box.played[0].opts, { duration: 300, easing: "ease", fill: "forwards" });
   assert.equal(m.veil.played.length, 0);
+  m = run(false, false, false);
+  assert.equal(m.box.played.length, 0);
   // the wiring: the veil is a child of the box, over its body, shown only while it moves, in the board's colour; the phone has none
   const board = read("index.html"), logic = read("card-logic.js");
   assert.match(board, /#magicbox > \.mbveil\{display:none; position:absolute; inset:0; z-index:9; border-radius:inherit; pointer-events:none;\s*background:var\(--paper\); opacity:0\}/);
   assert.match(board, /#magicbox\.moving > \.mbveil\{display:block\}/);
-  assert.match(logic, /const veil = parts\.veil, solid = veil \? ends\.map/);
+  assert.match(logic, /if \(veil\) moves\.push\(veil\.animate\(\[\{ opacity: 1 - \+from\.opacity \}, \{ opacity: 1 - \+end\.opacity \}\], held\)\);/);
   assert.doesNotMatch(read("m.html"), /mbveil|veil:/);
 });
 
 test("the board's box is cut by four boxes slid round it: their corners are its inside's at both ends, the box stands still in the innermost, and the outermost's slide is the move it lands on", () => {
   const { api } = glide();
   const box = part("box", { x: 0, y: 0, w: 0, h: 0 }, { borderTopWidth: "0.5px", borderRightWidth: "0.5px", borderBottomWidth: "0.5px",
-    borderLeftWidth: "0.5px", borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px", boxShadow: RAISED, opacity: "1", clipPath: "none" });
+    borderLeftWidth: "0.5px", borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px", boxShadow: RAISED, opacity: "1" });
   const bar = part("box/bar", box.rect), close = part("box/bar/close", box.rect), grow = part("box/bar/grow", box.rect);
   const picture = part("box/picture", box.rect, { objectFit: "contain" });
   Object.assign(picture, { naturalWidth: 800, naturalHeight: 400 });
   const veil = part("box/veil", box.rect, { display: "none", opacity: "0" });
-  // the stage, where the box's place is measured from and the four stand until they are slid, at 20, 10
-  const O = { x: 20, y: 10 };
-  const cut = [0, 1, 2, 3].map(i => cutBox("cut" + i, { x: O.x, y: O.y, w: 0, h: 0 }));
+  // the stage, where the box's place is measured from and the four stand until they are slid, at 20, 10 (O)
+  const cut = cutAt();
   const parts = { moves: [bar, close, grow], picture, rides: [], cut, veil }, all = { bar, close, grow, picture };
   laidOut(box, all, { x: 1300, y: 160, w: 400, h: 300 }, 0.5);
   const from = api.boxSeen(box, parts);
