@@ -438,6 +438,8 @@ To link, write the other card's title in double square brackets, `[[Exact title]
 
 The person may write `[[Title|short words]]`: the part before the first bar is the card's title and the board shows the short words as the link. Read it as a link to Title. In your own replies keep writing `[[Exact title]]`.
 
+A title with square brackets in it is written as it is, `[[name[bot]]]`, and links the same, when its brackets come in pairs (a `[` with its `]` after it, none inside another and none followed by `(`). A title with a lone `[` or `]` cannot be linked. `[[[bot]]]` names the card titled `[bot]` when the board has one, and else the card titled `bot`.
+
 `GET /titles?q=WORDS` answers up to 10 cards whose titles best match the words, each `{id, title, project, section}`. The words may come in any order, up to 12 words and 200 characters, and the answers come best first. On a server it answers only your lane's cards:
 
     curl -sS -K "$KEY" "http://127.0.0.1:$PORT/titles?q=mic+check"

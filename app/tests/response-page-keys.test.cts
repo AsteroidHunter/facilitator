@@ -886,6 +886,34 @@ test("a phone drawer or a swipe keeps the chord and stops a motion", async () =>
   assert.deepEqual(f.calls, [["history", "c1", -1], ["step", 1]]);
 });
 
+// a held control+shift+left or right hops card after card at the key's own repeat, typing or not, and
+// each repeat is cancelled so the browser does nothing under it; a held plain arrow moves one card
+for (const name of ["index.html", "m.html"]) {
+  test(`${name} a held control+shift+arrow keeps hopping, and a held plain arrow moves one card`, async () => {
+    const f = await page(name, calls => ({
+      FOCUS: true, boardKeysLive: () => true, miniFocused: false, p3Zoom: null,
+      nav: dir => calls.push(["hop", dir]),
+      stepCard: dir => calls.push(["hop", dir]),
+    }));
+    for (const [where, target] of [["typing", f.a.parts.content], ["the page", f.doc.body]] as const) {
+      for (const [key, dir] of [["ArrowRight", 1], ["ArrowLeft", -1]] as const) {
+        f.calls.length = 0;
+        for (const repeat of [false, true, true, true, true]) {
+          const e = f.press({ key, shiftKey: true, repeat }, target);
+          assert.equal(e.defaultPrevented, true, `${where} ${key} repeat=${repeat} was not cancelled`);
+        }
+        assert.deepEqual(f.calls, Array(5).fill(["hop", dir]), `${where}: a held control+shift+${key} stopped hopping`);
+      }
+    }
+    f.calls.length = 0;
+    for (const repeat of [false, true, true, true]) {
+      const e = f.press({ key: "ArrowRight", ctrlKey: false, repeat }, f.doc.body);
+      assert.equal(e.defaultPrevented, true, `plain ArrowRight repeat=${repeat} was not cancelled`);
+    }
+    assert.deepEqual(f.calls, [["hop", 1]], "a held plain arrow moved more than one card");
+  });
+}
+
 // control+n and control+l through each page's own action table: no command of
 // the page, typing or not, so macOS and the browser keep them, and no plain
 // letter or control+s moves the selected card at all

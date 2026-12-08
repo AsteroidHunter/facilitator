@@ -388,8 +388,10 @@ test("the sheet is the shared one: 21 px in the field, the Mac's sizes, and a sh
   assert.match(sheet, /body #searchpanel\{--search-top:max\(64px, 16vh\); --qn-tint:var\(--search-white, \.77\);/);
   assert.match(sheet, /width:min\(640px, calc\(100vw - 48px\)\); max-height:calc\(var\(--search-room, 100vh\) - var\(--search-top\) - 48px\)/);
   assert.match(sheet, /var\(--ink\) var\(--search-shade, 24%\), transparent/);
-  // the phone's own three values, on its root
-  assert.match(PHONE, /:root\{--search-shade:42%; --search-white:1; --search-room:var\(--vvh, 100vh\)\}/);
+  // the phone's own three values: the shade and the white on its root, the room on the panel, which is
+  // where the page writes the visual viewport's height (--vvh)
+  assert.match(PHONE, /:root\{--search-shade:42%; --search-white:1\}/);
+  assert.match(PHONE, /#searchpanel\{--search-room:var\(--vvh, 100vh\)\}/);
   // nothing on the phone sets the field's size by the Text size setting
   assert.doesNotMatch(PHONE, /#searchq\{[^}]*--ts/);
   assert.doesNotMatch(sheet.slice(sheet.indexOf("#searchshade")), /--ts\b/);

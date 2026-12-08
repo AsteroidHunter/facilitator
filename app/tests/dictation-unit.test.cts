@@ -1035,6 +1035,7 @@ test("on the phone a finger held on the reply box listens, shows the record butt
   page.doc.fire("pointerdown", { ...touch(), target: page.field });
   page.clock.advance(D.HOLD_MS);
   await settle();
+  page.frame();
   page.doc.fire("pointerup", touch());
   page.clock.advance(50);
   page.doc.fire("pointerdown", { ...touch(), target: page.elsewhere });
@@ -1083,6 +1084,7 @@ test("on the phone the paperclip only attaches files, and a scroll, a mouse or t
 
 test("on the Mac the paperclip is the record button while a held space listens, and a click on it stops the listening and opens no picker", async () => {
   const page = await listeningPage();
+  page.frame();
   assert.ok(page.clip.classList.contains("rec"));
   assert.equal(page.clip.getAttribute("aria-label"), D.RECORD_LABEL);
   assert.equal(page.clip.getAttribute("data-tip"), null, "no hover label names the paperclip");
@@ -1279,6 +1281,8 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
     ComposeFormat: { focused: (ta: any) => ta === focused,
                      fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
     toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
+    // the page's own letting go of a field (the caret stays in the box through a send)
+    letGo: (el: { blur(): void }) => el.blur(),
     // the page's reload, and the typing row, each told of a listening
     pageListens: (on: boolean) => told.push("reload " + on), replyListening: (on: boolean) => told.push("row " + on),
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
@@ -1604,6 +1608,7 @@ test("words arriving after END_MS are dropped", async () => {
   const s = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
   s.start();
   await settle();
+  s.push(3200);
   s.talk.end("release");
   s.clock.advance(D.END_MS - 1);
   assert.equal(s.talk.state(), "ending");
@@ -2536,18 +2541,20 @@ test("the end goes behind the pieces, never more than IN_FLIGHT posts at once, w
 test("each start says the page's own name, the same all its life, and its press, counting up; a page loaded again has another name", async () => {
   const names: string[] = [];
   for (const load of [1, 2]) {
-    // the link loses every start's answer, as LTE did: each press closes, and the next one starts again
+    // the link loses every start's answer, as LTE did: each start is asked again until the press gives
+    // up (OFFLINE_MS), every try a press number of its own, and the next press starts again
     const s = oneSession({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/start") ? "network" : undefined) });
     for (let press = 1; press <= 3; press++) {
       s.start();
       await settle();
+      await passingExactly(s.clock, D.OFFLINE_MS);
       assert.equal(s.talk.state(), "idle", "load " + load + ", press " + press + ": closed, the start's answer lost");
     }
     const starts = s.board.asked.map((entry: any) => entry.url as string).filter((u: string) => u.startsWith("/speech/start"));
-    assert.equal(starts.length, 3, "load " + load);
+    assert.ok(starts.length > 3, "load " + load + ": each press asked more than once");
     const said = starts.map((u: string) => /^\/speech\/start\?box=b1&hold=1&page=([0-9a-f]{32})&press=(\d+)$/.exec(u));
     assert.ok(said.every(Boolean), "each start says both, after what it always said: " + starts.join(" "));
-    assert.deepEqual(said.map((m: any) => m[2]), ["1", "2", "3"], "load " + load + ": the presses count up");
+    assert.deepEqual(said.map((m: any) => m[2]), starts.map((u: string, at: number) => String(at + 1)), "load " + load + ": the presses count up, every try one more");
     assert.equal(new Set(said.map((m: any) => m[1])).size, 1, "load " + load + ": one name all the page's life");
     names.push(said[0]![1]);
     assert.deepEqual(s.board.urls().filter((u: string) => u.startsWith("/speech/end")), [], "no session was learned, so none is ended");
@@ -2856,7 +2863,10 @@ test("a hold that never listened shows no ring", async () => {
   const cases: [string, any, (s: any) => void][] = [
     ["the microphone refused", { mic: async () => { const e = new Error("no"); e.name = "NotAllowedError"; throw e; } }, () => {}],
     ["no key", { reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) }, () => {}],
-    ["the board out of reach", { reply: (u: string) => (u.startsWith("/speech/start") ? "network" : undefined) }, () => {}],
+    // let go of before the microphone came on: a start that is asked again shows its ring only once
+    // the hold listens (a start out of reach while it listens: the test after these)
+    ["the board out of reach", { reply: (u: string) => (u.startsWith("/speech/start") ? "network" : undefined), mic: () => new Promise(() => {}) },
+      (s: any) => s.talk.end("release")],
     ["the hold let go while the microphone opened", { mic: () => new Promise(() => {}) }, (s: any) => s.talk.end("release")],
   ];
   for (const [name, over, then] of cases) {
@@ -2926,28 +2936,70 @@ test("the record button wears the ring while a piece is stuck and from the relea
   }
 });
 
-test("a press on the ring starts nothing and its click opens no picker, and a new hold waits for the last words", async () => {
+test("a tap on the ring starts nothing and its click opens no picker; held, the ring is a paperclip hold that waits for the last words", async () => {
   const end = deferred();
   const page = await ringPage("mac", (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined));
   page.keyup(key(" "));
   await settle();
   assert.ok(has(page.clip, "coming"));
-  const asked = page.board.urls().length;
+  const asked = page.board.urls().length, opened = page.audio.opened;
   page.doc.fire("pointerdown", { ...point(), target: page.clip });
-  page.clock.advance(D.HOLD_MS + 100);
+  page.clock.advance(100);
+  page.doc.fire("pointerup", point());
   await settle();
-  assert.equal(page.board.urls().length, asked, "a press on the ring starts no listening and posts nothing");
+  assert.equal(page.board.urls().length, asked, "a tap on the ring starts no listening and posts nothing");
+  assert.equal(page.audio.opened, opened, "and opens no microphone");
   const click = clickEvent(page.clip);
   page.doc.fire("click", click);
   assert.deepEqual([click.prevented, click.stopped], [true, true], "its click is kept from the file picker");
-  // a space held while the last words are coming does not start another listening
-  page.keydown(key(" "));
+  assert.ok(has(page.clip, "coming"), "the ring turns on");
+  // held, the paperclip waits for the last words as a held space does: its microphone on at once,
+  // the record button in the ring's place, and nothing more asked of the board until they land
+  page.doc.fire("pointerdown", { ...point(), target: page.clip });
   page.clock.advance(D.HOLD_MS);
   await settle();
-  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1);
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1, "it waits for the last words");
+  assert.equal(page.audio.opened, opened + 1, "its microphone is on");
+  assert.ok(has(page.clip, "rec") && !has(page.clip, "coming"), "the record button shows");
+  page.frame();
+  const held = clickEvent(page.clip);
   end.resolve({ status: 200, data: { events: [], done: true } });
   await settle();
-  assert.ok(!has(page.clip, "coming"));
+  page.clock.advance(0);
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 2, "the held paperclip listens once they have");
+  assert.ok(has(page.clip, "rec"));
+  page.frame();
+  page.doc.fire("pointerup", point());
+  page.doc.fire("click", held);
+  await settle();
+  assert.equal(held.prevented, true, "the hold's click opens no picker");
+  assert.ok(!has(page.clip, "rec"), "let go of, it is over");
+  assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/audio") || u.startsWith("/speech/end")), "what it heard went");
+  assert.deepEqual(page.notes, []);
+  await settle();
+  assert.ok(!has(page.clip, "coming"), "its own last words are in");
+  // a space held while the last words are coming does not start another listening until they land,
+  // and then it listens; let go of, it ends as any hold does
+  const end2 = deferred();
+  const spaced = await ringPage("mac", (url: string) => (url.startsWith("/speech/end") ? end2.promise : undefined));
+  spaced.keyup(key(" "));
+  await settle();
+  spaced.keydown(key(" "));
+  spaced.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(spaced.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1);
+  end2.resolve({ status: 200, data: { events: [], done: true } });
+  await settle();
+  assert.ok(!has(spaced.clip, "coming"));
+  spaced.clock.advance(0);
+  await settle();
+  assert.equal(spaced.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 2, "the held space listens once they have");
+  assert.ok(has(spaced.clip, "rec"));
+  spaced.frame();
+  spaced.keyup(key(" "));
+  await settle();
+  assert.ok(!has(spaced.clip, "rec") && !has(spaced.clip, "coming"), "let go of, it ends as any hold does");
   // and a tap on the paperclip once it is back is the paperclip's own
   const tap = clickEvent(page.clip);
   page.doc.fire("pointerdown", { ...point(), target: page.clip });
@@ -3710,6 +3762,11 @@ test("a listening that cannot start says why, and the microphone is closed in ev
     const s = oneSession(over);
     s.start();
     await settle();
+    // a start that got no answer at all is asked again until the press gives up on it
+    if (/cannot reach/.test(name)) {
+      assert.equal(s.talk.state(), "listening", name + ": still asking");
+      await passingExactly(s.clock, D.OFFLINE_MS);
+    }
     assert.equal(s.talk.state(), "idle", name);
     assert.deepEqual(s.notes, lines, name);
     assert.deepEqual(s.steps, ["before", "after"], name + ": the sound setting is put back once");
@@ -5154,6 +5211,8 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
       drawn.push(ctx.ops.filter((o: any) => o.box === id).map((o: any) => o.text));
     },
     hist: null, histExit() {}, note: (line: string) => log.push(line),
+    // a send's record and the box's hand-back (phone-keyboard-stays.test.cts)
+    sendNoted() {},
     laneOf: (op: any) => "send:" + op.box,
     isStandIn: () => false, createOf: () => undefined, standId: (op: string) => "p~" + op, standForget() {},   // no card here waits for the board to make it (new-card-instant.test.cts)
     ops: [], opWorkers: {}, OPS_KEY: "pendops", OPS_MAX: over.full ? 0 : 50,
@@ -9575,4 +9634,601 @@ test("every order of release, microphone and go leaves no microphone open, no pr
       }
     }
   }
+});
+
+// ---- a press made while the last listening is ending (Dec 7) ----------------------------
+// On Dec 7 at 2:04, 2:20, 2:43 and 2:45 PM the iPhone's Space, pressed again 0.1 to 1.5 s after
+// letting go, was held for seconds and nothing listened: the board had not yet answered the last
+// listening's end, so the page was still ending it and took no new hold. A press then waits for it.
+
+// how many listenings a page has asked the board for
+const startsOf = (page: any) => page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length;
+
+// the bytes of sound each listening's posts carried, by the session's start they came after
+const soundSent = (page: any) => {
+  const out: number[] = [];
+  for (const e of page.board.asked) {
+    if (e.url.startsWith("/speech/start")) out.push(0);
+    else if ((e.url.startsWith("/speech/audio") || e.url.startsWith("/speech/end")) && e.body && out.length) out[out.length - 1] += e.body.byteLength;
+  }
+  return out;
+};
+
+test("a space held again while the last words are coming waits for them, its microphone on at once with the record button and the on sound, and what is said while it waits goes first, after the last words, on the Mac and the phone", async () => {
+  for (const platform of ["mac", "phone"]) {
+    const end = deferred();
+    let ends = 0;
+    const page = fakePage({ platform, reply: (url: string) => {
+      if (!url.startsWith("/speech/end")) return undefined;
+      ends++;
+      return ends === 1 ? end.promise : { status: 200, data: { events: [{ kind: "final", text: "Second.", n: 1 }], done: true } };
+    } });
+    page.wiring.setOn(true);
+    const sounds = () => page.audio.heard.sounds.map(cueKind);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.frame();
+    page.keyup(key(" "));
+    await settle();
+    assert.ok(has(page.clip, "coming"), platform + ": the last words are coming");
+    // pressed again 0.8 s after letting go, with the board's answer to the end still to come
+    page.clock.advance(800);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    const repeat = page.keydown(key(" ", { repeat: true }));
+    await settle();
+    assert.equal(repeat.prevented, true, platform + ": its repeats type nothing");
+    assert.deepEqual(page.compose.calls.filter((c: any) => c[0] === "untype").length, 2, platform + ": its space is taken back, as a hold's is");
+    assert.equal(startsOf(page), 1, platform + ": it waits for the last words");
+    assert.equal(page.audio.opened, 2, platform + ": its microphone is on already");
+    assert.ok(has(page.clip, "rec") && !has(page.clip, "coming"), platform + ": the record button shows in the ring's place");
+    assert.equal(page.clip.getAttribute("aria-label"), D.RECORD_LABEL, platform);
+    assert.deepEqual(sounds(), ["on", "off", "on"], platform + ": with its on sound");
+    // said while it waits
+    page.frame();
+    page.frame();
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "First.", n: 1 }], done: true } });
+    await settle();
+    page.clock.advance(0);
+    await settle();
+    assert.equal(startsOf(page), 2, platform + ": they have landed, and the held space listens");
+    assert.equal(page.audio.opened, 2, platform + ": on the microphone it opened, no second one");
+    assert.ok(has(page.clip, "rec"), platform + ": the record button still shows");
+    assert.deepEqual(sounds(), ["on", "off", "on"], platform + ": and no second on sound");
+    page.frame();
+    page.keyup(key(" "));
+    await settle();
+    assert.deepEqual(sounds(), ["on", "off", "on", "off"], platform + ": the off sound as it is let go");
+    assert.deepEqual(page.compose.words(), ["First.", "Second."], platform + ": in the order they were said");
+    const sent = soundSent(page);
+    assert.equal(sent.length, 2, platform);
+    assert.equal(sent[1], sent[0] * 3, platform + ": the sound said while it waited went, before the rest");
+    assert.deepEqual(page.notes, [], platform);
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ": every microphone closed");
+    assert.ok(!has(page.clip, "rec") && !has(page.clip, "coming"), platform);
+  }
+});
+
+test("a space let go of while it waits for the last words, having heard nothing, starts nothing, sends nothing, types nothing more and says the microphone was not on yet", async () => {
+  const end = deferred();
+  const page = fakePage({ reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.keyup(key(" "));
+  await settle();
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS + 300);
+  await settle();
+  page.keyup(key(" "));
+  await settle();
+  assert.deepEqual(page.notes, [DRAFTS.early], "said as any hold that heard nothing says it");
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "its microphone closed at once");
+  assert.ok(has(page.clip, "coming") && !has(page.clip, "rec"), "the ring for the last words is back");
+  end.resolve({ status: 200, data: { events: [], done: true } });
+  await settle();
+  page.clock.advance(1000);
+  await settle();
+  assert.equal(startsOf(page), 1, "nothing more listened");
+  assert.equal(page.audio.opened, 2);
+  assert.ok(!has(page.clip, "rec") && !has(page.clip, "coming"));
+  // a quick tap while the last words come is a space, as ever
+  const end2 = deferred();
+  const tap = fakePage({ reply: (url: string) => (url.startsWith("/speech/end") ? end2.promise : undefined) });
+  tap.wiring.setOn(true);
+  tap.keydown(key(" "));
+  tap.clock.advance(D.HOLD_MS);
+  await settle();
+  tap.frame();
+  tap.keyup(key(" "));
+  await settle();
+  const typed = tap.keydown(key(" "));
+  tap.clock.advance(100);
+  tap.keyup(key(" "));
+  assert.equal(typed.prevented, false, "the tap types its space");
+  assert.deepEqual(tap.compose.calls.filter((c: any) => c[0] === "untype").length, 1, "and keeps it");
+  end2.resolve({ status: 200, data: { events: [], done: true } });
+  await settle();
+  tap.clock.advance(1000);
+  await settle();
+  assert.equal(startsOf(tap), 1);
+});
+
+test("on the phone a finger held on the reply box while the last words are coming waits for them, the box kept still, and then listens", async () => {
+  const end = deferred();
+  let ends = 0;
+  const page = fakePage({ platform: "phone", reply: (url: string) => {
+    if (!url.startsWith("/speech/end")) return undefined;
+    ends++;
+    return ends === 1 ? end.promise : { status: 200, data: { events: [{ kind: "final", text: "Then this.", n: 1 }], done: true } };
+  } });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.TAIL_MS);
+  assert.deepEqual(page.holds, [true, false]);
+  // the second press, a second after the first was let go of
+  page.clock.advance(1000 - D.TAIL_MS);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.holds, [true, false, true], "the box is kept from the press while it waits, so no keyboard comes up");
+  assert.equal(startsOf(page), 1, "it waits for the last words");
+  for (const type of ["mousedown", "contextmenu"])
+    assert.equal(page.doc.fire(type, clickEvent(page.field)).prevented, true, type + " is kept from the box");
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "First this.", n: 1 }], done: true } });
+  await settle();
+  page.clock.advance(0);
+  await settle();
+  assert.equal(startsOf(page), 2, "then it listens");
+  assert.ok(page.clip.classList.contains("rec"));
+  page.frame();
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.deepEqual(page.compose.words(), ["First this.", "Then this."]);
+  assert.deepEqual(page.notes, []);
+  // and one let go of while it waits starts nothing, and the box is as it was
+  const end2 = deferred();
+  const gone = fakePage({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/end") ? end2.promise : undefined) });
+  gone.wiring.setOn(true);
+  gone.doc.fire("pointerdown", { ...touch(), target: gone.field });
+  gone.clock.advance(D.HOLD_MS);
+  await settle();
+  gone.frame();
+  gone.doc.fire("pointerup", touch());
+  await settle();
+  gone.doc.fire("pointerdown", { ...touch(), target: gone.field });
+  gone.clock.advance(D.HOLD_MS + 200);
+  gone.doc.fire("pointerup", touch());
+  gone.clock.advance(D.TAIL_MS);
+  end2.resolve({ status: 200, data: { events: [], done: true } });
+  await settle();
+  gone.clock.advance(1000);
+  await settle();
+  assert.equal(startsOf(gone), 1, "nothing more listened");
+  assert.deepEqual(gone.holds, [true, false, true, false], "the box is the box again");
+});
+
+test("a hold let go of before any sound came closes at once, its end saying skip, so the next press is not kept waiting", async () => {
+  const end = deferred();
+  const s = oneSession({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+  s.start();
+  await settle();
+  assert.equal(s.talk.state(), "listening");
+  // let go just as the microphone came on, no sound read yet (2:45 PM Dec 7: 48 ms after it opened)
+  s.talk.end("release");
+  assert.equal(s.talk.state(), "idle", "closed at once, not after the provider's answer about nothing");
+  await settle();
+  assert.deepEqual(s.board.urls().filter((u: string) => u.startsWith("/speech/end")), ["/speech/end?session=s1&got=0&seq=0&skip=1"]);
+  assert.equal(s.board.asked.find((e: any) => e.url.startsWith("/speech/end")).body, null, "with no audio");
+  assert.deepEqual(s.notes, [DRAFTS.early], "and it says the microphone was not on yet, as before");
+  assert.equal(s.mic.closed, 1);
+  // a listening that heard something still waits for its last words
+  const heard = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? deferred().promise : undefined) });
+  heard.start();
+  await settle();
+  heard.push(3200);
+  heard.talk.end("release");
+  assert.equal(heard.talk.state(), "ending");
+});
+
+test("a start the link lost is asked again with the next press's number, and the hold goes on as if nothing happened", async () => {
+  let tries = 0;
+  const s = oneSession({ platform: "phone", reply: (url: string) => {
+    if (url.startsWith("/speech/start")) return ++tries === 1 ? "network" : { status: 200, data: { session: "s1", resend: true, hold: 120 } };
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "final", text: "Kept every word.", n: 1 }], done: true } };
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  s.push(3200);
+  assert.equal(s.talk.state(), "listening", "still listening, the audio kept");
+  assert.deepEqual(s.notes, [], "no line about the Mac being out of reach");
+  await passingExactly(s.clock, D.RETRY_MS);
+  const starts = s.board.asked.map((e: any) => e.url as string).filter((u: string) => u.startsWith("/speech/start"));
+  assert.equal(starts.length, 2, "asked again after RETRY_MS");
+  const said = starts.map((u: string) => /&page=([0-9a-f]{32})&press=(\d+)$/.exec(u)!);
+  assert.deepEqual(said.map(m => m[2]), ["1", "2"], "the try is a press of its own, so the board ends the first if it reached it");
+  assert.equal(said[0][1], said[1][1], "the same page");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  s.talk.end("release");
+  await settle();
+  assert.ok(s.board.urls().some((u: string) => u.startsWith("/speech/audio?session=s1")), "the audio went to the session the second try opened");
+  assert.deepEqual(s.compose.words(), ["Kept every word."]);
+  assert.deepEqual(s.notes, []);
+});
+
+test("the page's record gets what became of each press and each step of a listening, in fixed words and times", async () => {
+  const steps: any[][] = [];
+  const page = fakePage({ platform: "phone", hooks: { trail: (...said: any[]) => steps.push(said) } });
+  page.wiring.setOn(true);
+  // a tap, a press that moved, one the browser took for itself, then a hold
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(120);
+  page.doc.fire("pointerup", touch());
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(50);
+  page.doc.fire("pointermove", touch({ clientX: 40 }));
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(60);
+  page.doc.fire("pointercancel", touch());
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.clock.advance(1000);
+  await settle();
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.TAIL_MS);
+  // a held space listens, and a finger on the reply box while it does is no hold
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.doc.fire("pointerdown", { ...touch({ pointerId: 2 }), target: page.field });
+  page.doc.fire("pointerup", touch({ pointerId: 2 }));
+  page.clock.advance(1000);
+  await settle();
+  page.keyup(key(" "));
+  await settle();
+  const said = steps.map(([s, way, , why]) => [s, way, why].filter(x => x !== undefined).join(" "));
+  assert.deepEqual(said, ["press finger", "tap finger", "press finger", "moved finger", "press finger", "cancel finger",
+    "press finger", "held finger", "go ok", "mic granted", "listen", "end release", "close done",
+    "held space", "go ok", "mic granted", "listen", "busy finger listening", "end release", "close done"]);
+  assert.deepEqual(steps.slice(0, 6).map(s => s[2]), [0, 120, 0, 50, 0, 60], "a press's ms since it came down");
+  for (const [s, way, ms, why] of steps) {
+    assert.match(s, /^[a-z]+$/);
+    assert.ok(way === undefined || ["space", "finger", "clip"].includes(way));
+    assert.ok(ms === undefined || (Number.isInteger(ms) && ms >= 0));
+    assert.ok(why === undefined || /^[a-z-]{1,24}$/.test(why), why);
+  }
+});
+
+// ---- the press that waits, heard; the start asked again (Dec 7, after the review) ---------------
+// A press made while the last listening was ending waited with no microphone and no sign, so what was
+// said meanwhile was lost; a start asked again showed the plain record button, and a press let go of
+// before it listened still sent one more start. A waiting hold now opens its microphone at once, and
+// what it hears goes once the last words are in; a start asked again shows the ring at once.
+
+// a page whose microphones open only when the test says (gate n opens the n-th; the first opens at once)
+function slowMicPage(over: any = {}) {
+  const gates: (() => void)[] = [], tracks: any[] = [];
+  const getUserMedia = () => {
+    const d = deferred();
+    const track: any = { stopped: false, muted: false, readyState: "live",
+      stop() { track.stopped = true; track.readyState = "ended"; },
+      getSettings: () => ({ sampleRate: 48000 }), addEventListener() {}, removeEventListener() {} };
+    tracks.push(track);
+    gates.push(() => d.resolve({ getTracks: () => [track], getAudioTracks: () => [track] }));
+    if (gates.length === 1) gates[0]();
+    return d.promise;
+  };
+  const page = fakePage({ ...over, getUserMedia });
+  return Object.assign(page, { gates, tracks });
+}
+
+// a first Space hold that heard something and was let go of, its last words still to come (end)
+async function lastWordsComing(page: any) {
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.keyup(key(" "));
+  await settle();
+  assert.ok(has(page.clip, "coming"), "the last words are coming");
+}
+
+test("a hold let go of while it waits keeps what it heard: its microphone closes then, with the off sound, and what it heard goes once the last words are in, after them, on the Mac and the phone", async () => {
+  for (const platform of ["mac", "phone"]) {
+    for (const way of platform === "phone" ? ["space", "finger"] : ["space"]) {
+      const name = platform + " " + way;
+      const end = deferred();
+      let ends = 0;
+      const page = fakePage({ platform, reply: (url: string) => {
+        if (!url.startsWith("/speech/end")) return undefined;
+        ends++;
+        return ends === 1 ? end.promise : { status: 200, data: { events: [{ kind: "final", text: "Said while it waited.", n: 1 }], done: true } };
+      } });
+      const sounds = () => page.audio.heard.sounds.map(cueKind);
+      await lastWordsComing(page);
+      page.clock.advance(300);
+      if (way === "space") page.keydown(key(" "));
+      else page.doc.fire("pointerdown", { ...touch(), target: page.field });
+      page.clock.advance(D.HOLD_MS);
+      await settle();
+      assert.ok(has(page.clip, "rec"), name + ": the record button");
+      page.frame();
+      page.frame();
+      if (way === "space") page.keyup(key(" "));
+      else page.doc.fire("pointerup", touch());
+      await settle();
+      assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": its microphone closed as it was let go of");
+      assert.deepEqual(sounds(), ["on", "off", "on", "off"], name);
+      assert.ok(has(page.clip, "coming") && !has(page.clip, "rec"), name + ": the ring again, for the words still coming");
+      assert.equal(startsOf(page), 1, name + ": waiting for the last words");
+      assert.deepEqual(page.notes, [], name);
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "First.", n: 1 }], done: true } });
+      await settle();
+      page.clock.advance(0);
+      await settle();
+      page.clock.advance(D.TAIL_MS);
+      await settle();
+      assert.equal(startsOf(page), 2, name + ": then what it heard goes");
+      assert.deepEqual(page.compose.words(), ["First.", "Said while it waited."], name + ": after the last words");
+      const sent = soundSent(page);
+      assert.equal(sent[1], sent[0] * 2, name + ": all of it");
+      assert.deepEqual(sounds(), ["on", "off", "on", "off"], name + ": no more sounds");
+      assert.ok(!has(page.clip, "rec") && !has(page.clip, "coming"), name + ": and it is over");
+      assert.deepEqual(page.notes, [], name);
+      assert.equal(page.audio.opened, 2, name);
+      if (way === "finger") assert.deepEqual(page.holds, [true, false], name + ": the box kept still while held, as ever");
+    }
+  }
+});
+
+test("the record button of a hold that waits stops it as letting go does, and what it heard still goes after the last words", async () => {
+  const end = deferred();
+  let ends = 0;
+  const page = fakePage({ reply: (url: string) => {
+    if (!url.startsWith("/speech/end")) return undefined;
+    ends++;
+    return ends === 1 ? end.promise : { status: 200, data: { events: [{ kind: "final", text: "Stopped.", n: 1 }], done: true } };
+  } });
+  const sounds = () => page.audio.heard.sounds.map(cueKind);
+  await lastWordsComing(page);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  const press = page.doc.fire("pointerdown", { ...point(), target: page.clip });
+  await settle();
+  const click = clickEvent(page.clip);
+  page.doc.fire("click", click);
+  assert.ok(click.prevented, "its click opens no picker");
+  assert.ok(press && page.audio.tracks.every((t: any) => t.stopped), "its microphone closed");
+  assert.deepEqual(sounds(), ["on", "off", "on", "off"]);
+  assert.ok(has(page.clip, "coming") && !has(page.clip, "rec"));
+  // the space still held, then let go of: nothing more
+  page.keydown(key(" ", { repeat: true }));
+  page.keyup(key(" "));
+  await settle();
+  assert.deepEqual(sounds(), ["on", "off", "on", "off"]);
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "First.", n: 1 }], done: true } });
+  await settle();
+  page.clock.advance(0);
+  await settle();
+  assert.deepEqual(page.compose.words(), ["First.", "Stopped."]);
+  assert.deepEqual(page.notes, []);
+});
+
+test("speech turned off or the device offline while a hold waits, held or let go of, sends nothing of it and leaves no microphone open", async () => {
+  for (const why of ["off", "offline"]) {
+    for (const held of [true, false]) {
+      const name = why + (held ? ", held" : ", let go of");
+      const end = deferred();
+      const page = fakePage({ reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+      await lastWordsComing(page);
+      page.keydown(key(" "));
+      page.clock.advance(D.HOLD_MS);
+      await settle();
+      page.frame();
+      if (!held) { page.keyup(key(" ")); await settle(); }
+      if (why === "off") page.wiring.setOn(false);
+      else page.win.fire("offline", {});
+      await settle();
+      assert.ok(page.audio.tracks.every((t: any) => t.stopped), name + ": no microphone open");
+      assert.ok(!has(page.clip, "rec"), name);
+      end.resolve({ status: 200, data: { events: [], done: true } });
+      await settle();
+      page.clock.advance(1000);
+      await settle();
+      assert.equal(startsOf(page), 1, name + ": nothing of it went");
+      assert.ok(!has(page.clip, "rec") && !has(page.clip, "coming"), name);
+    }
+  }
+});
+
+test("a waiting hold whose microphone comes only after the last words are in listens on it, with one record button and one on sound", async () => {
+  const end = deferred();
+  let ends = 0;
+  const page = slowMicPage({ reply: (url: string) => {
+    if (!url.startsWith("/speech/end")) return undefined;
+    ends++;
+    return ends === 1 ? end.promise : { status: 200, data: { events: [{ kind: "final", text: "Late microphone.", n: 1 }], done: true } };
+  } });
+  const sounds = () => page.audio.heard.sounds.map(cueKind);
+  await lastWordsComing(page);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.ok(!has(page.clip, "rec"), "no record button before its microphone");
+  end.resolve({ status: 200, data: { events: [{ kind: "final", text: "First.", n: 1 }], done: true } });
+  await settle();
+  page.clock.advance(0);
+  await settle();
+  assert.equal(startsOf(page), 2, "the last words are in: it starts");
+  assert.ok(!has(page.clip, "rec"), "still no microphone");
+  page.gates[1]();
+  await settle();
+  assert.ok(has(page.clip, "rec"), "the record button as its microphone opens");
+  assert.deepEqual(sounds(), ["on", "off", "on"], "one on sound");
+  page.frame();
+  page.keyup(key(" "));
+  await settle();
+  assert.deepEqual(page.compose.words(), ["First.", "Late microphone."]);
+  assert.ok(page.tracks.every((t: any) => t.stopped));
+  assert.deepEqual(page.notes, []);
+});
+
+test("a waiting hold let go of before its microphone came on is put away: the microphone closed as it comes, and the line any such hold says", async () => {
+  const end = deferred();
+  const page = slowMicPage({ reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+  const sounds = () => page.audio.heard.sounds.map(cueKind);
+  await lastWordsComing(page);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS + 200);
+  await settle();
+  page.keyup(key(" "));
+  await settle();
+  assert.deepEqual(page.notes, [], "not before the microphone answers");
+  page.gates[1]();
+  await settle();
+  assert.ok(page.tracks.every((t: any) => t.stopped), "closed as it came");
+  assert.deepEqual(page.notes, [DRAFTS.early]);
+  assert.deepEqual(sounds(), ["on", "off"], "no sound for it");
+  end.resolve({ status: 200, data: { events: [], done: true } });
+  await settle();
+  page.clock.advance(1000);
+  await settle();
+  assert.equal(startsOf(page), 1, "nothing of it went");
+});
+
+test("a start asked again shows the ring around the record button at once, not the plain microphone, until the board answers", async () => {
+  const go = deferred();
+  let tries = 0;
+  const s = oneSession({ platform: "phone", reply: (url: string) => {
+    if (url.startsWith("/speech/start")) return ++tries === 1 ? "network" : go.promise;
+    return undefined;
+  } });
+  s.start();
+  await settle();
+  s.push(3200);
+  assert.equal(s.talk.state(), "listening");
+  assert.equal(s.looks.at(-1), "stuck", "the ring, before STUCK_MS");
+  await passingExactly(s.clock, D.RETRY_MS);
+  assert.equal(tries, 2);
+  assert.equal(s.looks.at(-1), "stuck", "while the next try is on its way");
+  go.resolve({ status: 200, data: { session: "s1", hold: 120 } });
+  await settle();
+  assert.equal(s.looks.at(-1), null, "gone once the board answers");
+  assert.deepEqual(s.notes, []);
+});
+
+test("a press let go of before it listened while its start is asked again sends no more starts and closes at once, saying the Mac is out of reach", async () => {
+  for (const platform of ["phone", "mac"]) {
+    let tries = 0;
+    const s = oneSession({ platform, mic: () => new Promise(() => {}),
+      reply: (url: string) => (url.startsWith("/speech/start") ? (++tries, "network") : undefined) });
+    s.start();
+    await settle();
+    assert.equal(tries, 1);
+    s.clock.advance(D.RETRY_MS / 2);
+    s.talk.end("release");
+    await settle();
+    s.clock.advance(D.RETRY_MS);
+    await settle();
+    assert.equal(tries, 1, platform + ": no start after the let go");
+    assert.equal(s.talk.state(), "idle", platform + ": closed");
+    assert.deepEqual(s.notes, [platform === "mac" ? DRAFTS.offlineMac : DRAFTS.offlinePhone], platform + ": said");
+    s.clock.advance(D.OFFLINE_MS);
+    await settle();
+    assert.equal(tries, 1, platform);
+    assert.equal(s.notes.length, 1, platform);
+  }
+});
+
+// ---- what else the records showed (Dec 5 to 7) ----------------------------------------------------
+// Two holds right after the microphone question's Allow heard no sound at all for 10 and 15 s, the
+// audio standing still, under the plain record button; and seven holds in six minutes on Dec 5 were
+// refused the microphone in about 0.3 s with no question shown, which the report could not explain.
+
+test("the ring turns around the record button when no sound has come from the microphone STUCK_MS after it opened, and goes once sound comes", async () => {
+  const s = oneSession({ platform: "phone" });
+  s.start();
+  await settle();
+  assert.equal(s.talk.state(), "listening");
+  s.clock.advance(D.STUCK_MS - D.PIECE_MS);
+  await settle();
+  assert.ok(!s.looks.includes("stuck"), "not before STUCK_MS");
+  s.clock.advance(D.PIECE_MS * 2);
+  await settle();
+  assert.equal(s.looks.at(-1), "stuck", "nothing heard: the ring turns");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(s.looks.at(-1), null, "sound came: gone");
+  // a hold whose sound comes in time never shows it
+  const heard = oneSession({ platform: "phone" });
+  heard.start();
+  await settle();
+  await passing(heard.clock, 600, D.PIECE_MS);
+  heard.push(3200);
+  await passing(heard.clock, D.STUCK_MS * 2, D.PIECE_MS);
+  assert.ok(!heard.looks.includes("stuck"));
+});
+
+test("the hold's report says what the browser said it would ask and where the page stood, also for a microphone refused", async () => {
+  const reportsOf = (page: any) => page.board.urls().filter((u: string) => u.startsWith("/speech/hold"))
+    .map((u: string) => Object.fromEntries(new URLSearchParams(u.split("?")[1])));
+  // refused without the question, on screen
+  const no = Object.assign(new Error("not allowed"), { name: "NotAllowedError" });
+  const refused = fakePage({ platform: "phone", permission: "granted", getUserMedia: async () => { throw no; } });
+  refused.wiring.setOn(true);
+  refused.doc.fire("pointerdown", { ...touch(), target: refused.field });
+  refused.clock.advance(D.HOLD_MS);
+  await settle();
+  refused.clock.advance(D.PERMISSION_MS);
+  await settle();
+  const [r] = reportsOf(refused);
+  assert.deepEqual([r.end, r.err, r.ask, r.doc], ["denied", "NotAllowedError", "granted", "front"]);
+  // a listening that heard, with the page out of the window's focus, then hidden
+  for (const [hidden, focus, doc] of [[false, false, "blurred"], [true, true, "hidden"]] as [boolean, boolean, string][]) {
+    const page = fakePage({ platform: "phone", permission: "prompt" });
+    page.doc.hasFocus = () => focus;
+    page.wiring.setOn(true);
+    page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.doc.hidden = hidden;
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.doc.hidden = false;
+    page.frame();
+    page.doc.fire("pointerup", touch());
+    await settle();
+    const [one] = reportsOf(page);
+    assert.deepEqual([one.ask, one.doc], ["prompt", doc], doc);
+  }
+  // the Mac's page, which does not ask the browser, says only where it stood
+  const mac = fakePage();
+  mac.wiring.setOn(true);
+  mac.keydown(key(" "));
+  mac.clock.advance(D.HOLD_MS);
+  await settle();
+  mac.frame();
+  mac.keyup(key(" "));
+  await settle();
+  mac.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  const [m] = reportsOf(mac);
+  assert.deepEqual([m.ask, m.doc], [undefined, "front"]);
 });

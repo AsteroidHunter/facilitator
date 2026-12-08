@@ -1637,9 +1637,10 @@ const handMade = new Map();   // card id -> the reader typed its title
 function handMadeNote(id){ if (!handMade.has(String(id))) handMade.set(String(id), false); }
 function handMadeTyped(id){ if (handMade.has(String(id))) handMade.set(String(id), true); }
 // whether the page's row for the card holds anything the reader typed: a name being
-// typed, words or a file in the box, a kept draft, a send the board has not confirmed
+// typed, words or a file in the box, a kept draft, a send the board has not confirmed,
+// among them one waiting for its files (OUTBOX), which counts whatever happened to the row
 function handMadeHolds(id){
-  if (draftOf(id)) return true;
+  if (draftOf(id) || outboxAhead(String(id))) return true;
   const el = typeof els === "object" && els ? els[id] : null;
   if (!el) return false;
   if (el.titleEl && el.titleEl.isContentEditable && cardTitled(el)) return true;
@@ -1651,11 +1652,18 @@ function handMadeHolds(id){
 // record is judged once and let go: it stays when named or typed in, else it is asked
 // for. a card that could not be asked for goes back in the record, to be tried at the
 // next leaving. the ask is kept alive, so that one made as the page goes away still
-// reaches the board (gone: nothing is drawn or tried again after it)
+// reaches the board (gone: nothing is drawn or tried again after it). a card whose row
+// was taken down with files in it (trayParked) was left by the page, not the reader, and
+// a picture that has not reached the board is nowhere the board can see it: the card is
+// not judged while its row is down, nor once its row is built again with them
+// (handMadeAway) until the reader has been on it. it is judged at the reader's next
+// leaving of it, whatever the order of the moves before: it goes if emptied there, and
+// stays if it still holds anything
 function handMadeLeave(shown, more, gone){
   if (globalThis.macPhoneInactive) return;
   for (const [id, typed] of [...handMade]){
-    if (shown.includes(id)) continue;
+    if (shown.includes(id)){ handMadeAway.delete(id); continue; }
+    if (trayParked.has(id) || handMadeAway.has(id)) continue;
     handMade.delete(id);
     if (typed || handMadeHolds(id) || (more && more(id))) continue;
     fetch("/discard?box=" + encodeURIComponent(id), { method: "POST", keepalive: true })
@@ -1663,6 +1671,9 @@ function handMadeLeave(shown, more, gone){
       .catch(() => { if (!gone && !handMade.has(id)) handMade.set(id, false); });
   }
 }
+// the cards of the record whose row was built again with the files of a row taken down
+// (trayUnpark), and the reader not yet back on them
+const handMadeAway = new Set();
 // what each page says of itself to handMadeMoved: the cards on screen, which are not
 // left, and its own test for what handMadeHolds cannot see (the page sets it)
 let handMadeView = null;
@@ -1794,6 +1805,11 @@ if (typeof window !== "undefined" && typeof window.fetch === "function") window.
 // (standReplay): the presses go through the page's own functions, which read the card from its record
 function standLanded(stand, real){
   standMade.set(stand, real);
+  // the files of a row taken down before the card was made wait for the board's card's row, and
+  // a row built again with them waits for the reader under the board's card's id
+  const parked = trayParked.get(stand);
+  if (parked){ trayParked.delete(stand); trayParked.set(real, [...(trayParked.get(real) || []), ...parked]); }
+  if (handMadeAway.delete(stand)) handMadeAway.add(real);
   const kept = draftOf(stand);
   if (kept){
     draftPut(real, kept.text, kept.files);
@@ -4644,6 +4660,63 @@ function traySize(bytes){
   return bytes < 1e6 ? Math.max(bytes ? 1 : 0, Math.round(bytes / 1e3)) + " KB" : (bytes / 1e6).toFixed(1) + " MB";
 }
 
+// the draw records (card-report.js inputTrail, media), which the phone's input trail
+// keeps in developer mode and the board's client log takes by itself: for each photo or
+// video picked, when its square got its metadata, drew its first frame or failed, whether it
+// had drawn when the send was pressed, whether the kept picture was made (or which step
+// stopped it), and for each player a sent bubble makes, when it knew its file, drew its first
+// frame and what it held after 1, 3 and 10 s. types, sizes, durations and times only, never
+// a name; it changes nothing on screen and does nothing where the page keeps no trail
+let MEDIA_ID = 0;
+function mediaTrail(entry){
+  try { if (typeof inputTrail !== "undefined" && inputTrail) inputTrail.media(entry); } catch (e) {}
+}
+// the records exist only while the phone's trail is on (developer mode): with it off, or on the
+// Mac, no record, listener, frame callback or timer is made at all
+function mediaOn(){
+  try { return typeof inputTrail !== "undefined" && !!inputTrail && inputTrail.on() === true; } catch (e) { return false; }
+}
+// how much one page load records, so a long card or many sends never fill the trail with
+// them: a few picks per 5 minutes, and a few sent players per 10 minutes, those of a send this
+// page pressed (a fresh one) apart from the players an opened card draws
+const MEDIA_PICKS = [], MEDIA_FRESH = [], MEDIA_OLD = [];
+const MEDIA_PICK_MAX = 12, MEDIA_FRESH_MAX = 10, MEDIA_OLD_MAX = 4;
+const MEDIA_PICK_SPAN = 300000, MEDIA_BUBBLE_SPAN = 600000, MEDIA_FRESH_SPAN = 900000;
+let MEDIA_PRESSED = 0;
+function mediaRoom(times, max, span){
+  const now = Date.now();
+  while (times.length && now - times[0] > span) times.shift();
+  if (times.length >= max) return false;
+  times.push(now);
+  return true;
+}
+function mediaNow(){ return typeof performance !== "undefined" ? performance.now() : Date.now(); }
+function mediaMs(since){ return Math.round(mediaNow() - since); }
+function mediaMake(kind, size){
+  if (!mediaOn() || !mediaRoom(MEDIA_PICKS, MEDIA_PICK_MAX, MEDIA_PICK_SPAN)) return undefined;
+  const rec = { id: ++MEDIA_ID, t0: mediaNow(), drew: false, pressed: false };
+  mediaTrail({ w: "pick", id: rec.id, t: kind === "video" ? "video" : "image", b: size });
+  return rec;
+}
+// a player's first frame and its readyState after 1, 3 and 10 s are read from outside, with
+// listeners that only record
+function mediaPlayer(video, rec, names, seen){
+  const at = () => mediaMs(rec.t0);
+  video.addEventListener("loadedmetadata", () => {
+    const d = isFinite(video.duration) ? Math.round(video.duration * 1000) : undefined;
+    mediaTrail({ w: names.meta, ...seen, ms: at(), ...(d === undefined ? {} : { d }) });
+  }, { once: true });
+  // loadeddata and the first presented frame are each said once, so which of them a phone gives is seen
+  const drawn = new Set();
+  const draw = (how) => { if (drawn.has(how)) return; drawn.add(how); rec.drew = true; mediaTrail({ w: names.draw, ...seen, ms: at(), how }); };
+  video.addEventListener("loadeddata", () => draw("loadeddata"), { once: true });
+  try {
+    const frames = video;
+    if (typeof frames.requestVideoFrameCallback === "function") frames.requestVideoFrameCallback(() => draw("rvfc"));
+  } catch (e) {}
+  video.addEventListener("error", () => mediaTrail({ w: names.err, ...seen, ms: at(), ...(video.error ? { code: video.error.code } : {}) }), { once: true });
+}
+
 function trayAdd(id, files){
   const el = els[id];
   if (!el || !files.length) return;
@@ -4657,6 +4730,7 @@ function trayAdd(id, files){
       total: file.size, sent: 0, tries: 0, measured: false, urls: [], owner: trayOwner(el),
       state: info.error ? "refused" : "queued" };
     el.trayItems.push(it);
+    if (!info.error && (it.kind === "image" || it.kind === "video")) it.rec = mediaMake(it.kind, file.size);
     traySquare(el, it);
     it.sq.animate([{ opacity: 0, transform: "translateX(-" + TRAY_SLIDE_PX + "px)" },
                    { opacity: 1, transform: "none" }], trayBeat());
@@ -4778,7 +4852,12 @@ async function trayPreview(it){
     it.urls.push(url);
     pic = new Image();
     pic.alt = "";
-    pic.onload = () => { it.sq.classList.add("drawn"); trayStill(it); };
+    pic.onload = () => {
+      it.sq.classList.add("drawn");
+      if (it.rec){ it.rec.drew = true; mediaTrail({ w: "draw", id: it.rec.id, ms: mediaMs(it.rec.t0), how: "load" }); }
+      trayStill(it);
+    };
+    if (it.rec){ const rec = it.rec; pic.onerror = () => mediaTrail({ w: "err", id: rec.id, ms: mediaMs(rec.t0) }); }
     pic.src = url;
   } else {
     const url = URL.createObjectURL(it.file);
@@ -4786,6 +4865,10 @@ async function trayPreview(it){
     pic = document.createElement("video");
     pic.muted = true; pic.playsInline = true; pic.preload = "metadata";
     pic.addEventListener("loadeddata", () => { it.sq.classList.add("drawn"); trayStill(it, pic); }, { once: true });
+    if (it.rec){
+      it.rec.pic = pic;
+      mediaPlayer(pic, it.rec, { meta: "meta", draw: "draw", err: "err" }, { id: it.rec.id });
+    }
     pic.src = url + "#t=" + TRAY_STILL_AT;
   }
   pic.className = "tsqpic";
@@ -4806,20 +4889,25 @@ const TRAY_STILL_PX = 960;            // sharp at 3x in the widest bubble
 function trayStill(it, video){
   if (!video){ trayKeep(it, URL.createObjectURL(it.file)); return; }
   const width = video.videoWidth, height = video.videoHeight;
-  if (!width || !height) return;
+  if (!width || !height){ mediaKept(it, "size"); return; }
   const k = Math.min(1, TRAY_STILL_PX / width);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(width * k); canvas.height = Math.round(height * k);
   try { canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height); }
-  catch (e) { return; }   // this engine cannot draw this player: the bubble waits for the board
-  canvas.toBlob(blob => { if (blob) trayKeep(it, URL.createObjectURL(blob), width, height); }, "image/jpeg", .85);
+  catch (e) { mediaKept(it, "draw"); return; }   // this engine cannot draw this player: the bubble waits for the board
+  canvas.toBlob(blob => { if (blob) trayKeep(it, URL.createObjectURL(blob), width, height); else mediaKept(it, "blob"); }, "image/jpeg", .85);
+}
+// the kept picture's end for the records: made (no step), or the step that stopped it
+function mediaKept(it, why){
+  if (it.rec) mediaTrail({ w: "keep", id: it.rec.id, ms: mediaMs(it.rec.t0), ok: !why, p: it.rec.pressed, ...(why ? { why } : {}) });
 }
 function trayKeep(it, url, width, height){
   const img = new Image();
   img.src = url;
   const keep = () => {
     // an engine that cannot draw the file: the bubble waits for the board's copy
-    if (!img.naturalWidth){ URL.revokeObjectURL(url); return; }
+    if (!img.naturalWidth){ URL.revokeObjectURL(url); mediaKept(it, "decode"); return; }
+    mediaKept(it);
     it.still = { url, width: width || img.naturalWidth, height: height || img.naturalHeight, img };
     sentStillFor(it);
     // a file that has left the tray with its send shows the picture in its square under the words
@@ -5056,6 +5144,10 @@ function trayRemove(el, it){
 }
 function trayForget(it){
   it.gone = true;
+  trayStop(it);
+}
+// the file's upload stops where it is: the try under way is let go, and none waits to start
+function trayStop(it){
   clearTimeout(it.timer);
   clearTimeout(it.quiet);
   if (it.xhr){ const xhr = it.xhr; it.xhr = null; xhr.abort(); }
@@ -5129,6 +5221,7 @@ function trayTake(el){
   if (!going.length) return;
   for (const it of going) trayForget(it);
   el.trayItems = el.trayItems.filter(it => it.state !== "done");
+  for (const it of going) mediaPressed(it);
   trayLeave(el, going);
   trayDraw(el);
 }
@@ -5199,14 +5292,66 @@ function trayWords(it){
     : it.state === "wait" ? "waiting to try again" : it.state === "queued" ? "waiting its turn" : "uploading";
 }
 
-// a card that has gone takes its tray with it
+// a card's row taken down takes its tray with it, and every upload of it is let go. a row
+// comes down whenever a reading lacks its card, which is not only when the card is gone, so
+// the files wait for the card's next row (trayUnpark), and keep the card meanwhile
+// (handMadeLeave): one that was on its way comes back marked as not uploaded, to be tried
+// again with a tap or taken out with the cross
+const trayParked = new Map();   // card id -> the files of its row taken down
 function trayDrop(el){
+  const card = draftCardOf(el) ?? el.trayCard;
   for (const it of el.trayItems){
-    trayForget(it);
-    for (const url of it.urls) URL.revokeObjectURL(url);
+    if (card == null){
+      trayForget(it);
+      for (const url of it.urls) URL.revokeObjectURL(url);
+      continue;
+    }
+    trayStop(it);
+    if (trayMoving(it)){ it.state = "failed"; it.failedAt = Date.now(); }
   }
+  if (card != null && el.trayItems.length)
+    trayParked.set(String(card), [...(trayParked.get(String(card)) || []), ...el.trayItems]);
   el.trayItems = [];
   el.trayHold = null;
+}
+// the row built again for a card takes back the files that waited for it (trayDrop). the
+// page calls this as it builds the row, before the kept draft, which then has nothing of
+// them to add. a card made by hand is judged at the reader's next leaving of it, not
+// before (handMadeLeave): the row may come back while the reader is on another card
+function trayUnpark(el, id){
+  const parked = trayParked.get(String(id));
+  if (!parked) return;
+  trayParked.delete(String(id));
+  if (handMade.has(String(id))) handMadeAway.add(String(id));
+  el.trayCard = id;
+  trayMoveIn(el, parked);
+}
+// a card drawn twice, the board's own copy (read before the answer to the card being made) beside
+// the row the reader made it in, keeps the one row: the files put in the copy move to it, each
+// square with its picture and its upload going on where it was, so the copy taken down lets no
+// file go
+function trayCarry(from, to){
+  from.trayHold = null;
+  trayMoveIn(to, from.trayItems.splice(0));
+}
+// files that stood in another row of the card come into this one, each square with its picture
+function trayMoveIn(to, moving){
+  if (!moving.length) return;
+  trayOpen(to);
+  for (const it of moving){
+    const old = it.sq, pic = old ? old.querySelector(".tsqpic") : null;
+    if (old) old.remove();
+    it.owner = trayOwner(to);
+    to.trayItems.push(it);
+    traySquare(to, it);
+    if (pic){
+      it.face.insertBefore(pic, it.veil);
+      if (old.classList.contains("drawn")) it.sq.classList.add("drawn");
+    }
+  }
+  trayDraw(to);
+  trayPump(to);
+  to.tick();
 }
 
 // the pace of a try that did not get through, shared by the rail and the phone's messages
@@ -5381,9 +5526,20 @@ function outboxLost(op, box, typed){
 }
 // the files leave the tray with the press, as they do with any send, and are not
 // let go: the squares shrink away and the uploads go on under the record
+// the send was pressed with this file: had its square drawn, how far its player had got,
+// and did it have its kept picture
+function mediaPressed(it){
+  const rec = it.rec;
+  if (!rec || rec.pressed) return;
+  rec.pressed = true;
+  MEDIA_PRESSED = Date.now();
+  mediaTrail({ w: "press", id: rec.id, ms: mediaMs(rec.t0), drew: rec.drew, kept: !!it.still,
+    ...(rec.pic ? { rs: rec.pic.readyState } : {}) });
+}
 function trayHandOff(el, items){
   if (!items.length) return;
   el.trayItems = el.trayItems.filter(it => !items.includes(it));
+  for (const it of items) mediaPressed(it);
   trayLeave(el, items);
   trayDraw(el);
   el.tick();
@@ -6094,7 +6250,8 @@ function armSeatEnd(seat){
         const own = one.target === seat;
         for (const node of Array.from(one.addedNodes)) if (node.nodeType === 1){
           grew = true;
-          if (own){ came = true; if (kids) kids.observe(node); }
+          // the ground a join lays over the room it gives up is no bubble coming
+          if (own){ if (!(node).classList.contains("sentgoo-ground")) came = true; if (kids) kids.observe(node); }
         }
         if (own && kids) for (const node of Array.from(one.removedNodes)) if (node.nodeType === 1) kids.unobserve(node);
       }
@@ -6111,6 +6268,22 @@ function seatToEnd(seat){
   if (!seat || !seat.endArmed) return;
   seat.endStuck = true;
   seatEnd(seat);
+}
+// a join takes the later bubble out and puts the joined one in, and the browser pulls the seat's scroll
+// back for it. a seat standing at its end goes back to it first; a seat a finger has scrolled up
+// goes back to the place the finger left it, and the join is drawn from there
+function seatAfterJoin(seat, held){
+  if (held === null){ seatToEnd(seat); return; }
+  if (!seat) return;
+  seat.endSet = held;
+  seat.scrollTop = held;
+  seat.endSet = seat.scrollTop;
+  // the joined bubble may now fit: the seat is told before the join is read, so it stops scrolling
+  // at once rather than at the landing
+  seatEnd(seat);
+}
+function seatHeld(seat){
+  return seat && seat.endArmed && !seat.endStuck && seat.classList.contains("scrolls") ? seat.scrollTop : null;
 }
 // a bubble that arrives grows and moves for a moment (its margin and its rise are animated, which
 // no observer reports): the seat holds its end frame by frame until they have settled
@@ -6523,11 +6696,41 @@ function sentPicture(url){
   try { name = decodeURIComponent(file); } catch (e) {}
   return CardMarkdown.attachmentInfo(name)?.kind === "image";
 }
+// each player a sent bubble makes, the bubble opened included, is recorded once: whether it
+// had a kept picture as its poster, when it knew its file and drew its first frame, and its
+// readyState after 1, 3 and 10 s
+const MEDIA_SEEN = new WeakSet();
+function mediaBubble(video){
+  if (MEDIA_SEEN.has(video) || !mediaOn()) return;
+  MEDIA_SEEN.add(video);
+  try {
+    const fresh = MEDIA_PRESSED > 0 && Date.now() - MEDIA_PRESSED < MEDIA_FRESH_SPAN;
+    if (!mediaRoom(fresh ? MEDIA_FRESH : MEDIA_OLD, fresh ? MEDIA_FRESH_MAX : MEDIA_OLD_MAX, MEDIA_BUBBLE_SPAN)) return;
+    const rec = { id: ++MEDIA_ID, t0: mediaNow(), drew: false, pressed: false };
+    // a row is drawn before it is stood in its panel, so where it stands (and whether that
+    // bubble is open) is read once the task that drew it has ended
+    const poster = !!video.getAttribute("poster");
+    Promise.resolve().then(() => {
+      const panel = video.closest(".answered");
+      mediaTrail({ w: "bnew", id: rec.id, open: !!panel && panel.classList.contains("open"), poster });
+    });
+    mediaPlayer(video, rec, { meta: "bmeta", draw: "bdraw", err: "berr" }, { id: rec.id });
+    for (const sec of [1, 3, 10])
+      setTimeout(() => {
+        if (!mediaOn()) return;
+        // the readyState, and whether the player then wore a picture and was still on the page: a
+        // player that wears a kept picture is never asked for its frame, and one a redraw took
+        // off the page is not grey for staying at readyState 1
+        mediaTrail({ w: "brs", id: rec.id, sec: String(sec), rs: video.readyState, poster: !!video.getAttribute("poster"), on: video.isConnected });
+      }, sec * 1000);
+  } catch (e) {}
+}
 function sentStills(msg){
   for (const node of msg.querySelectorAll("video[src], img[src]")){
     const still = SENT_STILLS.get(node.getAttribute("src"));
-    if (still){ sentWear(node, still); continue; }
+    if (still){ sentWear(node, still); if (node.tagName === "VIDEO") mediaBubble(node); continue; }
     if (node.tagName !== "VIDEO") continue;
+    mediaBubble(node);
     node.addEventListener("loadedmetadata", () => {
       if (node.readyState < 2 && !node.currentTime && !node.getAttribute("poster")) node.currentTime = TRAY_STILL_AT;
     }, { once: true });
@@ -8477,8 +8680,9 @@ function cardIdForTitle(title, lane, across){
 // message says it is a link
 function sentNewMarks(text){
   const marked = new Set();
-  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*\[\[([^\[\]\n]+)\]\]/giu)){
-    const title = CardMarkdown.cardLinkParts(found[2])?.title;
+  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*(?=\[\[)/giu)){
+    const link = CardMarkdown.cardLinkAt(text, found.index + found[0].length);
+    const title = link ? CardMarkdown.cardLinkParts(link.slice(2, -2))?.title : null;
     if (title) marked.add(title);
   }
   return marked;
@@ -9418,7 +9622,18 @@ function signStop(el){
 }
 function signGone(el){
   signStop(el);
-  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
+  const sign = el.sentSign;
+  if (sign){
+    // the bubble it stood under gives up the room it took back for it gently (card-tokens.css: signgone), for
+    // --answ-move (330ms) and a frame or two
+    const over = sign.previousElementSibling;
+    if (over && over.classList.contains("answered")){
+      over.classList.add("signgone");
+      setTimeout(() => over.classList.remove("signgone"), 400);
+    }
+    sign.remove();
+    el.sentSign = null;
+  }
   el.signAnswered = false;
 }
 // the sign when it stands in the card's seat, which a new bubble is put in before
@@ -9696,10 +9911,12 @@ function sentMerge(el, run){
   // the later bubble's foot, and the earlier one's cut under its head if it is cut
   const bFoot = sentFootOf(b), aFoot = sentFootOf(a);
   const aCut = aFoot.cut ? A.height / sentScale(a, A).y - aFoot.rise : null;
+  const held = seatHeld(el.sentwrap);
   sentJoin(el, a, b);
   // a seat that scrolls (the keyboard up) stands at its end with the joined bubble in it before it is read: taking
-  // the later bubble out pulls the seat's scroll back, and the merge read there jumped when the seat went to its end
-  seatToEnd(el.sentwrap);
+  // the later bubble out pulls the seat's scroll back, and the merge read there jumped when the seat went to its end.
+  // one a finger has scrolled up goes back to where the finger left it
+  seatAfterJoin(el.sentwrap, held);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const aTo = rows[0].getBoundingClientRect();
@@ -10050,9 +10267,10 @@ function sentColumnMerge(el, run){
   // each bubble's first message among the joined bubble's rows
   const firsts = [];
   panels.reduce((count, one) => { firsts.push(count); return count + one.sentMsgs.length; }, 0);
+  const held = seatHeld(el.sentwrap);
   for (const one of panels.slice(1)) sentJoin(el, a, one);
   // a seat that scrolls stands at its end with the joined bubble in it first, as in a pair's merge
-  seatToEnd(el.sentwrap);
+  seatAfterJoin(el.sentwrap, held);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const cut = a.querySelector(".answclip").getBoundingClientRect();
@@ -11914,6 +12132,8 @@ function setPin(id, want){
   const hold = pinHolds[id] || (pinHolds[id] = { id, want, at: 0, truth: pinnedAt(b), boxRef: null, sending: 0, settled: false, until: 0, guard: Infinity });
   hold.want = want;
   hold.at = want ? (serverNow() || Date.now() / 1000) : 0;
+  hold.move = undefined;
+  hold.rev = (hold.rev || 0) + 1;
   hold.until = Date.now() + PIN_HOLD_MS;
   hold.settled = false;
   hold.guard = Infinity;
@@ -11923,19 +12143,26 @@ function setPin(id, want){
 async function sendPin(id){
   const hold = pinHolds[id];
   if (!hold || hold.sending) return;
-  const want = hold.want, tap = ++flagTaps;
+  const want = hold.want, tap = ++flagTaps, rev = hold.rev || 0, move = hold.move;
   hold.sending = tap;
   let status = 0, body = null, lost = false;
   try {
-    const r = await fetch("/pin?box=" + encodeURIComponent(id) + "&v=" + (want ? 1 : 0), { method: "POST", signal: flagDeadline() });
+    const route = move === undefined ? "/pin?box=" + encodeURIComponent(id) + "&v=" + (want ? 1 : 0)
+      : "/pin/move?box=" + encodeURIComponent(id) + "&before=" + encodeURIComponent(move);
+    const r = await fetch(route, { method: "POST", signal: flagDeadline() });
     status = r.status;
     body = await r.json().catch(() => null);
   } catch (err){ lost = true; }
   if (pinHolds[id] !== hold || hold.sending !== tap) return;
   hold.sending = 0;
-  if (hold.want !== want){ sendPin(id); return; }   // tapped again meanwhile: that is what goes
+  if (hold.want !== want || (hold.rev || 0) !== rev){ sendPin(id); return; }   // tapped or dragged again meanwhile: that is what goes
   if (lost){ hold.guard = Date.now(); poll(); return; }   // it may have landed: the readings settle it
-  if (status >= 200 && status < 300 && body && body.ok === true){
+  if (move !== undefined && status >= 200 && status < 300 && body && body.ok === true && body.unchanged === true){
+    // another device's move got there first and the board already holds this order: the page's own guess
+    // is let go at once (a reading with no new revision would never end it), and the board's order shows
+    dropPin(id);
+    flagRepaint();
+  } else if (status >= 200 && status < 300 && body && body.ok === true){
     hold.settled = true;
     hold.guard = Date.now();
   } else {
@@ -11973,6 +12200,201 @@ function holdPinsPass(state, asked){
     hold.boxRef = b;
   }
 }
+// ---- dragging a pinned ticket into another place -------------------------------------
+// the strip is the pinned cards in the order of their pins' times (pinnedPool), so putting a
+// card in another place is one new time on it, between its new neighbours' (POST /pin/move,
+// which the board works out the same way and keeps with the card): the Mac and the phone read
+// the same order from it, and it is kept through a reload and a restart. The card is held in
+// its place on screen as a pin's tap is (pinHolds), until the board has answered
+//
+// the time a card put before another pinned card of its strip (before: its id, "" for last)
+// takes; 0 when that is the place it stands in already or the card is not in the strip
+function pinMoveTime(state, id, before){
+  const strip = pinnedPool(state).map(b => ({ id: b.id, at: pinnedAt(b) }));
+  if (!strip.some(b => b.id === id)) return 0;
+  const rest = strip.filter(b => b.id !== id);
+  const at = before ? rest.findIndex(b => b.id === before) : rest.length;
+  if (at < 0) return 0;
+  const now = [...rest.slice(0, at).map(b => b.id), id, ...rest.slice(at).map(b => b.id)];
+  if (now.join(",") === strip.map(b => b.id).join(",")) return 0;
+  const lo = at > 0 ? rest[at - 1].at : 0, hi = at < rest.length ? rest[at].at : 0;
+  if (lo && hi) return (lo + hi) / 2;
+  if (hi) return hi - 1;
+  return Math.max(serverNow() || Date.now() / 1000, lo + 0.01);
+}
+// one pinned card put before another pinned card (or last, with before ""): in its new place on
+// screen at once and asked of the board after. A place it already stands in changes nothing
+function movePin(id, before){
+  id = standReal(id);
+  const state = typeof lastState === "undefined" ? null : lastState;
+  const b = state?.boxes.find(x => x.id === id);
+  if (!state || !b || !pinnedCard(b) || pinHolds[id]?.want === false) return false;
+  const at = pinMoveTime(state, id, before);
+  if (!at) return false;
+  const hold = pinHolds[id] || (pinHolds[id] = { id, want: true, at: 0, truth: pinnedAt(b), boxRef: null, sending: 0, settled: false, until: 0, guard: Infinity });
+  hold.want = true;
+  hold.at = at;
+  hold.move = before;
+  hold.rev = (hold.rev || 0) + 1;
+  hold.until = Date.now() + PIN_HOLD_MS;
+  hold.settled = false;
+  hold.guard = Infinity;
+  flagRepaint();
+  if (!hold.sending) sendPin(id);
+  return true;
+}
+// a drag of a pinned ticket (both pages: the Mac's pointer and the phone's finger bring the
+// press and the moves, this keeps the rest). The strip's rows go in groups, a pinned card
+// with the question cards that stand under it, and a group goes up or down the strip as one. While
+// the pointer is down the dragged group follows it (a translate, so nothing is laid out again)
+// and the groups it passes step aside, as rows glide when they are sorted (glideFrom); the slot it
+// would take is where its middle is. Letting go puts it there (movePin) and the rows glide the short
+// way from where they stand to where they now are
+const PIN_SORT_SLOP = 4;       // how far the pointer goes before a press on a pinned ticket is a drag
+const PIN_SORT_EDGE = 28;      // the strip's edge, where a drag in the strip's end scrolls it on
+const PIN_SORT_STEP = 9;       // how far each frame scrolls it
+let pinSort = null;
+// a finger of the phone that has held a pinned ticket and may still slide to take it up (pinSortArmed): its
+// touch keeps the row it came down on, so that row stays in the page until the finger lifts
+let pinSortArmed = false;
+let pinSortLate = false;   // a draw of the strip was put off while a drag or an armed finger held it
+// the strip and the sections are not drawn again while a ticket is held by a drag (or a finger that may
+// take it up): a row taken out of the page and built anew would lose the pointer's moves and its drop. The
+// draw that was put off is made when the drag ends (pinSortRelease)
+function pinStripHeld(){
+  if (pinSort || pinSortArmed){ pinSortLate = true; return true; }
+  pinSortLate = false;
+  return false;
+}
+function pinSortRelease(){
+  if (pinSort || pinSortArmed || !pinSortLate) return;
+  pinSortLate = false;
+  flagRepaint();
+}
+// the groups the strip's rows make: each pinned row with the .qkid rows that follow it. top and height are
+// in the strip's own scrolled space, so the scroll of the strip moves nothing in them
+function pinSortGroups(strip){
+  const edge = strip.getBoundingClientRect().top - strip.scrollTop;
+  const groups = [];
+  for (const node of Array.from(strip.children)){
+    if (!node.dataset.id) continue;
+    const r = node.getBoundingClientRect();
+    const last = groups[groups.length - 1];
+    if (last && node.classList.contains("qkid")){
+      last.nodes.push(node);
+      last.height = r.bottom - edge - last.top;
+    } else groups.push({ id: node.dataset.id, nodes: [node], top: r.top - edge, height: r.height });
+  }
+  return groups;
+}
+// a group's id is the pinned card's own: the row a press fell on, when it is one the strip's own
+// (a question card standing under another is carried by that card, and cannot be taken alone)
+function pinSortRow(target){
+  const row = (target)?.closest?.("#tikpins > .trow");
+  return row && row.dataset.id ? row : null;
+}
+function pinSortBegin(row, y){
+  const strip = row.parentElement;
+  if (pinSort || !strip || strip.id !== "tikpins") return false;
+  const groups = pinSortGroups(strip);
+  const from = groups.findIndex(g => g.nodes[0] === row);
+  if (groups.length < 2 || from < 0) return false;
+  const gaps = groups.slice(1).map((g, i) => g.top - (groups[i].top + groups[i].height));
+  const gap = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+  pinSort = { strip, groups, from, to: from, y0: y, y, scroll0: strip.scrollTop, frame: 0, gap };
+  strip.classList.add("pinsort");
+  for (const [i, g] of groups.entries()) for (const node of g.nodes){
+    node.style.transition = i === from ? "none" : "translate .22s cubic-bezier(0.25, 1, 0.5, 1)";
+    node.style.zIndex = i === from ? "3" : "";
+  }
+  row.classList.add("pinlifted");
+  pinSortMove(y);
+  return true;
+}
+// where the dragged group's middle is now, in the strip's scrolled space, and the slot it is over
+function pinSortAt(){
+  const d = pinSort, g = d.groups[d.from];
+  const lo = d.groups[0].top, hi = d.groups[d.groups.length - 1].top + d.groups[d.groups.length - 1].height - g.height;
+  const shift = d.y - d.y0 + (d.strip.scrollTop - d.scroll0);
+  const top = Math.max(lo, Math.min(hi, g.top + shift));
+  const mid = g.top + shift + g.height / 2;   // where the pointer holds it, past the strip's ends too
+  let to = 0;
+  for (const [i, o] of d.groups.entries()) if (i !== d.from && o.top + o.height / 2 < mid) to++;
+  return { top, to };
+}
+function pinSortPaint(){
+  const d = pinSort;
+  const { top, to } = pinSortAt();
+  d.to = to;
+  const order = d.groups.filter((_, i) => i !== d.from);
+  order.splice(to, 0, d.groups[d.from]);
+  let at = d.groups[0].top;
+  for (const g of order){
+    const dy = g === d.groups[d.from] ? top - g.top : at - g.top;
+    for (const node of g.nodes) node.style.translate = dy ? "0 " + dy + "px" : "";
+    at += g.height + d.gap;
+  }
+}
+function pinSortMove(y){
+  const d = pinSort;
+  if (!d) return;
+  d.y = y;
+  pinSortPaint();
+  // the pointer at the strip's top or foot scrolls it on, a step each frame, so a drag can reach every row
+  const r = d.strip.getBoundingClientRect();
+  const dir = y < r.top + PIN_SORT_EDGE ? -1 : y > r.bottom - PIN_SORT_EDGE ? 1 : 0;
+  if (!dir || d.strip.scrollHeight <= d.strip.clientHeight){ cancelAnimationFrame(d.frame); d.frame = 0; return; }
+  if (d.frame) return;
+  const step = () => {
+    d.frame = 0;
+    if (pinSort !== d) return;
+    const was = d.strip.scrollTop;
+    d.strip.scrollTop += dir * PIN_SORT_STEP;
+    if (d.strip.scrollTop !== was){ pinSortPaint(); d.frame = requestAnimationFrame(step); }
+  };
+  d.frame = requestAnimationFrame(step);
+}
+// the rows, in the order the strip holds them, and still the ones the drag began with
+function pinSortIntact(d){
+  const now = Array.from(d.strip.children).filter(n => (n).dataset.id);
+  const was = d.groups.flatMap(g => g.nodes);
+  return now.length === was.length && now.every((n, i) => n === was[i]) && was.every(n => n.isConnected);
+}
+function pinSortClear(d){
+  cancelAnimationFrame(d.frame);
+  d.strip.classList.remove("pinsort");
+  for (const g of d.groups) for (const node of g.nodes){
+    node.style.translate = ""; node.style.transition = ""; node.style.zIndex = "";
+    node.classList.remove("pinlifted");
+  }
+  pinSort = null;
+}
+// the pointer let go (end), or the drag is given up (end false: Escape, a lost pointer, a strip drawn
+// again under it). the rows stand where they were drawn at the moment of the drop, and glide from there
+function pinSortEnd(drop){
+  const d = pinSort;
+  if (!d) return false;
+  if (!pinSortIntact(d)){ pinSortClear(d); pinSortRelease(); return false; }
+  const rows = d.groups.flatMap(g => g.nodes);
+  const was = {};
+  for (const node of rows) was[node.dataset.id] = node.getBoundingClientRect().top;
+  let moved = false;
+  if (drop && d.to !== d.from){
+    const order = d.groups.filter((_, i) => i !== d.from);
+    const before = d.to < order.length ? order[d.to].id : "";
+    pinSortClear(d);
+    moved = movePin(d.groups[d.from].id, before);
+  } else pinSortClear(d);
+  pinSortRelease();
+  // the strip is drawn again by the move (flagRepaint), its rows put in their places in the same turn:
+  // each glides from where it stood at the drop, in place of the glide the redraw began from the places
+  // they had before the drag
+  const now = Array.from(d.strip.children);
+  for (const node of now) rowGlides.get(node)?.cancel();
+  glideFrom(now, was);
+  return moved;
+}
+
 // where each row of the strip and of the section on show stands now, by card (both pages
 // have the strip over the sections, #tikpins, and the sections' rows the same way; a question
 // card's row stands in a .qkid there, in the strip as in a section)

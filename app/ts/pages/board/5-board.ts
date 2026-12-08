@@ -3030,7 +3030,9 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
                   tray, trayItems: [], trayHold: null };
     const sentCard = els[b.id];
     sentCard.sentRoom = () => sentRoom(sentCard);
+    // the files of the card's row taken down while this page was open (trayDrop), then
     // the words and files left unsent on this card before a reload or a close
+    trayUnpark(sentCard, b.id);
     draftRestore(sentCard, b.id);
     syncOmniCard(els[b.id], b);
     paintSectionChips(els[b.id], b);
@@ -3276,13 +3278,15 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
   const twin = els[real];
   if (twin && twin !== els[stand]){
     twin.field?.detach();
     dropAnswered(twin, null);
     twin.sentRoom = null;
     dropSent(twin);
+    trayCarry(twin, els[stand]);
     trayDrop(twin);
     twin.box.remove(); twin.toc!.remove();
     delete els[real];
@@ -3294,6 +3298,7 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   const el = els[stand];
   els[real] = el; delete els[stand];
   el.box.id = "box-" + real;
+  if (el.trayItems!.length) el.trayCard = real;   // a send held for its files goes to the board's card
   const num = el.toc!.querySelector(".tnum");
   if (num) num.textContent = real;
   if (selectedId === stand){ selectedId = real; localStorage.setItem("selbox", real); }
@@ -3872,7 +3877,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       dropAnswered(els[id], null);
       els[id].sentRoom = null;
       dropSent(els[id]);
-      // an upload for a card that is gone has nowhere to land
+      // its uploads are let go, and its files wait for the card's next row (trayDrop)
       trayDrop(els[id]);
       els[id].box.remove(); els[id].toc!.remove(); delete els[id];
     }
@@ -8803,7 +8808,6 @@ const miniShortcutActions: ShortcutActions = {
     const t = document.activeElement;
     const typing = cardShortcutEditing(t);
     e.preventDefault(); e.stopPropagation();
-    if (e.repeat) return;   // a held key moves one card
     miniStep(shortcut.value, { focus: typing });
   },
   plainNavigate(e, shortcut){
@@ -9389,7 +9393,7 @@ function renderCarousel(state: BoardReading){
   paintViewTabs();
   // every section is drawn, so the middle group is really there to be passed on a
   // two-section jump; each is its own group's pool
-  if (sheet){
+  if (sheet && !pinStripHeld()){
     // the pinned strip over the sections, then the sections without the cards it holds;
     // a card that goes to the strip or comes back glides to its new place
     const glide = paintPinStrip(state);
@@ -9684,6 +9688,53 @@ if (FOCUS){
   document.getElementById("tiksheet")?.addEventListener("scroll", shutPinMenu, { capture: true, passive: true });
   addEventListener("resize", shutPinMenu);
   addEventListener("blur", shutPinMenu);
+}
+
+// ---- dragging a pinned ticket ---------------------------------------------------------
+// a press on a pinned ticket of the strip that moves PIN_SORT_SLOP takes the ticket up (pinSortBegin,
+// card-logic.js, which keeps the drag): it follows the pointer up and down the strip, the tickets it
+// passes step aside, and letting go puts it in the place it is over (movePin), kept by the board, so the
+// phone shows the same order. Until the press has moved that far it is a click as ever, which opens the
+// card, and the pin's own press (pinZone) still unpins. The click that ends a drag opens nothing. Escape
+// puts the ticket back
+if (FOCUS){
+  const strip = document.getElementById("tikpins");
+  let press: { row: HTMLElement; x: number; y: number } | null = null;
+  let taken = false;   // a drag just ended: the click it makes is not a press on a ticket
+  // a drag whose row was drawn anew under the pointer makes no click: the next press anywhere starts clean
+  addEventListener("pointerdown", () => { taken = false; }, true);
+  strip?.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+    press = null;
+    taken = false;
+    if (e.button !== 0 || e.pointerType === "touch" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+    if (document.body.matches(".editmode, .choosing, .setopen") || pinSort) return;
+    const row = pinSortRow(e.target);
+    if (!row || pinZone(row, e.clientX, e.clientY) || e.target.closest?.("input, textarea, button, a, [contenteditable]")) return;
+    press = { row, x: e.clientX, y: e.clientY };
+  });
+  addEventListener("pointermove", e => {
+    if (pinSort){ pinSortMove(e.clientY); return; }
+    if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) < PIN_SORT_SLOP) return;
+    const p = press;
+    press = null;
+    if (!p.row.isConnected || !pinSortBegin(p.row, p.y)) return;
+    taken = true;
+    getSelection()?.removeAllRanges();
+    pinSortMove(e.clientY);
+  });
+  addEventListener("pointerup", () => { press = null; pinSortEnd(true); });
+  for (const type of ["pointercancel", "blur"]) addEventListener(type, () => { press = null; pinSortEnd(false); });
+  addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !pinSort) return;
+    e.preventDefault(); e.stopPropagation();
+    pinSortEnd(false);
+  }, true);
+  addEventListener("selectstart", e => { if (pinSort) e.preventDefault(); });
+  addEventListener("click", e => {
+    if (!taken) return;
+    taken = false;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
 }
 
 // one card to the Bin: gone from the list at once, and when it was the card on
@@ -10727,7 +10778,6 @@ const boardShortcutTyping = cardShortcutEditing;
 const boardShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     nav(shortcut.value, 0, { focus: true });
   },
   plainNavigate(e, shortcut){

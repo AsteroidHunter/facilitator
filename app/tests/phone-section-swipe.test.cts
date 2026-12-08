@@ -46,7 +46,7 @@ function fixture({ open = null, settled = true, width = 300, mouse = false }: { 
     document: {
       addEventListener: (type: string, fn: PhoneDrawerFlickListener) => listeners.set(type, fn),
       getElementById: (id: string) => ({ addEventListener: (_type: string, fn: (e: Record<string, unknown>) => void, capture: unknown) => { if (id === 'tikhead') headListeners.push({ fn, capture }); } }),
-      body: { classList: { add: (...names: string[]) => names.forEach(c => classes.add(c)), remove: (...names: string[]) => names.forEach(c => classes.delete(c)) } },
+      body: { classList: { contains: (c: string) => classes.has(c), add: (...names: string[]) => names.forEach(c => classes.add(c)), remove: (...names: string[]) => names.forEach(c => classes.delete(c)) } },
     },
     menuOut: () => shown,
     drawerOpen: () => shown === tickets,
