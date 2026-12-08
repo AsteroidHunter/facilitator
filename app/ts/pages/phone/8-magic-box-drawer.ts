@@ -544,7 +544,7 @@ function phoneMagicParts(): BoxParts {
 // on the drawer's rectangle and drawn on the screen's, and the box stood nearly
 // the whole screen from its first frame: the outermost of the four goes up now,
 // and the box in it reads its own size. going out, the glide waits for its first
-// frame to be drawn (phoneMagicFirstFrame). going back, where it lands is read
+// frames to be drawn (phoneMagicFirstFrame). going back, where it lands is read
 // off its place in the drawer before it is laid out on the whole screen again.
 // the old move eased its own left,
 // top, width and height on the page's thread, so where a frame took longer
@@ -604,13 +604,18 @@ function phoneMagicMove(from: PhoneMagicFrame | null){
     phoneMagicMoveOff([move, ...parts]);
   };
 }
-// a glide out waits for its first frame to be drawn, as the drawer's runs do
-// (playList): that frame lays the box out on the whole screen and draws it there,
-// and a clock started before it showed the box already some way out on its first
-// frame (on the Simulator 22 to 74% of the way, over half in 6 of 10, where the
-// way back, which lays nothing out, sets off one frame's step along). the box, its
+// a glide out waits for its first frames to be drawn, as the drawer's runs do
+// (playList): the first lays the box out on the whole screen and draws it there,
+// and on the Simulator the one after it always takes two of the screen's frames,
+// the clock started or not; and a clock set on one of the page's frames is first
+// drawn by the screen a frame after that frame. started at once, the box was first
+// drawn 22 to 74% of the way out; started on the second frame, 51 to 53% (10 of
+// 10); so it waits out three frames and starts one screen's frame after the third
+// (PB_FRAME_MS): first drawn 21 to 24% of the way, as the way back, which lays
+// nothing out and is not held, is drawn 15 to 26% along (20261208). the box, its
 // parts and the shade stand at their start meanwhile, the shade's fade with them,
 // so the two keep one clock
+const PB_FRAME_MS = 1000 / 60;
 function phoneMagicFirstFrame(move: Animation, playing: Animation[]){
   const now = document.timeline?.currentTime as number | null;
   if (now == null || typeof requestAnimationFrame !== "function") return;
@@ -619,10 +624,13 @@ function phoneMagicFirstFrame(move: Animation, playing: Animation[]){
     a.effect?.updateTiming({ fill: fill === "forwards" || fill === "both" ? "both" : "backwards" });
     a.startTime = now + 60000;
   }
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    const at = document.timeline.currentTime;
-    if (PB.move === move && at != null) for (const a of playing) a.startTime = at;
-  }));
+  const wait = (frames: number) => requestAnimationFrame(() => {
+    if (PB.move !== move) return;
+    if (frames > 1){ wait(frames - 1); return; }
+    const at = document.timeline.currentTime as number | null;
+    if (at != null) for (const a of playing) a.startTime = at + PB_FRAME_MS;
+  });
+  wait(3);
 }
 // a move and its parts' moves let go, and the cut and the outline it draws with them
 function phoneMagicMoveOff(moves: Animation[]){

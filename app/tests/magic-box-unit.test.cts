@@ -4691,11 +4691,13 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   assert.match(page, /shade\.animate\(\[\{ opacity: 0 \}, \{ opacity: 1 \}\], phoneMagicTime\(was \? was\.part : 1\)\);/);
 });
 
-// a picture's glide out sets off only once its first frame is drawn: that frame lays the box out on the
-// whole screen and draws it there, and on the iPhone Simulator a clock started before it had the box's
-// first frame 22 to 74% of the way out (over half in 6 of 10), where the way back set off one frame's step
-// along (20261208). until then the glide's parts and the shade stand at their start
-test("on the phone a picture's glide out waits for its first frame to be drawn, standing at its start with the shade, and the way back does not wait", () => {
+// a picture's glide out sets off only once its first frames are drawn: the first lays the box out on the
+// whole screen and draws it there, and on the iPhone Simulator the one after it always took two of the
+// screen's frames, and a clock set on a frame of the page's was first drawn by the screen a frame later.
+// started at once the box was first drawn 22 to 74% of the way out, started on the second frame 51 to 53%;
+// it waits out three frames and starts a screen's frame after the third, first drawn 21 to 24% of the way,
+// as the way back is 15 to 26% along (20261208). until then the glide's parts and the shade stand at their start
+test("on the phone a picture's glide out waits for its first frames to be drawn, standing at its start with the shade, and the way back does not wait", () => {
   const { ctx, PB, box, cut } = phoneBoxScript(read("m.html"));
   const boxClasses = new Set<string>(), timers: (() => void)[] = [], frames: (() => void)[] = [];
   box.classList = { add: c => boxClasses.add(c), remove: c => boxClasses.delete(c), contains: c => boxClasses.has(c) };
@@ -4740,13 +4742,20 @@ test("on the phone a picture's glide out waits for its first frame to be drawn, 
   // well as on at their last, and the shade's back to its first
   assert.deepEqual(out.map(a => a.startTime), [61000, 61000, 61000, 61000]);
   assert.deepEqual(out.map(a => a.opts.fill), ["both", "both", "both", "backwards"]);
-  // the first frame drawn: still waiting, for the frame after it shows what was drawn
+  // the first frame, which lays it out, and the slow one after it: still waiting
   assert.equal(frames.length, 1);
   frames.shift()!();
   assert.deepEqual(out.map(a => a.startTime), [61000, 61000, 61000, 61000], "not yet: the first frame is still being drawn");
-  ctx.document.timeline.currentTime = 1048;
+  assert.equal(frames.length, 1);
   frames.shift()!();
-  assert.deepEqual(out.map(a => a.startTime), [1048, 1048, 1048, 1048], "all set off together, on one clock, once it is drawn");
+  assert.deepEqual(out.map(a => a.startTime), [61000, 61000, 61000, 61000], "not yet: the frame after it is still being drawn");
+  // the third: all set off together, on one clock, a screen's frame on, where the screen first draws them
+  ctx.document.timeline.currentTime = 1048;
+  assert.equal(frames.length, 1);
+  frames.shift()!();
+  assert.deepEqual(out.map(a => a.startTime), [1048 + 1000 / 60, 1048 + 1000 / 60, 1048 + 1000 / 60, 1048 + 1000 / 60],
+    "all set off together, on one clock, a screen's frame after the third");
+  assert.equal(frames.length, 0, "and nothing more waited for");
   assert.equal(PB.move, glides[0][0], "the page lands on the outermost box's slide");
   // the way back lays nothing out and does not wait
   ctx.phoneMagicSmall(true);
@@ -4762,9 +4771,9 @@ test("on the phone a picture's glide out waits for its first frame to be drawn, 
   ctx.phoneMagicSmall(true);
   assert.ok(third.every(a => a.cancelled), "turned round, the held glide is let go");
   ctx.document.timeline.currentTime = 2000;
-  frames.splice(0).forEach(f => f());
-  frames.splice(0).forEach(f => f());
+  for (let i = 0; i < 3; i++) frames.splice(0).forEach(f => f());
   assert.deepEqual(third.map(a => a.startTime), [61500, 61500, 61500], "and left as it was, never started");
+  assert.equal(frames.length, 0, "nor waited on any longer");
   // the wiring as the page has it
   const page = read("m.html");
   assert.match(page, /if \(glides && PB\.view\.big\) phoneMagicFirstFrame\(move, \[move, \.\.\.parts, \.\.\.PB\.shade \? PB\.shade\.getAnimations\(\) : \[\]\]\);/);
