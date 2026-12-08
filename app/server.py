@@ -9647,6 +9647,19 @@ def _noted_texts(b: dict) -> list:
     return [rec.get("text", "") for rec in batch] if isinstance(batch, list) else []
 
 
+def _noted_reading(b: dict) -> dict:
+    """{noted: the messages _noted_texts names, each as an answered message
+    reads (_answered_out): who sent it, the microphone of one with dictated
+    words in it and the cards it names}, so the bubble of a message a turn read
+    and posted nothing for stands as it stood while it was queued. Nothing for
+    a card that holds none, which reads exactly as it always did. Callers hold
+    _lock."""
+    batch = b.get("batch")
+    if b.get("batch_gap") or not isinstance(batch, list) or not batch:
+        return {}
+    return {"noted": _answered_out(batch, b.get("project", "facilitator"), _linked_ids(b))}
+
+
 def _hand_over(b: dict, messages: list) -> None:
     """A claim: these messages, and only these, are what the agent is holding on
     this card now. Callers hold _lock and save in the same held stretch.
@@ -10871,6 +10884,8 @@ def _phone_box(b: dict) -> dict:
         # note has already taken toward the answer still to come (_pending_states)
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
+        # the same messages as their bubbles draw them, only on a card that has any (_noted_reading)
+        **_noted_reading(b),
         **_card_refs_reading(b),
         **_asks_reading(b),
         **_settled_reading(b),
@@ -11240,6 +11255,10 @@ def _ui_state() -> dict:
                 # which are read and no longer queued (_pending_states, _noted_texts)
                 "pendingStates": _pending_states(b),
                 "notedTexts": _noted_texts(b),
+                # the same messages as their bubbles draw them: the robot, the
+                # microphone and the cards each names, only on a card that has any
+                # (_noted_reading)
+                **_noted_reading(b),
                 # the cards the queued messages and the reply name by [[title]],
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)

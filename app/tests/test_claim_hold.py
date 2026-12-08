@@ -491,21 +491,30 @@ class ClaimHold(unittest.TestCase):
         first = self.claimed(keep=True)
         status, said = self.agent("POST", "/reply", "box=m1&claim=" + first, b"the first answer")
         self.assertEqual(status, 200, said)
-        second = self.claimed(keep=True, words=b"Sure.")
-        status, said = self.agent("POST", "/release", "box=m1&claim=" + second)
+        # dictated, as most of the person's words are: its bubble wears the microphone
+        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m1&via=dictation&from=0", b"Sure.", PAGE_WRITE))
+        self.assertEqual(status, 200)
+        S._typed_at.clear()
+        status, claim = self.listen()
+        self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
+        self.agent("POST", "/ack", "project=facilitator&token=" + claim["ack"])
+        status, said = self.agent("POST", "/release", "box=m1&claim=" + claim["ack"])
         self.assertEqual((status, said), (200, {"ok": True}))
         box = S._box("m1")
         # out of the queue, so never handed out again, and the person's turn as before
         self.assertEqual((box["pending"], box["ball"]), ([], "you"))
         self.assertEqual(self.listen(), (200, {"idle": True}))
-        # but still on the card, read, where the sent panel draws it on the Mac and the phone
+        # but still on the card, read, where the sent panel draws it on the Mac and the phone,
+        # with the microphone it wore while it was queued
         status, state = self.run_(ask(self.app, "GET", "/state", "", b"", PAGE_WRITE))
         self.assertEqual(status, 200)
         seen = next(b for b in state["boxes"] if b["id"] == "m1")
-        self.assertEqual((seen["pendingTexts"], seen["notedTexts"]), ([], ["Sure."]))
         with S._lock:
             phone = S._phone_box(box)
-        self.assertEqual((phone["pendingTexts"], phone["notedTexts"]), ([], ["Sure."]))
+        for reading in (seen, phone):
+            self.assertEqual((reading["pendingTexts"], reading["notedTexts"]), ([], ["Sure."]))
+            self.assertEqual([(m["text"], m.get("via"), m.get("viaFrom")) for m in reading["noted"]],
+                             [("Sure.", "dictation", 0)])
         # the next words are handed over alone, and the reply to them takes both, oldest first
         status, _ = self.run_(ask(self.app, "POST", "/send", "box=m1", b"If it comes back I will say so then", PAGE_WRITE))
         self.assertEqual(status, 200)
@@ -519,6 +528,8 @@ class ClaimHold(unittest.TestCase):
         box = S._box("m1")
         self.assertEqual([m["text"] for m in box["answered"]], ["Sure.", "If it comes back I will say so then"])
         self.assertEqual(S._noted_texts(box), [])
+        with S._lock:
+            self.assertNotIn("noted", S._phone_box(box))
 
     def test_a_settle_during_the_nothing_to_post_turn_still_lands_white(self):
         first = self.claimed(keep=True)
