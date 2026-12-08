@@ -1790,9 +1790,13 @@ Endpoints:
                                state at opening and closing, mute events),
                                sess_type, sess, sess_end, sess_int (the phone's
                                audio session), enc_in, enc_out (frames fed to
-                               the Opus encoder and the packets it gave) and
+                               the Opus encoder and the packets it gave),
                                phrases (finished phrases, a count, never the
-                               words). A state is a name of 1 to 16 letters and
+                               words), and after the Space key's trail ask
+                               (what the browser said it would do about the
+                               microphone: prompt, granted, denied) and doc
+                               (where the page stood as it asked: front,
+                               blurred, hidden). A state is a name of 1 to 16 letters and
                                hyphens (a-z). Every field is checked against its
                                own words or whole number and any other is a 400
                                with nothing written; these are numbers and
@@ -1958,7 +1962,10 @@ Endpoints:
                                whether the box was still on the page and shown,
                                how a picked photo or video draws and its sent
                                bubble's player draws (types, sizes, durations
-                               and times only), at most 128 entries each at
+                               and times only), and speech to text's steps
+                               (what became of each press that may start it
+                               and each step of a listening, in fixed words and
+                               ms), at most 128 entries each at
                                ms after its start, sent at most once a minute
                                on screen, soon after such a blur, and once when
                                the app is put away.
@@ -3646,9 +3653,12 @@ def _line_report_valid(page: str, report: dict) -> bool:
 # last send's press, reading drawn and touch. A send says how it was made
 # and where the keys were at its press and at the send; a hand-back, the
 # reply box taking the keys back just after a send, says where they had
-# gone, or that the keyboard went down all the same. Each entry is at ms
-# after the batch's start (the phone's clock, ms since 1970). Anything else
-# refuses the batch
+# gone, or that the keyboard went down all the same. Speech to text's steps
+# (talk: what became of a press that may start it and each step of a
+# listening, the way it was pressed, ms and a fixed word of what it was, a kind
+# or a state's name, never a word heard or typed). Each entry is at ms after
+# the batch's start (the phone's clock, ms since 1970). Anything else refuses
+# the batch
 TRAIL_FIELDS = ("kind", "v", "n", "start", "lost", "reason", "events")
 TRAIL_REASONS = ("period", "hidden", "pagehide")
 TRAIL_EVENTS = 128             # entries in one batch
@@ -3658,6 +3668,15 @@ TRAIL_KEYS = ("letter", "digit", "enter", "backspace", "arrow", "escape", "other
 TRAIL_PLACES = ("reply", "send", "row", "field", "frame", "body", "none")
 TRAIL_MODS = ("ctrl", "alt", "shift", "meta")
 TRAIL_ROW_WHY = ("keyboard", "settle", "touch", "field")
+# speech to text's steps (dictation.js): a press that may start it (press, tap, moved, cancel, busy,
+# held, unwait, start) and a listening's own (go, mic, nomic, listen, end, close), and a press held as
+# long as a hold that could not talk (refuse: speech to text off, the keyboard up, the caret in the box,
+# the card's name being typed, off the field, words picked; the phone page's), the ways it is
+# pressed, and the shape of what each was: a kind or a state's name, lower case
+TRAIL_TALK_STEPS = ("press", "tap", "moved", "cancel", "busy", "held", "unwait", "start",
+                    "go", "mic", "nomic", "listen", "end", "close", "refuse")
+TRAIL_TALK_WAYS = ("space", "finger", "clip")
+TRAIL_TALK_WHY = re.compile(r"[a-z-]{1,24}", re.ASCII)
 TRAIL_BY = ("page", "focus", "sel", "none")
 TRAIL_VIA = ("arrow", "row", "enter", "other")
 TRAIL_CARD = ("shown", "browsed", "off", "gone")
@@ -3667,6 +3686,7 @@ TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at
                "blur": ({"at", "e", "from"}, {"to", "by", "fn", "vis", "win", "on", "sh", "cd", "sm", "rm", "tm"}),
                "app": ({"at", "e", "s"}, set()),
                "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"}),
+               "talk": ({"at", "e", "s"}, {"w", "ms", "why"}),
                "send": ({"at", "e", "via", "to"}, {"from", "md"}), "back": ({"at", "e", "s", "ms"}, {"from", "kb"}),
                "media": ({"at", "e", "w"}, {"os", "saf", "app", "id", "t", "b", "ms", "d", "how", "code", "drew",
                                             "kept", "rs", "p", "ok", "why", "poster", "open", "sec", "on"})}
@@ -3785,6 +3805,13 @@ def _trail_valid(page: str, report: dict) -> bool:
                         or not _incident_integer(sample[1], 0, 10000)):
                     return False
                 previous = sample[0]
+        elif kind == "talk":
+            if (entry["s"] not in TRAIL_TALK_STEPS
+                    or ("w" in entry and entry["w"] not in TRAIL_TALK_WAYS)
+                    or ("ms" in entry and not _incident_integer(entry["ms"], 0, TRAIL_SPAN))
+                    or ("why" in entry and not (isinstance(entry["why"], str)
+                                                 and TRAIL_TALK_WHY.fullmatch(entry["why"])))):
+                return False
         else:
             if entry["s"] not in TRAIL_STATES[kind]:
                 return False
@@ -24359,6 +24386,7 @@ HOLD_EXTRA = (
     ("sess_int", "sess_int", HOLD_NUMBER),
     ("enc_in", "enc_in", HOLD_NUMBER), ("enc_out", "enc_out", HOLD_NUMBER), ("phrases", "phrases", HOLD_NUMBER),
     ("keys", "keys", HOLD_KEYS), ("keys_lead", "keys_lead_ms", HOLD_NUMBER), ("keys_cut", "keys_cut", HOLD_NUMBER),
+    ("ask", "ask", HOLD_STATE), ("doc", "doc", HOLD_STATE),
 )
 # speechhold lines in one CLIENT_WINDOW, from every page together, as the pages' other
 # reports are capped: a person makes a few holds a minute, and a page caught in a loop

@@ -202,7 +202,7 @@ class Scratch(unittest.TestCase):
     def install_calls(self):
         return self.calls
 
-    def fake_install(self, source, target, machine=None, registry=None, seconds=600):
+    def fake_install(self, source, target, machine=None, registry=None, stall=60):
         """fetch.install_pin as the test's control says."""
         control = self.control
         target = Path(target)
@@ -212,7 +212,7 @@ class Scratch(unittest.TestCase):
         else:
             try:
                 self.calls.append({"source": str(source), "cwd": str(target), "machine": machine,
-                                   "registry": registry, "seconds": seconds,
+                                   "registry": registry, "stall": stall,
                                    "files": sorted(p.name for p in target.iterdir())})
                 time.sleep(control.get("sleep", 0))
             finally:
@@ -424,9 +424,13 @@ class Install(Scratch):
         self.assertEqual(len(self.install_calls()), 2)
         self.assertEqual(self.stamp(), self.lock_sha())
 
-    def test_the_download_is_given_the_time_it_may_take(self):
-        agents.install("fake", self.table["fake"], self.operator, self.checkout, seconds=7)
-        self.assertEqual(self.install_calls()[0]["seconds"], 7)
+    def test_the_download_is_given_how_long_it_may_go_with_no_bytes(self):
+        agents.install("fake", self.table["fake"], self.operator, self.checkout, stall=7)
+        self.assertEqual(self.install_calls()[0]["stall"], 7)
+
+    def test_the_download_is_given_the_modules_own_gap_when_none_is_named(self):
+        agents.install("fake", self.table["fake"], self.operator, self.checkout)
+        self.assertEqual(self.install_calls()[0]["stall"], agents.fetch.STALL_SECONDS)
 
     def test_an_install_that_leaves_no_program_is_refused(self):
         self.install_control(makes=[])

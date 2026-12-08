@@ -95,12 +95,99 @@
   // where a thrown error came from, out of its own stack: without this every
   // render failure would carry no place at all and they would all dedupe into
   // one report saying nothing about where they happened
+  // the first line of the stack that names a file: Chrome's stack opens with the message and
+  // Safari's with the first place, and a place inside the browser's own code names none. this
+  // file's own catch (catchEntries) is no place an error comes from
   function frameOf(error: Partial<Error> | null | undefined) {
-    const at = String((error && error.stack) || "").split("\n")[1] || "";
-    const found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+    let found: RegExpExecArray | null = null;
+    const lines = String((error && error.stack) || "").split("\n");
+    if (error && error.message && lines[0].includes(String(error.message))) lines.shift();
+    for (const at of lines.slice(0, 12)) {
+      found = /(https?:\/\/[^\s)]+):(\d+):(\d+)/.exec(at);
+      if (found && /\/card-report\.js$/.test(found[1].split("?")[0])) found = null;
+      if (found) break;
+    }
     return found
       ? { file: found[1], line: Number(found[2]), col: Number(found[3]) }
       : { file: "", line: 0, col: 0 };
+  }
+
+  // a bare "Script error.", with no words, no file and no line, is what the browser tells the
+  // page's error listener of a throw from code it counts as another site's. on the phone that is
+  // never the page's own code: Mobile Safari tells the page's own errors in full, whether or not
+  // the phone's worker served the file, so a bare one is code the page did not load itself, put
+  // into the page from outside it. the phone runs the listeners added once the reporter has
+  // started, its timers and its frames inside a catch that writes such a throw down with its
+  // words, file and line and what ran it, and throws it on unchanged. that is the one place it
+  // is named: a throw from outside in a listener added before the reporter started, a handler
+  // set as a property (onmessage, onload), an observer's callback, a microtask, or code running
+  // in a world of its own still comes as a bare "Script error.". a throw written down here
+  // reaches the error listener again from this file, the page's own, with the thrown value
+  // itself, and is not written twice (caughtBefore): an object is kept in caughtErrors, and
+  // a value that is no object, which no such set can hold, waits in caughtValue for its one
+  // error event
+  const caughtErrors = new WeakSet<object>();
+  let caughtValue: { value: unknown } | null = null;
+  function caughtBefore(error: unknown) {
+    if (error && typeof error === "object") return caughtErrors.has(error);
+    if (!caughtValue || !Object.is(caughtValue.value, error)) return false;
+    caughtValue = null;
+    return true;
+  }
+  function caught(error: unknown, entry: string) {
+    try {
+      if (error && typeof error === "object") {
+        if (caughtErrors.has(error)) return;
+        caughtErrors.add(error);
+      } else caughtValue = { value: error };
+      const thrown = error as Partial<Error> | null | undefined;
+      const where = frameOf(thrown);
+      add("error", { message: (thrown && thrown.message) || String(error == null ? "a throw with nothing in it" : error),
+                     file: where.file, line: where.line, col: where.col, doing: doing + " in " + entry });
+    } catch (_) {}
+  }
+  function catchEntries() {
+    const wrapped = new WeakMap<ReportEntry, ReportEntry>();
+    function guarded(fn: ReportEntry, entry: (args: unknown[]) => string) {
+      let run = wrapped.get(fn);
+      if (!run) {
+        run = function (this: unknown, ...args: unknown[]) {
+          try { return fn.apply(this, args); }
+          catch (error) { caught(error, entry(args)); throw error; }
+        };
+        wrapped.set(fn, run);
+      }
+      return run;
+    }
+    const listener = (args: unknown[]) => cut((args[0] as Event | undefined)?.type || "an event").slice(0, 30) + " handler";
+    const target = EventTarget.prototype, addOne = target.addEventListener, removeOne = target.removeEventListener;
+    target.addEventListener = function (this: EventTarget, type: string, handler: EventListenerOrEventListenerObject | null,
+                                        options?: AddEventListenerOptions | boolean) {
+      if (typeof handler !== "function") return addOne.call(this, type, handler, options);
+      // a handler added before this ran, and added again now, stays one handler
+      removeOne.call(this, type, handler, options);
+      return addOne.call(this, type, guarded(handler as ReportEntry, listener) as EventListener, options);
+    };
+    target.removeEventListener = function (this: EventTarget, type: string, handler: EventListenerOrEventListenerObject | null,
+                                           options?: EventListenerOptions | boolean) {
+      const run = typeof handler === "function" ? wrapped.get(handler as ReportEntry) : null;
+      if (run) removeOne.call(this, type, run as EventListener, options);
+      return removeOne.call(this, type, handler, options);
+    };
+    const timer = (name: "setTimeout" | "setInterval") => {
+      const real = window[name] as (handler: TimerHandler, ms?: number, ...rest: unknown[]) => number;
+      window[name] = function (handler: TimerHandler, ms?: number, ...rest: unknown[]) {
+        return real.call(window, typeof handler === "function" ? guarded(handler as ReportEntry, () => "a timer") as TimerHandler : handler, ms, ...rest);
+      } as typeof window.setTimeout;
+    };
+    timer("setTimeout");
+    timer("setInterval");
+    const frame = window.requestAnimationFrame;
+    if (typeof frame === "function") {
+      window.requestAnimationFrame = function (handler: FrameRequestCallback) {
+        return frame.call(window, guarded(handler as ReportEntry, () => "a frame") as FrameRequestCallback);
+      };
+    }
   }
 
   // one report, or one more count on a report already held: two throws from the
@@ -239,12 +326,18 @@
     watchFetch();
     watchFreeze();
     addEventListener("error", function (event) {
+      if (!event) return;
+      // written down already, with its real words and place, where it was caught (catchEntries)
+      if (caughtBefore(event.error)) return;
       // a picture or a script that failed to load fires this too, carrying no
       // message at all; that is not a page error and there is nothing to say
-      if (!event || !event.message) return;
+      if (!event.message) return;
       add("error", { message: event.message, file: event.filename,
-                     line: event.lineno, col: event.colno });
+                     line: event.lineno, col: event.colno, doing: doing });
     });
+    if (name === "phone") {
+      try { catchEntries(); } catch (_) {}
+    }
     addEventListener("unhandledrejection", function (event) {
       const why = event && event.reason;
       const where = frameOf(why);
@@ -1223,6 +1316,15 @@
   //          [ms since the close, height] each time it changed, and the last
   //   row    the bottom row of buttons hiding, showing or held for other
   //          reasons, with what holds it (why), as m.html's syncDock says
+  //   talk   speech to text: what became of a press that may start it (s:
+  //          press, tap, moved, cancel, busy, held, unwait, start) and each
+  //          step of a listening (go, mic, nomic, listen, end, close), with the
+  //          way it was pressed (w: space, finger or clip), ms (since the
+  //          press, or since the hold for a step) and a fixed word of what it
+  //          was (why: a kind or a state's name), as dictation.js says them;
+  //          and a press held as long as a hold that could not talk (refuse,
+  //          with why: off, keyboard, caret, title, field or select), as the
+  //          phone page says it
   //   send   a send: by the arrow, the bare row around it, Enter or another
   //          way (via), where the keys were at its press (from) and at the send
   //          (to), and whether the arrow's mouse press was refused (md)
@@ -1260,6 +1362,10 @@
     const PERIOD = 60000, AGE = 300000, ENTRIES = 150, MEDIA_ENTRIES = 100, BATCH_EVENTS = 120, BYTES = 12 * 1024;
     const RUN_GAP = 2000, KB_WATCH = 3000, KB_STEP = 250, KB_SAMPLES = 16, SENDS_PER_MINUTE = 6;
     const MODS = ["ctrl", "alt", "shift", "meta"];
+    // speech to text's steps and the ways it is pressed (talk), the words the board's check takes
+    const TALK_STEPS = new Set(["press", "tap", "moved", "cancel", "busy", "held", "unwait", "start",
+      "go", "mic", "nomic", "listen", "end", "close", "refuse"]);
+    const TALK_WAYS = new Set(["space", "finger", "clip"]);
     let pending: TrailEntry[] = [], lost = 0, n = 0, timer: number | null = null, busy = false, refused = false, sends: number[] = [];
     let isReply: (el: HTMLElement) => boolean = () => false, keyboard: () => number = () => 0, rowWhy = "", watch: TrailWatch | null = null, era = 0;
     let partOf: (el: HTMLElement) => string = () => "";
@@ -1783,6 +1889,16 @@
       }),
       closed: safely(closed),
       row: safely(row),
+      // a step of speech to text (dictation.js, the page's trail): only the steps and ways known
+      // here and a why of the shape the board takes, so no entry can cost the batch it is in
+      talk: safely((s: string, way?: string, ms?: number, why?: string) => {
+        if (!enabled || refused || !TALK_STEPS.has(s)) return;
+        const entry: TrailInput = { e: "talk", s };
+        if (way && TALK_WAYS.has(way)) entry.w = way;
+        if (typeof ms === "number" && Number.isFinite(ms)) entry.ms = cap(ms, 600000);
+        if (typeof why === "string" && /^[a-z-]{1,24}$/.test(why)) entry.why = why;
+        add(entry);
+      }),
       send: safely(sent),
       back: safely(back),
       media: safely(media),

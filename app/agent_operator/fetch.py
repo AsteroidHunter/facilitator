@@ -13,10 +13,12 @@ of its own behind, when:
   - a package to install does not resolve on the npm registry
     (https://registry.npmjs.org/), has no sha512 integrity, or has an install
     script (hasInstallScript);
-  - a tarball is larger than MAX_TARBALL, takes longer than SECONDS, does not
-    match its integrity (checked before anything is unpacked), or holds a path
-    that leaves its folder, a link that points outside the target, or anything
-    but files, folders and links.
+  - a tarball is larger than MAX_TARBALL, goes STALL_SECONDS with no bytes
+    arriving, does not match its integrity (checked before anything is unpacked),
+    or holds a path that leaves its folder, a link that points outside the target,
+    or anything but files, folders and links. There is no limit on how long the
+    whole download takes: a slow connection that keeps bringing bytes is waited
+    for, however long that is, and only a download that stops moving is given up.
 
 Packages whose os or cpu list leaves out this machine are skipped (npm's names:
 darwin or linux; arm64 or x64). A package goes where its lockfile key says, not
@@ -24,12 +26,15 @@ where its name says: Codex's platform packages are npm aliases. The first folder
 of every path in a tarball is dropped, as npm does. Executable bits are kept.
 No bin link is made and no script is run.
 
-A tarball whose connection drops (reset, or closed short of the length it said), or
-that nothing answers for (not one that is too slow, which is refused as before), is
-downloaded again up to RETRIES times, after
-waits that grow (RETRY_WAIT, doubled each time, give or take a quarter); the
-packages already unpacked stay. Nothing else is tried again: a tarball that does
-not match its integrity is never fetched a second time.
+A tarball whose connection drops (reset, or closed short of the length it said) is
+downloaded again up to RETRIES times, and one whose wait for bytes stalls (nothing
+arrived for STALL_SECONDS: a connect or a TLS handshake that never answers, or a
+download that goes quiet) up to STALL_RETRIES times, after waits that grow
+(RETRY_WAIT, doubled each time, give or take a quarter); the packages already
+unpacked stay. A stall costs a whole gap each time, so it has fewer tries than a
+drop, which is known at once. When the tries run out, the error is the stall's own
+words. Nothing else is tried again: a tarball that does not match its integrity is
+never fetched a second time.
 
 registry is the address a package must resolve under. Production never sets it,
 so only the npm registry is used; a test passes the address of its own server.
@@ -46,14 +51,15 @@ which kind of trouble stopped it, for the words a page shows: "network", "server
 
 A server also downloads Node (install_node): the pinned release in node.json, only
 from https://nodejs.org/dist/v<version>/node-v<version>-<system>-<chip>.tar.gz for
-this machine, with a size cap and a time limit. Its SHA-256, which node.json
-holds for each system and chip, is checked before anything is unpacked, and a file
-that does not match is deleted. Node's tarball holds symbolic links inside it
-(bin/npm, bin/npx and bin/corepack point into lib/), so a link is kept only when it
-resolves inside the Node folder; a link that leaves it, a hard link, a device file,
-an absolute path and a path with .. are refused, and nothing is left behind. It is
-unpacked into <operator folder>/node/v<version>, never onto PATH and apart from any
-Node already on the machine. No fallback: no other address, no other version.
+this machine, with a size cap and the same limit on a download that stops moving.
+Its SHA-256, which node.json holds for each system and chip, is checked before
+anything is unpacked, and a file that does not match is deleted. Node's tarball
+holds symbolic links inside it (bin/npm, bin/npx and bin/corepack point into
+lib/), so a link is kept only when it resolves inside the Node folder; a link
+that leaves it, a hard link, a device file, an absolute path and a path with ..
+are refused, and nothing is left behind. It is unpacked into <operator
+folder>/node/v<version>, never onto PATH and apart from any Node already on the
+machine. No fallback: no other address, no other version.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -78,7 +84,9 @@ import urllib.request
 from pathlib import Path
 
 REGISTRY = "https://registry.npmjs.org/"
-SECONDS = 600                       # for one tarball, from the request to the last byte
+STALL_SECONDS = 60                  # the longest a download goes with no bytes arriving; the whole of it has no limit
+LOCK_WAIT = 660                     # seconds a second install waits for the one that holds the install lock, then gives up
+                                    # while that one goes on: a download itself has no time limit, only a gap with no bytes
 MAX_TARBALL = 400 * 1024 * 1024     # bytes of one tarball
 MAX_UNPACKED = 1500 * 1024 * 1024   # bytes of files one tarball unpacks to
 CHUNK = 1024 * 256
@@ -93,6 +101,7 @@ RELEASE_FOLDER = re.compile(r"v\d+\.\d+\.\d+")     # a Node release's folder in 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 RETRIES = 3                         # more tries of one tarball whose connection dropped
+STALL_RETRIES = 2                   # more tries of one tarball whose wait for bytes stalled (3 tries in all, each one up to the gap)
 RETRY_WAIT = 2.0                    # seconds before the first of them; each wait is twice the one before, give or take a quarter
 SIZE_SECONDS = 20                   # for the registry's answers about the size of every tarball
 SIZE_AT_ONCE = 8                    # size requests in flight at once
@@ -105,12 +114,14 @@ class FetchError(Exception):
     connection broke or was too slow), "server" (the registry answered with an
     error), "checksum" (a tarball did not match its integrity), "disk" (no room
     left to write), or None for anything else. dropped is True when a connection
-    dropped mid-way, which install_pin tries the same tarball again for."""
+    dropped mid-way, and stalled when nothing arrived for the gap; install_pin tries
+    the same tarball again for either (RETRIES and STALL_RETRIES times)."""
 
-    def __init__(self, message, why=None, dropped=False):
+    def __init__(self, message, why=None, dropped=False, stalled=False):
         super().__init__(message)
         self.why = why
         self.dropped = dropped
+        self.stalled = stalled
 
 
 def disk_full(problem):
@@ -123,10 +134,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def install_pin(source, target, machine=None, registry=None, seconds=SECONDS, progress=None):
+def install_pin(source, target, machine=None, registry=None, stall=STALL_SECONDS, progress=None):
     """Install the lockfile's packages into target/node_modules. machine is
     (system, chip) as npm names them, this machine's by default. progress, when
-    given, is called with the bytes downloaded so far, as they arrive."""
+    given, is called with the bytes downloaded so far, as they arrive. stall is the
+    longest a tarball's download may go with no bytes arriving, in seconds."""
     source, target = Path(source), Path(target)
     system, chip = machine or this_machine()
     prefix = registry or REGISTRY
@@ -145,14 +157,19 @@ def install_pin(source, target, machine=None, registry=None, seconds=SECONDS, pr
         brought = 0     # bytes of the tarballs before this one
         for key, entry in packages:
             told = None if progress is None else (lambda got, past=brought: progress(past + got))
-            for attempt in range(RETRIES + 1):      # a dropped connection starts this tarball again; the ones before stay
+            drops = stalls = 0      # the tries more this tarball has had, for a dropped connection and for a stalled wait
+            while True:     # a drop or a stall starts this tarball again; the ones before stay
                 try:
-                    brought += _one(key, entry, target, tmp, seconds, told)
+                    brought += _one(key, entry, target, tmp, stall, told)
                     break
                 except FetchError as problem:
-                    if not problem.dropped or attempt == RETRIES:       # never a checksum that did not match
+                    if problem.stalled and stalls < STALL_RETRIES:
+                        stalls += 1
+                    elif problem.dropped and drops < RETRIES:
+                        drops += 1
+                    else:       # tries run out, or never a checksum that did not match
                         raise
-                    time.sleep(RETRY_WAIT * 2 ** attempt * random.uniform(0.75, 1.25))
+                    time.sleep(RETRY_WAIT * 2 ** (drops + stalls - 1) * random.uniform(0.75, 1.25))
     except BaseException:
         shutil.rmtree(str(room), ignore_errors=True)
         raise
@@ -227,11 +244,11 @@ def _integrity(text):
 
 # ---- one package ----------------------------------------------------------------------
 
-def _one(key, entry, target, tmp, seconds, progress=None):
+def _one(key, entry, target, tmp, stall, progress=None):
     """One package downloaded, checked and unpacked; the bytes its tarball held."""
     digest = _integrity(entry["integrity"])
     tarball = tmp / "package.tgz"
-    got, size = _download(key, entry["resolved"], tarball, seconds, progress)
+    got, size = _download(key, entry["resolved"], tarball, stall, progress)
     if got != digest:
         try:
             tarball.unlink()
@@ -246,16 +263,16 @@ def _one(key, entry, target, tmp, seconds, progress=None):
     return size
 
 
-def _download(key, url, path, seconds, progress=None):
-    """The tarball saved at path: (its sha512 digest, its bytes). progress, when
-    given, is called with the bytes so far after each piece."""
-    ends = time.monotonic() + seconds
+def _download(key, url, path, stall, progress=None):
+    """The tarball saved at path: (its sha512 digest, its bytes). It is given up when
+    nothing arrives for stall seconds (each wait for bytes is bounded, not the whole
+    download). progress, when given, is called with the bytes so far after each piece."""
     opener = urllib.request.build_opener(_NoRedirect)
     sha = hashlib.sha512()
     size = 0
     try:
         with opener.open(urllib.request.Request(url, headers={"User-Agent": "facilitator-fetch"}),
-                         timeout=min(seconds, 60)) as answer, open(str(path), "wb") as out:
+                         timeout=stall) as answer, open(str(path), "wb") as out:
             said = getattr(answer, "length", None)      # its Content-Length, None when it sent none
             while True:
                 chunk = answer.read(CHUNK)
@@ -269,8 +286,6 @@ def _download(key, url, path, seconds, progress=None):
                 size += len(chunk)
                 if size > MAX_TARBALL:
                     raise FetchError("%s is larger than the %d MB allowed" % (key, MAX_TARBALL // (1024 * 1024)))
-                if time.monotonic() > ends:
-                    raise FetchError("%s did not finish downloading within %d seconds" % (key, seconds), "network")
                 sha.update(chunk)
                 out.write(chunk)
                 if progress is not None:
@@ -280,11 +295,13 @@ def _download(key, url, path, seconds, progress=None):
         raise FetchError("%s could not be downloaded (the server said %s)" % (key, problem.code), "server")
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as problem:
         reason = getattr(problem, "reason", problem)
-        lost = isinstance(problem, (urllib.error.URLError, ConnectionError, socket.timeout, http.client.HTTPException))
+        if isinstance(reason, socket.timeout):      # nothing arrived for stall seconds (a connect, a handshake or a read)
+            raise FetchError("%s did not finish downloading: nothing arrived for %d seconds" % (key, stall), "network",
+                             stalled=True)
+        lost = isinstance(problem, (urllib.error.URLError, ConnectionError, http.client.HTTPException))
         raise FetchError("%s could not be downloaded (%s)" % (key, getattr(reason, "strerror", None)
                                                               or type(reason).__name__),
-                         disk_full(reason) or ("network" if lost else None),
-                         dropped=lost and not isinstance(reason, socket.timeout))     # too slow is not a drop
+                         disk_full(reason) or ("network" if lost else None), dropped=lost)
     return sha.digest(), size
 
 
@@ -483,14 +500,15 @@ def tidy_node(operator, keep=(), pin=None):
     return gone
 
 
-def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
+def install_node(operator, machine=None, base=None, stall=STALL_SECONDS, pin=None):
     """Download the pinned Node into <operator folder>/node/v<version> and return its
     program. base is the address the file must be under; production never sets it, so
     only https://nodejs.org/dist/ is used, and a test passes the address of its own
     server. One install at a time. Raises FetchError, with a plain reason, and leaves
-    no unpacked file behind, when the machine has no pinned SHA-256, the download fails
-    or goes over its size or time, the SHA-256 does not match (the file is deleted), or
-    the tarball holds anything refused above."""
+    no unpacked file behind, when the machine has no pinned SHA-256, the download fails,
+    goes over its size or goes stall seconds with no bytes arriving (the whole download
+    has no time limit), the SHA-256 does not match (the file is deleted), or the tarball
+    holds anything refused above."""
     version, sums = pin or node_pin()
     system, chip = machine or this_machine()
     name = "%s-%s" % (system, chip)
@@ -510,7 +528,7 @@ def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
         raise FetchError("%s cannot be written (%s)" % (room, problem.strerror or type(problem).__name__))
     tmp = None
     try:
-        ends = time.monotonic() + seconds + 60
+        ends = time.monotonic() + LOCK_WAIT
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -528,7 +546,7 @@ def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):
         url = (base or NODE_HOST).rstrip("/") + "/v%s/%s" % (version, tarname)
         tmp = Path(tempfile.mkdtemp(prefix=".fetch-", dir=str(room)))
         tarball = tmp / "node.tar.gz"
-        got = _download_node(url, tarball, seconds)
+        got = _download_node(url, tarball, stall)
         if got != wanted:
             try:
                 tarball.unlink()
@@ -577,15 +595,15 @@ def _clear_leftovers(room):
         os.close(lock)
 
 
-def _download_node(url, path, seconds):
-    """Node's tarball saved at path; its SHA-256 digest (hex)."""
-    ends = time.monotonic() + seconds
+def _download_node(url, path, stall):
+    """Node's tarball saved at path; its SHA-256 digest (hex). It is given up when
+    nothing arrives for stall seconds, however long the whole download takes."""
     opener = urllib.request.build_opener(_NoRedirect)
     sha = hashlib.sha256()
     size = 0
     try:
         with opener.open(urllib.request.Request(url, headers={"User-Agent": "facilitator-fetch"}),
-                         timeout=min(seconds, 60)) as answer, open(str(path), "wb") as out:
+                         timeout=stall) as answer, open(str(path), "wb") as out:
             while True:
                 chunk = answer.read(CHUNK)
                 if not chunk:
@@ -593,8 +611,6 @@ def _download_node(url, path, seconds):
                 size += len(chunk)
                 if size > MAX_NODE_TARBALL:
                     raise FetchError("the Node download is larger than the %d MB allowed" % (MAX_NODE_TARBALL // (1024 * 1024)))
-                if time.monotonic() > ends:
-                    raise FetchError("the Node download did not finish within %d seconds" % seconds)
                 sha.update(chunk)
                 out.write(chunk)
     except urllib.error.HTTPError as problem:
@@ -602,6 +618,8 @@ def _download_node(url, path, seconds):
         raise FetchError("the server said %s" % problem.code)
     except (urllib.error.URLError, OSError, ValueError) as problem:
         reason = getattr(problem, "reason", problem)
+        if isinstance(reason, socket.timeout):
+            raise FetchError("the Node download did not finish: nothing arrived for %d seconds" % stall)
         raise FetchError("the connection failed (%s)" % (getattr(reason, "strerror", None)
                                                         or type(reason).__name__))
     return sha.hexdigest()

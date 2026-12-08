@@ -53,6 +53,8 @@ function logicPage(storage = new Map<string, string>()) {
       return new Response('{"ok":true,"from":"the board"}', { status: 200 });
     },
     draftOf: (id: string) => drafts.get(id) || null,
+    // no row of a card was taken down with files in it, and no send waits on its files
+    trayParked: new Map(), handMadeAway: new Set(), outboxAhead: () => false,
     draftPut: (id: string, text: string, files: unknown[]) => { if (text) drafts.set(id, { text, files }); else drafts.delete(id); },
     draftTouch: (id: string) => did.push("touch " + id),
     closeCardNow: (id: string) => did.push("close " + id),
@@ -243,7 +245,7 @@ function phone(kept: object[] = [], realLanding = false, storage?: Map<string, s
     els: {}, homeOpen: false, activeProject: "facilitator", macHost: false,
     lastState: { boxes: [{ id: "m1", bucket: "meta", project: "facilitator" }] } as { boxes: { id: string; bucket?: string; project?: string }[] },
     apply() {}, deselect() {}, selectedId: null, pendingFocus: null, createRevFloor: null, Response, addEventListener() {},
-    draftOf: () => null,
+    draftOf: () => null, trayParked: new Map(), outboxAhead: () => false,
   };
   sandbox["window"] = sandbox;
   const ctx = vm.createContext(sandbox);
@@ -434,7 +436,7 @@ function mac(stored: Record<string, string> = {}) {
     crypto: { randomUUID: () => "mac-op-" + sent.length + "-" + Math.random().toString(36).slice(2, 6) },
     async fetch(url: string, init?: Sent["init"]) { sent.push({ url, init }); return answer(url); },
     createRefused: (said: unknown) => refused.push(said),
-    poll() {}, deselect() {}, draftOf: () => null,
+    poll() {}, deselect() {}, draftOf: () => null, trayParked: new Map(), outboxAhead: () => false,
     projectReady: true, document: { querySelector: () => listBox }, miniEls: {} as Record<string, unknown>, miniEditPending: null as string | null,
     miniGo(id: string | null) { sandbox["miniId"] = id; store.set("minibox.facilitator", id || ""); },
     els: {}, selectedId: null, shownId: null, miniId: null, activeProject: "facilitator", curWs: () => ({ id: "w1" }),

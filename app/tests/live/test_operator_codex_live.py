@@ -121,6 +121,9 @@ class CodexLive(unittest.TestCase):
                                     % agents.KNOWN["codex"]["node"])
 
     def test_one_card_answered_by_codex_on_luna(self):
+        # -- the whole test has a time limit, lifted first when it is cleaned up
+        # the install has no time limit of its own (it is given up only when nothing arrives for 60 seconds);
+        # the alarm allows it agents.INSTALL_SECONDS on top, and a slower line ends the test
         def too_long(*_):
             raise TookTooLong("the live test took more than %d seconds" % TIME_LIMIT)
 

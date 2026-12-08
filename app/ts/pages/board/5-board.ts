@@ -3083,7 +3083,9 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
                   tray, trayItems: [], trayHold: null };
     const sentCard = els[b.id];
     sentCard.sentRoom = () => sentRoom(sentCard);
+    // the files of the card's row taken down while this page was open (trayDrop), then
     // the words and files left unsent on this card before a reload or a close
+    trayUnpark(sentCard, b.id);
     draftRestore(sentCard, b.id);
     syncOmniCard(els[b.id], b);
     paintSectionChips(els[b.id], b);
@@ -3329,13 +3331,15 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   handMadeNote(real);
   if (typed) handMadeTyped(real);
   const later = standLanded(stand, real);
-  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card,
+  // and a file put in the copy goes on in it (trayCarry)
   const twin = els[real];
   if (twin && twin !== els[stand]){
     twin.field?.detach();
     dropAnswered(twin, null);
     twin.sentRoom = null;
     dropSent(twin);
+    trayCarry(twin, els[stand]);
     trayDrop(twin);
     twin.box.remove(); twin.toc!.remove();
     delete els[real];
@@ -3347,6 +3351,7 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   const el = els[stand];
   els[real] = el; delete els[stand];
   el.box.id = "box-" + real;
+  if (el.trayItems!.length) el.trayCard = real;   // a send held for its files goes to the board's card
   const num = el.toc!.querySelector(".tnum");
   if (num) num.textContent = real;
   if (selectedId === stand){ selectedId = real; localStorage.setItem("selbox", real); }
@@ -3925,7 +3930,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       dropAnswered(els[id], null);
       els[id].sentRoom = null;
       dropSent(els[id]);
-      // an upload for a card that is gone has nowhere to land
+      // its uploads are let go, and its files wait for the card's next row (trayDrop)
       trayDrop(els[id]);
       els[id].box.remove(); els[id].toc!.remove(); delete els[id];
     }
@@ -5083,7 +5088,8 @@ if (MB.el){
   // the green button expands the box and puts it back (magicBig). what held
   // the focus as it was pressed is where the focus goes back to
   MB.shade = document.getElementById("mbshade")!;
-  MB.cast = document.getElementById("mbcast");
+  // the four boxes round it that cut it to the rectangle on its way as it glides (boxGlide), the outermost first
+  MB.cut = [...document.querySelectorAll<HTMLElement>(".mbcut")];
   // the veil that draws its strength as it moves (boxGlide): the board's own colour over it
   MB.veil = document.createElement("div");
   MB.veil.className = "mbveil";
@@ -5683,9 +5689,10 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, to?: BoxSeen | null, 
   };
 }
 // the parts of the box that glide with it (the view's parts, boxGlide), its
-// cast, which draws its outline on the way (#mbcast), and its veil
+// cut, which cuts it to the rectangle on its way and draws its outline round
+// that (.mbcut), and its veil
 function magicParts(): BoxParts {
-  return { ...MB.view!.parts(), cast: MB.cast, veil: MB.veil };
+  return { ...MB.view!.parts(), cut: MB.cut, veil: MB.veil };
 }
 // where the box is drawn now, however far a move has got, which stops there:
 // its rectangle in the stage's pixels and its strength (at), and it and its
@@ -5707,7 +5714,7 @@ function magicMoveStop(turn?: boolean){
   return at;
 }
 // the move and its parts' moves let go, so the box stands as it is laid out,
-// and its cast's outline comes off. the box lands at the strength its own
+// and its cut and the outline it draws come off. the box lands at the strength its own
 // rules give it: the veil is let go with the move and the box's style read
 // while it still counts as moving (its strength does not ease then), so
 // taking that off starts no fade. keep: the page's fade through goes on
@@ -5716,7 +5723,7 @@ function magicMoveOff(keep?: boolean){
   if (MB.move){ MB.move.cancel(); MB.move = null; }
   for (const part of MB.moveParts || []) part.cancel();
   MB.moveParts = [];
-  if (MB.cast) MB.cast.style.filter = "";
+  if (MB.cut && MB.cut.length){ MB.cut[0].classList.remove("gliding"); MB.cut[0].style.filter = ""; }
   if (!keep) magicSwapOff();
   void getComputedStyle(MB.el).opacity;
   MB.el.classList.remove("moving");
