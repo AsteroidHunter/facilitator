@@ -2542,7 +2542,12 @@ if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObser
 // the same on every card at every window height. the band is no part of it:
 // boxBand reads the margin as the clear air, so lifting the foot by the remainder
 // moves the line the ramp is cut on by that much and leaves the band itself as
-// it was
+// it was.
+// the whole line is read off the answer's own lines near the cut (answerLines),
+// and the foot may also be let down a few pixels to the foot of a line whose
+// letters already end over the cut: the card's padding under the typing row went
+// to the answer, and that room is a line of words where it can be and white over
+// the bar only where it cannot (20261207)
 //
 // two differences from the mock, and both are the real board being variable
 // where the sheet was fixed.
@@ -2608,19 +2613,80 @@ function snapCard(){
   // on screen was counted in lines of the answer's own size, which left the cut
   // anywhere between two lines
   const S = stageScale || 1;
+  const band = boxBand(view, el.pendwrap, seat, S);
   const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height / S : 0;
-  const room = rect.height / S - boxBand(view, el.pendwrap, seat, S) - answH - parseFloat(vcs.paddingTop || 0);
+  const room = rect.height / S - band - answH - parseFloat(vcs.paddingTop || 0);
   // less than a line of room has no whole line to end on, and the answer stands
   // as the sheet puts it
   if (room < line) return;
+  const clear = parseFloat(vcs.marginBottom) || 0;
+  // the cut is snapped to the answer's own lines as they stand, read off its text
+  // near the cut, and not to a grid of whole lines counted down from its first: a
+  // list, a heading or the gap between two paragraphs puts the lines off that grid
+  // by a few pixels to most of a line, so the grid's cut fell through the letters
+  // of a line, or past them near enough to the bar's line to stand them on it.
+  // the cut stands the clear air over the bar's line (on screen, as the lines are)
+  const cut = rect.bottom - band * S, half = 0.5 * S;
+  const lines = answerLines(r, cut - 2 * line * S, cut + 2 * line * S, S);
+  // the answer ends on the last line whose letters end at the cut or over it, so
+  // the clear air stays under the last of its ink, and the cut goes to the foot of
+  // that line's box: up, when the cut stood in the letters of the line under it
+  // or in the gap after it, or down by the empty strip under its letters at the
+  // most, when only that strip stood past the cut. the ramp then ends on a whole
+  // line, the white it leaves goes just above the box, a little less than a line
+  // at the most (and a paragraph's gap) and different from one card to the next,
+  // and room a few pixels short of the next line is that line and not a line of
+  // white. it is never spent at the head, since that is the air under the title,
+  // which is the same on every card. a move within half a pixel is left alone, as
+  // it was
+  // the lines are read only when nothing but white stands between that line and
+  // the one under it, the gap of a list or a paragraph and less than a line, or,
+  // with no line under it, when the answer ends there within a line over the cut
+  const end = lines.filter(w => w.ink <= cut + 0.01).pop();
+  const next = lines.find(w => w.ink > cut + 0.01);
+  if (end && (next ? next.top - end.ink < line * S
+    : cut - end.foot < line * S && r.getBoundingClientRect().bottom - end.foot < line * S)){
+    const move = end.foot - cut;
+    if (Math.abs(move) > half) view.style.marginBottom = (clear - move / S).toFixed(2) + "px";
+    return;
+  }
+  // where the answer's lines near the cut cannot be read (a picture or a rule
+  // there, no text) the remainder of the room over whole lines counted from the
+  // first is spent at the foot, as before
   const rem = room % line;
-  // the remainder is always spent at the foot: the scroller's own foot margin
-  // grows by it, so the answer ends on a whole line and the white it leaves goes
-  // just above the box, a little less than a line at the most and different from
-  // one card to the next. it is never spent at the head, since that is the air
-  // under the title, which is the same on every card. a remainder within half a
-  // pixel of nothing or of a whole line is left alone, as it was
-  if (rem > 0.5 && rem < line - 0.5) view.style.marginBottom = (parseFloat(vcs.marginBottom) + rem).toFixed(2) + "px";
+  if (rem > 0.5 && rem < line - 0.5) view.style.marginBottom = (clear + rem).toFixed(2) + "px";
+}
+
+// the answer's own lines whose letters stand between from and to, on screen, read
+// off the text it holds, in order: each line's top and the foot of its letters'
+// boxes (ink), and the foot of its line box (foot), the letters' box with the empty
+// strip a line box keeps under them, half of what its line height adds to them.
+// only the blocks that reach into that stretch are walked, so a long answer costs
+// the few lines near the cut. S is the stage's scale, as everywhere the snap reads
+function answerLines(r: Element, from: number, to: number, S: number){
+  const lines: { top: number; ink: number; foot: number }[] = [];
+  const range = document.createRange();
+  const walk = (node: Node) => {
+    for (const n of node.childNodes){
+      if (n.nodeType === 3){
+        if (!(n.textContent || "").trim() || !n.parentElement) continue;
+        const lh = parseFloat(getComputedStyle(n.parentElement).lineHeight) || 0;
+        range.selectNodeContents(n);
+        for (const q of range.getClientRects()){
+          if (q.height < 1 || q.bottom < from || q.top > to) continue;
+          const foot = q.bottom + Math.max(0, (lh * S - q.height) / 2);
+          const at = lines.find(w => q.top < w.ink && q.bottom > w.top);
+          if (at){ at.top = Math.min(at.top, q.top); at.ink = Math.max(at.ink, q.bottom); at.foot = Math.max(at.foot, foot); }
+          else lines.push({ top: q.top, ink: q.bottom, foot });
+        }
+      } else if (n instanceof Element){
+        const b = n.getBoundingClientRect();
+        if (b.bottom >= from && b.top <= to) walk(n);
+      }
+    }
+  };
+  walk(r);
+  return lines.sort((a, b) => a.top - b.top);
 }
 
 // fmt and replyFull are shared with the phone page in card-logic.js; the short

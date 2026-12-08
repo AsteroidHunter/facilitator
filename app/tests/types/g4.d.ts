@@ -1097,7 +1097,7 @@ interface SentBubbleFixesSnapStyle {
 // (sent-bubble-fixes.test.cts)
 interface SentBubbleFixesSnapCard {
   box: { classList: { contains: (c: string) => boolean } };
-  reply: { style: SentBubbleFixesSnapStyle; children: { getBoundingClientRect: () => SentBubbleFixesClientRect }[] };
+  reply: { style: SentBubbleFixesSnapStyle; children: { getBoundingClientRect: () => SentBubbleFixesClientRect }[]; childNodes: SentBubbleFixesSnapText[] };
   replyview: { style: SentBubbleFixesSnapStyle; scrollTop: number; getBoundingClientRect: () => SentBubbleFixesClientRect };
   pendwrap: { getBoundingClientRect: () => SentBubbleFixesClientRect };
   sentwrap: { getBoundingClientRect: () => SentBubbleFixesClientRect };
@@ -1105,8 +1105,17 @@ interface SentBubbleFixesSnapCard {
   answwrap: null;
   titleEl: { style: SentBubbleFixesSnapStyle };
 }
-// the context the snap test runs the desktop's boxBand and snapCard in: the page's
-// focus, its cards and the selected one, and the stand-ins they call
+// the stand-in answer's words (the snap test's text node): a text node, its words, the
+// answer it stands in and the boxes of its lines, which a range set on it reads back
+// (sent-bubble-fixes.test.cts)
+interface SentBubbleFixesSnapText {
+  nodeType: number;
+  textContent: string;
+  parentElement: unknown;
+  rects: SentBubbleFixesClientRect[];
+}
+// the context the snap test runs the desktop's boxBand, snapCard and answerLines in:
+// the page's focus, its cards and the selected one, and the stand-ins they call
 // (sent-bubble-fixes.test.cts)
 interface SentBubbleFixesSnapGlobals {
   FOCUS: boolean;
@@ -1115,6 +1124,8 @@ interface SentBubbleFixesSnapGlobals {
   stageScale: number;
   sentPanels: () => unknown[];
   getComputedStyle: (node: unknown) => Partial<CSSStyleDeclaration>;
+  document: { createRange: () => { selectNodeContents: (n: SentBubbleFixesSnapText) => void; getClientRects: () => SentBubbleFixesClientRect[] } };
+  Element: new () => object;
 }
 // the clip a bubble opening is measured by in the fade test (clip): its height and
 // its box (sent-bubble-fixes.test.cts)
