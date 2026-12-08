@@ -79,6 +79,10 @@ function fixture({ phone = false, state = 'board', platform = phone ? 'iPhone' :
     let start = html.indexOf('const phoneShortcutTyping =');
     let end = html.indexOf('// a tap anywhere on the card', start);
     vm.runInContext(html.slice(start, end), ctx);
+    // the page's own letting go of a field (letGo), which the drawer's Escape blurs a field with
+    const letGo = html.indexOf('function letGo(el, why){');
+    assert.ok(letGo >= 0, "the page's letting go");
+    vm.runInContext('let letGoing = null, letGoWhy = "";\n' + html.slice(letGo, html.indexOf('\n}\n', letGo) + 3), ctx);
     vm.runInContext('addEventListener("keydown", e => dispatchCardShortcut(e, homeOpen ? homeShortcutActions : phoneShortcutActions));', ctx);
   } else {
     const start = html.indexOf('const boardShortcutTyping =');
