@@ -1,11 +1,14 @@
-// The phone page's reports of its own throws (catchEntries in card-report.js), run in a
-// bare vm with the real reporter. Safari hands the page's error listener "Script error."
-// with no file and no line when it counts the code that threw as another site's; on Dec 7
-// the phone sent 51 of them and nothing said which code threw. The phone runs its event
-// handlers, timers and frames inside a catch that writes down the real error and throws
-// it on, so the next one names its file and line. Here the browser's part is played by
-// hand: it calls the handler the page gave it, and on a throw tells the error listener
-// what Safari would.
+// The phone page's catch (catchEntries in card-report.js), run in a bare vm with the real
+// reporter. A bare "Script error." on the phone is never the page's own code: Mobile Safari
+// tells the page's own errors in full, so a bare one is code the page did not load itself,
+// put into the page from outside it. The catch names such a throw only inside a listener
+// added once the reporter has started, a timer or a frame; a listener added before it, a
+// handler set as a property, an observer, a microtask and code running in a world of its own
+// stay bare. Here the browser's part is played by hand, as Mobile Safari was measured to play
+// it (iPhone simulator, Dec 7): it calls what the page gave it, and on a throw runs the task's
+// microtasks first, then tells the error listener in full, with the error itself, when the
+// throw went on from the catch in card-report.js, a file of the page's own, and bare when it
+// came straight from outside code.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
@@ -14,6 +17,8 @@ const vm: typeof import("node:vm") = require("node:vm");
 
 const report = readFileSync(path.join(__dirname, "..", "card-report.js"), "utf8");
 const PAGE = "https://fixture.invalid/m";
+const REPORT = "https://fixture.invalid/card-report.js";
+const OUTSIDE = "https://elsewhere.invalid/added.js";
 const HIDDEN = { message: "Script error.", filename: "", lineno: 0, colno: 0, error: null };
 
 function page(name = "phone") {
@@ -38,12 +43,19 @@ function page(name = "phone") {
     addEventListener(type, fn){ (this.heard[type] ||= new Set()).add(fn); }
     removeEventListener(type, fn){ if (this.heard[type]) this.heard[type].delete(fn); }
   }`, context);
-  vm.runInContext(report, context, { filename: "https://fixture.invalid/card-report.js" });
+  vm.runInContext(report, context, { filename: REPORT });
   context.startReporter(name, { phoneHistory: false });
-  // the browser running something the page handed it: a throw goes on to the error listener,
-  // told the way Safari tells it
-  const browserRuns = (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => {
-    try { fn(...args); } catch (_) { for (const listen of windowEvents.error || []) listen(HIDDEN); return true; }
+  // the browser running something the page handed it: a throw goes on to the error listener
+  // after the task's microtasks, in full when the reporter's catch threw it on, else bare
+  const browserRuns = async (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => {
+    try { fn(...args); } catch (error) {
+      await Promise.resolve();
+      const thrown = error as Partial<Error>;
+      const throughCatch = String(thrown.stack).includes(REPORT);
+      const told = throughCatch ? { message: "TypeError: " + thrown.message, filename: REPORT, lineno: 1, colno: 1, error } : HIDDEN;
+      for (const listen of windowEvents.error || []) listen(told);
+      return true;
+    }
     return false;
   };
   const reports = async () => {
@@ -52,26 +64,28 @@ function page(name = "phone") {
     for (const beacon of beacons.splice(0)) out.push(...JSON.parse(await beacon.text()).reports);
     return out;
   };
-  // code of the page itself, from its own address, so a throw's stack names the page's file and line
+  // code of the page itself, from its own address
   const ofPage = (code: string) => vm.runInContext(code, context, { filename: PAGE });
-  return { context, timers, frames, browserRuns, reports, ofPage, hidden: () => { for (const listen of windowEvents.error || []) listen(HIDDEN); } };
+  // code from outside the page, which the browser counts as another site's
+  const outside = (code: string) => vm.runInContext(code, context, { filename: OUTSIDE });
+  return { context, timers, frames, browserRuns, reports, ofPage, outside, hidden: () => { for (const listen of windowEvents.error || []) listen(HIDDEN); } };
 }
 
-test("a throw in one of the phone's own handlers is written down with its real words, file and line, once", async () => {
+test("outside code that throws in a listener added once the reporter started is named with its words, file and line, once", async () => {
   const p = page();
-  const target = p.ofPage(`const box = new EventTarget();
+  const target = p.outside(`const box = new EventTarget();
 function onFocus(){ const row = null;
   return row.value; }
 box.addEventListener("focusin", onFocus);
 box`);
   const [given] = [...target.heard.focusin];
-  assert.ok(p.browserRuns(given, { type: "focusin" }), "the handler the page gave did not throw on");
+  assert.ok(await p.browserRuns(given, { type: "focusin" }), "the handler the page gave did not throw on");
   const written = await p.reports();
   assert.equal(written.length, 1, JSON.stringify(written));
   assert.equal(written[0].kind, "error");
   assert.match(written[0].message, /null/);
   assert.notEqual(written[0].message, "Script error.");
-  assert.equal(written[0].file, PAGE);
+  assert.equal(written[0].file, OUTSIDE);
   assert.equal(written[0].line, 3);
   assert.match(written[0].doing, /in focusin handler$/);
 });
@@ -82,20 +96,20 @@ test("the catch itself is never named as the place: code with no file of its own
 box.addEventListener("keydown", function typed(){ throw new Error("no file of its own"); });
 box`, p.context);
   const [given] = [...target.heard.keydown];
-  assert.ok(p.browserRuns(given, { type: "keydown" }));
+  assert.ok(await p.browserRuns(given, { type: "keydown" }));
   const written = await p.reports();
   assert.deepEqual(written.map(r => [r.message, r.file, r.line]), [["no file of its own", "", 0]]);
 });
 
-test("timers and frames the phone asks for are caught the same way", async () => {
+test("outside code in a timer or a frame is named the same way", async () => {
   const p = page();
-  p.ofPage(`setTimeout(function later(){ throw new TypeError("the timer tripped"); }, 10);
+  p.outside(`setTimeout(function later(){ throw new TypeError("the timer tripped"); }, 10);
 requestAnimationFrame(function drawn(){ throw new RangeError("the frame tripped"); });`);
-  assert.ok(p.browserRuns(p.timers[0]));
-  assert.ok(p.browserRuns(p.frames[0], 16));
+  assert.ok(await p.browserRuns(p.timers[0]));
+  assert.ok(await p.browserRuns(p.frames[0], 16));
   const written = await p.reports();
   assert.deepEqual(written.map(r => [r.message, r.file, r.line, r.doing.replace(/^\S+ /, "")]).sort(),
-    [["the frame tripped", PAGE, 2, "in a frame"], ["the timer tripped", PAGE, 1, "in a timer"]]);
+    [["the frame tripped", OUTSIDE, 2, "in a frame"], ["the timer tripped", OUTSIDE, 1, "in a timer"]]);
 });
 
 test("a handler taken off is taken off, and one added twice runs once", () => {
@@ -110,7 +124,7 @@ box`);
   assert.equal(target.heard.click.size, 0);
 });
 
-test("a hidden error nobody caught is still written down as it comes", async () => {
+test("a bare Script error. from a place the catch does not reach is still written down as it comes", async () => {
   const p = page();
   await Promise.resolve();
   p.hidden();
@@ -121,12 +135,12 @@ test("a hidden error nobody caught is still written down as it comes", async () 
 
 test("the board's page is left exactly as it was", async () => {
   const p = page("board");
-  const target = p.ofPage(`const box = new EventTarget();
+  const target = p.outside(`const box = new EventTarget();
 function onFocus(){ throw new Error("the board tripped"); }
 box.addEventListener("focusin", onFocus);
 box`);
   const [given] = [...target.heard.focusin];
   assert.equal(given.name, "onFocus", "the board's handler was wrapped");
-  p.browserRuns(given, { type: "focusin" });
+  await p.browserRuns(given, { type: "focusin" });
   assert.deepEqual((await p.reports()).map(r => r.message), ["Script error."]);
 });

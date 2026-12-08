@@ -3030,7 +3030,9 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
                   tray, trayItems: [], trayHold: null };
     const sentCard = els[b.id];
     sentCard.sentRoom = () => sentRoom(sentCard);
+    // the files of the card's row taken down while this page was open (trayDrop), then
     // the words and files left unsent on this card before a reload or a close
+    trayUnpark(sentCard, b.id);
     draftRestore(sentCard, b.id);
     syncOmniCard(els[b.id], b);
     paintSectionChips(els[b.id], b);
@@ -3875,7 +3877,7 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
       dropAnswered(els[id], null);
       els[id].sentRoom = null;
       dropSent(els[id]);
-      // an upload for a card that is gone has nowhere to land
+      // its uploads are let go, and its files wait for the card's next row (trayDrop)
       trayDrop(els[id]);
       els[id].box.remove(); els[id].toc!.remove(); delete els[id];
     }

@@ -1,14 +1,15 @@
 // A new card holding a file is never asked for as empty, whatever happened to the row
-// that drew the file (handMadeFiles, handMadeHolds, trayAdd, trayRemove, trayCarry and
-// standLanded in card-logic.js). The tray is the real one, loaded with card-markdown.js
-// and card-logic.js in a sandbox: its squares are stand-in elements and its uploads go
-// to a stand-in XMLHttpRequest that never answers, the way a picture stays on its way
-// over a dead link.
+// that drew the file, and one left truly empty still goes (handMadeHolds, trayDrop,
+// trayUnpark, trayCarry, standLanded and the sends that wait on their files in
+// card-logic.js). The tray is the real one, loaded with card-markdown.js and card-logic.js
+// in a sandbox: its squares are stand-in elements and its uploads go to a stand-in
+// XMLHttpRequest that never answers, the way a picture stays on its way over a dead link.
 //
 // The phone took a new card's row down while its picture was still on its way (the
 // upload was let go and the card was asked for in the same moment, Dec 7 10:13 AM): the
 // empty card check read only the row's tray, so the card counted as empty and the
-// board deleted it. A card's files now count apart from any row.
+// board deleted it. A card's files now count wherever they are: in its row, waiting for
+// the row built again, or with a send that waits on them.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test, beforeEach }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -86,6 +87,7 @@ const sandbox: DraftStoreSandbox = {
   Image: function Image() { return fake("img"); },
   URL: { createObjectURL: () => "blob:fixture", revokeObjectURL: noop },
   XMLHttpRequest: FakeUpload,
+  AbortSignal,
   localStorage: {
     getItem: key => store.has(key) ? store.get(key) : null,
     setItem: (key, value) => store.set(key, String(value)),
@@ -113,6 +115,14 @@ function takeDown(id: string) {
   S.trayDrop(S.els[id]);
   delete S.els[id];
 }
+// the page building the card's row again from the board's record, as both pages' makeBox do
+function rebuild(id: string) {
+  const el = row(id);
+  S.trayUnpark(el, id);
+  S.draftRestore(el, id);
+  return el;
+}
+const cross = (it: any) => it.sq.children.find((c: any) => c.classList.contains("tsqx")).click();
 const picture = () => ({ name: "screenshot.png", type: "image/png", size: 109425 });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const discards = () => asked.filter(a => a.url.startsWith("/discard")).map(a => decodeURIComponent(a.url.split("box=")[1]));
@@ -123,7 +133,7 @@ beforeEach(() => {
   uploads.length = 0;
   S.els = {};
   S.macPhoneInactive = false;
-  run("handMade.clear(); if (typeof handMadeFiles !== 'undefined') handMadeFiles.clear()");
+  run("handMade.clear(); OUTBOX.length = 0; if (typeof trayParked !== 'undefined') trayParked.clear()");
 });
 
 test("a new card whose picture is on its way is kept when its row is taken down and the card is left", async () => {
@@ -192,7 +202,7 @@ test("a picture put in the board's own copy goes on in the row the card keeps", 
   assert.equal(uploads.length, 1);
   assert.equal(uploads[0].aborted, false, "taking the copy down let the moved upload go");
   // its cross is the kept row's own now
-  it.sq.children.find((c: any) => c.classList.contains("tsqx")).click();
+  cross(it);
   assert.equal(keptRow.trayItems.length, 0, "the moved square's cross did not take it out of the row it is in");
   assert.equal(uploads[0].aborted, true);
 });
@@ -207,4 +217,106 @@ test("both pages carry the copy's files over before taking the copy down", () =>
   assert.match(phone, /if \(els\[stand\]\) trayCarry\(els\[real\], els\[stand\]\);\s*dropCard\(real, true\);/);
   const board = body(read("index.html"), "function macCreateLanded(op, result){");
   assert.match(board, /trayCarry\(twin, els\[stand\]\);\s*trayDrop\(twin\);/);
+});
+
+test("a picture whose row was taken down as it uploaded stands in the row built again, not uploaded, and keeps the card", async () => {
+  row("m21");
+  S.handMadeNote("m21");
+  S.trayAdd("m21", [picture()]);
+  takeDown("m21");
+  assert.equal(uploads[0].aborted, true, "taking the row down did not let the upload go");
+  const again = rebuild("m21");
+  assert.equal(again.trayItems.length, 1, "the row built again holds no picture");
+  const it = again.trayItems[0];
+  assert.equal(it.sq.parent, again.tray, "its square is not in the tray of the row built again");
+  assert.equal(it.state, "failed");
+  assert.ok(it.sq.classList.contains("failed") && it.sq.classList.contains("tappable"), "the square does not wear the mark to try again");
+  // a tap tries it again: the board is asked how much of it landed
+  it.face.click();
+  assert.notEqual(it.state, "failed");
+  assert.ok(asked.some(a => a.url.startsWith("/upload?op=")), "a tap on the square did not try the picture again");
+  S.handMadeLeave([]);
+  await settle();
+  assert.deepEqual(discards(), [], "the card holding a picture was asked for as empty");
+});
+
+test("a picture whose row was taken down, crossed out in the row built again, leaves the card empty, and it goes", async () => {
+  row("m22");
+  S.handMadeNote("m22");
+  S.trayAdd("m22", [picture()]);
+  takeDown("m22");
+  // the page moves off the card whose row it took down: the card is not judged until its row is back
+  S.handMadeLeave([]);
+  await settle();
+  assert.deepEqual(discards(), []);
+  const again = rebuild("m22");
+  cross(again.trayItems[0]);
+  assert.equal(again.trayItems.length, 0);
+  S.handMadeLeave([]);
+  await settle();
+  assert.deepEqual(discards(), ["m22"]);
+});
+
+test("a picture in a row taken down before the board made the card stands in the board's card's row", async () => {
+  const stand = "p~7d1e60aa-37b4-4d2c-9a43-52f0c1b6e8d3";
+  row(stand);
+  S.handMadeNote(stand);
+  S.trayAdd(stand, [picture()]);
+  takeDown(stand);
+  run(`standLanded(${JSON.stringify(stand)}, "m23"); handMade.delete(${JSON.stringify(stand)}); handMadeNote("m23")`);
+  S.handMadeLeave([]);
+  await settle();
+  assert.deepEqual(discards(), [], "the board's card holding a picture was asked for as empty");
+  assert.equal(rebuild("m23").trayItems.length, 1, "the picture did not come to the board's card's row");
+});
+
+test("a send waiting on its picture keeps the card while it waits, whatever happened to the row", async () => {
+  const el = row("m24");
+  S.handMadeNote("m24");
+  S.trayAdd("m24", [picture()]);
+  S.outboxStart(el, "m24", "op-m24", "");   // the send press: the picture goes with the message, still on its way
+  assert.equal(el.trayItems.length, 0);
+  takeDown("m24");
+  S.handMadeLeave([]);
+  await settle();
+  assert.deepEqual(discards(), [], "the card with a send waiting on its picture was asked for as empty");
+});
+
+test("a picture sent, the send taken back with its cross and the picture crossed out leaves the card empty, and it goes", async () => {
+  const el = row("m25");
+  S.handMadeNote("m25");
+  S.trayAdd("m25", [picture()]);
+  const rec = S.outboxStart(el, "m25", "op-m25", "");
+  S.outboxReturn(el, "m25", S.outboxTakeBack(rec));   // the cross on the message waiting on its picture
+  assert.equal(el.trayItems.length, 1, "the picture did not come back to the row");
+  cross(el.trayItems[0]);
+  S.handMadeLeave([]);
+  await settle();
+  assert.deepEqual(discards(), ["m25"]);
+});
+
+test("a picture that went with its message, the message then taken back and its words cleared, leaves the card empty, and it goes", async () => {
+  const el = row("m26");
+  S.handMadeNote("m26");
+  S.trayAdd("m26", [picture()]);
+  S.trayLanded(el, el.trayItems[0], 200, { url: "/files/m26/screenshot.png" });   // stored on the board
+  // the send, as both pages make it once its files are stored: the files leave the tray with the words
+  S.trayTake(el);
+  S.draftClear("m26");
+  assert.equal(el.trayItems.length, 0);
+  // the message is taken back: its words come back into the row, and the reader clears them
+  el.ta.value = "";
+  S.handMadeLeave([]);
+  await settle();
+  assert.deepEqual(discards(), ["m26"]);
+});
+
+test("both pages give a card's row built again its files before its kept draft", () => {
+  const body = (source: string, header: string) => {
+    const from = source.indexOf(header);
+    assert.ok(from >= 0, header);
+    return source.slice(from, source.indexOf("\n}\n", from));
+  };
+  assert.match(body(read("m.html"), "function makeBox(b){"), /trayUnpark\(card, b\.id\);\s*if \(!macHost\) draftRestore\(card, b\.id\);/);
+  assert.match(body(read("index.html"), "function makeBox(b, i, state){"), /trayUnpark\(sentCard, b\.id\);\s*draftRestore\(sentCard, b\.id\);/);
 });

@@ -112,14 +112,18 @@
       : { file: "", line: 0, col: 0 };
   }
 
-  // Safari hides a thrown error's words and place from the page's error listener when it
-  // counts the code that threw as another site's: the listener hears "Script error.", with no
-  // file and no line, and nothing says which code it was. A throw caught by the page's own
-  // code is never hidden, so on the phone the page's event handlers, timers and frames run
-  // inside a catch that writes down the real error, its file and line and what ran it, and
-  // throws it on unchanged. The same throw then reaching the error listener is not written
-  // twice (caughtNow, until the task that threw has ended)
-  let caughtNow = false;
+  // a bare "Script error.", with no words, no file and no line, is what the browser tells the
+  // page's error listener of a throw from code it counts as another site's. on the phone that is
+  // never the page's own code: Mobile Safari tells the page's own errors in full, whether or not
+  // the phone's worker served the file, so a bare one is code the page did not load itself, put
+  // into the page from outside it. the phone runs the listeners added once the reporter has
+  // started, its timers and its frames inside a catch that writes such a throw down with its
+  // words, file and line and what ran it, and throws it on unchanged. that is the one place it
+  // is named: a throw from outside in a listener added before the reporter started, a handler
+  // set as a property (onmessage, onload), an observer's callback, a microtask, or code running
+  // in a world of its own still comes as a bare "Script error.". a throw written down here
+  // reaches the error listener again from this file, the page's own, with the error itself,
+  // and is not written twice (caughtErrors)
   const caughtErrors = new WeakSet<object>();
   function caught(error: unknown, entry: string) {
     try {
@@ -131,8 +135,6 @@
       const where = frameOf(thrown);
       add("error", { message: (thrown && thrown.message) || String(error == null ? "a throw with nothing in it" : error),
                      file: where.file, line: where.line, col: where.col, doing: doing + " in " + entry });
-      caughtNow = true;
-      Promise.resolve().then(function () { caughtNow = false; });
     } catch (_) {}
   }
   function catchEntries() {
@@ -319,7 +321,7 @@
       // message at all; that is not a page error and there is nothing to say
       if (!event || !event.message) return;
       // written down already, with its real words and place, where it was caught (catchEntries)
-      if (caughtNow || (event.error && typeof event.error === "object" && caughtErrors.has(event.error))) return;
+      if (event.error && typeof event.error === "object" && caughtErrors.has(event.error)) return;
       add("error", { message: event.message, file: event.filename,
                      line: event.lineno, col: event.colno, doing: doing });
     });
