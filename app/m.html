@@ -6154,7 +6154,7 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
     const sheet = document.getElementById("tiksheet");
     paintViewTabs();
     if (!sheet) return;
-    if (shown){
+    if (shown && !pinStripHeld()){
       let trace = null, began = false, spin = false;
       const touch = () => {
         if (began) return;
@@ -6303,6 +6303,10 @@ const PIN_PRESS_MS = 480, PIN_SLOP = 10;
 const PIN_TAP_SLOP = 3;   // a tap a little above or below a pinned row's pin box still unpins: the gap between two rows is its own
 let pinPress = null;
 let pinMenu = null;
+// the finger that held a pinned ticket of the strip until the menu came, and is still down: it may yet slide
+// and take the ticket up (pinArm); once it has, the ticket follows it until it lifts (pinDragging)
+let pinArm = null;
+let pinDragging = false;
 function pinPressEnd(){
   if (!pinPress) return;
   clearTimeout(pinPress.timer);
@@ -11608,8 +11612,8 @@ if (macHost) {
     if (e.touches.length !== 1) return;
     const row = pinRowAt(e.target);
     if (!row) return;
-    const t = e.touches[0];
-    pinPress = { id: row.dataset.id, x: t.clientX, y: t.clientY, timer: setTimeout(() => {
+    const t = e.touches[0], x = t.clientX, y = t.clientY;
+    pinPress = { id: row.dataset.id, x, y, timer: setTimeout(() => {
       pinPress = null;
       // a finger already pulling the list shut is no long press; one held still is the menu's
       // from here, and moved after this it no longer pulls the list shut
@@ -11617,13 +11621,85 @@ if (macHost) {
       cancelMenuDrag(tickets);
       swallow();
       pinMenuOpen(row);
+      // a pinned ticket of the strip: the same finger, still down, that slides up or down takes it up
+      // (below), as the lift of a long press does in the apps the rows are drawn after
+      const mine = pinSortRow(row);
+      if (mine){ pinArm = { row: mine, y }; pinSortArmed = true; }
     }, PIN_PRESS_MS) };
   }, { passive: true });
+  // the drag of a pinned ticket: the finger that held it until the menu came and then slides. The menu
+  // goes, the ticket follows the finger (the shared drag, pinSortBegin) and the others step aside. The
+  // moves of that finger are the drag's, so the list under it is not scrolled (not passive)
   list?.addEventListener("touchmove", e => {
     const t = e.touches[0];
     if (pinPress && t && Math.hypot(t.clientX - pinPress.x, t.clientY - pinPress.y) > PIN_SLOP) pinPressEnd();
+    if (!t || e.touches.length !== 1) return;
+    if (pinArm && !pinDragging){
+      if (Math.abs(t.clientY - pinArm.y) <= PIN_SLOP){ if (e.cancelable) e.preventDefault(); return; }
+      const row = pinArm.row, y = pinArm.y;
+      pinArm = null;
+      if (row.isConnected && pinSortBegin(row, y)){
+        pinMenuShut();
+        pinDragging = true;
+      }
+      pinSortArmed = false;
+      pinSortRelease();
+    }
+    if (pinDragging){
+      if (e.cancelable) e.preventDefault();
+      pinSortMove(t.clientY);
+    }
+  }, { passive: false });
+  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, e => {
+    pinPressEnd();
+    pinArm = null;
+    pinSortArmed = false;
+    if (!pinDragging){ pinSortRelease(); return; }
+    pinDragging = false;
+    pinSortEnd(e.type === "touchend");
+    // the click the lift may end in opens nothing
+    swallow();
   }, { passive: true });
-  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, pinPressEnd, { passive: true });
+  // the same drag with a mouse or a trackpad, as the Mac's board has it (5-board.ts): the Mac app's narrow view
+  // is this page and is driven by a pointer, which sends no touch. A press on a pinned ticket of the strip that
+  // moves 4 px takes it up; a still click opens the card as ever and a press on the pin still unpins
+  {
+    let press = null;
+    let taken = false;   // a drag just ended: the click it makes is no press on a ticket
+    addEventListener("pointerdown", () => { taken = false; }, true);
+    list?.addEventListener("pointerdown", e => {
+      press = null;
+      if (e.button !== 0 || e.pointerType !== "mouse" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || pinSort) return;
+      const row = pinSortRow(e.target);
+      if (!row || pinTapRow(e.clientX, e.clientY) || e.target.closest?.("input, textarea, button, a, [contenteditable]")) return;
+      press = { row, x: e.clientX, y: e.clientY };
+    });
+    addEventListener("pointermove", e => {
+      if (e.pointerType !== "mouse") return;
+      if (pinSort){ pinSortMove(e.clientY); return; }
+      if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) < PIN_SORT_SLOP) return;
+      const p = press;
+      press = null;
+      if (!p.row.isConnected || !pinSortBegin(p.row, p.y)) return;
+      taken = true;
+      getSelection()?.removeAllRanges();
+      pinSortMove(e.clientY);
+    });
+    addEventListener("pointerup", e => { if (e.pointerType !== "mouse") return; press = null; pinSortEnd(true); });
+    addEventListener("pointercancel", e => { if (e.pointerType !== "mouse") return; press = null; pinSortEnd(false); });
+    addEventListener("blur", () => { press = null; if (!pinDragging) pinSortEnd(false); });
+    addEventListener("keydown", e => {
+      if (e.key !== "Escape" || !pinSort || pinDragging) return;
+      e.preventDefault(); e.stopPropagation();
+      pinSortEnd(false);
+    }, true);
+    addEventListener("selectstart", e => { if (pinSort && !pinDragging) e.preventDefault(); });
+    addEventListener("click", e => {
+      if (!taken) return;
+      taken = false;
+      e.preventDefault(); e.stopPropagation();
+    }, true);
+  }
   // a phone's long press is no contextmenu on every browser, and where it is (Android, a
   // desktop browser's right click) it opens the same menu, and the browser's own stays shut
   list?.addEventListener("contextmenu", e => {
