@@ -2598,14 +2598,17 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   // every transition there: the fold's own height run, carried over as it was,
   // and otherwise strength and transforms alone, but for the bottom margin that
   // is the room for the mark and the panel's grey: a panel cut back is never held
-  // down by a margin that grows, its head stays where it is
+  // down by a margin that grows, its head stays where it is. four of them run the
+  // margin: the panel's own two (at rest and in a run) and the seat's two for the
+  // bubble the agent's sign stands under and the one the sign has just left, whose
+  // room eases with the sign's row
   const transitions = [...part.matchAll(/transition:([^;}]+)/g)].map(m => m[1].trim());
   for (const t of transitions.filter(t => !t.startsWith("none")))
     for (const one of t.split(","))
       assert.ok(/^(height|opacity|transform|margin-bottom|--answ-fill) /.test(one.trim()), `a run moves something other than height, strength or a transform: ${one}`);
   assert.equal(transitions.filter(t => t.startsWith("height")).length, 1, "a new run changes a height");
   assert.equal(transitions.filter(t => /margin-top/.test(t)).length, 0, "a margin holds a panel down while it is cut back");
-  assert.equal(transitions.filter(t => /margin-bottom/.test(t)).length, 2, "the room for the mark runs somewhere other than the panel");
+  assert.equal(transitions.filter(t => /margin-bottom/.test(t)).length, 4, "the room for the mark runs somewhere other than the panel and the seat's bubbles at the agent's sign");
   assert.match(rule(TOKENS, ".answered.motion"),
     /transition:transform var\(--answ-move\) var\(--gentle\),\s*margin-bottom var\(--answ-move\) var\(--gentle\), --answ-fill var\(--answ-move\) var\(--gentle\)/,
     "the panel's run does not carry the room's and the grey's own run on the cut's length and curve");
