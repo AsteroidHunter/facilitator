@@ -35,7 +35,7 @@ test("a title written in code, behind a backslash or across brackets names nothi
   assert.doesNotMatch(markdown.render("```\n[[Garden plan]]\n```", refs), /cardlink/);
   assert.doesNotMatch(markdown.render("    [[Garden plan]]", refs), /cardlink/);
   assert.doesNotMatch(markdown.render("[[Garden [plan]]", { "Garden [plan": "m1" }), /cardlink/,
-    "a title cannot hold a bracket");
+    "a title cannot hold a bracket that has no pair");
   assert.doesNotMatch(markdown.render("[[Garden\nplan]]", { "Garden\nplan": "m1" }), /cardlink/,
     "a title cannot run over a line");
   assert.doesNotMatch(markdown.render("[[]]", { "": "m1" }), /cardlink/);
@@ -209,6 +209,80 @@ test("a card with no title to give, a waiting title, code and a title with no en
   assert.equal(markdown.render("[[Garden plan]]", refs, now), `<p>${link("m12", "Renamed")}</p>`);
   assert.deepEqual([...new Set(asked)], ["m12"], "asked by the card's id");
   assert.equal(markdown.render("[[Garden plan]]", refs), `<p>${link("m12", "Garden plan")}</p>`, "one render's titles are not another's");
+});
+
+// ---- a title with square brackets in it -------------------------------------------------------
+
+test("a title with brackets that come in pairs is drawn as a link, in the reply the board showed raw", () => {
+  const refs = { "facilitator-build[bot]": "m9" };
+  assert.equal(markdown.render("2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet.", refs),
+    `<ol start="2"><li>Builds, ${link("m9", "facilitator-build[bot]")}: the account isn&#39;t set up yet.</li></ol>`);
+  assert.equal(markdown.render("[[facilitator-build[bot]]]", refs), `<p>${link("m9", "facilitator-build[bot]")}</p>`);
+  assert.equal(markdown.render("**[[facilitator-build[bot]]]** and _[[facilitator-build[bot]]]_", refs),
+    `<p><b>${link("m9", "facilitator-build[bot]")}</b> and <em>${link("m9", "facilitator-build[bot]")}</em></p>`);
+  assert.equal(markdown.render("[[facilitator-build[bot]]]]", refs), `<p>${link("m9", "facilitator-build[bot]")}]</p>`,
+    "a bracket after the link is the words' own");
+});
+
+test("a title may begin with a pair, hold several, and carry short words that hold one", () => {
+  const refs = { "[WIP] draft": "m7", "A [b] c [d]": "m8", "facilitator-build[bot]": "m9", "Plan": "m10" };
+  assert.equal(markdown.render("[[[WIP] draft]]", refs), `<p>${link("m7", "[WIP] draft")}</p>`);
+  assert.equal(markdown.render("See [[A [b] c [d]]].", refs), `<p>See ${link("m8", "A [b] c [d]")}.</p>`);
+  assert.equal(markdown.render("[[facilitator-build[bot]|the bot]]", refs),
+    '<p><span class="cardlink" role="link" data-card="m9" data-tip="facilitator-build[bot]" data-tip-plain="">the bot</span></p>');
+  assert.equal(markdown.render("[[Plan|the [x] plan]]", refs),
+    '<p><span class="cardlink" role="link" data-card="m10" data-tip="Plan" data-tip-plain="">the [x] plan</span></p>',
+    "short words may hold a pair as well");
+});
+
+test("a title with brackets in it is read after the forms, in a table, and as a waiting title", () => {
+  const refs = { "facilitator-build[bot]": "m9", "Later [x]": "", "a[b]": "" };
+  assert.equal(markdown.render("continues:: [[facilitator-build[bot]]]", refs), `<p>(Continued from ${link("m9", "facilitator-build[bot]")}.)</p>`);
+  assert.equal(markdown.render("asks for:: [[facilitator-build[bot]]]", refs), `<p><em>Asks for ${link("m9", "facilitator-build[bot]")}.</em></p>`);
+  assert.equal(markdown.render("new:: [[a[b]]]", refs), `<p>${wait("a[b]")}</p>`);
+  assert.equal(markdown.render("see [[Later [x]]] soon", refs), `<p>see ${wait("Later [x]")} soon</p>`);
+  assert.match(markdown.render("| a | b |\n| --- | --- |\n| [[facilitator-build[bot]]] | [[facilitator-build[bot]|the bot]] |", refs),
+    /<td><span class="cardlink" role="link" data-card="m9">facilitator-build\[bot\]<\/span><\/td><td><span class="cardlink"[^>]*>the bot<\/span><\/td>/);
+  assert.equal(markdown.render("`[[facilitator-build[bot]]]` \\[[facilitator-build[bot]]]", refs),
+    '<p><code class="inlinecode">[[facilitator-build[bot]]]</code> [[facilitator-build[bot]]]</p>', "code and a backslash hide it, as for any title");
+});
+
+test("a title with brackets is asked for by a function standing for the refs", () => {
+  const asked: string[] = [];
+  const html = markdown.render("[[Plain]] [[facilitator-build[bot]]] [[a [b](http://e.com)]]", title => {
+    asked.push(title);
+    return title === "facilitator-build[bot]" ? "m9" : null;
+  });
+  assert.deepEqual([...new Set(asked)], ["Plain", "facilitator-build[bot]"]);
+  assert.match(html, new RegExp(`${link("m9", "facilitator-build\\[bot\\]")}`));
+});
+
+test("brackets that do not pair up, or are a link's own, stay as typed and every other title reads as it did", () => {
+  const refs = { "Garden plan": "m12", "Garden [plan": "m1", "a ]b": "m2", "a [b [c] d]": "m3", "a [b](http://e.com)": "m4", "x": "m5", "[x]": "" };
+  for (const words of ["[[Garden [plan]]", "[[a ]b]]", "[[a [b [c] d]]]", "[[a [b](http://e.com)]]"]) {
+    assert.doesNotMatch(markdown.render(words, refs), /cardlink|cardwait/, words);
+  }
+  assert.match(markdown.render("[[a [b](http://e.com)]]", refs), /<a href="http:\/\/e.com\/"/, "a link inside the brackets stays a link");
+  assert.equal(markdown.render("[see [[Garden plan]]]", refs), `<p>[see ${link("m12", "Garden plan")}]</p>`);
+  assert.equal(markdown.render("[[a [[Garden plan]] c]]", refs), `<p>[[a ${link("m12", "Garden plan")} c]]</p>`);
+  assert.equal(markdown.render("[[Garden plan]]]", refs), `<p>${link("m12", "Garden plan")}]</p>`);
+});
+
+test("[[[Title]]] stays the link to Title with a bracket on each side, unless a card has the title [Title]", () => {
+  const refs: Record<string, string> = { "Garden plan": "m12" };
+  assert.equal(markdown.render("[[[Garden plan]]]", refs), `<p>[${link("m12", "Garden plan")}]</p>`);
+  assert.equal(markdown.render("[[[Garden plan]]]", { ...refs, "[Garden plan]": "" }), `<p>[${link("m12", "Garden plan")}]</p>`,
+    "a title no card has stays no choice");
+  assert.equal(markdown.render("[[[Garden plan]]]", { ...refs, "[Garden plan]": "m30" }), `<p>${link("m30", "[Garden plan]")}</p>`,
+    "a card titled [Garden plan] is the one named");
+  assert.equal(markdown.render("[[[Garden plan] draft]]", { ...refs, "[Garden plan] draft": "m31" }), `<p>${link("m31", "[Garden plan] draft")}</p>`);
+});
+
+test("the whole [[...]] written at a place is told, brackets in the title or not", () => {
+  assert.equal(markdown.cardLinkAt("a [[b]] c", 2), "[[b]]");
+  assert.equal(markdown.cardLinkAt("a [[b[c]]] d", 2), "[[b[c]]]");
+  assert.equal(markdown.cardLinkAt("a [[b[c]] d", 2), null);
+  assert.equal(markdown.cardLinkAt("a [[b]] c", 3), null);
 });
 
 // ---- card-logic.js's two plain functions for the list under [[ ----------------------------
@@ -589,5 +663,25 @@ test("a send names its cards by the title before the bar, and new:: marks that t
   assert.equal(sentRefsFor("[[|words]] and [[Demo work]]", null)?.["Demo work"], "m2");
   assert.deepEqual(Array.from(sentNewMarks("new::[[A|a]] New:: [[B | b]] new:: [[|c]] renew:: [[C|c]] [[D|d]]")), ["A", "B"]);
   assert.deepEqual(Array.from(sentNewMarks("new::[[A]] New:: [[B]]")), ["A", "B"], "no bar: as before");
+  sandbox.lastState = null;
+});
+
+test("a send names a card whose title holds brackets, and new:: marks such a title", () => {
+  sandbox.lastState = { boxes: [ { id: "m1", title: "facilitator-build[bot]", project: "facilitator" },
+    { id: "m2", title: "Garden plan", project: "facilitator" }, { id: "m3", title: "[WIP]", project: "facilitator" } ] };
+  assert.deepEqual({ ...sentRefsFor("See [[facilitator-build[bot]]] and [[Later [x]]] and [[Garden plan]].", null) },
+    { "facilitator-build[bot]": "m1", "Later [x]": "", "Garden plan": "m2" });
+  assert.deepEqual({ ...sentRefsFor("[[[Garden plan]]] and [[[WIP]]]", null) }, { "Garden plan": "m2", "[Garden plan]": "", "[WIP]": "m3" },
+    "[[[Title]]] is the link to Title unless a card has the title [Title]: the waiting [Title] is asked about and left undrawn");
+  assert.deepEqual(Array.from(sentNewMarks("new::[[a[b]]] New:: [[[c] d|e]] renew:: [[f[g]]] new:: [[h[i]]")), ["a[b]", "[c] d"]);
+  sandbox.lastState = null;
+});
+
+test("new:: keeps a title with brackets waiting over a card on a server, as it keeps any", () => {
+  const state = machines();
+  state.boxes.push({ id: "m8", title: "Demo [x]", project: "demo" });
+  sandbox.lastState = state;
+  assert.deepEqual({ ...sentRefsFor("See [[Demo [x]]].", null) }, { "Demo [x]": "m8" });
+  assert.deepEqual({ ...sentRefsFor("Later: new:: [[Demo [x]]].", null) }, { "Demo [x]": "" });
   sandbox.lastState = null;
 });

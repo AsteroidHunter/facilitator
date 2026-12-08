@@ -278,7 +278,14 @@
   // title as typed is drawn when none is handed, and when it answers no title: a
   // card in the Bin or deleted. A waiting title is always drawn as typed.
   let cardTitles: CardTitles | null = null;
-  const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
+  // A card's title written between [[ and ]] on one line. It may hold square brackets that come in
+  // pairs, as the title name[bot] does: a [ and the ] after it with no bracket between
+  // them, and not followed by ( where it would be a link's words. Anything else with a bracket in it
+  // (a lone [ or ], one pair inside another) is no title, and the brackets stay as typed. Every title
+  // with no bracket in it reads as it always did. server.py, _CARD_TITLE, reads a title by the same rule.
+  const CARD_LINK = /\[\[((?:[^\[\]\n]|\[[^\[\]\n]*\](?!\())+)\]\]/y;
+  // a title with no bracket in it, as it was read before titles could hold brackets
+  const CARD_PLAIN = /\[\[[^\[\]\n]+\]\]/y;
   // What is written between [[ and ]] as the card's title and the short words to show in its
   // place: the first bar splits them ([[Title|short words]]; a second bar belongs to the words).
   // The title drops one backslash right before the bar (a table's way of writing it) and the
@@ -377,6 +384,10 @@
           const parts = named ? cardLinkParts(named[1]) : null;
           const card = !parts ? null : typeof cardRefs === "function" ? cardRefs(parts.title) :
             Object.hasOwn(cardRefs, parts.title) ? cardRefs[parts.title] : null;
+          // [[[Title]]] has always been the link to Title with a [ and a ] around it: a title that begins
+          // with a pair, where the words just after the first [ already name a title, is the card with
+          // that whole title only when a card has it, and is no waiting title (server.py, _card_ref_read)
+          const held = !!named && named[1][0] === "[" && (CARD_PLAIN.lastIndex = at + 1, CARD_PLAIN.test(text));
           // short words written after the bar are drawn in the title's place, as plain text, and
           // the hover label names the card (data-tip-plain keeps a title ending in (...) whole)
           const tip = (name: string) => parts && parts.label ? ' data-tip="' + escapeAttribute(name) + '" data-tip-plain=""' : "";
@@ -390,7 +401,7 @@
             continue;
           }
           // a title no card has yet: the title drawn fainter, as no link and with nothing to open
-          if (named && parts && card === "") {
+          if (named && parts && card === "" && !held) {
             html += opening + '<span class="cardwait"' + tip(parts.title) + ">" + shown(parts.title) + "</span>" + closing;
             i = at + named[0].length;
             continue;
@@ -560,7 +571,7 @@
     return run % 2 === 1;
   }
 
-  // the whole [[...]] written at i, or null
+  // the whole [[...]] written at i, or null (the same reading a title is drawn by)
   function cardLinkAt(line: string, i: number) {
     CARD_LINK.lastIndex = i;
     const found = CARD_LINK.exec(line);
@@ -938,6 +949,6 @@
     }
   }
 
-  return { render, renderInline, cardLinkParts, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
+  return { render, renderInline, cardLinkParts, cardLinkAt, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
     downloadPicture, warmPicture, downloadButton, pictureName, renderAttachment, attachmentInfo, attachmentFile, ATTACHMENT_TYPES, ATTACHMENT_ACCEPT, MAX_ATTACHMENT_SIZE };
 });

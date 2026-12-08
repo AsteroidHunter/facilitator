@@ -7388,15 +7388,40 @@ def _cluster_follow(top: dict, riders: list) -> list:
 CARD_REFS_MAX = 500       # distinct titles looked up in one message or reply
 CARD_REFS_OLD_MAX = 20    # the most any message or reply stored before 1117 holds refs for
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
-_CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
+# What is written between [[ and ]] on one line as a card's title and the short words after a bar.
+# It may hold square brackets that come in pairs, as the title name[bot] does: a [ and
+# the ] after it with no bracket between them, and not followed by ( where it would be a link's
+# words. Anything else with a bracket in it (a lone [ or ], one pair inside another) is no title and
+# is left as typed, and every title with no bracket in it reads as it always did. The pages read it
+# by the same rule (card-markdown.ts, CARD_LINK).
+_CARD_TITLE = r"((?:[^\[\]\n]|\[[^\[\]\n]*\](?!\())+)"
+_CARD_REF = re.compile(r"\[\[" + _CARD_TITLE + r"\]\]")
+# a title with no bracket in it, as it was read before titles could hold brackets
+_CARD_REF_PLAIN = re.compile(r"\[\[[^\[\]\n]+\]\]")
+# a [[ with a [ in what follows it, as a title with brackets in it is written: a reply kept before
+# those were read has no ref for it (_refs_out)
+_CARD_REF_BRACKETED = re.compile(r"\[\[[^\[\]\n]*\[")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
 _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
 # the three forms and new::, the word and its colons directly before a title
 # (re.ASCII keeps the case folding to the letters a-z, as the page's reading does)
-_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[" + _CARD_TITLE + r"\]\]",
                             re.IGNORECASE | re.ASCII)
 _CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "asks": None, "new": None}
+
+
+def _card_ref_read(found: re.Match | None, group: int, line: str) -> re.Match | None:
+    """found, a match of _CARD_REF (or _CARD_REF_FORM, whose title is `group`), unless
+    its title begins with a pair of brackets where the words after the first [ already
+    name a title: [[[Title]]] has always been the link to Title with a [ and a ] around
+    it, so it stays that, and is the card titled [Title] only when a card on the board
+    has that title. None for that. Caller holds _lock when it is a card on the board."""
+    if found is None or not found.group(group).startswith("[") or not _CARD_REF_PLAIN.match(line, found.start(group) - 1):
+        return found
+    title = _card_ref_title(found.group(group))
+    with _lock:
+        return found if any(b.get("title") == title for b in _state.get("boxes") or ()) else None
 
 
 def _card_ref_title(inner: str) -> str:
@@ -7501,7 +7526,7 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
-            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _card_ref_read(_CARD_REF_FORM.match(line, i), 2, line)):
                 title = _card_ref_title(form.group(2))
                 if not title:
                     i = form.end()
@@ -7520,7 +7545,7 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                         return titles, kinds, marked, asked
                 i = form.end()
             elif c == "[" and line.startswith("[[", i):
-                found = _CARD_REF.match(line, i)
+                found = _card_ref_read(_CARD_REF.match(line, i), 1, line)
                 if found:
                     title = _card_ref_title(found.group(1))
                     if title and title not in titles:
@@ -7750,10 +7775,13 @@ def _refs_out(record: dict | None, field: str = "refs", project: str | None = No
             title = _card_ref_title(key)
             if title and title not in refs and title not in titles:
                 titles.append(title)
-    if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
+    if isinstance(record, dict):
+        # a record kept before a title with brackets in it was read holds no ref for it
+        # whatever its count, so its words are read again for that too (_CARD_REF_BRACKETED)
+        full = len(refs) >= CARD_REFS_OLD_MAX
         for key in ("text", "reply_full", "reply_short", "reply"):
             words = record.get(key)
-            if isinstance(words, str) and "[[" in words:
+            if isinstance(words, str) and "[[" in words and (full or _CARD_REF_BRACKETED.search(words)):
                 titles += [t for t in _card_ref_titles(words) if t not in refs and t not in titles]
     if titles:
         refs = dict(refs)
