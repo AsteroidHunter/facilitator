@@ -4,7 +4,11 @@ Settings > Experimental > the co-author switch (the board's coauthor setting, on
 unless it says "0", sent in each poll as coauthor, 1 or 0) decides whether a
 new commit an agent the operator started makes in a person's project ends with
 
-    Co-authored-by: facilitator-build[bot] <365088687+facilitator-build[bot]@users.noreply.github.com>
+    Co-authored-by: facilitator-build <366262150+facilitator-build@users.noreply.github.com>
+
+which credits the GitHub account facilitator-build, the same one for every person. Earlier builds wrote the line of
+the GitHub App facilitator-build[bot] (OLD_LINE below); a message that still has that line already has the credit, so
+an amend, a rebase or a cherry-pick of an older commit is left alone and never ends with both.
 
 Nothing is added to the project: no hook file, no setting, no instruction in
 its folder, so nothing can be committed or pushed with the person's code. The
@@ -19,9 +23,9 @@ its own .git/hooks), with the same arguments and standard input, and stops
 where that hook stops the commit; after prepare-commit-msg (which runs with
 --no-verify too) and again after commit-msg (for a message typed into an
 editor, which comes after prepare-commit-msg) it adds the line.
-The line is added once: a message that has it already (his own repo's local
-hook, an amend, a rebase, a reword) is left alone, and an empty message gets
-nothing.
+The line is added once: a message that has it already, or has the earlier bot
+line (a repo's own local hook, an amend, a rebase, a reword) is left alone, and
+an empty message gets nothing.
 
 The switch turns the line off at once, for agents already running too: the
 file coauthor-hooks/on is what the hooks look for, and the operator takes it
@@ -34,7 +38,9 @@ undo.
 """
 import os
 
-LINE = "Co-authored-by: facilitator-build[bot] <365088687+facilitator-build[bot]@users.noreply.github.com>"
+LINE = "Co-authored-by: facilitator-build <366262150+facilitator-build@users.noreply.github.com>"
+# the line before the account existed (the GitHub App's): already a credit, so never added next to LINE
+OLD_LINE = "Co-authored-by: facilitator-build[bot] <365088687+facilitator-build[bot]@users.noreply.github.com>"
 FOLDER = "coauthor-hooks"
 FLAG = "on"
 DISPATCH = "dispatch"
@@ -51,6 +57,7 @@ SCRIPT = r'''#!/bin/sh
 name=$(basename "$0")
 here=$(cd "$(dirname "$0")" && pwd -P)
 line='__LINE__'
+oldline='__OLDLINE__'
 # the project's own hooks folder, as git has it without this one
 own=$(GIT_CONFIG_PARAMETERS= git config --get --path core.hooksPath 2>/dev/null)
 [ -n "$own" ] || own=$(GIT_CONFIG_PARAMETERS= git rev-parse --git-path hooks 2>/dev/null)
@@ -68,9 +75,10 @@ msg="$1"
 # git commit -v puts below the scissors line is not message.
 sed '/^# -* >8 -*$/,$d' "$msg" | grep -v '^#' | grep -q '[^[:space:]]' || exit 0
 grep -qxF "$line" "$msg" && exit 0
+grep -qxF "$oldline" "$msg" && exit 0
 git interpret-trailers --in-place --if-exists addIfDifferent --trailer "$line" "$msg" 2>/dev/null || true
 exit 0
-'''.replace("__LINE__", LINE).replace("__FLAG__", FLAG)
+'''.replace("__LINE__", LINE).replace("__OLDLINE__", OLD_LINE).replace("__FLAG__", FLAG)
 
 
 def folder_of(operator_folder):

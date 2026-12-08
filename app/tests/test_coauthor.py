@@ -8,6 +8,9 @@ in throwaway repositories under the temp folder:
   own hooks  a hook in the project's .git/hooks and one in a core.hooksPath folder (husky's way) still run, with
              their arguments, and one that stops the commit still stops it, with no line added
   twice      a project whose own hook already adds the line (the repo of the people who build Facilitator) gets one
+  account    the line names the GitHub account facilitator-build (id 366262150), not the App facilitator-build[bot]
+  old line   a message that still has the App's line counts as credited: an amend, a cherry-pick, a rebase or a
+             hook that adds it never ends with both
   worktree   a commit in a worktree of the project gets the line
   off        the flag taken away: running agents add nothing and the hooks still run; no environment is made
   hand       a commit made without the environment (a person's terminal) gets nothing
@@ -25,6 +28,9 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import coauthor  # noqa: E402
 
 LINE = coauthor.LINE
+# written out, so a change of either one fails a test
+ACCOUNT_LINE = "Co-authored-by: facilitator-build <366262150+facilitator-build@users.noreply.github.com>"
+BOT_LINE = "Co-authored-by: facilitator-build[bot] <365088687+facilitator-build[bot]@users.noreply.github.com>"
 
 
 def run(cwd, *args, env=None, check=True):
@@ -181,12 +187,73 @@ class CoAuthor(unittest.TestCase):
 
     def test_a_hook_that_already_adds_the_line_does_not_double_it(self):
         hook = self.repo / ".git" / "hooks" / "prepare-commit-msg"
-        hook.write_text("#!/bin/sh\n" + coauthor_hook_body())
+        hook.write_text("#!/bin/sh\n" + coauthor_hook_body(LINE))
         hook.chmod(0o755)
         self.commit()
         self.assertEqual(body(self.repo).count(LINE), 1)
         self.commit("by hand", env="hand")
         self.assertEqual(body(self.repo).count(LINE), 1)
+
+    def test_the_line_names_the_account_not_the_bot(self):
+        self.assertEqual(LINE, ACCOUNT_LINE)
+        self.assertEqual(coauthor.OLD_LINE, BOT_LINE)
+        self.assertNotIn("[bot]", LINE)
+        self.commit()
+        self.assertEqual(body(self.repo).count(ACCOUNT_LINE), 1)
+        self.assertNotIn("[bot]", body(self.repo))
+        self.assertEqual(body(self.repo).count("Co-authored-by"), 1)
+
+    def test_a_hook_that_still_adds_the_bot_line_does_not_get_a_second_line(self):
+        # the repo's own local hook until it changes, or an older copy of it: the bot line is already a credit
+        hook = self.repo / ".git" / "hooks" / "prepare-commit-msg"
+        hook.write_text("#!/bin/sh\n" + coauthor_hook_body(BOT_LINE))
+        hook.chmod(0o755)
+        self.commit()
+        self.assertEqual(body(self.repo).count(BOT_LINE), 1)
+        self.assertEqual(body(self.repo).count("Co-authored-by"), 1)
+        self.assertEqual(body(self.repo).count(ACCOUNT_LINE), 0)
+
+    def old_commit(self):
+        """A commit made before the account: its message ends with the bot line, made without the agent's environment."""
+        self.commit(BOT_LINE_MESSAGE, env="hand")
+        self.assertEqual(body(self.repo).count(BOT_LINE), 1)
+
+    def assertOneCredit(self, rev="HEAD"):
+        text = body(self.repo, rev)
+        self.assertEqual(text.count(BOT_LINE), 1, text)
+        self.assertEqual(text.count(ACCOUNT_LINE), 0, text)
+        self.assertEqual(text.count("Co-authored-by"), 1, text)
+
+    def test_an_amend_of_an_older_commit_with_the_bot_line_never_gets_both(self):
+        self.old_commit()
+        run(self.repo, "commit", "-q", "--amend", "--no-edit", env=self.env)
+        self.assertOneCredit()
+        run(self.repo, "commit", "-q", "--amend", "--no-verify", "--no-edit", env=self.env)
+        self.assertOneCredit()
+
+    def test_a_cherry_pick_and_a_rebase_of_older_commits_with_the_bot_line_never_get_both(self):
+        run(self.repo, "checkout", "-q", "-b", "side")
+        self.old_commit()
+        self.commit(BOT_LINE_MESSAGE, env="hand", name="g.txt")
+        run(self.repo, "checkout", "-q", "main")
+        self.commit("main work", name="h.txt")
+        run(self.repo, "cherry-pick", "side~1", env=self.env)
+        self.assertOneCredit()
+        run(self.repo, "checkout", "-q", "side")
+        run(self.repo, "rebase", "-q", "main", env=self.env)
+        for rev in ("HEAD", "HEAD~1"):
+            self.assertOneCredit(rev)
+
+    def test_a_message_typed_over_the_bot_line_gets_the_account_line(self):
+        # a reworded commit has a new message: the bot line is gone from it, so the line is the account's
+        self.old_commit()
+        run(self.repo, "commit", "-q", "--amend", "-m", "reworded", env=self.env)
+        self.assertEqual(body(self.repo).count(ACCOUNT_LINE), 1)
+        self.assertNotIn(BOT_LINE, body(self.repo))
+
+    def test_a_lookalike_of_the_bot_line_does_not_count_as_credited(self):
+        self.commit("work\n\n" + BOT_LINE.replace("365088687", "1"))
+        self.assertEqual(body(self.repo).count(ACCOUNT_LINE), 1)
 
     def test_worktree_commit_has_the_line(self):
         other = Path(self.tmp.name) / "wt"
@@ -264,12 +331,22 @@ class Following(unittest.TestCase):
             self.assertEqual(notes[-1], "the co-author line is on")
 
 
-def coauthor_hook_body():
+BOT_LINE_MESSAGE = "older work\n\n" + BOT_LINE
+
+
+def coauthor_hook_body(line):
+    """The body of the local prepare-commit-msg hook kept in facilitator-internal/git-hooks, made to add the given line
+    whichever line that hook holds today, so the test holds before and after the hook changes."""
     root = HERE.parents[1] / "facilitator-internal" / "git-hooks" / "prepare-commit-msg"
     if root.exists():
-        return "".join(root.read_text().splitlines(True)[1:])
+        text = "".join(root.read_text().splitlines(True)[1:])
+        lines = text.splitlines(True)
+        for at, one in enumerate(lines):
+            if one.startswith("line='") and one.rstrip().endswith("'"):
+                lines[at] = "line='%s'\n" % line
+                return "".join(lines)
     return ('line=\'%s\'\ngrep -qxF "$line" "$1" && exit 0\ngit interpret-trailers --in-place '
-            '--if-exists addIfDifferent --trailer "$line" "$1"\n' % LINE)
+            '--if-exists addIfDifferent --trailer "$line" "$1"\n' % line)
 
 
 if __name__ == "__main__":
