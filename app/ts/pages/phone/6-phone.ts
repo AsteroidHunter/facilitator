@@ -7919,6 +7919,12 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     phoneAudio.record();
   },
   afterMic: () => { phoneAudio.recorded(); },
+  // a hold's microphone refused without the question, which an iPhone does to every hold of a page
+  // load after its question was cancelled three times in it: the page loads itself again, once, the
+  // words typed (draftSave) and the open card (selbox) kept, so the next hold asks again (Dictation's
+  // wire, unasked). in the Mac's window (macHost) a refusal comes from the Mac itself, and a reload
+  // brings nothing back
+  reload: macHost ? undefined : () => pageReload(),
   soundOver: () => { phoneAudio.settle(); },
   // the page reloading itself onto new files waits while a reply box listens, and the
   // typing row keeps its paperclip, the record button then, in its place

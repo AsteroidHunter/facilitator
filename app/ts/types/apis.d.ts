@@ -900,6 +900,9 @@ interface DictationSessionOptions {
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
   afterMic?(): void;
+  // the microphone refused without the browser's question (refused): true when the page takes it
+  // in hand, loading itself again, and then the refusal's own line is not said
+  unasked?(target: DictationTarget): boolean;
   // called with each piece of audio posted while it listens: the person is talking
   talked?(): void;
   recording?(target: DictationTarget, on: boolean): void;
@@ -1170,6 +1173,8 @@ interface DictationRun {
 // it so that starts counts those asked and those answered (never an answer a refusal gave)
 interface DictationAudio {
   prime(): void;
+  // a press leaves the context at rest for the next microphone to start (true), or starts it (false)
+  forMic(on: boolean): void;
   rest(): void;
   running(): boolean;
   context(): AudioContext;
@@ -1201,6 +1206,10 @@ interface DictationPage {
   note(target: DictationTarget, text: string, report?: string): void;
   beforeMic?(): void;
   afterMic?(): void;
+  // the page loads itself again, keeping what is typed and the card that is open: true once it is
+  // reloading, false when it could not (the phone page's own, not the Mac's narrow view's: wire,
+  // unasked)
+  reload?(): Promise<boolean>;
   // the off sound that took the phone's audio for itself is over: the page puts it where it wants it
   // (a page with none leaves it "ambient")
   soundOver?(): void;
