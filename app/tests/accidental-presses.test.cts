@@ -1,7 +1,7 @@
 // The accidental presses the audit found on the Mac board and the phone page, and their fixes:
 //   - a typed key with the caret in no box goes into the card's box, and [, ] and \ move no card;
 //   - a new card's request names the keys behind it (shift, repeat, where the focus was);
-//   - a held arrow key moves one card;
+//   - a held plain arrow key moves one card (a held Control + Shift + arrow keeps hopping at the key's repeat);
 //   - Remove on the saved speech key asks first, in the confirmation window the page already has;
 //   - the cross on a project row says "Project closed" with an Undo.
 // (the half second after a hop is in sun-section-chips.test.cts, the new card key's shift and repeat in
@@ -104,17 +104,25 @@ test("a new card made by a key names the keys behind it, and a click names none"
   assert.match(PHONE, /create\(e\)\{\n\s+e\.preventDefault\(\);\n\s+createCard\(e\);/);
 });
 
-test("a held arrow key moves one card on the board, the small card and the phone", () => {
-  let seen = 0;
+test("a held plain arrow key moves one card on the board, the small card and the phone, and a held Control + Shift + arrow keeps hopping", () => {
+  let plain = 0, chord = 0;
   for (const page of [MAC, PHONE]) {
     for (const match of page.matchAll(/\n  (navigate|plainNavigate)\(e, shortcut\)\{\n((?:    [^\n]*\n)+?)  \},/g)) {
-      seen++;
-      assert.match(match[2], /if \(e\.repeat\) return;/, match[1] + " lets a held key through");
-      // the key is cancelled whether or not it repeats, so the browser does not scroll under it
-      assert.ok(match[2].indexOf("preventDefault") < match[2].indexOf("e.repeat"));
+      if (match[1] === "plainNavigate") {
+        plain++;
+        assert.match(match[2], /if \(e\.repeat\) return;/, match[1] + " lets a held key through");
+        // the key is cancelled whether or not it repeats, so the browser does not scroll under it
+        assert.ok(match[2].indexOf("preventDefault") < match[2].indexOf("e.repeat"));
+      } else {
+        chord++;
+        assert.doesNotMatch(match[2], /e\.repeat/, "a held Control + Shift + arrow is dropped by " + match[1]);
+        assert.match(match[2], /preventDefault/);
+      }
     }
   }
-  assert.equal(seen, 7);
+  // the plain keys in the board's, the small card's and the phone's tables; the chord in those and the phone's card list
+  assert.equal(plain, 3);
+  assert.equal(chord, 4);
 });
 
 test("Remove on the speech key goes through the page's own question window, worded as asked", () => {

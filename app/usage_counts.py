@@ -155,7 +155,20 @@ report, a message's words, an install id or the token.
 
 For tests, FACILITATOR_POSTHOG_ENDPOINT points every send at a local stub. It
 is honoured only for an http address on this Mac (127.0.0.1 or localhost), so
-no setting can send anything anywhere else."""
+no setting can send anything anywhere else.
+
+A copy of the board that a test or an agent runs sends nothing to PostHog. The
+board already knows such a copy: it is the one started with
+FACILITATOR_TEST_PORT, which names its port and wins over any config, so it
+never lands on a real board's port; it has no lock, no private connection and
+no agent door for the same reason (server.py). Every test helper and every
+copy board an agent starts sets it, and nothing a real install runs does (the
+command, the app's board guard and install.sh pass the environment on and never
+add it). With it set and no stub named, test_board() is true and stays_home()
+holds every message back: the look finds nothing to do (no day read or marked,
+no token log opened, no line written), an identify waits, and a feedback or a
+failure report answers as on a Mac that cannot get online. Only an install
+without the variable sends, exactly as it did before."""
 from __future__ import annotations
 
 import datetime as dt
@@ -254,6 +267,24 @@ def endpoint() -> str:
 
 
 ENDPOINT = endpoint()
+TEST_BOARD_ENV = "FACILITATOR_TEST_PORT"   # server.py's own mark of a copy a test or an agent runs
+
+
+def test_board() -> bool:
+    """Whether this process is a copy of the board that a test or an agent runs
+    beside the real one (FACILITATOR_TEST_PORT is set, as server.py reads it). A
+    real install never has the variable: the command, the app and the installer
+    do not set it."""
+    return bool(os.environ.get(TEST_BOARD_ENV))
+
+
+def stays_home(opener=None) -> bool:
+    """Whether a message from here must go nowhere: a test board whose messages
+    would reach PostHog's own address. A stub on this Mac (ENDPOINT, from
+    FACILITATOR_POSTHOG_ENDPOINT) is no such address, and a sender handed an
+    opener of its own, as the in-process tests give it, never touches the
+    network, so neither is held back."""
+    return opener is None and ENDPOINT == POSTHOG_ENDPOINT and test_board()
 
 
 def clean_email(value) -> str | None:
@@ -849,7 +880,11 @@ def macos_version() -> str:
 def post(body: dict, opener=None, timeout: float = TIMEOUT) -> tuple[str, str]:
     """One message to PostHog: ("sent", ""), ("refused", status) when PostHog
     turned it down for good, or ("failed", why) when it could not get there
-    or PostHog could not take it now, which is tried again later."""
+    or PostHog could not take it now, which is tried again later. A test board
+    (stays_home) gets no further than ("failed", "test board"): nothing is sent,
+    as from a Mac with no network."""
+    if stays_home(opener):
+        return "failed", "test board"
     req = urllib.request.Request(ENDPOINT, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "Facilitator"})
     try:
@@ -1071,7 +1106,7 @@ class Sender:
                 return "none"
             if rec["identify_done"]:
                 return "sent"
-            if not self.sharing():
+            if not self.sharing() or stays_home(self.opener):
                 return "off"
             changed, gone = pending(rec)
             outcome, why = post(identify_payload(rec["install_id"], changed, gone), self.opener)
@@ -1267,7 +1302,10 @@ class Sender:
     def look(self) -> bool:
         """One look: a saved email PostHog has not been told goes first, then
         the days, then the baseline. False when a send failed and is to be
-        tried again later."""
+        tried again later. A test board has nothing to look for: it reads and
+        marks nothing and writes no line."""
+        if stays_home(self.opener):
+            return True
         told = self.identify()
         days = self._days()
         baseline = self._baseline()

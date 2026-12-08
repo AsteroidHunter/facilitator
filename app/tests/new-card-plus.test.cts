@@ -170,11 +170,14 @@ test("the list is as tall as its section needs, up to the height it had", () => 
   // the rows share the gap token: the board's own stays what it was (the pinned strip's air and the plus stand off
   // it), and the sections and the strip take the gap between two tickets, 7 of the stage's 900 (20261130)
   assert.match(MAC, /\n    --tik-gap:calc\(var\(--ch\)\*0\.007\);/);
-  assert.match(MAC, /--tik-row:calc\(var\(--ch\)\*0\.0567\); --tik-row-gap:calc\(var\(--ch\)\*0\.00778\);/);
+  // the sizes are tokens the board and the onboarding page share (card-tokens.css), 51 and 7 of the stage's 900
+  assert.match(MAC, /--tik-row:calc\(var\(--ch\)\*var\(--tik-row-k\)\); --tik-row-gap:calc\(var\(--ch\)\*var\(--tik-row-gap-k\)\);/);
+  assert.match(TOKENS, /:root\{--card-title-px:27px; --tik-row-k:\.0567; --tik-row-gap-k:\.00778\}/);
   assert.match(rule(MAC, "  .tikpane{"), /gap:var\(--tik-gap\);/);
   assert.match(rule(MAC, "  .tikpane{"), /--tik-gap:var\(--tik-row-gap\);/);
   // the script: the section's padding plus its rows and the gaps between them, up to whole pixels
-  const code = between(MAC, "function fitTicketList(){", '\nif (window.ResizeObserver && document.getElementById("tickets"))');
+  // from the pinned strip's two sizes (PIN_KEEP, PIN_FOOT) on, which the fit reads and hands its need to
+  const code = between(MAC, "const PIN_KEEP = 3;", '\nif (window.ResizeObserver && document.getElementById("tickets"))');
   // a row is full (rowH) or short (shortH, a question card under its card that does not wait on the reader): each is read once
   const fit = (n: number, { rowH = 61.2, shortH = 24.4, shorts = 0, gapPx = 5.6, pad = [14.4, 30.4] } = {}) => {
     const style: Record<string, string> = {}, rows = Array.from({ length: n }, (_, i) => ({ kind: i < n - shorts ? "row" : "short" }));
@@ -183,7 +186,8 @@ test("the list is as tall as its section needs, up to the height it had", () => 
       querySelector: (sel: string) => sel === ".trow.short" ? rows.find(r => r.kind === "short") || null : rows.find(r => r.kind === "row") || null };
     const ctx = vm.createContext({
       curView: () => "todo",
-      document: { getElementById: () => ({ style: { getPropertyValue: k => style[k] || "", setProperty: (k, v) => { style[k] = v; } },
+      // no pinned strip and no holder on this page: the strip's own growth (fitPinGrow) has nothing to measure and leaves
+      document: { getElementById: (id: string) => id === "tickets" ? null : ({ style: { getPropertyValue: k => style[k] || "", setProperty: (k, v) => { style[k] = v; } },
         classList: { contains: () => false },
         querySelector: sel => sel === '.tikpane[data-view="todo"]' ? pane : null } satisfies NewCardPlusFitElement) },
       getComputedStyle: el => el.kind === "pane" ? { paddingTop: pad[0] + "px", paddingBottom: pad[1] + "px", rowGap: gapPx + "px" } : { height: (el.kind === "short" ? shortH : rowH) + "px" },

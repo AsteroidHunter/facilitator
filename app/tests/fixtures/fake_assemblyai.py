@@ -14,7 +14,9 @@ describes them:
                     it made and has not expired, as token in the query, and no
                     key header of any kind, and checks the rest of the query
                     (speech_model, which must be one of MODELS, AssemblyAI's own
-                    list, encoding, sample_rate). A token it does not take is
+                    list, encoding, sample_rate, and prompt, the contextual prompt,
+                    which may be left out and, when sent, is one non-empty string of
+                    at most PROMPT_MOST characters). A token it does not take is
                     accepted and then answered as AssemblyAI answers a key it
                     does not take: an Error message and a close with code 1008.
                     It sends Begin, checks every piece of audio is between 20
@@ -69,6 +71,10 @@ from wsproto.events import (AcceptConnection, BytesMessage, CloseConnection, Pin
 # not read from the board, so a model the board sends that AssemblyAI does not list is refused
 MODELS = ("assemblyai-stt-3-7-realtime-agent", "assemblyai-stt-3-7-realtime", "universal-3-6-pro")
 QUERY = {"speech_model": ["universal-3-6-pro"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"]}
+# the contextual prompt (https://www.assemblyai.com/docs/streaming/prompting-and-keyterms.md): the one query
+# value the socket takes beside QUERY's, optional, a string of at most 1750 characters
+PROMPT_QUERY = "prompt"
+PROMPT_MOST = 1750
 TOKEN_QUERY = "token"
 BYTES_PER_MS = 32           # 16 kHz, 16-bit, one channel
 LEAST_MS, MOST_MS = 20, 1000
@@ -209,6 +215,15 @@ class FakeAssemblyAI:
         await writer.drain()
 
     @staticmethod
+    def _query_ok(query: dict, asked: str) -> bool:
+        """Whether the query is QUERY on the model asked for, with at most one prompt of the length AssemblyAI
+        takes beside it (a prompt left blank is dropped by the parse, so none is the same as no prompt)."""
+        rest = {name: value for name, value in query.items() if name != PROMPT_QUERY}
+        prompts = query.get(PROMPT_QUERY, [])
+        return (rest == {**QUERY, "speech_model": [asked]} and len(prompts) <= 1
+                and all(0 < len(prompt) <= PROMPT_MOST for prompt in prompts))
+
+    @staticmethod
     def _error(code: int, text: str) -> bytes:
         return json.dumps({"type": "Error", "error_code": code, "error": text}).encode()
 
@@ -240,7 +255,7 @@ class FakeAssemblyAI:
              "configuration": {"model": asked}}))))
         await writer.drain()
         if (not record["token_ok"] or record["key_header"] or asked not in MODELS
-                or record["query"] != {**QUERY, "speech_model": [asked]}):
+                or not self._query_ok(record["query"], asked)):
             # as AssemblyAI answers a token it does not take: accepted, then an Error and a close with 1008
             code, text = (1008, "Unauthorized Connection: Invalid API key") if not record["token_ok"] \
                 else (3006, "Invalid Message: bad query")

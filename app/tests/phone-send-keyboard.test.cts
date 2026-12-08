@@ -47,7 +47,7 @@ function drawer({ open = null, box = false }: { open?: string | null; box?: bool
     performance: { now: () => 0 },
     document: {
       addEventListener: (type, fn) => listeners.set(type, fn),
-      body: { classList: { add() {}, remove() {} } },
+      body: { classList: { add() {}, remove() {}, contains: () => false } },
     },
     menuOut: () => shown,
     drawerOpen: () => shown === tickets,
