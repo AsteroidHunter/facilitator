@@ -5035,7 +5035,8 @@ if (MB.el){
   // the green button expands the box and puts it back (magicBig). what held
   // the focus as it was pressed is where the focus goes back to
   MB.shade = document.getElementById("mbshade")!;
-  MB.cast = document.getElementById("mbcast");
+  // the four boxes round it that cut it to the rectangle on its way as it glides (boxGlide), the outermost first
+  MB.cut = [...document.querySelectorAll<HTMLElement>(".mbcut")];
   // the veil that draws its strength as it moves (boxGlide): the board's own colour over it
   MB.veil = document.createElement("div");
   MB.veil.className = "mbveil";
@@ -5635,9 +5636,10 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, to?: BoxSeen | null, 
   };
 }
 // the parts of the box that glide with it (the view's parts, boxGlide), its
-// cast, which draws its outline on the way (#mbcast), and its veil
+// cut, which cuts it to the rectangle on its way and draws its outline round
+// that (.mbcut), and its veil
 function magicParts(): BoxParts {
-  return { ...MB.view!.parts(), cast: MB.cast, veil: MB.veil };
+  return { ...MB.view!.parts(), cut: MB.cut, veil: MB.veil };
 }
 // where the box is drawn now, however far a move has got, which stops there:
 // its rectangle in the stage's pixels and its strength (at), and it and its
@@ -5659,7 +5661,7 @@ function magicMoveStop(turn?: boolean){
   return at;
 }
 // the move and its parts' moves let go, so the box stands as it is laid out,
-// and its cast's outline comes off. the box lands at the strength its own
+// and its cut and the outline it draws come off. the box lands at the strength its own
 // rules give it: the veil is let go with the move and the box's style read
 // while it still counts as moving (its strength does not ease then), so
 // taking that off starts no fade. keep: the page's fade through goes on
@@ -5668,7 +5670,7 @@ function magicMoveOff(keep?: boolean){
   if (MB.move){ MB.move.cancel(); MB.move = null; }
   for (const part of MB.moveParts || []) part.cancel();
   MB.moveParts = [];
-  if (MB.cast) MB.cast.style.filter = "";
+  if (MB.cut && MB.cut.length){ MB.cut[0].classList.remove("gliding"); MB.cut[0].style.filter = ""; }
   if (!keep) magicSwapOff();
   void getComputedStyle(MB.el).opacity;
   MB.el.classList.remove("moving");

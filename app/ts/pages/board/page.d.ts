@@ -108,8 +108,9 @@ interface MacMagicBox {
   back?: MaybeElement | null;
   came?: KeysCame | null;
   shade?: HTMLElement;
-  // its cast, which draws its outline as it glides (boxGlide, #mbcast)
-  cast?: HTMLElement | null;
+  // its cut, the four boxes round it that cut it to the rectangle on its way and draw its
+  // outline round that as it glides (boxGlide, .mbcut), the outermost first
+  cut?: HTMLElement[];
   // its veil, the cover of the board's colour that draws its strength as it moves (boxGlide), and
   // the page's fade through on a move that has one (magicSwapStart)
   veil?: HTMLElement | null;

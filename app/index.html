@@ -1897,22 +1897,31 @@
   body.focus.mbup #stage{z-index:38}
   body.focus #magicbox.big.on{z-index:61; opacity:1; box-shadow:var(--sheet-box)}
   body.focus #magicbox.moving.on{z-index:61; transition:box-shadow .2s}
-  /* a box showing a picture glides (boxGlide, card-logic.js) cut out of its
-     expanded layout, its own edge line and shadow cut away with the rest, and
-     its cast draws them round it on the way: over the shade and under the box,
-     the stage's own size, with the box's place laid out on it, its copy given
-     the box's moves and face and its outline drawn round that copy by the
-     filter the move gives the cast. the copy is seen only on the way, and the
-     filter comes off as the box lands */
+  /* a box showing a picture, or a page, glides (boxGlide, card-logic.js) cut
+     out of its expanded layout, its own edge line and shadow cut away with the
+     rest, by four boxes round it (its cut, .mbcut), each cutting one corner of
+     the rectangle on its way and rounded as its inside is. they are only slid,
+     so the compositor moves the cut on the same frame as the box: a clip eased
+     there waits on the page, a frame or more behind, and Chromium 152 (the Mac
+     app's) drew its px at half their depth. they stand over the shade, the size
+     the move gives them, let clicks through to the shade and the box, and the
+     outermost draws the box's outline round what they cut (the filter the move
+     gives it). the box stands still in the innermost, its inside's top left
+     corner on that box's (the place the move gives it, --mbcut-at), and whole:
+     its veil draws its strength. at rest they are no boxes at all
+     (display:contents), so the box stands in the stage as it always has, and
+     they, the filter, its place in them and its wholeness come off as it lands */
+  .mbcut{display:contents}
+  body.focus .mbcut.gliding, body.focus .mbcut.gliding .mbcut{display:block; position:absolute; left:0; top:0;
+    overflow:hidden; pointer-events:none}
+  body.focus .mbcut.gliding{position:fixed; z-index:61}
+  body.focus .mbcut.gliding #magicbox{pointer-events:auto; translate:var(--mbcut-at); opacity:1}
   /* the veil that draws the box's strength on the way, so the box is whole
      and never see-through while it moves (boxGlide): the board's own colour
      over it, eased from how faint it was to how faint it lands */
   #magicbox > .mbveil{display:none; position:absolute; inset:0; z-index:9; border-radius:inherit; pointer-events:none;
     background:var(--paper); opacity:0}
   #magicbox.moving > .mbveil{display:block}
-  #mbcast{display:none}
-  body.focus #mbcast{display:block; position:fixed; inset:0; z-index:61; pointer-events:none}
-  #mbcast > div{position:absolute; background:var(--card); opacity:0}
   /* a long reply's steps (pipeStep). the row keeps its words' own height, to
      the cap above, its first step, and scrolls inside that. once the words
      would reach the line under the card's top bar the box it stands in rises
@@ -4966,9 +4975,10 @@
      screen, so the fit, the saved layout and edit mode never see it. it stands
      over the card by its z-index when the window has no room beside it. the
      shade before it dims the whole window under it while it is expanded, and
-     between them its cast draws its outline as it glides (boxGlide) -->
+     the four boxes round the box cut it and draw its outline as it glides
+     (its cut, boxGlide) -->
 <div id="mbshade" aria-hidden="true"></div>
-<div id="mbcast" aria-hidden="true"><div></div></div>
+<div class="mbcut"><div class="mbcut"><div class="mbcut"><div class="mbcut">
 <section id="magicbox" class="magicbox">
   <div class="mbbar">
     <button type="button" class="mbclose" aria-label="Close the magic box" data-tip="Close Box"></button>
@@ -4976,6 +4986,7 @@
   </div>
   <div class="mbbody"></div>
 </section>
+</div></div></div></div>
 <!-- the card's response piped out beside it while a long reply is typed: a
      second magic box, with no edge (pipeSync); its bar is never shown, and is
      there for the box's view, which measures one. under it the patch of the
@@ -5005,7 +5016,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.364</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.365</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -10105,7 +10116,8 @@ if (MB.el){
   // the green button expands the box and puts it back (magicBig). what held
   // the focus as it was pressed is where the focus goes back to
   MB.shade = document.getElementById("mbshade");
-  MB.cast = document.getElementById("mbcast");
+  // the four boxes round it that cut it to the rectangle on its way as it glides (boxGlide), the outermost first
+  MB.cut = [...document.querySelectorAll(".mbcut")];
   // the veil that draws its strength as it moves (boxGlide): the board's own colour over it
   MB.veil = document.createElement("div");
   MB.veil.className = "mbveil";
@@ -10705,9 +10717,10 @@ function magicMove(from, to, land){
   };
 }
 // the parts of the box that glide with it (the view's parts, boxGlide), its
-// cast, which draws its outline on the way (#mbcast), and its veil
+// cut, which cuts it to the rectangle on its way and draws its outline round
+// that (.mbcut), and its veil
 function magicParts() {
-  return { ...MB.view.parts(), cast: MB.cast, veil: MB.veil };
+  return { ...MB.view.parts(), cut: MB.cut, veil: MB.veil };
 }
 // where the box is drawn now, however far a move has got, which stops there:
 // its rectangle in the stage's pixels and its strength (at), and it and its
@@ -10729,7 +10742,7 @@ function magicMoveStop(turn){
   return at;
 }
 // the move and its parts' moves let go, so the box stands as it is laid out,
-// and its cast's outline comes off. the box lands at the strength its own
+// and its cut and the outline it draws come off. the box lands at the strength its own
 // rules give it: the veil is let go with the move and the box's style read
 // while it still counts as moving (its strength does not ease then), so
 // taking that off starts no fade. keep: the page's fade through goes on
@@ -10738,7 +10751,7 @@ function magicMoveOff(keep){
   if (MB.move){ MB.move.cancel(); MB.move = null; }
   for (const part of MB.moveParts || []) part.cancel();
   MB.moveParts = [];
-  if (MB.cast) MB.cast.style.filter = "";
+  if (MB.cut && MB.cut.length){ MB.cut[0].classList.remove("gliding"); MB.cut[0].style.filter = ""; }
   if (!keep) magicSwapOff();
   void getComputedStyle(MB.el).opacity;
   MB.el.classList.remove("moving");
