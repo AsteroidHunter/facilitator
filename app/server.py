@@ -813,7 +813,18 @@ Endpoints:
                                again answers the first try's id and makes no
                                second card. A page may add src=WHAT, which only
                                the create line in the log carries (CREATE_SRC);
-                               an agent's request logs as "agent"
+                               an agent's request logs as "agent". A page that
+                               makes the card a title in [[ ]] names (the body is
+                               that title alone) adds once=1: a card on this
+                               machine that has exactly the title by now is
+                               answered ({ok, id, existing: true}) and none is
+                               made, so two presses make one card, and a title
+                               a card cannot hold (empty, past 80 characters,
+                               around spaces, more than one line, … or one that
+                               asks for an Omni ticket) is refused (400) with
+                               none made; from=ID is the card the title was
+                               pressed on, which is linked to the card made or
+                               found (as its waiting title links it, once)
   POST /project?name=N      -> body = the chosen folder's absolute path (under
                                the home directory): creates a new project lane
                                whose lane id is a slug of N, stores {id, name,
@@ -7432,8 +7443,8 @@ def _cluster_follow(top: dict, riders: list) -> list:
 #
 # A title that is not the exact title of a card on the board, in the Bin or deleted,
 # is a waiting one: it is kept in refs with the id "" (a title that begins or ends
-# in a space is not, since no card is named so), and the pages draw it fainter and
-# open nothing. The card the words are on remembers the title in box["waiting"],
+# in a space is not, since no card is named so), and the pages draw it fainter, as a
+# link a click or tap on which makes the card with that title (POST /create, once=1). The card the words are on remembers the title in box["waiting"],
 # {title: agent}, small and absent until a card has one. A waiting id is read
 # against the board whenever refs are handed out (_refs_live), so the title is a
 # link as soon as a card on the board has it and waits again when none does. And
@@ -21442,6 +21453,17 @@ def _create_source(q: Query) -> str:
     return said if CREATE_SRC.fullmatch(said) else "page"
 
 
+def _link_pressed(source: str, made: str) -> None:
+    """A page pressed a title no card had yet, on the card with id source: that
+    card links to the card made or found (made), as the title's own waiting
+    link would link it, when it is on the board and is not made itself. One
+    link is kept however often it is made (_add_link). Caller holds _lock and
+    saves."""
+    card = _box(source) if source else None
+    if card is not None and card["id"] != made:
+        _add_link(card, made, "", time.time())
+
+
 def _post_create(q: Query, text: str):
     project = q.one("project", "facilitator")
     op = q.one("op")
@@ -21459,6 +21481,19 @@ def _post_create(q: Query, text: str):
                              "card": _phone_box(made) if made else None}
         if project not in LANES:
             return 400, {"error": "unknown project"}
+        once = q.one("once") == "1"
+        if once:
+            lines = (text or "").splitlines()
+            title = lines[0] if len(lines) == 1 else ""
+            if (not title or title != title.strip() or len(title) > 80 or title == "…"
+                    or _omni_entry(title)):
+                return 400, {"error": "a card cannot be made with that title"}
+            found = _card_id_for_title(title, project)
+            if found:
+                _link_pressed(q.one("from"), found)
+                _save()
+                return 200, {"ok": True, "id": found, "existing": True, "rev": _state["rev"],
+                             "card": _phone_box(_box(found))}
         # born nameless; a whimsical name lands only if naming is walked
         # away from (the empty-body /title call below)
         # An agent's lines under the first are the card's first reply, posted
@@ -21496,6 +21531,8 @@ def _post_create(q: Query, text: str):
                          **({"lines": 1} if rest else {})},
              **({"op": op} if op else {}))
         _connect_waiting(made, mac_side=q.remote_lane is None)
+        if once:
+            _link_pressed(q.one("from"), bid_new)
         if rest:
             inner = Query(box=[bid_new])
             inner.raw = "box=" + bid_new

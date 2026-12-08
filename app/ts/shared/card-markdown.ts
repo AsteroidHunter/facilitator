@@ -400,9 +400,11 @@
             i = at + named[0].length;
             continue;
           }
-          // a title no card has yet: the title drawn fainter, as no link and with nothing to open
+          // a title no card has yet: the title drawn fainter, still a link: a click or tap on it makes the
+          // card with exactly this title (data-wait, the page's card-logic.js) and opens it
           if (named && parts && card === "" && !held) {
-            html += opening + '<span class="cardwait"' + tip(parts.title) + ">" + shown(parts.title) + "</span>" + closing;
+            html += opening + '<span class="cardwait" role="link" data-wait="' + escapeAttribute(parts.title) + '"' + tip(parts.title) + ">" +
+                    shown(parts.title) + "</span>" + closing;
             i = at + named[0].length;
             continue;
           }

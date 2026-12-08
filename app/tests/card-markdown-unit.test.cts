@@ -247,7 +247,7 @@ test("cardLinkParts splits at the first bar and reads each side as the board doe
 });
 
 const link = (id: string, title: string) => `<span class="cardlink" role="link" data-card="${id}">${title}</span>`;
-const wait = (title: string) => `<span class="cardwait">${title}</span>`;
+const wait = (title: string) => `<span class="cardwait" role="link" data-wait="${title}">${title}</span>`;
 const tip = (name: string) => ` data-tip="${name}" data-tip-plain=""`;
 
 test("a link with short words draws them in the title's place, with the card's title on hover", () => {
@@ -260,7 +260,7 @@ test("a link with short words draws them in the title's place, with the card's t
   assert.equal(markdown.render("[[Garden plan|]] [[Garden plan|  ]]", refs),
     `<p>${link("m12", "Garden plan")} ${link("m12", "Garden plan")}</p>`, "blank words draw the title, as no bar would");
   assert.equal(markdown.render("[[Later card|later]]", refs),
-    `<p><span class="cardwait"${tip("Later card")}>later</span></p>`, "a title no card has yet waits by its title");
+    `<p><span class="cardwait" role="link" data-wait="Later card"${tip("Later card")}>later</span></p>`, "a title no card has yet waits by its title");
   assert.equal(markdown.render("[[Later card|]]", refs), `<p>${wait("Later card")}</p>`);
   assert.equal(markdown.render("[[Nothing|words]]", refs), "<p>[[Nothing|words]]</p>", "a title no ref has stays as typed");
   assert.equal(markdown.render("[[|words]]", { "": "m1", "|words": "m2" }), "<p>[[|words]]</p>", "an empty title is no link");
@@ -285,9 +285,9 @@ test("each form reads the title before the bar and says the short words", () => 
   assert.equal(markdown.render("split from:: [[Garden plan|garden]]", refs), `<p>(Split from ${words("m12", "Garden plan", "garden")}.)</p>`);
   assert.equal(markdown.render("merged into:: [[Garden plan|garden]]", refs), `<p>(Merged into ${words("m12", "Garden plan", "garden")}.)</p>`);
   assert.equal(markdown.render("asks for:: [[Garden plan|garden]]", refs), `<p><em>Asks for ${words("m12", "Garden plan", "garden")}.</em></p>`);
-  assert.equal(markdown.render("new:: [[Later card|later]]", refs), `<p><span class="cardwait"${tip("Later card")}>later</span></p>`);
+  assert.equal(markdown.render("new:: [[Later card|later]]", refs), `<p><span class="cardwait" role="link" data-wait="Later card"${tip("Later card")}>later</span></p>`);
   assert.equal(markdown.render("continues:: [[Later card|later]]", refs),
-    `<p>(Continued from <span class="cardwait"${tip("Later card")}>later</span>.)</p>`);
+    `<p>(Continued from <span class="cardwait" role="link" data-wait="Later card"${tip("Later card")}>later</span>.)</p>`);
   assert.equal(markdown.render("continues:: [[|x]]", refs), "<p>continues:: [[|x]]</p>", "no title, no form");
 });
 
