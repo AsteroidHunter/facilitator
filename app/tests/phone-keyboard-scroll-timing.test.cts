@@ -245,10 +245,20 @@ for value in (dict(r["timing"], text="private"), dict(r["timing"], longtasks=1),
               dict(r["timing"], rows=[[1,"start","reply"], [0,"end","reply"]])):
     assert not s._incident_valid("phone", dict(r, timing=value)), value
 assert not s._incident_valid("phone", dict(r, v=5))
-# The existing server incident cap is shared with ordinary manual histories.
-for n in range(3):
-    assert s._post_clientlog(s.Query(), json.dumps(batch).encode())[1]["written"] == 1
-assert s._post_clientlog(s.Query(), json.dumps(batch).encode()) == (200, {"ok":True, "written":0, "dropped":1})
+# The existing server incident cap is shared with ordinary manual histories. An incident the log
+# already holds is written once and answered as written (9bde43faf), so each of these is a different
+# one (its own "marked"), and only the fifth in the minute is dropped.
+def another(n):
+    more = copy.deepcopy(batch); more["reports"][0]["marked"] = r["marked"] + n
+    return json.dumps(more).encode()
+for n in range(1, 4):
+    assert s._post_clientlog(s.Query(), another(n))[1]["written"] == 1
+assert s._post_clientlog(s.Query(), another(4)) == (200, {"ok":True, "written":0, "dropped":1})
+# the same incident sent again is answered as saved, not dropped, and no second line is written
+assert s._post_clientlog(s.Query(), json.dumps(batch).encode()) == (200, {"ok":True, "written":1, "dropped":0})
+assert s._post_clientlog(s.Query(), another(2)) == (200, {"ok":True, "written":1, "dropped":0})
+lines = [json.loads(line) for p in s.LOG_DIR.glob("client-*.jsonl") for line in p.read_text().splitlines()]
+assert len([l for l in lines if l.get("timing")]) == 4, len(lines)
 print("Timing persisted; strict privacy, size, type, schema and rate checks passed")
 `], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
     assert.match(stdout, /checks passed/);
