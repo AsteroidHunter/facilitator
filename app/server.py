@@ -1790,9 +1790,13 @@ Endpoints:
                                state at opening and closing, mute events),
                                sess_type, sess, sess_end, sess_int (the phone's
                                audio session), enc_in, enc_out (frames fed to
-                               the Opus encoder and the packets it gave) and
+                               the Opus encoder and the packets it gave),
                                phrases (finished phrases, a count, never the
-                               words). A state is a name of 1 to 16 letters and
+                               words), and after the Space key's trail ask
+                               (what the browser said it would do about the
+                               microphone: prompt, granted, denied) and doc
+                               (where the page stood as it asked: front,
+                               blurred, hidden). A state is a name of 1 to 16 letters and
                                hyphens (a-z). Every field is checked against its
                                own words or whole number and any other is a 400
                                with nothing written; these are numbers and
@@ -24309,6 +24313,7 @@ HOLD_EXTRA = (
     ("sess_int", "sess_int", HOLD_NUMBER),
     ("enc_in", "enc_in", HOLD_NUMBER), ("enc_out", "enc_out", HOLD_NUMBER), ("phrases", "phrases", HOLD_NUMBER),
     ("keys", "keys", HOLD_KEYS), ("keys_lead", "keys_lead_ms", HOLD_NUMBER), ("keys_cut", "keys_cut", HOLD_NUMBER),
+    ("ask", "ask", HOLD_STATE), ("doc", "doc", HOLD_STATE),
 )
 # speechhold lines in one CLIENT_WINDOW, from every page together, as the pages' other
 # reports are capped: a person makes a few holds a minute, and a page caught in a loop

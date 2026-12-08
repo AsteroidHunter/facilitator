@@ -826,6 +826,10 @@
       // or a try of the start got no answer (open: go), so what is heard is not getting through yet
       // and may not: the ring says so at once, not the plain record button, while the start is asked again
       if (!r.id && ((r.queued > 0 && now - r.micAt >= STUCK_MS) || r.retrying)) old = true;
+      // or no sound at all has come from the microphone STUCK_MS after it opened: an iPhone's audio that
+      // stood still right after the microphone question's Allow heard nothing for whole holds of 10 and
+      // 15 s (Dec 5 6:39 PM, Dec 7 5:06 PM) under the plain record button; the ring says nothing is heard
+      if (!r.frames && now - r.micAt >= STUCK_MS) old = true;
       look(r, old ? "stuck" : null);
     }
 
@@ -968,6 +972,9 @@
           report.enc_out = r.encOut;
         }
         if (r.stats || r.phrases > 0) report.phrases = r.phrases;
+        // what the browser said it would ask, and where the page stood, each where known
+        if (r.ask === "prompt" || r.ask === "granted" || r.ask === "denied") report.ask = r.ask;
+        if (r.doc === "front" || r.doc === "blurred" || r.doc === "hidden") report.doc = r.doc;
         // a Space hold's report also waits until KEYS_TAIL_MS after the hold ended, so the key's next
         // press is in its trail
         const wait = r.keys ? Math.max(0, Math.round((r.endedAt || now) + KEYS_TAIL_MS - now)) : 0;
@@ -1092,7 +1099,7 @@
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
         hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
         opus: false, enc: null, packets: [], flushing: false,
-        went: false, goTimer: 0, retrying: false, wantsOpus: false, audio: false, frames: 0, ask: "unknown",
+        went: false, goTimer: 0, retrying: false, wantsOpus: false, audio: false, frames: 0, ask: "unknown", doc: "",
         startedAt: o.clock.now(), micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0,
         idle: wall() - lastHold >= IDLE_MS,
         stats: null, since: undefined, shown: undefined, encIn: 0, encOut: 0, phrases: 0,
@@ -1258,6 +1265,11 @@
       }
       r.micAt = o.clock.now();
       r.err = typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "Error";
+      // what the browser said it would ask, and where the page stood, as the page's microphone call
+      // put them on its refusal (wire, openHeard)
+      const said = error as { ask?: unknown; doc?: unknown } | null;
+      if (said && typeof said.ask === "string") r.ask = said.ask;
+      if (said && typeof said.doc === "string") r.doc = said.doc;
       mark(r, "nomic", blocked ? "blocked" : "quiet");
       close(r, blocked ? "blocked" : "quiet");
     }
@@ -1273,6 +1285,7 @@
       r.micReady = true;
       r.micAt = o.clock.now();
       r.ask = typeof heard.ask === "string" ? heard.ask : "unknown";
+      r.doc = typeof heard.doc === "string" ? heard.doc : "";
       mark(r, "mic", r.ask);
       if (r.state !== "opening") {
         // The hold ended before the microphone opened: nothing is listened for, so the microphone is
@@ -2212,6 +2225,7 @@
     ["sess_type", "word"], ["sess", "word"], ["sess_end", "word"], ["sess_int", "number"],
     ["enc_in", "number"], ["enc_out", "number"], ["phrases", "number"],
     ["keys", "word"], ["keys_lead", "number"], ["keys_cut", "number"],
+    ["ask", "word"], ["doc", "word"],
   ];
   function holdReportUrl(held: DictationHoldReport) {
     const text = (name: string, value: string) => (value ? "&" + name + "=" + encodeURIComponent(value) : "");
@@ -2455,11 +2469,26 @@
       // on the phone the browser is asked whether it would ask the person (without waiting for
       // the answer before the microphone is asked for), and its answer goes with the microphone
       const said = device() === "phone" ? micPermission(win) : Promise.resolve("unknown");
-      const heard = await openMic(win, audio, clock);
-      let timer = 0;
-      const permission = await Promise.race([said, new Promise<string>(resolve => { timer = clock.wait(PERMISSION_MS, () => { timer = 0; resolve("unknown"); }); })]);
-      if (timer) clock.cancel(timer);
+      // where the page stood as it asked: on screen with the window's focus, without it, or hidden
+      let stood = "";
+      try { stood = doc.hidden ? "hidden" : typeof doc.hasFocus === "function" && !doc.hasFocus() ? "blurred" : "front"; } catch (error) {}
+      const answered = async () => {
+        let timer = 0;
+        const permission = await Promise.race([said, new Promise<string>(resolve => { timer = clock.wait(PERMISSION_MS, () => { timer = 0; resolve("unknown"); }); })]);
+        if (timer) clock.cancel(timer);
+        return permission;
+      };
+      let heard: DictationMic;
+      try { heard = await openMic(win, audio, clock); }
+      catch (error) {
+        // a refusal says the same two things, for the hold's report (refused)
+        const permission = await answered();
+        try { if (error && typeof error === "object") Object.assign(error, { ask: permission, doc: stood }); } catch (failed) {}
+        throw error;
+      }
+      const permission = await answered();
       heard.ask = permission;
+      heard.doc = stood;
       if (page.platform === "phone" && call === micCalls && space.state() === "held" && questionMet(clock.now() - asked, permission)) {
         stopper = true;
         space.stop("question");

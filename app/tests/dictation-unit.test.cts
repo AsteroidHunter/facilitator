@@ -10153,3 +10153,78 @@ test("a press let go of before it listened while its start is asked again sends 
     assert.equal(s.notes.length, 1, platform);
   }
 });
+
+// ---- what else the records showed (Dec 5 to 7) ----------------------------------------------------
+// Two holds right after the microphone question's Allow heard no sound at all for 10 and 15 s, the
+// audio standing still, under the plain record button; and seven holds in six minutes on Dec 5 were
+// refused the microphone in about 0.3 s with no question shown, which the report could not explain.
+
+test("the ring turns around the record button when no sound has come from the microphone STUCK_MS after it opened, and goes once sound comes", async () => {
+  const s = oneSession({ platform: "phone" });
+  s.start();
+  await settle();
+  assert.equal(s.talk.state(), "listening");
+  s.clock.advance(D.STUCK_MS - D.PIECE_MS);
+  await settle();
+  assert.ok(!s.looks.includes("stuck"), "not before STUCK_MS");
+  s.clock.advance(D.PIECE_MS * 2);
+  await settle();
+  assert.equal(s.looks.at(-1), "stuck", "nothing heard: the ring turns");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(s.looks.at(-1), null, "sound came: gone");
+  // a hold whose sound comes in time never shows it
+  const heard = oneSession({ platform: "phone" });
+  heard.start();
+  await settle();
+  await passing(heard.clock, 600, D.PIECE_MS);
+  heard.push(3200);
+  await passing(heard.clock, D.STUCK_MS * 2, D.PIECE_MS);
+  assert.ok(!heard.looks.includes("stuck"));
+});
+
+test("the hold's report says what the browser said it would ask and where the page stood, also for a microphone refused", async () => {
+  const reportsOf = (page: any) => page.board.urls().filter((u: string) => u.startsWith("/speech/hold"))
+    .map((u: string) => Object.fromEntries(new URLSearchParams(u.split("?")[1])));
+  // refused without the question, on screen
+  const no = Object.assign(new Error("not allowed"), { name: "NotAllowedError" });
+  const refused = fakePage({ platform: "phone", permission: "granted", getUserMedia: async () => { throw no; } });
+  refused.wiring.setOn(true);
+  refused.doc.fire("pointerdown", { ...touch(), target: refused.field });
+  refused.clock.advance(D.HOLD_MS);
+  await settle();
+  refused.clock.advance(D.PERMISSION_MS);
+  await settle();
+  const [r] = reportsOf(refused);
+  assert.deepEqual([r.end, r.err, r.ask, r.doc], ["denied", "NotAllowedError", "granted", "front"]);
+  // a listening that heard, with the page out of the window's focus, then hidden
+  for (const [hidden, focus, doc] of [[false, false, "blurred"], [true, true, "hidden"]] as [boolean, boolean, string][]) {
+    const page = fakePage({ platform: "phone", permission: "prompt" });
+    page.doc.hasFocus = () => focus;
+    page.wiring.setOn(true);
+    page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.doc.hidden = hidden;
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.doc.hidden = false;
+    page.frame();
+    page.doc.fire("pointerup", touch());
+    await settle();
+    const [one] = reportsOf(page);
+    assert.deepEqual([one.ask, one.doc], ["prompt", doc], doc);
+  }
+  // the Mac's page, which does not ask the browser, says only where it stood
+  const mac = fakePage();
+  mac.wiring.setOn(true);
+  mac.keydown(key(" "));
+  mac.clock.advance(D.HOLD_MS);
+  await settle();
+  mac.frame();
+  mac.keyup(key(" "));
+  await settle();
+  mac.clock.advance(D.KEYS_TAIL_MS);
+  await settle();
+  const [m] = reportsOf(mac);
+  assert.deepEqual([m.ask, m.doc], [undefined, "front"]);
+});

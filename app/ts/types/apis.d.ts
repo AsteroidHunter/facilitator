@@ -741,6 +741,8 @@ interface DictationMic {
   // and its button and sounds over, and what it heard is still to go
   early?: boolean;
   over?: string;
+  // where the page stood as the microphone was asked for (front, blurred or hidden), for the report
+  doc?: string;
 }
 // what the microphone read of its hold, for the hold's report: numbers and the names of
 // states only, never audio, words, a track's label or a device's id. Each is left out when
@@ -942,6 +944,10 @@ interface DictationSessionOptions {
 // run of keydowns with the time of its last and how many it was) up to a few seconds after the hold
 // ended, keys_lead the ms from that first keydown to the hold's start (the microphone's time, mic, is
 // counted from there), keys_cut the runs left out past the cap. No other key is in it.
+// ask is what the browser said it would do about the microphone as it was asked for (prompt,
+// granted, denied), and doc where the page stood then (front: on screen with the window's focus,
+// blurred: on screen without it, hidden), each left out where unknown: an iPhone refused the
+// microphone without asking, seven holds in six minutes on Dec 5, and the report did not say why
 // by "ahead" is the ask at load that pages loaded before it was taken away still make, not a hold: its
 // end is allowed (the microphone opened, and was closed at once), denied, error or skipped (it was not
 // asked), and its kind is what the browser said (prompt, granted, denied, unknown) or busy. The board
@@ -989,6 +995,8 @@ interface DictationHoldReport {
   keys?: string;
   keys_lead?: number;
   keys_cut?: number;
+  ask?: string;
+  doc?: string;
 }
 // one run of the Space key's trail (spaceKeys): the kind (d keydown, r keydown with the repeat flag
 // set, u key up), when it began and ended in ms from the trail's start, and how many events it holds
@@ -1130,6 +1138,8 @@ interface DictationRun {
   audio: boolean;
   frames: number;
   ask: string;
+  // where the page stood as the microphone was asked for (the report's doc), "" until known
+  doc: string;
   // for the hold's report (holdReport): when it began, when the microphone answered, when and
   // by what the hold ended, the microphone's error name, the pieces of audio posted, and
   // whether the page had been idle before it; and what the report adds to say why a hold
