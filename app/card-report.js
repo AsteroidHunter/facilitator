@@ -19,6 +19,10 @@
   const ASLEEP = 10000; // the wall clock this far ahead of the page's own means sleep
   const MINUTE = 60000; // how far back the watchdog's largest lateness looks
   const ERROR_CHARS = 100; // the latest error's message, cut short to keep the phone's note small
+  const STALL = 30;     // ms between two frames of a magic box's move that is a stall (watchMove)
+  const STALLS = 30;    // stall lines one page load sends at most
+  const WORK = 64;      // pieces of the page's own work kept while a box moves
+  const RAN = 2;        // ms a phone timer, frame or handler runs to be kept as work
 
   let page = null;                 // "board", "phone" or "page"; null until started
   let client = "other";            // the kind of window this page is open in
@@ -32,6 +36,8 @@
   const notices = [];              // notification reports the board has not taken yet
   let noticeBusy = false;          // one notification request at a time
   let plainFetch = null;           // the page's fetch as it was before the reporter wrapped it
+  let moving = null;   // the magic box's move being timed now (watchMove)
+  let stalls = 0;                  // stall lines this page load has sent
 
   function cut(text) {
     return String(text == null ? "" : text).slice(0, FIELD);
@@ -152,8 +158,11 @@
       let run = wrapped.get(fn);
       if (!run) {
         run = function (...args) {
+          // timed only while a magic box moves (watchMove), for its stall line
+          const at = moving ? performance.now() : -1;
           try { return fn.apply(this, args); }
           catch (error) { caught(error, entry(args)); throw error; }
+          finally { if (at >= 0) ranLong(fn.name, entry(args), at); }
         };
         wrapped.set(fn, run);
       }
@@ -241,10 +250,15 @@
     const real = window.fetch;
     if (typeof real !== "function") return;
     window.fetch = function (input, init) {
-      return real.apply(this, arguments).catch(function (error) {
+      const route = () => routeOf(typeof input === "string" ? input : (input && input.url) || "");
+      return real.apply(this, arguments).then(function (answer) {
+        // an answer that comes back while a magic box moves is the page's work about to run
+        if (moving) ran("request " + route().replace(/[^A-Za-z0-9\/.-]+/g, "") + " came back", performance.now(), 0);
+        return answer;
+      }, function (error) {
         add("fetch", {
           message: (error && error.message) || "the request failed",
-          route: routeOf(typeof input === "string" ? input : (input && input.url) || ""),
+          route: route(),
           file: "", line: 0,
         });
         throw error;
@@ -305,6 +319,150 @@
     }, TICK);
   }
 
+  // A magic box on its way open or closed, timed (watchMove). A box of words moves
+  // on the page's own thread, by its left, top, width and height, so a frame the
+  // thread cannot make in time leaves the box standing where it was while the
+  // shade goes on fading on the compositor: on Dec 7 the box stood still 133 ms
+  // at 59 percent of the way on a sixth open, and one frame (25 to 42 ms) on the
+  // seventh, and nothing said what ran. Each frame of the move is timed off the
+  // frame's own clock, and when two are more than STALL apart the move sends one
+  // line to the client file as soon as it has landed, naming what ran then: the
+  // long animation frames, with the scripts the browser names in each, and the
+  // long tasks (both Chromium's, over 50 ms; WebKit has neither), and the page's
+  // own work in that time, which every browser gives: what the page said it was
+  // doing (noteDoing), the requests that came back, and on the phone its timers,
+  // frames and handlers that ran RAN ms or more (catchEntries). A move that never
+  // stalls sends nothing and keeps nothing once it lands. The line is sent at
+  // once rather than at page hide, so a stutter just seen is in the file when it
+  // is asked about; a page load sends at most STALLS of them.
+  //
+  // a piece of the page's own work while a box moves: what, in words the file
+  // keeps (plain, a route as the board names it), when it began and how long it
+  // ran (0 for a moment: a request coming back or a word said)
+  function ran(what, at, ms) {
+    const w = moving;
+    if (w && w.work.length < WORK) w.work.push({ what: what, at: at, ms: ms });
+  }
+  // a phone timer, frame or handler that has just run (catchEntries), kept when it ran long
+  function ranLong(name, entry, at) {
+    const ms = performance.now() - at;
+    if (ms >= RAN) ran((plain(name) ? plain(name) + " " : "") + "(" + plain(entry) + ")", at, ms);
+  }
+
+  // words the client file keeps whole: letters, digits and a sentence's
+  // punctuation. a script's address, a function's name or a browser's word for
+  // what called it may hold anything else, and one character outside these drops
+  // the whole message at the board (_safe_words)
+  function plain(text) {
+    return String(text == null ? "" : text).replace(/[^A-Za-z0-9 ,.:;()-]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+  // a script by its file's name alone, never the address it was loaded from:
+  // the page's own scripts are written into it, and are "the page"
+  function scriptName(url) {
+    const file = String(url || "").split(/[?#]/)[0].split("/").pop() || "";
+    return plain(file) || "the page";
+  }
+
+  // how far a move has got, eased, or 0 when that cannot be read
+  function shareOf(move) {
+    try { return Number(move.effect && move.effect.getComputedTiming().progress) || 0; } catch (e) { return 0; }
+  }
+
+  window.watchMove = function (move, what, how) {
+    if (!page || !move || !move.finished || typeof requestAnimationFrame !== "function") return;
+    // a move turned round mid-way: the one before ends where it stopped
+    if (moving) landed(moving);
+    const w = { what: plain(what), how: plain(how), start: performance.now(), last: 0, share: 0,
+      gaps: [], frames: [], tasks: [], work: [], seen: [], done: false };
+    moving = w;
+    const kinds = typeof PerformanceObserver === "function" ? PerformanceObserver.supportedEntryTypes || [] : [];
+    for (const [type, into] of [["long-animation-frame", w.frames], ["longtask", w.tasks]]) {
+      if (!kinds.includes(type)) continue;
+      try {
+        const seen = new PerformanceObserver(list => { for (const entry of list.getEntries()) (into).push(entry); });
+        seen.observe({ type: type, buffered: false });
+        w.seen.push({ seen: seen, into: into });
+      } catch (e) {
+        // a browser that lists the kind and will not watch it: the page's own work still says
+      }
+    }
+    const frame = (now) => {
+      if (moving !== w) return;
+      // one that never lands (a move held paused) is let go, as a landed one is
+      if (now - w.start > 5000) { landed(w); return; }
+      if (w.last && now - w.last > STALL && !document.hidden) w.gaps.push({ from: w.last, to: now, share: w.share });
+      w.last = now;
+      w.share = shareOf(move);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    move.finished.then(() => landed(w), () => landed(w));
+  };
+
+  // a move that has landed, been turned round or let go: nothing kept if it
+  // never stalled; else its line, once the browser has handed over its long
+  // frames, which it does a little after each one ends
+  function landed(w) {
+    if (moving === w) moving = null;
+    if (w.done) return;
+    w.done = true;
+    if (!w.gaps.length || stalls >= STALLS) {
+      for (const one of w.seen) one.seen.disconnect();
+      return;
+    }
+    stalls++;
+    setTimeout(function () {
+      for (const one of w.seen) {
+        try { for (const entry of one.seen.takeRecords()) one.into.push(entry); } catch (e) {}
+        one.seen.disconnect();
+      }
+      const worst = w.gaps.reduce((a, b) => b.to - b.from > a.to - a.from ? b : a);
+      const report = { kind: "slow", message: cut(stallWords(w)), file: "", line: 0, col: 0,
+        box: openBox(), count: 1, late: Math.round(worst.to - worst.from), doing: cut("box " + w.what).slice(0, 40) };
+      if (incidents) incidents.problem("slow", report.message);
+      if (!navigator.sendBeacon) return;
+      try {
+        navigator.sendBeacon("/clientlog", new Blob([batchOf([report])], { type: "application/json" }));
+      } catch (e) {
+        // nowhere to say it
+      }
+    }, 250);
+  }
+
+  // the stall line's words: how long the box stood still, where and how it was
+  // moving, then what ran from a frame before the longest stall to its end, the
+  // longest first: the long frames and their named scripts, the long tasks, and
+  // the page's own work, each by its time from the stall's start
+  function stallWords(w) {
+    const ms = (n) => Math.round(n) + " ms";
+    const worst = w.gaps.reduce((a, b) => b.to - b.from > a.to - a.from ? b : a);
+    const over = (start, end) => w.gaps.some(g => start < g.to && end > g.from);
+    const words = ["the magic box stood still " + ms(worst.to - worst.from) + " on its way " + w.what + " (" + w.how + ", " +
+      Math.round(worst.share * 100) + " percent of the way" + (w.gaps.length > 1 ? ", " + w.gaps.length + " stalls" : "") + ")"];
+    const frames = (w.frames).filter(f => over(f.startTime, f.startTime + f.duration))
+      .sort((a, b) => b.duration - a.duration).slice(0, 2);
+    for (const f of frames) {
+      const scripts = (f.scripts || []).slice().sort((a, b) => b.duration - a.duration).slice(0, 3).map(s =>
+        (plain(s.sourceFunctionName) || "a script") + " in " + scriptName(s.sourceURL) + " " + ms(s.duration) +
+        (plain(s.invoker || s.invokerType) ? " by " + plain(s.invoker || s.invokerType) : "") +
+        ((s.forcedStyleAndLayoutDuration || 0) >= 1 ? " with " + ms(s.forcedStyleAndLayoutDuration) + " forced layout" : ""));
+      // from the start of its style and layout to its end: style, layout, the
+      // observers that run after it, paint and the hand-over to the compositor
+      const end = f.startTime + f.duration;
+      const layout = f.styleAndLayoutStart ? end - f.styleAndLayoutStart : 0;
+      words.push("long frame " + ms(f.duration) + " from " + ms(f.startTime - worst.from) + ": " +
+        (scripts.length ? scripts.join(", ") : "no script named") + (layout >= 1 ? ", then style, layout and paint " + ms(layout) : ""));
+    }
+    const tasks = w.tasks.filter(t => over(t.startTime, t.startTime + t.duration));
+    if (tasks.length) words.push("long tasks " + tasks.map(t => ms(t.duration)).join(", "));
+    if (!w.seen.length) words.push("this browser names no long frames");
+    else if (!frames.length && !tasks.length) words.push("no frame or task over 50 ms");
+    const work = w.work.filter(x => x.at + x.ms >= worst.from - 20 && x.at <= worst.to)
+      .map(x => x.what + (x.ms ? " ran " + ms(x.ms) : "") + " at " + ms(x.at - worst.from));
+    words.push(work.length ? "the page: " + work.join(", ") : "the page said nothing of its own");
+    return words.join(". ");
+  }
+
   // a page says which of the three it is, once. A second call changes nothing,
   // so a page that starts the reporter twice does not report twice
   window.startReporter = function (name, options = {}) {
@@ -360,6 +518,7 @@
   // the nearest a timer can come to saying what the thread was blocked on
   window.noteDoing = function (what) {
     doing = cut(what).slice(0, 40);
+    if (moving) ran("doing " + plain(doing), performance.now(), 0);
   };
 
   // this load's window id and its last doing word, for the phone's last breath

@@ -1,0 +1,239 @@
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const { readFileSync }: typeof import("node:fs") = require("node:fs");
+const path: typeof import("node:path") = require("node:path");
+const { test }: typeof import("node:test") = require("node:test");
+const vm: typeof import("node:vm") = require("node:vm");
+
+// the magic box's stall record in card-report.js (watchMove): a box of words moves on the
+// page's own thread, so a frame the thread cannot make in time leaves it standing still
+// while the shade fades on. each frame of a move is timed, and a gap over 30 ms sends one
+// line to the client file naming what ran. here the page's clock, its frames, its timers,
+// the browser's long frame records and the beacon are all the test's own
+const source = readFileSync(path.join(__dirname, "..", "card-report.js"), "utf8");
+
+interface Observed { type: string; callback: (list: { getEntries(): object[] }) => void; held: object[]; on: boolean }
+interface Fixture {
+  context: Record<string, any>;
+  observers: Observed[];
+  frames: number;
+  pass(ms: number): void;
+  frame(): void;
+  timers(): void;
+  longFrame(entry: object): void;
+  sent(): Promise<Record<string, any>[]>;
+}
+
+// kinds: the entry types the browser watches (Chromium: both; WebKit: none)
+function fixture(page = "board", kinds = ["long-animation-frame", "longtask"]): Fixture {
+  let now = 1000;
+  let frames: ((t: number) => void)[] = [];
+  let timers: (() => void)[] = [];
+  const beacons: Blob[] = [], observers: Observed[] = [];
+  class PerformanceObserver {
+    static supportedEntryTypes = kinds;
+    one: Observed;
+    constructor(callback: Observed["callback"]) { this.one = { type: "", callback, held: [], on: false }; observers.push(this.one); }
+    observe(options: { type: string }) { this.one.type = options.type; this.one.on = true; }
+    disconnect() { this.one.on = false; }
+    takeRecords() { return this.one.held.splice(0); }
+  }
+  const context: Record<string, any> = vm.createContext({
+    Blob, URL, console, PerformanceObserver,
+    document: { hidden: false, addEventListener() {} },
+    navigator: { onLine: true, maxTouchPoints: 0, userAgent: "Electron/44", sendBeacon: (url: string, body: Blob) => { beacons.push(body); return true; } },
+    location: { href: "http://127.0.0.1:8877/" },
+    performance: { now: () => now }, Date: { now: () => 1800000000000 + now },
+    setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimeout() {},
+    setInterval() {}, addEventListener() {},
+    requestAnimationFrame: (fn: (t: number) => void) => { frames.push(fn); return frames.length; },
+    fetch: async () => ({ ok: true }),
+    EventTarget: class {},
+  });
+  context.window = context;
+  vm.runInContext(source, context);
+  context.selectedId = "m1";
+  context.startReporter(page);
+  return {
+    context, observers,
+    get frames() { return frames.length; },
+    pass(ms) { now += ms; },
+    // one frame of the page: every frame callback waiting runs with the frame's time
+    frame() { const due = frames; frames = []; for (const fn of due) fn(now); },
+    timers() { const due = timers; timers = []; for (const fn of due) fn(); },
+    // a long animation frame as Chromium hands it to the page a little after it ends
+    longFrame(entry) { for (const one of observers) if (one.on && one.type === "long-animation-frame") one.held.push({ entryType: "long-animation-frame", ...entry }); },
+    async sent() {
+      const lines = [];
+      for (const body of beacons.splice(0)) lines.push(...JSON.parse(await body.text()).reports);
+      return lines;
+    },
+  };
+}
+
+// a move as the page makes one: how far it has got, eased, and the promise it keeps when it lands
+function move() {
+  let land: () => void = () => {}, stop: (e: Error) => void = () => {};
+  const finished = new Promise<void>((yes, no) => { land = yes; stop = no; });
+  let share = 0;
+  return {
+    finished,
+    effect: { getComputedTiming: () => ({ progress: share }) },
+    at(value: number) { share = value; },
+    land() { land(); },
+    turn() { stop(new Error("AbortError")); },
+  };
+}
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+// the board's plain-words rule for a page's message (_safe_words): a character outside
+// these, or a lone apostrophe, drops the whole message at the board
+const PLAIN = /^[A-Za-z0-9 ,.:;()\-'/]*$/;
+
+test("a box that stood still 133 ms on its way open sends one line naming the script that ran", async () => {
+  const f = fixture();
+  const m = move();
+  f.context.watchMove(m, "open", "words");
+  // eight smooth frames at 120 Hz, then the page's thread busy 133 ms at 59 percent of the way
+  for (let i = 0; i < 8; i++) { f.pass(8.3); m.at(i * 0.074); f.frame(); }
+  m.at(0.59); f.pass(8.3); f.frame();
+  const stallFrom = f.context.performance.now();
+  f.pass(133); f.frame();
+  f.longFrame({ startTime: stallFrom + 2, duration: 140, renderStart: stallFrom + 120, styleAndLayoutStart: stallFrom + 125,
+    scripts: [{ duration: 96, startTime: stallFrom + 4, invoker: "TimerHandler:setTimeout", sourceURL: "http://127.0.0.1:8877/", sourceFunctionName: "applySliced" },
+              { duration: 18, startTime: stallFrom + 100, invoker: "Response.json.then", sourceURL: "http://127.0.0.1:8877/card-logic.js?v=3", sourceFunctionName: "readState", forcedStyleAndLayoutDuration: 6 }] });
+  for (let i = 0; i < 4; i++) { f.pass(8.3); f.frame(); }
+  m.land(); await settle();
+  assert.deepEqual(await f.sent(), [], "the line waits for the browser's last long frames");
+  f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1);
+  const line = lines[0];
+  assert.equal(line.kind, "slow");
+  assert.equal(line.doing, "box open");
+  assert.equal(line.late, 133);
+  assert.equal(line.box, "m1");
+  assert.match(line.message, /^the magic box stood still 133 ms on its way open \(words, 59 percent of the way\)/);
+  assert.match(line.message, /long frame 140 ms from 2 ms: applySliced in the page 96 ms by TimerHandler:setTimeout, readState in card-logic\.js 18 ms by Response\.json\.then with 6 ms forced layout, then style, layout and paint 17 ms/);
+  assert.match(line.message, PLAIN);
+  assert.ok(line.message.length <= 500);
+  assert.ok(f.observers.every(one => !one.on), "both watches let go");
+  // the frame already asked for runs once and asks for no more
+  f.frame();
+  assert.equal(f.frames, 0, "no frame is asked for once the box has landed");
+});
+
+test("a move with no stall sends nothing and keeps nothing", async () => {
+  const f = fixture();
+  const m = move();
+  f.context.watchMove(m, "close", "words");
+  assert.equal(f.observers.filter(one => one.on).length, 2, "long frames and long tasks watched while it moves");
+  // 300 ms at 120 Hz, with one frame of 25 ms (under the 30 ms a stall is)
+  for (let i = 0; i < 34; i++) { f.pass(i === 10 ? 25 : 8.3); f.frame(); }
+  m.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+  assert.ok(f.observers.every(one => !one.on));
+  f.frame();
+  assert.equal(f.frames, 0);
+});
+
+test("where the browser names no long frames (WebKit) the line names the page's own work in the stall", async () => {
+  const f = fixture("phone", []);
+  const m = move();
+  f.context.watchMove(m, "open", "words");
+  f.pass(16.7); f.frame();
+  f.pass(16.7); m.at(0.3); f.frame();
+  // during the stall: the page says it polls, a request comes back, and it says it renders
+  f.pass(5); f.context.noteDoing("poll");
+  await f.context.fetch("/m/state?since=4");
+  f.pass(20); f.context.noteDoing("render");
+  f.pass(40); f.frame();
+  f.pass(16.7); f.frame();
+  m.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1);
+  const words = lines[0].message;
+  assert.match(words, /^the magic box stood still 65 ms on its way open \(words, 30 percent of the way\)/);
+  assert.match(words, /this browser names no long frames/);
+  assert.match(words, /the page: doing poll at 5 ms, request \/m\/state came back at 5 ms, doing render at 25 ms/);
+  assert.match(words, PLAIN);
+  assert.equal(f.observers.length, 0, "nothing watched that the browser cannot watch");
+});
+
+test("a phone timer that ran long in the stall is named with how long it ran", async () => {
+  const f = fixture("phone", []);
+  const m = move();
+  f.context.watchMove(m, "close", "glides");
+  f.pass(16.7); f.frame();
+  // the phone runs its timers inside its catch (catchEntries), which times them while a box moves
+  f.context.setTimeout(function phoneRefresh() { f.pass(48); }, 0);
+  f.pass(2); f.timers();
+  f.pass(4); f.frame();
+  m.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1);
+  assert.match(lines[0].message, /stood still 54 ms on its way close \(glides, 0 percent of the way\)/);
+  assert.match(lines[0].message, /the page: phoneRefresh \(a timer\) ran 48 ms at 2 ms/);
+});
+
+test("a script whose name or address holds characters the file would refuse is written in plain words", async () => {
+  const f = fixture();
+  const m = move();
+  f.context.watchMove(m, "open", "words");
+  f.pass(8.3); f.frame();
+  const from = f.context.performance.now();
+  f.pass(70); f.frame();
+  f.longFrame({ startTime: from, duration: 72, scripts: [{ duration: 60, startTime: from, invoker: "#document.onreadystatechange",
+    sourceURL: "https://example.invalid/a/b/$weird_file.js?token=abc#x", sourceFunctionName: "$_handle\"it'" }] });
+  m.land(); await settle(); f.timers();
+  const [line] = await f.sent();
+  assert.match(line.message, PLAIN);
+  assert.doesNotMatch(line.message, /token|abc|example|https/);
+  assert.match(line.message, /handle it in weird file\.js 60 ms by document\.onreadystatechange/);
+});
+
+test("a move turned round mid-way ends its record where it turned, and the next move is timed apart", async () => {
+  const f = fixture();
+  const first = move(), back = move();
+  f.context.watchMove(first, "open", "words");
+  f.pass(8.3); f.frame();
+  f.pass(90); f.frame();
+  f.context.watchMove(back, "close", "words");
+  first.turn(); await settle();
+  f.pass(8.3); f.frame(); f.pass(8.3); f.frame();
+  back.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1, "the open's stall only; the close ran smooth");
+  assert.equal(lines[0].doing, "box open");
+  assert.equal(lines[0].late, 90);
+});
+
+test("a hidden page's frames are no stall, and one page load sends at most thirty lines", async () => {
+  const f = fixture();
+  const m = move();
+  f.context.watchMove(m, "open", "words");
+  f.pass(8.3); f.frame();
+  f.context.document.hidden = true;
+  f.pass(500); f.frame();
+  f.context.document.hidden = false;
+  m.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+  for (let i = 0; i < 35; i++) {
+    const n = move();
+    f.context.watchMove(n, "open", "words");
+    f.pass(8.3); f.frame(); f.pass(60); f.frame();
+    n.land(); await settle(); f.timers();
+  }
+  assert.equal((await f.sent()).length, 30);
+});
+
+test("the board's and the phone's box moves are timed", () => {
+  const board = readFileSync(path.join(__dirname, "..", "ts", "pages", "board", "5-board.ts"), "utf8");
+  const phone = readFileSync(path.join(__dirname, "..", "ts", "pages", "phone", "8-magic-box-drawer.ts"), "utf8");
+  assert.match(board, /MB\.move = move;\n.*\n\s*if \(typeof watchMove === "function"\) watchMove\(move, MB\.view!\.big \? "open" : "close", glides \? "glides" : "words"\);/);
+  assert.match(phone, /PB\.move = move;\n.*\n\s*if \(typeof watchMove === "function"\) watchMove\(move, PB\.view\.big \? "open" : "close", glides \? "glides" : "words"\);/);
+  for (const page of ["index.html", "m.html"]) {
+    const html = readFileSync(path.join(__dirname, "..", page), "utf8");
+    assert.match(html, /watchMove\(move, /, page + " carries the built call");
+    assert.match(html, /<script src="\/?card-report\.js/, page + " loads the reporter");
+  }
+});

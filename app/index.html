@@ -10756,15 +10756,17 @@ function magicMove(from, to, land){
   if (!from) return;
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
-  const parts = magicParts();
+  const parts = magicParts(), glides = magicGlides(parts);
   let move;
-  if (magicGlides(parts)) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
+  if (glides) [move, ...MB.moveParts] = boxGlide(MB.el, parts, from.seen, to || null, time);
   else {
     // no strength in the last frame: the box's own (held or not, .big), which the veil draws on the way
     move = MB.el.animate([{ ...from.at, opacity: 1 }, { left: s.left, top: s.top, width: s.width, height: s.height, opacity: 1 }], time);
     MB.moveParts = MB.veil ? [MB.veil.animate([{ opacity: 1 - +from.at.opacity }, { opacity: 1 - magicRest() }], { ...time, fill: "forwards" })] : [];
   }
   MB.move = move;
+  // timed, so a stall on its way writes down what ran (watchMove, card-report.js)
+  if (typeof watchMove === "function") watchMove(move, MB.view.big ? "open" : "close", glides ? "glides" : "words");
   if (magicPageOn()) magicSwapStart(move, time, land || null);
   else magicSwapOff();
   move.onfinish = () => {

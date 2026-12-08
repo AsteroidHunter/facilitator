@@ -266,3 +266,40 @@ interface TrailWatch {
   timer: number | null;
   read: (last?: boolean | Event) => void;
 }
+
+// a magic box's move being timed for its stall line (watchMove): what it is (open or
+// close) and how it moves (words or glides), when it started, its last frame's time
+// and how far it had got then, each stall (two frames more than STALL apart, and how
+// far the box had got), the long frames and tasks the browser named while it moved
+// and the observers that took them, the page's own work meanwhile, and whether its
+// line is done
+interface BoxMoveWatch {
+  what: string;
+  how: string;
+  start: number;
+  last: number;
+  share: number;
+  gaps: { from: number; to: number; share: number }[];
+  frames: PerformanceEntry[];
+  tasks: PerformanceEntry[];
+  work: { what: string; at: number; ms: number }[];
+  seen: { seen: PerformanceObserver; into: PerformanceEntry[] }[];
+  done: boolean;
+}
+// a long animation frame as Chromium hands it over (PerformanceLongAnimationFrameTiming):
+// when its rendering and its style and layout began, and the scripts that ran in it over
+// 5 ms, each with its function, its file, what called it and its forced layout
+interface LongFrameScript {
+  duration: number;
+  startTime: number;
+  invoker?: string;
+  invokerType?: string;
+  sourceURL?: string;
+  sourceFunctionName?: string;
+  forcedStyleAndLayoutDuration?: number;
+}
+interface LongFrameEntry extends PerformanceEntry {
+  renderStart?: number;
+  styleAndLayoutStart?: number;
+  scripts?: LongFrameScript[];
+}
