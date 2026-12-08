@@ -2524,30 +2524,22 @@ function fitPinGrow(list: HTMLElement, want: number){
 }
 if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObserver(fitTicketList).observe(document.getElementById("tickets")!);
 
-// every answer must end evenly against its box: the answer's room snaps down to
-// a whole number of its own text lines, so the last visible line always sits at
-// the same depth of the fade band. that snap is the whole reason the fade reads
-// clean: it stands the line the ramp is cut on on a whole line of type, so a
-// whole line's ink always lies inside the ramp and always dissolves to nothing.
-// the room's foot is the band and not the answer's own bottom edge, because on
-// this card the box is laid over the answer: the room runs from the answer's
-// first line down to the 3.5px of clear air above the box's top edge, and that
-// 3.5 is the answer's own margin-bottom read off the sheet rather than typed in
-// here, so the two feet are one measure by construction.
-// the remainder is spent as a margin at the foot of the answer's scroller, the
-// one measure this writes. it lifts the scroller's foot, and the fade with it,
-// so the room ends on a whole line and the spare space stands as white just
-// above the box. nothing above the scroller is touched: the title stands where
-// the head's padding puts it, and the air under it is the sheet's own (--first-gap),
-// the same on every card at every window height. the band is no part of it:
-// boxBand reads the margin as the clear air, so lifting the foot by the remainder
-// moves the line the ramp is cut on by that much and leaves the band itself as
-// it was.
-// the whole line is read off the answer's own lines near the cut (answerLines),
-// and the foot may also be let down a few pixels to the foot of a line whose
-// letters already end over the cut: the card's padding under the typing row went
-// to the answer, and that room is a line of words where it can be and white over
-// the bar only where it cannot (20261207)
+// the answer runs on down to the clear air over the bar's line, as on the phone.
+// the room the card's padding around the typing row gave up (20261207) is answer
+// and not white: once the room snapped down to a whole number of lines counted
+// from the answer's first, and the remainder stood as white over the box, as
+// much as a line of it, and a list's or a paragraph's gap put those lines off
+// the real ones, so the cut mostly fell through a line's letters anyway. now the
+// cut stays at the clear air, and is let down to a line's foot only when that
+// line's letters already end over it (answerLines reads the real lines), so a
+// line that fits is whole and no white is spent to make one fit.
+// the clear air is the answer's own margin-bottom, read off the sheet rather
+// than typed in here, and the margin is the one measure this writes. nothing
+// above the scroller is touched: the title stands where the head's padding puts
+// it, and the air under it is the sheet's own (--first-gap), the same on every
+// card at every window height. boxBand reads the margin as the clear air, so
+// letting the foot down moves the line the ramp is cut on by that much and
+// leaves the band itself as it was
 //
 // two differences from the mock, and both are the real board being variable
 // where the sheet was fixed.
@@ -2603,58 +2595,24 @@ function snapCard(){
   // an answer with no ink has no line grid to snap to, so it stands where the
   // sheet puts it
   if (![...r.children].some(n => n.getBoundingClientRect().height > 2)) return;
-  // the room is the answer's first line down to the cut. the panel above the answer
-  // rides inside this same scroller, so the height it holds is room the prose
-  // does not have, and so is the scroller's own air at its head (--first-gap,
-  // which keeps the title's gap); the run-out at the foot is the scroll's own and no
-  // part of it either. subtracting them leaves the whole number of lines the ramp
-  // needs. the screen's pixels are turned into the answer's own, as the band is
-  // (watchBand): the stage is drawn smaller in a short window, and a room read
-  // on screen was counted in lines of the answer's own size, which left the cut
-  // anywhere between two lines
+  // the cut, where the answer's ramp ends, stands the clear air over the bar's
+  // line, read on screen as the answer's lines are. the band is read in the
+  // answer's own pixels (watchBand) and turned back into the screen's: the stage
+  // is drawn smaller in a short window
   const S = stageScale || 1;
-  const band = boxBand(view, el.pendwrap, seat, S);
-  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height / S : 0;
-  const room = rect.height / S - band - answH - parseFloat(vcs.paddingTop || 0);
-  // less than a line of room has no whole line to end on, and the answer stands
-  // as the sheet puts it
-  if (room < line) return;
-  const clear = parseFloat(vcs.marginBottom) || 0;
-  // the cut is snapped to the answer's own lines as they stand, read off its text
-  // near the cut, and not to a grid of whole lines counted down from its first: a
-  // list, a heading or the gap between two paragraphs puts the lines off that grid
-  // by a few pixels to most of a line, so the grid's cut fell through the letters
-  // of a line, or past them near enough to the bar's line to stand them on it.
-  // the cut stands the clear air over the bar's line (on screen, as the lines are)
-  const cut = rect.bottom - band * S, half = 0.5 * S;
-  const lines = answerLines(r, cut - 2 * line * S, cut + 2 * line * S, S);
-  // the answer ends on the last line whose letters end at the cut or over it, so
-  // the clear air stays under the last of its ink, and the cut goes to the foot of
-  // that line's box: up, when the cut stood in the letters of the line under it
-  // or in the gap after it, or down by the empty strip under its letters at the
-  // most, when only that strip stood past the cut. the ramp then ends on a whole
-  // line, the white it leaves goes just above the box, a little less than a line
-  // at the most (and a paragraph's gap) and different from one card to the next,
-  // and room a few pixels short of the next line is that line and not a line of
-  // white. it is never spent at the head, since that is the air under the title,
-  // which is the same on every card. a move within half a pixel is left alone, as
-  // it was
-  // the lines are read only when nothing but white stands between that line and
-  // the one under it, the gap of a list or a paragraph and less than a line, or,
-  // with no line under it, when the answer ends there within a line over the cut
-  const end = lines.filter(w => w.ink <= cut + 0.01).pop();
-  const next = lines.find(w => w.ink > cut + 0.01);
-  if (end && (next ? next.top - end.ink < line * S
-    : cut - end.foot < line * S && r.getBoundingClientRect().bottom - end.foot < line * S)){
-    const move = end.foot - cut;
-    if (Math.abs(move) > half) view.style.marginBottom = (clear - move / S).toFixed(2) + "px";
-    return;
-  }
-  // where the answer's lines near the cut cannot be read (a picture or a rule
-  // there, no text) the remainder of the room over whole lines counted from the
-  // first is spent at the foot, as before
-  const rem = room % line;
-  if (rem > 0.5 && rem < line - 0.5) view.style.marginBottom = (clear + rem).toFixed(2) + "px";
+  const cut = rect.bottom - boxBand(view, el.pendwrap, seat, S) * S;
+  // the line the cut stands in is taken whole when its letters already end at the
+  // cut or over it, and only the empty strip under them stood past it: the cut is
+  // let down to the foot of that line's box, by that strip at the most, so the
+  // ramp ends on a whole line and the clear air stays under the last of the ink.
+  // the cut is never lifted to end on the line over it: that left as much as a
+  // line of white over the bar, and on most answers the line it was counted on
+  // was not a real one, since a list's or a paragraph's gap puts the lines off a
+  // grid counted from the first. a line whose letters reach past the cut is cut
+  // by the ramp, as on the phone, and a cut within half a pixel of a line's foot
+  // is left alone
+  const end = answerLines(r, cut - line * S, cut + line * S, S).find(w => w.ink <= cut + 0.01 && w.foot > cut + 0.5 * S);
+  if (end) view.style.marginBottom = ((parseFloat(vcs.marginBottom) || 0) - (end.foot - cut) / S).toFixed(2) + "px";
 }
 
 // the answer's own lines whose letters stand between from and to, on screen, read

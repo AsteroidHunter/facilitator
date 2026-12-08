@@ -427,9 +427,9 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
     const rect: (r: { top: number; height: number }) => () => SentBubbleFixesClientRect = r => () => ({ left: 0, right: 0, width: 0, ...r, bottom: r.top + r.height });
     const first = { getBoundingClientRect: rect({ top: 100, height: 28 }) };
     const reply: SentBubbleFixesSnapCard["reply"] = { style: style(), children: [first], childNodes: [] };
-    // the answer's words, one line of them every 28px from its top
+    // the answer's words, one line of them every 28px from 110
     reply.childNodes.push({ nodeType: 3, textContent: "words", parentElement: reply,
-      rects: Array.from({ length: 18 }, (_, k) => rect({ top: 100 + 28 * k + 3.5, height: 21 })()) });
+      rects: Array.from({ length: 17 }, (_, k) => rect({ top: 110 + 28 * k + 3.5, height: 21 })()) });
     const view = { style: style(), scrollTop: 0, getBoundingClientRect: rect({ top: 100, height: 500 }) };
     const pendwrap = { getBoundingClientRect: rect({ top: 560 - seat, height: 40 + seat }) };
     const sentwrap = { getBoundingClientRect: rect({ top: 560 - seat, height: seat }) };
@@ -453,9 +453,9 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
   }
   assert.ok(written[0], "the snap wrote nothing");
   // the cut stood at 556, the clear air over the bar's line at 560 (rounded up in the
-  // band), in the letters of the 17th line (551.5 to 572.5): the answer ends at the foot of
-  // the 16th, whose letters end at 544.5, at 548, 8px up
-  assert.equal(written[0], "11.50px", "the answer did not end on its last line clear of the bar's line");
+  // band), in the empty strip under the 16th line's letters (ending at 554.5): the cut is
+  // let down to that line's foot, 558, 2px
+  assert.equal(written[0], "1.50px", "the answer did not end on the line whose letters clear the cut");
   assert.deepEqual(written, [written[0], written[0], written[0]], `the answer was snapped to another place for each seat: ${written.join(", ")}`);
 });
 

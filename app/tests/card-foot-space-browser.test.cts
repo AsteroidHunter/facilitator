@@ -7,9 +7,8 @@
 // as over them; then it was split over and under the row, which doubled the white on both sides.
 // The card's foot does not move for it: the card is the size its frame gives it, and the room the
 // padding held goes to the answer. That room is not handed over as white over the line: the answer
-// ends on a whole line of its own, read off its real lines, the last whose letters keep the clear
-// air over the bar's line, so a card a few pixels short of its next line shows that line, no letter
-// reaches into that clear air, and no line that would keep it is left out.
+// runs on down to the clear air over the bar's line and its ramp is never lifted over it to end on a
+// whole line; it goes past it only to the foot of a line whose letters already end over it.
 // Checked on cards whose titles take one line and two, on an Omni card and on a card whose answer
 // is a list, at a full screen 1512x949 window, at 1440x900 and at 1280x800, and on the phone page
 // at 390 wide, whose card already ended at its row and must go on doing so; on both, the white
@@ -212,7 +211,7 @@ const say = (c: Column) => `${+c.answer.toFixed(2)}px over the line, ${+c.over.t
 const EVEN = 2;
 for (const viewport of [{ width: 1512, height: 949, deviceScaleFactor: 2 }, { width: 1440, height: 900, deviceScaleFactor: 2 },
   { width: 1280, height: 800, deviceScaleFactor: 2 }]) {
-  test(`the Mac board at ${viewport.width}x${viewport.height}: the row keeps only its own white, the card its size, and the answer ends on its last whole line clear of the bar's line`, async t => {
+  test(`the Mac board at ${viewport.width}x${viewport.height}: the row keeps only its own white, the card its size, and the answer runs on to the clear air over the line`, async t => {
     for (const [name] of CARDS) {
       const page = await openMac(viewport, ids[name]);
       const at = await column(page, "main", 140);
@@ -228,18 +227,18 @@ for (const viewport of [{ width: 1512, height: 949, deviceScaleFactor: 2 }, { wi
         `on ${name} the row's white is more than a line of its ${+box.type.toFixed(2)}px type, the sheet's padding: ${say(at)}`);
       assert.ok(at.over > 5, `on ${name} the words stand ${at.over}px under the line over the row`);
       assert.ok(Math.abs(at.under - at.over) <= EVEN, `on ${name} the white under the typed words is not the white over them: ${say(at)}`);
-      // the answer ends on a whole line: the ramp ends on the foot of a line of its own, give or
-      // take the half pixel the band is rounded to
-      const end = box.lines.filter(w => w.foot <= box.cut + 0.6 * box.S).pop();
-      assert.ok(end && Math.abs(end.foot - box.cut) <= 0.6 * box.S, `on ${name} the answer's ramp ends between two lines, at ${box.cut}`);
-      // the last of its letters keeps the clear air over the bar's line, give or take that half pixel
-      assert.ok(end.ink <= box.bar - box.clear + 0.5 * box.S + 0.01,
-        `on ${name} the answer's last letters end ${+(box.bar - end.ink).toFixed(2)}px over the bar's line, inside its clear air`);
+      // the answer runs on down to the clear air over the bar's line: its ramp is never lifted
+      // over it, give or take the half pixel the band is rounded to, which would stand white
+      // over the line
+      const air = box.bar - box.clear, half = 0.5 * box.S + 0.1;
+      assert.ok(box.cut >= air - half, `on ${name} the answer's ramp ends ${+(air - box.cut).toFixed(2)}px over the clear air, white over the line: ${say(at)}`);
+      // and goes past it only to the foot of a line whose letters already end over it
+      if (box.cut > air + half) {
+        const fits = box.lines.find(w => Math.abs(w.foot - box.cut) <= half);
+        assert.ok(fits && fits.ink <= air + half, `on ${name} the ramp ends ${+(box.cut - air).toFixed(2)}px into the clear air, not on a line that fits`);
+      }
+      // so the last ink seen keeps the clear air
       assert.ok(at.answer >= box.clear - 0.5, `on ${name} the answer's ink stands ${at.answer}px over the line: ${say(at)}`);
-      // and the line under it could not keep it: no whole line is handed over as white
-      const next = box.lines.find(w => w.top > end.ink);
-      assert.ok(!next || next.ink > box.bar - box.clear - 0.5 * box.S,
-        `on ${name} a whole line clear of the bar's line was left out, ${+(box.bar - (next ? next.ink : 0)).toFixed(2)}px over it: ${say(at)}`);
       await session.send("Target.closeTarget", { targetId: made.pop() as string }).catch(() => {});
     }
   });

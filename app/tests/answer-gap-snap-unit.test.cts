@@ -1,23 +1,19 @@
-// The answer on every Mac card runs on down to the fade over the bar's line, and
+// The answer on every Mac card runs on down to the clear air over the bar's line, and
 // the air under the card's title is the same on every card. The snap (snapCard in
-// index.html) ends the answer on a whole line of its own: it reads the answer's real
-// lines near the cut (answerLines), the boxes of the letters each line holds and
-// each line box's foot, and puts the cut at the foot of the last line whose letters
-// end at the cut or over it, so the 3.5px of clear air over the bar stays under the
-// last of the answer's ink. The cut goes up, or down by the empty strip under that
-// line's letters at the most, as the scroller's own foot margin. A list, a heading or
-// the gap between two paragraphs puts the real lines off a grid of whole lines
-// counted from the first, which is what the snap counted before (20261207): there
-// the cut fell through the letters of a line, or near enough to the bar's line to
-// stand them on it. Where no lines can be read near the cut (a picture or a rule
-// there, no text) the remainder of the room over whole lines counted from the first
-// is spent at the foot, as before. It never writes the head: the scroller's top
-// margin, the title and the answer's own style stay as the sheet has them, so the
-// title stands on the same line on every page of a card's history and the gap under
-// it (--first-gap, card-tokens.css) is a measure of the face and nothing about the
-// card moves it. The stage is drawn smaller in a short window, so the room is
-// counted in the answer's own pixels (screen pixels divided by the stage scale) and
-// not in the screen's.
+// index.html) never lifts the cut, the line the answer's ramp ends on, to end the
+// answer on a whole line: that left as much as a line of white over the bar, and
+// the lines it counted from the answer's first were not the real ones once a list's
+// or a paragraph's gap put them off that grid (20261207). It reads the answer's real
+// lines near the cut (answerLines): the boxes of the letters each line holds and each
+// line box's foot, and lets the cut down to a line's foot only when that line's
+// letters already end at the cut or over it, so a line that fits ends whole and the
+// 3.5px of clear air stays under the last of the ink. It writes the scroller's own
+// foot margin and never the head: the scroller's top margin, the title and the
+// answer's own style stay as the sheet has them, so the title stands on the same line
+// on every page of a card's history and the gap under it (--first-gap,
+// card-tokens.css) is a measure of the face and nothing about the card moves it. The
+// stage is drawn smaller in a short window, so the screen's pixels are turned into
+// the answer's own.
 // snapCard and answerLines run out of index.html over a small fake card whose boxes
 // stand at fixed places, so every number here is exact.
 // No browser, layout engine, server or live board is involved.
@@ -120,46 +116,32 @@ function card(lineCount: number, line = LINE, panelBottom: number | null = PANEL
 // the lines of a fake answer, as the snap reads them: the letters' box and the foot of each line box
 const boxes = (words: number[], line: number) => words.map(t => ({ top: t + lead(line), ink: t + line - lead(line), foot: t + line }));
 
-test("the answer ends on the foot of its last line whose letters clear the cut, wherever its lines fall", () => {
-  let up = 0, down = 0;
+test("the cut is never lifted, wherever the answer's lines fall: it stays at the clear air or goes down to a line that fits", () => {
+  let down = 0, stay = 0;
   for (const line of [LINE, LINE_LARGE]) {
     for (const [gap, each] of [[0, 2], [6, 1], [9, 3], [17, 4]]) {
       for (let k = 0; k < 14; k++) {
         const words = tops(VIEW.top + k * line / 14, line, gap, each);
         const { view, cut } = card(25, line, null, 1, 0, words);
         const lines = boxes(words, line);
-        const end = lines.filter(w => w.ink <= CUT + 0.01).pop()!;
-        const next = lines.find(w => w.ink > CUT + 0.01)!;
         const where = `a ${line}px line, a gap of ${gap} after every ${each}, the lines ${(k * line / 14).toFixed(2)}px down`;
-        // a whole line, unless the cut already stood within half a pixel of its foot
-        assert.ok(Math.abs(cut - end.foot) < 0.51, `${where}: the cut stands at ${cut}, not on the foot of a line (${end.foot})`);
-        if (view.style.marginBottom) assert.ok(Math.abs(cut - end.foot) < 0.006, `${where}: the cut is off the line's foot by ${cut - end.foot}`);
-        // the clear air under the last of the ink: no letter of the answer reaches into it
-        assert.ok(end.ink <= CUT + 0.01, `${where}: the last line's letters reach into the clear air over the bar`);
-        // and no whole line that keeps it is left out
-        assert.ok(next.ink > CUT, `${where}: a line whose letters clear the cut was left out`);
-        // up by less than a line and its gap, down by the empty strip under the letters at the most
-        assert.ok(cut - CUT <= lead(line) + 0.01, `${where}: the cut went ${cut - CUT}px down, past the strip under the letters`);
-        assert.ok(CUT - cut < line + gap, `${where}: the cut went up more than a line and its gap`);
-        if (cut > CUT + 0.5) down++;
-        if (cut < CUT - 0.5) up++;
+        assert.ok(cut >= CUT - 0.001, `${where}: the cut was lifted ${CUT - cut}px, white over the bar's line`);
+        // the line the cut stands in, its letters over the cut and its foot past it
+        const fits = lines.find(w => w.ink <= CUT + 0.01 && w.foot > CUT + 0.5);
+        if (fits) {
+          assert.ok(Math.abs(cut - fits.foot) < 0.006, `${where}: the cut stands at ${cut}, not on the foot of the line that fits (${fits.foot})`);
+          assert.ok(cut - CUT <= lead(line) + 0.01, `${where}: the cut went ${cut - CUT}px down, past the strip under the letters`);
+          down++;
+        } else {
+          assert.equal(view.style.marginBottom || "", "", `${where}: the cut moved with no line to end on`);
+          stay++;
+        }
+        // the clear air under the last of the ink: no line's letters end between the old cut and the new
+        assert.ok(!lines.some(w => w.ink > CUT + 0.01 && w.ink <= cut), `${where}: letters were let into the clear air over the bar`);
       }
     }
   }
-  assert.ok(up > 20 && down > 5, `the cut went up on ${up} cards and down on ${down}, so a case is not covered`);
-});
-
-test("the answer's real lines decide, not a grid of whole lines counted from its first", () => {
-  // a list's 6px gap between its items puts every line under it 6px further off the
-  // grid: the grid's cut (the room's remainder spent at the foot) stands in the letters
-  // of a line, the real lines' cut on a line's foot
-  const line = LINE;
-  const words = tops(VIEW.top, line, 6, 1);
-  const lines = boxes(words, line);
-  const { cut, rem } = card(25, line, null, 1, 0, words);
-  const grid = CUT - rem;
-  assert.ok(lines.some(w => w.top < grid && grid < w.ink), "the grid's cut does not stand in a line's letters here, so the case shows nothing");
-  assert.ok(lines.some(w => Math.abs(w.foot - cut) < 0.006), `the cut at ${cut} is not on a real line's foot`);
+  assert.ok(down > 5 && stay > 20, `the cut went down on ${down} cards and stayed on ${stay}, so a case is not covered`);
 });
 
 test("a line whose letters already end over the cut is taken whole, the cut let down by the strip under them at the most", () => {
@@ -172,24 +154,17 @@ test("a line whose letters already end over the cut is taken whole, the cut let 
   }
 });
 
-test("where the answer's lines cannot be read the remainder of the room goes to the answer's foot, as before", () => {
-  for (const line of [LINE, LINE_LARGE]) {
-    for (const count of [8, 12, 15, 25]) {
-      const { view, room, rem } = card(count, line, null);
-      if (rem > 0.5 && rem < line - 0.5) {
-        assert.equal(view.style.marginBottom, (CLEAR + rem).toFixed(2) + "px", `the remainder is not at the foot on a ${line}px line`);
-        // the cut moved up by the remainder and now stands on a whole line
-        const cut = room - (parseFloat(view.style.marginBottom) - CLEAR);
-        assert.ok(Math.abs(cut / line - Math.round(cut / line)) < 0.01, `the answer ends off its line grid on a ${line}px line`);
-      }
-    }
-  }
-  // a picture between the last line over the cut and the next: the lines there do not
-  // say where the cut stands, so the old rounding is kept
-  const words = tops(VIEW.top, LINE).filter(t => t + LINE < CUT - 40);
-  words.push(CUT + 30);
-  const { view, rem } = card(25, LINE, null, 1, 0, words);
-  assert.equal(view.style.marginBottom, (CLEAR + rem).toFixed(2) + "px", "a picture between two lines was read as the gap of a paragraph");
+test("the old grid's remainder is not spent: an answer whose lines are off a grid counted from its first gets no white over the bar", () => {
+  // a list's 6px gap between its items puts every line under it 6px further off the
+  // grid: the grid's cut (the room's remainder spent at the foot) stood in the
+  // letters of a line, and the white it spent stood over the bar
+  const words = tops(VIEW.top, LINE, 6, 1);
+  const { cut, rem } = card(25, LINE, null, 1, 0, words);
+  const grid = CUT - rem;
+  assert.ok(boxes(words, LINE).some(w => w.top < grid && grid < w.ink), "the grid's cut does not stand in a line's letters here, so the case shows nothing");
+  assert.ok(cut >= CUT, `the cut stands ${CUT - cut}px over the clear air`);
+  // and where no lines can be read near the cut (a picture, no text) it stays at the clear air
+  for (const count of [8, 12, 15, 25]) assert.equal(card(count, LINE, null).view.style.marginBottom || "", "", "an answer with no lines to read was snapped");
 });
 
 test("the snap writes the scroller's foot and nothing else: not its head, the title, the card's head or the answer", () => {
@@ -197,45 +172,38 @@ test("the snap writes the scroller's foot and nothing else: not its head, the ti
   for (const line of [LINE, LINE_LARGE]) {
     for (const panelBottom of [null, ...[1, 2, 3, 4, 5, 6].map(n => VIEW.top + 36 + n * 20)]) {
       for (const S of [1, 0.9, 0.8]) {
-        for (const read of [false, true]) {
-          const page = `${panelBottom == null ? "the page with no panel" : `the page with a panel ending at ${panelBottom}px`} at scale ${S}, ${line}px line${read ? "" : ", its lines not read"}`;
+        for (const start of [0, 3, 7, 11]) {
+          const page = `${panelBottom == null ? "the page with no panel" : `the page with a panel ending at ${panelBottom}px`} at scale ${S}, ${line}px line, lines ${start}px down`;
           const seatBottom = panelBottom == null ? VIEW.top : panelBottom + MARK_ROOM + SEAT_STEP;
-          const { reply, view, head, title, rem } = card(12, line, panelBottom, S, 0, read ? tops(seatBottom, line, 6, 2) : null);
+          const { reply, view, head, title } = card(12, line, panelBottom, S, 0, tops(seatBottom + start, line, 6, 2));
           assert.deepEqual(head, [], `${page} wrote on the title's head`);
           assert.deepEqual(title, [], `${page} wrote on the title`);
           assert.deepEqual(reply, [], `${page} wrote on the answer`);
-          assert.ok(!view.written.includes("marginTop"), `${page} wrote a margin at the head of the scroller`);
-          assert.ok(!view.written.includes("paddingTop"), `${page} wrote the scroller's own air at its head`);
           assert.ok(view.written.every(k => k === "marginBottom"), `${page} wrote ${view.written.join(", ")}`);
-          if (!read) assert.equal(view.style.marginBottom || "", rem > 0.5 && rem < line - 0.5 ? (CLEAR + rem).toFixed(2) + "px" : "", `${page} spent its remainder elsewhere`);
           if (view.style.marginBottom) wrote++;
         }
       }
     }
   }
-  assert.ok(wrote > 10, "no page had a remainder to spend");
+  assert.ok(wrote > 10, "no page had a line to end on");
 });
 
-test("the room is counted in the answer's own pixels, so a smaller stage lands on the same line as a full one", () => {
-  // the old snap counted the room in screen pixels against a line of the answer's
-  // own size, which left the cut up to 14px off a whole line at a stage scale below 1
+test("the cut is read in the answer's own pixels, so a smaller stage lands on the same line as a full one", () => {
   const seatBottom = PANEL_BOTTOM + MARK_ROOM + SEAT_STEP;
-  for (const words of [null, tops(seatBottom, LINE, 9, 3)]) {
-    const full = card(25, LINE, PANEL_BOTTOM, 1, 0, words);
-    for (const S of [1, 0.95, 0.87, 0.8]) {
-      const { view } = card(25, LINE, PANEL_BOTTOM, S, 0, words);
-      assert.ok(Math.abs(parseFloat(view.style.marginBottom) - parseFloat(full.view.style.marginBottom)) < 0.011,
-        `scale ${S} spent ${view.style.marginBottom} where the full stage spent ${full.view.style.marginBottom}${words ? "" : ", its lines not read"}`);
-    }
+  // the cut 2px into the strip under a line's letters, which end 2px over it
+  const words = tops(seatBottom + (((CUT - 2 + lead(LINE) - seatBottom) % LINE) + LINE) % LINE, LINE);
+  const full = card(25, LINE, PANEL_BOTTOM, 1, 0, words);
+  assert.ok(full.view.style.marginBottom, "the full stage had no line to end on, so the case shows nothing");
+  for (const S of [0.95, 0.87, 0.8]) {
+    const { view } = card(25, LINE, PANEL_BOTTOM, S, 0, words);
+    assert.ok(Math.abs(parseFloat(view.style.marginBottom) - parseFloat(full.view.style.marginBottom)) < 0.011,
+      `scale ${S} wrote ${view.style.marginBottom} where the full stage wrote ${full.view.style.marginBottom}`);
   }
 });
 
-test("a room under one line is left as the sheet has it, and a move within half a pixel is not made", () => {
-  assert.equal(card(3, LINE, null, 1, VIEW.bottom - VIEW.top - BAND - LINE + 1).view.style.marginBottom || "", "", "a room under a line was written on");
-  const exact = card(3, LINE, null, 1, VIEW.bottom - VIEW.top - BAND - 10 * LINE);
-  assert.equal(exact.view.style.marginBottom || "", "", "a room of whole lines was written on");
-  // a line whose box ends 0.3px over the cut, its letters clear of it
-  const near = card(25, LINE, null, 1, 0, tops(CUT - 0.3 - 20 * LINE, LINE).filter(t => t >= VIEW.top));
+test("a cut within half a pixel of a line's foot is left alone", () => {
+  // a line whose box ends 0.3px past the cut, its letters clear of it
+  const near = card(25, LINE, null, 1, 0, tops(CUT + 0.3 - 21 * LINE, LINE).filter(t => t >= VIEW.top));
   assert.equal(near.view.style.marginBottom || "", "", "a cut within half a pixel of a line's foot was moved");
 });
 
