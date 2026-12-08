@@ -88,7 +88,7 @@ DESK = {
 DESK_CARD = {
     "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies", "sends",
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
-              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "ws",
+              "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "noted", "ws",
               "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
               "writing", "state", "greenTs", "greenStop", "greenPaused", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
@@ -107,7 +107,7 @@ PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashe
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "sends", "ball", "docked",
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
-              "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "agentTs", "agent",
+              "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingViaFrom", "pendingStates", "notedTexts", "noted", "agentTs", "agent",
               "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "greenStop", "greenPaused", "magic",
               "testing", "pinnedTs", "queuePos", "asks", "replyRefs"},
     "swept": {"bg"},
@@ -429,6 +429,13 @@ class Fields(Board):
             # a card with an open question about another, which moves only with a save
             self.assertEqual((await self.agent("POST", "/reply", "box=m3&agent=opus",
                                                b"asks for:: [[Second card]]\nWhich one?"))[0], 200)
+            # a card whose turn read a message and posted nothing, which keeps it there as read (noted);
+            # answered once first, as a card made before the board recorded batches says unknown until then
+            self.assertEqual((await self.agent("POST", "/reply", "box=m1&agent=opus", b"An answer"))[0], 200)
+            self.assertEqual((await self.page("POST", "/send", "box=m1", b"Sure."))[0], 200)
+            status, got = await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
+            self.assertEqual((status, got.get("box")), (200, "m1"))
+            self.assertEqual((await self.agent("POST", "/release", "box=m1"))[0], 200)
             _, whole = await self.page("GET", "/state")
             _, first = await self.page("GET", "/state", "since=")
             await self.page("POST", "/title", "box=m1", b"A new title")

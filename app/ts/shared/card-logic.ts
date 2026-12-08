@@ -9037,15 +9037,22 @@ function newOpId(){
   if (crypto.randomUUID) return crypto.randomUUID();
   return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-// the panel's list, out of the board's reading of a card: what a note has
-// already taken toward the answer to come, which is read, then the queued
+// the panel's list, out of the board's reading of a card: what a turn that posted
+// nothing or a note has already taken toward the answer to come, which is read, then the queued
 // messages, each where it stands and, for one an agent sent for the reader,
 // by whom (pendingBy), for one sent with dictated words in it, how it came
 // (pendingVia) and where its dictation begins (pendingViaFrom), and the operation id it
 // was sent under (pendingOps), which keeps a page's own send in its bubble when the words
 // saved are not the words typed (sentGroups)
 function sentFrom(b: HostBox | null | undefined){
-  const noted = ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
+  // what a turn that posted nothing read stands as it stood while it was queued: its robot, its
+  // microphone and the cards it names come with it (noted, in the answered panel's shape); a reading
+  // without it has the words alone
+  const kept = b && Array.isArray(b.noted) ? b.noted : null;
+  const noted: SentItem[] = kept ? kept.map((m): SentItem => ({ text: m.text || "", stage: "read", ...(m.by === "agent" ? { by: m.by } : {}),
+    ...(m.via === "dictation" ? { via: m.via, ...(typeof m.viaFrom === "number" ? { viaFrom: m.viaFrom } : {}) } : {}),
+    ...(m.refs ? { refs: m.refs } : {}) }))
+    : ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
   const texts = (b && b.pendingTexts) || [], states = (b && b.pendingStates) || [];
   const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [], refs = (b && b.pendingRefs) || [];
   const via = (b && b.pendingVia) || [], viaFrom = (b && b.pendingViaFrom) || [];

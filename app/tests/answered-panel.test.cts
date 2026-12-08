@@ -3083,6 +3083,16 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   // an older board with no record leaves every stage blank
   assert.deepEqual(JSON.parse(JSON.stringify(context.sentFrom({ pendingTexts: ["Invented bare."] }))),
     [{ text: "Invented bare.", stage: "" }]);
+  // what a turn that posted nothing read keeps what its bubble wore while it was queued: the microphone and
+  // where the dictation begins, the robot of an agent's message, the cards it names
+  const refs = { "Invented card": "m9" };
+  assert.deepEqual(JSON.parse(JSON.stringify(context.sentFrom({ notedTexts: ["Invented spoken.", "Invented by agent."],
+    noted: [{ text: "Invented spoken.", ts: 1, via: "dictation", viaFrom: 0, refs },
+            { text: "Invented by agent.", ts: 2, by: "agent", agent: "invented-agent", agentShown: "Invented" }],
+    pendingTexts: [] }))), [
+    { text: "Invented spoken.", stage: "read", via: "dictation", viaFrom: 0, refs },
+    { text: "Invented by agent.", stage: "read", by: "agent" },
+  ]);
   // the pages draw from it on every reading, and a send lands as sent
   assert.match(DESKTOP, /el\.sentItems = sentFrom\(b\);\s*syncSent\(el, el\.sentItems\);/);
   assert.match(PHONE, /el\.sentItems = sentFrom\(b\);\s*drawSent\(el, b\.id\);/);

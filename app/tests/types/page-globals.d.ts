@@ -315,7 +315,6 @@ declare var splashLayout: any;
 declare var SPOT_REDIRECT: any;
 declare var spotLoaded: any;
 declare var spotSession: any;
-declare var stageScale: any;
 declare var startReporter: any;
 declare var startupDrew: any;
 declare var startupFrames: any;
