@@ -40,6 +40,8 @@ interface TrailTestRecord extends TrailTestReport {
 interface TrailTestElement {
   tagName: string;
   reply?: boolean;
+  isConnected?: boolean;
+  getClientRects?: () => unknown[];
 }
 // the magic box script loaded in a bare sandbox, and a box page as its frame runs it
 interface TrailTestSandbox {

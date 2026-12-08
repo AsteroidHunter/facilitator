@@ -44,11 +44,17 @@ function page() {
     addEventListener(type: string, f: (e: unknown) => void) { (docListeners[type] ||= []).push(f); },
   };
   let onBlur: ((n: Node) => void) | null = null;
+  // who the page said was letting go, as the input trail reads it at each blur
+  const reasons: string[] = [];
   const node = (name: string, tag: string): Node => ({
     name, tag, isConnected: true, isContentEditable: false, focused: [],
     matches(sel) { return sel.split(",").map(s => s.trim()).includes(tag); },
     focus(o) { this.focused.push(o || {}); document.activeElement = this; },
-    blur() { if (document.activeElement !== this) return; document.activeElement = body; onBlur?.(this); },
+    blur() {
+      reasons.push((ctx.letGoCaller as () => string)());
+      if (document.activeElement !== this) return;
+      document.activeElement = body; onBlur?.(this);
+    },
   });
   const ta = node("ta", "textarea"), send = node("send", "button"), clip = node("clip", "button"), sentLine = node("sent", "button");
   const footField = node("foot field", "textarea"), title = node("title", "span"), other = node("other card's box", "textarea");
@@ -67,7 +73,7 @@ function page() {
   // the box loses the caret: the focusout each card's row hears, with where it went
   const lose = (to: Node | null = null) => { document.activeElement = to || body; call("handBack", "m1", { target: ta, relatedTarget: to }); };
   return {
-    ta, send, clip, sentLine, footField, title, other, document, trail, call, lose,
+    ta, send, clip, sentLine, footField, title, other, document, trail, call, lose, reasons,
     at(ms: number) { now = ms; },
     get(name: string) { return vm.runInContext(name, ctx); },
     set(name: string, value: unknown) { ctx.__value = value; vm.runInContext(name + " = __value", ctx); },
@@ -158,13 +164,57 @@ test("the page's own letting go is never undone", () => {
   p.blurs();
   p.typing();
   p.call("sendPressed", "m1", "enter", p.ta);
-  p.at(500); p.call("letGo", p.ta);
+  p.at(500); p.call("letGo", p.ta, "holdRelease");
   assert.notEqual(p.document.activeElement, p.ta);
   assert.equal(p.ta.focused.length, 0);
   // while a blur the page did not mark is handed back
   p.typing();
   p.at(600); p.ta.blur();
   assert.equal(p.document.activeElement, p.ta);
+});
+
+test("the page's own letting go names the call that lets go while it does, and not after", () => {
+  const p = page();
+  p.typing();
+  p.call("letGo", p.ta, "dismissEditor");
+  assert.deepEqual(p.reasons, ["dismissEditor"]);
+  assert.equal(p.call("letGoCaller"), "");
+  p.typing();
+  p.call("letGo", p.ta, "unselectShown");
+  assert.deepEqual(p.reasons, ["dismissEditor", "unselectShown"]);
+  // the keyboard going down all the same is let go of under its own name
+  const q = page();
+  q.blurs(); q.typing();
+  q.call("sendPressed", "m1", "arrow", q.ta);
+  q.at(800); q.lose(null);
+  q.at(1500); q.call("backLost");
+  assert.deepEqual(q.reasons, ["backLost"]);
+  // a blur the page makes by itself, with no letting go, names nothing
+  q.typing(); q.ta.blur();
+  assert.equal(q.reasons.at(-1), "");
+});
+
+test("each of the page's own lettings go names itself, and the trail is told how to read the name and the card", () => {
+  const names = [...PHONE.matchAll(/\bletGo\((?!el, why\))[^;{}]*?, "([A-Za-z]+)"\)/g)].map(m => m[1]).sort();
+  assert.deepEqual(names, ["backLost", "dismissEditor", "escapeKey", "holdRelease", "menuEscapeKey", "unselectShown"]);
+  // every call of it, the definition apart, carries a name
+  assert.equal([...PHONE.matchAll(/\bletGo\(/g)].length, 1 + names.length);
+  assert.match(PHONE, /why: letGoCaller,/);
+  assert.match(PHONE, /card: trailCard,/);
+});
+
+test("the trail's word for a reply box's card: shown, browsed, off the screen or gone", () => {
+  const els: Record<string, { box: { contains(n: unknown): boolean } }> = {
+    m1: { box: { contains: (n: unknown) => n === "in m1" } }, m2: { box: { contains: (n: unknown) => n === "in m2" } } };
+  const ctx: Record<string, unknown> = vm.createContext({ els, shownId: "m1", browsing: false });
+  vm.runInContext(fn("trailCard"), ctx);
+  const word = (n: string) => (ctx.trailCard as (n: string) => string)(n);
+  assert.equal(word("in m1"), "shown");
+  assert.equal(word("in m2"), "off");
+  assert.equal(word("in a card taken down"), "gone");
+  vm.runInContext("browsing = true", ctx);
+  assert.equal(word("in m1"), "browsed");
+  assert.equal(word("in m2"), "off");
 });
 
 test("a box let go of again and again in one send is let go after three hand-backs", () => {
@@ -228,10 +278,10 @@ test("the hand-back hangs on each card's focusout, every send, the keyboard's cl
   assert.ok(send.indexOf("sendNoted(id, el);") > send.indexOf("if (!typed && !traySendable(el) && !speechHeard(id))"));
   assert.ok(send.indexOf("sendNoted(id, el);") < send.indexOf("const to = { box: id, ta: el.ta };"));
   assert.match(fn("keyboardClosed"), /backLost\(\);/);
-  assert.match(fn("dismissEditor"), /letGo\(at\);/);
-  assert.match(fn("unselectShown"), /letGo\(held\);/);
+  assert.match(fn("dismissEditor"), /letGo\(at, "dismissEditor"\);/);
+  assert.match(fn("unselectShown"), /letGo\(held, "unselectShown"\);/);
   assert.doesNotMatch(fn("dismissEditor") + fn("unselectShown"), /\.blur\(\)/);
-  assert.match(PHONE, /if \(document\.activeElement === held\.el\) letGo\(held\.el\);/);
+  assert.match(PHONE, /if \(document\.activeElement === held\.el\) letGo\(held\.el, "holdRelease"\);/);
   // the Enter that sends and the arrow's and row's presses open it
   assert.match(PHONE, /sendPressed\(b\.id, "enter", ta\);\n\s*const op = doSend\(b\.id, \{ advance: false \}\);/);
   assert.match(PHONE, /sendPressed\(b\.id, "arrow", ta\);/);

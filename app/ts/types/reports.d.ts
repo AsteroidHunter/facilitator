@@ -212,6 +212,10 @@ interface InputTrailHooks {
   part?: (el: HTMLElement) => string;
   // ms since the last send's press and since the last reading of the board was drawn, null for none
   since?: () => { send: number | null; reading: number | null };
+  // the card a reply box belongs to: "shown", "browsed", "off" or "gone"
+  card?: (el: Element) => string;
+  // the page's own call that is letting go of a field just now (a name), else ""
+  why?: () => string;
 }
 interface InputTrail {
   setEnabled(on: boolean): void;
@@ -228,7 +232,7 @@ type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrai
 interface TrailInput {
   e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string;
   h?: [number, number][]; time?: number; until?: number;
-  by?: string; fn?: string; vis?: number; win?: number; sm?: number; rm?: number; tm?: number; via?: string; md?: number; kb?: number;
+  by?: string; fn?: string; vis?: number; win?: number; on?: number; sh?: number; cd?: string; sm?: number; rm?: number; tm?: number; via?: string; md?: number; kb?: number;
 }
 type TrailEntry = TrailInput & { time: number };
 // a return to the app (card-report.js, inputTrail's appreturn): an element as its tag, id

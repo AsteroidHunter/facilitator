@@ -1284,7 +1284,7 @@ const PRESS_SEND_MS = 2000;     // a send this soon after a press of the arrow, 
 let keepCaret: { box: string; at: number; backs: number } | null = null;
 let sendPress: { box: string; via: string; at: number; held: Element | null; refused?: boolean } | null = null;
 let lastBack: { box: string; at: number; kb: boolean } | null = null;
-let letGoing: Element | null = null, handingBack = false;
+let letGoing: Element | null = null, letGoWhy = "", handingBack = false;
 let pageTouchAt = -1e9;
 let sendAt: number | null = null;      // the last send's press, or the send itself (the input trail's sm)
 let readingAt: number | null = null;   // when a reading of the board was last drawn (its rm)
@@ -1307,12 +1307,15 @@ function sendNoted(id: string, el: CardParts){
   trailPhone("send", press ? press.via : "other", press ? press.held : undefined, document.activeElement, press?.refused);
   if (ComposeFormat.focused(el.ta)) keepCaret = { box: id, at: now, backs: 0 };
 }
-// the page's own letting go of a field, which the hand-back leaves alone
-function letGo(el: Element | null){
+// the page's own letting go of a field, which the hand-back leaves alone. why names the
+// call that lets go, which the input trail reads for the blur's record (letGoCaller),
+// so a blur made through here says which of the page's calls made it and not "letGo"
+function letGo(el: Element | null, why: string){
   if (!el || typeof (el as HTMLElement).blur !== "function") return;
-  letGoing = el;
-  try { (el as HTMLElement).blur(); } finally { letGoing = null; }
+  letGoing = el; letGoWhy = why;
+  try { (el as HTMLElement).blur(); } finally { letGoing = null; letGoWhy = ""; }
 }
+function letGoCaller(){ return letGoWhy; }
 function handBack(id: string, e: FocusEvent){
   const el = els[id], keep = keepCaret;
   if (!el || !keep || keep.box !== id || handingBack) return;
@@ -1340,7 +1343,7 @@ function backLost(){
   const el = els[back.box];
   if (!el || !el.field.focused()) return;
   trailPhone("back", "lost", null, performance.now() - back.at);
-  letGo(el.field.focusEl());
+  letGo(el.field.focusEl(), "backLost");
 }
 // a finger on the page, a key that does something other than type, or the page put
 // away ends the hand-back; a press of the arrow or the row opens it again after this
@@ -2507,7 +2510,7 @@ function unselectShown(){
   if (browsing || !id || !els[id]) return;
   setBrowsing(true);
   const held = document.activeElement;
-  if (held && held !== document.body && els[id].box.contains(held)) letGo(held);
+  if (held && held !== document.body && els[id].box.contains(held)) letGo(held, "unselectShown");
 }
 // the reader is in this card's composer, by a tap, the caret landing there or
 // a key typed: the card on screen is selected if it was only browsed, and the
@@ -4056,7 +4059,7 @@ function dismissEditor(){
   const at = document.activeElement;
   if (!editing() || !at || typeof at.blur !== "function") return;
   const trace = tracePhone("begin", "phase", { action: "drawer", part: "blur" });
-  letGo(at);
+  letGo(at, "dismissEditor");
   endPhoneTrace(trace, { action: "drawer", part: "blur" });
 }
 // a run, begun by a tap or by the release of a drag. the settings' release runs
@@ -6456,6 +6459,13 @@ let dockBackAt = Infinity, dockBackTimer: number | null = null, keyboardSeen = f
 // full screen the readings have learned
 if (macHost) window.inputTrail = null;
 trailPhone("setEnabled", phoneDeveloperMode);
+// the card a reply box belongs to, in the trail's words: the card on screen and chosen
+// (shown), on screen and only browsed to (browsed), another card (off), or a box no built
+// card holds any more (gone)
+function trailCard(el: Element){
+  const id = Object.keys(els).find(k => els[k].box.contains(el));
+  return !id ? "gone" : id !== shownId ? "off" : browsing ? "browsed" : "shown";
+}
 trailPhone("configure", {
   reply: el => !!el.closest?.(".compose") && (el.matches("textarea") || el.isContentEditable),
   keyboard: () => {
@@ -6468,6 +6478,8 @@ trailPhone("configure", {
     const now = performance.now();
     return { send: sendAt === null ? null : now - sendAt, reading: readingAt === null ? null : now - readingAt };
   },
+  card: trailCard,
+  why: letGoCaller,
 });
 
 // Enter evidence stays in the existing private incident recorder. This reads
@@ -7353,7 +7365,7 @@ const phoneShortcutActions: ShortcutActions = {
   // which stays on screen browsed. a key something else answered first, or
   // one held down to repeat, is not this one
   escape(e){
-    if (phoneShortcutTyping(e.target)) letGo(e.target);
+    if (phoneShortcutTyping(e.target)) letGo(e.target, "escapeKey");
     else if (!e.defaultPrevented && !e.repeat && phoneResponseCard()) unselectShown();
   },
   // Enter selects the card on screen and puts the caret in its reply box. a
@@ -7514,7 +7526,7 @@ const menuShortcutActions: ShortcutActions = {
   },
   escape(e){
     e.preventDefault();
-    if (phoneShortcutTyping(e.target)){ letGo(e.target); return; }
+    if (phoneShortcutTyping(e.target)){ letGo(e.target, "menuEscapeKey"); return; }
     const out = menuOut();
     if (out) hideMenu(out);
   },
@@ -7805,7 +7817,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     if (held.el instanceof HTMLTextAreaElement) held.el.readOnly = held.was === "readonly";
     else if (held.was === null) held.el.removeAttribute("contenteditable");
     else held.el.setAttribute("contenteditable", held.was);
-    if (document.activeElement === held.el) letGo(held.el);
+    if (document.activeElement === held.el) letGo(held.el, "holdRelease");
   },
   recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
   shown: () => shownId,

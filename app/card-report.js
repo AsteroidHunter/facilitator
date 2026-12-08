@@ -1234,9 +1234,12 @@
   // of the page's own calls made it (by: page for a blur, focus for a focus,
   // sel for a move of the selection, none for no call of the page) and, for
   // one, the page function that called it (fn, a name in the page's code or
-  // its file and line); whether the page was on show (vis) and had the
-  // window's focus (win); and ms since the last send's press (sm), the last
-  // reading drawn (rm) and the last touch (tm). Such a blur, to nothing, the
+  // its file and line; a blur through the page's letting go names the call
+  // that let go); whether the page was on show (vis) and had the window's
+  // focus (win); whether the box was still on the page (on) and shown (sh,
+  // taking room and not hidden); the card it belongs to (cd: shown, browsed,
+  // off or gone); and ms since the last send's press (sm), the last reading
+  // drawn (rm) and the last touch (tm). Such a blur, to nothing, the
   // arrow or the row, and a hand-back send the trail soon after, with the
   // keyboard's readings in, so a busy minute does not push them out.
   // A place is reply (the reply box), send (its arrow), row (the bare row
@@ -1257,6 +1260,8 @@
     let pending = [], lost = 0, n = 0, timer = null, busy = false, refused = false, sends = [];
     let isReply = () => false, keyboard = () => 0, rowWhy = "", watch = null, era = 0;
     let partOf = () => "";
+    let cardOf = () => "";
+    let whyOf = () => "";
     let sinceOf = () => ({ send: null, reading: null });
     let inFrame = false;   // the keys went into a box page, which the window hears as its own blur
     let touchAt = null;   // the last touch on the page (performance.now)
@@ -1332,15 +1337,36 @@
       soonDue = true;
       timer = setTimeout(() => { timer = null; soonDue = false; send("period"); }, SOON);
     }
+    // the name the page gives a call of its own that is letting go of a field, in the
+    // words a function name has; "" for none
+    function namedBy() {
+      let name = "";
+      try { name = String(whyOf() || "").replace(/[^A-Za-z0-9_$]/g, "").slice(0, 48); } catch (_) {}
+      return /^[A-Za-z_$]/.test(name) ? name : "";
+    }
+    // whether a box takes room on the page and is not hidden
+    function shownBox(el) {
+      try {
+        if (!el.isConnected || el.getClientRects().length === 0) return false;
+        try { return getComputedStyle(el).visibility !== "hidden"; } catch (_) { return true; }
+      } catch (_) { return false; }
+    }
+    const CARDS = new Set(["shown", "browsed", "off", "gone"]);
     // a blur from the reply box: where the keys went and what made it (the comment above)
     function replyBlur(e) {
       const to = place(e.relatedTarget);
       const entry = { e: "blur", from: "reply", to, by: calling || "none" };
-      if (calling) { const fn = callerOf(); if (fn) entry.fn = fn; }
+      if (calling) { const fn = (calling === "page" && namedBy()) || callerOf(); if (fn) entry.fn = fn; }
       entry.vis = document.hidden ? 0 : 1;
       let win = false;
       try { win = document.hasFocus() === true; } catch (_) {}
       entry.win = win ? 1 : 0;
+      const box = e.target;
+      entry.on = box && box.isConnected ? 1 : 0;
+      entry.sh = box && shownBox(box) ? 1 : 0;
+      let card = "";
+      try { if (box) card = String(cardOf(box)); } catch (_) {}
+      if (CARDS.has(card)) entry.cd = card;
       let ago = { send: null, reading: null };
       try { ago = sinceOf() || ago; } catch (_) {}
       if (typeof ago.send === "number" && ago.send >= 0) entry.sm = cap(ago.send, 600000);
@@ -1671,6 +1697,8 @@
         if (typeof hooks?.keyboard === "function") keyboard = hooks.keyboard;
         if (typeof hooks?.part === "function") partOf = hooks.part;
         if (typeof hooks?.since === "function") sinceOf = hooks.since;
+        if (typeof hooks?.card === "function") cardOf = hooks.card;
+        if (typeof hooks?.why === "function") whyOf = hooks.why;
       }),
       closed: safely(closed),
       row: safely(row),

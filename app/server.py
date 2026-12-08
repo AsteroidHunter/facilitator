@@ -1940,8 +1940,9 @@ Endpoints:
                                showing with why, each send and how it was made,
                                the reply box taking the keys back just after a
                                send, and for a blur from that box where the keys
-                               went and which of the page's calls made it, at
-                               most 128 entries each at ms after its start, sent
+                               went, which of the page's calls made it and
+                               whether the box was still on the page and shown,
+                               at most 128 entries each at ms after its start, sent
                                at most once a minute on screen, soon after such
                                a blur, and once when the app is put away.
                                An appreturn (phone only, developer mode) is
@@ -3623,12 +3624,14 @@ def _line_report_valid(page: str, report: dict) -> bool:
 # buttons hiding and showing with why. A blur from the reply box also says
 # where the keys went, whether one of the page's own calls made it (by) and
 # which page function (fn: a name in its code, or @file:line), whether the
-# page was on show and had the window's focus, and ms since the last send's
-# press, reading drawn and touch. A send says how it was made and where the
-# keys were at its press and at the send; a hand-back, the reply box taking
-# the keys back just after a send, says where they had gone, or that the
-# keyboard went down all the same. Each entry is at ms after the batch's
-# start (the phone's clock, ms since 1970). Anything else refuses the batch
+# page was on show and had the window's focus, whether the box was still on
+# the page (on) and shown (sh) and its card's state (cd), and ms since the
+# last send's press, reading drawn and touch. A send says how it was made
+# and where the keys were at its press and at the send; a hand-back, the
+# reply box taking the keys back just after a send, says where they had
+# gone, or that the keyboard went down all the same. Each entry is at ms
+# after the batch's start (the phone's clock, ms since 1970). Anything else
+# refuses the batch
 TRAIL_FIELDS = ("kind", "v", "n", "start", "lost", "reason", "events")
 TRAIL_REASONS = ("period", "hidden", "pagehide")
 TRAIL_EVENTS = 128             # entries in one batch
@@ -3640,10 +3643,11 @@ TRAIL_MODS = ("ctrl", "alt", "shift", "meta")
 TRAIL_ROW_WHY = ("keyboard", "settle", "touch", "field")
 TRAIL_BY = ("page", "focus", "sel", "none")
 TRAIL_VIA = ("arrow", "row", "enter", "other")
+TRAIL_CARD = ("shown", "browsed", "off", "gone")
 TRAIL_FN = re.compile(r"(?:[A-Za-z_$][A-Za-z0-9_$]{0,47}|@[A-Za-z0-9_-]{1,24}:\d{1,7})")
 # each event's fields, those it must have and those it may have
 TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at", "e", "to"}, set()),
-               "blur": ({"at", "e", "from"}, {"to", "by", "fn", "vis", "win", "sm", "rm", "tm"}),
+               "blur": ({"at", "e", "from"}, {"to", "by", "fn", "vis", "win", "on", "sh", "cd", "sm", "rm", "tm"}),
                "app": ({"at", "e", "s"}, set()),
                "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"}),
                "send": ({"at", "e", "via", "to"}, {"from", "md"}), "back": ({"at", "e", "s", "ms"}, {"from", "kb"})}
@@ -3695,7 +3699,8 @@ def _trail_valid(page: str, report: dict) -> bool:
             if (("by" in entry and entry["by"] not in TRAIL_BY)
                     or ("fn" in entry and not (isinstance(entry["fn"], str) and TRAIL_FN.fullmatch(entry["fn"])))
                     or ("fn" in entry and entry.get("by") in (None, "none"))
-                    or any(k in entry and (type(entry[k]) is not int or entry[k] not in (0, 1)) for k in ("vis", "win"))
+                    or any(k in entry and (type(entry[k]) is not int or entry[k] not in (0, 1)) for k in ("vis", "win", "on", "sh"))
+                    or ("cd" in entry and entry["cd"] not in TRAIL_CARD)
                     or any(k in entry and not _incident_integer(entry[k], 0, TRAIL_SPAN) for k in ("sm", "rm", "tm"))):
                 return False
         elif kind == "send":

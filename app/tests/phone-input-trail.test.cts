@@ -23,12 +23,13 @@ const ROOT = path.resolve(__dirname, "..");
 const MINUTE = 60000;
 const WORDS = new Set(["letter", "digit", "enter", "backspace", "arrow", "escape", "other", "reply", "field", "frame",
   "body", "none", "key", "focus", "blur", "app", "kb", "row", "hide", "show", "held", "hidden", "shown",
-  "ctrl", "alt", "shift", "meta", "keyboard", "settle", "touch", "send", "back", "done", "lost", "page", "sel"]);
+  "ctrl", "alt", "shift", "meta", "keyboard", "settle", "touch", "send", "back", "done", "lost", "page", "sel",
+  "browsed", "off", "gone"]);
 
 // the phone page with its trail on, as m.html has it in developer mode
 function phone({ on = true } = {}) {
   let px = 0;
-  const reply = { tagName: "TEXTAREA", reply: true }, title = { tagName: "INPUT" }, frame = { tagName: "IFRAME" };
+  const reply = { tagName: "TEXTAREA", reply: true, isConnected: true, getClientRects: () => [{}] }, title = { tagName: "INPUT" }, frame = { tagName: "IFRAME" };
   const f = fixture("phone", { setup: c => {
     c.startReporter("phone", { phoneHistory: false });
     c.inputTrail.configure({ reply: (el: TrailTestElement) => el.reply === true, keyboard: () => px });
@@ -159,7 +160,7 @@ test("the window's focus going to a box page is the keys moving there, and its r
   await w.to(100); w.f.fire("focus", { target: w.win });
   await w.to(MINUTE + 100);
   assert.deepEqual(w.posts()[0].events.map(({ at, ...e }) => e), [
-    { e: "focus", to: "reply" }, { e: "blur", from: "reply", to: "none", by: "none", vis: 1, win: 0 }, { e: "focus", to: "frame" },
+    { e: "focus", to: "reply" }, { e: "blur", from: "reply", to: "none", by: "none", vis: 1, win: 0, on: 1, sh: 1 }, { e: "focus", to: "frame" },
     { e: "key", k: "letter", to: "frame" }, { e: "key", k: "letter", to: "frame", m: "ctrl+shift" },
     { e: "blur", from: "frame" }]);
   // a box page's word for a key is taken only as one of the fixed ones
@@ -388,7 +389,7 @@ function phoneWithCalls() {
     Selection.prototype.removeAllRanges = function () { __out(__reply); };
     Selection.prototype.addRange = function () {};
   `, Object.assign(c, { __out: out }));
-  const reply = vm.runInContext("Object.assign(Object.create(HTMLElement.prototype), { tagName: 'TEXTAREA', reply: true })", c);
+  const reply = vm.runInContext("Object.assign(Object.create(HTMLElement.prototype), { tagName: 'TEXTAREA', reply: true, isConnected: true, getClientRects: () => [{}] })", c);
   c.__reply = reply;
   (w.f.document as unknown as { hasFocus(): boolean }).hasFocus = () => true;
   w.trail.setEnabled(true);
@@ -397,7 +398,8 @@ function phoneWithCalls() {
 
 test("a blur from the reply box says where the keys went, which of the page's calls made it, the page's state and how long since the send, the reading and the last touch", async () => {
   const w = phoneWithCalls();
-  w.trail.configure({ part: (el: TrailTestElement & { part?: string }) => el.part || "", since: () => ({ send: 1200.4, reading: 30 }) });
+  w.trail.configure({ part: (el: TrailTestElement & { part?: string }) => el.part || "", since: () => ({ send: 1200.4, reading: 30 }),
+    card: () => "shown" });
   w.run("function letGoNow(el) { el.blur(); } function moveSelection() { new Selection().removeAllRanges(); }");
   w.focus(w.reply);
   await w.to(100); w.f.fireDocument("pointerdown", { isTrusted: true });
@@ -419,7 +421,7 @@ test("a blur from the reply box says where the keys went, which of the page's ca
   await w.to(4100);
   assert.equal(w.posts().length, 1);
   const blurs = w.posts()[0].events.filter(e => e.e === "blur").map(({ at, e, ...rest }) => rest);
-  const common = { vis: 1, win: 1, sm: 1200, rm: 30 };
+  const common = { vis: 1, win: 1, on: 1, sh: 1, cd: "shown", sm: 1200, rm: 30 };
   assert.deepEqual(blurs, [
     { from: "reply", to: "none", by: "page", fn: "letGoNow", ...common, tm: 500 },
     { from: "reply", to: "none", by: "sel", fn: "moveSelection", ...common, tm: 600 },
@@ -427,6 +429,56 @@ test("a blur from the reply box says where the keys went, which of the page's ca
     { from: "reply", to: "send", by: "none", ...common, tm: 800 },
     { from: "field" }]);
   assert.ok(w.posts()[0].events.some(e => e.e === "focus" && e.to === "send"));
+  onlyWords(w.posts()[0].events);
+});
+
+test("a blur from the reply box says whether the box was still on the page and shown, and the state of its card", async () => {
+  const w = phoneWithCalls();
+  const box = w.reply as unknown as TrailTestElement & { visibility?: string };
+  (w.f.context as unknown as { getComputedStyle: (el: TrailTestElement & { visibility?: string }) => { visibility: string } }).getComputedStyle =
+    el => ({ visibility: el.visibility || "visible" });
+  let card = "shown";
+  w.trail.configure({ card: () => { if (card === "throws") throw new Error("no card"); return card; } });
+  const lose = async (at: number) => {
+    w.focus(w.reply);
+    await w.to(at); w.f.document.activeElement = w.f.document.body; w.f.fireDocument("focusout", { target: w.reply, relatedTarget: null });
+  };
+  await lose(100);                                             // on the page, shown, the card on screen and chosen
+  box.getClientRects = () => []; card = "browsed"; await lose(200);   // taking no room (display none): the card only browsed
+  box.getClientRects = () => [{}]; box.visibility = "hidden"; card = "off"; await lose(300);   // hidden, the card not on screen
+  box.visibility = "visible"; box.isConnected = false; card = "gone"; await lose(400);   // taken off the page, its card gone
+  box.isConnected = true; card = "elsewhere"; await lose(500);   // a word that is none of the four is left out
+  card = "throws"; await lose(600);                            // a hook that fails leaves it out and the record still goes
+  await w.to(MINUTE + 100);
+  const blurs = w.posts()[0].events.filter(e => e.e === "blur").map(({ at, e, ...rest }) => rest);
+  assert.deepEqual(blurs.map(b => { const { from, to, by, vis, win, ...state } = b as Record<string, unknown>; return state; }), [
+    { on: 1, sh: 1, cd: "shown" }, { on: 1, sh: 0, cd: "browsed" }, { on: 1, sh: 0, cd: "off" },
+    { on: 0, sh: 0, cd: "gone" }, { on: 1, sh: 1 }, { on: 1, sh: 1 }]);
+  onlyWords(w.posts()[0].events);
+});
+
+test("a blur the page makes through its letting go says which of its calls let go, and any other blur still says the function that made it", async () => {
+  const w = phoneWithCalls();
+  let caller = "";
+  w.trail.configure({ why: () => caller });
+  w.run(`function letGo(el, why) { try { __named(why); el.blur(); } finally { __named(""); } }
+         function dismissEditor() { letGo(__reply, "dismissEditor"); }
+         function letGoNow(el) { el.blur(); }`);
+  (w.f.context as unknown as { __named: (name: string) => void }).__named = (name: string) => { caller = name; };
+  w.focus(w.reply);
+  await w.to(100); w.run("dismissEditor()");
+  w.focus(w.reply);
+  await w.to(200); w.run('letGo(__reply, "menuEscapeKey")');
+  w.focus(w.reply);
+  await w.to(300); w.run('letGo(__reply, "not a name!")');   // cleaned to the words a name has
+  w.focus(w.reply);
+  await w.to(400); w.run('letGo(__reply, "9lives")');        // not a name: the stack's own answer stands
+  w.focus(w.reply);
+  await w.to(500); w.run("letGoNow(__reply)");               // a blur no letting go made
+  await w.to(MINUTE + 100);
+  const blurs = w.posts()[0].events.filter(e => e.e === "blur").map(({ at, e, ...rest }) => rest);
+  assert.deepEqual(blurs.map(b => [(b as Record<string, unknown>).by, (b as Record<string, unknown>).fn]), [
+    ["page", "dismissEditor"], ["page", "menuEscapeKey"], ["page", "notaname"], ["page", "letGo"], ["page", "letGoNow"]]);
   onlyWords(w.posts()[0].events);
 });
 
@@ -458,7 +510,8 @@ test("a send and the reply box taking the keys back are kept as fixed words and 
 
 test("the server takes a send, a hand-back and a reply blur's detail, and refuses any other word, field or shape of them", async () => {
   const w = phone();
-  w.trail.configure({ part: (el: TrailTestElement & { part?: string }) => el.part || "", since: () => ({ send: 300, reading: 20 }) });
+  w.trail.configure({ part: (el: TrailTestElement & { part?: string }) => el.part || "", since: () => ({ send: 300, reading: 20 }),
+    card: () => "browsed" });
   const arrow = { tagName: "BUTTON", part: "send" };
   w.focus(w.reply);
   await w.to(100); w.f.fireDocument("pointerdown", { isTrusted: true });
@@ -486,6 +539,7 @@ kinds = [e["e"] for e in r["events"]]
 assert {"send", "back", "blur"} <= set(kinds), kinds
 blur = next(e for e in r["events"] if e["e"] == "blur")
 assert blur["from"] == "reply" and blur["to"] == "send" and blur["by"] == "none" and blur["sm"] == 300, blur
+assert (blur["on"], blur["sh"], blur["cd"]) == (1, 1, "browsed"), blur
 assert any(e["e"] == "focus" and e["to"] == "send" for e in r["events"]), r["events"]
 post = lambda b: s._post_clientlog(s.Query(), json.dumps(b).encode())
 assert post(batch) == (200, {"ok": True, "written": 1, "dropped": 0})
@@ -511,6 +565,8 @@ refused = [
     edit(reply_blur, lambda e: e.update(by="page", fn="@m:12345678")), edit(reply_blur, lambda e: e.update(vis=2)),
     edit(reply_blur, lambda e: e.update(win=True)), edit(reply_blur, lambda e: e.update(sm=-1)),
     edit(reply_blur, lambda e: e.update(rm=1.5)), edit(reply_blur, lambda e: e.update(tm=600001)),
+    edit(reply_blur, lambda e: e.update(on=2)), edit(reply_blur, lambda e: e.update(on=True)), edit(reply_blur, lambda e: e.update(sh=-1)),
+    edit(reply_blur, lambda e: e.update(sh="1")), edit(reply_blur, lambda e: e.update(cd="front")), edit(reply_blur, lambda e: e.update(cd=1)),
     edit(reply_blur, lambda e: e.update(to="anywhere")), edit(reply_blur, lambda e: e.update(text="words")),
     # the detail is the reply box's alone
     edit(reply_blur, lambda e: e.update(**{"from": "field"})),
@@ -521,7 +577,9 @@ for bad in refused:
 taken = [
     edit(reply_blur, lambda e: e.update(by="page", fn="letGo")), edit(reply_blur, lambda e: e.update(by="sel", fn="@card-logic:12553")),
     edit(reply_blur, lambda e: e.update(by="focus", fn="$x_1")), edit(send, lambda e: e.pop("md")), edit(send, lambda e: e.pop("from")),
-    edit(done, lambda e: e.pop("kb")), edit(reply_blur, lambda e: [e.pop(k) for k in ("to", "by", "vis", "win", "sm", "rm", "tm")]),
+    edit(done, lambda e: e.pop("kb")), edit(reply_blur, lambda e: [e.pop(k) for k in ("to", "by", "vis", "win", "on", "sh", "cd", "sm", "rm", "tm")]),
+    *[edit(reply_blur, lambda e, cd=cd: e.update(cd=cd)) for cd in ("shown", "browsed", "off", "gone")],
+    edit(reply_blur, lambda e: e.update(on=0, sh=0)),
 ]
 for good in taken:
     assert s._trail_valid("phone", good), good
