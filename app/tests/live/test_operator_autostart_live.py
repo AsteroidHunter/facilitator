@@ -140,7 +140,8 @@ class AutostartLive(unittest.TestCase):
         asked = time.monotonic()
         board.say(card, "Remember this word for later: %s. Reply with only this word and nothing else: %s"
                   % (word, word))
-        # the install, when the first start needs one, has no time limit of its own; this waits for it as long as the alarm allows
+        # the install, when the first start needs one, has no time limit of its own; this waits for it for
+        # 60 seconds plus agents.INSTALL_SECONDS (11 minutes), so on a slower line it fails here, before the alarm
         self.assertTrue(until(lambda: lane in first[0].running(), 60 + agents.INSTALL_SECONDS),
                         "no agent started; the operator's log: %s" % notes)
         print("\nthe card started the agent in %.1f s (its program installed first when it was not)"
