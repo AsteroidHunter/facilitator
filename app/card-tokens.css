@@ -1117,6 +1117,17 @@
    keeps its own move */
 .pendwrap > .sentwrap > .answered{transition:--answ-fill var(--answ-move) var(--gentle)}
 .pendwrap > .sentwrap > .answered.motion{transition:transform var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle)}
+/* but the agent's sign coming in under the newest bubble, and going: in a seat that scrolls that bubble takes its
+   room back when the sign comes under it and gives it up once the sign has gone, and that is eased with the sign's
+   own row (.sentsign), so the bubbles rise and fall with it. at once, every bubble jumped 16px up in the frame the
+   sign was put in and 17px down in the frame it was taken out. the bubble the sign has just left keeps the ease
+   while its room goes (signgone, card-logic.js: signGone) */
+.pendwrap > .sentwrap > .answered:is(:has(+ .sentsign), .signgone){
+  transition:margin-bottom var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle);
+}
+.pendwrap > .sentwrap > .answered.motion:is(:has(+ .sentsign), .signgone){
+  transition:transform var(--answ-move) var(--gentle), margin-bottom var(--answ-move) var(--gentle), --answ-fill var(--answ-move) var(--gentle);
+}
 .pendwrap > .sentwrap.scrolls, body.focus .box.sel .pendwrap > .sentwrap.scrolls{
   padding-bottom:calc(var(--sp-s) + var(--seat-tail, 0px));
 }

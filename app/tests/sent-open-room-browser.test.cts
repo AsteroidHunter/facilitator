@@ -808,3 +808,94 @@ test("on the phone with the keyboard up a long message sent under a short one mo
     await longSendHolds(run);
   } finally { await run.tab.page.close(); }
 });
+
+// the agent's sign under the newest bubble with the keyboard up. in a seat that scrolls the last bubble's room under
+// it is the seat's padding, so the bubble takes its room back when the sign comes in under it and gives it up again
+// once the sign has gone. taken at once, every bubble jumped 16px up in the frame the sign was put in and 17px down
+// in the frame it was taken out; the room comes and goes on the sign's own run, so the bubbles rise and fall with its
+// row. every frame is read in the page itself: the head of the newest bubble, how many stand, whether the sign is in
+// the seat and whether the seat scrolls
+type SignFrame = { t: number; head: number; count: number; sign: boolean; scrolls: boolean };
+function signFrames(page: any, id: string, ms: number) {
+  return page.evaluate((cardId: string, span: number) => {
+    const w = window as any, seat = document.querySelector(`#box-${cardId} .sentwrap`) as HTMLElement;
+    const t0 = performance.now();
+    w.__signs = [];
+    const tick = () => {
+      const bubbles = [...seat.children].filter(n => n.classList.contains("answered"));
+      w.__signs.push({ t: Math.round(performance.now() - t0), count: bubbles.length,
+        head: bubbles.length ? bubbles[bubbles.length - 1].getBoundingClientRect().top : 0,
+        sign: !!seat.querySelector(":scope > .sentsign"), scrolls: seat.classList.contains("scrolls") });
+      if (performance.now() - t0 < span) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, id, ms);
+}
+// the frame the sign comes into the seat (or leaves it) moves the newest bubble a few pixels at most, and from there
+// the bubbles go one way, up as it comes and down as it goes, by about the sign's row, a few pixels a frame
+function signMoves(frames: SignFrame[], coming: boolean) {
+  const did = coming ? "came" : "went";
+  const at = frames.findIndex((f, i) => i > 0 && f.sign === coming && frames[i - 1].sign !== coming);
+  const show = (from: number) => JSON.stringify(frames.slice(Math.max(0, from - 3), from + 30).map(f =>
+    [f.t, Math.round(f.head * 10) / 10, f.count, f.sign ? 1 : 0, f.scrolls ? 1 : 0]));
+  assert.ok(at > 0, `the sign never ${did}: ` + show(frames.length - 3));
+  assert.ok(frames[at - 1].scrolls && frames[at].count === frames[at - 1].count, `the seat did not scroll as the sign ${did}: ` + show(at));
+  const jump = frames[at].head - frames[at - 1].head;
+  assert.ok(Math.abs(jump) <= 6, `the newest bubble jumped ${jump.toFixed(1)}px in the frame the sign ${did}: ` + show(at));
+  // the run, from the last frame the bubbles stood as they were to the end, while as many bubbles stand
+  let first = at - 1;
+  if (!coming) while (first > 0 && frames[first - 1].count === frames[at].count) first--;
+  const run = frames.slice(first).filter(f => f.count === frames[at].count);
+  let step = 0;
+  for (let i = 1; i < run.length; i++) {
+    const d = run[i].head - run[i - 1].head;
+    assert.ok(coming ? d <= .5 : d >= -.5, `the newest bubble went back ${Math.abs(d).toFixed(1)}px as the sign ${did}: ` + show(at));
+    if (run[i].t - run[i - 1].t <= 25) step = Math.max(step, Math.abs(d));
+  }
+  const moved = Math.abs(run[run.length - 1].head - run[0].head);
+  assert.ok(moved > 25, `the bubbles moved ${moved.toFixed(1)}px as the sign ${did}: ` + show(at));
+  assert.ok(step <= 8, `the newest bubble moved ${step.toFixed(1)}px in one frame as the sign ${did}: ` + show(at));
+}
+
+// a message the agent has read and one delivered after it, a long draft in the typing row so the seat still scrolls
+// once the read one has gone back with the lane letting the card go
+test("on the phone with the keyboard up the agent's sign comes in under the newest message and goes again with no bubble jumping", async () => {
+  const { id, ack } = await twoWaiting();
+  const tab = await open(`/m?box=${id}`, PHONE, { fakeViewport: true, quiet: true });
+  let writing = true;
+  let words: Promise<void> | null = null;
+  try {
+    await pickPhoneCard(tab.page, id);
+    await waitSeat(tab.page, id);
+    await tab.page.evaluate((cardId: string) => {
+      (document.querySelector(`#box-${cardId} .compose textarea`) as HTMLElement).focus();
+      (window as any).__keyboard.set(377);
+    }, id);
+    await settle(1500);
+    await tab.page.keyboard.type(LONG_SEND);
+    await until(tab.page, (cardId: string) => !!document.querySelector(`#box-${cardId} .sentwrap.scrolls`),
+      "the seat to scroll with the keyboard up", 15000, id);
+    await settle(1500);
+    // the agent starts writing
+    await signFrames(tab.page, id, 2000);
+    await settle(150);
+    words = (async () => {
+      while (writing) { await call("agent", "POST", `/agent-typing?box=${id}&claim=${ack}`); await settle(700); }
+    })();
+    await settle(2300);
+    signMoves(await tab.page.evaluate(() => (window as any).__signs), true);
+    // its words stop, and the lane lets the card go with nothing posted
+    writing = false;
+    await words;
+    await settle(2500);
+    await signFrames(tab.page, id, 2000);
+    await settle(150);
+    assert.equal((await call("agent", "POST", `/release?box=${id}&claim=${ack}`)).status, 200);
+    await settle(2300);
+    signMoves(await tab.page.evaluate(() => (window as any).__signs), false);
+  } finally {
+    writing = false;
+    if (words) await words;
+    await tab.page.close();
+  }
+});
