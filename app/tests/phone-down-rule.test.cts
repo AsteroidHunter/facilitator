@@ -106,6 +106,8 @@ function phone(script: Step[], { drawn = false, session = "" } = {}){
     window: win,
     fetch: (...args: [string, { signal?: AbortSignal }?]) => (win.fetch as (...a: unknown[]) => Promise<Response>)(...args),
     phoneDeveloperMode: false,
+    // when a reading was last drawn, which the input trail reads (phone-keyboard-stays.test.cts)
+    performance: { now: () => 0 },
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: (state: unknown) => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},

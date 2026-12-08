@@ -33,6 +33,10 @@ own application, every file it writes moved into a temporary folder.
             the one on the writer's own machine; links within this Mac,
             within one server's project and by id from the Mac are as they
             were
+  brackets  a title with square brackets in it (facilitator-build[bot]) is read
+            as any title is, by the board and by the pages, when its brackets
+            come in pairs; a reply kept before that was read gets its ref
+            when it is read back
 
     python3 -m unittest tests/test_checked_links.py
 """
@@ -842,6 +846,99 @@ class Labels(Base):
     def test_a_title_with_no_bar_reads_exactly_as_it_did(self):
         self.assertEqual(S._card_ref_scan("[[A b]] [[ C d ]] continues:: [[E f]]", 20),
                          (["A b", " C d ", "E f"], {"E f": "continues"}, set(), set()))
+
+
+class Brackets(Base):
+    """A title with square brackets in it, as the card facilitator-build[bot] has: its brackets come
+    in pairs (a [ and the ] after it, none inside another, none followed by "("), and then it is
+    read between [[ and ]] as any title is. The pages read it by the same rule (card-markdown.ts)."""
+
+    def add(self, title):
+        """A card with this title, made as an agent makes one; its id."""
+        status, made = self.agent("POST", "/create", "project=facilitator", title)
+        self.assertEqual(status, 200, made)
+        return made["id"]
+
+    def test_a_title_with_pairs_of_brackets_is_read_where_the_board_read_nothing(self):
+        for words, title in (("2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet.", "facilitator-build[bot]"),
+                             ("[[[WIP] draft]]", "[WIP] draft"), ("[[A [b] c [d]]]", "A [b] c [d]"),
+                             ("[[facilitator-build[bot]|the bot]]", "facilitator-build[bot]"),
+                             ("[[Plan|the [x] plan]]", "Plan"), ("[[A b|words [x]]]", "A b"), ("**[[a[b]]]**", "a[b]"),
+                             ("| x |\n| - |\n| [[a[b]]] |", "a[b]"), ("> [[a[b]]]", "a[b]"), ("- [[a[b]]]", "a[b]")):
+            self.assertEqual(S._card_ref_titles(words), [title], words)
+
+    def test_the_forms_and_new_read_such_a_title(self):
+        self.assertEqual(S._card_ref_scan("continues:: [[a[b]]] split from:: [[c [d]]] new:: [[e[f]]] asks for:: [[g[h]|x]]", 20),
+                         (["a[b]", "c [d]", "e[f]", "g[h]"], {"a[b]": "continues", "c [d]": "split"}, {"e[f]"}, {"g[h]"}))
+        self.assertEqual(S._card_ref_new("Later: new:: [[Fix [bot] sign-in]]"), {"Fix [bot] sign-in"})
+
+    def test_brackets_that_do_not_pair_up_or_are_a_links_own_are_no_title(self):
+        for words in ("[[Garden [plan]]", "[[a ]b]]", "[[a [b [c] d]]]", "[[a [b](http://e.com)]]", "[[a [b]]", "[[a\n[b]]]"):
+            self.assertEqual(S._card_ref_titles(words), [], words)
+
+    def test_code_a_backslash_and_a_fence_still_hide_it(self):
+        for words in ("`[[a[b]]]`", "\\[[a[b]]]", "```\n[[a[b]]]\n```", "    [[a[b]]]"):
+            self.assertEqual(S._card_ref_scan(words, 20), ([], {}, set(), set()), words)
+
+    def test_every_title_with_no_bracket_reads_as_it_did(self):
+        self.assertEqual(S._card_ref_titles("[see [[A b]]] [[A b]]] [[C d]] and [[a [[E f]] c]]"), ["A b", "C d", "E f"])
+        self.assertEqual(S._card_ref_titles("[[A b|words]] and [[C d|more]] and [[A b | x]]"), ["A b", "C d"])
+
+    def test_triple_brackets_stay_the_link_with_a_bracket_each_side_unless_a_card_has_the_title(self):
+        self.assertEqual(S._card_ref_titles("[[[Mic check]]]"), ["Mic check"])
+        self.assertEqual(S._card_ref_scan("continues:: [[[Mic check]]]", 20), (["Mic check"], {}, set(), set()),
+                         "read as it always was: a link with no kind")
+        card = self.add("[Mic check]")
+        self.assertEqual(S._card_ref_titles("[[[Mic check]]]"), ["[Mic check]"])
+        self.assertEqual(S._card_ref_scan("continues:: [[[Mic check]]]", 20),
+                         (["[Mic check]"], {"[Mic check]": "continues"}, set(), set()))
+        self.assertEqual(S._card_ref_titles("[[[Mic check] draft]]"), ["[Mic check] draft"], "no other reading to choose from")
+
+    def test_a_reply_links_the_card_whose_title_has_brackets(self):
+        card = self.add("facilitator-build[bot]")
+        words = "2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet."
+        self.assertEqual(self.kept(words), {"facilitator-build[bot]": card})
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], [card])
+        self.assertEqual(S._box("m101")["reply_full"] if "reply_full" in S._box("m101") else S._box("m101")["reply"], words,
+                         "the words are kept as typed")
+        self.assertEqual(S._card_refs_reading(S._box("m101"))["replyRefs"], {"facilitator-build[bot]": card})
+
+    def test_a_title_with_brackets_is_checked_as_any_title_is(self):
+        card = self.add("facilitator-build[bot]")
+        self.assertEqual(self.refused("See [[facilitator-build[bt]]]."),
+                         "[[facilitator-build[bt]]] names no card; close: [[facilitator-build[bot]]]. Fix it, or " + HINT)
+
+    def test_a_title_no_card_has_waits_and_connects_when_a_card_has_it(self):
+        status, said = self.page("POST", "/send", "box=m101", "Later [[Quarterly [review]]]")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(list(S._box("m101")["waiting"]), ["Quarterly [review]"])
+        self.assertEqual(self.agent("POST", "/create", "project=facilitator", "Quarterly [review]")[0], 200)
+        made = next(b for b in S._state["boxes"] if b["title"] == "Quarterly [review]")
+        self.assertEqual([l["to"] for l in S._card_links(S._box("m101"))], [made["id"]])
+
+    def test_a_reply_kept_before_such_titles_were_read_gets_its_ref_when_read_back(self):
+        card = self.add("facilitator-build[bot]")
+        words = "2. Builds, [[facilitator-build[bot]]]: the account isn't set up yet. And [[Mic check]]."
+        kept = {"Mic check": "m102"}      # what was kept then: no ref for the title with brackets
+        for field, record in (("refs", {"text": words, "refs": kept}),
+                              ("reply_refs", {"reply_full": words, "reply_refs": kept}),
+                              ("reply_refs", {"reply": words, "reply_refs": kept})):
+            self.assertEqual(S._refs_out(record, field, "facilitator"), {"Mic check": "m102", "facilitator-build[bot]": card})
+        with S._lock:
+            S._box("m101").update({"reply_full": words, "reply_refs": kept})
+            self.assertEqual(S._card_refs_reading(S._box("m101"))["replyRefs"],
+                             {"Mic check": "m102", "facilitator-build[bot]": card})
+        many = {"T%d" % i: "m1" for i in range(19)}     # as many as the real reply held
+        self.assertEqual(S._refs_out({"reply_full": words, "reply_refs": many}, "reply_refs", "facilitator")["facilitator-build[bot]"], card)
+
+    def test_a_title_with_brackets_no_card_has_reads_back_waiting(self):
+        read = S._refs_out({"text": "See [[Nothing [yet]]]", "refs": {}}, "refs", "facilitator")
+        self.assertEqual(read, {"Nothing [yet]": ""})
+
+    def test_a_record_with_no_pair_of_brackets_in_a_title_is_not_read_again(self):
+        record = {"text": "[[Old title 0]] [[Mic check]] [[1]]", "refs": {"Old title 0": "m300"}}
+        with mock.patch.object(S, "_card_ref_titles", side_effect=AssertionError("read again")):
+            self.assertEqual(S._refs_out(record, "refs", "facilitator"), {"Old title 0": "m300"})
 
 
 def tearDownModule():

@@ -34,12 +34,15 @@ A provider is one entry in PROVIDERS, with
                     a provider's list is the only place its models are named:
                     the routes, the Mac page and the phone's drawer all read it
                     (GET /speech), and model_of gives the one a session runs
-  open(source, model)
+  open(source, model[, languages])
                     a Stream, its connection already being made, on the model
                     (a value of models, never anything else). source(provider
                     name) is awaited for the session's token, as (token, None)
                     or (None, kind): the Stream asks it first, then opens the
-                    socket with the token in its address and no key anywhere
+                    socket with the token in its address and no key anywhere.
+                    languages, handed only when the device said some (the
+                    languages, below), are the ones the provider is told to
+                    expect, as a hint that never stops another language
 
 A Stream takes audio (send) from the moment it is made, holding what comes
 before its connection is open; it is told when no more is coming (finish, its
@@ -59,6 +62,20 @@ else).
 Adding a provider is one adapter class here with its models and open, its
 token call in the app (desktop/electron/ts/pure/speech-mint.ts), its stand-in
 in the tests, and one row in PROVIDERS.
+
+The languages: every provider here hears many languages and, told none,
+guesses the language of each phrase, so a short phrase can come back in a
+language nobody spoke (English heard as Hebrew, Dec 7). The page's own request
+says the languages its device is set to, most preferred first (the
+Accept-Language every browser and the app send by themselves), and the board
+hands those the provider takes to it as a hint (languages_of): AssemblyAI is
+told them in its contextual prompt, Cartesia's ink-preview in its language
+hints. Both providers document these as a bias that keeps every other
+language: a person may still dictate in any language the provider hears. A
+device language the provider does not take is not sent, and no languages at
+all is the session as before. Chinese set for Hong Kong or Macau is hinted as
+Cantonese (yue), which both providers list apart from Mandarin (zh); no other
+region of a device's language is read.
 """
 
 from __future__ import annotations
@@ -121,6 +138,71 @@ def model_of(provider, saved) -> str | None:
         if value == saved:
             return value
     return default_model(provider)
+
+
+LANGUAGES_MOST = 6                  # languages a session is hinted at most: Cartesia's own limit on hints
+LANGUAGE_TAG = re.compile(r"([A-Za-z]{2,3})((?:[-_][A-Za-z0-9]{1,8})*)", re.ASCII)
+# a device's older or other codes for a language the providers name otherwise: Hebrew's old code, Norwegian
+# Bokmal (the providers' Norwegian) and Filipino (Cartesia's Tagalog)
+LANGUAGE_ALIASES = {"iw": "he", "nb": "no", "fil": "tl"}
+# Chinese set for Hong Kong or Macau (zh-HK, zh-MO, zh-Hant-HK, which iPhones, browsers and the app send for
+# Traditional Chinese there) is spoken as Cantonese, which both providers list as its own language (yue), and
+# not as Mandarin (zh), which is what the bare code means to them
+CANTONESE_REGIONS = frozenset(("hk", "mo"))
+
+
+def _region_of(subtags: str) -> str:
+    """The region a language tag names, lower case ("hk" for the "-Hant-HK" of zh-Hant-HK), or "" for none: its
+    first two-letter subtag, before any single-letter one that starts an extension or private use."""
+    for subtag in re.split(r"[-_]", subtags)[1:]:
+        if len(subtag) == 1:
+            break
+        if len(subtag) == 2 and subtag.isalpha():
+            return subtag.lower()
+    return ""
+
+
+def languages_of(header) -> tuple[str, ...]:
+    """The languages a page's device is set to, from its request's
+    Accept-Language: base codes in lower case (en for en-US), most preferred
+    first, each once, at most LANGUAGES_MOST. Chinese set for Hong Kong or
+    Macau is yue (Cantonese), and a bare Chinese beside it (zh, zh-Hant: the
+    base a browser adds after a regional tag) is left out, so a device there
+    is not taken for Mandarin; a Chinese set for any other place stays zh. A
+    range with q=0 (not wanted), *, and anything not shaped as a language is
+    left out; () for none."""
+    if not isinstance(header, str):
+        return ()
+    weighed, bare, cantonese = [], [], False
+    for place, part in enumerate(header.split(",")[:32]):
+        tag, _, params = part.partition(";")
+        shaped = LANGUAGE_TAG.fullmatch(tag.strip())
+        if not shaped:
+            continue
+        weight = 1.0
+        for param in params.split(";"):
+            name, _, value = param.partition("=")
+            if name.strip().lower() == "q":
+                try:
+                    weight = float(value)
+                except ValueError:
+                    weight = 0.0
+        if not 0 < weight <= 1:
+            continue
+        code = shaped.group(1).lower()
+        region = _region_of(shaped.group(0))
+        if code == "zh" and region in CANTONESE_REGIONS:
+            code, cantonese = "yue", True
+        elif code == "zh" and not region:
+            bare.append(len(weighed))
+        weighed.append((-weight, place, LANGUAGE_ALIASES.get(code, code)))
+    if cantonese:       # the bare Chinese a browser adds after zh-HK is the same setting, not a Mandarin one
+        weighed = [entry for at, entry in enumerate(weighed) if at not in bare]
+    found: list[str] = []
+    for _, _, code in sorted(weighed):
+        if code not in found:
+            found.append(code)
+    return tuple(found[:LANGUAGES_MOST])
 
 
 class Stream:
@@ -300,6 +382,19 @@ CARTESIA_VERSION = "2026-08-14"
 # whole. Cartesia allows 640 to 11200 and defaults to 5600. A release does
 # not wait out the pause: the close command flushes the phrase being heard.
 CARTESIA_TURN_END_MS = 2000
+# The languages (https://docs.cartesia.ai/use-the-api/stt/languages.md): both models
+# detect the language by themselves. ink-preview takes language_hint, once per
+# language, up to 6, base codes from its list of 44: "Language hints bias the
+# model toward the languages you expect. The model can still transcribe other
+# languages", and "Hints don't limit detection to the hinted languages". A code
+# off the list closes the connection, so only listed ones are sent. ink-2 (English,
+# French, Hindi, Japanese and Spanish) takes no hint and answers one with an
+# error, so it is sent none.
+CARTESIA_HINT_MODELS = ("ink-preview",)
+CARTESIA_HINT_LANGUAGES = frozenset((
+    "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fi", "fr", "gu", "he", "hi", "hu",
+    "id", "it", "ja", "ka", "kn", "ko", "ml", "mr", "ms", "nl", "no", "or", "pa", "pl", "pt",
+    "ro", "ru", "sk", "sv", "ta", "te", "th", "tl", "tr", "uk", "ur", "vi", "yue", "zh"))
 
 
 def _kind(status: int | None, code: str | None) -> str:
@@ -343,29 +438,35 @@ class Cartesia:
     def base() -> str:
         return (os.environ.get("FACILITATOR_SPEECH_CARTESIA_URL") or CARTESIA_URL).rstrip("/")
 
-    def socket_url(self, model: str | None = None, token: str | None = None) -> str:
+    def socket_url(self, model: str | None = None, token: str | None = None, languages=()) -> str:
         """The socket's address on a model, with the session's token in its
-        query when one is given (never logged: only the connect step has it)."""
+        query when one is given (never logged: only the connect step has it),
+        and on ink-preview a language_hint for each of the device's languages
+        it lists."""
         base = self.base()
         scheme, _, rest = base.partition("://")
+        model = model_of(self, model)
+        hints = [code for code in languages if code in CARTESIA_HINT_LANGUAGES] if model in CARTESIA_HINT_MODELS else []
         return (("wss" if scheme == "https" else "ws") + "://" + rest + "/stt/turns/websocket"
-                + f"?model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
+                + f"?model={model}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
                 + f"&cartesia_version={CARTESIA_VERSION}&turn_end_timeout_ms={CARTESIA_TURN_END_MS}"
+                + "".join(f"&language_hint={code}" for code in hints[:LANGUAGES_MOST])
                 + (f"&access_token={urllib.parse.quote(token, safe='')}" if token else ""))
 
-    def open(self, source, model: str | None = None) -> Stream:
+    def open(self, source, model: str | None = None, languages=()) -> Stream:
         stream = Stream()
-        stream._task = asyncio.ensure_future(self._run(stream, source, model))
+        stream._task = asyncio.ensure_future(self._run(stream, source, model, tuple(languages)))
         return stream
 
-    async def _run(self, stream: Stream, source, model: str | None = None) -> None:
+    async def _run(self, stream: Stream, source, model: str | None = None, languages=()) -> None:
         connection = None
         try:
             token = await _token(stream, source, self.name)
             if token is None:
                 return
             try:
-                connection = await ws_client.connect(self.socket_url(model, token), (), timeout=CONNECT_TIMEOUT)
+                connection = await ws_client.connect(self.socket_url(model, token, languages), (),
+                                                     timeout=CONNECT_TIMEOUT)
             except ws_client.Refused as refused:
                 stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status,
                              code=_error_code(refused.body))
@@ -513,6 +614,40 @@ ASSEMBLYAI_CHUNK = AUDIO_RATE * 2 // 10         # bytes in 100 ms of audio
 ASSEMBLYAI_CHUNK_LEAST = AUDIO_RATE * 2 // 20   # bytes in 50 ms: the shortest last piece sent
 ASSEMBLYAI_FORCE = '{"type": "ForceEndpoint"}'
 ASSEMBLYAI_TERMINATE = '{"type": "Terminate"}'
+# The languages (https://assemblyai.com/docs/streaming/multilingual-transcription.md):
+# "Streaming is multilingual by default", every model here hearing 32 languages,
+# Hebrew among them, and a session told no language "code-switches natively
+# across all supported languages", which is how English came back as Hebrew. Its
+# language_codes is not used: it is the one to pass "when you know the session is
+# in one language", and "If a session could be in any of several languages,
+# omit language_codes instead of listing them", since "With more than one code,
+# speech in one listed language can come out in another, sometimes translated".
+# A dictation may be in any language. The device's languages go instead in the
+# contextual prompt, the way the docs give for naming the languages to expect
+# (https://assemblyai.com/docs/streaming/prompting-and-keyterms.md, "Specifying
+# the language": "For multilingual audio, name all expected languages", the
+# prompt written in English, saying only what the language is). The prompt is
+# context, not a rule: "context that turns out to be irrelevant or only partially
+# applicable does not cause the model to insert words that weren't spoken", so
+# another language is still heard as itself. A code off the 32 is not named.
+ASSEMBLYAI_LANGUAGES = {
+    "af": "Afrikaans", "ar": "Arabic", "yue": "Cantonese", "ca": "Catalan", "da": "Danish", "nl": "Dutch",
+    "en": "English", "et": "Estonian", "fi": "Finnish", "fr": "French", "gl": "Galician", "de": "German",
+    "he": "Hebrew", "hi": "Hindi", "it": "Italian", "ja": "Japanese", "ko": "Korean", "zh": "Mandarin",
+    "mr": "Marathi", "no": "Norwegian", "nn": "Norwegian Nynorsk", "fa": "Persian", "pt": "Portuguese",
+    "ro": "Romanian", "ru": "Russian", "es": "Spanish", "sv": "Swedish", "tr": "Turkish", "ur": "Urdu",
+    "vi": "Vietnamese", "xh": "Xhosa", "zu": "Zulu"}
+
+
+def assemblyai_prompt(languages) -> str:
+    """The contextual prompt that names the device's languages AssemblyAI
+    hears, most preferred first ("Dictated message, usually in English."), or
+    "" when it hears none of them."""
+    names = [ASSEMBLYAI_LANGUAGES[code] for code in languages if code in ASSEMBLYAI_LANGUAGES][:LANGUAGES_MOST]
+    if not names:
+        return ""
+    said = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+    return f"Dictated message, usually in {said}."
 
 
 def _assemblyai_kind(code, said) -> str:
@@ -544,21 +679,24 @@ class AssemblyAI:
         """The address of the streaming socket."""
         return (os.environ.get("FACILITATOR_SPEECH_ASSEMBLYAI_URL") or ASSEMBLYAI_STREAM_URL).rstrip("/")
 
-    def socket_url(self, model: str | None = None, token: str | None = None) -> str:
+    def socket_url(self, model: str | None = None, token: str | None = None, languages=()) -> str:
         """The socket's address on a model, with the session's token in its
-        query when one is given (never logged: only the connect step has it)."""
+        query when one is given (never logged: only the connect step has it),
+        and a prompt naming the device's languages it hears (assemblyai_prompt)."""
         scheme, _, rest = self._host().partition("://")
+        prompt = assemblyai_prompt(languages)
         return (("wss" if scheme == "https" else "ws") + "://" + rest + "/v3/ws"
                 + f"?speech_model={model_of(self, model)}&encoding=pcm_s16le&sample_rate={AUDIO_RATE}"
+                + (f"&prompt={urllib.parse.quote(prompt, safe='')}" if prompt else "")
                 + (f"&token={urllib.parse.quote(token, safe='')}" if token else ""))
 
-    def open(self, source, model: str | None = None) -> Stream:
+    def open(self, source, model: str | None = None, languages=()) -> Stream:
         stream = Stream()
         stream.answers_on_final = True
-        stream._task = asyncio.ensure_future(self._run(stream, source, model))
+        stream._task = asyncio.ensure_future(self._run(stream, source, model, tuple(languages)))
         return stream
 
-    async def _run(self, stream: Stream, source, model: str | None = None) -> None:
+    async def _run(self, stream: Stream, source, model: str | None = None, languages=()) -> None:
         connection = None
         told = {"terminate": False}     # whether Terminate has been sent
         try:
@@ -566,7 +704,8 @@ class AssemblyAI:
             if token is None:
                 return
             try:
-                connection = await ws_client.connect(self.socket_url(model, token), (), timeout=CONNECT_TIMEOUT)
+                connection = await ws_client.connect(self.socket_url(model, token, languages), (),
+                                                     timeout=CONNECT_TIMEOUT)
             except ws_client.Refused as refused:
                 stream._fail(_kind(refused.status, _error_code(refused.body)), status=refused.status)
                 return
@@ -838,7 +977,7 @@ class Sessions:
 
     def start(self, provider, source, box: str, hold: bool = False,
               audio: str = "pcm", model: str | None = None,
-              page: str = "", press: int = 0) -> tuple[str | None, str | None]:
+              page: str = "", press: int = 0, languages=()) -> tuple[str | None, str | None]:
         """(the new session's id, None), or (None, busy) with MOST_SESSIONS open.
         source: awaited by the session's own connect step for its token, as
         (token, None) or (None, kind) (see the adapters), so each session, and
@@ -852,7 +991,10 @@ class Sessions:
         page, press: the page's own name for itself and the number of this press
         on it; the sessions the same page started with a lower number are ended
         first (_replace), so they hold no place, except one whose end is already running:
-        it stays counted until that end answers. "" for a page that does not say."""
+        it stays counted until that end answers. "" for a page that does not say.
+        languages: the page's device's languages (languages_of), handed to the
+        provider as a hint only when there are some, so a provider that takes
+        none is opened as before."""
         if page:
             for older in [s for s in self.open.values() if s.page == page and s.press < press]:
                 self._replace(older)
@@ -867,7 +1009,7 @@ class Sessions:
         sid = secrets.token_hex(16)
         model = model_of(provider, model)
         try:
-            stream = provider.open(source, model)
+            stream = provider.open(source, model, tuple(languages)) if languages else provider.open(source, model)
         except BaseException:
             if decoder is not None:
                 decoder.close()
@@ -877,7 +1019,8 @@ class Sessions:
         self.open[sid] = session
         self.note("info", "speechstart", box, provider=provider.name,
                   **({"model": model} if model else {}),
-                  **({"audio": "opus"} if decoder is not None else {}))
+                  **({"audio": "opus"} if decoder is not None else {}),
+                  **({"languages": list(languages)} if languages else {}))
         if self._reaper is None or self._reaper.done():
             self._reaper = asyncio.ensure_future(self._reap())
         return sid, None

@@ -512,6 +512,12 @@ test("a long list keeps its place when rows arrive, and a tap on a row opens tha
       row.scrollIntoView({ block: "center" });
       return { id: row.dataset.id, title: row.querySelector(".ttl")!.textContent };
     });
+    // a row far down the list is kept undrawn (.far, 6-phone.ts) until a scroll brings it near;
+    // the page hears the scroll before the next frame is painted and draws the row in that
+    // frame, so a finger only ever sees it drawn. the tap is aimed from that frame
+    assert.equal(await page.evaluate(id => new Promise(done => requestAnimationFrame(() =>
+      done(document.querySelector(`#tiksheet .trow[data-id="${id}"]`)!.classList.contains("far")))), target.id), false,
+      "the row scrolled to was not drawn in the frame after the scroll");
     const point = await page.evaluate(id => {
       const box = document.querySelector(`#tiksheet .trow[data-id="${id}"] .ttl`)!.getBoundingClientRect();
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
