@@ -79,6 +79,7 @@ interface MacPageSwap {
   landed: boolean;
   shown: boolean;
   timer: number;
+  frame: number;
   never: number;
   fades: Animation[];
 }

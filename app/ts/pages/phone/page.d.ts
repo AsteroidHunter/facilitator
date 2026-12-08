@@ -74,8 +74,9 @@ interface PhoneMagicBox {
   bigFrom?: Element | null;
   pressFrom?: Element | null;
   shade?: HTMLElement;
-  // its cast, which draws its outline as it glides (boxGlide, #mbcast)
-  cast?: HTMLElement;
+  // the four boxes round it, the outermost first, which lift it over the page and cut it as
+  // it glides (phoneMagicLift, boxGlide, .mbcut)
+  cut: HTMLElement[];
   shadeDown?: number;
   cap?: number;
   // its two buttons' moves beside the box's own, or as it glides its parts' (phoneMagicMove)

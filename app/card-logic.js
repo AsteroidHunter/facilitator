@@ -1049,7 +1049,9 @@ function boxGlide(box, parts, from, to, time){
   const cs = getComputedStyle(box), bt = parseFloat(cs.borderTopWidth) || 0, bl = parseFloat(cs.borderLeftWidth) || 0;
   const img = parts.picture, at = laid.picture, el = img && at ? img.getBoundingClientRect() : null, d = (v) => boxPx(v / k);
   // the cut: four boxes, the outermost first, each as large as the largest rectangle on
-  // the way and rounded as the box's inside is where it lands, standing where the box's
+  // the way and rounded as the box's inside is at the rounder of its two ends (the
+  // board's are alike; the phone's whole screen is square, and the screen's own
+  // corners are rounder than the drawer's box), standing where the box's
   // own place is measured from (its origin) until they are slid. the box stands in the
   // innermost the whole way, its inside's top left corner on that box's, whole (the
   // veil draws its strength): one place, set (--mbcut-at, .mbcut.gliding), not moved,
@@ -1059,7 +1061,7 @@ function boxGlide(box, parts, from, to, time){
   const size = Math.ceil(Math.max(from.box.w, from.box.h, end.box.w, end.box.h) / k) + 2;
   let origin = { x: 0, y: 0 };
   if (cut){
-    for (const c of cut) Object.assign(c.style, { width: size + "px", height: size + "px", borderRadius: boxPx(Math.max(end.round, 0)) });
+    for (const c of cut) Object.assign(c.style, { width: size + "px", height: size + "px", borderRadius: boxPx(Math.max(from.round, end.round, 0)) });
     cut[0].classList.add("gliding");
     const o = cut[0].getBoundingClientRect();
     origin = { x: o.left, y: o.top };

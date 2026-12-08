@@ -23,6 +23,9 @@
 const MAGIC_EDGE = 28;   // the pull's own strip, EDGE in the drawer's gesture
 const PB = { el: document.getElementById("mbface")!, id: null, rev: 0, asked: 0,
   bodies: new Map(), drawn: false, held: false, after: null } as PhoneMagicBox;
+// the four boxes round it, the outermost first: the outermost lifts it over the page
+// (phoneMagicLift), and the four cut it to the rectangle on its way as it glides (boxGlide)
+PB.cut = [...document.querySelectorAll<HTMLElement>(".mbcut")];
 // a tap on a picture in the box expands it as the green button does (expand),
 // and the picture zooms in it once it has landed (moving)
 PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
@@ -495,35 +498,26 @@ function phoneMagicShade(){
   shade.setAttribute("aria-hidden", "true");
   shade.addEventListener("click", () => phoneMagicSmall(true));
   for (const type of ["touchstart", "mousedown"]) shade.addEventListener(type, e => e.stopPropagation(), { passive: true });
-  // and the box's cast, which draws its outline as a picture in it glides
-  // (boxGlide, #mbcast): in the top layer with it, just under it
-  const cast = PB.cast = document.createElement("div");
-  cast.id = "mbcast";
-  cast.setAttribute("popover", "manual");
-  cast.setAttribute("aria-hidden", "true");
-  cast.append(document.createElement("div"));
-  document.body.append(shade, cast);
+  document.body.append(shade);
   return shade;
 }
-// the box lifted into the top layer (on), over the shade, with its cast just under
-// it, or put back out of it with its cast, whose outline comes off. the cast is out
-// of the top layer whenever the box is, so it goes up after the shade and before the
-// box, which is what stands it between them
+// the box lifted into the top layer (on), over the shade, or put back out of it: the
+// outermost of the four boxes round it goes up with the box in it, a clear layer over
+// the whole screen there (.mbcut:popover-open), so a glide's cut is in the top layer
+// with the box and cuts it. it goes up after the shade, which stands it over that
 function phoneMagicLift(on: boolean){
-  const cast = PB.cast;
+  const top = PB.cut[0];
   if (on){
-    PB.el.setAttribute("popover", "manual");
-    if (cast && !cast.matches(":popover-open")) cast.showPopover();
-    PB.el.showPopover();
+    top.setAttribute("popover", "manual");
+    if (!top.matches(":popover-open")) top.showPopover();
     return;
   }
-  try { PB.el.hidePopover(); } catch (e) {}
-  PB.el.removeAttribute("popover");
-  if (cast){ try { cast.hidePopover(); } catch (e) {} cast.style.filter = ""; }
+  try { top.hidePopover(); } catch (e) {}
+  top.removeAttribute("popover");
 }
-// the parts of the box that glide with it (the view's parts, boxGlide), and its cast
+// the parts of the box that glide with it (the view's parts, boxGlide), and its cut
 function phoneMagicParts(): BoxParts {
-  return { ...PB.view.parts(), cast: PB.cast };
+  return { ...PB.view.parts(), cut: PB.cut };
 }
 // the box zoomed between its place in the drawer and its expanded one, as the
 // board's is (magicMove, index.html), on a picture's time and curve as it
@@ -538,9 +532,13 @@ function phoneMagicParts(): BoxParts {
 // a picture shown alone glides instead, as the board's does (boxGlide,
 // card-logic.js): laid out on the whole screen (.full) both ways, as it lands
 // going out, and drawn out of that one layout by the compositor alone, cut to
-// the rectangle on its path, its corner easing to square, its bar, buttons,
-// picture and save button moved with it and its outline drawn round it by its
-// cast. going back, where it lands is read off its place in the drawer before
+// the rectangle on its path by the four boxes round it, which are only slid, its
+// corners rounded as in the drawer the whole way (the screen's own corners are
+// rounder), its bar, buttons, picture and save button moved with it and its
+// outline drawn round it by the outermost of the four. a clip eased on the
+// compositor cut it before, which a Chromium (the Mac app's narrow view,
+// Android) drew a frame or more behind the box, so the box was cut short as it
+// opened and its bar and buttons went missing. going back, where it lands is read off its place in the drawer before
 // it is laid out on the whole screen again. the old move eased its own left,
 // top, width and height on the page's thread, so where a frame took longer
 // than the screen's the box stood still while the shade went on fading.
@@ -598,10 +596,11 @@ function phoneMagicMove(from: PhoneMagicFrame | null){
     phoneMagicMoveOff([move, ...parts]);
   };
 }
-// a move and its parts' moves let go, and the cast's outline with them
+// a move and its parts' moves let go, and the cut and the outline it draws with them
 function phoneMagicMoveOff(moves: Animation[]){
   for (const a of moves) a.cancel();
-  if (PB.cast) PB.cast.style.filter = "";
+  PB.cut[0].classList.remove("gliding");
+  PB.cut[0].style.filter = "";
 }
 // out of the top layer and back in its place in the drawer, a picture from
 // its words shown alone (view.solo) giving way to the words. one that glided
@@ -642,7 +641,6 @@ function phoneMagicBig(from: Element | null | undefined){
   shade.getAnimations().forEach(a => a.cancel());
   shade.style.pointerEvents = "";
   if (!shade.matches(":popover-open")) shade.showPopover();
-  PB.el.setAttribute("popover", "manual");
   PB.view.expand(true);
   phoneMagicLift(true);
   // one that does not travel (reduced motion, or not drawn or not yet seen) is the
