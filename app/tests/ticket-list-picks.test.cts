@@ -20,7 +20,9 @@ const rule = (html: string, head: string) => {
 };
 
 test("the board's full ticket is 51 of the stage's 900, and the gap between two tickets 7", () => {
-  assert.match(MAC, /--tik-row:calc\(var\(--ch\)\*0\.0567\); --tik-row-gap:calc\(var\(--ch\)\*0\.00778\);/);
+  // the two shares are named once in card-tokens.css (44e5a4221, Dec 4) so the board and the onboarding draw alike
+  assert.match(TOKENS, /:root\{--card-title-px:27px; --tik-row-k:\.0567; --tik-row-gap-k:\.00778\}/);
+  assert.match(MAC, /--tik-row:calc\(var\(--ch\)\*var\(--tik-row-k\)\); --tik-row-gap:calc\(var\(--ch\)\*var\(--tik-row-gap-k\)\);/);
   assert.ok(Math.abs(900 * 0.0567 - 51) < 0.1 && Math.abs(900 * 0.00778 - 7) < 0.01);
   assert.match(rule(MAC, "  .trow{"), /height:var\(--tik-row\);/);
   assert.match(rule(MAC, "  .tikpane{"), /--tik-gap:var\(--tik-row-gap\);/);

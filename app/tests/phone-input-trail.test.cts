@@ -23,12 +23,13 @@ const ROOT = path.resolve(__dirname, "..");
 const MINUTE = 60000;
 const WORDS = new Set(["letter", "digit", "enter", "backspace", "arrow", "escape", "other", "reply", "field", "frame",
   "body", "none", "key", "focus", "blur", "app", "kb", "row", "hide", "show", "held", "hidden", "shown",
-  "ctrl", "alt", "shift", "meta", "keyboard", "settle", "touch"]);
+  "ctrl", "alt", "shift", "meta", "keyboard", "settle", "touch", "send", "back", "done", "lost", "page", "sel",
+  "browsed", "off", "gone"]);
 
 // the phone page with its trail on, as m.html has it in developer mode
 function phone({ on = true } = {}) {
   let px = 0;
-  const reply = { tagName: "TEXTAREA", reply: true }, title = { tagName: "INPUT" }, frame = { tagName: "IFRAME" };
+  const reply = { tagName: "TEXTAREA", reply: true, isConnected: true, getClientRects: () => [{}] }, title = { tagName: "INPUT" }, frame = { tagName: "IFRAME" };
   const f = fixture("phone", { setup: c => {
     c.startReporter("phone", { phoneHistory: false });
     c.inputTrail.configure({ reply: (el: TrailTestElement) => el.reply === true, keyboard: () => px });
@@ -61,6 +62,8 @@ async function beaconed(w: ReturnType<typeof phone>) {
 }
 function onlyWords(events: TrailTestEvent[]) {
   for (const e of events) for (const [name, value] of Object.entries(e)) {
+    // a page function's own name, or its file and line, is the one word not from the list
+    if (name === "fn") { assert.match(String(value), /^(?:[A-Za-z_$][A-Za-z0-9_$]{0,47}|@[A-Za-z0-9_-]{1,24}:\d{1,7})$/); continue; }
     if (typeof value === "string") for (const part of value.split("+")) assert.ok(WORDS.has(part), `${name}: ${value}`);
     else if (name !== "h") assert.equal(typeof value, "number", name);
   }
@@ -157,7 +160,7 @@ test("the window's focus going to a box page is the keys moving there, and its r
   await w.to(100); w.f.fire("focus", { target: w.win });
   await w.to(MINUTE + 100);
   assert.deepEqual(w.posts()[0].events.map(({ at, ...e }) => e), [
-    { e: "focus", to: "reply" }, { e: "blur", from: "reply" }, { e: "focus", to: "frame" },
+    { e: "focus", to: "reply" }, { e: "blur", from: "reply", to: "none", by: "none", vis: 1, win: 0, on: 1, sh: 1 }, { e: "focus", to: "frame" },
     { e: "key", k: "letter", to: "frame" }, { e: "key", k: "letter", to: "frame", m: "ctrl+shift" },
     { e: "blur", from: "frame" }]);
   // a box page's word for a key is taken only as one of the fixed ones
@@ -293,7 +296,7 @@ test("the server writes the trail to the dated client log and refuses any other 
   w.height(320); w.trail.closed();
   await w.to(500); w.height(0);
   w.blur();
-  await w.to(4000); w.trail.row("");
+  await w.to(3900); w.trail.row("");   // before the batch the blur asked for (soon after it)
   w.f.hidden(true);
   const batches = await beaconed(w);
   assert.equal(batches.length, 1);
@@ -343,7 +346,7 @@ refused = [
     edit("key", lambda e: e.update(n=1)), edit("key", lambda e: e.pop("ms")), edit("key", lambda e: e.update(n=True)),
     edit("key", lambda e: e.update(at=600001)), edit("key", lambda e: e.update(at=-1)), edit("key", lambda e: e.update(at=1.5)),
     edit("focus", lambda e: e.update(to="title")), edit("focus", lambda e: e.update(value="words")),
-    edit("blur", lambda e: e.update(to="reply")), edit("app", lambda e: e.update(s="gone")),
+    edit("blur", lambda e: e.update(to="title")), edit("app", lambda e: e.update(s="gone")),
     edit("row", lambda e: e.update(why="field+keyboard")), edit("row", lambda e: e.update(why="because")),
     edit("row", lambda e: e.pop("why")),
     edit("kb", lambda e: e.update(h=[])), edit("kb", lambda e: e.update(h=[[0, 1]] * 17)),
@@ -369,4 +372,351 @@ print("trail written; other words, fields and shapes refused")
 `], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
     assert.match(stdout, /refused/);
   } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
+});
+
+// the page's own calls as the trail wraps them: a blur, a focus and a move of the
+// selection, each of which here takes the keys out of the reply box the way the
+// browser does, by a focusout inside the call
+function phoneWithCalls() {
+  const w = phone({ on: false });
+  const c = w.f.context;
+  const out = (el: unknown) => { w.f.document.activeElement = w.f.document.body; w.f.fireDocument("focusout", { target: el, relatedTarget: null }); };
+  vm.runInContext(`
+    function HTMLElement() {}
+    HTMLElement.prototype.blur = function () { __out(this); };
+    HTMLElement.prototype.focus = function () {};
+    function Selection() {}
+    Selection.prototype.removeAllRanges = function () { __out(__reply); };
+    Selection.prototype.addRange = function () {};
+  `, Object.assign(c, { __out: out }));
+  const reply = vm.runInContext("Object.assign(Object.create(HTMLElement.prototype), { tagName: 'TEXTAREA', reply: true, isConnected: true, getClientRects: () => [{}] })", c);
+  c.__reply = reply;
+  (w.f.document as unknown as { hasFocus(): boolean }).hasFocus = () => true;
+  w.trail.setEnabled(true);
+  return { ...w, reply, run: (src: string) => vm.runInContext(src, c) };
+}
+
+test("a blur from the reply box says where the keys went, which of the page's calls made it, the page's state and how long since the send, the reading and the last touch", async () => {
+  const w = phoneWithCalls();
+  w.trail.configure({ part: (el: TrailTestElement & { part?: string }) => el.part || "", since: () => ({ send: 1200.4, reading: 30 }),
+    card: () => "shown" });
+  w.run("function letGoNow(el) { el.blur(); } function moveSelection() { new Selection().removeAllRanges(); }");
+  w.focus(w.reply);
+  await w.to(100); w.f.fireDocument("pointerdown", { isTrusted: true });
+  await w.to(600); w.run("letGoNow(__reply)");
+  w.focus(w.reply);
+  await w.to(700); w.run("moveSelection()");
+  w.focus(w.reply);
+  // the phone's own ending of the typing: no call of the page's under it
+  await w.to(800); w.f.document.activeElement = w.f.document.body; w.f.fireDocument("focusout", { target: w.reply, relatedTarget: null });
+  // the caret jumping to the arrow
+  w.focus(w.reply);
+  await w.to(900); w.f.fireDocument("focusout", { target: w.reply, relatedTarget: { tagName: "BUTTON", part: "send" } });
+  w.f.fireDocument("focusin", { target: { tagName: "BUTTON", part: "send" } });
+  // a blur from anything else stays as it was
+  w.focus(w.title); w.blur();
+  // the first such blur sends the batch 3.5 s after it, with the keyboard's readings in
+  await w.to(4000);
+  assert.equal(w.posts().length, 0);
+  await w.to(4100);
+  assert.equal(w.posts().length, 1);
+  const blurs = w.posts()[0].events.filter(e => e.e === "blur").map(({ at, e, ...rest }) => rest);
+  const common = { vis: 1, win: 1, on: 1, sh: 1, cd: "shown", sm: 1200, rm: 30 };
+  assert.deepEqual(blurs, [
+    { from: "reply", to: "none", by: "page", fn: "letGoNow", ...common, tm: 500 },
+    { from: "reply", to: "none", by: "sel", fn: "moveSelection", ...common, tm: 600 },
+    { from: "reply", to: "none", by: "none", ...common, tm: 700 },
+    { from: "reply", to: "send", by: "none", ...common, tm: 800 },
+    { from: "field" }]);
+  assert.ok(w.posts()[0].events.some(e => e.e === "focus" && e.to === "send"));
+  onlyWords(w.posts()[0].events);
+});
+
+test("a blur from the reply box says whether the box was still on the page and shown, and the state of its card", async () => {
+  const w = phoneWithCalls();
+  const box = w.reply as unknown as TrailTestElement & { visibility?: string };
+  (w.f.context as unknown as { getComputedStyle: (el: TrailTestElement & { visibility?: string }) => { visibility: string } }).getComputedStyle =
+    el => ({ visibility: el.visibility || "visible" });
+  let card = "shown";
+  w.trail.configure({ card: () => { if (card === "throws") throw new Error("no card"); return card; } });
+  const lose = async (at: number) => {
+    w.focus(w.reply);
+    await w.to(at); w.f.document.activeElement = w.f.document.body; w.f.fireDocument("focusout", { target: w.reply, relatedTarget: null });
+  };
+  await lose(100);                                             // on the page, shown, the card on screen and chosen
+  box.getClientRects = () => []; card = "browsed"; await lose(200);   // taking no room (display none): the card only browsed
+  box.getClientRects = () => [{}]; box.visibility = "hidden"; card = "off"; await lose(300);   // hidden, the card not on screen
+  box.visibility = "visible"; box.isConnected = false; card = "gone"; await lose(400);   // taken off the page, its card gone
+  box.isConnected = true; card = "elsewhere"; await lose(500);   // a word that is none of the four is left out
+  card = "throws"; await lose(600);                            // a hook that fails leaves it out and the record still goes
+  await w.to(MINUTE + 100);
+  const blurs = w.posts()[0].events.filter(e => e.e === "blur").map(({ at, e, ...rest }) => rest);
+  assert.deepEqual(blurs.map(b => { const { from, to, by, vis, win, ...state } = b as Record<string, unknown>; return state; }), [
+    { on: 1, sh: 1, cd: "shown" }, { on: 1, sh: 0, cd: "browsed" }, { on: 1, sh: 0, cd: "off" },
+    { on: 0, sh: 0, cd: "gone" }, { on: 1, sh: 1 }, { on: 1, sh: 1 }]);
+  onlyWords(w.posts()[0].events);
+});
+
+test("a blur the page makes through its letting go says which of its calls let go, and any other blur still says the function that made it", async () => {
+  const w = phoneWithCalls();
+  let caller = "";
+  w.trail.configure({ why: () => caller });
+  w.run(`function letGo(el, why) { try { __named(why); el.blur(); } finally { __named(""); } }
+         function dismissEditor() { letGo(__reply, "dismissEditor"); }
+         function letGoNow(el) { el.blur(); }`);
+  (w.f.context as unknown as { __named: (name: string) => void }).__named = (name: string) => { caller = name; };
+  w.focus(w.reply);
+  await w.to(100); w.run("dismissEditor()");
+  w.focus(w.reply);
+  await w.to(200); w.run('letGo(__reply, "menuEscapeKey")');
+  w.focus(w.reply);
+  await w.to(300); w.run('letGo(__reply, "not a name!")');   // cleaned to the words a name has
+  w.focus(w.reply);
+  await w.to(400); w.run('letGo(__reply, "9lives")');        // not a name: the stack's own answer stands
+  w.focus(w.reply);
+  await w.to(500); w.run("letGoNow(__reply)");               // a blur no letting go made
+  await w.to(MINUTE + 100);
+  const blurs = w.posts()[0].events.filter(e => e.e === "blur").map(({ at, e, ...rest }) => rest);
+  assert.deepEqual(blurs.map(b => [(b as Record<string, unknown>).by, (b as Record<string, unknown>).fn]), [
+    ["page", "dismissEditor"], ["page", "menuEscapeKey"], ["page", "notaname"], ["page", "letGo"], ["page", "letGoNow"]]);
+  onlyWords(w.posts()[0].events);
+});
+
+test("a send and the reply box taking the keys back are kept as fixed words and numbers, and a hand-back sends the batch soon", async () => {
+  const w = phone();
+  w.trail.configure({ part: (el: TrailTestElement & { part?: string }) => el.part || "" });
+  const arrow = { tagName: "BUTTON", part: "send" };
+  await w.to(100);
+  w.trail.send("arrow", w.reply, w.reply, true);
+  w.trail.send("row", w.reply, arrow, false);
+  w.trail.send("enter", w.reply, w.reply);
+  w.trail.send("tap", undefined, w.f.document.body as unknown as TrailTestElement);
+  w.trail.back("done", arrow, 640.4, true);
+  w.trail.back("done", null, 900, false);
+  w.trail.back("lost", null, 700.2);
+  w.trail.back("maybe", null, 1);
+  await w.to(100 + 3500);
+  const events = w.posts()[0].events.map(({ at, ...rest }) => rest);
+  assert.deepEqual(events, [
+    { e: "send", via: "arrow", to: "reply", from: "reply", md: 1 },
+    { e: "send", via: "row", to: "send", from: "reply", md: 0 },
+    { e: "send", via: "enter", to: "reply", from: "reply" },
+    { e: "send", via: "other", to: "body" },
+    { e: "back", s: "done", ms: 640, from: "send", kb: 1 },
+    { e: "back", s: "done", ms: 900, from: "none", kb: 0 },
+    { e: "back", s: "lost", ms: 700 }]);
+  onlyWords(w.posts()[0].events);
+});
+
+test("the server takes a send, a hand-back and a reply blur's detail, and refuses any other word, field or shape of them", async () => {
+  const w = phone();
+  w.trail.configure({ part: (el: TrailTestElement & { part?: string }) => el.part || "", since: () => ({ send: 300, reading: 20 }),
+    card: () => "browsed" });
+  const arrow = { tagName: "BUTTON", part: "send" };
+  w.focus(w.reply);
+  await w.to(100); w.f.fireDocument("pointerdown", { isTrusted: true });
+  await w.to(200); w.trail.send("arrow", w.reply, w.reply, true);
+  await w.to(300); w.f.fireDocument("focusout", { target: w.reply, relatedTarget: arrow });
+  w.trail.back("done", arrow as unknown as TrailTestElement, 120, true);
+  await w.to(400); w.trail.back("lost", null, 100);
+  w.focus(arrow as unknown as TrailTestElement);
+  w.f.hidden(true);
+  const batches = await beaconed(w);
+  assert.equal(batches.length, 1);
+  const { appFolder, copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+  const dir = appFolder("facilitator-input-trail-");
+  try {
+    await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));
+    copyBridgeFiles(dir);
+    await writeFile(path.join(dir, "batch.json"), JSON.stringify(batches[0]));
+    const { stdout } = await promisify(execFile)(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
+import copy, json
+from pathlib import Path
+import server as s
+batch = json.loads(Path("batch.json").read_text())
+r = batch["reports"][0]
+kinds = [e["e"] for e in r["events"]]
+assert {"send", "back", "blur"} <= set(kinds), kinds
+blur = next(e for e in r["events"] if e["e"] == "blur")
+assert blur["from"] == "reply" and blur["to"] == "send" and blur["by"] == "none" and blur["sm"] == 300, blur
+assert (blur["on"], blur["sh"], blur["cd"]) == (1, 1, "browsed"), blur
+assert any(e["e"] == "focus" and e["to"] == "send" for e in r["events"]), r["events"]
+post = lambda b: s._post_clientlog(s.Query(), json.dumps(b).encode())
+assert post(batch) == (200, {"ok": True, "written": 1, "dropped": 0})
+def changed(fn):
+    bad = copy.deepcopy(r); fn(bad); return bad
+def edit(pick, fn):
+    def go(b):
+        fn(next(e for e in b["events"] if pick(e)))
+    return changed(go)
+send = lambda e: e["e"] == "send"
+done = lambda e: e["e"] == "back" and e["s"] == "done"
+lost = lambda e: e["e"] == "back" and e["s"] == "lost"
+reply_blur = lambda e: e["e"] == "blur"
+refused = [
+    edit(send, lambda e: e.update(via="tap")), edit(send, lambda e: e.update(md=2)), edit(send, lambda e: e.update(md=True)),
+    edit(send, lambda e: e.update(from_="reply")), edit(send, lambda e: e.update(to="title")), edit(send, lambda e: e.pop("to")),
+    edit(send, lambda e: e.update(text="hello")), edit(send, lambda e: e.update(**{"from": "composer"})),
+    edit(done, lambda e: e.pop("from")), edit(done, lambda e: e.update(kb=2)), edit(done, lambda e: e.update(ms=-1)),
+    edit(done, lambda e: e.update(ms=600001)), edit(done, lambda e: e.update(s="maybe")), edit(done, lambda e: e.pop("ms")),
+    edit(lost, lambda e: e.update(**{"from": "none"})), edit(lost, lambda e: e.update(why="keyboard")),
+    edit(reply_blur, lambda e: e.update(by="script")), edit(reply_blur, lambda e: e.update(by="page", fn="a b")),
+    edit(reply_blur, lambda e: e.update(by="page", fn="x" * 49)), edit(reply_blur, lambda e: e.update(fn="letGo")),
+    edit(reply_blur, lambda e: e.update(by="page", fn="@m:12345678")), edit(reply_blur, lambda e: e.update(vis=2)),
+    edit(reply_blur, lambda e: e.update(win=True)), edit(reply_blur, lambda e: e.update(sm=-1)),
+    edit(reply_blur, lambda e: e.update(rm=1.5)), edit(reply_blur, lambda e: e.update(tm=600001)),
+    edit(reply_blur, lambda e: e.update(on=2)), edit(reply_blur, lambda e: e.update(on=True)), edit(reply_blur, lambda e: e.update(sh=-1)),
+    edit(reply_blur, lambda e: e.update(sh="1")), edit(reply_blur, lambda e: e.update(cd="front")), edit(reply_blur, lambda e: e.update(cd=1)),
+    edit(reply_blur, lambda e: e.update(to="anywhere")), edit(reply_blur, lambda e: e.update(text="words")),
+    # the detail is the reply box's alone
+    edit(reply_blur, lambda e: e.update(**{"from": "field"})),
+]
+for bad in refused:
+    assert not s._trail_valid("phone", bad), bad
+    assert post({**batch, "reports": [bad]}) == (400, {"error": "bad input trail"}), bad
+taken = [
+    edit(reply_blur, lambda e: e.update(by="page", fn="letGo")), edit(reply_blur, lambda e: e.update(by="sel", fn="@card-logic:12553")),
+    edit(reply_blur, lambda e: e.update(by="focus", fn="$x_1")), edit(send, lambda e: e.pop("md")), edit(send, lambda e: e.pop("from")),
+    edit(done, lambda e: e.pop("kb")), edit(reply_blur, lambda e: [e.pop(k) for k in ("to", "by", "vis", "win", "on", "sh", "cd", "sm", "rm", "tm")]),
+    *[edit(reply_blur, lambda e, cd=cd: e.update(cd=cd)) for cd in ("shown", "browsed", "off", "gone")],
+    edit(reply_blur, lambda e: e.update(on=0, sh=0)),
+]
+for good in taken:
+    assert s._trail_valid("phone", good), good
+print("send, hand-back and blur detail taken; other words, fields and shapes refused")
+`], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
+    assert.match(stdout, /refused/);
+  } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
+});
+
+// ---- the draw records of a picked photo or video (card-logic.js mediaTrail) ----------------
+// entries of kind media: types, sizes, durations and times only, never a name. The trail adds who
+// the phone is (its software and whether the page is the installed app) once, ahead of the first
+const MEDIA_SAMPLE = [
+  { w: "pick", id: 1, t: "video", b: 5587872 },
+  { w: "meta", id: 1, ms: 420, d: 7250 },
+  { w: "draw", id: 1, ms: 1630, how: "loadeddata" },
+  { w: "press", id: 1, ms: 2100, drew: true, kept: true, rs: 2 },
+  { w: "keep", id: 1, ms: 1700, ok: true, p: false },
+  { w: "keep", id: 2, ms: 900, ok: false, p: true, why: "decode" },
+  { w: "err", id: 3, ms: 50, code: 4 },
+  { w: "bnew", id: 4, open: true, poster: false },
+  { w: "bmeta", id: 4, ms: 800, d: 7250 },
+  { w: "bdraw", id: 4, ms: 3300, how: "rvfc" },
+  { w: "brs", id: 4, sec: "10", rs: 4, poster: true, on: false },
+  { w: "berr", id: 4, ms: 10 },
+];
+test("media entries are kept with the phone's software and whether the page is the installed app, and anything off-shape is dropped", async () => {
+  const w = phone();
+  const win = w.win as { navigator: Record<string, unknown> };
+  Object.assign(win.navigator, { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1", standalone: true });
+  for (const entry of MEDIA_SAMPLE) w.trail.media(entry);
+  const bad: Record<string, unknown>[] = [
+    { w: "pick", id: 1, t: "document", b: 5 },
+    { w: "pick", id: "1", t: "video", b: 5 }, { w: "pick", id: 1, t: "video" }, { w: "nope" }, {},
+    { w: "keep", id: 1, ms: 5, ok: false, p: true }, { w: "keep", id: 1, ms: 5, ok: true, p: true, why: "size" },
+    { w: "draw", id: 1, ms: 5, how: "clip.mov" }, { w: "brs", id: 1, sec: "2", rs: 1 },
+  ];
+  for (const entry of bad) w.trail.media(entry);
+  // a field outside the entry's shape is left behind, a name above all
+  w.trail.media({ w: "pick", id: 6, t: "video", b: 5, name: "clip.mov", text: "words" });
+  await w.to(MINUTE + 200);
+  const [r] = w.posts();
+  const media = r.events.filter(e => e.e === "media");
+  assert.equal(media.length, MEDIA_SAMPLE.length + 2, "the bad ones were kept, or the phone's software was not added once");
+  assert.deepEqual(media.at(-1), { at: media.at(-1)!.at, e: "media", w: "pick", id: 6, t: "video", b: 5 });
+  assert.deepEqual(media[0], { at: media[0].at, e: "media", w: "env", os: "18_6", saf: "27.2", app: true });
+  assert.deepEqual(media.slice(1, -1).map(({ at, ...rest }) => rest), MEDIA_SAMPLE.map(e => ({ e: "media", ...e })));
+  // a number past its bound is cut to it
+  w.trail.media({ w: "pick", id: 5, t: "image", b: 1e15 });
+  await w.to(2 * MINUTE + 400);
+  const last = w.posts().at(-1)!.events.find(e => e.e === "media")!;
+  assert.equal(last.b, 10000000000);
+  assert.ok(!JSON.stringify(w.posts()).match(/clip\.mov|\.jpg|uploads/));
+});
+test("with the trail off nothing is kept of the media", async () => {
+  const w = phone({ on: false });
+  for (const entry of MEDIA_SAMPLE) w.trail.media(entry);
+  await w.to(MINUTE + 200);
+  assert.equal(w.posts().length, 0);
+});
+test("the server writes media entries to the client log and refuses an entry with another field, word or value", async () => {
+  const w = phone();
+  for (const entry of MEDIA_SAMPLE) w.trail.media(entry);
+  w.f.hidden(true);
+  const batches = await beaconed(w);
+  assert.equal(batches.length, 1);
+  const { appFolder, copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+  const dir = appFolder("facilitator-media-trail-");
+  try {
+    await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));
+    copyBridgeFiles(dir);
+    await writeFile(path.join(dir, "batch.json"), JSON.stringify(batches[0]));
+    const { stdout } = await promisify(execFile)(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
+import copy, json
+from pathlib import Path
+import server as s
+batch = json.loads(Path("batch.json").read_text())
+r = batch["reports"][0]
+assert [e["w"] for e in r["events"] if e["e"] == "media"] == ["env", "pick", "meta", "draw", "press", "keep", "keep", "err", "bnew", "bmeta", "bdraw", "brs", "berr"], r["events"]
+post = lambda b: s._post_clientlog(s.Query(), json.dumps(b).encode())
+assert post(batch) == (200, {"ok": True, "written": 1, "dropped": 0})
+lines = [json.loads(line) for p in sorted(s.LOG_DIR.glob("client-*.jsonl")) for line in p.read_text().splitlines()]
+assert len(lines) == 1 and lines[0]["kind"] == "inputtrail" and lines[0]["events"] == r["events"], lines
+def edit(w, fn):
+    bad = copy.deepcopy(r)
+    fn(next(e for e in bad["events"] if e.get("w") == w))
+    return bad
+refused = [
+    edit("pick", lambda e: e.update(name="clip.mov")), edit("pick", lambda e: e.update(t="document")),
+    edit("pick", lambda e: e.update(b=-1)), edit("pick", lambda e: e.update(b=10000000001)), edit("pick", lambda e: e.update(id="1")),
+    edit("pick", lambda e: e.update(id=True)), edit("pick", lambda e: e.pop("t")), edit("pick", lambda e: e.update(w="other")),
+    edit("meta", lambda e: e.update(d=1.5)), edit("meta", lambda e: e.update(ms=3600001)),
+    edit("draw", lambda e: e.update(how="clip.mov")), edit("draw", lambda e: e.pop("how")),
+    edit("press", lambda e: e.update(drew="yes")), edit("press", lambda e: e.update(rs=5)), edit("press", lambda e: e.pop("kept")),
+    edit("env", lambda e: e.update(os="18 6")), edit("env", lambda e: e.update(saf="x" * 13)), edit("env", lambda e: e.update(app=1)),
+    edit("err", lambda e: e.update(code=10)), edit("brs", lambda e: e.update(on="yes")), edit("brs", lambda e: e.update(poster=1)), edit("brs", lambda e: e.update(sec="2")), edit("brs", lambda e: e.update(sec=10)),
+    edit("bnew", lambda e: e.update(poster=None)),
+]
+# a keep says why exactly when it did not make the picture
+bad = copy.deepcopy(r)
+[e.update(ok=True) for e in bad["events"] if e.get("w") == "keep" and not e["ok"]]
+refused.append(bad)
+bad = copy.deepcopy(r)
+[e.update(why="size") for e in bad["events"] if e.get("w") == "keep" and e["ok"]]
+refused.append(bad)
+for bad in refused:
+    assert not s._trail_valid("phone", bad), bad
+    assert post({**batch, "reports": [bad]}) == (400, {"error": "bad input trail"}), bad
+print("media written; others refused")
+`], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
+    assert.match(stdout, /refused/);
+  } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
+});
+
+// ---- a long card cannot push out the entries that answer the question, and the trail says when it is on ----
+test("the trail says whether it is on, so the draw records start nothing when it is off", () => {
+  assert.equal(phone().trail.on(), true);
+  assert.equal(phone({ on: false }).trail.on(), false);
+  const w = phone();
+  w.trail.setEnabled(false);
+  assert.equal(w.trail.on(), false);
+});
+test("media entries keep a share of the queue of their own, and a flood of other entries drops the others first", async () => {
+  const w = phone();
+  // 30 picks' worth of records in one minute: the share is full, the rest is counted as lost
+  for (let i = 0; i < 300; i++) w.trail.media({ w: "bmeta", id: i, ms: 5 });
+  await w.to(MINUTE + 200);
+  const first = w.posts();
+  const held = first.flatMap(r => r.events).filter(e => e.e === "media");
+  assert.ok(held.length <= 100, "the media share was not held: " + held.length);
+  assert.ok(first.at(-1)!.lost > 0 || first.length > 1, "nothing was counted as dropped");
+  // 20 media entries, then a flood of keys: the media entries all stay, the keys are what is dropped
+  const v = phone();
+  for (let i = 0; i < 20; i++) v.trail.media({ w: "pick", id: i, t: "video", b: 5 });
+  for (let i = 0; i < 400; i++) { v.focus(i % 2 ? v.reply : v.title); v.blur(); }
+  await v.to(MINUTE + 200);
+  const posted = v.posts().flatMap(r => r.events);
+  assert.equal(posted.filter(e => e.e === "media" && e.w === "pick").length, 20, "the flood pushed media entries out");
+  assert.ok(v.posts().some(r => r.lost > 0), "the keys that went were not counted");
 });

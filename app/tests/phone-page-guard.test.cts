@@ -83,7 +83,7 @@ function fakeLine(): PhonePageGuardLine {
   };
 }
 
-const ALL = { CardMarkdown: {}, settingsPage() {}, ComposeFormat: {} };
+const ALL = { CardMarkdown: {}, settingsPage() {}, ComposeFormat: {}, noticeHost: { phone: false } };
 
 // the page's first lines, run as the browser runs them, with the shared files
 // that "loaded" given. The guard is followed by the declaration the real page
