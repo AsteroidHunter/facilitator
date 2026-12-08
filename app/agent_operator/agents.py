@@ -390,7 +390,10 @@ INSTALL_LOCK = "install.lock"       # in the operator folder's agents/
 OLD_NPM_FOLDERS = ("npm-cache", "npm-logs")     # in the operator folder's agents/: what installs made before fetch.py left
 CHOSEN_FILE = "chosen.json"         # in the operator folder's agents/: {"claude": bool, "codex": bool}, and one
                                     # more bool for each optional name in CHOICE (Gemini, once it is on)
-INSTALL_SECONDS = 600       # a second install waits this long, and a minute more, for the first one's download to end
+# A download has no time limit of its own (fetch.py gives one up only when no bytes arrive). INSTALL_SECONDS is how
+# long a second install waits, and a minute more, for the first one to finish. After that it stops waiting and says
+# another download is still running; the first goes on, and the next try finds its work done once it has.
+INSTALL_SECONDS = 600
 SIGN_IN_SECONDS = 20
 SIGN_IN_KEPT = 60           # seconds a sign-in answer is used again
 PLATFORMS = {"darwin": "darwin", "linux": "linux"}

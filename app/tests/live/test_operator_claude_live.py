@@ -44,8 +44,9 @@ Whatever happens, it ends the agent's process group, stops the board, deletes
 the scratch folder, and deletes Claude Code's transcript folder for the
 scratch project (named from the scratch folder, checked to hold its unique
 part). Nothing else under ~/.claude is touched. The download is in the scratch
-operator folder, so it goes with it. The whole test has 180 seconds after the install, which has its own
-limit (agents.INSTALL_SECONDS).
+operator folder, so it goes with it. The whole test has 180 seconds after the install, which has no time
+limit of its own (it is given up only when nothing arrives for 60 seconds); the alarm allows the install
+agents.INSTALL_SECONDS on top, so a line slower than that ends the test.
 
 A second case proves the cheaper model for a worker's helpers (agents.py, subagent_env): the program is
 started through the Orchestrator's own _launch on Opus 5.5, which sets CLAUDE_CODE_SUBAGENT_MODEL to sonnet, a
@@ -142,6 +143,8 @@ class ClaudeLive(unittest.TestCase):
 
     def test_one_card_answered_by_claude_on_haiku(self):
         # -- the whole test has a time limit, lifted first when it is cleaned up
+        # the install has no time limit of its own (it is given up only when nothing arrives for 60 seconds);
+        # the alarm allows it agents.INSTALL_SECONDS on top, and a slower line ends the test
         def too_long(*_):
             raise TookTooLong("the live test took more than %d seconds" % TIME_LIMIT)
 
@@ -318,6 +321,8 @@ class ClaudeLive(unittest.TestCase):
 
     def test_a_subagent_that_names_no_model_runs_on_sonnet_when_the_program_starts_on_opus(self):
         # -- the whole test has a time limit, as the first has
+        # the install has no time limit of its own (it is given up only when nothing arrives for 60 seconds);
+        # the alarm allows it agents.INSTALL_SECONDS on top, and a slower line ends the test
         def too_long(*_):
             raise TookTooLong("the live test took more than %d seconds" % (2 * TIME_LIMIT))
 

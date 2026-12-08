@@ -26,12 +26,15 @@ where its name says: Codex's platform packages are npm aliases. The first folder
 of every path in a tarball is dropped, as npm does. Executable bits are kept.
 No bin link is made and no script is run.
 
-A tarball whose connection drops (reset, or closed short of the length it said), or
-that nothing answers for (not one that stops moving, which is refused as before), is
-downloaded again up to RETRIES times, after
-waits that grow (RETRY_WAIT, doubled each time, give or take a quarter); the
-packages already unpacked stay. Nothing else is tried again: a tarball that does
-not match its integrity is never fetched a second time.
+A tarball whose connection drops (reset, or closed short of the length it said) is
+downloaded again up to RETRIES times, and one whose wait for bytes stalls (nothing
+arrived for STALL_SECONDS: a connect or a TLS handshake that never answers, or a
+download that goes quiet) up to STALL_RETRIES times, after waits that grow
+(RETRY_WAIT, doubled each time, give or take a quarter); the packages already
+unpacked stay. A stall costs a whole gap each time, so it has fewer tries than a
+drop, which is known at once. When the tries run out, the error is the stall's own
+words. Nothing else is tried again: a tarball that does not match its integrity is
+never fetched a second time.
 
 registry is the address a package must resolve under. Production never sets it,
 so only the npm registry is used; a test passes the address of its own server.
@@ -82,7 +85,8 @@ from pathlib import Path
 
 REGISTRY = "https://registry.npmjs.org/"
 STALL_SECONDS = 60                  # the longest a download goes with no bytes arriving; the whole of it has no limit
-LOCK_WAIT = 660                     # seconds a second install waits for the one that holds the install lock
+LOCK_WAIT = 660                     # seconds a second install waits for the one that holds the install lock, then gives up
+                                    # while that one goes on: a download itself has no time limit, only a gap with no bytes
 MAX_TARBALL = 400 * 1024 * 1024     # bytes of one tarball
 MAX_UNPACKED = 1500 * 1024 * 1024   # bytes of files one tarball unpacks to
 CHUNK = 1024 * 256
@@ -97,6 +101,7 @@ RELEASE_FOLDER = re.compile(r"v\d+\.\d+\.\d+")     # a Node release's folder in 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 RETRIES = 3                         # more tries of one tarball whose connection dropped
+STALL_RETRIES = 2                   # more tries of one tarball whose wait for bytes stalled (3 tries in all, each one up to the gap)
 RETRY_WAIT = 2.0                    # seconds before the first of them; each wait is twice the one before, give or take a quarter
 SIZE_SECONDS = 20                   # for the registry's answers about the size of every tarball
 SIZE_AT_ONCE = 8                    # size requests in flight at once
@@ -109,12 +114,14 @@ class FetchError(Exception):
     connection broke or was too slow), "server" (the registry answered with an
     error), "checksum" (a tarball did not match its integrity), "disk" (no room
     left to write), or None for anything else. dropped is True when a connection
-    dropped mid-way, which install_pin tries the same tarball again for."""
+    dropped mid-way, and stalled when nothing arrived for the gap; install_pin tries
+    the same tarball again for either (RETRIES and STALL_RETRIES times)."""
 
-    def __init__(self, message, why=None, dropped=False):
+    def __init__(self, message, why=None, dropped=False, stalled=False):
         super().__init__(message)
         self.why = why
         self.dropped = dropped
+        self.stalled = stalled
 
 
 def disk_full(problem):
@@ -150,14 +157,19 @@ def install_pin(source, target, machine=None, registry=None, stall=STALL_SECONDS
         brought = 0     # bytes of the tarballs before this one
         for key, entry in packages:
             told = None if progress is None else (lambda got, past=brought: progress(past + got))
-            for attempt in range(RETRIES + 1):      # a dropped connection starts this tarball again; the ones before stay
+            drops = stalls = 0      # the tries more this tarball has had, for a dropped connection and for a stalled wait
+            while True:     # a drop or a stall starts this tarball again; the ones before stay
                 try:
                     brought += _one(key, entry, target, tmp, stall, told)
                     break
                 except FetchError as problem:
-                    if not problem.dropped or attempt == RETRIES:       # never a checksum that did not match
+                    if problem.stalled and stalls < STALL_RETRIES:
+                        stalls += 1
+                    elif problem.dropped and drops < RETRIES:
+                        drops += 1
+                    else:       # tries run out, or never a checksum that did not match
                         raise
-                    time.sleep(RETRY_WAIT * 2 ** attempt * random.uniform(0.75, 1.25))
+                    time.sleep(RETRY_WAIT * 2 ** (drops + stalls - 1) * random.uniform(0.75, 1.25))
     except BaseException:
         shutil.rmtree(str(room), ignore_errors=True)
         raise
@@ -283,8 +295,9 @@ def _download(key, url, path, stall, progress=None):
         raise FetchError("%s could not be downloaded (the server said %s)" % (key, problem.code), "server")
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as problem:
         reason = getattr(problem, "reason", problem)
-        if isinstance(reason, socket.timeout):      # nothing arrived for stall seconds: not a drop, so never tried again
-            raise FetchError("%s did not finish downloading: nothing arrived for %d seconds" % (key, stall), "network")
+        if isinstance(reason, socket.timeout):      # nothing arrived for stall seconds (a connect, a handshake or a read)
+            raise FetchError("%s did not finish downloading: nothing arrived for %d seconds" % (key, stall), "network",
+                             stalled=True)
         lost = isinstance(problem, (urllib.error.URLError, ConnectionError, http.client.HTTPException))
         raise FetchError("%s could not be downloaded (%s)" % (key, getattr(reason, "strerror", None)
                                                               or type(reason).__name__),
