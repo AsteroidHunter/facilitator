@@ -17,7 +17,7 @@ interface Fixture {
   observers: Observed[];
   frames: number;
   pass(ms: number): void;
-  frame(): void;
+  frame(at?: number): void;
   timers(): void;
   longFrame(entry: object): void;
   sent(): Promise<Record<string, any>[]>;
@@ -57,8 +57,9 @@ function fixture(page = "board", kinds = ["long-animation-frame", "longtask"]): 
     context, observers,
     get frames() { return frames.length; },
     pass(ms) { now += ms; },
-    // one frame of the page: every frame callback waiting runs with the frame's time
-    frame() { const due = frames; frames = []; for (const fn of due) fn(now); },
+    // one frame of the page: every frame callback waiting runs with the frame's time, which
+    // in Chromium can be when the frame began, before a task that held it up
+    frame(at?: number) { const due = frames; frames = []; for (const fn of due) fn(at ?? now); },
     timers() { const due = timers; timers = []; for (const fn of due) fn(); },
     // a long animation frame as Chromium hands it to the page a little after it ends
     longFrame(entry) { for (const one of observers) if (one.on && one.type === "long-animation-frame") one.held.push({ entryType: "long-animation-frame", ...entry }); },
@@ -173,6 +174,35 @@ test("a phone timer that ran long in the stall is named with how long it ran", a
   assert.equal(lines.length, 1);
   assert.match(lines[0].message, /stood still 54 ms on its way close \(glides, 0 percent of the way\)/);
   assert.match(lines[0].message, /the page: phoneRefresh \(a timer\) ran 48 ms at 2 ms/);
+});
+
+test("on the phone the tap that starts a move and runs long is named, not the reporter's own catch", async () => {
+  // Dec 8, the phone page in Chrome: each close began with the tap's own work holding the
+  // move's first frame 50 to 117 ms, and the line named only "run in card-report.js"
+  // (the catch every phone timer and handler runs inside) and "the page said nothing of
+  // its own", since the tap began before there was a move to time it for
+  const f = fixture("phone");
+  const m = move();
+  const tapAt = f.context.performance.now() + 2;
+  f.pass(2);
+  f.context.setTimeout(function closeTap() { f.context.watchMove(m, "close", "words"); f.pass(60); }, 0);
+  f.timers();
+  // the first frame began as the tap ran; the next one comes once it is done
+  f.frame(tapAt + 1);
+  f.pass(16.7); f.frame();
+  f.longFrame({ startTime: tapAt, duration: 80, styleAndLayoutStart: tapAt + 75,
+    scripts: [{ duration: 60, startTime: tapAt, invoker: "TimerHandler:setTimeout", sourceURL: "http://127.0.0.1:8877/card-report.js?v=3",
+                sourceFunctionName: "run", forcedStyleAndLayoutDuration: 52 }] });
+  for (let i = 0; i < 4; i++) { f.pass(16.7); m.at(0.2 * (i + 1)); f.frame(); }
+  m.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1);
+  const words = lines[0].message;
+  assert.match(words, /^the magic box stood still 76 ms on its way close \(words, 0 percent of the way\)/);
+  assert.match(words, /long frame 80 ms from -1 ms: work of the page 60 ms by TimerHandler:setTimeout with 52 ms forced layout, then style, layout and paint 5 ms/);
+  assert.doesNotMatch(words, /card-report|run in/);
+  assert.match(words, /the page: closeTap \(a timer\) ran 60 ms at -1 ms/);
+  assert.match(words, PLAIN);
 });
 
 test("a script whose name or address holds characters the file would refuse is written in plain words", async () => {

@@ -158,11 +158,13 @@
       let run = wrapped.get(fn);
       if (!run) {
         run = function (...args) {
-          // timed only while a magic box moves (watchMove), for its stall line
-          const at = moving ? performance.now() : -1;
+          // timed for a magic box's stall line (watchMove), kept when a box
+          // moves as it starts or as it ends: the tap that starts a move runs
+          // before there is one, and its own work holds the move's first frame
+          const at = performance.now(), was = moving;
           try { return fn.apply(this, args); }
           catch (error) { caught(error, entry(args)); throw error; }
-          finally { if (at >= 0) ranLong(fn.name, entry(args), at); }
+          finally { if (moving || was) ranLong(moving || was, fn.name, entry(args), at); }
         };
         wrapped.set(fn, run);
       }
@@ -339,14 +341,13 @@
   // a piece of the page's own work while a box moves: what, in words the file
   // keeps (plain, a route as the board names it), when it began and how long it
   // ran (0 for a moment: a request coming back or a word said)
-  function ran(what, at, ms) {
-    const w = moving;
+  function ran(what, at, ms, w = moving) {
     if (w && w.work.length < WORK) w.work.push({ what: what, at: at, ms: ms });
   }
   // a phone timer, frame or handler that has just run (catchEntries), kept when it ran long
-  function ranLong(name, entry, at) {
+  function ranLong(w, name, entry, at) {
     const ms = performance.now() - at;
-    if (ms >= RAN) ran((plain(name) ? plain(name) + " " : "") + "(" + plain(entry) + ")", at, ms);
+    if (ms >= RAN) ran((plain(name) ? plain(name) + " " : "") + "(" + plain(entry) + ")", at, ms, w);
   }
 
   // words the client file keeps whole: letters, digits and a sentence's
@@ -442,8 +443,12 @@
     const frames = (w.frames).filter(f => over(f.startTime, f.startTime + f.duration))
       .sort((a, b) => b.duration - a.duration).slice(0, 2);
     for (const f of frames) {
+      // on the phone each timer, frame and handler runs inside the reporter's
+      // own catch (catchEntries), which the browser names for them all: that is
+      // the page's own work, named by what ran in the page's part of the line
       const scripts = (f.scripts || []).slice().sort((a, b) => b.duration - a.duration).slice(0, 3).map(s =>
-        (plain(s.sourceFunctionName) || "a script") + " in " + scriptName(s.sourceURL) + " " + ms(s.duration) +
+        (scriptName(s.sourceURL) === "card-report.js" && s.sourceFunctionName === "run" ? "work of the page"
+          : (plain(s.sourceFunctionName) || "a script") + " in " + scriptName(s.sourceURL)) + " " + ms(s.duration) +
         (plain(s.invoker || s.invokerType) ? " by " + plain(s.invoker || s.invokerType) : "") +
         ((s.forcedStyleAndLayoutDuration || 0) >= 1 ? " with " + ms(s.forcedStyleAndLayoutDuration) + " forced layout" : ""));
       // from the start of its style and layout to its end: style, layout, the
