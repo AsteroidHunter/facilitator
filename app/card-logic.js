@@ -6178,7 +6178,8 @@ function armSeatEnd(seat){
         const own = one.target === seat;
         for (const node of Array.from(one.addedNodes)) if (node.nodeType === 1){
           grew = true;
-          if (own){ came = true; if (kids) kids.observe(node); }
+          // the ground a join lays over the room it gives up is no bubble coming
+          if (own){ if (!(node).classList.contains("sentgoo-ground")) came = true; if (kids) kids.observe(node); }
         }
         if (own && kids) for (const node of Array.from(one.removedNodes)) if (node.nodeType === 1) kids.unobserve(node);
       }
@@ -6195,6 +6196,22 @@ function seatToEnd(seat){
   if (!seat || !seat.endArmed) return;
   seat.endStuck = true;
   seatEnd(seat);
+}
+// a join takes the later bubble out and puts the joined one in, and the browser pulls the seat's scroll
+// back for it. a seat standing at its end goes back to it first; a seat a finger has scrolled up
+// goes back to the place the finger left it, and the join is drawn from there
+function seatAfterJoin(seat, held){
+  if (held === null){ seatToEnd(seat); return; }
+  if (!seat) return;
+  seat.endSet = held;
+  seat.scrollTop = held;
+  seat.endSet = seat.scrollTop;
+  // the joined bubble may now fit: the seat is told before the join is read, so it stops scrolling
+  // at once rather than at the landing
+  seatEnd(seat);
+}
+function seatHeld(seat){
+  return seat && seat.endArmed && !seat.endStuck && seat.classList.contains("scrolls") ? seat.scrollTop : null;
 }
 // a bubble that arrives grows and moves for a moment (its margin and its rise are animated, which
 // no observer reports): the seat holds its end frame by frame until they have settled
@@ -8591,8 +8608,9 @@ function cardIdForTitle(title, lane, across){
 // message says it is a link
 function sentNewMarks(text){
   const marked = new Set();
-  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*\[\[([^\[\]\n]+)\]\]/giu)){
-    const title = CardMarkdown.cardLinkParts(found[2])?.title;
+  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*(?=\[\[)/giu)){
+    const link = CardMarkdown.cardLinkAt(text, found.index + found[0].length);
+    const title = link ? CardMarkdown.cardLinkParts(link.slice(2, -2))?.title : null;
     if (title) marked.add(title);
   }
   return marked;
@@ -9532,7 +9550,18 @@ function signStop(el){
 }
 function signGone(el){
   signStop(el);
-  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
+  const sign = el.sentSign;
+  if (sign){
+    // the bubble it stood under gives up the room it took back for it gently (card-tokens.css: signgone), for
+    // --answ-move (330ms) and a frame or two
+    const over = sign.previousElementSibling;
+    if (over && over.classList.contains("answered")){
+      over.classList.add("signgone");
+      setTimeout(() => over.classList.remove("signgone"), 400);
+    }
+    sign.remove();
+    el.sentSign = null;
+  }
   el.signAnswered = false;
 }
 // the sign when it stands in the card's seat, which a new bubble is put in before
@@ -9810,10 +9839,12 @@ function sentMerge(el, run){
   // the later bubble's foot, and the earlier one's cut under its head if it is cut
   const bFoot = sentFootOf(b), aFoot = sentFootOf(a);
   const aCut = aFoot.cut ? A.height / sentScale(a, A).y - aFoot.rise : null;
+  const held = seatHeld(el.sentwrap);
   sentJoin(el, a, b);
   // a seat that scrolls (the keyboard up) stands at its end with the joined bubble in it before it is read: taking
-  // the later bubble out pulls the seat's scroll back, and the merge read there jumped when the seat went to its end
-  seatToEnd(el.sentwrap);
+  // the later bubble out pulls the seat's scroll back, and the merge read there jumped when the seat went to its end.
+  // one a finger has scrolled up goes back to where the finger left it
+  seatAfterJoin(el.sentwrap, held);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const aTo = rows[0].getBoundingClientRect();
@@ -10164,9 +10195,10 @@ function sentColumnMerge(el, run){
   // each bubble's first message among the joined bubble's rows
   const firsts = [];
   panels.reduce((count, one) => { firsts.push(count); return count + one.sentMsgs.length; }, 0);
+  const held = seatHeld(el.sentwrap);
   for (const one of panels.slice(1)) sentJoin(el, a, one);
   // a seat that scrolls stands at its end with the joined bubble in it first, as in a pair's merge
-  seatToEnd(el.sentwrap);
+  seatAfterJoin(el.sentwrap, held);
   const M = a.getBoundingClientRect(), s = sentScale(a, M);
   const rows = sentRows(a);
   const cut = a.querySelector(".answclip").getBoundingClientRect();

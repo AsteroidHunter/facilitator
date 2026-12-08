@@ -96,6 +96,8 @@ function page(): PhoneSentCatchUpPage{
                 body: { classList: flags },
                 querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
     window: {}, phoneDeveloperMode: false,
+    // when a reading was last drawn, which the input trail reads (phone-keyboard-stays.test.cts)
+    performance: { now: () => 0 },
     tracePhone: () => null, endPhoneTrace(){}, phoneTraceState: () => ({}), noteDoing(){},
     validateProjects(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
     sendHoldPress(){}, sendHoldDone(){},   // the card's grey while a send is out (send-grey-hold.test.cts)

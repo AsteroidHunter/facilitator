@@ -251,7 +251,7 @@ test("restoring Home at startup also discards any retained drawer state", () => 
 test("Home hides the ticket window and cancels the pane's slide without waiting for transitionend", () => {
   const css = PAGE_SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
   assert.ok(/body\.home #tikwin\{display:none\}/.test(css), "Home removes the ticket window immediately");
-  assert.ok(/body\.home #pane\{transform:none; transition:margin-bottom var\(--kb-anim\)\}/.test(css), "Home cancels the pane's slide");
+  assert.ok(/body\.home #pane\{transform:none; transition:margin-bottom var\(--kb-foot-anim\)\}/.test(css), "Home cancels the pane's slide");
   assert.ok(/body\.home #dockbed > i\{transition:none\}/.test(css), "Home resets the drawer's dock backing immediately");
   const f = fixture();
   f.nodes.tikbtn.fire("click"); f.run("hideMenu(tickets, true)");

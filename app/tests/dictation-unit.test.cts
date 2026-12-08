@@ -1281,6 +1281,8 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
     ComposeFormat: { focused: (ta: any) => ta === focused,
                      fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
     toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
+    // the page's own letting go of a field (the caret stays in the box through a send)
+    letGo: (el: { blur(): void }) => el.blur(),
     // the page's reload, and the typing row, each told of a listening
     pageListens: (on: boolean) => told.push("reload " + on), replyListening: (on: boolean) => told.push("row " + on),
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
@@ -5209,6 +5211,8 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
       drawn.push(ctx.ops.filter((o: any) => o.box === id).map((o: any) => o.text));
     },
     hist: null, histExit() {}, note: (line: string) => log.push(line),
+    // a send's record and the box's hand-back (phone-keyboard-stays.test.cts)
+    sendNoted() {},
     laneOf: (op: any) => "send:" + op.box,
     isStandIn: () => false, createOf: () => undefined, standId: (op: string) => "p~" + op, standForget() {},   // no card here waits for the board to make it (new-card-instant.test.cts)
     ops: [], opWorkers: {}, OPS_KEY: "pendops", OPS_MAX: over.full ? 0 : 50,

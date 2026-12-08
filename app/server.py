@@ -1954,15 +1954,21 @@ Endpoints:
                                never the key, the modifier keys held and the
                                place that held the keys, focus moving, the
                                app's own focus, the keyboard's height for 3 s
-                               after each close, the bottom row hiding and
-                               showing with why, how a picked photo or video
-                               draws and its sent bubble's player draws (types,
-                               sizes, durations and times only), and speech to
-                               text's steps (what became of each press that
-                               may start it and each step of a listening, in
-                               fixed words and ms), at most 128 entries each at
+                               after each close and the bottom row hiding and
+                               showing with why, each send and how it was made,
+                               the reply box taking the keys back just after a
+                               send, and for a blur from that box where the keys
+                               went, which of the page's calls made it and
+                               whether the box was still on the page and shown,
+                               how a picked photo or video draws and its sent
+                               bubble's player draws (types, sizes, durations
+                               and times only), and speech to text's steps
+                               (what became of each press that may start it
+                               and each step of a listening, in fixed words and
+                               ms), at most 128 entries each at
                                ms after its start, sent at most once a minute
-                               on screen and once when the app is put away.
+                               on screen, soon after such a blur, and once when
+                               the app is put away.
                                An appreturn (phone only, developer mode) is
                                one return to the app: when the page was shown
                                and how long it was away, the window's focus
@@ -3639,18 +3645,27 @@ def _line_report_valid(page: str, report: dict) -> bool:
 # put away. Fixed words and bounded numbers only: a key's kind and never the
 # key, the modifier keys held, the place that held the keys, focus and the
 # app's own focus, the keyboard's height after a close and the bottom row of
-# buttons hiding and showing with why, and speech to text's steps (talk: what
-# became of a press that may start it and each step of a listening, the way it
-# was pressed, ms and a fixed word of what it was, a kind or a state's name,
-# never a word heard or typed). Each entry is at ms after the batch's
-# start (the phone's clock, ms since 1970). Anything else refuses the batch
+# buttons hiding and showing with why. A blur from the reply box also says
+# where the keys went, whether one of the page's own calls made it (by) and
+# which page function (fn: a name in its code, or @file:line), whether the
+# page was on show and had the window's focus, whether the box was still on
+# the page (on) and shown (sh) and its card's state (cd), and ms since the
+# last send's press, reading drawn and touch. A send says how it was made
+# and where the keys were at its press and at the send; a hand-back, the
+# reply box taking the keys back just after a send, says where they had
+# gone, or that the keyboard went down all the same. Speech to text's steps
+# (talk: what became of a press that may start it and each step of a
+# listening, the way it was pressed, ms and a fixed word of what it was, a kind
+# or a state's name, never a word heard or typed). Each entry is at ms after
+# the batch's start (the phone's clock, ms since 1970). Anything else refuses
+# the batch
 TRAIL_FIELDS = ("kind", "v", "n", "start", "lost", "reason", "events")
 TRAIL_REASONS = ("period", "hidden", "pagehide")
 TRAIL_EVENTS = 128             # entries in one batch
 TRAIL_SPAN = 600000            # the latest entry's ms after the batch's start
 TRAIL_KB_SAMPLES = 16          # keyboard height readings after one close
 TRAIL_KEYS = ("letter", "digit", "enter", "backspace", "arrow", "escape", "other")
-TRAIL_PLACES = ("reply", "field", "frame", "body", "none")
+TRAIL_PLACES = ("reply", "send", "row", "field", "frame", "body", "none")
 TRAIL_MODS = ("ctrl", "alt", "shift", "meta")
 TRAIL_ROW_WHY = ("keyboard", "settle", "touch", "field")
 # speech to text's steps (dictation.js): a press that may start it (press, tap, moved, cancel, busy,
@@ -3662,11 +3677,17 @@ TRAIL_TALK_STEPS = ("press", "tap", "moved", "cancel", "busy", "held", "unwait",
                     "go", "mic", "nomic", "listen", "end", "close", "refuse")
 TRAIL_TALK_WAYS = ("space", "finger", "clip")
 TRAIL_TALK_WHY = re.compile(r"[a-z-]{1,24}", re.ASCII)
+TRAIL_BY = ("page", "focus", "sel", "none")
+TRAIL_VIA = ("arrow", "row", "enter", "other")
+TRAIL_CARD = ("shown", "browsed", "off", "gone")
+TRAIL_FN = re.compile(r"(?:[A-Za-z_$][A-Za-z0-9_$]{0,47}|@[A-Za-z0-9_-]{1,24}:\d{1,7})")
 # each event's fields, those it must have and those it may have
 TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at", "e", "to"}, set()),
-               "blur": ({"at", "e", "from"}, set()), "app": ({"at", "e", "s"}, set()),
+               "blur": ({"at", "e", "from"}, {"to", "by", "fn", "vis", "win", "on", "sh", "cd", "sm", "rm", "tm"}),
+               "app": ({"at", "e", "s"}, set()),
                "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"}),
                "talk": ({"at", "e", "s"}, {"w", "ms", "why"}),
+               "send": ({"at", "e", "via", "to"}, {"from", "md"}), "back": ({"at", "e", "s", "ms"}, {"from", "kb"}),
                "media": ({"at", "e", "w"}, {"os", "saf", "app", "id", "t", "b", "ms", "d", "how", "code", "drew",
                                             "kept", "rs", "p", "ok", "why", "poster", "open", "sec", "on"})}
 # a media entry (how a picked photo or video draws, and the sent bubble's player):
@@ -3682,7 +3703,7 @@ TRAIL_MEDIA_WORDS = {"t": ("video", "image"), "how": ("loadeddata", "rvfc", "loa
                      "why": ("size", "draw", "blob", "decode"), "sec": ("1", "3", "10")}
 TRAIL_MEDIA_MAX = {"id": 1000000000, "b": 10000000000, "d": 100000000, "ms": 3600000, "code": 9, "rs": 4}
 TRAIL_MEDIA_BOOLS = ("drew", "kept", "p", "ok", "poster", "open", "app", "on")
-TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held")}
+TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held"), "back": ("done", "lost")}
 
 
 def _trail_words(value, words) -> bool:
@@ -3743,8 +3764,32 @@ def _trail_valid(page: str, report: dict) -> bool:
                     or ("n" in entry and not _incident_integer(entry["n"], 2, 1000000))
                     or ("ms" in entry and not _incident_integer(entry["ms"], 0, TRAIL_SPAN))):
                 return False
-        elif kind == "focus" or kind == "blur":
-            if entry["to" if kind == "focus" else "from"] not in TRAIL_PLACES:
+        elif kind == "focus":
+            if entry["to"] not in TRAIL_PLACES:
+                return False
+        elif kind == "blur":
+            if entry["from"] not in TRAIL_PLACES or ("to" in entry and entry["to"] not in TRAIL_PLACES):
+                return False
+            # what a blur from the reply box adds, and only there
+            if set(entry) - {"at", "e", "from"} and entry["from"] != "reply":
+                return False
+            if (("by" in entry and entry["by"] not in TRAIL_BY)
+                    or ("fn" in entry and not (isinstance(entry["fn"], str) and TRAIL_FN.fullmatch(entry["fn"])))
+                    or ("fn" in entry and entry.get("by") in (None, "none"))
+                    or any(k in entry and (type(entry[k]) is not int or entry[k] not in (0, 1)) for k in ("vis", "win", "on", "sh"))
+                    or ("cd" in entry and entry["cd"] not in TRAIL_CARD)
+                    or any(k in entry and not _incident_integer(entry[k], 0, TRAIL_SPAN) for k in ("sm", "rm", "tm"))):
+                return False
+        elif kind == "send":
+            if (entry["via"] not in TRAIL_VIA or entry["to"] not in TRAIL_PLACES
+                    or ("from" in entry and entry["from"] not in TRAIL_PLACES)
+                    or ("md" in entry and (type(entry["md"]) is not int or entry["md"] not in (0, 1)))):
+                return False
+        elif kind == "back":
+            if (entry["s"] not in TRAIL_STATES["back"] or not _incident_integer(entry["ms"], 0, TRAIL_SPAN)
+                    or ("from" in entry) != (entry["s"] == "done")
+                    or ("from" in entry and entry["from"] not in TRAIL_PLACES)
+                    or ("kb" in entry and (type(entry["kb"]) is not int or entry["kb"] not in (0, 1)))):
                 return False
         elif kind == "media":
             if not _trail_media_valid(entry):
@@ -7429,15 +7474,40 @@ def _cluster_follow(top: dict, riders: list) -> list:
 CARD_REFS_MAX = 500       # distinct titles looked up in one message or reply
 CARD_REFS_OLD_MAX = 20    # the most any message or reply stored before 1117 holds refs for
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
-_CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
+# What is written between [[ and ]] on one line as a card's title and the short words after a bar.
+# It may hold square brackets that come in pairs, as the title name[bot] does: a [ and
+# the ] after it with no bracket between them, and not followed by ( where it would be a link's
+# words. Anything else with a bracket in it (a lone [ or ], one pair inside another) is no title and
+# is left as typed, and every title with no bracket in it reads as it always did. The pages read it
+# by the same rule (card-markdown.ts, CARD_LINK).
+_CARD_TITLE = r"((?:[^\[\]\n]|\[[^\[\]\n]*\](?!\())+)"
+_CARD_REF = re.compile(r"\[\[" + _CARD_TITLE + r"\]\]")
+# a title with no bracket in it, as it was read before titles could hold brackets
+_CARD_REF_PLAIN = re.compile(r"\[\[[^\[\]\n]+\]\]")
+# a [[ with a [ in what follows it, as a title with brackets in it is written: a reply kept before
+# those were read has no ref for it (_refs_out)
+_CARD_REF_BRACKETED = re.compile(r"\[\[[^\[\]\n]*\[")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
 _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
 # the three forms and new::, the word and its colons directly before a title
 # (re.ASCII keeps the case folding to the letters a-z, as the page's reading does)
-_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[" + _CARD_TITLE + r"\]\]",
                             re.IGNORECASE | re.ASCII)
 _CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "asks": None, "new": None}
+
+
+def _card_ref_read(found: re.Match | None, group: int, line: str) -> re.Match | None:
+    """found, a match of _CARD_REF (or _CARD_REF_FORM, whose title is `group`), unless
+    its title begins with a pair of brackets where the words after the first [ already
+    name a title: [[[Title]]] has always been the link to Title with a [ and a ] around
+    it, so it stays that, and is the card titled [Title] only when a card on the board
+    has that title. None for that. Caller holds _lock when it is a card on the board."""
+    if found is None or not found.group(group).startswith("[") or not _CARD_REF_PLAIN.match(line, found.start(group) - 1):
+        return found
+    title = _card_ref_title(found.group(group))
+    with _lock:
+        return found if any(b.get("title") == title for b in _state.get("boxes") or ()) else None
 
 
 def _card_ref_title(inner: str) -> str:
@@ -7542,7 +7612,7 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
-            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _card_ref_read(_CARD_REF_FORM.match(line, i), 2, line)):
                 title = _card_ref_title(form.group(2))
                 if not title:
                     i = form.end()
@@ -7561,7 +7631,7 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                         return titles, kinds, marked, asked
                 i = form.end()
             elif c == "[" and line.startswith("[[", i):
-                found = _CARD_REF.match(line, i)
+                found = _card_ref_read(_CARD_REF.match(line, i), 1, line)
                 if found:
                     title = _card_ref_title(found.group(1))
                     if title and title not in titles:
@@ -7791,10 +7861,13 @@ def _refs_out(record: dict | None, field: str = "refs", project: str | None = No
             title = _card_ref_title(key)
             if title and title not in refs and title not in titles:
                 titles.append(title)
-    if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
+    if isinstance(record, dict):
+        # a record kept before a title with brackets in it was read holds no ref for it
+        # whatever its count, so its words are read again for that too (_CARD_REF_BRACKETED)
+        full = len(refs) >= CARD_REFS_OLD_MAX
         for key in ("text", "reply_full", "reply_short", "reply"):
             words = record.get(key)
-            if isinstance(words, str) and "[[" in words:
+            if isinstance(words, str) and "[[" in words and (full or _CARD_REF_BRACKETED.search(words)):
                 titles += [t for t in _card_ref_titles(words) if t not in refs and t not in titles]
     if titles:
         refs = dict(refs)

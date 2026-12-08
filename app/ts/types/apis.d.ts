@@ -38,6 +38,7 @@ interface CardMarkdownApi {
   render(source: unknown, refs?: CardRefs | CardResolver | null, titles?: CardTitles | null): string;
   renderInline(source: unknown, depth?: number): string;
   cardLinkParts(inner: string): { title: string; label: string } | null;
+  cardLinkAt(text: string, at: number): string | null;
   escapeHTML(value: unknown): string;
   escapeAttribute(value: unknown): string;
   safeLinkTarget(raw: unknown): string | null;
