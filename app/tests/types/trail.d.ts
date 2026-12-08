@@ -14,6 +14,9 @@ interface TrailTestEvent {
   n?: number;
   ms?: number;
   h?: [number, number][];
+  // a media entry (inputTrail's media): which record it is (w) and the file's bytes (b)
+  w?: string;
+  b?: number;
 }
 // a trail batch's one report, and the body a send carries
 interface TrailTestReport {

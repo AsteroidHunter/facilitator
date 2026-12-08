@@ -100,8 +100,8 @@ test("right with an open box focuses it: the box is the held one and the typing 
   assert.equal(e.defaultPrevented, true);
   assert.equal(w.held(), true, "the box is raised, as a click raises it");
   assert.notEqual(w.doc.activeElement, w.ta, "the typing box has let go");
-  // the card settles from the box's held class, as it does for a click
-  assert.match(HTML, /new MutationObserver\(\(\) => document\.body\.classList\.toggle\("mbheld",\s*MB\.el\.classList\.contains\("on"\) && MB\.el\.classList\.contains\("held"\)\)\)/);
+  // the card settles from the box's held class, as it does for a click, and a box going out (sinking) is no longer held
+  assert.match(HTML, /new MutationObserver\(\(\) => document\.body\.classList\.toggle\("mbheld",\s*MB\.el\.classList\.contains\("on"\) && MB\.el\.classList\.contains\("held"\) && !MB\.el\.classList\.contains\("sinking"\)\)\)/);
   // from the bare card too, and a press already in the box changes nothing
   const bare = world({ typing: false });
   const second = bare.press("ArrowRight");
