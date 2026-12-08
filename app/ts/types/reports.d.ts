@@ -215,6 +215,8 @@ interface InputTrail {
   closed(): void;
   row(why: string): void;
   frameKey(kind: string, mods?: string): void;
+  media(entry: Record<string, unknown>): void;
+  on(): boolean;
 }
 type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrail[M]>) => ReturnType<InputTrail[M]> | undefined };
 // one entry the trail holds, as it is made (time is set when it is added), then held;
@@ -222,6 +224,10 @@ type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrai
 interface TrailInput {
   e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string;
   h?: [number, number][]; time?: number; until?: number;
+  // a media entry (card-report.js, inputTrail's media): what it is and its fixed fields
+  w?: string; id?: number; t?: string; b?: number; d?: number; how?: string; code?: number; drew?: boolean;
+  rs?: number; p?: boolean; ok?: boolean; kept?: boolean; poster?: boolean; open?: boolean; sec?: string;
+  os?: string; saf?: string; app?: boolean; on?: boolean;
 }
 type TrailEntry = TrailInput & { time: number };
 // a return to the app (card-report.js, inputTrail's appreturn): an element as its tag, id

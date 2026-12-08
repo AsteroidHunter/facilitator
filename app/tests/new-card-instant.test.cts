@@ -170,7 +170,7 @@ test("a Done pressed early waits for the messages typed to the card, then closes
 });
 
 test("Done, pin and flags enter through the stand-in's holds, so none of them can fail on the way", () => {
-  for (const [name, kind] of [["function setFlag(", "flag"], ["async function closeCardNow(", "close"], ["function setPin(", "pin"]] as const) {
+  for (const [name, kind] of [["function setFlag(", "flag"], ["function closeCardNow(", "close"], ["function setPin(", "pin"]] as const) {
     const body = between(LOGIC, name, "\n}\n");
     assert.match(body.slice(0, 400), new RegExp(`id = standReal\\(id\\);\\n\\s+if \\(standHold\\(id, "${kind}"`), name + " does not hold the press");
   }

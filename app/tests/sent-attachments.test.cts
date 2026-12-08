@@ -47,6 +47,7 @@ function element(tag: string) {
   const el: SentAttachmentsElement = {
     tagName: String(tag).toUpperCase(), nodeType: 1, parentNode: null, dataset: {}, style: styleOf(), childNodes: kids,
     get parentElement() { return el.parentNode; },
+    get isConnected() { let at: SentAttachmentsElement = el; while (at.parentNode) at = at.parentNode; return at.tagName === "BODY"; },
     get children() { return kids.filter(k => k.nodeType === 1); },
     get className() { return [...classes].join(" "); },
     set className(value) { classes.clear(); for (const c of String(value).split(/\s+/).filter(Boolean)) classes.add(c); },
@@ -482,4 +483,306 @@ test("the sheet draws the microphone on its mark before the words, not on a mess
   const rules = [...TOKENS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selector]) => /\.dictated\b/.test(selector))
     .map(([, selector]) => selector.trim());
   assert.deepEqual(rules, [".answmsg.dictated .answvia::before"], "the microphone is not drawn on its own mark alone");
+});
+
+// ---- 5. the draw records the phone's input trail keeps of a picked file -------------------
+// what a picked photo or video's square does until the send, and what its sent bubble's
+// player does after, as entries for the phone's input trail (inputTrail.media): the pick, the
+// square's metadata and first frame or error, the press, the kept picture's end, and for each
+// player the bubble makes its metadata, first frame, error and readyState at 1, 3 and 10 s.
+// and nothing on screen differs for it being kept
+interface MediaRun { s: SentAttachmentsSandbox; log: Record<string, unknown>[]; timers: { fn: () => void; ms: number }[] }
+function recording(trail: boolean | "throws" | "off" = true): MediaRun {
+  const s = sandbox();
+  const log: Record<string, unknown>[] = [], timers: { fn: () => void; ms: number }[] = [];
+  const ctx = s.context as unknown as Record<string, unknown>;
+  // the phone's trail: on in developer mode, off (its on() says so) with the mode off
+  if (trail) ctx.inputTrail = { on: () => trail !== "off", media: (e: Record<string, unknown>) => { if (trail === "throws") throw new Error("refused"); log.push(e); } };
+  ctx.setTimeout = (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; };
+  return { s, log, timers };
+}
+const words = (log: Record<string, unknown>[]) => log.map(e => e.w);
+
+test("a picked video's square records its pick, metadata, first frame and the press", async () => {
+  const { s, log } = recording();
+  const run = picked(s, "video");
+  // picked in the tray the way trayAdd makes it, which starts the record
+  run.it.rec = (s.context as unknown as Record<string, (k: string, n: number) => unknown>).mediaMake("video", 5587872) as typeof run.it.rec;
+  // the square's player is made again with its record in place
+  const again = picked(s, "video");
+  again.it.rec = run.it.rec;
+  log.length = 0;
+  const player = (s.context as unknown as Record<string, (it: unknown) => void>);
+  const it = again.it;
+  const sq = again.pic;
+  player.trayPreview(it);
+  const live = it.face.querySelectorAll("video").at(-1)!;
+  Object.assign(live, { duration: 7.25 });
+  live.fire("loadedmetadata");
+  Object.assign(live, { videoWidth: 1080, videoHeight: 1920, readyState: 2 });
+  live.fire("loadeddata");
+  await settle();
+  assert.ok(sq, "the square has its player");
+  const kinds = words(log);
+  assert.deepEqual(kinds.slice(0, 3), ["meta", "draw", "keep"], JSON.stringify(log));
+  const meta = log[0], draw = log[1], keep = log[2];
+  assert.equal(meta.d, 7250);
+  assert.equal(draw.how, "loadeddata");
+  assert.deepEqual([keep.ok, keep.p], [true, false]);
+  assert.ok(!("why" in keep));
+  // the press, after the draw: it says the square had drawn and its player's readyState
+  (s.context as unknown as Record<string, (it: unknown) => void>).mediaPressed(it);
+  const press = log.at(-1)!;
+  assert.deepEqual([press.w, press.drew, press.kept, press.rs], ["press", true, true, 2]);
+  // a second press says nothing more
+  (s.context as unknown as Record<string, (it: unknown) => void>).mediaPressed(it);
+  assert.equal(log.filter(e => e.w === "press").length, 1);
+});
+
+test("each step that stops the kept picture is named, and a press before the draw says it had not drawn", async () => {
+  for (const [why, setup] of [
+    ["size", (v: SentAttachmentsElement) => Object.assign(v, { videoWidth: 0, videoHeight: 0, readyState: 2 })],
+    ["draw", (v: SentAttachmentsElement) => { Object.assign(v, { videoWidth: 1080, videoHeight: 1920, readyState: 2 }); }],
+    ["blob", (v: SentAttachmentsElement) => Object.assign(v, { videoWidth: 1080, videoHeight: 1920, readyState: 2 })],
+    ["decode", (v: SentAttachmentsElement) => Object.assign(v, { videoWidth: 1080, videoHeight: 1920, readyState: 2 })],
+  ] as const) {
+    const { s, log } = recording();
+    const ctx = s.context as unknown as Record<string, unknown>;
+    // the stand-in canvas fails each step in turn
+    const make = (s.context as unknown as { document: { createElement: (t: string) => SentAttachmentsElement } }).document.createElement;
+    if (why === "draw") (s.context as unknown as { document: Record<string, unknown> }).document.createElement = (tag: string) => {
+      const el = make(tag);
+      if (tag === "canvas") (el as unknown as Record<string, unknown>).getContext = () => ({ drawImage: () => { throw new Error("tainted"); } });
+      return el;
+    };
+    if (why === "blob") (s.context as unknown as { document: Record<string, unknown> }).document.createElement = (tag: string) => {
+      const el = make(tag);
+      if (tag === "canvas") (el as unknown as Record<string, unknown>).toBlob = (done: (b: null) => void) => done(null);
+      return el;
+    };
+    if (why === "decode") ctx.Image = function Image() {
+      const img = make("img");
+      img.naturalWidth = 0;
+      img.decode = () => Promise.resolve();
+      return img;
+    };
+    const run = picked(s, "video");
+    run.it.rec = (s.context as unknown as Record<string, (k: string, n: number) => unknown>).mediaMake("video", 1000) as typeof run.it.rec;
+    (s.context as unknown as Record<string, (it: unknown) => void>).trayPreview(run.it);
+    const live = run.it.face.querySelectorAll("video").at(-1)!;
+    // pressed before anything drew
+    (s.context as unknown as Record<string, (it: unknown) => void>).mediaPressed(run.it);
+    setup(live);
+    live.fire("loadeddata");
+    await settle();
+    const press = log.find(e => e.w === "press")!;
+    assert.deepEqual([press.drew, press.kept], [false, false], why + ": " + JSON.stringify(press));
+    const keep = log.find(e => e.w === "keep")!;
+    assert.deepEqual([keep.ok, keep.why, keep.p], [false, why, true], JSON.stringify(log));
+  }
+});
+
+test("a square that fails says so, and a photo records its draw and its kept picture the same way", async () => {
+  const { s, log } = recording();
+  const run = picked(s, "video");
+  run.it.rec = (s.context as unknown as Record<string, (k: string, n: number) => unknown>).mediaMake("video", 1000) as typeof run.it.rec;
+  (s.context as unknown as Record<string, (it: unknown) => void>).trayPreview(run.it);
+  const live = run.it.face.querySelectorAll("video").at(-1)!;
+  Object.assign(live, { error: { code: 4 } });
+  live.fire("error");
+  assert.deepEqual(log.filter(e => e.w === "err").map(e => e.code), [4]);
+  const photo = picked(s, "image");
+  photo.it.rec = (s.context as unknown as Record<string, (k: string, n: number) => unknown>).mediaMake("image", 2000) as typeof photo.it.rec;
+  log.length = 0;
+  (s.context as unknown as Record<string, (it: unknown) => void>).trayPreview(photo.it);
+  const img = photo.it.face.querySelectorAll("img").at(-1)!;
+  img.onload!();
+  await settle();
+  assert.deepEqual(words(log), ["draw", "keep"], JSON.stringify(log));
+  assert.equal(log[0].how, "load");
+  assert.equal(log[1].ok, true);
+});
+
+test("a sent bubble's player records its poster, whether the bubble is open, its metadata and first frame, and readyState at 1, 3 and 10 s", async () => {
+  const { s, log, timers } = recording();
+  // one with no kept picture, in a bubble that is open, and one that has its picture
+  const open = panelIn(s, true);
+  open.classList.add("open");
+  s.context.stackAnswered(open, [{ text: VIDEO + "\n\n" + WORDS }]);
+  const bare = open.querySelector("video")!;
+  await settle();
+  const news = log.filter(e => e.w === "bnew");
+  assert.equal(news.length, 1);
+  assert.deepEqual([news[0].open, news[0].poster], [true, false]);
+  Object.assign(bare, { duration: 3.5, readyState: 1 });
+  bare.fire("loadedmetadata");
+  Object.assign(bare, { readyState: 4 });
+  bare.fire("loadeddata");
+  assert.deepEqual(log.filter(e => e.w === "bmeta").map(e => e.d), [3500]);
+  assert.deepEqual(log.filter(e => e.w === "bdraw").map(e => e.how), ["loadeddata"]);
+  Object.assign(bare, { readyState: 3 });
+  const marks = timers.filter(t => [1000, 3000, 10000].includes(t.ms));
+  assert.deepEqual(marks.map(t => t.ms), [1000, 3000, 10000]);
+  for (const t of marks) t.fn();
+  assert.deepEqual(log.filter(e => e.w === "brs").map(e => [e.sec, e.rs]), [["1", 3], ["3", 3], ["10", 3]]);
+  // a bubble drawn again makes a new player, which is a new record; the same player is not recorded twice
+  s.context.sentStills(open.querySelector(".answmsg")!);
+  assert.equal(log.filter(e => e.w === "bnew").length, 1);
+  const again = draw(s, true, VIDEO);
+  await settle();
+  assert.equal(log.filter(e => e.w === "bnew").length, 2);
+  assert.equal(again.querySelector("video")!.getAttribute("poster"), null);
+});
+
+test("a bubble over a file this page kept the picture of records that it had a poster", async () => {
+  const { s, log } = recording();
+  const video = picked(s, "video");
+  video.it.rec = (s.context as unknown as Record<string, (k: string, n: number) => unknown>).mediaMake("video", 1000) as typeof video.it.rec;
+  drawnSquare(video);
+  await settle();
+  s.context.trayLanded(video.el, video.it, 200, { url: VIDEO });
+  log.length = 0;
+  draw(s, true, s.context.trayMessage(video.el, WORDS));
+  await settle();
+  assert.deepEqual(log.filter(e => e.w === "bnew").map(e => e.poster), [true]);
+});
+
+test("the records change nothing on screen, and a trail that is absent or throws changes nothing either", async () => {
+  const shapes: string[] = [];
+  for (const trail of [false, true, "throws"] as const) {
+    const { s, timers } = recording(trail);
+    const video = picked(s, "video"), picture = picked(s, "image");
+    if (trail) for (const run of [video, picture]) {
+      run.it.rec = (s.context as unknown as Record<string, (k: string, n: number) => unknown>).mediaMake(run.it.kind, 10) as typeof run.it.rec;
+      (s.context as unknown as Record<string, (it: unknown) => void>).trayPreview(run.it);
+    }
+    drawnSquare(video); drawnSquare(picture);
+    await settle();
+    s.context.trayLanded(video.el, video.it, 200, { url: VIDEO });
+    s.context.trayLanded(picture.el, picture.it, 200, { url: PICTURE });
+    (s.context as unknown as Record<string, (it: unknown) => void>).mediaPressed(video.it);
+    const panel = draw(s, true, s.context.trayMessage(video.el, WORDS));
+    for (const t of timers) t.fn();
+    const player = panel.querySelector("video")!;
+    shapes.push([panel.innerHTML, player.getAttribute("poster") !== null, player.style.aspectRatio,
+      video.it.sq.className, picture.it.sq.className].join("|").replace(/blob:invented-\d+/g, "blob"));
+  }
+  assert.equal(shapes[0], shapes[1], "keeping the records changed the page");
+  assert.equal(shapes[0], shapes[2], "a trail that throws changed the page");
+});
+
+// ---- the hooks that start and close a pick's record, the cap, and developer mode off --------------
+// trayAdd starts a pick's record and trayTake and trayHandOff close it with the press. These run
+// the real functions with only the tray's drawing stubbed out, so taking a hook out fails a test
+type Ctx = Record<string, (...args: unknown[]) => unknown>;
+function tray(s: SentAttachmentsSandbox, files: { name: string; size: number; type: string }[]) {
+  const c = s.context as unknown as Ctx;
+  for (const name of ["trayListen", "trayOpen", "traySquare", "trayPreview", "trayDraw", "trayPump", "trayForget", "trayLeave"]) c[name] = () => {};
+  c.trayBeat = () => ({});
+  const card = { trayItems: [] as Record<string, unknown>[], trayHold: null, tick() {}, sq: null };
+  (s.context as unknown as Record<string, unknown>).els = { c1: card };
+  c.trayOwner = () => "me";
+  for (const item of files) { void item; }
+  // squares have an animate method in the page; the stand-in gives each item one
+  c.traySquare = (_el: unknown, it: unknown) => { (it as Record<string, unknown>).sq = { animate() {}, classList: { add() {} } }; };
+  c.trayAdd("c1", files);
+  return card;
+}
+const CLIP = { name: "clip.mov", size: 5587872, type: "video/quicktime" }, SHOT = { name: "shot.jpg", size: 4000, type: "image/jpeg" };
+
+test("picking a video or a photo into the tray starts its record, and a document starts none", () => {
+  const { s, log } = recording();
+  const card = tray(s, [CLIP, SHOT, { name: "notes.pdf", size: 900, type: "application/pdf" }]);
+  assert.deepEqual(log.filter(e => e.w === "pick").map(e => [e.t, e.b]), [["video", 5587872], ["image", 4000]], JSON.stringify(log));
+  assert.deepEqual(card.trayItems.map(it => !!it.rec), [true, true, false]);
+});
+
+test("the press closes the record of each file, both when the tray takes its files and when a send hands them off", () => {
+  for (const how of ["trayTake", "trayHandOff"]) {
+    const { s, log } = recording();
+    const card = tray(s, [CLIP, SHOT]);
+    for (const it of card.trayItems) it.state = "done";
+    log.length = 0;
+    const c = s.context as unknown as Ctx;
+    if (how === "trayTake") c.trayTake(card); else c.trayHandOff(card, [...card.trayItems]);
+    assert.deepEqual(log.filter(e => e.w === "press").map(e => [e.drew, e.kept]), [[false, false], [false, false]], how + ": " + JSON.stringify(log));
+    assert.deepEqual(card.trayItems, [], how + ": the files stayed in the tray");
+  }
+});
+
+test("a file picked while the trail is off, or on the Mac with no trail, makes no record and starts no listener or frame callback", () => {
+  const present = [] as string[];
+  for (const trail of ["off", false, true] as const) {
+    const { s, log } = recording(trail);
+    const make = (s.context as unknown as { document: { createElement: (t: string) => SentAttachmentsElement } }).document.createElement;
+    let frames = 0;
+    (s.context as unknown as { document: Record<string, unknown> }).document.createElement = (tag: string) => {
+      const el = make(tag);
+      if (tag === "video") (el as unknown as Record<string, unknown>).requestVideoFrameCallback = () => { frames++; return 1; };
+      return el;
+    };
+    const run = picked(s, "video");
+    const c = s.context as unknown as Ctx;
+    run.it.rec = c.mediaMake("video", 10) as typeof run.it.rec;
+    c.trayPreview(run.it);
+    const live = run.it.face.querySelectorAll("video").at(-1)!;
+    live.fire("loadeddata");
+    c.mediaPressed(run.it);
+    const on = trail === true;
+    assert.equal(!!run.it.rec, on, String(trail));
+    assert.deepEqual([log.length > 0, live.listening("loadedmetadata") > 0, live.listening("error") > 0, frames > 0], [on, on, on, on], String(trail));
+    present.push(String(trail));
+  }
+  assert.equal(present.length, 3);
+});
+
+test("with the trail off a sent bubble's player gets no timer, no listener and no record", async () => {
+  for (const [trail, expected] of [["off", 0], [false, 0], [true, 3]] as const) {
+    const { s, log, timers } = recording(trail);
+    const make = (s.context as unknown as { document: { createElement: (t: string) => SentAttachmentsElement } }).document.createElement;
+    let listeners = 0;
+    void make;
+    const bubble = draw(s, true, VIDEO + "\n\n" + WORDS);
+    await settle();
+    const player = bubble.querySelector("video")!;
+    listeners = player.listening("error") + player.listening("loadeddata");
+    assert.equal(timers.filter(t => [1000, 3000, 10000].includes(t.ms)).length, expected, String(trail));
+    assert.equal(log.length > 0, expected > 0, String(trail));
+    assert.equal(listeners > 0, expected > 0, String(trail));
+  }
+});
+
+test("a player's readings say whether it wore a picture and was still on the page, so a healthy send is not read as grey", async () => {
+  const { s, log, timers } = recording();
+  const bubble = draw(s, true, VIDEO + "\n\n" + WORDS);
+  await settle();
+  const player = bubble.querySelector("video")!;
+  // the picture came after the player was made, and a redraw took the player off the page
+  assert.equal(log.find(e => e.w === "bnew")!.poster, false);
+  player.setAttribute("poster", "blob:invented-1");
+  const [first, ...later] = timers.filter(t => [1000, 3000, 10000].includes(t.ms));
+  first.fn();
+  player.remove();
+  for (const t of later) t.fn();
+  assert.deepEqual(log.filter(e => e.w === "brs").map(e => [e.sec, e.poster, e.on]), [["1", true, true], ["3", true, false], ["10", true, false]]);
+});
+
+test("a long card or many sends record a bounded number of players and picks, those of a send pressed here first", async () => {
+  // opening a card with 30 videos records a few of them
+  const old = recording();
+  for (let i = 0; i < 30; i++) draw(old.s, true, VIDEO + "\n\n" + WORDS);
+  await settle();
+  assert.equal(old.log.filter(e => e.w === "bnew").length, 4, "an opened card flooded the records");
+  // after a send was pressed here, the new players have room of their own, up to a bound
+  const sent = recording();
+  const card = tray(sent.s, [CLIP]);
+  for (const it of card.trayItems) it.state = "done";
+  (sent.s.context as unknown as Ctx).trayTake(card);
+  for (let i = 0; i < 30; i++) draw(sent.s, true, VIDEO + "\n\n" + WORDS);
+  await settle();
+  assert.equal(sent.log.filter(e => e.w === "bnew").length, 10);
+  // 30 videos picked in a minute record the first 12
+  const many = recording();
+  tray(many.s, Array.from({ length: 30 }, (_, i) => ({ name: "v" + i + ".mov", size: 1000 + i, type: "video/quicktime" })));
+  assert.equal(many.log.filter(e => e.w === "pick").length, 12);
 });

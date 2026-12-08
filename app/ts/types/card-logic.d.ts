@@ -242,6 +242,9 @@ interface ResizeOut {
 // name, kind and extension, how much of it is sent, how many tries, its pictures,
 // where it stands, the board's address for it once uploaded, and its square on the
 // tray
+// what the draw records keep of one picked file (card-logic.js, mediaMake): its number, the
+// moment it was picked, whether its square drew, whether the send was pressed, its player
+interface DrawRec { id: number; t0: number; drew: boolean; pressed: boolean; pic?: HTMLVideoElement }
 interface TrayItem {
   key: string;
   file: File | null;
@@ -267,6 +270,7 @@ interface TrayItem {
   quiet?: number;
   timer?: number;
   still?: TrayStill;
+  rec?: DrawRec;
   // the address its message's row stands it under until the board gives it one (pendAddress)
   ghost?: string;
   // who the file's upload reports to (trayOwner, outboxOwner), when it last gave up, how
