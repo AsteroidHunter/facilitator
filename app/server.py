@@ -733,6 +733,16 @@ Endpoints:
                                not changes nothing and answers unchanged. It moves
                                no card, adds no reply or history row and touches no
                                claim. {ok, pinnedTs}
+  POST /pin/move?box=ID&before=ID2 -> put a pinned card in front of another pinned
+                               card of its project's strip (before= empty: last), the
+                               reader's drag. The order is the pins' times, so only the
+                               dragged card's time changes, to one between its new
+                               neighbours'; the Mac and the phone read it as pinnedTs and
+                               draw the same order, and it is kept with the card, so it
+                               survives a reload and a restart. A card that is not
+                               pinned, or a "before" that is not in the strip, is 409; a
+                               move that leaves the order as it was answers unchanged.
+                               {ok, pinnedTs}
   POST /doing?box=ID        -> the lane's agent brings a card back to Doing when its
                                reply needs the person: a move it asked for and has
                                not made yet is let go, and a card in Done, Docked or
@@ -1631,7 +1641,11 @@ Endpoints:
                                lost on the way, or a press whose end never came,
                                so leaves nothing that turns the page's next press
                                away. Without them (an older page), or with either
-                               in any other shape, nothing is ended. 409
+                               in any other shape, nothing is ended. The
+                               languages the request's Accept-Language names
+                               (the device's own, which every browser and the
+                               app send) are hinted to the provider, never as a
+                               limit (speech_to_text.languages_of). 409
                                {kind: no-key} with no key held, 429 {kind: busy}
                                with two sessions open
   GET  /speech/line         -> the Facilitator app's line, Server-Sent Events:
@@ -11400,7 +11414,9 @@ class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
     the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
-    the caller takes, for the one route whose answer is compressed, the marks
+    the caller takes, for the one route whose answer is compressed, the
+    languages its device is set to (Accept-Language), for speech to text's
+    start, which hints them to the provider, the marks
     of the copies it holds (If-None-Match), for the routes that answer 304,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
@@ -11409,6 +11425,7 @@ class Query(dict):
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
+    accept_language: str = ""
     if_none_match: str = ""
     local: bool = False
     same_origin: bool = False
@@ -20392,6 +20409,71 @@ def _post_pin(q: Query, text: str):
         return 200, {"ok": True, "pinnedTs": box.get("pinned_ts", 0)}
 
 
+PIN_GAP_MIN = 1e-4   # the least time left between two pins before a move spreads the strip out again
+
+
+def _pin_strip(project, skip=None):
+    """The cards the strip of a project holds, in the order it draws them: pinned and
+    not in Done, the earliest pin first."""
+    held = [b for b in _state["boxes"]
+            if b.get("pinned_ts") and not b.get("done") and b.get("project") == project and b is not skip]
+    return sorted(held, key=lambda b: b["pinned_ts"])
+
+
+def _post_pin_move(q: Query, text: str):
+    # The pinned strip in the order the reader drags it to. The order is the pins' own
+    # times (pinned_ts, see _post_pin), so a move writes one time on the card dragged: one
+    # between its new neighbours' (the strip's first takes one before the first's, its
+    # last one after the last's), and no other card is touched. Pins that have come too
+    # close for a time between them are spread out in the same order first. before= is the
+    # pinned card of the same project it is put in front of; none puts it last. A card that
+    # is not pinned (or is in Done) cannot be moved (409), and neither can a card be put
+    # before one that is not in its strip (409) or before itself (400). A move that leaves the
+    # strip as it was changes nothing and answers unchanged. No section, claim or history
+    # row is touched, as with the pin itself.
+    bid = q.one("box")
+    before = q.one("before", "")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        if before == bid:
+            return 400, {"error": "a card cannot go before itself"}
+        if not box.get("pinned_ts") or box.get("done"):
+            return 409, {"error": "a card that is not pinned cannot be moved", "pinnedTs": box.get("pinned_ts", 0)}
+        rest = _pin_strip(box.get("project"), skip=box)
+        at = len(rest)
+        if before:
+            at = next((i for i, b in enumerate(rest) if b["id"] == before), -1)
+            if at < 0:
+                return 409, {"error": "that card is not in the pinned strip", "pinnedTs": box["pinned_ts"]}
+        was = [b["id"] for b in _pin_strip(box.get("project"))]
+        now = [b["id"] for b in rest[:at]] + [bid] + [b["id"] for b in rest[at:]]
+        if was == now:
+            return 200, {"ok": True, "pinnedTs": box["pinned_ts"], "unchanged": True}
+        lo = rest[at - 1]["pinned_ts"] if at > 0 else None
+        hi = rest[at]["pinned_ts"] if at < len(rest) else None
+        if lo is not None and hi is not None and hi - lo < PIN_GAP_MIN:
+            # too close to part: every pin of the strip takes a time of its own, in this order
+            order = rest[:at] + [box] + rest[at:]
+            first = min(b["pinned_ts"] for b in order + [box])
+            for i, b in enumerate(order):
+                b["pinned_ts"] = first + i * 0.01
+            _save()
+            return 200, {"ok": True, "pinnedTs": box["pinned_ts"], "spread": True}
+        if lo is not None and hi is not None:
+            ts = (lo + hi) / 2
+        elif hi is not None:
+            ts = hi - 1.0
+        elif lo is not None:
+            ts = max(time.time(), lo + 0.01)
+        else:
+            ts = box["pinned_ts"]
+        box["pinned_ts"] = ts
+        _save()
+        return 200, {"ok": True, "pinnedTs": ts}
+
+
 # ---- the order of each page's own section commands ----------------------------
 # Dock, park, done and close share a stream so a late request cannot undo a
 # newer move to a different section. The _park names are retained for callers
@@ -20859,7 +20941,7 @@ def _nest_fields(card: dict, kin: tuple) -> dict:
     """The three fields /props and every card of /links/all end with, from one
     _nest_kin reading: parent, the card it hangs under as {id, title, section}
     or null; children, the cards hung under it, each the same, in board order,
-    [] for none; and pinnedTs, when the person pinned it (0 when not), as the
+    [] for none; and pinnedTs, the pin's order key (0 when not pinned): when the person pinned it, until a drag in the strip gives it a time between its new neighbours', as the
     pages' readings carry it. One function for both routes, so they cannot
     drift apart. Caller holds _lock."""
     parents, children = kin
@@ -24131,8 +24213,10 @@ async def _post_speech_start(q: Query, _):
     itself, 32 hex characters, and the number of this press on it): the sessions
     the same page started with a lower number are ended first, so a session whose
     answer or end the link lost holds no place (Sessions.start); a page that says
-    neither, or either in any other shape, is answered as before. 409 {kind:
-    no-key} with none held, 429 {kind: busy} with MOST_SESSIONS open."""
+    neither, or either in any other shape, is answered as before. The languages
+    the device is set to, from the request's own Accept-Language, go to the
+    provider as a hint (speech_to_text.languages_of). 409 {kind: no-key} with
+    none held, 429 {kind: busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -24153,7 +24237,7 @@ async def _post_speech_start(q: Query, _):
     sid, kind = _speech.start(provider, _speech_token,
                               box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm",
                               model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])),
-                              page=page, press=int(press))
+                              page=page, press=int(press), languages=speech_to_text.languages_of(q.accept_language))
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
@@ -26065,6 +26149,8 @@ def _query(scope: dict) -> Query:
                               if k == b"accept-encoding"), "")
     q.if_none_match = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
                             if k == b"if-none-match"), "")
+    q.accept_language = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
+                              if k == b"accept-language"), "")
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)
@@ -27239,6 +27325,7 @@ ROUTES = [
     Route("/settle", _state_endpoint(_with_op(_post_settle, "settle"), "text"), methods=["POST"]),
     Route("/unsettle", _state_endpoint(_with_op(_post_unsettle, "unsettle"), "text"), methods=["POST"]),
     Route("/pin", _state_endpoint(_post_pin, "text"), methods=["POST"]),
+    Route("/pin/move", _state_endpoint(_post_pin_move, "text"), methods=["POST"]),
     Route("/park", _state_endpoint(_with_op(_post_park, "park"), "text"), methods=["POST"]),
     Route("/dock", _state_endpoint(_post_dock, "text"), methods=["POST"]),
     Route("/worktree", _state_endpoint(_post_worktree, "text"), methods=["POST"]),

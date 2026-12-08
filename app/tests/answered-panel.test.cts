@@ -2578,13 +2578,21 @@ test("every new motion is a transform or a fade, and nothing in a run is a mask"
   const to = TOKENS.indexOf(".cardmd .attachment");
   const part = TOKENS.slice(from, to);
   assert.ok(from > 0 && to > from);
-  // the one mask in the block is the open waiting message's scroll fades, drawn only while it stands open and
-  // is not running; no run and no turn draws one
+  // the two masks in the block are scroll fades on lanes that stand still: the open waiting message's, drawn
+  // only while it stands open and is not running, and the waiting messages' seat's top fade, drawn only
+  // while its bubbles outgrow the room and it scrolls inside itself (the keyboard up); no run and no turn
+  // draws one
   const fades = rule(TOKENS, ".pendwrap .answered.sent.open:not(.motion) .answclip");
   assert.ok(part.includes(fades), "the open bubble's fades are not in the block the run's rules are read in");
-  assert.ok(!/mask/.test(part.replace(fades, "").replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
-  // the one registered property is the panel's grey, so that it can run with the words
-  assert.deepEqual([...TOKENS.matchAll(/@property (--[a-z-]+)/g)].map(m => m[1]), ["--answ-fill"], "a custom property is still run");
+  const seatFade = rule(TOKENS, ".pendwrap > .sentwrap.scrolls");
+  assert.ok(part.includes(seatFade), "the seat's scroll fade is not in the block the run's rules are read in");
+  assert.match(seatFade, /overflow-y:auto/, "the seat's fade is drawn on a seat that does not scroll");
+  assert.ok(!/transition|animation/.test(seatFade), "the seat's scroll fade runs");
+  assert.ok(!/mask/.test(part.replace(fades, "").replace(seatFade, "").replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn still draws a mask");
+  // the panel's one registered property is its grey, so that it can run with the words; the sheet's only
+  // other one is the paused ticket's green (--pg, its fade as the work pauses and wakes), outside the block
+  assert.deepEqual([...TOKENS.matchAll(/@property (--[a-z-]+)/g)].map(m => m[1]), ["--pg", "--answ-fill"], "a custom property is still run");
+  assert.ok(!/@property --pg/.test(part), "the paused ticket's green is registered in the panel's block");
   assert.ok(!/--answ-cut/.test(TOKENS + LOGIC), "the old run dissolve is still there");
   assert.ok(!/blur|filter/.test(part.replace(/\/\*[\s\S]*?\*\//g, "")), "a panel or the turn draws a blur");
   // every transition there: the fold's own height run, carried over as it was,
