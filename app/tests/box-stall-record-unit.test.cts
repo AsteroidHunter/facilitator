@@ -17,6 +17,7 @@ interface Fixture {
   observers: Observed[];
   frames: number;
   pass(ms: number): void;
+  visible(shown: boolean): void;
   frame(at?: number): void;
   timers(): void;
   longFrame(entry: object): void;
@@ -28,7 +29,7 @@ function fixture(page = "board", kinds = ["long-animation-frame", "longtask"]): 
   let now = 1000;
   let frames: ((t: number) => void)[] = [];
   let timers: (() => void)[] = [];
-  const beacons: Blob[] = [], observers: Observed[] = [];
+  const beacons: Blob[] = [], observers: Observed[] = [], shown: (() => void)[] = [];
   class PerformanceObserver {
     static supportedEntryTypes = kinds;
     one: Observed;
@@ -39,7 +40,7 @@ function fixture(page = "board", kinds = ["long-animation-frame", "longtask"]): 
   }
   const context: Record<string, any> = vm.createContext({
     Blob, URL, console, PerformanceObserver,
-    document: { hidden: false, addEventListener() {} },
+    document: { hidden: false, addEventListener(type: string, fn: () => void) { if (type === "visibilitychange") shown.push(fn); } },
     navigator: { onLine: true, maxTouchPoints: 0, userAgent: "Electron/44", sendBeacon: (url: string, body: Blob) => { beacons.push(body); return true; } },
     location: { href: "http://127.0.0.1:8877/" },
     performance: { now: () => now }, Date: { now: () => 1800000000000 + now },
@@ -57,6 +58,8 @@ function fixture(page = "board", kinds = ["long-animation-frame", "longtask"]): 
     context, observers,
     get frames() { return frames.length; },
     pass(ms) { now += ms; },
+    // the page put away or shown again: the document says so, then every listener hears it
+    visible(on) { context.document.hidden = !on; for (const fn of shown) fn(); },
     // one frame of the page: every frame callback waiting runs with the frame's time, which
     // in Chromium can be when the frame began, before a task that held it up
     frame(at?: number) { const due = frames; frames = []; for (const fn of due) fn(at ?? now); },
@@ -163,7 +166,7 @@ test("where the browser names no long frames (WebKit) the line names the page's 
 test("a phone timer that ran long in the stall is named with how long it ran", async () => {
   const f = fixture("phone", []);
   const m = move();
-  f.context.watchMove(m, "close", "glides");
+  f.context.watchMove(m, "close", "words");
   f.pass(16.7); f.frame();
   // the phone runs its timers inside its catch (catchEntries), which times them while a box moves
   f.context.setTimeout(function phoneRefresh() { f.pass(48); }, 0);
@@ -172,7 +175,7 @@ test("a phone timer that ran long in the stall is named with how long it ran", a
   m.land(); await settle(); f.timers();
   const lines = await f.sent();
   assert.equal(lines.length, 1);
-  assert.match(lines[0].message, /stood still 54 ms on its way close \(glides, 0 percent of the way\)/);
+  assert.match(lines[0].message, /stood still 54 ms on its way close \(words, 0 percent of the way\)/);
   assert.match(lines[0].message, /the page: phoneRefresh \(a timer\) ran 48 ms at 2 ms/);
 });
 
@@ -262,6 +265,30 @@ test("a script whose name or address holds characters the file would refuse is w
   assert.match(line.message, /handle it in weird file\.js 60 ms by document\.onreadystatechange/);
 });
 
+test("a script that runs as it loads is named by its file, never by the address it came from", async () => {
+  // Chrome names such a script's caller by its whole address (invokerType classic-script or
+  // module-script), and plain() alone turns the slashes to spaces, so the board's guards,
+  // which look for an address by them, let its host, port and query into the client file
+  const f = fixture();
+  const m = move();
+  f.context.watchMove(m, "open", "words");
+  f.pass(8.3); f.frame();
+  const from = f.context.performance.now();
+  f.pass(90); f.frame();
+  f.longFrame({ startTime: from, duration: 92, scripts: [
+    { duration: 60, startTime: from, invoker: "http://127.0.0.1:48663/late.js?v=7&k=secretish", invokerType: "classic-script",
+      sourceURL: "http://127.0.0.1:48663/late.js?v=7&k=secretish", sourceFunctionName: "start" },
+    { duration: 20, startTime: from + 60, invoker: "https://example.invalid/a/b/mod.js#frag", invokerType: "module-script",
+      sourceURL: "https://example.invalid/a/b/mod.js#frag", sourceFunctionName: "boot" },
+    { duration: 8, startTime: from + 80, invoker: "BUTTON#go.onclick", invokerType: "event-listener",
+      sourceURL: "http://127.0.0.1:8877/", sourceFunctionName: "press" }] });
+  m.land(); await settle(); f.timers();
+  const [line] = await f.sent();
+  assert.match(line.message, PLAIN);
+  assert.doesNotMatch(line.message, /127|48663|secretish|example|invalid|https?|frag|v 7|k /);
+  assert.match(line.message, /start in late\.js 60 ms by late\.js, boot in mod\.js 20 ms by mod\.js, press in the page 8 ms by BUTTON go\.onclick/);
+});
+
 test("a move turned round mid-way ends its record where it turned, and the next move is timed apart", async () => {
   const f = fixture();
   const first = move(), back = move();
@@ -278,7 +305,7 @@ test("a move turned round mid-way ends its record where it turned, and the next 
   assert.equal(lines[0].late, 90);
 });
 
-test("a hidden page's frames are no stall, and one page load sends at most thirty lines", async () => {
+test("a hidden page's frames are no stall", async () => {
   const f = fixture();
   const m = move();
   f.context.watchMove(m, "open", "words");
@@ -288,13 +315,101 @@ test("a hidden page's frames are no stall, and one page load sends at most thirt
   f.context.document.hidden = false;
   m.land(); await settle(); f.timers();
   assert.deepEqual(await f.sent(), []);
-  for (let i = 0; i < 35; i++) {
+});
+
+test("a page put away and shown again while the box moves is no stall, and a real stall after it still is", async () => {
+  // Dec 8: hidden 120 ms and shown again inside a 300 ms move, the first frame back was timed
+  // from the one before the page went away, and "stood still 128 to 161 ms" was written 6 of
+  // 6 times, at a frame when the page was no longer hidden to say so
+  const f = fixture();
+  const m = move();
+  f.context.watchMove(m, "open", "words");
+  for (let i = 0; i < 4; i++) { f.pass(8.3); m.at(i * 0.1); f.frame(); }
+  f.visible(false);
+  f.pass(120);
+  f.visible(true);
+  f.pass(8.3); m.at(0.5); f.frame();
+  for (let i = 0; i < 4; i++) { f.pass(8.3); m.at(0.5 + i * 0.1); f.frame(); }
+  m.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), [], "the time the page was away is nobody's stall");
+  // the same page: a box that stalls once the page is back is still written down
+  const again = move();
+  f.context.watchMove(again, "close", "words");
+  f.pass(8.3); f.frame();
+  f.visible(false); f.pass(120); f.visible(true);
+  f.pass(8.3); f.frame();
+  f.pass(70); again.at(0.4); f.frame();
+  f.pass(8.3); f.frame();
+  again.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].late, 70);
+  assert.match(lines[0].message, /^the magic box stood still 70 ms on its way close \(words, 0 percent of the way\)/);
+});
+
+test("a box that glides is drawn off the page's thread, so the page's frame gaps are no stall of its own", async () => {
+  // Dec 8, a picture box gliding while the page's thread was held 200 ms: Chrome's screencast
+  // showed it growing every frame, and "stood still 183 ms" was written 5 times in 6 moves
+  const f = fixture();
+  const m = move();
+  f.context.watchMove(m, "open", "glides");
+  assert.equal(f.frames, 0, "no frame asked for");
+  assert.equal(f.observers.length, 0, "nothing watched");
+  f.pass(8.3); f.frame();
+  f.pass(200); m.at(0.46); f.frame();
+  f.pass(8.3); f.frame();
+  m.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+  // a glide that follows a box of words turned round ends that one where it stopped: its stall is its own
+  const words = move(), glide = move();
+  f.context.watchMove(words, "close", "words");
+  f.pass(8.3); f.frame();
+  f.pass(90); f.frame();
+  f.context.watchMove(glide, "open", "glides");
+  words.turn(); await settle();
+  f.pass(300); f.frame();
+  glide.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1, "the box of words' stall, not the glide's");
+  assert.equal(lines[0].doing, "box close");
+  assert.equal(lines[0].late, 90);
+  // the box of words is timed as before
+  const plain = move();
+  f.context.watchMove(plain, "open", "words");
+  f.pass(8.3); f.frame();
+  f.pass(200); f.frame();
+  plain.land(); await settle(); f.timers();
+  assert.equal((await f.sent()).length, 1);
+});
+
+test("a page sends at most thirty stall lines in an hour, then is heard again", async () => {
+  // Dec 8: the 30th line came after 113 of 160 moves on one page load and five later stalls
+  // of up to 133 ms got no line, though a page stays open for hours or days
+  const f = fixture();
+  const MINUTE = 60000;
+  const stall = async () => {
     const n = move();
     f.context.watchMove(n, "open", "words");
     f.pass(8.3); f.frame(); f.pass(60); f.frame();
     n.land(); await settle(); f.timers();
-  }
-  assert.equal((await f.sent()).length, 30);
+    return (await f.sent()).length;
+  };
+  let sent = 0;
+  for (let i = 0; i < 30; i++) { sent += await stall(); f.pass(1000); }
+  assert.equal(sent, 30, "thirty lines in the page's first minute");
+  assert.equal(await stall(), 0, "no thirty-first in the same hour");
+  f.pass(59 * MINUTE);
+  assert.equal(await stall(), 0, "nor 59 minutes on: the first line is not an hour old yet");
+  f.pass(2 * MINUTE);
+  assert.equal(await stall(), 1, "the first line is over an hour old: the page is heard again");
+  // days on, with every line it sent long over an hour old, thirty more, and again no more in the hour
+  f.pass(3 * 24 * 60 * MINUTE);
+  sent = 0;
+  for (let i = 0; i < 30; i++) { sent += await stall(); f.pass(1000); }
+  assert.equal(sent, 30);
+  assert.equal(await stall(), 0);
+  f.pass(MINUTE * 60);
+  assert.equal(await stall(), 1);
 });
 
 test("the board's and the phone's box moves are timed", () => {

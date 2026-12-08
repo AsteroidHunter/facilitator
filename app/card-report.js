@@ -20,7 +20,8 @@
   const MINUTE = 60000; // how far back the watchdog's largest lateness looks
   const ERROR_CHARS = 100; // the latest error's message, cut short to keep the phone's note small
   const STALL = 30;     // ms between two frames of a magic box's move that is a stall (watchMove)
-  const STALLS = 30;    // stall lines one page load sends at most
+  const STALLS = 30;    // stall lines a page sends in any one hour at most
+  const HOUR = 3600000; // ms: how long the cap on stall lines looks back
   const WORK = 64;      // pieces of the page's own work kept while a box moves
   const RAN = 2;        // ms a phone timer, frame or handler runs to be kept as work
 
@@ -38,7 +39,7 @@
   let plainFetch = null;           // the page's fetch as it was before the reporter wrapped it
   let moving = null;   // the magic box's move being timed now (watchMove)
   let entered = 0;                 // when the phone's outermost timer, frame or handler running now began (catchEntries), 0 when none runs
-  let stalls = 0;                  // stall lines this page load has sent
+  const stalled = [];    // when each of the last STALLS stall lines was begun (landed), oldest first
 
   function cut(text) {
     return String(text == null ? "" : text).slice(0, FIELD);
@@ -348,7 +349,15 @@
   // the last frame drawn came before that tap. A move that never stalls sends
   // nothing and keeps nothing once it lands. The line is sent at
   // once rather than at page hide, so a stutter just seen is in the file when it
-  // is asked about; a page load sends at most STALLS of them.
+  // is asked about; a page sends at most STALLS of them in any one hour, so a
+  // page left open for days is still heard the next time a box stalls.
+  //
+  // A box that glides (a picture alone, or a page or a site in its frame, boxGlide
+  // in card-logic.js) is not timed at all: it is drawn by the compositor from
+  // keyframes with both ends given, so a page thread held 200 ms leaves it growing
+  // every frame (Dec 8, Chrome's own screencast of the board and the phone page),
+  // and the page's frame gaps say nothing about it. Timing it wrote "stood still"
+  // for a box that never did.
   //
   // a piece of the page's own work while a box moves: what, in words the file
   // keeps (plain, a route as the board names it), when it began and how long it
@@ -376,6 +385,16 @@
     return plain(file) || "the page";
   }
 
+  // what called a script, in words. a script that runs as it loads (a classic or a
+  // module one) is called by its whole address, which is named by its file alone,
+  // as its source is (scriptName): plain() would turn the slashes to spaces and the
+  // board's guards, which look for an address by them, would let its host, port and
+  // query through. any other caller (a timer, a handler, a promise) is a word
+  function calledBy(s) {
+    const type = s.invokerType || "";
+    return /script$/.test(type) && s.invoker ? scriptName(s.invoker) : plain(s.invoker || type);
+  }
+
   // how far a move has got, eased, or 0 when that cannot be read
   function shareOf(move) {
     try { return Number(move.effect && move.effect.getComputedTiming().progress) || 0; } catch (e) { return 0; }
@@ -385,6 +404,8 @@
     if (!page || !move || !move.finished || typeof requestAnimationFrame !== "function") return;
     // a move turned round mid-way: the one before ends where it stopped
     if (moving) landed(moving);
+    // a glide is drawn off the page's thread: its frame gaps are not its own
+    if (how === "glides") return;
     const start = performance.now();
     const w = { what: plain(what), how: plain(how), start: start, last: entered || start, share: 0,
       gaps: [], frames: [], tasks: [], work: [], seen: [], done: false };
@@ -420,11 +441,14 @@
     if (moving === w) moving = null;
     if (w.done) return;
     w.done = true;
-    if (!w.gaps.length || stalls >= STALLS) {
+    // at most STALLS lines in any one hour: the one begun STALLS lines ago must be an hour old
+    const now = performance.now();
+    if (!w.gaps.length || (stalled.length >= STALLS && now - stalled[0] < HOUR)) {
       for (const one of w.seen) one.seen.disconnect();
       return;
     }
-    stalls++;
+    stalled.push(now);
+    if (stalled.length > STALLS) stalled.shift();
     setTimeout(function () {
       for (const one of w.seen) {
         try { for (const entry of one.seen.takeRecords()) one.into.push(entry); } catch (e) {}
@@ -459,11 +483,13 @@
       // on the phone each timer, frame and handler runs inside the reporter's
       // own catch (catchEntries), which the browser names for them all: that is
       // the page's own work, named by what ran in the page's part of the line
-      const scripts = (f.scripts || []).slice().sort((a, b) => b.duration - a.duration).slice(0, 3).map(s =>
-        (scriptName(s.sourceURL) === "card-report.js" && s.sourceFunctionName === "run" ? "work of the page"
+      const scripts = (f.scripts || []).slice().sort((a, b) => b.duration - a.duration).slice(0, 3).map(s => {
+        const by = calledBy(s);
+        return (scriptName(s.sourceURL) === "card-report.js" && s.sourceFunctionName === "run" ? "work of the page"
           : (plain(s.sourceFunctionName) || "a script") + " in " + scriptName(s.sourceURL)) + " " + ms(s.duration) +
-        (plain(s.invoker || s.invokerType) ? " by " + plain(s.invoker || s.invokerType) : "") +
-        ((s.forcedStyleAndLayoutDuration || 0) >= 1 ? " with " + ms(s.forcedStyleAndLayoutDuration) + " forced layout" : ""));
+        (by ? " by " + by : "") +
+        ((s.forcedStyleAndLayoutDuration || 0) >= 1 ? " with " + ms(s.forcedStyleAndLayoutDuration) + " forced layout" : "");
+      });
       // from the start of its style and layout to its end: style, layout, the
       // observers that run after it, paint and the hand-over to the compositor
       const end = f.startTime + f.duration;
@@ -527,6 +553,10 @@
     // the second and may never fire the first
     addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", function () {
+      // a box moving as the page is put away or shown again: its next frame comes
+      // after the screen was away, which the first frame back cannot tell (it is no
+      // longer hidden then), so the count of its gaps starts afresh (watchMove)
+      if (moving) moving.last = 0;
       if (document.hidden) flush();
     });
   };
