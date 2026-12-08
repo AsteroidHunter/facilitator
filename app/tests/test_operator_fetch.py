@@ -14,13 +14,15 @@ that stands in for the npm registry. Nothing leaves this machine.
   unpacking  a path with .., an absolute path, a link out of the folder, a hard
              link out of it, a device file and a folder-escaping symbolic link
              through an earlier link are refused and leave nothing
-  limits     a tarball past its size or its time is refused
+  limits     a tarball past its size is refused; one that keeps arriving is never
+             cut off for being slow, however long the whole takes, and one that
+             stops arriving is given up after the gap
   retries    a tarball whose connection is reset, or closed short of the
              length it said, is downloaded again, up to
              three more times, after waits that grow with a little randomness,
              and the packages before it are not fetched again; a fourth drop
-             is refused; a checksum that does not match and a tarball that is
-             too slow are never tried again
+             is refused; a checksum that does not match and a tarball that
+             stops arriving are never tried again
   agents     through agents.install: the stamp is written last and is absent
              after a failure, two installs at once make one, a pin folder npm
              made with its stamp still counts, an agent answered no is never
@@ -92,6 +94,8 @@ class Registry(unittest.TestCase):
         self.target = self.dir / "agents" / "fake" / "0123456789abcdef"
         self.served = {}        # path -> bytes
         self.sleep = 0
+        self.pace = None        # (bytes, seconds): the body is sent in pieces of this many bytes, this long apart
+        self.quiet = None       # (bytes, seconds): this many bytes are sent, then nothing for this long
         self.drops = {}         # path -> how many requests for it are reset half-way before one is answered
         self.cuts = {}          # path -> how many requests for it are closed cleanly half-way before one is answered
         self.asked = []
@@ -123,7 +127,19 @@ class Registry(unittest.TestCase):
                     self.close_connection = True        # an ordinary close, short of the length it said
                     return
                 try:
-                    self.wfile.write(data)
+                    if owner.quiet:
+                        first, wait = owner.quiet
+                        self.wfile.write(data[:first])
+                        self.wfile.flush()
+                        time.sleep(wait)
+                    elif owner.pace:
+                        piece, wait = owner.pace
+                        for at in range(0, len(data), piece):
+                            self.wfile.write(data[at:at + piece])
+                            self.wfile.flush()
+                            time.sleep(wait)
+                    else:
+                        self.wfile.write(data)
                 except OSError:
                     pass
 
@@ -414,14 +430,51 @@ class Limits(Registry):
             self.refused("unpacks to more than")
         self.nothing_left()
 
-    def test_a_tarball_that_takes_too_long_is_refused(self):
+    def test_a_tarball_that_sends_nothing_for_the_gap_is_given_up(self):
         data = self.put("acp", tarball({"index.js": "x"}))
         self.lock({"node_modules/acp": dict(data, version="1.0.0")})
         self.sleep = 3
         began = time.monotonic()
-        self.refused("could not be downloaded", seconds=1)
+        self.refused("did not finish downloading: nothing arrived for 1 seconds", stall=1)
         self.assertLess(time.monotonic() - began, 3)
-        self.assertEqual(self.asked, ["/acp.tgz"])      # too slow is not a drop: never tried again
+        self.assertEqual(self.asked, ["/acp.tgz"])      # a stall is not a drop: never tried again
+        self.nothing_left()
+
+    def test_a_slow_download_that_keeps_arriving_is_never_cut_off_for_taking_long(self):
+        # a whole of about 3 seconds, three times the gap of 1: every piece comes well inside the gap
+        text = base64.b64encode(os.urandom(30000)).decode()
+        data = self.put("acp", tarball({"index.js": text}))
+        self.lock({"node_modules/acp": dict(data, version="1.0.0")})
+        self.pace = (len(self.served["/acp.tgz"]) // 15 + 1, 0.2)
+        seen = []
+        began = time.monotonic()
+        self.install(stall=1, progress=seen.append)
+        self.assertGreater(time.monotonic() - began, 2.5)
+        self.assertEqual(self.asked, ["/acp.tgz"])
+        self.assertEqual(seen[-1], len(self.served["/acp.tgz"]))
+        self.assertEqual((self.target / "node_modules/acp/index.js").read_text(), text)
+        self.assertEqual([p.name for p in self.target.parent.iterdir() if p.name.startswith(".fetch-")], [])
+
+    def test_a_download_that_stops_arriving_is_given_up_after_the_gap_and_leaves_nothing(self):
+        data = self.put("acp", tarball({"index.js": base64.b64encode(os.urandom(30000)).decode()}))
+        self.lock({"node_modules/acp": dict(data, version="1.0.0")})
+        self.quiet = (len(self.served["/acp.tgz"]) // 2, 5)     # half of it, then not a byte for 5 seconds
+        began = time.monotonic()
+        with self.assertRaises(fetch.FetchError) as got:
+            self.install(stall=1)
+        took = time.monotonic() - began
+        self.assertEqual(str(got.exception), "node_modules/acp did not finish downloading: nothing arrived for 1 seconds")
+        self.assertEqual((got.exception.why, got.exception.dropped), ("network", False))
+        self.assertGreater(took, 0.9)
+        self.assertLess(took, 4)
+        self.assertEqual(self.asked, ["/acp.tgz"])      # not a drop: never tried again
+        self.nothing_left()
+
+    def test_a_wrong_checksum_after_a_slow_download_is_still_refused_and_deleted(self):
+        data = self.put("acp", tarball({"index.js": "x" * 3000}))
+        self.lock({"node_modules/acp": dict(data, version="1.0.0", integrity=integrity(b"other"))})
+        self.pace = (len(self.served["/acp.tgz"]) // 5 + 1, 0.2)
+        self.refused("did not match its checksum", stall=1)
         self.nothing_left()
 
 

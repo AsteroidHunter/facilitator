@@ -287,7 +287,7 @@ class Bytes(WithRegistry):
         self.assertEqual(got.exception.why, "disk")
         self.registry.close()       # nothing answers now
         with self.assertRaises(fetch.FetchError) as got:
-            fetch.install_pin(self.source, self.target, THIS, seconds=5)
+            fetch.install_pin(self.source, self.target, THIS, stall=5)
         self.assertEqual(got.exception.why, "network")
 
     def test_the_why_reaches_the_refusal_of_an_install(self):
@@ -325,7 +325,7 @@ class Run(unittest.TestCase):
         self.lanes = lanes.Lanes(self.folder, "http://127.0.0.1:9", self.root / "agent.key", table=self.table,
                                  home=str(self.root), note=self.notes.append)
 
-        def fake(source, target, machine=None, registry=None, seconds=0, progress=None):
+        def fake(source, target, machine=None, registry=None, stall=0, progress=None):
             name = Path(target).parent.name
             self.fetched.append(name)
             for part in (1, 2, 3):
@@ -604,7 +604,7 @@ class Run(unittest.TestCase):
         now = self.clock()
         old, new = self.moved_pin("claude")
 
-        def part(source, target, machine=None, registry=None, seconds=0, progress=None):
+        def part(source, target, machine=None, registry=None, stall=0, progress=None):
             # what a connection that drops leaves behind: unpacked files, no stamp
             self.fetched.append(Path(target).parent.name)
             (Path(target) / "node_modules/x").mkdir(parents=True, exist_ok=True)

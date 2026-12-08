@@ -390,7 +390,7 @@ INSTALL_LOCK = "install.lock"       # in the operator folder's agents/
 OLD_NPM_FOLDERS = ("npm-cache", "npm-logs")     # in the operator folder's agents/: what installs made before fetch.py left
 CHOSEN_FILE = "chosen.json"         # in the operator folder's agents/: {"claude": bool, "codex": bool}, and one
                                     # more bool for each optional name in CHOICE (Gemini, once it is on)
-INSTALL_SECONDS = 600
+INSTALL_SECONDS = 600       # a second install waits this long, and a minute more, for the first one's download to end
 SIGN_IN_SECONDS = 20
 SIGN_IN_KEPT = 60           # seconds a sign-in answer is used again
 PLATFORMS = {"darwin": "darwin", "linux": "linux"}
@@ -592,12 +592,14 @@ def _older(name, folder, skip, program):
     return found
 
 
-def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS, progress=None):
+def install(name, entry, folder, base=None, stall=fetch.STALL_SECONDS, progress=None):
     """Install the entry's pinned package into the operator folder's
     agents/<name>/<pin> (fetch.py: no npm, no Node), and return that folder. One
     install at a time: a second waits for the first, then finds its work done.
     progress, when given, is called with the bytes downloaded so far
-    (fetch.install_pin). Raises AgentUnavailable, with the reason, when it cannot."""
+    (fetch.install_pin). stall is how long a download may go with no bytes
+    arriving before it is given up; the whole download has no time limit.
+    Raises AgentUnavailable, with the reason, when it cannot."""
     label = entry.get("label") or name
     source = Path(base or HERE) / entry["package"]
     wanted = lock_sha256(source)
@@ -614,7 +616,7 @@ def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS, progress=No
                                % (copy_of(label), room, problem.strerror or type(problem).__name__), "install",
                                why=fetch.disk_full(problem))
     try:
-        ends = time.monotonic() + seconds + 60
+        ends = time.monotonic() + INSTALL_SECONDS + 60
         while True:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -643,9 +645,9 @@ def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS, progress=No
                                    why=fetch.disk_full(problem))
         try:
             if progress is None:
-                fetch.install_pin(source, target, machine(), seconds=seconds)
+                fetch.install_pin(source, target, machine(), stall=stall)
             else:
-                fetch.install_pin(source, target, machine(), seconds=seconds, progress=progress)
+                fetch.install_pin(source, target, machine(), stall=stall, progress=progress)
         except fetch.FetchError as problem:
             raise AgentUnavailable("%s could not be downloaded: %s." % (copy_of(label), problem), "install",
                                    why=getattr(problem, "why", None))
