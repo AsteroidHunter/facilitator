@@ -242,6 +242,9 @@ interface ResizeOut {
 // name, kind and extension, how much of it is sent, how many tries, its pictures,
 // where it stands, the board's address for it once uploaded, and its square on the
 // tray
+// what the draw records keep of one picked file (card-logic.js, mediaMake): its number, the
+// moment it was picked, whether its square drew, whether the send was pressed, its player
+interface DrawRec { id: number; t0: number; drew: boolean; pressed: boolean; pic?: HTMLVideoElement }
 interface TrayItem {
   key: string;
   file: File | null;
@@ -267,6 +270,7 @@ interface TrayItem {
   quiet?: number;
   timer?: number;
   still?: TrayStill;
+  rec?: DrawRec;
   // the address its message's row stands it under until the board gives it one (pendAddress)
   ghost?: string;
   // who the file's upload reports to (trayOwner, outboxOwner), when it last gave up, how
@@ -1173,11 +1177,26 @@ interface PinHold {
   settled: boolean;
   until: number;
   guard: number;
+  // set while a drag's drop is what the hold stands behind (movePin): the card the dragged one
+  // was put in front of, "" for last; it goes to POST /pin/move and not to POST /pin. rev counts
+  // the changes made to the hold, so a drop made while an earlier ask is on its way is sent after it
+  move?: string;
+  rev?: number;
+}
+// a drag of a pinned ticket (pinSortBegin): the strip, its groups (a pinned card with the question cards that
+// stand under it, each with its top and height in the strip's scrolled space), the place it was taken
+// from and the place it is over, where the pointer went down and where it is, the strip's scroll then,
+// the scrolling frame on its way, the gap between groups
+interface PinSortGroup { id: string; nodes: HTMLElement[]; top: number; height: number; }
+interface PinSort {
+  strip: HTMLElement; groups: PinSortGroup[]; from: number; to: number;
+  y0: number; y: number; scroll0: number; frame: number; gap: number;
 }
 // the board's answer to a pin (POST /pin)
 interface PinAnswer {
   ok?: boolean;
   pinnedTs?: number;
+  unchanged?: boolean;
 }
 // a card's answer as the reader's caret stands in it (replyCaret, readOnlyReply): an
 // element of the page, kept read only from the first time the caret goes in

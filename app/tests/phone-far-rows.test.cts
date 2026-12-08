@@ -528,9 +528,11 @@ test("the page wires the marks to every way rows or sections change, and the rul
   // slices of the page's script in a stand-in see only definitions
   assert.doesNotMatch(BLOCK, /^document\./m);
   assert.doesNotMatch(BLOCK, /^addEventListener/m);
-  // the rule: one, on the phone's tickets, hiding the inside and keeping the row's box and size
+  // the rule: one, on the phone's tickets, keeping the row's box and size with its inside out of the page,
+  // and giving the row nothing that makes it a layer of its own in WebKit (phone-keyboard-down-browser)
   assert.equal((HTML.match(/\.trow\.far\{/g) || []).length, 1);
-  assert.match(HTML, /#tickets \.trow\.far\{content-visibility:hidden; transform:none\}/);
+  assert.match(HTML, /#tickets \.trow\.far\{position:static; contain:none; transform:none; opacity:1; isolation:auto\}/);
+  assert.match(HTML, /#tickets \.trow\.far > \*, #tickets \.trow\.far::before, #tickets \.trow\.far::after\{display:none\}/);
   assert.match(HTML, /\.trow\{\s*position:relative; flex:none; height:calc\(52 \* var\(--u\)\); contain:size layout;/,
     "a row keeps a fixed height of its own, so a skipped inside never changes the section's height");
   const css = readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");

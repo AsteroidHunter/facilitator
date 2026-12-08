@@ -63,6 +63,13 @@ class Node {
     this.classes = new Set((cls || "").split(" ").filter(Boolean));
     this.attrs = new Map(Object.entries(attrs || {}));
     this.dataset = {}; this.style = {};
+    // the calls the pages make on an inline style (footStart reads --boxband); the values sit on the object like the others
+    const style = this.style;
+    for (const [name, fn] of Object.entries({
+      getPropertyValue: (k: string) => (style[k] == null ? "" : String(style[k])),
+      setProperty: (k: string, v: unknown) => { style[k] = String(v); },
+      removeProperty: (k: string) => { const old = style[k]; delete style[k]; return old == null ? "" : String(old); },
+    })) Object.defineProperty(style, name, { value: fn, enumerable: false });
     const classes = this.classes;
     this.classList = {
       contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
@@ -131,6 +138,8 @@ class Node {
     if (this.onblur) this.onblur();
     for (const l of this.listeners.filter(l => l.type === "blur")) l.fn({ target: this });
   }
+  // no layout in this stand-in: a node with no boxes is "not laid out", which the title fit leaves alone
+  getClientRects() { return []; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 }; }
   scrollIntoView() {}
   select() {}
