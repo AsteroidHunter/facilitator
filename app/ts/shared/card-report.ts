@@ -1228,7 +1228,10 @@
   //          step of a listening (go, mic, nomic, listen, end, close), with the
   //          way it was pressed (w: space, finger or clip), ms (since the
   //          press, or since the hold for a step) and a fixed word of what it
-  //          was (why: a kind or a state's name), as dictation.js says them
+  //          was (why: a kind or a state's name), as dictation.js says them;
+  //          and a press held as long as a hold that could not talk (refuse,
+  //          with why: off, keyboard, caret, title, field or select), as the
+  //          phone page says it
   //   media  how a picked photo or video draws, and the sent bubble's player
   //          (card-logic.js mediaTrail): fixed words and bounded numbers only
   //          (see MEDIA_SHAPE), never a name or any content
@@ -1248,7 +1251,7 @@
     const MODS = ["ctrl", "alt", "shift", "meta"];
     // speech to text's steps and the ways it is pressed (talk), the words the board's check takes
     const TALK_STEPS = new Set(["press", "tap", "moved", "cancel", "busy", "held", "unwait", "start",
-      "go", "mic", "nomic", "listen", "end", "close"]);
+      "go", "mic", "nomic", "listen", "end", "close", "refuse"]);
     const TALK_WAYS = new Set(["space", "finger", "clip"]);
     let pending: TrailEntry[] = [], lost = 0, n = 0, timer: number | null = null, busy = false, refused = false, sends: number[] = [];
     let isReply: (el: HTMLElement) => boolean = () => false, keyboard: () => number = () => 0, rowWhy = "", watch: TrailWatch | null = null, era = 0;

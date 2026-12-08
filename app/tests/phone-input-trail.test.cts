@@ -386,6 +386,9 @@ test("speech to text's steps go in the trail as fixed words and times only, and 
   w.trail.talk("close", undefined, 5100, "done");
   w.trail.talk("tap", "finger", 120);
   w.trail.talk("busy", "space", 0, "listening");
+  // the phone page's own: a press held as long as a hold that could not talk, and why
+  w.trail.talk("refuse", "finger", 900, "keyboard");
+  w.trail.talk("refuse", "space", 1200, "off");
   // and nothing it does not know: a step, a way or a word of another shape is never kept
   w.trail.talk("words", "finger", 1, "hello");
   w.trail.talk("close", "voice", 1, "Hello there");
@@ -400,6 +403,7 @@ test("speech to text's steps go in the trail as fixed words and times only, and 
     { s: "start", w: "finger", ms: 700 }, { s: "go", ms: 180, why: "ok" }, { s: "mic", ms: 520, why: "granted" },
     { s: "listen", ms: 520 }, { s: "end", ms: 4000, why: "release" }, { s: "close", ms: 5100, why: "done" },
     { s: "tap", w: "finger", ms: 120 }, { s: "busy", w: "space", ms: 0, why: "listening" },
+    { s: "refuse", w: "finger", ms: 900, why: "keyboard" }, { s: "refuse", w: "space", ms: 1200, why: "off" },
     { s: "close", ms: 1 }, { s: "close", ms: 0 }]);
   const { appFolder, copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
   const dir = appFolder("facilitator-input-trail-talk-");

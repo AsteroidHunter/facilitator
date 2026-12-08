@@ -3640,10 +3640,12 @@ TRAIL_PLACES = ("reply", "field", "frame", "body", "none")
 TRAIL_MODS = ("ctrl", "alt", "shift", "meta")
 TRAIL_ROW_WHY = ("keyboard", "settle", "touch", "field")
 # speech to text's steps (dictation.js): a press that may start it (press, tap, moved, cancel, busy,
-# held, unwait, start) and a listening's own (go, mic, nomic, listen, end, close), the ways it is
+# held, unwait, start) and a listening's own (go, mic, nomic, listen, end, close), and a press held as
+# long as a hold that could not talk (refuse: speech to text off, the keyboard up, the caret in the box,
+# the card's name being typed, off the field, words picked; the phone page's), the ways it is
 # pressed, and the shape of what each was: a kind or a state's name, lower case
 TRAIL_TALK_STEPS = ("press", "tap", "moved", "cancel", "busy", "held", "unwait", "start",
-                    "go", "mic", "nomic", "listen", "end", "close")
+                    "go", "mic", "nomic", "listen", "end", "close", "refuse")
 TRAIL_TALK_WAYS = ("space", "finger", "clip")
 TRAIL_TALK_WHY = re.compile(r"[a-z-]{1,24}", re.ASCII)
 # each event's fields, those it must have and those it may have

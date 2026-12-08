@@ -14,9 +14,12 @@
  * and so do two minutes with no sound as loud as a voice and no new words
  * (SILENT_MS, VOICE_LEVEL), and an hour of listening at most (CAP_MS).
  * A press made while the last listening is still ending (its microphone closed,
- * its last words not yet in) waits for it: still held when that listening has
- * closed, it listens then, so a press made right after letting go is never one
- * nothing comes of (wire, begin).
+ * its last words not yet in), by Space, a finger or the paperclip (its ring then),
+ * is a hold that waits for it: its microphone opens at once, with the record
+ * button and the on sound, what it hears is kept, and it listens once that
+ * listening has closed, its words after the ones before, so a press made right
+ * after letting go is never one nothing comes of and loses nothing said while it
+ * waits (wire, begin, early).
  * Nothing is ever sent by itself. While the microphone is open the box's
  * paperclip is the record button, a microphone that fills with red as loud as
  * the voice is (FILL_BASE), and a tap on it stops the listening (record).
@@ -819,8 +822,10 @@
       const now = o.clock.now();
       let old = false;
       for (const sent of r.sent.values()) if (now - sent.at >= STUCK_MS) { old = true; break; }
-      // the board has not said go, and what was heard has waited STUCK_MS since the microphone opened
-      if (!r.id && r.queued > 0 && now - r.micAt >= STUCK_MS) old = true;
+      // the board has not said go, and what was heard has waited STUCK_MS since the microphone opened;
+      // or a try of the start got no answer (open: go), so what is heard is not getting through yet
+      // and may not: the ring says so at once, not the plain record button, while the start is asked again
+      if (!r.id && ((r.queued > 0 && now - r.micAt >= STUCK_MS) || r.retrying)) old = true;
       look(r, old ? "stuck" : null);
     }
 
@@ -1087,7 +1092,7 @@
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
         hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
         opus: false, enc: null, packets: [], flushing: false,
-        went: false, goTimer: 0, wantsOpus: false, audio: false, frames: 0, ask: "unknown",
+        went: false, goTimer: 0, retrying: false, wantsOpus: false, audio: false, frames: 0, ask: "unknown",
         startedAt: o.clock.now(), micAt: 0, endedAt: 0, endBy: "", err: "", pieces: 0,
         idle: wall() - lastHold >= IDLE_MS,
         stats: null, since: undefined, shown: undefined, encIn: 0, encOut: 0, phrases: 0,
@@ -1127,15 +1132,25 @@
       // several requests at once) is asked again after RETRY_MS, inside that bound, as a piece of
       // audio is: each try with the next press's number, so a try that did reach the board, its answer
       // lost, is ended there by the one after it (the board ends what this page started with a lower
-      // number), and holds no place. A press let go of before it listened has nothing to send and
-      // closes as it did, the device offline
+      // number), and holds no place. While it is asked again the record button wears its ring (stuck),
+      // not the plain microphone, since what is heard is not getting through yet. A press let go of
+      // before it listened has nothing to send: it is not asked again, also when it is let go of
+      // while the next try waits, and it closes as it did, the device offline
+      const wanted = () => cur === r && !r.went && (r.state !== "ending" || r.spoke);
       const go = () => {
         ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (r.wantsOpus ? "&audio=opus" : "") +
             "&page=" + pageName + "&press=" + ++presses, null)
           .then(answer => {
-            if (!answer && cur === r && !r.went && (r.state !== "ending" || r.spoke)) {
+            if (!answer && wanted()) {
               mark(r, "go", "retry");
-              o.clock.wait(RETRY_MS, () => { if (cur === r && !r.went) go(); });
+              r.retrying = true;
+              stuck(r);
+              o.clock.wait(RETRY_MS, () => {
+                if (wanted()) { go(); return; }
+                // let go of before it listened while this try waited: closed now, as a start that got no
+                // answer closes it, not left for the give-up
+                if (cur === r && !r.went) went(r, null);
+              });
               return;
             }
             went(r, answer);
@@ -1167,6 +1182,7 @@
         return;
       }
       r.went = true;
+      r.retrying = false;
       if (r.goTimer) o.clock.cancel(r.goTimer);
       r.goTimer = 0;
       mark(r, "go", id ? "ok" : answer ? kindOf(answer) : "offline");
@@ -1290,10 +1306,13 @@
       // does not send the last words behind what was typed
       if (o.compose.placeOf) r.place = o.compose.placeOf(r.target.ta);
       show(r);
-      r.rec = true;
-      if (o.recording) o.recording(r.target, true);
+      // a microphone the page opened for a hold that waited for the last listening (wire, early) has
+      // had its record button and its on sound already, which are not made again; one let go of while
+      // it waited has had them taken away again (over), and its off sound
+      r.rec = !heard.over;
+      if (!heard.early && o.recording) o.recording(r.target, true);
       mark(r, "listen");
-      cue("on");
+      if (!heard.early) cue("on");
       heard.frames((pcm, loud) => {
         if (cur !== r || r.state !== "listening") return;
         r.frames++;
@@ -1306,6 +1325,10 @@
       });
       r.pump = o.clock.wait(PIECE_MS, () => tick(r));
       r.cap = o.clock.wait(CAP_MS, () => { r.cap = 0; finish(r, "cap"); });
+      // a start already asked again shows its ring from the first moment (stuck)
+      stuck(r);
+      // a hold let go of while it waited: what it heard, kept and taken above, goes now, then the end
+      if (heard.over) finish(r, heard.over);
     }
 
     function tick(r) {
@@ -2263,64 +2286,195 @@
       try { page.trail(s, way, ms === undefined ? undefined : Math.max(0, Math.round(ms)), why); } catch (error) {}
     };
     // A hold that began while the last listening was still ending (its microphone closed, its last
-    // words not yet in: talk's state "ending") waits for it, and starts the moment that listening
-    // has closed, if it is still held then (listens, below). A press made right after letting go of
-    // the last one is then a hold like any other, where it used to be a press nothing came of: the
-    // last words of the listening before it land first, so nothing is put in out of order. One
-    // waits at a time; letting go of it, or anything that stops the holds, puts it away (drop)
+    // words not yet in: talk's state "ending") waits for it, and listens the moment that listening
+    // has closed (listens, below), so the last words of the one before land first and nothing is put
+    // in out of order. Its microphone does not wait: it opens at once, as any hold's does (early),
+    // with the record button and the on sound, and what it hears meanwhile is kept and goes first
+    // once the hold listens, so nothing said while it waits is lost. Let go of while it waits, its
+    // microphone closes then, with the off sound, and what it heard still goes once the last
+    // listening has closed (settleWait); let go of before it heard anything, it is put away, with
+    // the line any such hold says. One waits at a time
     let pendingHold = null;
+    // the waiting hold whose microphone the next start takes (resume, and the session's mic below)
+    let handing = null;
     const begin = (to, way) => {
       if (talk.state() === "idle") { step("held", way); talk.start(to); return; }
-      pendingHold = { to, way, at: clock.now() };
+      const p = { to, way, at: clock.now(), opening: null, mic: null, kept: [], take: null,
+        shown: false, over: "", failed: null, closed: false, handed: false };
+      pendingHold = p;
       step("held", way, 0, "wait");
+      // only once the last listening's own microphone is closed: one still open (another way's hold
+      // that began meanwhile) is not joined by a second, and this one opens when it starts
+      if (talk.state() === "ending") early(p);
     };
-    // the waiting hold of this way, let go of or stopped: put away, and nothing of it reaches the
-    // listening still ending. True when there was one
+    const refusedMic = (error) => {
+      const name = error && (error).name;
+      return name === "NotAllowedError" || name === "SecurityError";
+    };
+    // The waiting hold's microphone, opened at its press. Open while the hold still waits: what it
+    // hears is kept, the record button shows in place of the last listening's ring, and the on
+    // sound plays, as for any hold. Put away meanwhile: closed as it comes, with the line a hold let
+    // go of before the microphone was on says. Handed to its listening meanwhile: that listening
+    // takes it as it takes any microphone (handOver)
+    const early = (p) => {
+      if (page.beforeMic) page.beforeMic();
+      try { p.opening = openHeard(); } catch (error) { p.opening = Promise.reject(error); }
+      p.opening.then(mic => {
+        if (p.handed) return;
+        if (pendingHold !== p) {
+          mic.close();
+          if (page.afterMic) page.afterMic();
+          if (p.over === "release") page.note(p.to, line("early", page.platform));
+          return;
+        }
+        p.mic = mic;
+        mic.frames((pcm, loud) => {
+          heardRms = loud;
+          heardAt = clock.now();
+          if (p.take) p.take(pcm, loud);
+          else p.kept.push([pcm, loud]);
+        });
+        step("mic", p.way, clock.now() - p.at, "early");
+        const el = page.recordButton ? page.recordButton(p.to) : null;
+        if (el && el === comeButton) unCome();
+        record(p.to, true);
+        p.shown = true;
+        sounds.play("on");
+      }, error => {
+        if (p.handed) return;
+        if (pendingHold !== p) {
+          if (page.afterMic) page.afterMic();
+          if (refusedMic(error)) page.note(p.to, line("blocked", page.platform));
+          return;
+        }
+        p.failed = error || new Error("no microphone");
+        step("nomic", p.way, clock.now() - p.at, refusedMic(error) ? "blocked" : "quiet");
+      });
+    };
+    // the waiting hold's microphone closed, once, with the off sound for one whose record button showed
+    const closeEarly = (p) => {
+      if (!p.mic || p.closed) return;
+      p.closed = true;
+      p.mic.close();
+      if (page.afterMic) page.afterMic();
+      if (p.shown) { record(p.to, false); sounds.play("off"); }
+    };
+    // the last listening's ring, put back on its button for its last words, where a waiting hold's
+    // record button had taken its place
+    const comeBack = () => {
+      if (comingTo && !comeButton && talk.state() === "ending") loading(comingTo, "coming");
+    };
+    // the waiting hold put away: its microphone closed, nothing of it goes anywhere
+    const forget = (p) => {
+      if (pendingHold === p) pendingHold = null;
+      if (p.way === "space" && heldTrail) { keys.shut(heldTrail); heldTrail = null; }
+      closeEarly(p);
+      if (p.failed && !p.mic) {
+        if (page.afterMic) page.afterMic();
+        if (refusedMic(p.failed)) page.note(p.to, line("blocked", page.platform));
+      }
+      comeBack();
+    };
+    // the waiting hold let go of, or stopped (why). What it heard is kept, and goes once the last
+    // listening has closed (resume), but not when speech is turned off or the device is offline; one
+    // that heard nothing is put away, and nothing of it reaches the listening still ending
+    const settleWait = (p, why) => {
+      const ms = clock.now() - p.at;
+      p.over = why;
+      if (p.mic && p.kept.length && why !== "off" && why !== "offline") {
+        step("end", p.way, ms, why);
+        closeEarly(p);
+        comeBack();
+        return;
+      }
+      step("unwait", p.way, ms, why);
+      const heardNothing = !!p.mic && why === "release";
+      forget(p);
+      if (heardNothing) page.note(p.to, line("early", page.platform));
+    };
+    // the waiting hold of this way, let go of or stopped. True when there was one (its way's end is its
+    // own, and the listening still ending is not told of it)
     const drop = (way, why) => {
-      if (!pendingHold || pendingHold.way !== way) return false;
-      step("unwait", way, clock.now() - pendingHold.at, why);
-      pendingHold = null;
-      if (way === "space" && heldTrail) { keys.shut(heldTrail); heldTrail = null; }
+      const p = pendingHold;
+      if (!p || p.way !== way) return false;
+      if (!p.over) settleWait(p, why);
       return true;
     };
     const resume = () => {
       const was = pendingHold;
-      if (!was || talk.state() !== "idle") return;
+      if (!was || !on || talk.state() !== "idle") {
+        // nothing starts after all (put away meanwhile, or speech turned off): the page is told now
+        // that nothing listens, as listens held it back
+        if (was && !on) forget(was);
+        if (talk.state() === "idle") { caretHome(); if (page.listens) page.listens(false); }
+        return;
+      }
       pendingHold = null;
+      was.handed = true;
       step("start", was.way, clock.now() - was.at);
+      handing = was.opening ? was : null;
       talk.start(was.to);
+      handing = null;
       // the Space trail the hold took is the listening's now (keys, below): one it did not take is of no hold
       if (was.way === "space" && heldTrail) { keys.shut(heldTrail); heldTrail = null; }
     };
+    // the waiting hold's microphone, for the listening it starts (resume): the sound it heard while it
+    // waited first, in order, then the rest as it comes; or, opened only after it was handed over, as
+    // any microphone is
+    const handOver = async (p) => {
+      const mic = await p.opening;
+      const handed = {
+        ask: mic.ask, early: p.shown,
+        frames(fn) {
+          if (!p.mic) { mic.frames(fn); return; }
+          p.take = fn;
+          for (const [pcm, loud] of p.kept.splice(0)) fn(pcm, loud);
+        },
+        close() {
+          if (p.closed) return;
+          p.closed = true;
+          mic.close();
+        },
+      };
+      if (mic.stats) handed.stats = () => mic.stats();
+      if (p.over) handed.over = p.over;
+      return handed;
+    };
     // the hold's microphone calls made so far: only the newest one's answer can end a Space hold
     let micCalls = 0;
+    // A Space hold that met the browser's question (the microphone took ASK_MS or more to answer)
+    // ends when the question is answered, as the Mac's does by the window's lost focus (blur).
+    // The iPhone's question takes no focus and may not hand the page the key up of a Space let go
+    // of while it was on screen, so the hold stayed on, listening by itself from the Allow, and
+    // took the next press as one of its own repeats until that press was let go of. The microphone
+    // then closes at the Allow, and the next Space press, which clears the stopper, is a new hold.
+    // The phone page only: the Mac hands the page its key up (its 3.9 s first microphone of Nov 28
+    // ended by release), so a Space still held there as a slow microphone opens is held, and listens
+    const openHeard = async () => {
+      const call = ++micCalls, asked = clock.now();
+      // on the phone the browser is asked whether it would ask the person (without waiting for
+      // the answer before the microphone is asked for), and its answer goes with the microphone
+      const said = device() === "phone" ? micPermission(win) : Promise.resolve("unknown");
+      const heard = await openMic(win, audio, clock);
+      let timer = 0;
+      const permission = await Promise.race([said, new Promise(resolve => { timer = clock.wait(PERMISSION_MS, () => { timer = 0; resolve("unknown"); }); })]);
+      if (timer) clock.cancel(timer);
+      heard.ask = permission;
+      if (page.platform === "phone" && call === micCalls && space.state() === "held" && questionMet(clock.now() - asked, permission)) {
+        stopper = true;
+        space.stop("question");
+      }
+      return heard;
+    };
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
       platform: page.platform,
-      // A Space hold that met the browser's question (the microphone took ASK_MS or more to answer)
-      // ends when the question is answered, as the Mac's does by the window's lost focus (blur).
-      // The iPhone's question takes no focus and may not hand the page the key up of a Space let go
-      // of while it was on screen, so the hold stayed on, listening by itself from the Allow, and
-      // took the next press as one of its own repeats until that press was let go of. The microphone
-      // then closes at the Allow, and the next Space press, which clears the stopper, is a new hold.
-      // The phone page only: the Mac hands the page its key up (its 3.9 s first microphone of Nov 28
-      // ended by release), so a Space still held there as a slow microphone opens is held, and listens
-      mic: async () => {
-        const call = ++micCalls, asked = clock.now();
-        // on the phone the browser is asked whether it would ask the person (without waiting for
-        // the answer before the microphone is asked for), and its answer goes with the microphone
-        const said = device() === "phone" ? micPermission(win) : Promise.resolve("unknown");
-        const heard = await openMic(win, audio, clock);
-        let timer = 0;
-        const permission = await Promise.race([said, new Promise(resolve => { timer = clock.wait(PERMISSION_MS, () => { timer = 0; resolve("unknown"); }); })]);
-        if (timer) clock.cancel(timer);
-        heard.ask = permission;
-        if (page.platform === "phone" && call === micCalls && space.state() === "held" && questionMet(clock.now() - asked, permission)) {
-          stopper = true;
-          space.stop("question");
-        }
-        return heard;
+      // the hold's microphone: a waiting hold's own, opened at its press (handOver), or a new one
+      mic: () => {
+        const p = handing;
+        handing = null;
+        return p ? handOver(p) : openHeard();
       },
       opus,
       // the newest piece's loudness, for the record button's red (record)
@@ -2333,7 +2487,8 @@
       },
       note: (to, text, report) => page.note(to, text, report),
       shown: to => page.shown(to),
-      beforeMic: () => { if (page.beforeMic) page.beforeMic(); },
+      // the page's step before the microphone, taken already for a waiting hold's own (early)
+      beforeMic: () => { if (page.beforeMic && !handing) page.beforeMic(); },
       afterMic: () => { if (page.afterMic) page.afterMic(); },
       talked: page.talked,
       recording: (to, rec) => record(to, rec),
@@ -2341,13 +2496,18 @@
       cue: kind => sounds.play(kind),
       // the record button's ring, while a piece is stuck and while the last words come
       loading: (to, look) => loading(to, look),
-      listens: on => {
-        // the listening is over, its words in the box and its faint ones gone: the caret
-        // comes back, where they left it
-        if (!on) { sounds.settle(); caretHome(); }
-        if (page.listens) page.listens(on);
-        // a hold that waited for it starts now, once the listening that closed is wholly done
-        if (!on && pendingHold) clock.wait(0, resume);
+      listens: now => {
+        if (!now) {
+          sounds.settle();
+          // a hold that waited for it starts now, once the listening that closed is wholly done, and the
+          // page is not told in between that nothing listens (its caret stays away, a reload of the page
+          // waits): resume tells it if nothing starts after all
+          if (pendingHold) { clock.wait(0, resume); return; }
+          // the listening is over, its words in the box and its faint ones gone: the caret
+          // comes back, where they left it
+          caretHome();
+        }
+        if (page.listens) page.listens(now);
       },
       // each step of a listening, for the page's record
       trail: (s, ms, why) => step(s, undefined, ms, why),
@@ -2464,6 +2624,9 @@
       space.stop(why);
       if (clip) clip.stop(why);
       if (box) box.stop(why);
+      // a hold let go of while it waited, still to go once the last listening closes, goes nowhere
+      // once speech is turned off or the device is offline
+      if (pendingHold && (why === "off" || why === "offline")) forget(pendingHold);
       talk.end(why);
     };
 
@@ -2597,22 +2760,31 @@
       sentBoxes.add(to.box);
       if (comeButton && page.recordButton && page.recordButton(to) === comeButton) comeButton.classList.add("sentout");
     }
+    // the ring taken off its button, and the button's names put back as they were
+    function unCome() {
+      if (!comeButton) return;
+      ringOff(comeButton, "coming");
+      comeButton.classList.remove("sentout");
+      for (const name of Object.keys(comeNames)) {
+        const value = comeNames[name];
+        if (value === null) comeButton.removeAttribute(name);
+        else comeButton.setAttribute(name, value);
+      }
+      comeButton = null;
+    }
+    // the box whose last words are coming (a waiting hold's record button may take the ring's place
+    // for a while: comeBack puts it back)
+    let comingTo = null;
     function loading(to, look) {
       if (look === "stuck") {
         if (recButton) recButton.classList.add("stuck");
         return;
       }
+      if (look === "coming") comingTo = to;
+      else comingTo = null;
       if (recButton) ringOff(recButton, "stuck");
       if (look === null) sentBack(to.box);
-      if (comeButton && look === null) {
-        ringOff(comeButton, "coming");
-        for (const name of Object.keys(comeNames)) {
-          const value = comeNames[name];
-          if (value === null) comeButton.removeAttribute(name);
-          else comeButton.setAttribute(name, value);
-        }
-        comeButton = null;
-      }
+      if (comeButton && look === null) unCome();
       if (look !== "coming" || comeButton) return;
       const el = page.recordButton ? page.recordButton(to) : null;
       if (!el) return;
@@ -2687,13 +2859,18 @@
       stopped = false;
       if (on && on === recButton && event.button === 0) {
         stopped = true;
-        talk.end("stop");
+        // the record button of a hold that waits for the last listening stops that hold
+        const p = pendingHold;
+        if (p && p.shown && !p.over) settleWait(p, "stop");
+        else talk.end("stop");
         return;
       }
-      // the last words are coming: a press on the ring does nothing, and its click is
-      // kept from the paperclip's file picker
+      // the last words are coming: the ring is still the paperclip, and a press on it is a paperclip
+      // hold like any other, which waits for them (clip, begin). Its click is kept from the paperclip's
+      // file picker, so a tap on it does nothing
       if (on && on === comeButton && event.button === 0) {
         stopped = true;
+        if (clip) clip.down(event, on);
         return;
       }
       if (quiet && (!box || box.state() === "idle")) unhush();

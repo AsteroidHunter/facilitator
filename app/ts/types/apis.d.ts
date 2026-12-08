@@ -735,6 +735,12 @@ interface DictationMic {
   // what the browser said it would do about the microphone as it was asked for: prompt, granted,
   // denied or unknown (a page that cannot say, the Mac's own, the phone app's)
   ask?: string;
+  // a microphone the page opened for a hold that waited for the last listening to end (wire's
+  // early): early, the page has already shown its record button and made its on sound; over,
+  // the hold was let go of (or stopped: the why) while it waited, its microphone closed then
+  // and its button and sounds over, and what it heard is still to go
+  early?: boolean;
+  over?: string;
 }
 // what the microphone read of its hold, for the hold's report: numbers and the names of
 // states only, never audio, words, a track's label or a device's id. Each is left out when
@@ -1013,6 +1019,26 @@ interface SpaceKeys {
   shut(trail: SpaceTrail): void;
   open(): number;
 }
+// a hold made while the last listening was still ending, which waits for it (wire): the box and
+// the way it was pressed (space, finger or clip), when, its microphone opening at once (opening)
+// and once open (mic), the sound it heard while it waited (kept) and the listening's own taker of
+// it once handed over (take), what the page showed of it (shown: its record button and on sound),
+// what ended it if it was let go of with something heard (over), whether its microphone failed
+// (failed) or was closed (closed), and whether a listening has taken it (handed)
+interface DictationWaiting {
+  to: DictationTarget;
+  way: string;
+  at: number;
+  opening: Promise<DictationMic> | null;
+  mic: DictationMic | null;
+  kept: [Int16Array, number][];
+  take: ((pcm: Int16Array, level: number) => void) | null;
+  shown: boolean;
+  over: string;
+  failed: unknown;
+  closed: boolean;
+  handed: boolean;
+}
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
 type SessionState = "idle" | "opening" | "listening" | "ending";
@@ -1095,9 +1121,11 @@ interface DictationRun {
   flushing: boolean;
   // whether the board has answered the start (went), the clock that gives up on it (goTimer),
   // whether the page asked for Opus (wantsOpus) and the board agreed (audio), the sound frames
-  // taken (frames), and what the browser said of the microphone's question (ask)
+  // taken (frames), and what the browser said of the microphone's question (ask). retrying: a
+  // try of the start got no answer and the next is still to go or on its way
   went: boolean;
   goTimer: number;
+  retrying: boolean;
   wantsOpus: boolean;
   audio: boolean;
   frames: number;
