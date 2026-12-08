@@ -115,6 +115,21 @@ services, and each key is an obviously fake one made for the run.
              saved model a provider no longer lists, or none saved (an older
              install), reads and connects as the first; a file with no pick has
              no models field; a bad entry costs the keys nothing
+  language   a dictation that is not in the device's language still comes out in
+             its own language (English heard as Hebrew, Dec 7, a short phrase the
+             provider had no language for): the board reads the languages of the
+             start request's Accept-Language (languages_of: base codes, most
+             preferred first, q=0 and * left out, at most 6) and hints them to
+             the provider as a bias, never a limit, so no language is pinned.
+             AssemblyAI gets them in its contextual prompt ("Dictated message,
+             usually in English or Hebrew.") and never language_codes; ink-preview
+             gets a language_hint for each it lists, and ink-2, which errors on a
+             hint, none; a device that names no language, or none the provider
+             hears, connects exactly as before; the stand-ins take the prompt and
+             the hints as the providers document them and refuse the rest; the
+             start's log line names the languages, a Hebrew phrase from a device
+             set to English reaches the page as spoken, and the phone's door
+             hints them as a page on this Mac does
 
     python3 -B -m unittest tests/test_speech_to_text.py -v
 
@@ -147,9 +162,11 @@ sys.path.insert(0, str(HERE / "fixtures"))
 sys.path.insert(0, str(APP))
 
 import bridge_auth  # noqa: E402
+import fake_cartesia  # noqa: E402
 import opus_audio  # noqa: E402
 import opus_packets  # noqa: E402
 import speech_to_text  # noqa: E402
+import ws_client  # noqa: E402
 from fake_assemblyai import FakeAssemblyAI  # noqa: E402
 from fake_cartesia import FakeCartesia  # noqa: E402
 from fake_minter import FakeMinter  # noqa: E402
@@ -183,15 +200,19 @@ def speech_answer(provider, keys=(), picks=None, refused=()):
     return 200, {"provider": provider, "providers": rows}
 
 
-def cartesia_query(model):
-    """The query a Cartesia connection is made with, as the stand-in records it."""
+def cartesia_query(model, hints=()):
+    """The query a Cartesia connection is made with, as the stand-in records it, with a language_hint for each
+    of the hints given (none: the query as it was before the device's languages were hinted)."""
     return {"model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
-            "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"]}
+            "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"],
+            **({"language_hint": list(hints)} if hints else {})}
 
 
-def assembly_query(model):
-    """The query an AssemblyAI connection is made with, as the stand-in records it."""
-    return {"speech_model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"]}
+def assembly_query(model, prompt=None):
+    """The query an AssemblyAI connection is made with, as the stand-in records it, with the contextual prompt
+    given (none: the query as it was before the device's languages were hinted)."""
+    return {"speech_model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
+            **({"prompt": [prompt]} if prompt else {})}
 
 
 async def TOKEN_SOURCE(name):
@@ -1987,6 +2008,21 @@ class Listed(StandIn):
         return super().open(source, model)
 
 
+class Hears(Listed):
+    """A provider whose open takes the device's languages (the way Cartesia's and AssemblyAI's do), noting
+    each one it is opened on and the languages it is given."""
+    name = "hears"
+    title = "Hears"
+
+    def __init__(self):
+        super().__init__()
+        self.languages = []         # for each open: the languages handed, None when none were
+
+    def open(self, source, model=None, languages=None):
+        self.languages.append(languages)
+        return super().open(source, model)
+
+
 class Stalls(unittest.TestCase):
     """Audio that stops reaching the board: after IDLE_END the session is ended
     as a release ends it, and the words the provider had finished and not sent
@@ -3392,6 +3428,247 @@ class ModelLists(unittest.TestCase):
         self.assertEqual(starts, [("m1", "quick"), ("m2", "slow"), ("m3", "slow"), ("m1", None)])
 
 
+class DeviceLanguages(unittest.TestCase):
+    """The languages a start request's Accept-Language names, and what each provider's connection address and a
+    session make of them, with no board. They are hinted, never pinned: a person may dictate in any language
+    the provider hears (English heard as Hebrew, Dec 7, when the provider was told none)."""
+
+    # each provider's own list, as its documentation gives it, written out here and not read from the board
+    # (https://assemblyai.com/docs/streaming/multilingual-transcription.md and
+    # https://docs.cartesia.ai/use-the-api/stt/languages.md)
+    ASSEMBLY_LANGUAGES = {
+        "af": "Afrikaans", "ar": "Arabic", "yue": "Cantonese", "ca": "Catalan", "zh": "Mandarin", "da": "Danish",
+        "nl": "Dutch", "en": "English", "et": "Estonian", "fi": "Finnish", "fr": "French", "gl": "Galician",
+        "de": "German", "he": "Hebrew", "hi": "Hindi", "it": "Italian", "ja": "Japanese", "ko": "Korean",
+        "mr": "Marathi", "no": "Norwegian", "nn": "Norwegian Nynorsk", "fa": "Persian", "pt": "Portuguese",
+        "ro": "Romanian", "ru": "Russian", "es": "Spanish", "sv": "Swedish", "tr": "Turkish", "ur": "Urdu",
+        "vi": "Vietnamese", "xh": "Xhosa", "zu": "Zulu"}
+    CARTESIA_HINTS = frozenset((
+        "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fi", "fr", "gu", "he", "hi", "hu", "id", "it", "ja",
+        "ka", "kn", "ko", "ml", "mr", "ms", "nl", "no", "or", "pa", "pl", "pt", "ro", "ru", "sk", "sv", "ta", "te",
+        "th", "tl", "tr", "uk", "ur", "vi", "yue", "zh"))
+
+    def setUp(self):
+        patched = mock.patch.dict(os.environ)
+        patched.start()
+        self.addCleanup(patched.stop)
+        for name in ("FACILITATOR_SPEECH_CARTESIA_URL", "FACILITATOR_SPEECH_ASSEMBLYAI_URL"):
+            os.environ.pop(name, None)
+        self.cartesia = speech_to_text.PROVIDERS["cartesia"]
+        self.assembly = speech_to_text.PROVIDERS["assemblyai"]
+
+    @staticmethod
+    def query(url):
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+
+    # -- the header ----------------------------------------------------------------
+
+    def test_the_languages_are_base_codes_most_preferred_first_each_once(self):
+        cases = (("en-US,en;q=0.9,he;q=0.8", ("en", "he")),
+                 ("he;q=0.5, en;q=0.9", ("en", "he")),              # the weight orders them, not the place
+                 ("fr, de", ("fr", "de")),                           # equal weights keep the header's order
+                 ("en-US, en-GB;q=0.9, en;q=0.8", ("en",)),         # a language once, whatever its region
+                 ("EN-us", ("en",)),
+                 ("zh-Hant-TW,es-419;q=0.5", ("zh", "es")),
+                 ("en_US", ("en",)),
+                 ("en ; q=0.8 , fr ;Q=0.9", ("fr", "en")),
+                 ("en;q=0.9;level=1", ("en",)),
+                 ("yue-HK", ("yue",)),
+                 ("en, ;;;, q=1, \xe9\xe8", ("en",)))               # junk beside a language costs it nothing
+        for header, expected in cases:
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), expected)
+
+    def test_a_range_that_is_not_wanted_or_is_not_a_language_is_left_out(self):
+        for header in ("", "*", ",,", "en;q=0", "en;q=0.0", "en;q=abc", "en;q=1.5", "en;q=-1", "en;q=nan",
+                       "en;q=inf", "123", "e", "english", "en-", "*;q=0.5"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ())
+        self.assertEqual(speech_to_text.languages_of("en;q=0, fr;q=0.5, *;q=0.1"), ("fr",))
+
+    def test_a_device_that_says_no_header_at_all_names_no_language(self):
+        for header in (None, 5, b"en", ["en"], {}, 1.5):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ())
+
+    def test_a_languages_older_code_is_the_one_the_providers_use(self):
+        self.assertEqual(speech_to_text.languages_of("iw"), ("he",))
+        self.assertEqual(speech_to_text.languages_of("iw-IL,nb-NO,fil-PH"), ("he", "no", "tl"))
+        self.assertEqual(speech_to_text.languages_of("he,iw"), ("he",))          # the same language once
+        self.assertEqual(speech_to_text.languages_of("nn-NO"), ("nn",))          # Nynorsk is AssemblyAI's own
+
+    def test_chinese_set_for_hong_kong_or_macau_is_cantonese_not_mandarin(self):
+        # iPhones, browsers and the app send zh-HK or zh-MO (or with the script, zh-Hant-HK) for Traditional
+        # Chinese there, where speech is mostly Cantonese, which both providers list as yue, apart from zh
+        for header in ("zh-HK", "zh-MO", "zh-Hant-HK", "zh-Hant-MO", "zh-Hans-HK", "zh_HK", "ZH-hk", "zh-mo",
+                       "zh-HK-x-private", "zh-yue-HK"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ("yue",))
+        # a browser adds the base Chinese after the regional one (Chrome: zh-HK,zh;q=0.9), which is the same
+        # setting and not a Mandarin one
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7"), ("yue", "en"))
+        self.assertEqual(speech_to_text.languages_of("zh-Hant-HK,zh-Hant;q=0.9,zh;q=0.8,en;q=0.5"), ("yue", "en"))
+        self.assertEqual(speech_to_text.languages_of("en,zh;q=0.8,zh-MO;q=0.9"), ("en", "yue"))
+
+    def test_chinese_set_for_any_other_place_stays_mandarin_and_a_second_chinese_is_kept(self):
+        for header in ("zh", "zh-CN", "zh-TW", "zh-SG", "zh-Hant", "zh-Hans-CN", "zh-Hant-TW", "zh-x-hk",
+                       "zh-1996", "zh-419", "zh-Latn-pinyin"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ("zh",))
+        self.assertEqual(speech_to_text.languages_of("zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7"), ("zh", "en"))
+        # a person who sets Hong Kong and mainland Chinese both is hinted both; so is one who lists Cantonese
+        # itself beside Chinese; and only Chinese is read by its region: a place never changes another language
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh-CN;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh;q=0.9,zh-CN;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("yue,zh;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("yue-HK,zh;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("en-HK,en-MO;q=0.9,pt-MO;q=0.8"), ("en", "pt"))
+
+    def test_at_most_six_languages_and_only_the_first_32_ranges_are_read(self):
+        self.assertEqual(speech_to_text.languages_of("en,fr,de,es,it,pt,nl,ja"), ("en", "fr", "de", "es", "it", "pt"))
+        self.assertEqual(speech_to_text.languages_of(",".join(["9"] * 31 + ["en"])), ("en",))
+        self.assertEqual(speech_to_text.languages_of(",".join(["9"] * 32 + ["en"])), ())
+
+    # -- what each provider is told -------------------------------------------------
+
+    def test_the_lists_are_the_ones_the_providers_document(self):
+        self.assertEqual(dict(speech_to_text.ASSEMBLYAI_LANGUAGES), self.ASSEMBLY_LANGUAGES)
+        self.assertEqual(len(self.ASSEMBLY_LANGUAGES), 32)
+        self.assertEqual(set(speech_to_text.CARTESIA_HINT_LANGUAGES), self.CARTESIA_HINTS)
+        self.assertEqual(len(self.CARTESIA_HINTS), 44)
+        self.assertEqual(speech_to_text.CARTESIA_HINT_MODELS, ("ink-preview",))
+        self.assertEqual(speech_to_text.LANGUAGES_MOST, 6)
+
+    def test_assemblyais_prompt_names_the_languages_it_hears_most_preferred_first_and_never_limits_one(self):
+        prompt = speech_to_text.assemblyai_prompt
+        self.assertEqual(prompt(("en",)), "Dictated message, usually in English.")
+        self.assertEqual(prompt(("en", "he")), "Dictated message, usually in English or Hebrew.")
+        self.assertEqual(prompt(("he", "en", "fr")), "Dictated message, usually in Hebrew, English or French.")
+        self.assertEqual(prompt(("th", "en")), "Dictated message, usually in English.")      # Thai is not one it hears
+        self.assertEqual(prompt(("th", "tl", "xx")), "")
+        self.assertEqual(prompt(()), "")
+        self.assertEqual(prompt(("en", "fr", "de", "es", "it", "pt", "nl", "ja")),
+                         "Dictated message, usually in English, French, German, Spanish, Italian or Portuguese.")
+        for languages in (("en",), ("en", "he"), tuple(self.ASSEMBLY_LANGUAGES)):
+            with self.subTest(languages=languages):
+                said = prompt(languages)
+                # only what the language is: AssemblyAI's documentation warns a note of what it is not makes
+                # that language likelier, and a prompt is context, never an instruction
+                for word in (" not", " only", " never", "must", "translate", "always"):
+                    self.assertNotIn(word, said)
+                self.assertLessEqual(len(said), 1750)
+
+    def test_a_hong_kong_device_is_hinted_cantonese_by_both_providers_and_never_mandarin(self):
+        languages = speech_to_text.languages_of("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7")
+        self.assertEqual(languages, ("yue", "en"))
+        self.assertEqual(speech_to_text.assemblyai_prompt(languages), "Dictated message, usually in Cantonese or English.")
+        self.assertEqual(speech_to_text.assemblyai_prompt(speech_to_text.languages_of("zh-MO")),
+                         "Dictated message, usually in Cantonese.")
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=value):
+                prompt = self.query(self.assembly.socket_url(value, None, languages))["prompt"]
+                self.assertEqual(prompt, ["Dictated message, usually in Cantonese or English."])
+                self.assertNotIn("Mandarin", prompt[0])
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                         cartesia_query("ink-preview", ("yue", "en")))
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-2", None, languages)), cartesia_query("ink-2"))
+        for url in (self.cartesia.socket_url("ink-preview", None, languages),
+                    self.assembly.socket_url("assemblyai-stt-3-7-realtime", None, languages)):
+            self.assertNotIn("language_hint=zh", url)
+            self.assertNotIn("Mandarin", urllib.parse.unquote(url))
+
+    def test_a_provider_that_lists_no_cantonese_is_sent_no_hint_for_it_and_never_a_mandarin_one(self):
+        # if a provider's list had no Cantonese, a Hong Kong device would be hinted nothing for it, not zh
+        without_assembly = {code: name for code, name in self.ASSEMBLY_LANGUAGES.items() if code != "yue"}
+        without_cartesia = frozenset(self.CARTESIA_HINTS - {"yue"})
+        with mock.patch.object(speech_to_text, "ASSEMBLYAI_LANGUAGES", without_assembly), \
+                mock.patch.object(speech_to_text, "CARTESIA_HINT_LANGUAGES", without_cartesia):
+            for header, said, hints in (("zh-HK", "", ()),
+                                        ("zh-HK,zh;q=0.9,en;q=0.8", "Dictated message, usually in English.", ("en",))):
+                with self.subTest(header=header):
+                    languages = speech_to_text.languages_of(header)
+                    self.assertEqual(speech_to_text.assemblyai_prompt(languages), said)
+                    self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                                     cartesia_query("ink-preview", hints))
+                    self.assertNotIn("language_hint=zh", self.cartesia.socket_url("ink-preview", None, languages))
+
+    def test_assemblyais_address_carries_the_prompt_for_every_model_listed_and_no_language_option(self):
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=value):
+                for url in (self.assembly.socket_url(value), self.assembly.socket_url(value, None, ())):
+                    self.assertEqual(self.query(url), assembly_query(value))        # no languages: as it always was
+                    self.assertNotIn("prompt", url)
+                self.assertEqual(self.query(self.assembly.socket_url(value, None, ("th",))), assembly_query(value))
+                self.assertEqual(self.query(self.assembly.socket_url(value, None, ("en",))),
+                                 assembly_query(value, "Dictated message, usually in English."))
+                url = self.assembly.socket_url(value, "tok", ("en", "he"))
+                self.assertEqual(self.query(url),
+                                 {**assembly_query(value, "Dictated message, usually in English or Hebrew."),
+                                  "token": ["tok"]})
+                self.assertTrue(url.endswith("&token=tok"), url)
+                # the one option AssemblyAI says to leave out when a session may be in several languages, and the
+                # detection report, which changes nothing about how the model hears
+                for name in ("language_codes", "language_detection", "language"):
+                    self.assertNotIn(name, self.query(url))
+        # a model that is not listed falls back to the first, with the prompt
+        self.assertEqual(self.query(self.assembly.socket_url("retired", None, ("en",))),
+                         assembly_query("universal-3-6-pro", "Dictated message, usually in English."))
+
+    def test_cartesias_ink_preview_gets_a_hint_for_each_language_it_lists_and_ink_2_none(self):
+        hinted = self.cartesia.socket_url("ink-preview", None, ("en", "he"))
+        self.assertEqual(self.query(hinted), cartesia_query("ink-preview", ("en", "he")))
+        self.assertIn("&language_hint=en&language_hint=he", hinted)
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, ("he", "en")))["language_hint"],
+                         ["he", "en"])
+        # ink-2 answers a hint with an error, so it is sent none
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-2", None, ("en", "he"))), cartesia_query("ink-2"))
+        for saved in (None, "", "retired", "universal-3-6-pro", 5):
+            with self.subTest(saved=saved):
+                self.assertEqual(self.query(self.cartesia.socket_url(saved, None, ("en",))), cartesia_query("ink-2"))
+
+    def test_cartesia_is_sent_only_codes_it_lists_at_most_six_and_none_makes_the_address_as_before(self):
+        # a code off its list closes the connection, so an unlisted one is not sent
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, ("af", "en", "xx")))["language_hint"],
+                         ["en"])
+        for languages in ((), ("af",), ("ca", "gl", "nn")):
+            with self.subTest(languages=languages):
+                self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                                 cartesia_query("ink-preview"))
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview"))["model"], ["ink-preview"])
+        self.assertNotIn("language_hint", self.cartesia.socket_url("ink-preview"))
+        # a seventh hint closes the connection too
+        seven = ("en", "fr", "de", "es", "it", "pt", "nl", "ja")
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, seven))["language_hint"],
+                         list(seven[:6]))
+        # every code on its list is taken
+        for code in sorted(self.CARTESIA_HINTS):
+            with self.subTest(code=code):
+                self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, (code,)))["language_hint"],
+                                 [code])
+        url = self.cartesia.socket_url("ink-preview", "tok", ("en",))
+        self.assertTrue(url.endswith("&language_hint=en&access_token=tok"), url)
+
+    def test_a_session_hands_its_provider_the_languages_only_when_the_device_said_some(self):
+        notes = Notes()
+        provider, plain = Hears(), StandIn()
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, most=6, idle=100, reap_every=0.1)
+            ids = [sessions.start(provider, TOKEN_SOURCE, "m1", languages=("en", "he"))[0],
+                   sessions.start(provider, TOKEN_SOURCE, "m2", languages=["he"])[0],          # a list is handed as a tuple
+                   sessions.start(provider, TOKEN_SOURCE, "m3")[0],
+                   sessions.start(provider, TOKEN_SOURCE, "m1", languages=())[0],
+                   sessions.start(plain, TOKEN_SOURCE, "m2")[0]]     # a provider that takes none: as before
+            await sessions.close_all()
+            return ids
+        ids = asyncio.run(asyncio.wait_for(go(), 20))
+        self.assertTrue(all(ids))
+        self.assertEqual(provider.languages, [("en", "he"), ("he",), None, None])
+        self.assertEqual(len(plain.streams), 1)
+        starts = [(box, fields.get("languages")) for _, kind, box, fields in notes.lines if kind == "speechstart"]
+        self.assertEqual(starts, [("m1", ["en", "he"]), ("m2", ["he"]), ("m3", None), ("m1", None), ("m2", None)])
+
+
 class Models(Helpers):
     """What the tests of a pick on the scratch board share."""
 
@@ -3639,6 +3916,301 @@ class OlderFiles(Models, unittest.TestCase):
         self.assertEqual(b.settings()["speech"]["models"],
                          {"cartesia": "ink-retired", "assemblyai": "assemblyai-stt-3-7-realtime"})
         self.assertEqual(b.call("GET", "/speech")[1]["providers"][0]["model"], "ink-2")
+
+
+class LanguageHints(Models, unittest.TestCase):
+    """The device's languages on the scratch board, with both stand-ins: a start that carries an Accept-Language
+    (the one every browser and the app send by themselves) reaches the provider as a hint, a page on this Mac and
+    the phone's door alike, and a person may still dictate in any other language."""
+
+    HE_EN = "en-US,en;q=0.9,he;q=0.8"
+    PROMPT = "Dictated message, usually in English or Hebrew."
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+        cls.b.start()
+        cls.cookie = cls.b.sign_in_the_phone()
+
+    @classmethod
+    def tearDownClass(cls):
+        said = cls.b.stop()
+        log = cls.b.log()
+        cls.b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+        assert "\u05e9\u05dc\u05d5\u05dd" not in log, "the board wrote what was heard to its log"
+
+    def setUp(self):
+        self.b.fake.reset()
+        self.b.fake.key = KEY
+        self.b.assembly.reset()
+        self.b.assembly.key = ASSEMBLY_KEY
+        for provider in ("cartesia", "assemblyai"):
+            self.assertEqual(self.b.remove_key(provider), (200, {"ok": True}))
+        self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+        self.assertEqual(self.pick("assemblyai", "universal-3-6-pro"), (200, {"ok": True}))
+
+    def heard(self, count, fake=None):
+        return super().heard(count, fake or self.b.fake)
+
+    def begin(self, languages=None, phone=False, box="m1", expect=200):
+        """A start as a page sends it: on this Mac, or through the phone's door, with the Accept-Language the
+        device says (None: the request says none). The answer's body, its session when it is 200."""
+        port = self.b.board.port + (1 if phone else 0)
+        if phone:
+            base = f"http://127.0.0.1:{port}"
+            headers = {"Origin": base, "Sec-Fetch-Site": "same-origin", "Cookie": self.cookie}
+        else:
+            headers = dict(self.b.page)
+        if languages is not None:
+            headers["Accept-Language"] = languages
+        status, said = self.b.call("POST", f"/speech/start?box={box}", headers=headers, port=port)
+        self.assertEqual(status, expect, said)
+        return said
+
+    def listen_in(self, fake, languages=None, phone=False):
+        """A session that hears one piece and is released, started as a device with those languages starts it:
+        the stand-in's record of its connection."""
+        sid = self.begin(languages, phone)["session"]
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        self.assertTrue(self.heard(PIECE, fake))
+        self.end(sid, 1)
+        return fake.sessions[-1]
+
+    def hold(self, provider):
+        """The provider's key held and the provider in use."""
+        key = KEY if provider == "cartesia" else ASSEMBLY_KEY
+        self.assertEqual(self.b.add_key(key, provider), (200, {"ok": True}))
+        self.assertEqual(self.b.use(provider), (200, {"ok": True}))
+
+    # -- AssemblyAI ----------------------------------------------------------------
+
+    def test_assemblyai_is_told_the_devices_languages_in_its_prompt_for_each_model_on_both_doors(self):
+        self.hold("assemblyai")
+        for value, _ in ASSEMBLY_MODELS:
+            self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
+            for phone in (False, True):
+                with self.subTest(model=value, phone=phone):
+                    record = self.listen_in(self.b.assembly, self.HE_EN, phone)
+                    self.assertTrue(record["token_ok"])
+                    self.assertFalse(record["key_header"])
+                    self.assertEqual(record["query"], assembly_query(value, self.PROMPT))
+                    line = self.b.lines("speechstart")[-1]
+                    self.assertEqual((line["provider"], line["model"], line["languages"]),
+                                     ("assemblyai", value, ["en", "he"]))
+        self.assertEqual(self.b.fake.sessions, [])
+        self.assertEqual(self.b.holders(), [])
+
+    def test_a_device_that_names_no_language_the_provider_hears_connects_as_it_always_did(self):
+        self.hold("assemblyai")
+        # Thai is a language AssemblyAI does not hear, so a device set to it is named in the log and not sent
+        for languages, logged in ((None, None), ("", None), ("*", None), ("en;q=0", None), ("123", None),
+                                  ("th-TH", ["th"])):
+            for phone in (False, True):
+                with self.subTest(languages=languages, phone=phone):
+                    record = self.listen_in(self.b.assembly, languages, phone)
+                    self.assertEqual(record["query"], assembly_query("universal-3-6-pro"))
+                    self.assertEqual(self.b.lines("speechstart")[-1].get("languages"), logged)
+
+    def test_a_start_is_answered_the_same_with_the_header_or_without(self):
+        self.hold("assemblyai")
+        plain = self.begin()
+        hinted = self.begin(self.HE_EN, box="m2")
+        self.assertEqual(set(plain), set(hinted))
+        for said in (plain, hinted):
+            self.assertRegex(said["session"], r"^[0-9a-f]{32}$")
+            self.end(said["session"], 0)
+
+    def test_a_device_set_to_english_still_gets_a_hebrew_phrase_as_it_was_spoken(self):
+        # the hint is a bias and no limit: nothing here makes the board or the provider turn a language into
+        # the device's, and the prompt is not AssemblyAI's language_codes, which can
+        self.hold("assemblyai")
+        said = "\u05e9\u05dc\u05d5\u05dd, \u05d6\u05d4 \u05de\u05d1\u05d7\u05df."
+        self.b.assembly.on_force = [{"type": "Turn", "turn_order": 0, "end_of_turn": True, "turn_is_formatted": True,
+                                     "end_of_turn_confidence": 0.9, "transcript": said, "words": []}]
+        sid = self.begin("en-US,en;q=0.9")["session"]
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        self.assertTrue(self.heard(PIECE, self.b.assembly))
+        status, answer = self.end(sid, 1)
+        self.assertEqual(status, 200)
+        self.assertEqual([(e["kind"], e["text"]) for e in answer["events"]], [("final", said)])
+        record = self.b.assembly.sessions[-1]
+        self.assertEqual(record["query"], assembly_query("universal-3-6-pro", "Dictated message, usually in English."))
+        for option in ("language_codes", "language_detection", "language"):
+            self.assertNotIn(option, record["query"])
+
+    def test_a_header_of_junk_costs_the_start_nothing(self):
+        self.hold("assemblyai")
+        record = self.listen_in(self.b.assembly, "en, ;;;, q=1, \xe9\xe8, " + "x" * 600)
+        self.assertEqual(record["query"], assembly_query("universal-3-6-pro", "Dictated message, usually in English."))
+        self.assertEqual(self.listen_in(self.b.assembly, ";" * 500)["query"], assembly_query("universal-3-6-pro"))
+
+    def test_a_hong_kong_device_is_told_cantonese_and_not_mandarin_on_both_doors(self):
+        # Chrome and the app send the base Chinese after the regional one (zh-HK,zh;q=0.9)
+        self.hold("assemblyai")
+        for value, _ in ASSEMBLY_MODELS:
+            self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
+            for header, prompt, logged in (("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+                                            "Dictated message, usually in Cantonese or English.", ["yue", "en"]),
+                                           ("zh-Hant-MO", "Dictated message, usually in Cantonese.", ["yue"])):
+                for phone in (False, True):
+                    with self.subTest(model=value, header=header, phone=phone):
+                        record = self.listen_in(self.b.assembly, header, phone)
+                        self.assertEqual(record["query"], assembly_query(value, prompt))
+                        self.assertNotIn("Mandarin", record["query"]["prompt"][0])
+                        self.assertEqual(self.b.lines("speechstart")[-1]["languages"], logged)
+
+    def test_a_mainland_or_taiwan_device_is_still_told_mandarin(self):
+        self.hold("assemblyai")
+        for header in ("zh-CN,zh;q=0.9", "zh-TW,zh;q=0.9,en;q=0.8"):
+            with self.subTest(header=header):
+                record = self.listen_in(self.b.assembly, header)
+                self.assertIn("Mandarin", record["query"]["prompt"][0])
+                self.assertNotIn("Cantonese", record["query"]["prompt"][0])
+
+    # -- Cartesia ------------------------------------------------------------------
+
+    def test_ink_preview_is_hinted_the_devices_languages_on_both_doors_and_ink_2_none(self):
+        self.hold("cartesia")
+        for phone in (False, True):
+            with self.subTest(phone=phone, model="ink-preview"):
+                self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+                record = self.listen_in(self.b.fake, self.HE_EN, phone)
+                self.assertTrue(record["token_ok"])
+                self.assertFalse(record["key_header"])
+                self.assertFalse(record["hint_refused"])
+                self.assertEqual(record["query"], cartesia_query("ink-preview", ("en", "he")))
+                self.assertEqual(self.b.lines("speechstart")[-1]["languages"], ["en", "he"])
+            with self.subTest(phone=phone, model="ink-2"):
+                self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+                record = self.listen_in(self.b.fake, self.HE_EN, phone)
+                self.assertFalse(record["hint_refused"])      # ink-2 answers a hint with an error
+                self.assertEqual(record["query"], cartesia_query("ink-2"))
+        self.assertEqual(self.b.assembly.sessions, [])
+        self.assertEqual(self.b.holders(), [])
+
+    def test_ink_preview_is_hinted_cantonese_for_a_hong_kong_device_and_ink_2_none(self):
+        self.hold("cartesia")
+        for phone in (False, True):
+            for header, hints in (("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7", ("yue", "en")), ("zh-MO", ("yue",)),
+                                  ("zh-CN,zh;q=0.9", ("zh",))):
+                with self.subTest(phone=phone, header=header, model="ink-preview"):
+                    self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+                    record = self.listen_in(self.b.fake, header, phone)
+                    self.assertFalse(record["hint_refused"])
+                    self.assertEqual(record["query"], cartesia_query("ink-preview", hints))
+            with self.subTest(phone=phone, model="ink-2"):
+                self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+                record = self.listen_in(self.b.fake, "zh-HK,zh;q=0.9", phone)
+                self.assertFalse(record["hint_refused"])
+                self.assertEqual(record["query"], cartesia_query("ink-2"))
+
+    def test_ink_preview_is_sent_only_what_it_lists_at_most_six_and_none_as_before(self):
+        self.hold("cartesia")
+        self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+        cases = (("af-ZA,en;q=0.5,gl;q=0.4", ("en",)),                          # Afrikaans and Galician are not on its list
+                 ("en,fr,de,es,it,pt,nl,ja,ko,zh", ("en", "fr", "de", "es", "it", "pt")),
+                 ("iw-IL", ("he",)),
+                 ("fil", ("tl",)),
+                 ("af", ()), ("ca", ()), ("", ()), ("*", ()))
+        for languages, hints in cases:
+            with self.subTest(languages=languages):
+                record = self.listen_in(self.b.fake, languages)
+                self.assertFalse(record["hint_refused"])
+                self.assertEqual(record["query"], cartesia_query("ink-preview", hints))
+        record = self.listen_in(self.b.fake, None)
+        self.assertEqual(record["query"], cartesia_query("ink-preview"))
+
+
+class StandInsTakeLanguages(unittest.TestCase):
+    """The stand-ins the language tests are judged by, tried with queries of their own, so each takes what its
+    provider documents and refuses the rest: AssemblyAI an optional prompt of up to 1750 characters and no
+    language_codes, Cartesia a language_hint per language on ink-preview only, up to 6, each on its list."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cartesia = FakeCartesia(KEY)
+        cls.cartesia.start()
+        cls.assembly = FakeAssemblyAI(ASSEMBLY_KEY)
+        cls.assembly.start()
+        for fake in (cls.cartesia, cls.assembly):
+            fake.minted["a-token-made-here"] = {"made": time.monotonic(), "life": 600}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cartesia.stop()
+        cls.assembly.stop()
+
+    @staticmethod
+    def said(url):
+        """What the stand-in sends in the half second after a connection is made to url, parsed."""
+        async def go():
+            connection = await ws_client.connect(url, (), timeout=10)
+            got = []
+            try:
+                while True:
+                    message = await asyncio.wait_for(connection.recv(), 0.5)
+                    if message is None:
+                        break
+                    got.append(json.loads(message))
+            except asyncio.TimeoutError:
+                pass
+            finally:
+                await connection.close()
+            return got
+        return asyncio.run(go())
+
+    def cartesia_says(self, model, *hints):
+        query = urllib.parse.urlencode([("model", model), ("encoding", "pcm_s16le"), ("sample_rate", "16000"),
+                                        ("cartesia_version", "2026-08-14"), ("turn_end_timeout_ms", "2000"),
+                                        *[("language_hint", hint) for hint in hints],
+                                        ("access_token", "a-token-made-here")])
+        got = self.said(f"ws://127.0.0.1:{self.cartesia.port}/stt/turns/websocket?{query}")
+        return [message["type"] for message in got], self.cartesia.sessions[-1]["hint_refused"]
+
+    def assembly_says(self, *extra, model="assemblyai-stt-3-7-realtime"):
+        query = urllib.parse.urlencode([("speech_model", model), ("encoding", "pcm_s16le"), ("sample_rate", "16000"),
+                                        *extra, ("token", "a-token-made-here")])
+        return [message["type"] for message in self.said(f"ws://127.0.0.1:{self.assembly.port}/v3/ws?{query}")]
+
+    def test_cartesia_takes_hints_on_ink_preview_only_up_to_six_each_on_its_list(self):
+        self.assertEqual(self.cartesia_says("ink-preview"), (["connected"], False))
+        self.assertEqual(self.cartesia_says("ink-2"), (["connected"], False))
+        self.assertEqual(self.cartesia_says("ink-preview", "en", "he"), (["connected"], False))
+        self.assertEqual(self.cartesia_says("ink-preview", "en", "fr", "de", "es", "it", "pt"), (["connected"], False))
+        # as Cartesia answers a hint it does not take: an error event, and the connection closes
+        for model, hints in (("ink-2", ("en",)), ("ink-preview", ("af",)), ("ink-preview", ("en", "xx")),
+                             ("ink-preview", ("en", "fr", "de", "es", "it", "pt", "nl")),
+                             ("ink-preview", ("pt-BR",)), ("ink-preview", ("EN",))):
+            with self.subTest(model=model, hints=hints):
+                self.assertEqual(self.cartesia_says(model, *hints), (["connected", "error"], True))
+        self.assertEqual(set(fake_cartesia.HINT_LANGUAGES), DeviceLanguages.CARTESIA_HINTS)
+        self.assertEqual(fake_cartesia.HINT_MODELS, ("ink-preview",))
+        self.assertEqual(fake_cartesia.HINT_MOST, 6)
+
+    def test_cartesia_still_refuses_a_query_that_is_not_its_own(self):
+        url = (f"ws://127.0.0.1:{self.cartesia.port}/stt/turns/websocket?model=ink-preview&encoding=pcm_s16le"
+               "&sample_rate=16000&cartesia_version=2026-08-14&turn_end_timeout_ms=2000&language=en"
+               "&access_token=a-token-made-here")
+        with self.assertRaises(ws_client.Refused) as refused:
+            self.said(url)
+        self.assertEqual(refused.exception.status, 400)
+
+    def test_assemblyai_takes_an_optional_prompt_of_up_to_1750_characters_and_no_language_codes(self):
+        self.assertEqual(self.assembly_says(), ["Begin"])
+        self.assertEqual(self.assembly_says(("prompt", "Dictated message, usually in English or Hebrew.")), ["Begin"])
+        self.assertEqual(self.assembly_says(("prompt", "x" * 1750)), ["Begin"])
+        for extra in ((("prompt", "x" * 1751),), (("prompt", "a"), ("prompt", "b")),
+                      (("language_codes", '["en"]'),), (("language_detection", "true"),),
+                      (("prompt", "Dictated message, usually in English."), ("language_codes", '["en"]'))):
+            with self.subTest(extra=extra):
+                self.assertEqual(self.assembly_says(*extra), ["Begin", "Error"])
+        for model, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=model):
+                self.assertEqual(self.assembly_says(("prompt", "Dictated message, usually in English."), model=model),
+                                 ["Begin"])
 
 
 class TheLine(Helpers, unittest.TestCase):

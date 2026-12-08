@@ -1435,9 +1435,12 @@ class Handoff(unittest.TestCase):
         mine, lane, calls = self.due_and_idle("moment-log-call", FAKE_ACP_BACKGROUND="1")
         card = self.say(lane, "Build", "open a call")
         self.assertTrue(self.reply_of(card))
-        # the turn's end: a line said while the turn was still open names it, and is not this one
+        # the turn's end: a line said while the turn was still open names it, and is not this one, nor
+        # is one said while the turn's hand-over was still being finished (_open_hands, _kept), which
+        # a listen call may look in on as the reply lands: what blocks then changes once more
         held = lambda: [n for n in list(mine.notes)
-                        if "found no safe moment" in n and "open_calls" in n and "turns_open" not in n]
+                        if "found no safe moment" in n and "open_calls" in n
+                        and not any(word in n for word in ("turns_open", "_open_hands", "_kept"))]
         self.assertTrue(until(held, 15), mine.notes)
         said = len([n for n in list(mine.notes) if "found no safe moment" in n])
         time.sleep(2.5)         # more listen calls look, with nothing changed
@@ -1464,8 +1467,10 @@ class Handoff(unittest.TestCase):
         self.assertTrue(self.reply_of(card))
         pid = self.logged("spawned")[0]
         self.addCleanup(self.end_process, pid)
-        # the turn's end: a line said while the turn was still open names it, and is not this one
-        held = lambda: [n for n in list(mine.notes) if "found no safe moment" in n and "turns_open" not in n]
+        # the turn's end: a line said while the turn was still open names it, and is not this one, nor is
+        # one said while the turn's hand-over was still being finished (_open_hands, _kept)
+        held = lambda: [n for n in list(mine.notes) if "found no safe moment" in n
+                        and not any(word in n for word in ("turns_open", "_open_hands", "_kept"))]
         self.assertTrue(until(held, 15), mine.notes)
         [line] = held()
         self.assertIn("new_processes = 1: [pid %d, started " % pid, line)
@@ -6042,7 +6047,8 @@ class BeforeTheDoc(MomentCase):
 
 class TagClient:
     """What the list of cards with work running and late work ask of an agent's client: the turn each open tool
-    call was started in (tags), and a call's title."""
+    call was started in (tags), a call's title, and whether a cycle of the agent's own is open (none is: a stop is
+    kept only inside one, lanes.Orchestrator._stopped)."""
 
     def __init__(self):
         self.tags = []
@@ -6052,6 +6058,9 @@ class TagClient:
 
     def title(self, ident):
         return "a command"
+
+    def cycle_open(self):
+        return False
 
 
 class NoCard(unittest.TestCase):
@@ -6239,7 +6248,12 @@ class ClaudeLaterRuns(unittest.TestCase):
         os.utime(self.note, (at, at))
 
     def posted(self):
-        return [one.key for one in self.mine._results]
+        """The workers whose end waits to be posted: a pause's own result (the report handed back at the pause,
+        _paused) is no end, and is looked at on its own."""
+        return [one.key for one in self.mine._results if one.status != acp.PAUSED]
+
+    def paused(self):
+        return [one.key for one in self.mine._results if one.status == acp.PAUSED]
 
     def kept(self):
         return any("left its note, so nothing is posted" in n for n in self.owner.notes)
@@ -6267,6 +6281,7 @@ class ClaudeLaterRuns(unittest.TestCase):
         self.start("toolu_1")
         self.end("toolu_1", status=acp.PAUSED)
         self.assertEqual(self.posted(), [])
+        self.assertEqual(self.paused(), ["toolu_1"])        # its report, handed back before the note, is posted
         self.written(self.start("toolu_send") + 1)
         self.assertNotIn("toolu_1", self.mine._workers)
         self.end("toolu_send")
@@ -6300,6 +6315,7 @@ class ClaudeLaterRuns(unittest.TestCase):
         first = self.start("toolu_1")
         self.written(first + 1)
         self.end("toolu_1", status=acp.PAUSED)
+        self.assertEqual(self.paused(), [])     # its note says it stopped: its report is not posted either
         return first + 60
 
     def test_the_wake_of_a_paused_run_that_left_its_note_has_nothing_posted(self):

@@ -546,7 +546,7 @@ class Policy(unittest.TestCase):
         deep = self.data
         while len(os.fsencode(unix_socket.path_in(deep))) <= unix_socket.PATH_LIMIT:
             deep = deep / ("d" * 20)
-        deep.mkdir(parents=True)
+        deep.mkdir(parents=True, exist_ok=True)     # under a long TMPDIR the data folder itself is too deep already
         return deep
 
     def start_with(self, deep, config, copy=False):

@@ -497,6 +497,9 @@ class Lanes(unittest.TestCase):
         mine._worker_started("toolu_1", info)
         mine._worker_ended("toolu_1", info, acp.PAUSED)
         self.assertEqual((list(mine._workers), mine.live_cards()), (["toolu_1"], {"m1"}))
+        # the cycle that answers the pause posts the report it handed back
+        self.assertEqual([(r.card, r.status) for r in mine._results], [("m1", acp.PAUSED)])
+        mine._settle(list(mine._results), "posted")
         # SendMessage carries it on in front of the agent's turn: a run of the same task, not in the background,
         # which the turn waits on and whose end is no worker's
         mine._subagent_started("toolu_2", dict(info, run="r2", call="toolu_1"))

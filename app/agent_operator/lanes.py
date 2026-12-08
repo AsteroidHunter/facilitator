@@ -499,7 +499,7 @@ waited for, as in the handoff turn below; a worker's own request is asked on
 its card as any worker's. The record's handoff says winding, with each note's worker,
 card and file (notes), and the conversation takes cards again meanwhile, past
 the threshold. No result is posted for a worker that ended stopped, or that
-left its note in the run that ended (_noted_in_run: a run the agent carried on
+left its note in the run that ended or paused (_noted_in_run: a run the agent carried on
 after its note was written, which ends with no new note, is a result; a pause
 is no end, so the run that goes on after it counts from the run that paused); a
 worker that was stopped is marked so in its note's entry (stopped,
@@ -1054,8 +1054,8 @@ worker's report back to the agent, the worker's task, whose last run it is
 report handed back before Claude Code says its worker ended is the worker's end
 (acp.py), told before the cycle, and a reply the agent posted on the card in that
 cycle (_read_ref, since) means nothing more is posted. A cycle that handed back a
-worker's report and matched no result (a worker that only paused) is for that
-worker's card (_handed_card), so what it starts is that card's. A hand-back
+worker's report and matched no result (a worker stopped for the handoff, say) is for
+that worker's card (_handed_card), so what it starts is that card's. A hand-back
 names the worker's task, not a run, and answers every end of that worker still
 waiting (a worker a SendMessage call carried on after it ended has two): neither is
 told to the agent again, and a worker whose ends were not answered is told of once.
@@ -1070,16 +1070,26 @@ naming the card and the work (cards.late_text), whose answer is posted on the
 card (an end with no card known is told in a message with no card,
 cards.unplaced_text, whose answer is posted nowhere), measured against the card's last reply as it was when the worker ended,
 so a reply the agent posted there since keeps it off. Nothing is posted for a
-worker that was stopped, and nothing for an end Claude Code reports while the
-worker only waits on background work of its own (acp.PAUSED): it runs on, in
-the record too, and its next end is its real one, whether Claude Code reports
+worker that was stopped, except one the agent stopped in the cycle that hands its
+report back before Claude Code said it ended: that cycle's words are posted as for
+the hand-back (_stopped). An end Claude Code reports while the worker only waits on
+background work of its own (acp.PAUSED) is no end: the worker runs on and counts, in
+the record too, and its card stays green; but its report was handed back, so the
+pause has a result as an end has (_paused), whose cycle, or message once no cycle
+answered it, posts what the agent wrote on the worker's card by the rules above (a
+stop of the worker in that very cycle included, and none for one that left its
+handoff note), and the record holds no ended entry for it until the worker is
+stopped, which makes it the result of a report whose worker was stopped, as the
+message that tells of it then says (_stopped). Its next end is its real
+one, whether Claude Code reports
 it (a later run's end, or killed, failed or stopped: a TaskStop, the agent's
 interrupt, a session/cancel) or only its list of live tasks no longer holds
 the worker or anything below it for a minute (acp.WAKE_GAP, the time Claude Code
 gives itself to wake a waiting worker), which ends it as completed, once, and has the
 agent told as for any end no cycle answered, measured against the card's last reply
-as it was when the worker paused (_read_pause), so the result the agent posted itself
-in the meantime is not posted a second time. A result waiting to be posted or told
+as it was when the worker paused (_read_pause), so a result the agent posted itself
+in the meantime is not posted a second time, while the operator's own post of what it
+wrote at the pause keeps nothing off the card (_own_ref). A result waiting to be posted or told
 whose card has had another reply since its worker ended (none of the operator's own)
 can never be posted, so it is let go at once, and its card's green ends: the board's
 answer to each list of cards with work running names each card's last reply
@@ -1180,7 +1190,9 @@ which the board puts to this operator as a question of its poll,
 agent_operator.answer_ask, Lanes.move_worker, Orchestrator.move_worker): the call
 changes this record of which card the subagent is for and nothing else, as the
 take does as one starts, so the same lookups follow it (_card_for: the result,
-the requests, the blocked steps, the record), for all its runs (_task_cards), and
+the requests, the blocked steps, the record), for all its runs (_task_cards), its
+results not posted yet go with it (a paused worker's, whose report the cycle open
+now may be handing back: _move_results), and
 the board's rules hear it started on the new card; with also it keeps counting
 for the cards it counted for (_task_also), which the lane's list names beside the
 new one (live_cards). Which cards are green follows from that list alone: the
@@ -2014,13 +2026,15 @@ class _Result:
     after the card's turn, to be posted on the card (Orchestrator._post_result):
     the card (None while not known), the run of the worker's end it is for
     (None for one written in answer to a message, _tell_late), the worker's key
-    and name, how its work ended, when that was (clock), and its state:
+    and name, how its work ended (acp.PAUSED for a pause, whose worker runs on:
+    _paused), when that was (clock), and its state:
     "pending" (not written, or not posted yet), "posting", "posted", "answered"
     (the card had another reply first), "held" (words came on the card first),
     "woken" (the agent is told of it in a message, whose _Result takes its
     place), or "dropped" (nothing is posted for it). One made for a worker's
     end (a key) is kept in the record's workers, marked ended, until it
-    settles."""
+    settles; one made for a pause is not, until its worker is stopped
+    (_stopped, which makes its status the stop's)."""
 
     def __init__(self, card, run=None, key=None, name=None, status=None):
         self.card, self.run, self.key, self.name, self.status = card, run, key, name, status
@@ -2038,8 +2052,8 @@ class _Result:
         self.cause = None       # so, with what stopped it (cards.late_text)
         self.since = None       # when the cycle that handed the worker's report back opened (acp.Cycle.opened), for
                                 # a worker whose report came before Claude Code said it ended (_read_ref)
-        self.kept = None        # the card's last reply as read when the worker paused, for the worker's real end
-                                # (_pause_refs), which is measured from there, not from the end
+        self.kept = None        # the card's last reply as read when the worker paused, for the pause's own result
+                                # and the worker's real end (_pause_refs), which are measured from there
 
 
 class _Binding:
@@ -2219,6 +2233,9 @@ class Orchestrator:
         self._paused_runs = {}          # a paused worker's ID -> when the run that paused started (_worker_started)
         self._pause_refs = {}           # a paused worker's ID -> {run, card, ref, answered, ready}: its card's last reply
                                         # as read at the pause, which its real end is measured against (_read_paused)
+        self._stops = {}                # a worker's ID -> {key, card, run, name, call, status, at} of its stop inside a
+                                        # cycle of the agent's own, until that cycle ends (_stopped, _cycle_ended); under
+                                        # _ask_lock
         self._tied_now = {}             # the key of each worker running at the last look (live_split) -> the cards it is
                                         # tied to, for the cards of workers the handoff's notes do not name (note_work)
         self._pause_stale = False       # brought back from a record whose paused field was set: the next turn that ends
@@ -5454,12 +5471,36 @@ class Orchestrator:
                 told = one.get("id") or one.get("name") or str(key)
         if told is not None:
             self._work_event("worker", "started", card, told)
+        self._move_results(key, task, card)
         self._record_workers()
         self._live()
         self._report_workers()
         self.owner.note("moved a worker to the card the agent named for it%s (lane %s)"
                         % (", which it also keeps counting for its other cards" if keep else "", self.lane))
         return True, {"ok": True, "from": before}
+
+    def _move_results(self, key, task, card):
+        """A worker moved to card (move_worker): its results not posted yet and not being posted (a pause's, whose
+        worker waits on work of its own, or an earlier run's end) go there with it, so what the agent writes about
+        them, in the cycle that hands its report back too, is posted there. Each is made again for card, whose last
+        reply is read afresh (_read_ref); the one it replaces is posted nowhere."""
+        made = []
+        with self._results_cv:
+            for i, old in enumerate(self._results):
+                if old.state != "pending" or old.card == card or old.key is None \
+                        or not (old.key == key or (task and old.ident == task)):
+                    continue
+                new = _Result(card, old.run, old.key, old.name, old.status)
+                new.at, new.ident, new.call, new.since = old.at, old.ident, old.call, old.since
+                new.restarted, new.cause = old.restarted, old.cause
+                old.state = "dropped"
+                self._results[i] = new
+                made.append(new)
+            self._results_cv.notify_all()
+        for result in made:
+            thread = threading.Thread(target=self._read_ref, args=(result,), daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     def _worker_started(self, key, info):
         """A subagent runs in the background (on the client's reader thread):
@@ -5505,7 +5546,9 @@ class Orchestrator:
         ended, until its result settles (see _Result): the agent's cycle that
         answers its end, or a message telling the agent of it, posts it, or it
         is dropped or held; so a quit between the end and the post does not
-        lose it. At most ENDED_KEPT of those are kept, the newest."""
+        lose it. At most ENDED_KEPT of those are kept, the newest. A pause's
+        result is not one of them (_paused) while its worker still runs, and is
+        once the worker was stopped (_stopped)."""
         if reconcile and not self.stopping.is_set():
             self._reconcile()
         with self._record_workers_lock:
@@ -5515,8 +5558,10 @@ class Orchestrator:
                 kept = [{"card": self._card_for(key, one.get("id"), one["tag"], wait=False), "name": one["name"], **{
                     name: one[name] for name in ("id", "call", "path") if one.get(name)}}
                     for key, one in self._workers.items()]
+                # a pause's result is no end: its worker is kept above, still running (_paused), unless it was stopped
+                # since, which made the result's status the stop's (_stopped)
                 waiting = [r for r in self._results if r.key is not None and r.card is not None
-                           and r.state in ("pending", "posting")]
+                           and r.state in ("pending", "posting") and r.status != acp.PAUSED]
             if len(waiting) > ENDED_KEPT:
                 self.owner.note("more than %d ended workers' results wait to be posted; the oldest are no longer "
                                 "kept in the record (lane %s)" % (ENDED_KEPT, self.lane))
@@ -5533,7 +5578,8 @@ class Orchestrator:
     def _worker_ended(self, key, info, status):
         """A worker ended (on the client's reader thread), matched by the
         exact id of the call that started it (acp.py). Nothing is posted for
-        one that was stopped (STOPPED), nor for one stopped for a handoff that
+        one that was stopped (STOPPED), except in the cycle that hands its report
+        back (_stopped), nor for one stopped for a handoff that
         left its note (_noted_in_run); for any other, what the agent writes about
         it is to be posted on its card: the agent's own cycle that answers its
         end (_cycle_ended), else a message telling the agent of it once it is
@@ -5545,20 +5591,11 @@ class Orchestrator:
         has no result, its card stays on the list of cards with work running, and
         the agent is told to carry it on once the connection is back (_drop,
         _tell_dropped). An end that is only a pause (acp.PAUSED: the worker waits on background
-        work of its own) is none: the worker runs on, and nothing is posted
-        or told for it; its next end is its real one, measured from the
-        card's last reply as it was at the pause (_read_pause), so what the
-        agent posted on the card itself since, the hand-back of its report
-        included, means nothing more is posted or told."""
+        work of its own) is no end: the worker runs on and counts, and its
+        next end is its real one (_paused); what the agent writes about the
+        report it handed back is posted all the same."""
         if status == acp.PAUSED:
-            with self._ask_lock:
-                if key in self._workers:
-                    self._workers[key]["paused"] = True
-                    if self._workers[key].get("id") and key in self._run_starts:
-                        self._paused_runs[self._workers[key]["id"]] = self._run_starts[key]
-            self._read_pause(key, info)
-            self.owner.note("a worker paused to wait on background work of its own, so nothing is posted until it "
-                            "ends (lane %s)" % self.lane)
+            self._paused(key, info)
             return
         with self._ask_lock:
             gone = self._workers.pop(key, None)
@@ -5575,6 +5612,7 @@ class Orchestrator:
         elif status in STOPPED:
             why = "a worker was stopped, so nothing is posted for it (lane %s)" % self.lane
             self._note_stopped(key, (gone or {}).get("id") or info.get("id"))
+            self._stopped(key, gone, info, status)
         else:
             # a later run of the worker (one a SendMessage call carried on) has a key of its own: its note is the one
             # named for the worker's ID, and counts if it was written in this run
@@ -5637,14 +5675,87 @@ class Orchestrator:
             thread.start()
             self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
-    def _read_pause(self, key, info):
-        """A worker paused (_worker_ended): its card's last reply is read now, on a thread of its own
-        (_read_paused), and kept under the worker's ID with the run that paused, for its real end (_read_ref),
-        which is then measured from here and not from the end, when the agent may have posted on the card itself.
-        One kept for each worker, at most BINDINGS_KEPT."""
-        ident = info.get("id")
+    def _paused(self, key, info):
+        """A worker Claude Code said ended while it only waits on background work of its own (acp.PAUSED, on the
+        client's reader thread): it runs on, counts and keeps its card green, and its next end is its real one,
+        measured from the card's last reply as it was here (_read_pause). Its report was handed back all the same,
+        so the pause has a result, as an end has (_Result, status acp.PAUSED): the agent's own cycle that answers
+        it (by its run, or the hand-back naming the worker) posts what the agent wrote last on its card
+        (_cycle_ended), as for any end, else the agent is told of it once it is quiet (_settle_ends). It holds
+        no entry in the record's workers, where the worker is still running, and the board's rules hear no end.
+        One that left its handoff note in this run (_noted_in_run) has none, as an end that did has none."""
+        with self._ask_lock:
+            one = self._workers.get(key)
+            if one is not None:
+                one["paused"] = True
+                if one.get("id") and key in self._run_starts:
+                    self._paused_runs[one["id"]] = self._run_starts[key]
+            ident = (one or {}).get("id") or info.get("id")
+            call = (one or {}).get("call") or info.get("call")
+        kept = self._read_pause(key, info)
+        note = self._note_of(key, ident)
+        if note is not None and self._noted_in_run(key, note):
+            self.owner.note("a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)"
+                            % self.lane)
+            return
+        self._looked = False        # its result runs outside the listen loop: a due handoff looks for its moment again
+        task = info.get("id") or info.get("task")
+        with self._bind_lock:
+            binding = self._bindings.get(key)
+        result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"],
+                         acp.PAUSED)
+        result.since, result.kept, result.ident, result.call = info.get("handed"), kept, ident, call
+        if binding is not None and not binding.done.is_set():
+            result.later = (key, task)      # paused within moments of starting: as for an end (_read_ref)
+        with self._results_cv:
+            self._results.append(result)
+            start, self._settling_ends = not self._settling_ends, True
+        self.owner.note("a worker paused to wait on background work of its own: what the agent writes about its "
+                        "report is posted on its card, which stays green until the worker ends (lane %s)" % self.lane)
+        targets = [(self._read_ref, (result,))] + ([(self._settle_ends, ())] if start else [])
+        for target, args in targets:
+            thread = threading.Thread(target=target, args=args, daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _stopped(self, key, gone, info, status):
+        """A Claude Code worker was stopped (_worker_ended, on the client's reader thread): its stop has no result.
+        A pause's result of it still waiting (_paused) is told as a report whose worker was stopped since, not as
+        one whose worker waits on (cards.LATE_STATUS), and the record keeps it as ended. A stop inside a cycle of the
+        agent's own is kept until that cycle ends (_stops): Claude Code may hand the worker's report back before
+        it says the worker ended, and the agent may stop the worker in that very cycle, so the stop comes before
+        the hand-back, and that cycle's words are posted as for any hand-back (_cycle_ended); for any other cycle
+        it is let go. One that left its handoff note in this run is not kept (_noted_in_run)."""
+        ident = (gone or {}).get("id") or info.get("id")
         if not ident:
             return
+        with self._results_cv:
+            for result in self._results:
+                if result.status == acp.PAUSED and result.ident == ident:
+                    result.status = status
+        client = self.client
+        if self.stopping.is_set() or client is None or not client.cycle_open():
+            return
+        note = self._note_of(key, ident)
+        if note is not None and self._noted_in_run(key, note):
+            return
+        card = self._card_for(key, ident, info["tag"], wait=False)
+        with self._ask_lock:
+            self._stops[ident] = {"key": key, "card": card, "run": info.get("run"), "name": info["name"],
+                                  "call": (gone or {}).get("call") or info.get("call"), "status": status,
+                                  "at": time.time()}
+            while len(self._stops) > BINDINGS_KEPT:
+                self._stops.pop(next(iter(self._stops)))
+
+    def _read_pause(self, key, info):
+        """A worker paused (_paused): its card's last reply is read now, on a thread of its own
+        (_read_paused), and kept under the worker's ID with the run that paused, for its real end (_read_ref),
+        which is then measured from here and not from the end, when the agent may have posted on the card itself,
+        and for the pause's own result. One kept for each worker, at most BINDINGS_KEPT. Gives back what is kept,
+        or None for a worker with no ID."""
+        ident = info.get("id")
+        if not ident:
+            return None
         kept = {"run": info.get("run"), "card": None, "ref": None, "answered": False, "ready": threading.Event()}
         with self._ask_lock:
             self._pause_refs.pop(ident, None)
@@ -5654,6 +5765,7 @@ class Orchestrator:
         thread = threading.Thread(target=self._read_paused, args=(kept, key, info), daemon=True)
         thread.start()
         self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+        return kept
 
     def _read_paused(self, kept, key, info):
         """Read the card of a worker that paused, as _read_ref reads it for an end (read with its hand-back's time
@@ -5693,8 +5805,9 @@ class Orchestrator:
         back before Claude Code said it ended (since) is read after the agent
         wrote: a reply on the card made since that cycle opened, and none of
         the operator's own, is the agent's own post there, so nothing more is
-        posted or told for the result. The real end of a worker that paused
-        takes the reply read at the pause instead (kept, _read_pause)."""
+        posted or told for the result. A pause's result, and the real end of a
+        worker that paused in the same run, take the reply read at the pause
+        instead (kept, _read_pause)."""
         try:
             later = result.later
             if later is not None:
@@ -5765,12 +5878,18 @@ class Orchestrator:
         """A cycle of the agent's own ended (on the client's reader thread). Its
         result names the runs of the workers' ends it answered (acp.Cycle.runs),
         so each is matched by its exact run. What the agent wrote last in it is
-        posted on the card of each worker whose end it answered (_post_cycle),
-        and the workers started in it are for the first of those cards. A cycle
+        posted on the card of each worker whose end it answered (_post_cycle), a
+        pause's included (_paused: the worker waits on work of its own, and its
+        report was handed back), and the workers started in it are for the first
+        of those cards. A worker the agent stopped in the cycle that hands its
+        report back, before Claude Code said it ended, has a result made here
+        (_stopped), so those words are posted too; a stop the cycle kept for any
+        other worker is let go. A cycle
         a turn took over (taken) holds no words of its own: an end it took in
         on its own card's turn is carried by that turn's reply, and any other
         is told to the agent once it is quiet (_settle_ends)."""
         self._let_go_if_quiet()
+        made, start = None, False
         with self._ask_lock:
             # a hand-back names the worker's task, not a run (acp.Cycle.runs holds its last run only), and the report
             # it hands back is of every end of that worker still waiting: a worker a SendMessage carried on after it
@@ -5780,13 +5899,31 @@ class Orchestrator:
                 or (cycle.handed is not None and r.ident is not None and r.ident == cycle.handed))]
             for result in mine:
                 result.later = None     # answered before the board said which card was named: its turn's, as before
+            stops, self._stops = self._stops, {}
+            stop = stops.get(cycle.handed) if cycle.handed is not None and cycle.taken is None else None
+            if stop is not None and stop["at"] >= cycle.opened and _shown_card(stop["card"]) is not None \
+                    and not any(r.ident == cycle.handed for r in mine):
+                # the worker was stopped in this cycle, which hands its report back: its result, as the hand-back
+                # would have made it had it come first (acp.py), read as one made since the cycle opened (_read_ref)
+                made = _Result(stop["card"], stop["run"], stop["key"], stop["name"], stop["status"])
+                made.since, made.ident, made.call = cycle.opened, cycle.handed, stop["call"]
+                self._results.append(made)
+                mine.append(made)
+                start, self._settling_ends = not self._settling_ends, True
+        if made is not None:
+            self.owner.note("a worker was stopped in the cycle that hands its report back, so what the agent wrote "
+                            "is posted on its card (lane %s)" % self.lane)
+            for target, args in [(self._read_ref, (made,))] + ([(self._settle_ends, ())] if start else []):
+                thread = threading.Thread(target=target, args=args, daemon=True)
+                thread.start()
+                self._threads = [t for t in self._threads if t.is_alive()] + [thread]
         if mine:
             # the workers it started are for the card of the first end it answered: what a cycle ran before a
             # prompt was taken into it is the cycle's (acp.py), so a cycle a turn took over is no exception
             cycle.card = mine[0].card
         elif cycle.handed is not None:
-            # it handed back the report of a worker that has no result waiting (one that only paused, say): the
-            # workers it started are for that worker's card, as the runbook says
+            # it handed back the report of a worker that has no result waiting (one stopped for the handoff, say):
+            # the workers it started are for that worker's card, as the runbook says
             cycle.card = self._handed_card(cycle.handed)
         self._tie_cycle_workers(cycle)      # none found: what it started is tied to a headless ticket, as for any message
         if cycle.card is not None:
