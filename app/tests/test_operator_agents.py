@@ -1405,6 +1405,62 @@ class RedrawOnWindows(Scratch):
             self.spin(cli, out, [label])
             self.assertEqual(out.getvalue(), "\r\x1b[2K\u280b " + label + " \r\x1b[2K")
 
+    def drawn_in_the_app(self, cli, label, columns, *, windows, in_app=True):
+        """The bytes of the spinner drawing label once and being stopped, in a console of columns cells."""
+        with mock.patch.dict(os.environ):
+            os.environ.pop("FACILITATOR_INSTALL_FROM_APP", None)
+            if in_app:
+                os.environ["FACILITATOR_INSTALL_FROM_APP"] = "1"
+            out = OnScreen(columns if columns > 0 else 80)        # the screen only carries the bytes
+            if windows:
+                with on_windows(cli, columns):
+                    self.spin(cli, out, [label])
+            else:
+                with mock.patch.object(shutil, "get_terminal_size", return_value=os.terminal_size((columns, 24))):
+                    self.spin(cli, out, [label])
+            return out.getvalue()
+
+    def test_on_windows_the_app_box_gets_no_space_after_a_line_that_fills_its_row_exactly(self):
+        # the setup page's word wrapper leaves out a space that ends a full row, so on a console that hands it the
+        # program's own text the space would put the line on one row fewer than the redraw counts and the redraw
+        # would go up one row too many and erase the setup text above the line
+        cli = self.load_cli()
+        for count in ("9", "45", "188"):        # setup's line at one, two and three digits
+            label = self.WORDS + ": %s of 188 MB" % count
+            line = "\u280b " + label
+            for columns in range(20, 100):
+                with self.subTest(count=count, columns=columns):
+                    drawn = self.drawn_in_the_app(cli, label, columns, windows=True)
+                    self.assertIn(line, drawn)
+                    self.assertEqual(line + " " in drawn, len(line) % columns != 0)
+        label = self.WORDS + ": 45 of 188 MB"
+        line = "\u280b " + label
+        self.assertEqual(self.drawn_in_the_app(cli, label, len(line), windows=True), "\r\x1b[2K" + line + "\r\x1b[2K")
+
+    def test_the_app_box_keeps_its_space_on_the_mac_and_a_terminal_keeps_none_at_the_width_of_the_line(self):
+        cli = self.load_cli()
+        label = self.WORDS + ": 45 of 188 MB"
+        line = "\u280b " + label
+        columns = len(line)
+        self.assertEqual(self.drawn_in_the_app(cli, label, columns, windows=False), "\r\x1b[2K" + line + " \r\x1b[2K")
+        self.assertEqual(self.drawn_in_the_app(cli, label, columns, windows=False, in_app=False), "\r\x1b[2K" + line + "\r\x1b[2K")
+        self.assertEqual(self.drawn_in_the_app(cli, label, columns, windows=True, in_app=False), "\r\x1b[2K" + line + "\r\x1b[2K")
+
+    def test_a_console_whose_width_cannot_be_told_still_draws_the_spinner_on_windows(self):
+        cli = self.load_cli()
+        label = self.WORDS + ": 45 of 188 MB"
+        line = "\u280b " + label
+        for columns in (0, -1):
+            with self.subTest(columns=columns):
+                self.assertEqual(self.drawn_in_the_app(cli, label, columns, windows=True), "\r\x1b[2K" + line + " \r\x1b[2K")
+        with mock.patch.dict(os.environ), mock.patch.object(os, "get_terminal_size", side_effect=OSError("no console")):
+            os.environ.pop("COLUMNS", None)
+            os.environ["FACILITATOR_INSTALL_FROM_APP"] = "1"
+            out = OnScreen(80)
+            with mock.patch.object(cli, "sys", WindowsSys()):
+                self.spin(cli, out, [label])
+            self.assertEqual(out.getvalue(), "\r\x1b[2K" + line + " \r\x1b[2K")
+
 
 class SignInCommand(Scratch):
     """agent_operator.py sign-in --folder DIR: what the app's setup window runs to sign the person in,

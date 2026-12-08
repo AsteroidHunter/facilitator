@@ -6614,6 +6614,17 @@ def redraw_start(length):
     return "\r\033[2K"
 
 
+def fills_its_rows(length):
+    """On Windows, whether a line of length characters ends exactly at the end of a row of the console. The
+    setup window's word wrapper leaves out a space that ends a full row, so a space added after such a line
+    (see Spinner.draw) would put it on one row fewer than redraw_start counts. False where the console's
+    width cannot be told (nothing to fit the line to) and anywhere but Windows."""
+    if sys.platform != "win32":
+        return False
+    columns = shutil.get_terminal_size().columns
+    return columns > 0 and length > 0 and length % columns == 0
+
+
 class Spinner:
     """One line, a frame and a label, redrawn in place until stop, which clears
     the whole line. Only on a terminal: elsewhere it prints the plain line once, so
@@ -6641,10 +6652,12 @@ class Spinner:
 
     def draw(self, n):
         line = SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label
-        if in_app_box():
+        if in_app_box() and not fills_its_rows(len(line)):
             # the app's setup window holds the last word of what it is written for a moment, to see whether
             # more of it follows, which has that word gone from the line for a frame or two of each redraw;
-            # with a space after it the word is shown at once (a Terminal has no such hold and keeps its columns)
+            # with a space after it the word is shown at once (a Terminal has no such hold and keeps its columns).
+            # On Windows a line that fills its row exactly gets none: the window leaves out a space that ends a
+            # full row, which would put the line on a row fewer than the redraw goes up and erase text above it
             line += " "
         sys.stdout.write(redraw_start(self.length) + line)
         self.length = len(line)
