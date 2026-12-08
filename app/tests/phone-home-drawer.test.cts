@@ -88,6 +88,9 @@ function fixture() {
   } satisfies PhonePageVmSandbox);
   vm.runInContext(LOGIC.slice(0, LOGIC.indexOf("// the two standing boxes")), context);
   vm.runInContext(LOGIC.match(/function responseScrollChord\(e\)\{[\s\S]*?\n\}/)![0], context);
+  // dismissEditor lets go of the box through the page's own letGo (an old source copy has none)
+  if (HTML.includes("function letGo(el, why){"))
+    vm.runInContext(between("let letGoing = null,", "let pageTouchAt") + between("function letGo(el, why){", "function letGoCaller(){"), context);
   vm.runInContext(
     between("function setHome(on){", "// ---- the card list, the desktop's ticket box") +
     between("function ticketsShown(){", "// each button writes the view") +

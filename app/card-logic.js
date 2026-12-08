@@ -1637,9 +1637,10 @@ const handMade = new Map();   // card id -> the reader typed its title
 function handMadeNote(id){ if (!handMade.has(String(id))) handMade.set(String(id), false); }
 function handMadeTyped(id){ if (handMade.has(String(id))) handMade.set(String(id), true); }
 // whether the page's row for the card holds anything the reader typed: a name being
-// typed, words or a file in the box, a kept draft, a send the board has not confirmed
+// typed, words or a file in the box, a kept draft, a send the board has not confirmed,
+// among them one waiting for its files (OUTBOX), which counts whatever happened to the row
 function handMadeHolds(id){
-  if (draftOf(id)) return true;
+  if (draftOf(id) || outboxAhead(String(id))) return true;
   const el = typeof els === "object" && els ? els[id] : null;
   if (!el) return false;
   if (el.titleEl && el.titleEl.isContentEditable && cardTitled(el)) return true;
@@ -1651,11 +1652,18 @@ function handMadeHolds(id){
 // record is judged once and let go: it stays when named or typed in, else it is asked
 // for. a card that could not be asked for goes back in the record, to be tried at the
 // next leaving. the ask is kept alive, so that one made as the page goes away still
-// reaches the board (gone: nothing is drawn or tried again after it)
+// reaches the board (gone: nothing is drawn or tried again after it). a card whose row
+// was taken down with files in it (trayParked) was left by the page, not the reader, and
+// a picture that has not reached the board is nowhere the board can see it: the card is
+// not judged while its row is down, nor once its row is built again with them
+// (handMadeAway) until the reader has been on it. it is judged at the reader's next
+// leaving of it, whatever the order of the moves before: it goes if emptied there, and
+// stays if it still holds anything
 function handMadeLeave(shown, more, gone){
   if (globalThis.macPhoneInactive) return;
   for (const [id, typed] of [...handMade]){
-    if (shown.includes(id)) continue;
+    if (shown.includes(id)){ handMadeAway.delete(id); continue; }
+    if (trayParked.has(id) || handMadeAway.has(id)) continue;
     handMade.delete(id);
     if (typed || handMadeHolds(id) || (more && more(id))) continue;
     fetch("/discard?box=" + encodeURIComponent(id), { method: "POST", keepalive: true })
@@ -1663,6 +1671,9 @@ function handMadeLeave(shown, more, gone){
       .catch(() => { if (!gone && !handMade.has(id)) handMade.set(id, false); });
   }
 }
+// the cards of the record whose row was built again with the files of a row taken down
+// (trayUnpark), and the reader not yet back on them
+const handMadeAway = new Set();
 // what each page says of itself to handMadeMoved: the cards on screen, which are not
 // left, and its own test for what handMadeHolds cannot see (the page sets it)
 let handMadeView = null;
@@ -1794,6 +1805,11 @@ if (typeof window !== "undefined" && typeof window.fetch === "function") window.
 // (standReplay): the presses go through the page's own functions, which read the card from its record
 function standLanded(stand, real){
   standMade.set(stand, real);
+  // the files of a row taken down before the card was made wait for the board's card's row, and
+  // a row built again with them waits for the reader under the board's card's id
+  const parked = trayParked.get(stand);
+  if (parked){ trayParked.delete(stand); trayParked.set(real, [...(trayParked.get(real) || []), ...parked]); }
+  if (handMadeAway.delete(stand)) handMadeAway.add(real);
   const kept = draftOf(stand);
   if (kept){
     draftPut(real, kept.text, kept.files);
@@ -5128,6 +5144,10 @@ function trayRemove(el, it){
 }
 function trayForget(it){
   it.gone = true;
+  trayStop(it);
+}
+// the file's upload stops where it is: the try under way is let go, and none waits to start
+function trayStop(it){
   clearTimeout(it.timer);
   clearTimeout(it.quiet);
   if (it.xhr){ const xhr = it.xhr; it.xhr = null; xhr.abort(); }
@@ -5272,14 +5292,66 @@ function trayWords(it){
     : it.state === "wait" ? "waiting to try again" : it.state === "queued" ? "waiting its turn" : "uploading";
 }
 
-// a card that has gone takes its tray with it
+// a card's row taken down takes its tray with it, and every upload of it is let go. a row
+// comes down whenever a reading lacks its card, which is not only when the card is gone, so
+// the files wait for the card's next row (trayUnpark), and keep the card meanwhile
+// (handMadeLeave): one that was on its way comes back marked as not uploaded, to be tried
+// again with a tap or taken out with the cross
+const trayParked = new Map();   // card id -> the files of its row taken down
 function trayDrop(el){
+  const card = draftCardOf(el) ?? el.trayCard;
   for (const it of el.trayItems){
-    trayForget(it);
-    for (const url of it.urls) URL.revokeObjectURL(url);
+    if (card == null){
+      trayForget(it);
+      for (const url of it.urls) URL.revokeObjectURL(url);
+      continue;
+    }
+    trayStop(it);
+    if (trayMoving(it)){ it.state = "failed"; it.failedAt = Date.now(); }
   }
+  if (card != null && el.trayItems.length)
+    trayParked.set(String(card), [...(trayParked.get(String(card)) || []), ...el.trayItems]);
   el.trayItems = [];
   el.trayHold = null;
+}
+// the row built again for a card takes back the files that waited for it (trayDrop). the
+// page calls this as it builds the row, before the kept draft, which then has nothing of
+// them to add. a card made by hand is judged at the reader's next leaving of it, not
+// before (handMadeLeave): the row may come back while the reader is on another card
+function trayUnpark(el, id){
+  const parked = trayParked.get(String(id));
+  if (!parked) return;
+  trayParked.delete(String(id));
+  if (handMade.has(String(id))) handMadeAway.add(String(id));
+  el.trayCard = id;
+  trayMoveIn(el, parked);
+}
+// a card drawn twice, the board's own copy (read before the answer to the card being made) beside
+// the row the reader made it in, keeps the one row: the files put in the copy move to it, each
+// square with its picture and its upload going on where it was, so the copy taken down lets no
+// file go
+function trayCarry(from, to){
+  from.trayHold = null;
+  trayMoveIn(to, from.trayItems.splice(0));
+}
+// files that stood in another row of the card come into this one, each square with its picture
+function trayMoveIn(to, moving){
+  if (!moving.length) return;
+  trayOpen(to);
+  for (const it of moving){
+    const old = it.sq, pic = old ? old.querySelector(".tsqpic") : null;
+    if (old) old.remove();
+    it.owner = trayOwner(to);
+    to.trayItems.push(it);
+    traySquare(to, it);
+    if (pic){
+      it.face.insertBefore(pic, it.veil);
+      if (old.classList.contains("drawn")) it.sq.classList.add("drawn");
+    }
+  }
+  trayDraw(to);
+  trayPump(to);
+  to.tick();
 }
 
 // the pace of a try that did not get through, shared by the rail and the phone's messages
