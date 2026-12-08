@@ -113,14 +113,28 @@ test("every touch, mouse and pointer listener over the answer is passive", () =>
     assert.equal(l.options?.passive, true, `${l.where} ${l.type} may cancel, so the phone waits on the page`);
 });
 
-test("no listener on the page may cancel a touch", () => {
-  // the project list's carry, the last listener that did, went with the
-  // dragging of its rows. the capsule in the row of buttons takes its tap from
-  // the click and cancels nothing
+test("the drag of a pinned ticket, on the card list, is the page's only listener that may cancel a touch", () => {
+  // once a long press has taken a pinned ticket up, the moves of that finger
+  // are the drag's and the list under it must not scroll, so its touchmove
+  // cancels them (pinned-reorder-phone.test.cts). it listens on the card list,
+  // a box of its own in the drawer that holds no answer, so a pan over the
+  // answer never waits on it, as with the project list's carry before it went
+  // with the dragging of its rows. the capsule in the row of buttons takes its
+  // tap from the click and cancels nothing
   // The dedicated pinch guard cancels GestureEvents, not ordinary touches.
   // Its registration and event behavior are tested in phone-page-zoom.test.cts.
   const touchSource = HTML.replace(/<script id="page-zoom-guard">[\s\S]*?<\/script>/, "");
-  assert.deepEqual([...touchSource.matchAll(/passive\s*:\s*false/g)].map(m => m.index), []);
+  const cancellable = [...touchSource.matchAll(/passive\s*:\s*false/g)].map(m => m.index!);
+  assert.equal(cancellable.length, 1);
+  // from the start of the line its listener is added on
+  const at = touchSource.lastIndexOf("addEventListener(", cancellable[0]);
+  assert.match(touchSource.slice(touchSource.lastIndexOf("\n", at) + 1, cancellable[0]), /^\s*list\?\.addEventListener\("touchmove"/);
+  // the list it is added on is the card list ...
+  const list = touchSource.lastIndexOf("const list = ", at);
+  assert.equal(touchSource.slice(list, touchSource.indexOf("\n", list)), 'const list = document.getElementById("tiklist");');
+  // ... which stands in the drawer, not over the cards and their answers
+  const drawer = HTML.indexOf('<aside id="tickets"'), card = HTML.indexOf('<div id="tiklist">');
+  assert.ok(drawer >= 0 && card > drawer && card < HTML.indexOf("</aside>", drawer), "the card list left the drawer");
 });
 
 test("a pull from the left edge opens the list, cancelling nothing", () => {

@@ -204,6 +204,8 @@ function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
     location: page.place,
     setTimeout: page.clock.setTimeout, clearTimeout: page.clock.clearTimeout,
     Date: { now: page.clock.now },
+    // the same clock for the page's own (performance.now), which a reading drawn stamps (readingAt, the input trail's rm)
+    performance: { now: page.clock.now },
   };
 }
 
