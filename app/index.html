@@ -924,6 +924,16 @@
     display:flex; flex-direction:column;
     flex:1 1 auto; min-height:0; overflow-y:auto;
     margin-bottom:var(--replyair);
+    /* the scroller runs down to the card's foot, under the bar, and the snap may
+       let its foot down to within half a pixel of the bar's (snapCard). a stage
+       drawn smaller than its design puts that foot between two device rows: the
+       bar's white covers the last of them only in part and the answer's own last
+       row, rounded out to a whole row, showed through it as a hairline of letters
+       at the card's edge, under the row (1280x800, 1440x820). nothing the answer
+       shows stands in its last pixels, which are under the bar and under the
+       ramp's end, so they are not drawn: 3px is more than a device row at every
+       scale the stage is drawn at (20261207) */
+    clip-path:inset(0 0 3px 0);
     padding-top:var(--first-gap);
     /* the browser's own scroll anchoring is off here, so a panel opened while
        the reader is scrolled part way past it grows down into the answer, the
@@ -7413,6 +7423,34 @@ function waitAir(el){
   return Math.max(0, Math.round(mark + step + ink - clear));
 }
 
+// the snap's let-down is only true for the row it was read against. the cut stands
+// the clear air over the bar's line, and the bar's line moves with the typing row and
+// the tray over it, so a margin the snap wrote at rest, a few pixels short of the
+// sheet's, kept its few pixels once the row had grown or been emptied: the lines no
+// longer stood where it had been read for, and the clear air over the line was the
+// margin's and not the sheet's, as little as half a pixel, with the faint tops of the
+// next line over the line (20261207). so the snap is read again when the height the
+// reader's own part of the foot stands (the bar, the tray, what stands over them, and
+// not the sent seat, which the snap leaves out) changes: on the next frame, since the
+// observer that calls this cannot change the sizes it watches. a card scrolled down
+// is not snapped (its lines ride the scroll), and the margin it holds is no longer
+// true either, so it goes back to the sheet's. the height kept is the one the snap
+// was last asked for, so a row that changes in small steps adds up to a change; the
+// first reading, and a card still display:none, are not a change
+function rowSnap(el){
+  const seat = el.sentwrap ? el.sentwrap.getBoundingClientRect().height : 0;
+  const own = el.pendwrap.getBoundingClientRect().height - seat;
+  const was = el.ownAt;
+  if (!was){ el.ownAt = own; return; }
+  if (Math.abs(own - was) < 0.4) return;
+  el.ownAt = own;
+  requestAnimationFrame(() => {
+    if (els[selectedId] !== el) return;
+    if (el.replyview.scrollTop > 1) el.replyview.style.marginBottom = "";
+    else snapCard();
+  });
+}
+
 // the ramp's own top edge, written on the answer as --boxband. a ResizeObserver
 // and not a timer or a hook on each send: it delivers after layout and before
 // paint on every frame the wrapper's height changes, a sent panel arriving or
@@ -7428,6 +7466,7 @@ function watchBand(el){
   // (sentBand in card-logic.js), so the fade rides the bubble's top edge and
   // does not jump once it stops; a band that has not changed is not written again
   const write = () => {
+    rowSnap(el);
     const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1) + waitAir(el));
     if (band === el.bandAt) return;
     el.bandAt = band;

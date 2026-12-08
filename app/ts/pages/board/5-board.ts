@@ -2347,6 +2347,34 @@ function waitAir(el: Partial<CardParts>){
   return Math.max(0, Math.round(mark + step + ink - clear));
 }
 
+// the snap's let-down is only true for the row it was read against. the cut stands
+// the clear air over the bar's line, and the bar's line moves with the typing row and
+// the tray over it, so a margin the snap wrote at rest, a few pixels short of the
+// sheet's, kept its few pixels once the row had grown or been emptied: the lines no
+// longer stood where it had been read for, and the clear air over the line was the
+// margin's and not the sheet's, as little as half a pixel, with the faint tops of the
+// next line over the line (20261207). so the snap is read again when the height the
+// reader's own part of the foot stands (the bar, the tray, what stands over them, and
+// not the sent seat, which the snap leaves out) changes: on the next frame, since the
+// observer that calls this cannot change the sizes it watches. a card scrolled down
+// is not snapped (its lines ride the scroll), and the margin it holds is no longer
+// true either, so it goes back to the sheet's. the height kept is the one the snap
+// was last asked for, so a row that changes in small steps adds up to a change; the
+// first reading, and a card still display:none, are not a change
+function rowSnap(el: CardParts){
+  const seat = el.sentwrap ? el.sentwrap.getBoundingClientRect().height : 0;
+  const own = el.pendwrap.getBoundingClientRect().height - seat;
+  const was = el.ownAt;
+  if (!was){ el.ownAt = own; return; }
+  if (Math.abs(own - was) < 0.4) return;
+  el.ownAt = own;
+  requestAnimationFrame(() => {
+    if (els[selectedId!] !== el) return;
+    if (el.replyview.scrollTop > 1) el.replyview.style.marginBottom = "";
+    else snapCard();
+  });
+}
+
 // the ramp's own top edge, written on the answer as --boxband. a ResizeObserver
 // and not a timer or a hook on each send: it delivers after layout and before
 // paint on every frame the wrapper's height changes, a sent panel arriving or
@@ -2362,6 +2390,7 @@ function watchBand(el: CardParts){
   // (sentBand in card-logic.js), so the fade rides the bubble's top edge and
   // does not jump once it stops; a band that has not changed is not written again
   const write = () => {
+    rowSnap(el);
     const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1) + waitAir(el));
     if (band === el.bandAt) return;
     el.bandAt = band;

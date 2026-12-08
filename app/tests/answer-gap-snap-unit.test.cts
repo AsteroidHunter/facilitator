@@ -14,6 +14,10 @@
 // card-tokens.css) is a measure of the face and nothing about the card moves it. The
 // stage is drawn smaller in a short window, so the screen's pixels are turned into
 // the answer's own.
+// The snap is read against the typing row the card stands with, so it is read again when
+// the foot's own height changes (rowSnap, called by watchBand's observer): a margin written
+// at rest kept its small let-down once lines were typed or the row emptied, and the clear air
+// over the line shrank to it (20261207).
 // snapCard and answerLines run out of index.html over a small fake card whose boxes
 // stand at fixed places, so every number here is exact.
 // No browser, layout engine, server or live board is involved.
@@ -294,4 +298,89 @@ test("a message waiting at the foot ends the fade as far above it as the white u
     assert.equal(air(line, true), Math.round(white(line) - CLEAR), `the white over the waiting message is not the panel's on a ${line}px line`);
   }
   assert.ok(air(LINE_LARGE, true) > air(LINE, true), "the white is a fixed number and not the panel's own");
+});
+
+// the card's foot as rowSnap reads it: the pendwrap's height with the sent seat's taken off,
+// frames queued by requestAnimationFrame and run by hand, snapCard recorded
+function foot(own: number, selected = true) {
+  const state = { own, seat: 0, scrollTop: 0, selected };
+  const queue: (() => void)[] = [], snapped: string[] = [];
+  const view = { get scrollTop() { return state.scrollTop; }, style: { marginBottom: "1.32px" } };
+  const el: Record<string, unknown> = { replyview: view,
+    pendwrap: { getBoundingClientRect: () => ({ height: state.own + state.seat }) },
+    sentwrap: { getBoundingClientRect: () => ({ height: state.seat }) } };
+  const context: Record<string, unknown> = { els: { c1: el, c2: {} }, requestAnimationFrame: (f: () => void) => queue.push(f),
+    snapCard: () => snapped.push("snap"), get selectedId() { return state.selected ? "c1" : "c2"; } };
+  vm.createContext(context);
+  vm.runInContext(fnSource("function rowSnap(el){"), context);
+  const read = () => (context.rowSnap as (el: unknown) => void)(el);
+  const frame = () => queue.splice(0).forEach(f => f());
+  return { state, view, queue, snapped, read, frame };
+}
+
+test("the snap is read again when the foot's own height changes: a row grown or emptied, a tray in or out", () => {
+  const f = foot(45);
+  f.read();
+  assert.equal(f.queue.length, 0, "the first reading of a card was taken for a change");
+  f.read();
+  assert.equal(f.queue.length, 0, "a foot that did not change asked for the snap");
+  // three lines typed: the row grows at once, and the snap runs on the next frame, not inside the observer
+  f.state.own = 95; f.read();
+  assert.equal(f.snapped.length, 0, "the snap ran inside the observer's own call");
+  f.frame();
+  assert.deepEqual(f.snapped, ["snap"], "a grown row did not read the snap again");
+  // the row emptied, and again for a tray
+  f.state.own = 45; f.read(); f.frame();
+  f.state.own = 85; f.read(); f.frame();
+  assert.equal(f.snapped.length, 3, `${f.snapped.length} snaps for three changes`);
+  assert.equal(f.view.style.marginBottom, "1.32px", "the snap's own margin was written by the row's reading");
+});
+
+test("a change under half a pixel, the sent seat and a card not shown are not a change of the row", () => {
+  const f = foot(45);
+  f.read();
+  f.state.own = 45.2; f.read(); f.frame();
+  assert.equal(f.snapped.length, 0, "a fifth of a pixel was a change");
+  // a bubble opening in the seat: the snap leaves it out, so it never asks for the snap
+  for (const seat of [0, 30, 80, 140, 80, 0]) { f.state.seat = seat; f.read(); f.frame(); }
+  assert.equal(f.snapped.length, 0, "the sent seat's height asked for the snap");
+  // a card that was display:none reads nothing: its first real height is the card as built
+  const hidden = foot(0);
+  hidden.read(); hidden.state.own = 45; hidden.read(); hidden.frame();
+  assert.equal(hidden.snapped.length, 0, "a card laid out for the first time asked for the snap");
+  // a change that crept in under half a pixel at a time still counts once it adds up: the last
+  // height read is the one compared, so the row's own animation is not lost
+  const creep = foot(45);
+  creep.read();
+  for (let k = 1; k <= 6; k++) { creep.state.own = 45 + k * 0.3; creep.read(); }
+  creep.frame();
+  assert.ok(creep.snapped.length >= 1, "a height that crept by 1.8px in steps of 0.3 never asked for the snap");
+});
+
+test("only the selected card is snapped, and a card scrolled down gives its margin back to the sheet's", () => {
+  // another card than the selected one: the snap reads the selected card only, and it is snapped
+  // when it is selected
+  const other = foot(45, false);
+  other.read(); other.state.own = 95; other.read(); other.frame();
+  assert.equal(other.snapped.length, 0, "a card that is not selected was snapped");
+  // scrolled down: not snapped, since its lines ride the scroll, and the let-down it holds was read
+  // for the row that has changed, so the margin goes back to the sheet's (the clear air)
+  const scrolled = foot(45);
+  scrolled.read(); scrolled.state.scrollTop = 120; scrolled.state.own = 95; scrolled.read(); scrolled.frame();
+  assert.equal(scrolled.snapped.length, 0, "a scrolled card was snapped");
+  assert.equal(scrolled.view.style.marginBottom, "", "a scrolled card kept the let-down read for another row");
+  // at the top the margin is the snap's to write, and is not cleared here
+  const top = foot(45);
+  top.read(); top.state.own = 95; top.read(); top.frame();
+  assert.equal(top.view.style.marginBottom, "1.32px");
+});
+
+test("the observer that writes the band reads the foot first, and the row's change reaches the snap through it", () => {
+  const watch = fnSource("function watchBand(el){");
+  assert.match(watch, /const write = \(\) => \{\s+rowSnap\(el\);/, "watchBand's write does not read the row's height");
+  assert.match(watch, /ro\.observe\(el\.pendwrap\)/, "the foot is not observed");
+  // the snap's let-down and the row's reading are the snap's own: a re-read of an answer the snap let
+  // down at rest gives that let-down again at the same row, and the sheet's air where no line fits
+  const rest = card(25, LINE, null, 1, 0, tops(CUT + 0.3 - LINE + lead(LINE) - 2 - 0, LINE).filter(t => t >= VIEW.top));
+  assert.ok(parseFloat(rest.view.style.marginBottom) < CLEAR, "the case is not a card the snap lets down at rest");
 });

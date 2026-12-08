@@ -56,6 +56,16 @@ test("the card's sheet has no padding under the typing row, on the board and in 
   }
 });
 
+test("the answer's scroller leaves its last 3px unpainted, on the board and in the onboarding", () => {
+  // the scroller runs down to the card's foot, under the bar, and a stage drawn smaller than its
+  // design puts that foot between two device rows: the answer's last row, rounded out to a whole
+  // row, showed through the bar's white as a hairline of letters at the card's edge. what is
+  // under the bar and the ramp's end shows nothing, so the last pixels are not drawn (20261207)
+  for (const page of [BOARD, OB]) {
+    assert.match(page, /body\.focus \.box\.sel \.replyview\{[^}]*clip-path:inset\(0 0 3px 0\);/);
+  }
+});
+
 test("a ticket is one line with an ellipsis, with no agent name slot", () => {
   assert.match(OB, /\.ttl\{[^}]*white-space:nowrap; overflow:hidden; text-overflow:ellipsis/);
   assert.doesNotMatch(OB, /teng|-webkit-line-clamp/);
