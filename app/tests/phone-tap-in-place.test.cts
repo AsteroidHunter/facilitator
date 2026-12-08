@@ -250,11 +250,12 @@ async function downScreenScript() {
   return html.slice(start, html.indexOf("</script>", start));
 }
 // the screen as the browser has it: it stands at an address (location), has the entry's state (history.state,
-// which the spare page keeps its mark in), and moves its address with replaceState
+// where the page marks its own entry, { phonePage: "board" }: every update reload and the spare page write it,
+// and a reload keeps it), and moves its address with replaceState
 function runDownScreen(script: string, pageScript: boolean, search = "") {
   const listeners: ((event: object) => void)[] = [];
   const addresses: unknown[][] = [];
-  const state = { spare: "board" };
+  const state = { phonePage: "board" };
   const context: Record<string, unknown> = {
     URLSearchParams,
     location: { search },
@@ -283,9 +284,12 @@ test("the white screen takes a tap's card by standing at the card's address", as
   const screen = runDownScreen(await downScreenScript(), false);
   assert.equal(screen.listeners.length, 1);
   assert.deepEqual(screen.hand({ box: "m101", tap: "0a1b2c3d" }), [true]);
-  // the entry keeps the state it has (the spare page's mark lives in it)
-  assert.deepEqual(screen.addresses, [[screen.state, "", "/m?box=m101"]]);
-  assert.equal(screen.addresses[0][0], screen.state);
+  // the entry's state is dropped: the page's mark ({ phonePage }) on it would make the app the screen reloads
+  // into read the card's address as one it has already seen (addressSeen), and open on its last card, so the
+  // tapped card would be lost. the spare page writes the mark again on the next touch
+  assert.deepEqual(screen.state, { phonePage: "board" }, "the entry carries the page's real mark");
+  assert.deepEqual(screen.addresses, [[null, "", "/m?box=m101"]]);
+  assert.equal(screen.addresses[0][0], null);
   // a message with no card, or no port, is not one
   assert.deepEqual(screen.hand({ kind: "diagnostic" }), []);
   assert.equal(screen.addresses.length, 1);

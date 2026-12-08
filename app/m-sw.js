@@ -232,13 +232,15 @@ ${pageReload}
   // it. under a page whose own script runs, that script takes it. the worker keeps listing the
   // screen at the address it was opened with, so the reload the screen makes at the card it has
   // taken is handed the card again: the screen says no to the card it already stands at, and that
-  // reload loads
+  // reload loads. the entry's state is written as null: the page marks its own entry (history.state.phonePage,
+  // by every update reload and by its spare page) and a reload keeps the mark, so the app the screen reloads
+  // into would read the card's address as one it has already seen (addressSeen) and open on its last card
   if (typeof tapArrived !== "function" && navigator.serviceWorker)
     navigator.serviceWorker.addEventListener("message", e => {
       const box = e.data && e.data.box, port = e.ports && e.ports[0];
       if (typeof box !== "string" || !port) return;
       if (new URLSearchParams(location.search).get("box") === box) { port.postMessage(false); return; }
-      try { history.replaceState(history.state, "", "/m?box=" + encodeURIComponent(box)); port.postMessage(true); }
+      try { history.replaceState(null, "", "/m?box=" + encodeURIComponent(box)); port.postMessage(true); }
       catch (error) { port.postMessage(false); }
     });
 </script>`;
