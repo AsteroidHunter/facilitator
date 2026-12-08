@@ -92,7 +92,7 @@ async function worker(pages: FakePage[]) {
     await Promise.all(extended);
     return response;
   };
-  return { navigate, loaded, told };
+  return { navigate, loaded, told, context: context as typeof context & { downPage?: () => Response } };
 }
 
 const BOARD = "https://board.test/m";
@@ -181,8 +181,8 @@ test("a page that is not the phone's board is not handed the card", async () => 
   assert.deepEqual([other.handed, outside.handed], [[], []]);
 });
 
-test("a page that declines, says nothing or cannot be written to leaves the navigation to load", async () => {
-  for (const answer of ["decline", "silent", "throw"] as const) {
+test("a page that declines or cannot be written to leaves the navigation to load", async () => {
+  for (const answer of ["decline", "throw"] as const) {
     const open = page(BOARD, answer);
     const harness = await worker([open]);
     const response = await harness.navigate("/m?box=m101");
@@ -190,6 +190,92 @@ test("a page that declines, says nothing or cannot be written to leaves the navi
     assert.deepEqual(harness.loaded, ["/m?box=m101"], answer);
     assert.equal(open.handed.length, 1, answer);
   }
+});
+
+// a page iOS has asleep, or one still loading, may not answer within the worker's 4 s. loading the
+// address then put that page behind the new one for good, and the phone's own back swipe took the left
+// edge from the card list (Dec 8). the page holds the card it was told and takes it when it runs
+test("a page that says nothing in time holds the card, and the navigation stays where it is", async () => {
+  const open = page(BOARD, "silent");
+  const harness = await worker([open]);
+  const response = await harness.navigate("/m?box=m101");
+  assert.equal(response?.status, 204);
+  assert.deepEqual(harness.loaded, []);
+  assert.equal(open.handed.length, 1);
+  assert.deepEqual([open.handed[0].message.box, open.handed[0].port], ["m101", true]);
+});
+
+test("a page that says nothing and one that declines: the card stays with the silent one, nothing loads", async () => {
+  for (const order of [["silent", "decline"], ["decline", "silent"]] as const) {
+    const first = page(BOARD, order[0], { visible: true, focused: true });
+    const second = page(BOARD, order[1], { visible: false });
+    const harness = await worker([second, first]);
+    const response = await harness.navigate("/m?box=m7");
+    assert.equal(response?.status, 204, order.join(" "));
+    assert.deepEqual(harness.loaded, [], order.join(" "));
+    assert.deepEqual([first.handed.length, second.handed.length], [1, 1], order.join(" "));
+  }
+});
+
+test("a page that says nothing is followed by one that takes the card: it is handed once more, and taken", async () => {
+  const front = page(BOARD, "silent", { visible: true, focused: true });
+  const behind = page(BOARD, "take", { visible: false });
+  const harness = await worker([behind, front]);
+  const response = await harness.navigate("/m?box=m7");
+  assert.equal(response?.status, 204);
+  assert.deepEqual([front.handed.length, behind.handed.length], [1, 1]);
+});
+
+test("a navigation held for a page that said nothing is told as a message", async () => {
+  const open = page(BOARD, "silent");
+  const harness = await worker([open]);
+  await harness.navigate("/m?box=m101");
+  await new Promise(resolve => setTimeout(resolve, 50));
+  const lines = harness.told.filter(line => line.kind === "notifytap");
+  assert.equal(lines.length, 1);
+  assert.deepEqual([lines[0].route, lines[0].windows], ["message", 1]);
+});
+
+// the white screen the worker shows while the board cannot be reached stands for the page, and has no
+// card list to take a card into: it takes the card by standing at its address, so the reload it makes
+// once the board answers opens on that card. the script is the one the screen is served with
+async function downScreenScript() {
+  const { context } = await worker([]);
+  const html = await context.downPage!().text();
+  const start = html.indexOf("  // a card from a notification's tap");
+  assert.ok(start > 0, "the white screen takes a tap's card");
+  return html.slice(start, html.indexOf("</script>", start));
+}
+function runDownScreen(script: string, pageScript: boolean) {
+  const listeners: ((event: object) => void)[] = [];
+  const addresses: unknown[][] = [];
+  const context: Record<string, unknown> = {
+    navigator: { serviceWorker: { addEventListener: (type: string, fn: (event: object) => void) => { if (type === "message") listeners.push(fn); } } },
+    history: { replaceState: (...args: unknown[]) => { addresses.push(args); } },
+  };
+  if (pageScript) context.tapArrived = () => {};
+  vm.runInNewContext(script, context);
+  const hand = (data: unknown) => {
+    const said: unknown[] = [];
+    for (const fn of listeners) fn({ data, ports: [{ postMessage: (value: unknown) => said.push(value) }] });
+    return said;
+  };
+  return { listeners, addresses, hand };
+}
+
+test("the white screen takes a tap's card by standing at the card's address", async () => {
+  const screen = runDownScreen(await downScreenScript(), false);
+  assert.equal(screen.listeners.length, 1);
+  assert.deepEqual(screen.hand({ box: "m101", tap: "0a1b2c3d" }), [true]);
+  assert.deepEqual(screen.addresses, [[null, "", "/m?box=m101"]]);
+  // a message with no card, or no port, is not one
+  assert.deepEqual(screen.hand({ kind: "diagnostic" }), []);
+  assert.equal(screen.addresses.length, 1);
+});
+
+test("the white screen over a page whose own script runs leaves the card to that script", async () => {
+  const screen = runDownScreen(await downScreenScript(), true);
+  assert.equal(screen.listeners.length, 0);
 });
 
 test("of several pages the one in front and in focus is asked first, and the first to take the card ends it", async () => {
