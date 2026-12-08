@@ -6604,10 +6604,12 @@ SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 class Spinner:
     """One line, a frame and a label, redrawn in place until stop, which clears
     the whole line. Only on a terminal: elsewhere it prints the plain line once, so
-    a pipe or a log still shows the download starting."""
+    a pipe or a log still shows the download starting. relabel puts other words
+    on the line for the next frame: a download's count as it comes."""
 
     def __init__(self, label):
         self.label = label
+        self.first = label
         self.live = sys.stdout.isatty()
         self.done = threading.Event()
         self.thread = None
@@ -6619,6 +6621,9 @@ class Spinner:
             self.thread.start()
         else:
             print(self.label, flush=True)
+
+    def relabel(self, label):
+        self.label = label
 
     def draw(self, n):
         sys.stdout.write("\r\033[2K" + SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label)
@@ -6646,7 +6651,10 @@ def cmd_agents(args):
     word while it does not). It
     runs the operator's own `agents` command for data/operator and shows what it
     says as it comes: its lines that a copy is ready get the installer's tick, a
-    line that starts with the warning sign is shown as a stop on standard error.
+    line that starts with the warning sign is shown as a stop on standard error. While
+    a copy downloads, the operator sends, on a terminal, a line of its own for each
+    new count ("Downloading Facilitator's copy of X: 45 of 188 MB"), each of which
+    takes the place of the words beside the spinner.
     Exits 0 when every chosen copy is ready and signed in, 3 when an agent
     answered y is not signed in (the operator's own status for that, after the
     copies are downloaded: in Terminal with its words as a stop, in the app's
@@ -6663,6 +6671,10 @@ def cmd_agents(args):
     OPERATOR_FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(OPERATOR_FOLDER, 0o700)
     env = {**os.environ, "PATH": os.environ.get("PATH", "")}
+    if sys.stdout.isatty():
+        # the operator tells how much of a copy has come down, a line of its own for each new count, which the
+        # spinner's line shows in place of the one before; a pipe or a log has no line drawn again, so it is not asked
+        env["FACILITATOR_DOWNLOAD_LINES"] = "1"
     try:
         child = subprocess.Popen([server_python(), "-B", str(OPERATOR_PROGRAM), "agents", *words,
                                   "--folder", str(OPERATOR_FOLDER)],
@@ -6674,6 +6686,10 @@ def cmd_agents(args):
     try:
         for line in child.stdout:
             line = line.rstrip("\n")
+            if spinner is not None and line.startswith(spinner.first + ": "):
+                # the count of the download that is going on: it takes the place of the line
+                spinner.relabel(line)
+                continue
             if spinner is not None:
                 spinner.stop()
                 spinner = None

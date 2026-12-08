@@ -1115,21 +1115,100 @@ def unsigned(answers, folder):
     return lines
 
 
+MEGABYTE = 1000000          # the bytes a megabyte is in the count of a download
+DOWNLOAD_LINES = "FACILITATOR_DOWNLOAD_LINES"   # "1": setup's installer reads the count's lines and draws them itself
+
+
+class Count:
+    """How much of a copy has come down, in the words of its "Downloading X" line:
+    "Downloading X: 45 of 188 MB", or "Downloading X: 45 MB so far" when the size to
+    come is not known. Whole megabytes, shown again only when they change. A terminal
+    (way "place") has the line drawn again in place, a carriage return and the line
+    erased; setup's installer (way "lines", DOWNLOAD_LINES) is sent each as a line of
+    its own, which it shows in place of the one before."""
+
+    def __init__(self, words, total, way):
+        self.words = words
+        self.way = way
+        self.size = total
+        self.total = None if total is None else max(1, (total + MEGABYTE // 2) // MEGABYTE)
+        self.shown = None
+
+    def text(self, done):
+        brought = done // MEGABYTE
+        if self.total is None:
+            return "%s: %d MB so far" % (self.words, brought)
+        if done >= self.size:
+            brought = self.total        # all of it is as many megabytes as it is said to be
+        return "%s: %d of %d MB" % (self.words, min(brought, self.total), self.total)
+
+    def moved(self, done):
+        """The bytes brought so far, as fetch.install_pin tells them. What cannot be shown (the
+        reader has gone) never stops the download."""
+        text = self.text(done)
+        if text == self.shown:
+            return
+        self.shown = text
+        try:
+            if self.way == "place":
+                sys.stdout.write("\r\x1b[2K" + text)
+            else:
+                sys.stdout.write(text + "\n")
+            sys.stdout.flush()
+        except (OSError, ValueError):
+            pass
+
+
+def count_way():
+    """How a download's count is shown here: "place" on a terminal, "lines" for setup's installer,
+    which asks for them (DOWNLOAD_LINES), and None for anything else, where a download is
+    its two lines as before."""
+    try:
+        if sys.stdout.isatty():
+            return "place"
+    except (AttributeError, ValueError):
+        pass
+    return "lines" if os.environ.get(DOWNLOAD_LINES) == "1" else None
+
+
 def download_copy(name, entry, folder):
     """Facilitator's own copy of one agent, downloaded into the operator folder, in the words
     setup and Settings show: "X is ready." alone when the copy is there already, else
-    "Downloading X" and then "X is ready.". Returns 0, or 1 after printing the reason of a
+    "Downloading X" and then "X is ready.". Where the count of the download is shown
+    (count_way) the line says how much has come down while it does, and is the plain
+    "Downloading X" again once it has ended. Returns 0, or 1 after printing the reason of a
     download that failed, its first line after a warning sign and the rest indented."""
     import agents
     label = agents.copy_of(entry["label"])
     if agents.installed(name, entry, folder=folder) is not None:
         print("%s is ready." % label)
         return 0
-    print("Downloading %s" % label)
+    words = "Downloading %s" % label
+    way = count_way()
+    if way == "place":
+        sys.stdout.write(words)     # the line stays open, for the count to draw again
+    else:
+        print(words)
     sys.stdout.flush()
+    refused = None
     try:
-        agents.install(name, entry, folder)
-    except agents.AgentUnavailable as refused:
+        if way is None:
+            agents.install(name, entry, folder)
+        else:
+            try:
+                total = agents.download_size(entry)
+            except Exception:
+                total = None
+            count = Count(words, total, way)
+            count.moved(0)
+            agents.install(name, entry, folder, progress=count.moved)
+    except agents.AgentUnavailable as problem:
+        refused = problem
+    finally:
+        if way == "place":
+            sys.stdout.write("\r\x1b[2K" + words + "\n")
+            sys.stdout.flush()
+    if refused is not None:
         first, *rest = str(refused).splitlines() or [""]
         print("\N{WARNING SIGN} " + first)
         for line in rest:
@@ -1267,7 +1346,9 @@ def sign_in_command(words):
 
     --download NAME: downloads Facilitator's copy of that agent, used or not, as setup does,
       printing "Downloading Facilitator's copy of X" and "Facilitator's copy of X is ready.";
-      a failure prints its reason after a warning sign and exits 1."""
+      on a terminal (the box in Settings) the first line says how much has come down while
+      it does, "Downloading Facilitator's copy of X: 45 of 188 MB", or "45 MB so far" when
+      the size is not known (Count); a failure prints its reason after a warning sign and exits 1."""
     import acp
     import agents
     usage = "usage: agent_operator.py sign-in --folder DIR [--without claude|codex]"

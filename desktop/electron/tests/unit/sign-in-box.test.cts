@@ -185,3 +185,131 @@ test("the module is a plain script: it sets window.FacilitatorSignInBox and noth
   assert.deepEqual(Object.keys(b.window.FacilitatorSignInBox).sort(),
                    ["SYSTEM_MONO", "THEME", "addressLinks", "focusRing", "makeBox", "marked", "signInBox", "wrapper"]);
 });
+
+// the word wrapper on its own, with a small screen to read what its output draws: letters wrap at the width, \r goes to the row's
+// start, \n down a row, and the escape sequences the installer uses (up, erase the row, erase from here down) do what they say
+function screenOf(text: string, cols: number) {
+  const rows: string[][] = [[]];
+  let y = 0, x = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\x1b") {
+      const csi = /^\x1b\[([0-9;?]*)([A-Za-z])/.exec(text.slice(i));
+      assert.ok(csi, "an escape sequence this screen does not know: " + JSON.stringify(text.slice(i, i + 8)));
+      i += csi[0].length - 1;
+      const n = Number(csi[1]) || 1;
+      if (csi[2] === "A") y = Math.max(0, y - n);
+      else if (csi[2] === "K" && csi[1] === "2") rows[y] = [];
+      else if (csi[2] === "K") rows[y] = rows[y].slice(0, x);
+      else if (csi[2] === "J") { rows[y] = rows[y].slice(0, x); rows.length = y + 1; }
+      continue;
+    }
+    if (c === "\r") { x = 0; continue; }
+    if (c === "\n") { y += 1; rows[y] ||= []; continue; }
+    if (x >= cols) { y += 1; x = 0; rows[y] ||= []; }
+    rows[y][x++] = c;
+  }
+  return rows.map(row => Array.from(row, ch => ch ?? " ").join("").trimEnd());
+}
+
+function wrapperOf(cols: number) {
+  const b = fakeBox();
+  b.window.setTimeout = setTimeout;      // the wrapper lets its last word out after a moment
+  const out: string[] = [];
+  const sent: string[] = [];
+  const wrap = b.window.FacilitatorSignInBox.wrapper(() => cols, (text: string) => out.push(text));
+  return { feed(text: string) { sent.push(text); wrap.write(text); }, sent: () => sent.join(""), text: () => out.join(""),
+           screen: () => screenOf(out.join(""), cols) };
+}
+
+const MOMENT = () => new Promise<void>(done => setTimeout(done, 60));
+const FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+const DOWNLOADING = "Downloading Facilitator's copy of Claude Code";
+const AGAIN = "\r\x1b[2K";
+const frameOf = (n: number, words: string) => AGAIN + FRAMES[n % FRAMES.length] + " " + words;
+const READY = "\u2713 Facilitator's copy of Claude Code is ready.";
+const PYTHON = "\u2713 Python 3.14 is inside the app.";
+
+// the installer's download line as setup draws it: the spinner's frame and the words again every moment, each with the next count
+async function download(w: ReturnType<typeof wrapperOf>, words: string[]) {
+  w.feed(PYTHON + "\r\n");
+  for (const [n, line] of words.entries()) {
+    w.feed(frameOf(n, line));
+    await MOMENT();
+  }
+}
+const counted = (counts: string[]) => counts.map(count => `${DOWNLOADING}: ${count}`);
+
+test("a download line that wraps onto a second row is drawn again where it began: one line on the screen, never a stack of them", async () => {
+  const w = wrapperOf(47);
+  await download(w, counted(["0 of 188 MB", "1 of 188 MB", "2 of 188 MB", "44 of 188 MB", "45 of 188 MB", "45 of 188 MB"]));
+  assert.deepEqual(w.screen(), [PYTHON, "\u2834 Downloading Facilitator's copy of Claude", "Code: 45 of 188 MB"]);
+  // the line ends: its erase clears both rows, and the tick line stands where the line began
+  w.feed(AGAIN);
+  w.feed(READY + "\r\n");
+  await MOMENT();
+  assert.deepEqual(w.screen(), [PYTHON, READY, ""]);
+});
+
+test("a count that grows to more digits leaves one line too", async () => {
+  const w = wrapperOf(47);
+  await download(w, counted(["9 of 188 MB", "10 of 188 MB", "99 of 188 MB", "100 of 188 MB", "188 of 188 MB"]));
+  assert.deepEqual(w.screen(), [PYTHON, "\u283c Downloading Facilitator's copy of Claude", "Code: 188 of 188 MB"]);
+});
+
+test("a download line that fits its row is drawn again as it always was: no cursor movement is added", async () => {
+  const w = wrapperOf(80);
+  await download(w, counted(["0 of 188 MB", "1 of 188 MB", "45 of 188 MB"]));
+  assert.doesNotMatch(w.text(), /\x1b\[\d*[AJ]/);
+  assert.deepEqual(w.screen(), [PYTHON, `\u2839 ${DOWNLOADING}: 45 of 188 MB`]);
+  w.feed(AGAIN);
+  w.feed(READY + "\r\n");
+  await MOMENT();
+  assert.deepEqual(w.screen(), [PYTHON, READY, ""]);
+});
+
+test("the plain line and the line with a count take each other's place, whichever is wider than its row", async () => {
+  const w = wrapperOf(47);
+  await download(w, [DOWNLOADING, ...counted(["0 of 188 MB"]), DOWNLOADING, ...counted(["1 of 188 MB"]), DOWNLOADING]);
+  assert.deepEqual(w.screen(), [PYTHON, `\u283c ${DOWNLOADING}`]);
+  w.feed(frameOf(6, DOWNLOADING + ": 2 of 188 MB"));
+  await MOMENT();
+  assert.deepEqual(w.screen(), [PYTHON, "\u2826 Downloading Facilitator's copy of Claude", "Code: 2 of 188 MB"]);
+});
+
+test("a wrapped line that ends with a line end is not pulled up by the carriage return before it", async () => {
+  const w = wrapperOf(30);
+  w.feed("Facilitator works with a paid Claude plan or a ChatGPT plan.\r\nnext line\r\n");
+  await MOMENT();
+  assert.doesNotMatch(w.text(), /\x1b\[\d*A/);
+  assert.deepEqual(w.screen(), ["Facilitator works with a paid", "Claude plan or a ChatGPT plan.", "next line", ""]);
+});
+
+test("the installer's output drawn again at another width, as the page does once it has ended, is one line there too", async () => {
+  const wide = wrapperOf(47);
+  await download(wide, counted(["0 of 188 MB", "1 of 188 MB", "45 of 188 MB"]));
+  wide.feed(AGAIN);
+  wide.feed(READY + "\r\n");
+  await MOMENT();
+  for (const cols of [30, 47, 64]) {
+    // the two lines that stay are what they are at that width when no line was ever drawn again
+    const plain = wrapperOf(cols);
+    plain.feed(PYTHON + "\r\n" + READY + "\r\n");
+    const again = wrapperOf(cols);
+    again.feed(wide.sent());
+    await MOMENT();
+    assert.deepEqual(again.screen(), plain.screen(), `at ${cols} cells`);
+    assert.equal(again.screen().filter(row => row.includes("Downloading")).length, 0, `at ${cols} cells`);
+  }
+  // and the line itself, not yet ended, stands once at each width
+  const going = wrapperOf(47);
+  await download(going, counted(["0 of 188 MB", "45 of 188 MB"]));
+  for (const cols of [30, 36, 64]) {
+    const plain = wrapperOf(cols);
+    plain.feed(PYTHON + "\r\n\u2819 " + DOWNLOADING + ": 45 of 188 MB");
+    const again = wrapperOf(cols);
+    again.feed(going.sent());
+    await MOMENT();
+    assert.deepEqual(again.screen(), plain.screen(), `at ${cols} cells`);
+  }
+});

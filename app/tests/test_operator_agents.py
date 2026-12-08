@@ -181,6 +181,7 @@ class Scratch(unittest.TestCase):
         agents._signed_in.clear()
         self.addCleanup(agents._signed_in.clear)
         self.calls, self.overlap, self.control = [], False, {}
+        self.asked_for_counts = []      # for each fake download, whether the caller asked to be told the bytes
         patch = mock.patch.object(agents.fetch, "install_pin", side_effect=self.fake_install)
         patch.start()
         self.addCleanup(patch.stop)
@@ -202,10 +203,11 @@ class Scratch(unittest.TestCase):
     def install_calls(self):
         return self.calls
 
-    def fake_install(self, source, target, machine=None, registry=None, stall=60):
-        """fetch.install_pin as the test's control says."""
+    def fake_install(self, source, target, machine=None, registry=None, stall=60, progress=None):
+        """fetch.install_pin as the test's control says; "bytes" are the counts it tells progress, when asked to."""
         control = self.control
         target = Path(target)
+        self.asked_for_counts.append(progress is not None)
         overlap = not FAKE_FETCH_BUSY.acquire(False)
         if overlap:
             self.overlap = True
@@ -217,6 +219,9 @@ class Scratch(unittest.TestCase):
                 time.sleep(control.get("sleep", 0))
             finally:
                 FAKE_FETCH_BUSY.release()
+        for brought in control.get("bytes", []):
+            if progress is not None:
+                progress(brought)
         if control.get("fail"):
             raise agents.fetch.FetchError(control["fail"] if isinstance(control["fail"], str)
                                           else "@fake/acp could not be downloaded (the server said 404)")
@@ -1068,6 +1073,134 @@ class Command(Scratch):
             self.assertEqual((code, lines[:1]), (2, ["usage: agent_operator.py agents --claude y|n --codex y|n "
                                                     "--folder DIR"]), words)
         self.assertEqual(self.install_calls(), [])
+
+
+class Terminal(io.StringIO):
+    """A standard output that says it is a terminal."""
+
+    def isatty(self):
+        return True
+
+
+class Gone(io.StringIO):
+    """A standard output whose reader has gone."""
+
+    def write(self, text):
+        raise BrokenPipeError(32, "Broken pipe")
+
+
+class DownloadCount(Scratch):
+    """The count under a copy's "Downloading X" line (agent_operator.download_copy): how many megabytes
+    have come down, in the words "45 of 188 MB" and, with no size, "45 MB so far". A terminal has the
+    line drawn again in place; setup's installer, which asks for it, is sent a line for each new count;
+    anything else gets the two lines it always got and is never asked for a size or a count."""
+
+    WORDS = "Downloading Facilitator's copy of Claude Code"
+
+    def setUp(self):
+        super().setUp()
+        self.install_control()
+        self.entry = {"node": 22, "package": str(self.package), "program": PROGRAM, "label": "Claude Code"}
+        self.size = mock.patch.object(agents, "download_size", return_value=188300000)
+        self.sized = self.size.start()
+        self.addCleanup(self.size.stop)
+
+    def download(self, out, lines=False):
+        """download_copy with out as its standard output, and setup's installer asking for lines or not."""
+        with mock.patch.dict(os.environ):
+            os.environ.pop("FACILITATOR_DOWNLOAD_LINES", None)
+            if lines:
+                os.environ["FACILITATOR_DOWNLOAD_LINES"] = "1"
+            with contextlib.redirect_stdout(out):
+                return agent_operator.download_copy("claude", self.entry, self.operator)
+
+    def test_a_terminal_has_the_line_drawn_again_in_place_for_each_new_megabyte_and_the_plain_line_after(self):
+        self.install_control(bytes=[1000, 999999, 1000000, 45000000, 45500000, 188300000])
+        out = Terminal()
+        self.assertEqual(self.download(out), 0)
+        redraw = "\r\x1b[2K" + self.WORDS
+        self.assertEqual(out.getvalue(), self.WORDS + redraw + ": 0 of 188 MB" + redraw + ": 1 of 188 MB"
+                         + redraw + ": 45 of 188 MB" + redraw + ": 188 of 188 MB" + redraw + "\n"
+                         + "Facilitator's copy of Claude Code is ready.\n")
+        self.assertEqual(self.asked_for_counts, [True])
+
+    def test_with_no_size_it_says_so_far(self):
+        self.sized.return_value = None
+        self.install_control(bytes=[2500000, 45999999])
+        out = Terminal()
+        self.assertEqual(self.download(out), 0)
+        redraw = "\r\x1b[2K" + self.WORDS
+        self.assertEqual(out.getvalue(), self.WORDS + redraw + ": 0 MB so far" + redraw + ": 2 MB so far"
+                         + redraw + ": 45 MB so far" + redraw + "\n" + "Facilitator's copy of Claude Code is ready.\n")
+
+    def test_a_size_that_cannot_be_looked_up_is_no_size_and_never_stops_the_download(self):
+        self.sized.side_effect = OSError("no network")
+        self.install_control(bytes=[3000000])
+        out = Terminal()
+        self.assertEqual(self.download(out), 0)
+        self.assertIn(self.WORDS + ": 3 MB so far", out.getvalue())
+        self.assertTrue(self.programs_exist())
+
+    def programs_exist(self):
+        return any((self.operator / "agents" / "claude").glob("*/" + PROGRAM))
+
+    def test_setups_installer_is_sent_a_line_for_each_new_count_and_no_escape_codes(self):
+        self.install_control(bytes=[1000000, 1500000, 2000000])
+        out = io.StringIO()
+        self.assertEqual(self.download(out, lines=True), 0)
+        self.assertEqual(out.getvalue().splitlines(), [self.WORDS, self.WORDS + ": 0 of 188 MB", self.WORDS + ": 1 of 188 MB",
+                                                       self.WORDS + ": 2 of 188 MB", "Facilitator's copy of Claude Code is ready."])
+        self.assertNotIn("\x1b", out.getvalue())
+        self.assertNotIn("\r", out.getvalue())
+
+    def test_anywhere_else_it_is_the_two_lines_it_always_was_with_no_size_asked_for_and_no_count(self):
+        self.install_control(bytes=[1000000, 50000000])
+        out = io.StringIO()
+        self.assertEqual(self.download(out), 0)
+        self.assertEqual(out.getvalue(), self.WORDS + "\nFacilitator's copy of Claude Code is ready.\n")
+        self.sized.assert_not_called()
+        self.assertEqual(self.asked_for_counts, [False])
+
+    def test_a_download_that_fails_leaves_the_plain_line_and_then_the_reason(self):
+        self.install_control(bytes=[5000000], fail=True)
+        out = Terminal()
+        self.assertEqual(self.download(out), 1)
+        redraw = "\r\x1b[2K" + self.WORDS
+        self.assertEqual(out.getvalue(), self.WORDS + redraw + ": 0 of 188 MB" + redraw + ": 5 of 188 MB" + redraw + "\n"
+                         + "\N{WARNING SIGN} Facilitator's copy of Claude Code could not be downloaded: "
+                         "@fake/acp could not be downloaded (the server said 404).\n")
+
+    def test_an_interrupted_download_still_ends_the_line(self):
+        out = Terminal()
+        with mock.patch.object(agents, "install", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.download(out)
+        self.assertTrue(out.getvalue().endswith("\r\x1b[2K" + self.WORDS + "\n"), repr(out.getvalue()))
+
+    def test_a_copy_that_is_there_already_is_ready_with_no_count(self):
+        self.install_control()
+        self.download(io.StringIO())
+        out = Terminal()
+        self.assertEqual(self.download(out), 0)
+        self.assertEqual(out.getvalue(), "Facilitator's copy of Claude Code is ready.\n")
+
+    def test_the_words_are_whole_megabytes_with_a_size_never_below_one_and_a_count_never_past_it(self):
+        count = agent_operator.Count(self.WORDS, 3000, "lines")
+        self.assertEqual(count.text(0), self.WORDS + ": 0 of 1 MB")
+        self.assertEqual(count.text(3000), self.WORDS + ": 1 of 1 MB")
+        count = agent_operator.Count(self.WORDS, 187600000, "lines")
+        self.assertEqual(count.text(187599999), self.WORDS + ": 187 of 188 MB")
+        self.assertEqual(count.text(187600000), self.WORDS + ": 188 of 188 MB")
+        self.assertEqual(count.text(250000000), self.WORDS + ": 188 of 188 MB")
+        count = agent_operator.Count(self.WORDS, 187400000, "lines")
+        self.assertEqual(count.text(187400000), self.WORDS + ": 187 of 187 MB")
+
+    def test_a_reader_that_has_gone_never_stops_the_download(self):
+        count = agent_operator.Count(self.WORDS, 188000000, "lines")
+        with contextlib.redirect_stdout(Gone()):
+            count.moved(1000000)
+            count.moved(2000000)
+        self.assertEqual(count.shown, self.WORDS + ": 2 of 188 MB")
 
 
 class SignInCommand(Scratch):
