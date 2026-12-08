@@ -408,7 +408,7 @@ function phone(kept: any[] = [], macHost = false) {
     between(LOGIC, "// ---- a card made before the board has it", "// The card on screen stands raised"), ctx);
   // the page's pick memory, which stepPickSet and stepPickClear (card-logic.js) keep and paint from
   vm.runInContext(between(LOGIC, "const stepPicks = new Map", "const stepAnswerPage"), ctx);
-  vm.runInContext(block(PHONE, "function sentOf(") + block(PHONE, "function opBadge(") +
+  vm.runInContext(block(PHONE, "function sentOf(") + block(PHONE, "function opPlace(") + block(LOGIC, "function sentFromQuery(") + block(PHONE, "function opBadge(") +
     between(PHONE, "function resendOp(", "// a new answer that waited") + block(PHONE, "function takeBack(") +
     between(PHONE, "function phonePick(", "Object.assign(stepAnswerPage"), ctx);
   vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making"), ctx);
@@ -543,7 +543,9 @@ function rule(selector: string): Record<string, string> | null {
   }
   return null;
 }
-const added = SHEET.slice(SHEET.indexOf(".blk .mk.stop"));
+// the block's rules end where the new-project veil's (.pv) begin: the sheet carries other rules after them
+const addedFrom = SHEET.indexOf(".blk .mk.stop");
+const added = SHEET.slice(addedFrom, SHEET.indexOf("\n.pv{", addedFrom));
 
 test("the box and the buttons have the saved settings: radius 12, padding 14, a white box with a hairline, two buttons side by side or stacked", () => {
   const blk = rule(".blk")!;

@@ -225,6 +225,8 @@ interface InputTrail {
   frameKey(kind: string, mods?: string): void;
   send(via: string, from: Element | null | undefined, to: Element | null, refused?: boolean): void;
   back(state: string, from: Element | null, ms: number, kb?: boolean): void;
+  media(entry: Record<string, unknown>): void;
+  on(): boolean;
 }
 type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrail[M]>) => ReturnType<InputTrail[M]> | undefined };
 // one entry the trail holds, as it is made (time is set when it is added), then held;
@@ -232,7 +234,14 @@ type InputTrailMoves = { [M in keyof InputTrail]: (...what: Parameters<InputTrai
 interface TrailInput {
   e: string; k?: string; to?: string; from?: string; m?: string; n?: number; ms?: number; s?: string; why?: string;
   h?: [number, number][]; time?: number; until?: number;
-  by?: string; fn?: string; vis?: number; win?: number; on?: number; sh?: number; cd?: string; sm?: number; rm?: number; tm?: number; via?: string; md?: number; kb?: number;
+  // a reply box blur (card-report.js, inputTrail's blur) and a send or hand-back: the page's own readings
+  by?: string; fn?: string; vis?: number; win?: number; sh?: number; cd?: string; sm?: number; rm?: number; tm?: number; via?: string; md?: number; kb?: number;
+  // a media entry (card-report.js, inputTrail's media): what it is and its fixed fields
+  w?: string; id?: number; t?: string; b?: number; d?: number; how?: string; code?: number; drew?: boolean;
+  rs?: number; p?: boolean; ok?: boolean; kept?: boolean; poster?: boolean; open?: boolean; sec?: string;
+  os?: string; saf?: string; app?: boolean;
+  // on: a reply box blur says 0 or 1 (the box is still on the page); a media entry says true or false
+  on?: number | boolean;
 }
 type TrailEntry = TrailInput & { time: number };
 // a return to the app (card-report.js, inputTrail's appreturn): an element as its tag, id

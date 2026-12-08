@@ -149,6 +149,6 @@ test("the Mac board never opens the sample, and one whose saved project was the 
   assert.equal(own.c.validateActiveProject(board()), false);
   assert.deepEqual(own.refused, ['Project "facilitator-sample" is not available.']);
   // a project chosen and a search hit both go through setTab, which takes only a valid project
-  assert.match(between(MAC, "function setTab(project){", "// the board being left"), /if \(!projectReady \|\| !validActiveProjectIds\.has\(project\)\) return;/);
+  assert.match(between(MAC, "function setTab(project){", "\n}\n"), /if \(!projectReady \|\| !validActiveProjectIds\.has\(project\)\) return;/);
   assert.match(between(MAC, "function openFound(r){", "searchBtn.addEventListener"), /!validActiveProjectIds\.has\(b\.project\)/);
 });

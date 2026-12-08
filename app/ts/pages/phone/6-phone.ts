@@ -22,8 +22,9 @@ const lostFiles = [
   ["/card-logic.js", typeof settingsPage],
   ["/compose-format.js", typeof ComposeFormat],
 ].filter(([, kind]) => kind === "undefined").map(([file]) => file);
-// the phone's small notices stand over its row of glass buttons (showNotice, card-logic.js)
-noticeHost.phone = true;
+// the phone's small notices stand over its row of glass buttons (showNotice, card-logic.js); a page
+// whose card-logic.js did not load has no notices and goes on to the white screen below
+if (typeof noticeHost !== "undefined") noticeHost.phone = true;
 let pageRetry: DownRetry | null = null;
 // what the page knows beyond the board not answering, for the white screen's words:
 // "page" (its own script threw before the first board), "signin" or "refused" (the
@@ -7312,7 +7313,6 @@ const phoneShortcutActions: ShortcutActions = {
   cardsDrawer(e){ toggleMenuKey(e, tickets); },
   navigate(e, shortcut){
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, phoneShortcutTyping(e.target));
   },
   plainNavigate(e, shortcut){
@@ -7491,7 +7491,6 @@ const menuShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     if (!drawerOpen()) return;
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, false);
     drawerRows().find(r => r.dataset.id === selectedId)?.scrollIntoView({ block: "nearest" });
   },

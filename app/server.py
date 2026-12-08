@@ -1631,7 +1631,11 @@ Endpoints:
                                lost on the way, or a press whose end never came,
                                so leaves nothing that turns the page's next press
                                away. Without them (an older page), or with either
-                               in any other shape, nothing is ended. 409
+                               in any other shape, nothing is ended. The
+                               languages the request's Accept-Language names
+                               (the device's own, which every browser and the
+                               app send) are hinted to the provider, never as a
+                               limit (speech_to_text.languages_of). 409
                                {kind: no-key} with no key held, 429 {kind: busy}
                                with two sessions open
   GET  /speech/line         -> the Facilitator app's line, Server-Sent Events:
@@ -1942,9 +1946,12 @@ Endpoints:
                                send, and for a blur from that box where the keys
                                went, which of the page's calls made it and
                                whether the box was still on the page and shown,
-                               at most 128 entries each at ms after its start, sent
-                               at most once a minute on screen, soon after such
-                               a blur, and once when the app is put away.
+                               how a picked photo or video draws and its sent
+                               bubble's player draws (types, sizes, durations
+                               and times only), at most 128 entries each at
+                               ms after its start, sent at most once a minute
+                               on screen, soon after such a blur, and once when
+                               the app is put away.
                                An appreturn (phone only, developer mode) is
                                one return to the app: when the page was shown
                                and how long it was away, the window's focus
@@ -3650,7 +3657,22 @@ TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at
                "blur": ({"at", "e", "from"}, {"to", "by", "fn", "vis", "win", "on", "sh", "cd", "sm", "rm", "tm"}),
                "app": ({"at", "e", "s"}, set()),
                "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"}),
-               "send": ({"at", "e", "via", "to"}, {"from", "md"}), "back": ({"at", "e", "s", "ms"}, {"from", "kb"})}
+               "send": ({"at", "e", "via", "to"}, {"from", "md"}), "back": ({"at", "e", "s", "ms"}, {"from", "kb"}),
+               "media": ({"at", "e", "w"}, {"os", "saf", "app", "id", "t", "b", "ms", "d", "how", "code", "drew",
+                                            "kept", "rs", "p", "ok", "why", "poster", "open", "sec", "on"})}
+# a media entry (how a picked photo or video draws, and the sent bubble's player):
+# per kind of entry (w) the fields it must have and those it may, each a boolean,
+# a word or a bounded number, never a name or any content
+TRAIL_MEDIA = {"env": ({"os", "saf", "app"}, set()), "pick": ({"id", "t", "b"}, set()),
+               "meta": ({"id", "ms"}, {"d"}), "draw": ({"id", "ms", "how"}, set()),
+               "err": ({"id", "ms"}, {"code"}), "press": ({"id", "ms", "drew", "kept"}, {"rs"}),
+               "keep": ({"id", "ms", "ok", "p"}, {"why"}), "bnew": ({"id", "open", "poster"}, set()),
+               "bmeta": ({"id", "ms"}, {"d"}), "bdraw": ({"id", "ms", "how"}, set()),
+               "berr": ({"id", "ms"}, {"code"}), "brs": ({"id", "sec", "rs"}, {"poster", "on"})}
+TRAIL_MEDIA_WORDS = {"t": ("video", "image"), "how": ("loadeddata", "rvfc", "load"),
+                     "why": ("size", "draw", "blob", "decode"), "sec": ("1", "3", "10")}
+TRAIL_MEDIA_MAX = {"id": 1000000000, "b": 10000000000, "d": 100000000, "ms": 3600000, "code": 9, "rs": 4}
+TRAIL_MEDIA_BOOLS = ("drew", "kept", "p", "ok", "poster", "open", "app", "on")
 TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held"), "back": ("done", "lost")}
 
 
@@ -3660,6 +3682,31 @@ def _trail_words(value, words) -> bool:
         return False
     parts = value.split("+")
     return all(p in words for p in parts) and [words.index(p) for p in parts] == sorted({words.index(p) for p in parts})
+
+
+def _trail_media_valid(entry: dict) -> bool:
+    """A media entry: a known kind with its own fields, every value of its fixed shape."""
+    shape = TRAIL_MEDIA.get(entry["w"]) if isinstance(entry["w"], str) else None
+    if shape is None:
+        return False
+    must, may = shape
+    fields = set(entry) - {"at", "e", "w"}
+    if not must <= fields <= must | may:
+        return False
+    for name in fields:
+        value = entry[name]
+        if name in TRAIL_MEDIA_MAX:
+            if not _incident_integer(value, 0, TRAIL_MEDIA_MAX[name]):
+                return False
+        elif name in TRAIL_MEDIA_BOOLS:
+            if type(value) is not bool:
+                return False
+        elif name in TRAIL_MEDIA_WORDS:
+            if value not in TRAIL_MEDIA_WORDS[name]:
+                return False
+        elif not isinstance(value, str) or not re.fullmatch(r"[0-9_.]{1,12}", value):   # os, saf
+            return False
+    return entry["w"] != "keep" or (entry["ok"] is True) == ("why" not in entry)
 
 
 def _trail_valid(page: str, report: dict) -> bool:
@@ -3713,6 +3760,9 @@ def _trail_valid(page: str, report: dict) -> bool:
                     or ("from" in entry) != (entry["s"] == "done")
                     or ("from" in entry and entry["from"] not in TRAIL_PLACES)
                     or ("kb" in entry and (type(entry["kb"]) is not int or entry["kb"] not in (0, 1)))):
+                return False
+        elif kind == "media":
+            if not _trail_media_valid(entry):
                 return False
         elif kind == "kb":
             h = entry["h"]
@@ -11399,7 +11449,9 @@ class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
     the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
-    the caller takes, for the one route whose answer is compressed, the marks
+    the caller takes, for the one route whose answer is compressed, the
+    languages its device is set to (Accept-Language), for speech to text's
+    start, which hints them to the provider, the marks
     of the copies it holds (If-None-Match), for the routes that answer 304,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
@@ -11408,6 +11460,7 @@ class Query(dict):
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
+    accept_language: str = ""
     if_none_match: str = ""
     local: bool = False
     same_origin: bool = False
@@ -24130,8 +24183,10 @@ async def _post_speech_start(q: Query, _):
     itself, 32 hex characters, and the number of this press on it): the sessions
     the same page started with a lower number are ended first, so a session whose
     answer or end the link lost holds no place (Sessions.start); a page that says
-    neither, or either in any other shape, is answered as before. 409 {kind:
-    no-key} with none held, 429 {kind: busy} with MOST_SESSIONS open."""
+    neither, or either in any other shape, is answered as before. The languages
+    the device is set to, from the request's own Accept-Language, go to the
+    provider as a hint (speech_to_text.languages_of). 409 {kind: no-key} with
+    none held, 429 {kind: busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -24152,7 +24207,7 @@ async def _post_speech_start(q: Query, _):
     sid, kind = _speech.start(provider, _speech_token,
                               box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm",
                               model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])),
-                              page=page, press=int(press))
+                              page=page, press=int(press), languages=speech_to_text.languages_of(q.accept_language))
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
@@ -26064,6 +26119,8 @@ def _query(scope: dict) -> Query:
                               if k == b"accept-encoding"), "")
     q.if_none_match = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
                             if k == b"if-none-match"), "")
+    q.accept_language = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
+                              if k == b"accept-language"), "")
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)

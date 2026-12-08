@@ -331,9 +331,12 @@ test("zoom guard leaves ordinary, sideways, Shift and Command wheel defaults alo
 
 test("zoom guard uses explicit non-passive window capture listeners for both Mac platform signals", () => {
   for (const platform of [{ platform: "MacIntel" }, { platform: "", userAgentData: { platform: "macOS" } }]) {
-    const f = world({ ...platform, board: false }); f.install();
+    // card-logic.js hangs window listeners of its own as it loads (a wheel one among them), so
+    // the guard's are the ones that appear when it installs
+    const f = world({ ...platform, board: false }), own = new Set(f.window.listeners); f.install();
+    const added = f.window.listeners.filter(l => !own.has(l));
     for (const type of ["wheel", "gesturestart", "gesturechange"]) {
-      const listeners = f.window.listeners.filter(l => l.type === type);
+      const listeners = added.filter(l => l.type === type);
       assert.equal(listeners.length, 1, type);
       assert.equal(listeners[0].capture, true, type);
       assert.equal(listeners[0].passive, false, type);
@@ -346,8 +349,8 @@ test("zoom guard uses explicit non-passive window capture listeners for both Mac
 
 test("zoom guard installs no wheel or gesture listeners on other platforms", () => {
   for (const platform of ["Win32", "Linux x86_64", "iPhone", "iPad", ""]) {
-    const f = world({ platform, board: false }); f.install();
-    assert.equal(f.window.listeners.length, 0, platform);
+    const f = world({ platform, board: false }), own = new Set(f.window.listeners); f.install();
+    assert.equal(f.window.listeners.filter(l => !own.has(l)).length, 0, platform);
     for (const type of ["wheel", "gesturestart", "gesturechange"])
       assert.equal(f.send(f.body, { type, ctrlKey: true }).defaultPrevented, false, platform);
   }

@@ -48,6 +48,7 @@ function fakeClock() {
   const timers = new Map<number, { at: number; fn: (...args: any[]) => void; args: any[] }>();
   return {
     pending: () => timers.size,
+    now: () => now,
     setTimeout(fn: (...args: any[]) => void, ms = 0, ...args: any[]) {
       const id = ++seq;
       timers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn, args });
@@ -132,6 +133,8 @@ async function loadWorker(board: Board, { storage = new Map() as Storage, origin
   const context: Record<string, unknown> = {
     URL, Promise, Response, Request, Headers, AbortController, DOMException, ReadableStream, TextEncoder, TextDecoder,
     setTimeout: (...args: [(...args: any[]) => void, number?, ...any[]]) => clock.setTimeout(...args),
+    // the worker's own reading of the time (the tries of a page open, askOpen) follows the hand-moved clock
+    Date: class extends Date { static override now() { return clock.now(); } },
     clearTimeout: (id: number) => clock.clearTimeout(id),
     AbortSignal: { timeout: () => new AbortController().signal },
     fetch: (request: any, init?: unknown) => {
@@ -529,8 +532,15 @@ test("with a kept page, no answer in 8 seconds, a failed request, or a 502, 503 
   assert.equal(worker.pending.length, 1, "the open was not asked of the board");
   await worker.clock.advance(1);
   await down(silent.answered!, "no answer in 8 seconds");
+  // a lost request is asked again on a fresh request (askOpen, b45511e16): the screen comes after three
+  // failed tries over three seconds, waits of 500, 1000 and 1500 ms between them, and not before
   worker.control.mode = "fail";
-  await down(worker.fire(worker.navigation()).answered!, "a failed request");
+  const askedBefore = worker.fetches.length;
+  const lost = worker.fire(worker.navigation());
+  await worker.clock.advance(2999);
+  assert.equal(worker.fetches.length - askedBefore, 3, "a failed request was not tried three times before the screen");
+  await worker.clock.advance(1);
+  await down(lost.answered!, "a failed request");
   for (const status of [502, 503, 504]) {
     worker.control.mode = "manual";
     const event = worker.fire(worker.navigation());
