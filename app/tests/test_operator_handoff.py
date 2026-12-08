@@ -6042,7 +6042,8 @@ class BeforeTheDoc(MomentCase):
 
 class TagClient:
     """What the list of cards with work running and late work ask of an agent's client: the turn each open tool
-    call was started in (tags), and a call's title."""
+    call was started in (tags), a call's title, and whether a cycle of the agent's own is open (none is: a stop is
+    kept only inside one, lanes.Orchestrator._stopped)."""
 
     def __init__(self):
         self.tags = []
@@ -6052,6 +6053,9 @@ class TagClient:
 
     def title(self, ident):
         return "a command"
+
+    def cycle_open(self):
+        return False
 
 
 class NoCard(unittest.TestCase):
