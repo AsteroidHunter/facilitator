@@ -31,7 +31,8 @@ claim's age set back by the test.
             once the claim's reply lands, and keeps the claim it names as any
             does; the next call that takes cards is handed it
   release   the lane's agent lets its claim go with nothing posted: what the
-            claim handed over leaves the card unanswered, words that came after
+            claim handed over leaves the queue unanswered but stays on the card
+            as read until the next reply takes it, words that came after
             it wait and put the card back in the lane's queue, a card answered
             before goes back to the person's turn it had (yellow, not grey) with
             no new turn time, and a never-answered card stays new; a release
@@ -483,6 +484,41 @@ class ClaimHold(unittest.TestCase):
         self.assertNotIn("m1", S._state["inbox"])
         self.assertEqual(box.get("agent_ts"), turn)   # no new turn time, so no new alert
         self.assertEqual(self.listen(), (200, {"idle": True}))
+
+    def test_words_a_turn_read_and_posted_nothing_for_stay_on_the_card_until_the_next_reply(self):
+        # Dec 8: a short message sent from the phone, read by the agent, whose turn posted
+        # nothing; the bubble went from Read to nothing, on the phone and the Mac
+        first = self.claimed(keep=True)
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + first, b"the first answer")
+        self.assertEqual(status, 200, said)
+        second = self.claimed(keep=True, words=b"Sure.")
+        status, said = self.agent("POST", "/release", "box=m1&claim=" + second)
+        self.assertEqual((status, said), (200, {"ok": True}))
+        box = S._box("m1")
+        # out of the queue, so never handed out again, and the person's turn as before
+        self.assertEqual((box["pending"], box["ball"]), ([], "you"))
+        self.assertEqual(self.listen(), (200, {"idle": True}))
+        # but still on the card, read, where the sent panel draws it on the Mac and the phone
+        status, state = self.run_(ask(self.app, "GET", "/state", "", b"", PAGE_WRITE))
+        self.assertEqual(status, 200)
+        seen = next(b for b in state["boxes"] if b["id"] == "m1")
+        self.assertEqual((seen["pendingTexts"], seen["notedTexts"]), ([], ["Sure."]))
+        with S._lock:
+            phone = S._phone_box(box)
+        self.assertEqual((phone["pendingTexts"], phone["notedTexts"]), ([], ["Sure."]))
+        # the next words are handed over alone, and the reply to them takes both, oldest first
+        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m1", b"If it comes back I will say so then", PAGE_WRITE))
+        self.assertEqual(status, 200)
+        S._typed_at.clear()
+        status, claim = self.listen()
+        self.assertEqual((status, claim.get("box"), claim.get("messages")),
+                         (200, "m1", ["If it comes back I will say so then"]))
+        self.agent("POST", "/ack", "project=facilitator&token=" + claim["ack"])
+        status, said = self.agent("POST", "/reply", "box=m1&claim=" + claim["ack"], b"the second answer")
+        self.assertEqual(status, 200, said)
+        box = S._box("m1")
+        self.assertEqual([m["text"] for m in box["answered"]], ["Sure.", "If it comes back I will say so then"])
+        self.assertEqual(S._noted_texts(box), [])
 
     def test_a_settle_during_the_nothing_to_post_turn_still_lands_white(self):
         first = self.claimed(keep=True)

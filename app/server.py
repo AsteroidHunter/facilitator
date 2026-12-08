@@ -9433,18 +9433,21 @@ def _catch_up(b: dict) -> dict:
     return out
 
 
-def _release_claim(b: dict, for_answer: bool = False) -> str:
+def _release_claim(b: dict, for_answer: bool = False, kept: bool = False) -> str:
     """Consume this box's handed-over messages and free its lane. Messages sent
     while the agent was composing were not in the claim, so they stay pending
     and return to the queue exactly once. Callers hold _lock.
 
     for_answer says what becomes of the messages that claim handed over. The
     agent answering them passes it: the reply takes them, together with
-    anything a note saved before /note was removed kept for it. Every other way of
-    letting a claim go is discarding them unanswered, which is exactly what
-    dismissing a card does -- drop what is queued and clear the claim -- so the
-    default drops them from the answer as well as from the queue, and no later
-    reply can inherit them.
+    anything a note saved before /note was removed kept for it. kept is a turn
+    that read them and posted nothing (/release): they stay on the card as
+    read, in the sent panel where they stood (_noted_texts), and the card's
+    next reply takes them with its own. Every other way of letting a claim go
+    is discarding them unanswered, which is exactly what dismissing a card
+    does -- drop what is queued and clear the claim -- so the default drops
+    them from the answer as well as from the queue, and no later reply can
+    inherit them.
 
     Nothing else here changes with it. The queue, the lane and the inbox are
     handled exactly as they always were either way, so a caller that knows
@@ -9455,7 +9458,7 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     if for_answer:
         _note_said(b, [m for m in b["pending"] if m["mid"] in claimed])
     b["pending"] = [m for m in b["pending"] if m["mid"] not in claimed]
-    _consume_claim(b, claimed, for_answer)
+    _consume_claim(b, claimed, for_answer or kept)
     # the widget messages the claim handed over go with it the same way: a
     # reply on the card takes them, so they are never handed over again
     _widget_let_go(b, _state["busy"][lane] == b["id"])
@@ -9631,12 +9634,13 @@ def _pending_states(b: dict) -> list:
 
 
 def _noted_texts(b: dict) -> list:
-    """The messages a note has already consumed toward the completed reply still
-    to come, in the order they were handed over. Only a card saved before /note
-    was removed can hold any: a reply takes what its claim held in the same step
-    it lets the claim go. They were delivered and written back about, so read,
-    and they are no longer queued; the completed reply takes them as part of its
-    batch. Empty while the association is unknown. Callers hold _lock."""
+    """The messages already consumed toward the completed reply still to come,
+    in the order they were handed over: what a turn that posted nothing read
+    (/release keeps its claim's messages here), and on a card saved before
+    /note was removed what a note took. A reply takes what its claim held in
+    the same step it lets the claim go. They were delivered and read, and they
+    are no longer queued; the completed reply takes them as part of its batch.
+    Empty while the association is unknown. Callers hold _lock."""
     if b.get("batch_gap"):
         return []
     batch = b.get("batch")
@@ -9681,11 +9685,14 @@ def _consume_claim(b: dict, claimed: set, for_answer: bool) -> None:
     claim is let go. This is _release_claim's own step; callers hold _lock.
 
     Only the lane's actual claim identities are folded in, and only when the
-    agent is answering them. The reply takes the batch straight after, beside
-    whatever a note saved before /note was removed left waiting here for it
-    (those notes consumed a claim without finishing the answer). Anything else
-    letting a claim go -- a card dismissed above all -- discards those messages
-    unanswered, and they are dropped here so no later reply can inherit them.
+    agent is answering them or has read them in a turn that posted nothing
+    (/release). The reply takes the batch straight after, beside whatever a
+    note saved before /note was removed left waiting here for it (those notes
+    consumed a claim without finishing the answer); what a turn that posted
+    nothing read waits here for the card's next reply the same way. Anything
+    else letting a claim go -- a card dismissed above all -- discards those
+    messages unanswered, and they are dropped here so no later reply can
+    inherit them.
 
     A record left behind by a claim that was cleared some other way cannot reach
     an answer either: nothing is folded in unless the lane still names the mid.
@@ -19319,8 +19326,9 @@ def _post_reply(q: Query, text: str):
         # What this reply answers, recorded with the reply itself. It is made of
         # the board's own claim identities and of nothing else: what the claim
         # in force at this moment handed over, which the release above has just
-        # folded in, and what a note saved before /note was removed consumed.
-        # A claim that was dismissed unanswered is in neither, so this reply
+        # folded in, what an earlier turn that posted nothing read (/release),
+        # and what a note saved before /note was removed consumed.
+        # A claim that was dismissed unanswered is in none, so this reply
         # cannot inherit it; a message that arrived after the claim was handed
         # over by nothing and waits in the queue for a reply that is given it.
         # Every member is kept, however many there are.
@@ -19438,17 +19446,18 @@ def _to_doing(box: dict, follow: bool = True, cluster: str | None = None) -> lis
 def _post_release(q: Query, text: str):
     """The lane's agent lets its claim on the card go with nothing posted: an
     agent the operator runs ended its turn with no reply to post. What the
-    claim handed over leaves the card unanswered, as on every way of letting a
-    claim go but a reply (_release_claim), so the card is not handed out again
-    for it; words that came after the claim stay, and put the card back in its
-    lane's queue. The card lands where the landing rule puts it: no reply is
-    added and no phone is woken. When the claim handed over the person's words
-    and nothing else waits on a card that was answered before, the card goes
-    back to the person's turn it had before they wrote (yellow, not grey), with
-    no new turn time, chime or push; a never-answered card stays new. claim,
-    when given, is the claim's receipt, as on /reply: only that claim is let
-    go. 409 (held false) when the lane holds no claim on the card, or not that
-    one."""
+    claim handed over leaves the queue, so the card is not handed out again
+    for it, but not the card: the agent read it, so it stays in the sent panel
+    as read where it stood, and the card's next reply takes it with its own
+    (_release_claim, kept). Words that came after the claim stay queued, and
+    put the card back in its lane's queue. The card lands where the landing
+    rule puts it: no reply is added and no phone is woken. When the claim
+    handed over the person's words and nothing else waits on a card that was
+    answered before, the card goes back to the person's turn it had before
+    they wrote (yellow, not grey), with no new turn time, chime or push; a
+    never-answered card stays new. claim, when given, is the claim's receipt,
+    as on /reply: only that claim is let go. 409 (held false) when the lane
+    holds no claim on the card, or not that one."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
@@ -19462,7 +19471,7 @@ def _post_release(q: Query, text: str):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
         held = set(_state["claimed"][lane])
         words = any(m["mid"] in held for m in box["pending"])
-        _release_claim(box)
+        _release_claim(box, kept=True)
         if words and not _waiting(box) and (box.get("agent_ts") or box["replies"]):
             # the person's words were let go unanswered and nothing else waits: the card
             # goes back to their turn it had before they wrote, not to grey. No turn
