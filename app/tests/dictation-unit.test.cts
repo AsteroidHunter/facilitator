@@ -10485,7 +10485,8 @@ function refusingPage(store: Map<string, string>, over: any = {}) {
       ...over.hooks,
     } });
   page.after = over.after || 0;
-  // a finger held on the reply box until the microphone has answered, and lifted
+  // a finger held on the reply box until the microphone has answered, and lifted, and the box's
+  // quiet after it over
   const hold = async () => {
     page.doc.fire("pointerdown", { ...touch(), target: page.field });
     page.clock.advance(D.HOLD_MS);
@@ -10494,6 +10495,8 @@ function refusingPage(store: Map<string, string>, over: any = {}) {
     page.clock.advance(0);
     await settle();
     page.doc.fire("pointerup", touch());
+    await settle();
+    page.clock.advance(D.TAIL_MS + 100);
     await settle();
   };
   return Object.assign(page, { reloads, steps, hold });
@@ -10530,6 +10533,34 @@ test("on the phone a microphone refused without the question loads the page agai
   await next.hold();
   assert.equal(next.reloads.length, 1, "the next refusal without it loads the page again");
   assert.equal(next.notes.length, 3, "saying nothing");
+});
+
+// the refusal comes as the hold starts, with the finger still on the box: a page loaded under that
+// finger never got its next press, which the iPhone took for its own long press (the simulator, Dec 8:
+// 20 of 20 next holds started nothing). The page loads itself again once the finger is off the box
+// and the box's quiet after it is over
+test("a refusal without the question loads the page again only once the finger is off the box and its quiet is over", async () => {
+  const store = new Map<string, string>();
+  const page = refusingPage(store);
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.clock.advance(0);
+  await settle();
+  assert.ok(page.steps.includes("nomic unasked"), "refused without the question");
+  page.clock.advance(5000);
+  await settle();
+  assert.equal(page.reloads.length, 0, "no load while the finger is still on the box");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.TAIL_MS - 60);
+  await settle();
+  assert.equal(page.reloads.length, 0, "nor in the box's quiet after it");
+  page.clock.advance(160);
+  await settle();
+  assert.equal(page.reloads.length, 1, "then the page loads itself again");
+  assert.deepEqual(page.notes, [], "saying nothing");
 });
 
 test("a refusal the person chose, one that took the question, the Mac's narrow view and the Mac's page say the line as before and load nothing", async () => {

@@ -189,6 +189,8 @@
   // the session storage key a page sets as it loads itself again for a microphone refused without
   // the question (wire, unasked), which the page that loads takes away
   const MIC_RELOAD_KEY = "facilitator-mic-reload";
+  // how often that page looks whether the hold it loads itself again for has been let go of (wire, unasked)
+  const RELOAD_LOOK_MS = 50;
   // what the microphone is asked for, by a hold (openMic)
   const MIC_AUDIO = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   // while the microphone is open, its audio context's clock is looked at this often:
@@ -2382,8 +2384,7 @@
       if (!page.reload || reloadedForMic) return false;
       try { win.sessionStorage.setItem(MIC_RELOAD_KEY, "1"); } catch (error) { return false; }
       reloadedForMic = true;
-      // once the hold has closed and its report has gone
-      clock.wait(0, () => {
+      const load = () => {
         let going;
         try { going = Promise.resolve(page.reload()); } catch (error) { going = Promise.resolve(false); }
         going.then(done => done, () => false).then(done => {
@@ -2392,7 +2393,20 @@
           try { win.sessionStorage.removeItem(MIC_RELOAD_KEY); } catch (error) {}
           page.note(to, line("blocked", page.platform));
         });
-      });
+      };
+      // once the hold has closed and its report has gone, and the finger or key that held it has been
+      // let go of, with the reply box's quiet after it (TAIL_MS). The refusal comes as the hold starts,
+      // with the finger still on the box, and a page loaded under that finger never got its next press:
+      // the iPhone took it for its own long press, picking words and bringing the keyboard up (the
+      // simulator, Dec 8: 20 of 20 next holds started nothing)
+      const letGo = () => {
+        if ((box && box.state() !== "idle") || (clip && clip.state() !== "idle") || space.state() !== "idle" || quiet) {
+          clock.wait(RELOAD_LOOK_MS, letGo);
+          return;
+        }
+        load();
+      };
+      clock.wait(0, letGo);
       return true;
     };
     // the browser's Opus encoder, looked at once, when the page is first armed (setOn). The page is
