@@ -33,7 +33,7 @@ function fixture({ open = null, width = 300, mouse = false }: { open?: string | 
     performance: { now: () => 10000 }, // delivery time is deliberately unrelated to event time
     document: {
       addEventListener: (type: string, fn: PhoneDrawerFlickListener, options: { passive?: boolean }) => listeners.set(type, { fn, options }),
-      body: { classList: { add: (...names: string[]) => names.forEach(c => classes.add(c)), remove: (...names: string[]) => names.forEach(c => classes.delete(c)) } },
+      body: { classList: { contains: (c: string) => classes.has(c), add: (...names: string[]) => names.forEach(c => classes.add(c)), remove: (...names: string[]) => names.forEach(c => classes.delete(c)) } },
     },
     menuOut: () => shown,
     drawerOpen: () => shown === tickets,

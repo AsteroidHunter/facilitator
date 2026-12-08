@@ -181,7 +181,9 @@ function device(board: Board, shared: { now: number }, layout: Layout, kept?: Ke
     Object.assign(S, { macHost: false, tracePhone: () => null, endPhoneTrace: noop, phoneTraceState: () => ({}), phoneEnterAgain: null,
       clearPhoneEnterAgain: noop, letGoTitleCatch: noop, drawerNote: noop, lastRev: null, selectedId: null, homeOpen: false,
       sentCursesRead: noop, schedulePhoneAdvance: noop, renderTickets: noop, ensureCard: (id: string) => S.els[id],
-      drawSent: (_el: unknown, id: string) => drawn.push(id), landSend: (op: { id: string }) => landed.push(op.id) });
+      drawSent: (_el: unknown, id: string) => drawn.push(id), landSend: (op: { id: string }) => landed.push(op.id),
+      // a send's record and the box's hand-back (phone-keyboard-stays.test.cts)
+      sendNoted: noop });
     vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making"), S);
     for (const header of ["function takeBack(op){", "function takeBackFiles(rec, back){", "function freeBehind(box, from){",
       "function letFilesGo(rec, text){", "function doSend(id, opts){", "function sentMarkAct(el, id, act){", "async function crossOp(op){"])

@@ -733,6 +733,16 @@ Endpoints:
                                not changes nothing and answers unchanged. It moves
                                no card, adds no reply or history row and touches no
                                claim. {ok, pinnedTs}
+  POST /pin/move?box=ID&before=ID2 -> put a pinned card in front of another pinned
+                               card of its project's strip (before= empty: last), the
+                               reader's drag. The order is the pins' times, so only the
+                               dragged card's time changes, to one between its new
+                               neighbours'; the Mac and the phone read it as pinnedTs and
+                               draw the same order, and it is kept with the card, so it
+                               survives a reload and a restart. A card that is not
+                               pinned, or a "before" that is not in the strip, is 409; a
+                               move that leaves the order as it was answers unchanged.
+                               {ok, pinnedTs}
   POST /doing?box=ID        -> the lane's agent brings a card back to Doing when its
                                reply needs the person: a move it asked for and has
                                not made yet is let go, and a card in Done, Docked or
@@ -1631,7 +1641,11 @@ Endpoints:
                                lost on the way, or a press whose end never came,
                                so leaves nothing that turns the page's next press
                                away. Without them (an older page), or with either
-                               in any other shape, nothing is ended. 409
+                               in any other shape, nothing is ended. The
+                               languages the request's Accept-Language names
+                               (the device's own, which every browser and the
+                               app send) are hinted to the provider, never as a
+                               limit (speech_to_text.languages_of). 409
                                {kind: no-key} with no key held, 429 {kind: busy}
                                with two sessions open
   GET  /speech/line         -> the Facilitator app's line, Server-Sent Events:
@@ -1937,9 +1951,17 @@ Endpoints:
                                place that held the keys, focus moving, the
                                app's own focus, the keyboard's height for 3 s
                                after each close and the bottom row hiding and
-                               showing with why, at most 128 entries each at
+                               showing with why, each send and how it was made,
+                               the reply box taking the keys back just after a
+                               send, and for a blur from that box where the keys
+                               went, which of the page's calls made it and
+                               whether the box was still on the page and shown,
+                               how a picked photo or video draws and its sent
+                               bubble's player draws (types, sizes, durations
+                               and times only), at most 128 entries each at
                                ms after its start, sent at most once a minute
-                               on screen and once when the app is put away.
+                               on screen, soon after such a blur, and once when
+                               the app is put away.
                                An appreturn (phone only, developer mode) is
                                one return to the app: when the page was shown
                                and how long it was away, the window's focus
@@ -3616,22 +3638,52 @@ def _line_report_valid(page: str, report: dict) -> bool:
 # put away. Fixed words and bounded numbers only: a key's kind and never the
 # key, the modifier keys held, the place that held the keys, focus and the
 # app's own focus, the keyboard's height after a close and the bottom row of
-# buttons hiding and showing with why. Each entry is at ms after the batch's
-# start (the phone's clock, ms since 1970). Anything else refuses the batch
+# buttons hiding and showing with why. A blur from the reply box also says
+# where the keys went, whether one of the page's own calls made it (by) and
+# which page function (fn: a name in its code, or @file:line), whether the
+# page was on show and had the window's focus, whether the box was still on
+# the page (on) and shown (sh) and its card's state (cd), and ms since the
+# last send's press, reading drawn and touch. A send says how it was made
+# and where the keys were at its press and at the send; a hand-back, the
+# reply box taking the keys back just after a send, says where they had
+# gone, or that the keyboard went down all the same. Each entry is at ms
+# after the batch's start (the phone's clock, ms since 1970). Anything else
+# refuses the batch
 TRAIL_FIELDS = ("kind", "v", "n", "start", "lost", "reason", "events")
 TRAIL_REASONS = ("period", "hidden", "pagehide")
 TRAIL_EVENTS = 128             # entries in one batch
 TRAIL_SPAN = 600000            # the latest entry's ms after the batch's start
 TRAIL_KB_SAMPLES = 16          # keyboard height readings after one close
 TRAIL_KEYS = ("letter", "digit", "enter", "backspace", "arrow", "escape", "other")
-TRAIL_PLACES = ("reply", "field", "frame", "body", "none")
+TRAIL_PLACES = ("reply", "send", "row", "field", "frame", "body", "none")
 TRAIL_MODS = ("ctrl", "alt", "shift", "meta")
 TRAIL_ROW_WHY = ("keyboard", "settle", "touch", "field")
+TRAIL_BY = ("page", "focus", "sel", "none")
+TRAIL_VIA = ("arrow", "row", "enter", "other")
+TRAIL_CARD = ("shown", "browsed", "off", "gone")
+TRAIL_FN = re.compile(r"(?:[A-Za-z_$][A-Za-z0-9_$]{0,47}|@[A-Za-z0-9_-]{1,24}:\d{1,7})")
 # each event's fields, those it must have and those it may have
 TRAIL_ENTRY = {"key": ({"at", "e", "k", "to"}, {"m", "n", "ms"}), "focus": ({"at", "e", "to"}, set()),
-               "blur": ({"at", "e", "from"}, set()), "app": ({"at", "e", "s"}, set()),
-               "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"})}
-TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held")}
+               "blur": ({"at", "e", "from"}, {"to", "by", "fn", "vis", "win", "on", "sh", "cd", "sm", "rm", "tm"}),
+               "app": ({"at", "e", "s"}, set()),
+               "kb": ({"at", "e", "h"}, set()), "row": ({"at", "e", "s"}, {"why"}),
+               "send": ({"at", "e", "via", "to"}, {"from", "md"}), "back": ({"at", "e", "s", "ms"}, {"from", "kb"}),
+               "media": ({"at", "e", "w"}, {"os", "saf", "app", "id", "t", "b", "ms", "d", "how", "code", "drew",
+                                            "kept", "rs", "p", "ok", "why", "poster", "open", "sec", "on"})}
+# a media entry (how a picked photo or video draws, and the sent bubble's player):
+# per kind of entry (w) the fields it must have and those it may, each a boolean,
+# a word or a bounded number, never a name or any content
+TRAIL_MEDIA = {"env": ({"os", "saf", "app"}, set()), "pick": ({"id", "t", "b"}, set()),
+               "meta": ({"id", "ms"}, {"d"}), "draw": ({"id", "ms", "how"}, set()),
+               "err": ({"id", "ms"}, {"code"}), "press": ({"id", "ms", "drew", "kept"}, {"rs"}),
+               "keep": ({"id", "ms", "ok", "p"}, {"why"}), "bnew": ({"id", "open", "poster"}, set()),
+               "bmeta": ({"id", "ms"}, {"d"}), "bdraw": ({"id", "ms", "how"}, set()),
+               "berr": ({"id", "ms"}, {"code"}), "brs": ({"id", "sec", "rs"}, {"poster", "on"})}
+TRAIL_MEDIA_WORDS = {"t": ("video", "image"), "how": ("loadeddata", "rvfc", "load"),
+                     "why": ("size", "draw", "blob", "decode"), "sec": ("1", "3", "10")}
+TRAIL_MEDIA_MAX = {"id": 1000000000, "b": 10000000000, "d": 100000000, "ms": 3600000, "code": 9, "rs": 4}
+TRAIL_MEDIA_BOOLS = ("drew", "kept", "p", "ok", "poster", "open", "app", "on")
+TRAIL_STATES = {"app": ("focus", "blur", "hidden", "shown"), "row": ("hide", "show", "held"), "back": ("done", "lost")}
 
 
 def _trail_words(value, words) -> bool:
@@ -3640,6 +3692,31 @@ def _trail_words(value, words) -> bool:
         return False
     parts = value.split("+")
     return all(p in words for p in parts) and [words.index(p) for p in parts] == sorted({words.index(p) for p in parts})
+
+
+def _trail_media_valid(entry: dict) -> bool:
+    """A media entry: a known kind with its own fields, every value of its fixed shape."""
+    shape = TRAIL_MEDIA.get(entry["w"]) if isinstance(entry["w"], str) else None
+    if shape is None:
+        return False
+    must, may = shape
+    fields = set(entry) - {"at", "e", "w"}
+    if not must <= fields <= must | may:
+        return False
+    for name in fields:
+        value = entry[name]
+        if name in TRAIL_MEDIA_MAX:
+            if not _incident_integer(value, 0, TRAIL_MEDIA_MAX[name]):
+                return False
+        elif name in TRAIL_MEDIA_BOOLS:
+            if type(value) is not bool:
+                return False
+        elif name in TRAIL_MEDIA_WORDS:
+            if value not in TRAIL_MEDIA_WORDS[name]:
+                return False
+        elif not isinstance(value, str) or not re.fullmatch(r"[0-9_.]{1,12}", value):   # os, saf
+            return False
+    return entry["w"] != "keep" or (entry["ok"] is True) == ("why" not in entry)
 
 
 def _trail_valid(page: str, report: dict) -> bool:
@@ -3667,8 +3744,35 @@ def _trail_valid(page: str, report: dict) -> bool:
                     or ("n" in entry and not _incident_integer(entry["n"], 2, 1000000))
                     or ("ms" in entry and not _incident_integer(entry["ms"], 0, TRAIL_SPAN))):
                 return False
-        elif kind == "focus" or kind == "blur":
-            if entry["to" if kind == "focus" else "from"] not in TRAIL_PLACES:
+        elif kind == "focus":
+            if entry["to"] not in TRAIL_PLACES:
+                return False
+        elif kind == "blur":
+            if entry["from"] not in TRAIL_PLACES or ("to" in entry and entry["to"] not in TRAIL_PLACES):
+                return False
+            # what a blur from the reply box adds, and only there
+            if set(entry) - {"at", "e", "from"} and entry["from"] != "reply":
+                return False
+            if (("by" in entry and entry["by"] not in TRAIL_BY)
+                    or ("fn" in entry and not (isinstance(entry["fn"], str) and TRAIL_FN.fullmatch(entry["fn"])))
+                    or ("fn" in entry and entry.get("by") in (None, "none"))
+                    or any(k in entry and (type(entry[k]) is not int or entry[k] not in (0, 1)) for k in ("vis", "win", "on", "sh"))
+                    or ("cd" in entry and entry["cd"] not in TRAIL_CARD)
+                    or any(k in entry and not _incident_integer(entry[k], 0, TRAIL_SPAN) for k in ("sm", "rm", "tm"))):
+                return False
+        elif kind == "send":
+            if (entry["via"] not in TRAIL_VIA or entry["to"] not in TRAIL_PLACES
+                    or ("from" in entry and entry["from"] not in TRAIL_PLACES)
+                    or ("md" in entry and (type(entry["md"]) is not int or entry["md"] not in (0, 1)))):
+                return False
+        elif kind == "back":
+            if (entry["s"] not in TRAIL_STATES["back"] or not _incident_integer(entry["ms"], 0, TRAIL_SPAN)
+                    or ("from" in entry) != (entry["s"] == "done")
+                    or ("from" in entry and entry["from"] not in TRAIL_PLACES)
+                    or ("kb" in entry and (type(entry["kb"]) is not int or entry["kb"] not in (0, 1)))):
+                return False
+        elif kind == "media":
+            if not _trail_media_valid(entry):
                 return False
         elif kind == "kb":
             h = entry["h"]
@@ -7343,15 +7447,40 @@ def _cluster_follow(top: dict, riders: list) -> list:
 CARD_REFS_MAX = 500       # distinct titles looked up in one message or reply
 CARD_REFS_OLD_MAX = 20    # the most any message or reply stored before 1117 holds refs for
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
-_CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
+# What is written between [[ and ]] on one line as a card's title and the short words after a bar.
+# It may hold square brackets that come in pairs, as the title name[bot] does: a [ and
+# the ] after it with no bracket between them, and not followed by ( where it would be a link's
+# words. Anything else with a bracket in it (a lone [ or ], one pair inside another) is no title and
+# is left as typed, and every title with no bracket in it reads as it always did. The pages read it
+# by the same rule (card-markdown.ts, CARD_LINK).
+_CARD_TITLE = r"((?:[^\[\]\n]|\[[^\[\]\n]*\](?!\())+)"
+_CARD_REF = re.compile(r"\[\[" + _CARD_TITLE + r"\]\]")
+# a title with no bracket in it, as it was read before titles could hold brackets
+_CARD_REF_PLAIN = re.compile(r"\[\[[^\[\]\n]+\]\]")
+# a [[ with a [ in what follows it, as a title with brackets in it is written: a reply kept before
+# those were read has no ref for it (_refs_out)
+_CARD_REF_BRACKETED = re.compile(r"\[\[[^\[\]\n]*\[")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
 _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
 # the three forms and new::, the word and its colons directly before a title
 # (re.ASCII keeps the case folding to the letters a-z, as the page's reading does)
-_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[" + _CARD_TITLE + r"\]\]",
                             re.IGNORECASE | re.ASCII)
 _CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "asks": None, "new": None}
+
+
+def _card_ref_read(found: re.Match | None, group: int, line: str) -> re.Match | None:
+    """found, a match of _CARD_REF (or _CARD_REF_FORM, whose title is `group`), unless
+    its title begins with a pair of brackets where the words after the first [ already
+    name a title: [[[Title]]] has always been the link to Title with a [ and a ] around
+    it, so it stays that, and is the card titled [Title] only when a card on the board
+    has that title. None for that. Caller holds _lock when it is a card on the board."""
+    if found is None or not found.group(group).startswith("[") or not _CARD_REF_PLAIN.match(line, found.start(group) - 1):
+        return found
+    title = _card_ref_title(found.group(group))
+    with _lock:
+        return found if any(b.get("title") == title for b in _state.get("boxes") or ()) else None
 
 
 def _card_ref_title(inner: str) -> str:
@@ -7456,7 +7585,7 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
-            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _card_ref_read(_CARD_REF_FORM.match(line, i), 2, line)):
                 title = _card_ref_title(form.group(2))
                 if not title:
                     i = form.end()
@@ -7475,7 +7604,7 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                         return titles, kinds, marked, asked
                 i = form.end()
             elif c == "[" and line.startswith("[[", i):
-                found = _CARD_REF.match(line, i)
+                found = _card_ref_read(_CARD_REF.match(line, i), 1, line)
                 if found:
                     title = _card_ref_title(found.group(1))
                     if title and title not in titles:
@@ -7705,10 +7834,13 @@ def _refs_out(record: dict | None, field: str = "refs", project: str | None = No
             title = _card_ref_title(key)
             if title and title not in refs and title not in titles:
                 titles.append(title)
-    if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
+    if isinstance(record, dict):
+        # a record kept before a title with brackets in it was read holds no ref for it
+        # whatever its count, so its words are read again for that too (_CARD_REF_BRACKETED)
+        full = len(refs) >= CARD_REFS_OLD_MAX
         for key in ("text", "reply_full", "reply_short", "reply"):
             words = record.get(key)
-            if isinstance(words, str) and "[[" in words:
+            if isinstance(words, str) and "[[" in words and (full or _CARD_REF_BRACKETED.search(words)):
                 titles += [t for t in _card_ref_titles(words) if t not in refs and t not in titles]
     if titles:
         refs = dict(refs)
@@ -11355,7 +11487,9 @@ class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
     the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
-    the caller takes, for the one route whose answer is compressed, the marks
+    the caller takes, for the one route whose answer is compressed, the
+    languages its device is set to (Accept-Language), for speech to text's
+    start, which hints them to the provider, the marks
     of the copies it holds (If-None-Match), for the routes that answer 304,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
@@ -11364,6 +11498,7 @@ class Query(dict):
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
+    accept_language: str = ""
     if_none_match: str = ""
     local: bool = False
     same_origin: bool = False
@@ -20347,6 +20482,71 @@ def _post_pin(q: Query, text: str):
         return 200, {"ok": True, "pinnedTs": box.get("pinned_ts", 0)}
 
 
+PIN_GAP_MIN = 1e-4   # the least time left between two pins before a move spreads the strip out again
+
+
+def _pin_strip(project, skip=None):
+    """The cards the strip of a project holds, in the order it draws them: pinned and
+    not in Done, the earliest pin first."""
+    held = [b for b in _state["boxes"]
+            if b.get("pinned_ts") and not b.get("done") and b.get("project") == project and b is not skip]
+    return sorted(held, key=lambda b: b["pinned_ts"])
+
+
+def _post_pin_move(q: Query, text: str):
+    # The pinned strip in the order the reader drags it to. The order is the pins' own
+    # times (pinned_ts, see _post_pin), so a move writes one time on the card dragged: one
+    # between its new neighbours' (the strip's first takes one before the first's, its
+    # last one after the last's), and no other card is touched. Pins that have come too
+    # close for a time between them are spread out in the same order first. before= is the
+    # pinned card of the same project it is put in front of; none puts it last. A card that
+    # is not pinned (or is in Done) cannot be moved (409), and neither can a card be put
+    # before one that is not in its strip (409) or before itself (400). A move that leaves the
+    # strip as it was changes nothing and answers unchanged. No section, claim or history
+    # row is touched, as with the pin itself.
+    bid = q.one("box")
+    before = q.one("before", "")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        if before == bid:
+            return 400, {"error": "a card cannot go before itself"}
+        if not box.get("pinned_ts") or box.get("done"):
+            return 409, {"error": "a card that is not pinned cannot be moved", "pinnedTs": box.get("pinned_ts", 0)}
+        rest = _pin_strip(box.get("project"), skip=box)
+        at = len(rest)
+        if before:
+            at = next((i for i, b in enumerate(rest) if b["id"] == before), -1)
+            if at < 0:
+                return 409, {"error": "that card is not in the pinned strip", "pinnedTs": box["pinned_ts"]}
+        was = [b["id"] for b in _pin_strip(box.get("project"))]
+        now = [b["id"] for b in rest[:at]] + [bid] + [b["id"] for b in rest[at:]]
+        if was == now:
+            return 200, {"ok": True, "pinnedTs": box["pinned_ts"], "unchanged": True}
+        lo = rest[at - 1]["pinned_ts"] if at > 0 else None
+        hi = rest[at]["pinned_ts"] if at < len(rest) else None
+        if lo is not None and hi is not None and hi - lo < PIN_GAP_MIN:
+            # too close to part: every pin of the strip takes a time of its own, in this order
+            order = rest[:at] + [box] + rest[at:]
+            first = min(b["pinned_ts"] for b in order + [box])
+            for i, b in enumerate(order):
+                b["pinned_ts"] = first + i * 0.01
+            _save()
+            return 200, {"ok": True, "pinnedTs": box["pinned_ts"], "spread": True}
+        if lo is not None and hi is not None:
+            ts = (lo + hi) / 2
+        elif hi is not None:
+            ts = hi - 1.0
+        elif lo is not None:
+            ts = max(time.time(), lo + 0.01)
+        else:
+            ts = box["pinned_ts"]
+        box["pinned_ts"] = ts
+        _save()
+        return 200, {"ok": True, "pinnedTs": ts}
+
+
 # ---- the order of each page's own section commands ----------------------------
 # Dock, park, done and close share a stream so a late request cannot undo a
 # newer move to a different section. The _park names are retained for callers
@@ -20814,7 +21014,7 @@ def _nest_fields(card: dict, kin: tuple) -> dict:
     """The three fields /props and every card of /links/all end with, from one
     _nest_kin reading: parent, the card it hangs under as {id, title, section}
     or null; children, the cards hung under it, each the same, in board order,
-    [] for none; and pinnedTs, when the person pinned it (0 when not), as the
+    [] for none; and pinnedTs, the pin's order key (0 when not pinned): when the person pinned it, until a drag in the strip gives it a time between its new neighbours', as the
     pages' readings carry it. One function for both routes, so they cannot
     drift apart. Caller holds _lock."""
     parents, children = kin
@@ -24086,8 +24286,10 @@ async def _post_speech_start(q: Query, _):
     itself, 32 hex characters, and the number of this press on it): the sessions
     the same page started with a lower number are ended first, so a session whose
     answer or end the link lost holds no place (Sessions.start); a page that says
-    neither, or either in any other shape, is answered as before. 409 {kind:
-    no-key} with none held, 429 {kind: busy} with MOST_SESSIONS open."""
+    neither, or either in any other shape, is answered as before. The languages
+    the device is set to, from the request's own Accept-Language, go to the
+    provider as a hint (speech_to_text.languages_of). 409 {kind: no-key} with
+    none held, 429 {kind: busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -24108,7 +24310,7 @@ async def _post_speech_start(q: Query, _):
     sid, kind = _speech.start(provider, _speech_token,
                               box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm",
                               model=speech_to_text.model_of(provider, kept["models"].get(kept["provider"])),
-                              page=page, press=int(press))
+                              page=page, press=int(press), languages=speech_to_text.languages_of(q.accept_language))
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
@@ -26020,6 +26222,8 @@ def _query(scope: dict) -> Query:
                               if k == b"accept-encoding"), "")
     q.if_none_match = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
                             if k == b"if-none-match"), "")
+    q.accept_language = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
+                              if k == b"accept-language"), "")
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)
@@ -27194,6 +27398,7 @@ ROUTES = [
     Route("/settle", _state_endpoint(_with_op(_post_settle, "settle"), "text"), methods=["POST"]),
     Route("/unsettle", _state_endpoint(_with_op(_post_unsettle, "unsettle"), "text"), methods=["POST"]),
     Route("/pin", _state_endpoint(_post_pin, "text"), methods=["POST"]),
+    Route("/pin/move", _state_endpoint(_post_pin_move, "text"), methods=["POST"]),
     Route("/park", _state_endpoint(_with_op(_post_park, "park"), "text"), methods=["POST"]),
     Route("/dock", _state_endpoint(_post_dock, "text"), methods=["POST"]),
     Route("/worktree", _state_endpoint(_post_worktree, "text"), methods=["POST"]),

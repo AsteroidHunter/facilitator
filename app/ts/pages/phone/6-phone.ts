@@ -22,8 +22,9 @@ const lostFiles = [
   ["/card-logic.js", typeof settingsPage],
   ["/compose-format.js", typeof ComposeFormat],
 ].filter(([, kind]) => kind === "undefined").map(([file]) => file);
-// the phone's small notices stand over its row of glass buttons (showNotice, card-logic.js)
-noticeHost.phone = true;
+// the phone's small notices stand over its row of glass buttons (showNotice, card-logic.js); a page
+// whose card-logic.js did not load has no notices and goes on to the white screen below
+if (typeof noticeHost !== "undefined") noticeHost.phone = true;
 let pageRetry: DownRetry | null = null;
 // what the page knows beyond the board not answering, for the white screen's words:
 // "page" (its own script threw before the first board), "signin" or "refused" (the
@@ -487,6 +488,8 @@ function titleTapCaret(t: HTMLElement, y: number){
 }
 
 // ---- the card ----------------------------------------------------------------
+// the visual viewport's height as applyShell last wrote it, for the typing row of a card built after that
+let vvhNow = "";
 function makeBox(b: PhoneBox){
   noteDoing("card");
   const box = h("article", "box");
@@ -553,6 +556,7 @@ function makeBox(b: PhoneBox){
   // the files picked for the next message, over the typing row
   const tray = h("div", "tray");
   const bottombar = h("div", "bottombar");
+  if (vvhNow) bottombar.style.setProperty("--vvh", vvhNow);
   const clipfile = h("input", "clipfile");
   clipfile.type = "file";
   clipfile.accept = CardMarkdown.ATTACHMENT_ACCEPT;
@@ -691,6 +695,7 @@ function makeBox(b: PhoneBox){
     }
     // the second press counts from this one, a send that waits for the last spoken
     // words included, which has its operation from the press (phoneAgainOn)
+    sendPressed(b.id, "enter", ta);
     const op = doSend(b.id, { advance: false });
     notePhoneEnter("handler", e, op ? "send" : "held", ta, !!op, hadDraft);
     if (op) phoneAgainOn(b.id, "enter", op, now);
@@ -700,24 +705,41 @@ function makeBox(b: PhoneBox){
   // document.fonts.ready asked before they arrive answers at once
   webFacesLanded().then(() => tick());
   tick();
-  send.addEventListener("pointerdown", e => {
+  // the arrow keeps the caret in the box. where a press puts the focus is decided at
+  // its mouse press, and only a refused mouse press keeps it: an iPhone moved the caret
+  // to the arrow on most sends while the pointer press was refused (WebKit bugs 316402
+  // and 322721). the pointer press is left alone, since refusing it holds back the very
+  // mouse press that can be refused; the click still sends. the press opens the box's
+  // hand-back for the send (the caret stays in the box through a send, below)
+  send.addEventListener("pointerdown", () => {
     tracePhone("note", "send", { box: b.id });
-    if (ComposeFormat.focused(ta)) e.preventDefault();
+    sendPressed(b.id, "arrow", ta);
+  });
+  send.addEventListener("mousedown", e => {
+    const keep = ComposeFormat.focused(ta);
+    if (keep) e.preventDefault();
+    sendPressRefused(b.id, keep);
   });
   send.addEventListener("click", () => composerArrow(b.id));
   // the bare row around the arrow keeps the caret in the box the way the arrow does.
   // the arrow is small, and a thumb that lands a few points beside it still sends: the
   // phone hands the mouse press and the click to the nearest button, while the pointer
   // press lands on the row's bare frame (the row, the box's frame, or the card's foot at
-  // the row's height). nothing refused that press, so the mouse press gave the arrow the
-  // caret and the keyboard went down with the send. refused here, the mouse press never
-  // comes and the click still reaches the arrow; the words, the buttons and the card
-  // above the row keep their own presses
-  pendwrap.addEventListener("pointerdown", e => {
-    if (!ComposeFormat.focused(ta)) return;
+  // the row's height). a mouse press that comes to the bare row is refused here, and one
+  // the phone hands to the arrow is refused by the arrow; the click still reaches the
+  // arrow. the words, the buttons and the card above the row keep their own presses
+  const bareRow = (e: PointerEvent | MouseEvent) => {
     const t = e.target;
-    if (t === bottombar || t === compose || (t === pendwrap && e.clientY >= bottombar.getBoundingClientRect().top)) e.preventDefault();
+    return t === bottombar || t === compose || (t === pendwrap && e.clientY >= bottombar.getBoundingClientRect().top);
+  };
+  pendwrap.addEventListener("pointerdown", e => {
+    if (ComposeFormat.focused(ta) && bareRow(e)) sendPressed(b.id, "row", ta);
   });
+  pendwrap.addEventListener("mousedown", e => {
+    if (ComposeFormat.focused(ta) && bareRow(e)) e.preventDefault();
+  });
+  // and should the caret leave the box all the same just after a send, it is handed back
+  compose.addEventListener("focusout", e => handBack(b.id, e));
   // a tap that comes down while the last picker is still being taken down is
   // held whole, its click included (the file picker's session, after makeBox)
   let plusHeld = false;
@@ -1246,6 +1268,97 @@ function composerArrow(id: string){
   const op = doSend(id, { advance: false });
   if (op) phoneAgainOn(id, "arrow", op);
 }
+// ---- the caret stays in the box through a send ----------------------------------------
+// a send keeps the keyboard up. the arrow and the bare row refuse the mouse press that
+// would take the caret (makeBox), and past that the box takes the caret straight back
+// when it loses it in the three seconds after a send's press: to the arrow, to the rest
+// of the card's foot or to nothing, with no finger put down on the page since the press,
+// no Escape, Tab or shortcut key pressed, and the page in front. the phone's own records
+// showed both ways the keyboard went: the caret jumping to the arrow at the press, and
+// the box let go of with nothing focused a moment after the send, while a reading of the
+// board was being drawn, with the on-screen keyboard and a paired one alike. the caret
+// is put back in the focusout and not the blur: the phone is told of a blur just after
+// the blur event, so a focus inside it would leave the phone believing the box let go,
+// while by the focusout it has only been told it will be, and a focus then takes that
+// back before the keyboard is touched. the page's own letting go (letGo) is never undone,
+// and a keyboard that goes down soon after a hand-back all the same (its own key, or a
+// swipe down) lets the box go too, so no caret is left in a box with no keyboard
+const KEEP_CARET_MS = 3000;     // how long after a send's press a lost caret is handed back
+const BACK_LOST_MS = 1500;      // a keyboard down this soon after a hand-back went down all the same
+const BACKS_PER_SEND = 3;       // a box let go of more often than this in one send is let go
+const PRESS_SEND_MS = 2000;     // a send this soon after a press of the arrow, the row or Enter is that press's
+let keepCaret: { box: string; at: number; backs: number } | null = null;
+let sendPress: { box: string; via: string; at: number; held: Element | null; refused?: boolean } | null = null;
+let lastBack: { box: string; at: number; kb: boolean } | null = null;
+let letGoing: Element | null = null, letGoWhy = "", handingBack = false;
+let pageTouchAt = -1e9;
+let sendAt: number | null = null;      // the last send's press, or the send itself (the input trail's sm)
+let readingAt: number | null = null;   // when a reading of the board was last drawn (its rm)
+// a press of the arrow or the bare row, or an Enter that sends, with the caret in the box
+function sendPressed(id: string, via: string, ta: HTMLTextAreaElement){
+  const now = performance.now();
+  sendPress = { box: id, via, at: now, held: document.activeElement };
+  sendAt = now;
+  if (ComposeFormat.focused(ta)) keepCaret = { box: id, at: now, backs: 0 };
+}
+function sendPressRefused(id: string, refused: boolean){
+  if (sendPress && sendPress.box === id) sendPress.refused = refused;
+}
+// a send: its record in the input trail, and the box's hand-back counted from it
+function sendNoted(id: string, el: CardParts){
+  const now = performance.now();
+  const press = sendPress && sendPress.box === id && now - sendPress.at < PRESS_SEND_MS ? sendPress : null;
+  sendPress = null;
+  sendAt = now;
+  trailPhone("send", press ? press.via : "other", press ? press.held : undefined, document.activeElement, press?.refused);
+  if (ComposeFormat.focused(el.ta)) keepCaret = { box: id, at: now, backs: 0 };
+}
+// the page's own letting go of a field, which the hand-back leaves alone. why names the
+// call that lets go, which the input trail reads for the blur's record (letGoCaller),
+// so a blur made through here says which of the page's calls made it and not "letGo"
+function letGo(el: Element | null, why: string){
+  if (!el || typeof (el as HTMLElement).blur !== "function") return;
+  letGoing = el; letGoWhy = why;
+  try { (el as HTMLElement).blur(); } finally { letGoing = null; letGoWhy = ""; }
+}
+function letGoCaller(){ return letGoWhy; }
+function handBack(id: string, e: FocusEvent){
+  const el = els[id], keep = keepCaret;
+  if (!el || !keep || keep.box !== id || handingBack) return;
+  const box = e.target as HTMLElement;
+  if (box !== el.field.focusEl() || box === letGoing || !box.isConnected) return;
+  const now = performance.now();
+  if (now - keep.at > KEEP_CARET_MS || keep.backs >= BACKS_PER_SEND) return;
+  if (document.hidden || !document.hasFocus()) return;
+  // a caret going into another field, or anywhere off the card's foot, was sent there
+  const to = e.relatedTarget as HTMLElement | null;
+  if (to && (!el.pendwrap.contains(to) || to.isContentEditable || to.matches("textarea, input, select"))) return;
+  keep.backs++;
+  handingBack = true;
+  try { box.focus({ preventScroll: true }); } finally { handingBack = false; }
+  if (document.activeElement !== box) return;
+  lastBack = { box: id, at: now, kb: !!appliedSoftKeyboard };
+  trailPhone("back", "done", to, now - keep.at, lastBack.kb);
+}
+// the on-screen keyboard went down soon after a hand-back with no touch since: the phone
+// ended the typing itself, and the box lets the caret go with it
+function backLost(){
+  const back = lastBack;
+  lastBack = null;
+  if (!back || !back.kb || performance.now() - back.at > BACK_LOST_MS || pageTouchAt > back.at) return;
+  const el = els[back.box];
+  if (!el || !el.field.focused()) return;
+  trailPhone("back", "lost", null, performance.now() - back.at);
+  letGo(el.field.focusEl(), "backLost");
+}
+// a finger on the page, a key that does something other than type, or the page put
+// away ends the hand-back; a press of the arrow or the row opens it again after this
+document.addEventListener("pointerdown", () => { keepCaret = null; pageTouchAt = performance.now(); },
+  { capture: true, passive: true });
+addEventListener("keydown", e => {
+  if (e.isTrusted && (e.key === "Escape" || e.key === "Tab" || e.ctrlKey || e.metaKey || e.altKey)) keepCaret = null;
+}, true);
+document.addEventListener("visibilitychange", () => { if (document.hidden) keepCaret = lastBack = null; });
 // ---- what the phone has asked the board and not yet heard back on -----------------
 // the phone is a room and a radio away from the board. a tap has to show
 // something now, and the words have to land once, whatever the radio does to
@@ -1913,6 +2026,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
   if (!el){ endPhoneTrace(trace); return; }
   const typed = ComposeFormat.outgoing(el.ta.value);
   if (!typed && !traySendable(el) && !speechHeard(id)){ endPhoneTrace(trace); return; }
+  sendNoted(id, el);   // its record, and the box's hand-back from here
   const to = { box: id, ta: el.ta };
   const speech = !!phoneDictation && phoneDictation.waits(to);
   // a file still on its way and words still to come from speech to text: the words stay in the
@@ -2407,7 +2521,7 @@ function unselectShown(){
   if (browsing || !id || !els[id]) return;
   setBrowsing(true);
   const held = document.activeElement;
-  if (held && held !== document.body && els[id].box.contains(held)) held.blur();
+  if (held && held !== document.body && els[id].box.contains(held)) letGo(held, "unselectShown");
 }
 // the reader is in this card's composer, by a tap, the caret landing there or
 // a key typed: the card on screen is selected if it was only browsed, and the
@@ -3129,7 +3243,7 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
     const sheet = document.getElementById("tiksheet");
     paintViewTabs();
     if (!sheet) return;
-    if (shown){
+    if (shown && !pinStripHeld()){
       let trace = null, began = false, spin = false;
       const touch = () => {
         if (began) return;
@@ -3278,6 +3392,10 @@ const PIN_PRESS_MS = 480, PIN_SLOP = 10;
 const PIN_TAP_SLOP = 3;   // a tap a little above or below a pinned row's pin box still unpins: the gap between two rows is its own
 let pinPress: { id: string; x: number; y: number; timer: number } | null = null;
 let pinMenu: { id: string; layer: HTMLElement } | null = null;
+// the finger that held a pinned ticket of the strip until the menu came, and is still down: it may yet slide
+// and take the ticket up (pinArm); once it has, the ticket follows it until it lifts (pinDragging)
+let pinArm: { row: HTMLElement; y: number } | null = null;
+let pinDragging = false;
 function pinPressEnd(){
   if (!pinPress) return;
   clearTimeout(pinPress.timer);
@@ -3956,7 +4074,7 @@ function dismissEditor(){
   const at = document.activeElement;
   if (!editing() || !at || typeof at.blur !== "function") return;
   const trace = tracePhone("begin", "phase", { action: "drawer", part: "blur" });
-  at.blur();
+  letGo(at, "dismissEditor");
   endPhoneTrace(trace, { action: "drawer", part: "blur" });
 }
 // a run, begun by a tap or by the release of a drag. the settings' release runs
@@ -6027,6 +6145,7 @@ async function readBoard(){
       // exists. a pass that threw leaves it false and the curtain stays, with the
       // globe still turning and still black: the board answered, so this is not a
       // connection to report, it is a page that has not finished
+      readingAt = performance.now();
       if (drewBoard) void startupRendered();
     } finally { if (timing) tracePhone("jobEnd", timing); }
   }
@@ -6355,12 +6474,27 @@ let dockBackAt = Infinity, dockBackTimer: number | null = null, keyboardSeen = f
 // full screen the readings have learned
 if (macHost) window.inputTrail = null;
 trailPhone("setEnabled", phoneDeveloperMode);
+// the card a reply box belongs to, in the trail's words: the card on screen and chosen
+// (shown), on screen and only browsed to (browsed), another card (off), or a box no built
+// card holds any more (gone)
+function trailCard(el: Element){
+  const id = Object.keys(els).find(k => els[k].box.contains(el));
+  return !id ? "gone" : id !== shownId ? "off" : browsing ? "browsed" : "shown";
+}
 trailPhone("configure", {
   reply: el => !!el.closest?.(".compose") && (el.matches("textarea") || el.isContentEditable),
   keyboard: () => {
     const vv = window.visualViewport;
     return Math.max(0, (baseline || window.innerHeight) - (vv ? vv.height : window.innerHeight));
   },
+  // the card's foot around the box: its arrow, and the rest of it (the row, the sent panel)
+  part: el => !el.closest?.(".pendwrap") ? "" : el.matches(".sendbtn") ? "send" : "row",
+  since: () => {
+    const now = performance.now();
+    return { send: sendAt === null ? null : now - sendAt, reading: readingAt === null ? null : now - readingAt };
+  },
+  card: trailCard,
+  why: letGoCaller,
 });
 
 // Enter evidence stays in the existing private incident recorder. This reads
@@ -6505,8 +6639,17 @@ function applyShell(obstructed: boolean | undefined, top: number, height: number
   body.classList.toggle("obstructed", obstructed);
   body.classList.toggle("kb", softKeyboard);
   body.classList.toggle("lifting", lifting);
-  if (inset !== appliedInset){ appliedInset = inset; document.getElementById("page")!.style.setProperty("--kb-inset", inset + "px"); }
-  document.documentElement.style.setProperty("--vvh", height + "px");
+  // each value is written on the element that reads it, and the list's rows are inside neither: written
+  // on the page or the root, every keyboard edge restyled the whole list (m.html, at the lift's rule).
+  // the inset is the card pane's; the visual viewport's height is each typing row's cap and the
+  // search panel's room
+  if (inset !== appliedInset){ appliedInset = inset; document.getElementById("pane")!.style.setProperty("--kb-inset", inset + "px"); }
+  const vvh = height + "px";
+  if (vvh !== vvhNow){
+    vvhNow = vvh;
+    for (const id of Object.keys(els)) els[id].bottombar.style.setProperty("--vvh", vvh);
+    document.getElementById("searchpanel")!.style.setProperty("--vvh", vvh);
+  }
   if (obstructed || lifting){
     const t = Math.round(top), hgt = Math.round(base);
     if (t !== appliedTop || hgt !== appliedHeight){
@@ -6592,6 +6735,7 @@ function correctionPass(retry: boolean){
 }
 function keyboardClosed(){
   trailPhone("closed");
+  backLost();   // a keyboard that went down soon after the box took the caret back
   if (closeRetry) clearTimeout(closeRetry);
   shoveClears = 0;
   settingsPutBack();
@@ -7192,7 +7336,6 @@ const phoneShortcutActions: ShortcutActions = {
   cardsDrawer(e){ toggleMenuKey(e, tickets); },
   navigate(e, shortcut){
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, phoneShortcutTyping(e.target));
   },
   plainNavigate(e, shortcut){
@@ -7245,7 +7388,7 @@ const phoneShortcutActions: ShortcutActions = {
   // which stays on screen browsed. a key something else answered first, or
   // one held down to repeat, is not this one
   escape(e){
-    if (phoneShortcutTyping(e.target)) e.target.blur();
+    if (phoneShortcutTyping(e.target)) letGo(e.target, "escapeKey");
     else if (!e.defaultPrevented && !e.repeat && phoneResponseCard()) unselectShown();
   },
   // Enter selects the card on screen and puts the caret in its reply box. a
@@ -7371,7 +7514,6 @@ const menuShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     if (!drawerOpen()) return;
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, false);
     drawerRows().find(r => r.dataset.id === selectedId)?.scrollIntoView({ block: "nearest" });
   },
@@ -7406,7 +7548,7 @@ const menuShortcutActions: ShortcutActions = {
   },
   escape(e){
     e.preventDefault();
-    if (phoneShortcutTyping(e.target)){ e.target.blur(); return; }
+    if (phoneShortcutTyping(e.target)){ letGo(e.target, "menuEscapeKey"); return; }
     const out = menuOut();
     if (out) hideMenu(out);
   },
@@ -7697,7 +7839,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     if (held.el instanceof HTMLTextAreaElement) held.el.readOnly = held.was === "readonly";
     else if (held.was === null) held.el.removeAttribute("contenteditable");
     else held.el.setAttribute("contenteditable", held.was);
-    if (document.activeElement === held.el) held.el.blur();
+    if (document.activeElement === held.el) letGo(held.el, "holdRelease");
   },
   recordButton: to => (els[to.box] && els[to.box].ta === to.ta ? els[to.box].clip : null),
   shown: () => shownId,
@@ -8568,8 +8710,8 @@ if (macHost) {
     if (e.touches.length !== 1) return;
     const row = pinRowAt(e.target);
     if (!row) return;
-    const t = e.touches[0];
-    pinPress = { id: row.dataset.id!, x: t.clientX, y: t.clientY, timer: setTimeout(() => {
+    const t = e.touches[0], x = t.clientX, y = t.clientY;
+    pinPress = { id: row.dataset.id!, x, y, timer: setTimeout(() => {
       pinPress = null;
       // a finger already pulling the list shut is no long press; one held still is the menu's
       // from here, and moved after this it no longer pulls the list shut
@@ -8577,13 +8719,85 @@ if (macHost) {
       cancelMenuDrag(tickets);
       swallow();
       pinMenuOpen(row);
+      // a pinned ticket of the strip: the same finger, still down, that slides up or down takes it up
+      // (below), as the lift of a long press does in the apps the rows are drawn after
+      const mine = pinSortRow(row);
+      if (mine){ pinArm = { row: mine, y }; pinSortArmed = true; }
     }, PIN_PRESS_MS) };
   }, { passive: true });
+  // the drag of a pinned ticket: the finger that held it until the menu came and then slides. The menu
+  // goes, the ticket follows the finger (the shared drag, pinSortBegin) and the others step aside. The
+  // moves of that finger are the drag's, so the list under it is not scrolled (not passive)
   list?.addEventListener("touchmove", e => {
     const t = e.touches[0];
     if (pinPress && t && Math.hypot(t.clientX - pinPress.x, t.clientY - pinPress.y) > PIN_SLOP) pinPressEnd();
+    if (!t || e.touches.length !== 1) return;
+    if (pinArm && !pinDragging){
+      if (Math.abs(t.clientY - pinArm.y) <= PIN_SLOP){ if (e.cancelable) e.preventDefault(); return; }
+      const row = pinArm.row, y = pinArm.y;
+      pinArm = null;
+      if (row.isConnected && pinSortBegin(row, y)){
+        pinMenuShut();
+        pinDragging = true;
+      }
+      pinSortArmed = false;
+      pinSortRelease();
+    }
+    if (pinDragging){
+      if (e.cancelable) e.preventDefault();
+      pinSortMove(t.clientY);
+    }
+  }, { passive: false });
+  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, e => {
+    pinPressEnd();
+    pinArm = null;
+    pinSortArmed = false;
+    if (!pinDragging){ pinSortRelease(); return; }
+    pinDragging = false;
+    pinSortEnd(e.type === "touchend");
+    // the click the lift may end in opens nothing
+    swallow();
   }, { passive: true });
-  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, pinPressEnd, { passive: true });
+  // the same drag with a mouse or a trackpad, as the Mac's board has it (5-board.ts): the Mac app's narrow view
+  // is this page and is driven by a pointer, which sends no touch. A press on a pinned ticket of the strip that
+  // moves 4 px takes it up; a still click opens the card as ever and a press on the pin still unpins
+  {
+    let press: { row: HTMLElement; x: number; y: number } | null = null;
+    let taken = false;   // a drag just ended: the click it makes is no press on a ticket
+    addEventListener("pointerdown", () => { taken = false; }, true);
+    list?.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+      press = null;
+      if (e.button !== 0 || e.pointerType !== "mouse" || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || pinSort) return;
+      const row = pinSortRow(e.target);
+      if (!row || pinTapRow(e.clientX, e.clientY) || e.target.closest?.("input, textarea, button, a, [contenteditable]")) return;
+      press = { row, x: e.clientX, y: e.clientY };
+    });
+    addEventListener("pointermove", e => {
+      if (e.pointerType !== "mouse") return;
+      if (pinSort){ pinSortMove(e.clientY); return; }
+      if (!press || Math.hypot(e.clientX - press.x, e.clientY - press.y) < PIN_SORT_SLOP) return;
+      const p = press;
+      press = null;
+      if (!p.row.isConnected || !pinSortBegin(p.row, p.y)) return;
+      taken = true;
+      getSelection()?.removeAllRanges();
+      pinSortMove(e.clientY);
+    });
+    addEventListener("pointerup", e => { if (e.pointerType !== "mouse") return; press = null; pinSortEnd(true); });
+    addEventListener("pointercancel", e => { if (e.pointerType !== "mouse") return; press = null; pinSortEnd(false); });
+    addEventListener("blur", () => { press = null; if (!pinDragging) pinSortEnd(false); });
+    addEventListener("keydown", e => {
+      if (e.key !== "Escape" || !pinSort || pinDragging) return;
+      e.preventDefault(); e.stopPropagation();
+      pinSortEnd(false);
+    }, true);
+    addEventListener("selectstart", e => { if (pinSort && !pinDragging) e.preventDefault(); });
+    addEventListener("click", e => {
+      if (!taken) return;
+      taken = false;
+      e.preventDefault(); e.stopPropagation();
+    }, true);
+  }
   // a phone's long press is no contextmenu on every browser, and where it is (Android, a
   // desktop browser's right click) it opens the same menu, and the browser's own stays shut
   list?.addEventListener("contextmenu", e => {
