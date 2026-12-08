@@ -589,6 +589,71 @@ print("send, hand-back and blur detail taken; other words, fields and shapes ref
   } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
 });
 
+test("speech to text's steps go in the trail as fixed words and times only, and the server takes them and refuses any other", async () => {
+  const w = phone();
+  // what dictation.js says (the phone page's trail hook): a finger press, its hold waiting for the last
+  // listening, that one starting, and the listening's own steps
+  w.trail.talk("press", "finger", 0, "ending");
+  w.trail.talk("held", "finger", 0, "wait");
+  await w.to(700);
+  w.trail.talk("start", "finger", 700);
+  w.trail.talk("go", undefined, 180, "ok");
+  w.trail.talk("mic", undefined, 520, "granted");
+  w.trail.talk("listen", undefined, 520);
+  w.trail.talk("end", undefined, 4000, "release");
+  w.trail.talk("close", undefined, 5100, "done");
+  w.trail.talk("tap", "finger", 120);
+  w.trail.talk("busy", "space", 0, "listening");
+  // the phone page's own: a press held as long as a hold that could not talk, and why
+  w.trail.talk("refuse", "finger", 900, "keyboard");
+  w.trail.talk("refuse", "space", 1200, "off");
+  // and nothing it does not know: a step, a way or a word of another shape is never kept
+  w.trail.talk("words", "finger", 1, "hello");
+  w.trail.talk("close", "voice", 1, "Hello there");
+  w.trail.talk("close", undefined, -5, "no key");
+  w.f.hidden(true);
+  const batches = await beaconed(w);
+  assert.equal(batches.length, 1);
+  const r = batches[0].reports[0];
+  const talk = r.events.filter(e => e.e === "talk").map(({ at, e, ...rest }) => rest);
+  assert.deepEqual(talk, [
+    { s: "press", w: "finger", ms: 0, why: "ending" }, { s: "held", w: "finger", ms: 0, why: "wait" },
+    { s: "start", w: "finger", ms: 700 }, { s: "go", ms: 180, why: "ok" }, { s: "mic", ms: 520, why: "granted" },
+    { s: "listen", ms: 520 }, { s: "end", ms: 4000, why: "release" }, { s: "close", ms: 5100, why: "done" },
+    { s: "tap", w: "finger", ms: 120 }, { s: "busy", w: "space", ms: 0, why: "listening" },
+    { s: "refuse", w: "finger", ms: 900, why: "keyboard" }, { s: "refuse", w: "space", ms: 1200, why: "off" },
+    { s: "close", ms: 1 }, { s: "close", ms: 0 }]);
+  const { appFolder, copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+  const dir = appFolder("facilitator-input-trail-talk-");
+  try {
+    await copyFile(path.join(ROOT, "server.py"), path.join(dir, "server.py"));
+    copyBridgeFiles(dir);
+    await writeFile(path.join(dir, "batch.json"), JSON.stringify(batches[0]));
+    const { stdout } = await promisify(execFile)(process.env.FACILITATOR_TEST_PYTHON || "python3", ["-c", `
+import copy, json
+from pathlib import Path
+import server as s
+batch = json.loads(Path("batch.json").read_text())
+r = batch["reports"][0]
+post = lambda b: s._post_clientlog(s.Query(), json.dumps(b).encode())
+assert post(batch) == (200, {"ok": True, "written": 1, "dropped": 0})
+def edit(fn):
+    bad = copy.deepcopy(r)
+    fn(next(e for e in bad["events"] if e["e"] == "talk" and e["s"] == "end"))
+    return bad
+refused = [edit(lambda e: e.update(s="said")), edit(lambda e: e.update(w="voice")), edit(lambda e: e.update(why="Hello")),
+           edit(lambda e: e.update(why="two words")), edit(lambda e: e.update(why="x" * 25)), edit(lambda e: e.update(ms=-1)),
+           edit(lambda e: e.update(ms=1.5)), edit(lambda e: e.update(ms=600001)), edit(lambda e: e.update(text="hello")),
+           edit(lambda e: e.update(words="so the build")), edit(lambda e: e.pop("s"))]
+for bad in refused:
+    assert not s._trail_valid("phone", bad), bad
+    assert post({**batch, "reports": [bad]}) == (400, {"error": "bad input trail"}), bad
+print("talk steps written; other words, fields and shapes refused")
+`], { cwd: dir, env: { ...process.env, FACILITATOR_LOG_DIR: path.join(dir, "logs") } });
+    assert.match(stdout, /refused/);
+  } finally { await rm(path.dirname(dir), { recursive: true, force: true }); }
+});
+
 // ---- the draw records of a picked photo or video (card-logic.js mediaTrail) ----------------
 // entries of kind media: types, sizes, durations and times only, never a name. The trail adds who
 // the phone is (its software and whether the page is the installed app) once, ahead of the first

@@ -6889,6 +6889,68 @@ document.addEventListener<"pointerup", Targeted<PointerEvent, MaybeElement>>("po
 document.addEventListener<"pointercancel", Targeted<PointerEvent, MaybeElement>>("pointercancel", e => {
   if (dockPress && e.pointerId === dockPress.pointer) dockPress = null;
 }, { capture: true, passive: true });
+// A press held on a reply row as long as a speech to text hold takes (Dictation.HOLD_MS) that could not
+// talk, for the input trail (developer mode only): speech to text off on this page, the keyboard up,
+// the caret in the box, the card's name being typed, or the finger on the row but off the field
+// itself (replyHoldBox); and a Space held in a reply box while speech to text is off, the on-screen
+// keyboard reads up or the box has words picked. Written as the press ends, with how long it was held
+// and the one word of why (talk refuse), so a hold that started nothing leaves its cause; a tap, a
+// scroll and a press that talked leave nothing here. Fixed words and a time, never a word typed
+let refusedPress: { pointer: number; at: number; why: string; x: number; y: number } | null = null;
+let refusedSpace: { at: number; why: string } | null = null;
+function talkRefusedWhy(at: Element): string | null {
+  if (macHost) return null;
+  if (!document.body.classList.contains("speechon")) return "off";
+  if (document.body.classList.contains("kb")) return "keyboard";
+  const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
+  if (!field) return "field";
+  for (const el of Object.values(els)) {
+    if (!el.bottombar.contains(field)) continue;
+    if (el.titleEl.isContentEditable) return "title";
+    return ComposeFormat.focused(el.ta) ? "caret" : null;
+  }
+  return "field";
+}
+function talkRefusedEnd(e: PointerEvent){
+  const press = refusedPress;
+  if (!press || e.pointerId !== press.pointer) return;
+  refusedPress = null;
+  const ms = performance.now() - press.at;
+  if (Dictation && ms >= Dictation.HOLD_MS) trailPhone("talk", "refuse", "finger", ms, press.why);
+}
+document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  refusedPress = null;
+  if (e.pointerType !== "touch" || !e.target.closest?.(".compose") || e.target.closest("button")) return;
+  const why = talkRefusedWhy(e.target as Element);
+  if (why) refusedPress = { pointer: e.pointerId, at: performance.now(), why, x: e.clientX, y: e.clientY };
+}, { capture: true, passive: true });
+// moved off where it came down: a scroll, not a press held to talk
+document.addEventListener<"pointermove", Targeted<PointerEvent, MaybeElement>>("pointermove", e => {
+  const press = refusedPress;
+  if (press && e.pointerId === press.pointer && Math.hypot(e.clientX - press.x, e.clientY - press.y) > (Dictation ? Dictation.MOVE_PX : 10)) refusedPress = null;
+}, { capture: true, passive: true });
+document.addEventListener<"pointerup", Targeted<PointerEvent, MaybeElement>>("pointerup", talkRefusedEnd, { capture: true, passive: true });
+// the phone taking a long press for itself (its magnifier, its menu) ends it as a lift does
+document.addEventListener<"pointercancel", Targeted<PointerEvent, MaybeElement>>("pointercancel", talkRefusedEnd, { capture: true, passive: true });
+document.addEventListener("keydown", e => {
+  if (e.key !== " " || e.repeat) return;
+  refusedSpace = null;
+  if (macHost || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  for (const el of Object.values(els)) {
+    if (!ComposeFormat.focused(el.ta)) continue;
+    const ta = el.ta as HTMLTextAreaElement;
+    const why = !document.body.classList.contains("speechon") ? "off" : document.body.classList.contains("kb") ? "keyboard"
+      : ta.selectionStart !== ta.selectionEnd ? "select" : null;
+    if (why) refusedSpace = { at: performance.now(), why };
+    return;
+  }
+}, { capture: true, passive: true });
+document.addEventListener("keyup", e => {
+  if (e.key !== " " || !refusedSpace) return;
+  const ms = performance.now() - refusedSpace.at, why = refusedSpace.why;
+  refusedSpace = null;
+  if (Dictation && ms >= Dictation.HOLD_MS) trailPhone("talk", "refuse", "space", ms, why);
+}, { capture: true, passive: true });
 function dockHeld(){
   const now = performance.now();
   return now < liftUntil && now < dockBackAt;
@@ -7865,6 +7927,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   talked: () => activityTouch(),
   // the soft sounds of the microphone turning on and off follow the board's sound switch
   muted: () => soundMuted,
+  // what became of each press that may start speech to text, and each step of a listening, in the
+  // input trail (developer mode only): fixed words and times, never a word heard or typed
+  trail: (step, way, ms, why) => { trailPhone("talk", step, way, ms, why); },
 }) : null;
 function speechWatch(data: PhoneState){
   if (phoneDictation){

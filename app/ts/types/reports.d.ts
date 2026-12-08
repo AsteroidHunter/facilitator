@@ -225,6 +225,7 @@ interface InputTrail {
   configure(hooks: InputTrailHooks): void;
   closed(): void;
   row(why: string): void;
+  talk(step: string, way?: string, ms?: number, why?: string): void;
   frameKey(kind: string, mods?: string): void;
   send(via: string, from: Element | null | undefined, to: Element | null, refused?: boolean): void;
   back(state: string, from: Element | null, ms: number, kb?: boolean): void;
@@ -239,7 +240,8 @@ interface TrailInput {
   h?: [number, number][]; time?: number; until?: number;
   // a reply box blur (card-report.js, inputTrail's blur) and a send or hand-back: the page's own readings
   by?: string; fn?: string; vis?: number; win?: number; sh?: number; cd?: string; sm?: number; rm?: number; tm?: number; via?: string; md?: number; kb?: number;
-  // a media entry (card-report.js, inputTrail's media): what it is and its fixed fields
+  // a media entry (card-report.js, inputTrail's media): what it is and its fixed fields; w is
+  // also a talk entry's way (space, finger or clip)
   w?: string; id?: number; t?: string; b?: number; d?: number; how?: string; code?: number; drew?: boolean;
   rs?: number; p?: boolean; ok?: boolean; kept?: boolean; poster?: boolean; open?: boolean; sec?: string;
   os?: string; saf?: string; app?: boolean;

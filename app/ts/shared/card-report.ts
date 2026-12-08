@@ -1316,6 +1316,15 @@
   //          [ms since the close, height] each time it changed, and the last
   //   row    the bottom row of buttons hiding, showing or held for other
   //          reasons, with what holds it (why), as m.html's syncDock says
+  //   talk   speech to text: what became of a press that may start it (s:
+  //          press, tap, moved, cancel, busy, held, unwait, start) and each
+  //          step of a listening (go, mic, nomic, listen, end, close), with the
+  //          way it was pressed (w: space, finger or clip), ms (since the
+  //          press, or since the hold for a step) and a fixed word of what it
+  //          was (why: a kind or a state's name), as dictation.js says them;
+  //          and a press held as long as a hold that could not talk (refuse,
+  //          with why: off, keyboard, caret, title, field or select), as the
+  //          phone page says it
   //   send   a send: by the arrow, the bare row around it, Enter or another
   //          way (via), where the keys were at its press (from) and at the send
   //          (to), and whether the arrow's mouse press was refused (md)
@@ -1353,6 +1362,10 @@
     const PERIOD = 60000, AGE = 300000, ENTRIES = 150, MEDIA_ENTRIES = 100, BATCH_EVENTS = 120, BYTES = 12 * 1024;
     const RUN_GAP = 2000, KB_WATCH = 3000, KB_STEP = 250, KB_SAMPLES = 16, SENDS_PER_MINUTE = 6;
     const MODS = ["ctrl", "alt", "shift", "meta"];
+    // speech to text's steps and the ways it is pressed (talk), the words the board's check takes
+    const TALK_STEPS = new Set(["press", "tap", "moved", "cancel", "busy", "held", "unwait", "start",
+      "go", "mic", "nomic", "listen", "end", "close", "refuse"]);
+    const TALK_WAYS = new Set(["space", "finger", "clip"]);
     let pending: TrailEntry[] = [], lost = 0, n = 0, timer: number | null = null, busy = false, refused = false, sends: number[] = [];
     let isReply: (el: HTMLElement) => boolean = () => false, keyboard: () => number = () => 0, rowWhy = "", watch: TrailWatch | null = null, era = 0;
     let partOf: (el: HTMLElement) => string = () => "";
@@ -1876,6 +1889,16 @@
       }),
       closed: safely(closed),
       row: safely(row),
+      // a step of speech to text (dictation.js, the page's trail): only the steps and ways known
+      // here and a why of the shape the board takes, so no entry can cost the batch it is in
+      talk: safely((s: string, way?: string, ms?: number, why?: string) => {
+        if (!enabled || refused || !TALK_STEPS.has(s)) return;
+        const entry: TrailInput = { e: "talk", s };
+        if (way && TALK_WAYS.has(way)) entry.w = way;
+        if (typeof ms === "number" && Number.isFinite(ms)) entry.ms = cap(ms, 600000);
+        if (typeof why === "string" && /^[a-z-]{1,24}$/.test(why)) entry.why = why;
+        add(entry);
+      }),
       send: safely(sent),
       back: safely(back),
       media: safely(media),
