@@ -923,8 +923,21 @@ function cardPictureTurn(going){
 // frame by its cast (boxLook): a plain copy of it under the box, cut and moved as
 // the box is, round which a filter draws that outline. the box cannot draw it
 // itself: a filter runs before a clip on the same element, so the box would cut
-// its own outline away (the ticket's fold, card-tokens.css, meets the same rule)
+// its own outline away (the ticket's fold, card-tokens.css, meets the same rule).
+// the clip is written in shares of the box's own size: Chromium 152 (the Mac app's)
+// drew an animated clip's px at half their depth on a Retina screen, so the box's
+// white ran on past its edge to the right and down, and a share is drawn alike by
+// every engine. on the board the box is cut by four boxes round it instead (its
+// cut, parts.cut), each cutting one corner of the rectangle on its path, which are
+// only ever slid: a clip eased on the compositor is drawn from a mask that waits on
+// the page, a frame or more behind the moves, so the box was drawn short of its far
+// edges on the way and its green button, riding that edge, went missing. slid, the
+// cut moves on the same frame as the box and its parts, the page busy or not, and
+// the outermost of the four draws the outline round it (a filter on a box is drawn
+// round what the boxes inside it have cut)
 const boxPx = (v) => Math.round(v * 1000) / 1000 + "px";
+// a share of a box's own size, as a clip's length
+const boxShare = (v) => Math.round(v * 1e8) / 1e6 + "%";
 // a picture's rectangle on the screen as it is drawn: its element's box with the
 // picture fitted in it as its object-fit has it (contain, or scale-down, centred),
 // any transform on it (a zoom, a glide on its way) counted in. null for one not drawn
@@ -937,13 +950,22 @@ function boxPictureRect(img) {
     : { x: r.left, y: r.top, w: r.width, h: r.height };
 }
 // how far in from each edge a box on its way is cut, and its corners' radius, in its
-// own pixels, read off its clip as it is drawn now; null for a box with none
+// own pixels, read off its clip as it is drawn now (its lengths shares of the box's
+// own width and height, boxGlide); null for a box with none
 function boxCut(box){
-  const m = /^inset\((.*)\)$/.exec(getComputedStyle(box).clipPath);
+  const cs = getComputedStyle(box), m = /^inset\((.*)\)$/.exec(cs.clipPath);
   if (!m) return null;
+  const W = parseFloat(cs.width) || box.offsetWidth, H = parseFloat(cs.height) || box.offsetHeight;
+  const len = (v, of) => v.endsWith("%") ? parseFloat(v) / 100 * of : parseFloat(v) || 0;
   const [edges, round = "0"] = m[1].split(" round ");
-  const [t, r = t, b = t, l = r] = edges.trim().split(/\s+/).map(parseFloat);
-  return { t, r, b, l, round: parseFloat(round) || 0 };
+  const [t, r = t, b = t, l = r] = edges.trim().split(/\s+/);
+  return { t: len(t, H), r: len(r, W), b: len(b, H), l: len(l, W), round: len(round.split("/")[0].trim(), W) };
+}
+// a box's cut (parts.cut), the outermost of its four boxes first, while it is on its
+// way (boxGlide), or null
+function boxCutting(parts){
+  const cut = parts.cut;
+  return cut && cut.length === 4 && cut[0].classList.contains("gliding") ? cut : null;
 }
 // the scale a box is drawn at (the board's stage): its rectangle on the screen against
 // its width as it is laid out (every box on both pages is sized by its border box)
@@ -969,16 +991,24 @@ function boxLook(cs){
   return [...ring, ...shadows.reverse()].join(" ") || "none";
 }
 // where a box and its parts are drawn now, however far a glide has got: its inside
-// (the box within its edge line, or on its way its clip) and that inside's corner
-// radius, its outline (boxLook, or on its way its cast's) and how strongly that is
-// drawn, its strength, where each of its moving parts stands, and where its picture is
-// drawn
+// (the box within its edge line, or on its way its clip or its cut) and that inside's
+// corner radius, its outline (boxLook, or on its way its cast's or its cut's) and how
+// strongly that is drawn, its strength, where each of its moving parts stands, and
+// where its picture is drawn
 function boxSeen(box, parts) {
   const r = box.getBoundingClientRect(), k = boxScale(box, r), cs = getComputedStyle(box), px = (v) => parseFloat(v) || 0;
-  const cut = boxCut(box), cast = cut && parts.cast ? getComputedStyle(parts.cast) : null, casting = !!cast && cast.filter !== "none";
-  const c = cut || { t: px(cs.borderTopWidth), r: px(cs.borderRightWidth), b: px(cs.borderBottomWidth), l: px(cs.borderLeftWidth),
+  const cutting = boxCutting(parts), clip = cutting ? null : boxCut(box);
+  const cast = clip && parts.cast ? getComputedStyle(parts.cast) : null, casting = !!cast && cast.filter !== "none";
+  const c = clip || { t: px(cs.borderTopWidth), r: px(cs.borderRightWidth), b: px(cs.borderBottomWidth), l: px(cs.borderLeftWidth),
     round: Math.max(0, px(cs.borderTopLeftRadius) - px(cs.borderTopWidth)) };
-  const look = casting ? cast.filter : boxLook(cs);
+  // cut by its four boxes, its inside starts within its edge line and reaches as far right and down
+  // as the outermost box, which cuts that corner, rounded as they are
+  const outer = cutting ? getComputedStyle(cutting[0]) : null;
+  if (cutting && outer){
+    const o = cutting[0].getBoundingClientRect();
+    Object.assign(c, { r: (r.right - o.right) / k, b: (r.bottom - o.bottom) / k, round: px(outer.borderTopLeftRadius) });
+  }
+  const look = outer && outer.filter !== "none" ? outer.filter : casting ? cast.filter : boxLook(cs);
   // on its way the box is whole and its veil draws its strength (boxGlide)
   const veiled = !!parts.veil && getComputedStyle(parts.veil).display !== "none";
   const seen = { box: { x: r.left + c.l * k, y: r.top + c.t * k, w: r.width - (c.l + c.r) * k, h: r.height - (c.t + c.b) * k },
@@ -991,8 +1021,8 @@ function boxSeen(box, parts) {
   return seen;
 }
 // a box as it will stand where it is laid out now (boxSeen), its own fades (its
-// shadow's, as it is held or let go) finished first: on its way its cast draws its
-// outline, and the box lands wearing what they would have reached
+// shadow's, as it is held or let go) finished first: on its way its cast or its cut
+// draws its outline, and the box lands wearing what they would have reached
 function boxLanded(box, parts){
   for (const a of box.getAnimations()) if (a instanceof CSSTransition) a.finish();
   return boxSeen(box, parts);
@@ -1011,11 +1041,31 @@ function boxGlides(parts){
 // on the whole screen) the one it set off with: a filter that draws shadows is
 // eased on the page's thread alone, so the outline is set, not eased. an end with
 // none has the cast fade out to it or in from it instead (its strength, which the
-// compositor eases). the page takes the outline off as the box lands
+// compositor eases). a box with a cut (parts.cut, the board's) is cut by it instead
+// of a clip, and its outermost box wears the outline. the page takes the outline,
+// and the cut, off as the box lands
 function boxGlide(box, parts, from, to, time){
   const laid = boxLanded(box, parts), end = to || laid, r = box.getBoundingClientRect(), k = boxScale(box, r);
   const cs = getComputedStyle(box), bt = parseFloat(cs.borderTopWidth) || 0, bl = parseFloat(cs.borderLeftWidth) || 0;
   const img = parts.picture, at = laid.picture, el = img && at ? img.getBoundingClientRect() : null, d = (v) => boxPx(v / k);
+  // the cut: four boxes, the outermost first, each as large as the largest rectangle on
+  // the way and rounded as the box's inside is where it lands, standing where the box's
+  // own place is measured from (its origin) until they are slid. the box stands in the
+  // innermost the whole way, its inside's top left corner on that box's, whole (the
+  // veil draws its strength): one place, set (--mbcut-at, .mbcut.gliding), not moved,
+  // for an animation that changes nothing is never handed to the compositor, and the
+  // move the page lands on (the first returned) is the outermost box's slide
+  const cut = parts.cut && parts.cut.length === 4 ? parts.cut : null;
+  const size = Math.ceil(Math.max(from.box.w, from.box.h, end.box.w, end.box.h) / k) + 2;
+  let origin = { x: 0, y: 0 };
+  if (cut){
+    for (const c of cut) Object.assign(c.style, { width: size + "px", height: size + "px", borderRadius: boxPx(Math.max(end.round, 0)) });
+    cut[0].classList.add("gliding");
+    const o = cut[0].getBoundingClientRect();
+    origin = { x: o.left, y: o.top };
+    cut[0].style.setProperty("--mbcut-at", d(origin.x - laid.box.x) + " " + d(origin.y - laid.box.y));
+  }
+  const slide = (x, y) => "translate(" + boxPx(x) + ", " + boxPx(y) + ")";
   // a part's place against what it moves with: the bar's buttons with the bar, the bar with the box
   const holder = (part) => parts.moves.find(m => m !== part && m.contains(part)) || box;
   const place = (s, part) => {
@@ -1036,15 +1086,26 @@ function boxGlide(box, parts, from, to, time){
   };
   // the box moved so its inside's top left corner is the state's, and cut to that
   // inside: in from its own edge line at the top and left, and in from its far edges
-  // as far as its inside there reaches short of them. its corners are never quite
-  // square: a clip rounded at one end and square at the other is two shapes to the
-  // browser, which then cuts every frame on the page's thread (the phone's box, to the
-  // whole screen), so a square corner is rounded by a hundredth of a pixel
+  // as far as its inside there reaches short of them, each as a share of the box's own
+  // width or height. its corners are never quite square: a clip rounded at one end and
+  // square at the other is two shapes to the browser, which then cuts every frame on
+  // the page's thread (the phone's box, to the whole screen), so a square corner is
+  // rounded by a hundredth of a pixel. with a cut, the outermost box is slid so its
+  // bottom right corner is the inside's, the next its top right, the next its bottom
+  // left and the innermost its top left, each from where the one round it stands, and
+  // the box stands in the innermost (its place set above), moved by nothing
   const frame = (s) => {
     const shift = { x: s.box.x - laid.box.x, y: s.box.y - laid.box.y };
-    const keys = new Map([[box, { transform: "translate(" + d(shift.x) + ", " + d(shift.y) + ")",
-      clipPath: "inset(" + boxPx(bt) + " " + d(r.right - laid.box.x - s.box.w) + " " + d(r.bottom - laid.box.y - s.box.h) + " " +
-        boxPx(bl) + " round " + boxPx(Math.max(s.round, 0.01)) + ")" }]]);
+    const round = Math.max(s.round, 0.01) * k;
+    const keys = new Map(cut ? [] : [[box, { transform: "translate(" + d(shift.x) + ", " + d(shift.y) + ")",
+      clipPath: "inset(" + boxShare(bt * k / r.height) + " " + boxShare((r.right - laid.box.x - s.box.w) / r.width) + " " +
+        boxShare((r.bottom - laid.box.y - s.box.h) / r.height) + " " + boxShare(bl * k / r.width) +
+        " round " + boxShare(round / r.width) + " / " + boxShare(round / r.height) + ")" }]]);
+    if (cut){
+      const x = (s.box.x - origin.x) / k, y = (s.box.y - origin.y) / k, w = s.box.w / k, h = s.box.h / k;
+      const corners = [[x + w - size, y + h - size], [x + w - size, y], [x, y + h - size], [x, y]];
+      cut.forEach((c, i) => keys.set(c, { transform: slide(corners[i][0] - (i ? corners[i - 1][0] : 0), corners[i][1] - (i ? corners[i - 1][1] : 0)) }));
+    }
     for (const part of parts.moves){
       const p = place(s, part), q = place(laid, part);
       const v = p && q ? { x: p.x - q.x, y: p.y - q.y } : { x: 0, y: 0 };
@@ -1071,9 +1132,16 @@ function boxGlide(box, parts, from, to, time){
   // cover of the board's own colour eased from how faint it was to how faint it lands, so the box is
   // never see-through on the way
   const veil = parts.veil, solid = veil ? ends.map(k => ({ ...k, opacity: 1 })) : ends;
-  const moves = [...a.keys()].filter(part => part === box || a.get(part).transform !== still || b.get(part).transform !== still)
+  // the move the page lands on comes first, whatever it moves: the box's own, or with a cut the
+  // outermost box's slide
+  const clock = cut ? cut[0] : box;
+  const moves = [...a.keys()].filter(part => part === clock || a.get(part).transform !== still || b.get(part).transform !== still)
     .map(part => part.animate(part === box ? solid : [a.get(part), b.get(part)], held));
   if (veil) moves.push(veil.animate([{ opacity: 1 - +from.opacity }, { opacity: 1 - +end.opacity }], held));
+  if (cut){
+    cut[0].style.filter = end.look !== "none" ? end.look : from.look;
+    return moves;
+  }
   const cast = parts.cast, copy = cast && cast.firstElementChild instanceof HTMLElement ? cast.firstElementChild : null;
   if (cast && copy){
     const c = cast.getBoundingClientRect();
@@ -1637,9 +1705,10 @@ const handMade = new Map();   // card id -> the reader typed its title
 function handMadeNote(id){ if (!handMade.has(String(id))) handMade.set(String(id), false); }
 function handMadeTyped(id){ if (handMade.has(String(id))) handMade.set(String(id), true); }
 // whether the page's row for the card holds anything the reader typed: a name being
-// typed, words or a file in the box, a kept draft, a send the board has not confirmed
+// typed, words or a file in the box, a kept draft, a send the board has not confirmed,
+// among them one waiting for its files (OUTBOX), which counts whatever happened to the row
 function handMadeHolds(id){
-  if (draftOf(id)) return true;
+  if (draftOf(id) || outboxAhead(String(id))) return true;
   const el = typeof els === "object" && els ? els[id] : null;
   if (!el) return false;
   if (el.titleEl && el.titleEl.isContentEditable && cardTitled(el)) return true;
@@ -1651,11 +1720,18 @@ function handMadeHolds(id){
 // record is judged once and let go: it stays when named or typed in, else it is asked
 // for. a card that could not be asked for goes back in the record, to be tried at the
 // next leaving. the ask is kept alive, so that one made as the page goes away still
-// reaches the board (gone: nothing is drawn or tried again after it)
+// reaches the board (gone: nothing is drawn or tried again after it). a card whose row
+// was taken down with files in it (trayParked) was left by the page, not the reader, and
+// a picture that has not reached the board is nowhere the board can see it: the card is
+// not judged while its row is down, nor once its row is built again with them
+// (handMadeAway) until the reader has been on it. it is judged at the reader's next
+// leaving of it, whatever the order of the moves before: it goes if emptied there, and
+// stays if it still holds anything
 function handMadeLeave(shown, more, gone){
   if (globalThis.macPhoneInactive) return;
   for (const [id, typed] of [...handMade]){
-    if (shown.includes(id)) continue;
+    if (shown.includes(id)){ handMadeAway.delete(id); continue; }
+    if (trayParked.has(id) || handMadeAway.has(id)) continue;
     handMade.delete(id);
     if (typed || handMadeHolds(id) || (more && more(id))) continue;
     fetch("/discard?box=" + encodeURIComponent(id), { method: "POST", keepalive: true })
@@ -1663,6 +1739,9 @@ function handMadeLeave(shown, more, gone){
       .catch(() => { if (!gone && !handMade.has(id)) handMade.set(id, false); });
   }
 }
+// the cards of the record whose row was built again with the files of a row taken down
+// (trayUnpark), and the reader not yet back on them
+const handMadeAway = new Set();
 // what each page says of itself to handMadeMoved: the cards on screen, which are not
 // left, and its own test for what handMadeHolds cannot see (the page sets it)
 let handMadeView = null;
@@ -1794,6 +1873,11 @@ if (typeof window !== "undefined" && typeof window.fetch === "function") window.
 // (standReplay): the presses go through the page's own functions, which read the card from its record
 function standLanded(stand, real){
   standMade.set(stand, real);
+  // the files of a row taken down before the card was made wait for the board's card's row, and
+  // a row built again with them waits for the reader under the board's card's id
+  const parked = trayParked.get(stand);
+  if (parked){ trayParked.delete(stand); trayParked.set(real, [...(trayParked.get(real) || []), ...parked]); }
+  if (handMadeAway.delete(stand)) handMadeAway.add(real);
   const kept = draftOf(stand);
   if (kept){
     draftPut(real, kept.text, kept.files);
@@ -5128,6 +5212,10 @@ function trayRemove(el, it){
 }
 function trayForget(it){
   it.gone = true;
+  trayStop(it);
+}
+// the file's upload stops where it is: the try under way is let go, and none waits to start
+function trayStop(it){
   clearTimeout(it.timer);
   clearTimeout(it.quiet);
   if (it.xhr){ const xhr = it.xhr; it.xhr = null; xhr.abort(); }
@@ -5272,14 +5360,66 @@ function trayWords(it){
     : it.state === "wait" ? "waiting to try again" : it.state === "queued" ? "waiting its turn" : "uploading";
 }
 
-// a card that has gone takes its tray with it
+// a card's row taken down takes its tray with it, and every upload of it is let go. a row
+// comes down whenever a reading lacks its card, which is not only when the card is gone, so
+// the files wait for the card's next row (trayUnpark), and keep the card meanwhile
+// (handMadeLeave): one that was on its way comes back marked as not uploaded, to be tried
+// again with a tap or taken out with the cross
+const trayParked = new Map();   // card id -> the files of its row taken down
 function trayDrop(el){
+  const card = draftCardOf(el) ?? el.trayCard;
   for (const it of el.trayItems){
-    trayForget(it);
-    for (const url of it.urls) URL.revokeObjectURL(url);
+    if (card == null){
+      trayForget(it);
+      for (const url of it.urls) URL.revokeObjectURL(url);
+      continue;
+    }
+    trayStop(it);
+    if (trayMoving(it)){ it.state = "failed"; it.failedAt = Date.now(); }
   }
+  if (card != null && el.trayItems.length)
+    trayParked.set(String(card), [...(trayParked.get(String(card)) || []), ...el.trayItems]);
   el.trayItems = [];
   el.trayHold = null;
+}
+// the row built again for a card takes back the files that waited for it (trayDrop). the
+// page calls this as it builds the row, before the kept draft, which then has nothing of
+// them to add. a card made by hand is judged at the reader's next leaving of it, not
+// before (handMadeLeave): the row may come back while the reader is on another card
+function trayUnpark(el, id){
+  const parked = trayParked.get(String(id));
+  if (!parked) return;
+  trayParked.delete(String(id));
+  if (handMade.has(String(id))) handMadeAway.add(String(id));
+  el.trayCard = id;
+  trayMoveIn(el, parked);
+}
+// a card drawn twice, the board's own copy (read before the answer to the card being made) beside
+// the row the reader made it in, keeps the one row: the files put in the copy move to it, each
+// square with its picture and its upload going on where it was, so the copy taken down lets no
+// file go
+function trayCarry(from, to){
+  from.trayHold = null;
+  trayMoveIn(to, from.trayItems.splice(0));
+}
+// files that stood in another row of the card come into this one, each square with its picture
+function trayMoveIn(to, moving){
+  if (!moving.length) return;
+  trayOpen(to);
+  for (const it of moving){
+    const old = it.sq, pic = old ? old.querySelector(".tsqpic") : null;
+    if (old) old.remove();
+    it.owner = trayOwner(to);
+    to.trayItems.push(it);
+    traySquare(to, it);
+    if (pic){
+      it.face.insertBefore(pic, it.veil);
+      if (old.classList.contains("drawn")) it.sq.classList.add("drawn");
+    }
+  }
+  trayDraw(to);
+  trayPump(to);
+  to.tick();
 }
 
 // the pace of a try that did not get through, shared by the rail and the phone's messages

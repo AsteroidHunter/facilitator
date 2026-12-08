@@ -703,15 +703,17 @@ interface SpaceHold {
 // a press held on the Mac's paperclip or the phone's reply box (pressHold): the clock,
 // the reply box a press on an element may listen into now, whether a point is still
 // on what was pressed, how far in px the press may move from where it came down, the
-// press itself and a press that ended before it was a hold, and what a hold starts
-// and ends
+// press itself and a press that ended before it was a hold (why: tap, moved or cancel, and
+// the ms since it came down), a hold the browser took for itself (cancel), and what a hold
+// starts and ends
 interface PressHoldOptions {
   clock: DictationClock;
   armed(pressed: Element, event: HoldPointer): DictationTarget | null;
   inside?(pressed: Element, x: number, y: number): boolean;
   slop?: number;
   onPress?(target: DictationTarget): void;
-  onLetGo?(target: DictationTarget): void;
+  onLetGo?(target: DictationTarget, why: string, ms: number): void;
+  onCancel?(): void;
   onHold(target: DictationTarget): void;
   onEnd(why: string): void;
 }
@@ -734,6 +736,14 @@ interface DictationMic {
   // what the browser said it would do about the microphone as it was asked for: prompt, granted,
   // denied or unknown (a page that cannot say, the Mac's own, the phone app's)
   ask?: string;
+  // a microphone the page opened for a hold that waited for the last listening to end (wire's
+  // early): early, the page has already shown its record button and made its on sound; over,
+  // the hold was let go of (or stopped: the why) while it waited, its microphone closed then
+  // and its button and sounds over, and what it heard is still to go
+  early?: boolean;
+  over?: string;
+  // where the page stood as the microphone was asked for (front, blurred or hidden), for the report
+  doc?: string;
 }
 // what the microphone read of its hold, for the hold's report: numbers and the names of
 // states only, never audio, words, a track's label or a device's id. Each is left out when
@@ -910,6 +920,10 @@ interface DictationSessionOptions {
   // when the page last came on screen, on the clock's own time (null where it does not know),
   // which the report says how long before the hold it was (shown)
   shownAt?(): number | null;
+  // each step of a listening, for the page's own record (DictationPage's trail): the step's fixed
+  // word (go, mic, nomic, listen, end, close), the ms since the hold began and a fixed word of what
+  // it was (a kind or a state's name), never a word heard or typed
+  trail?(step: string, ms?: number, why?: string): void;
 }
 // how one hold ended, sent to the board's log once and never carrying audio, words or a key.
 // end: early (the hold ended before the microphone opened), asked (the same, the microphone
@@ -931,6 +945,10 @@ interface DictationSessionOptions {
 // run of keydowns with the time of its last and how many it was) up to a few seconds after the hold
 // ended, keys_lead the ms from that first keydown to the hold's start (the microphone's time, mic, is
 // counted from there), keys_cut the runs left out past the cap. No other key is in it.
+// ask is what the browser said it would do about the microphone as it was asked for (prompt,
+// granted, denied), and doc where the page stood then (front: on screen with the window's focus,
+// blurred: on screen without it, hidden), each left out where unknown: an iPhone refused the
+// microphone without asking, seven holds in six minutes on Dec 5, and the report did not say why
 // by "ahead" is the ask at load that pages loaded before it was taken away still make, not a hold: its
 // end is allowed (the microphone opened, and was closed at once), denied, error or skipped (it was not
 // asked), and its kind is what the browser said (prompt, granted, denied, unknown) or busy. The board
@@ -978,6 +996,8 @@ interface DictationHoldReport {
   keys?: string;
   keys_lead?: number;
   keys_cut?: number;
+  ask?: string;
+  doc?: string;
 }
 // one run of the Space key's trail (spaceKeys): the kind (d keydown, r keydown with the repeat flag
 // set, u key up), when it began and ended in ms from the trail's start, and how many events it holds
@@ -1007,6 +1027,26 @@ interface SpaceKeys {
   adopt(): SpaceTrail | null;
   shut(trail: SpaceTrail): void;
   open(): number;
+}
+// a hold made while the last listening was still ending, which waits for it (wire): the box and
+// the way it was pressed (space, finger or clip), when, its microphone opening at once (opening)
+// and once open (mic), the sound it heard while it waited (kept) and the listening's own taker of
+// it once handed over (take), what the page showed of it (shown: its record button and on sound),
+// what ended it if it was let go of with something heard (over), whether its microphone failed
+// (failed) or was closed (closed), and whether a listening has taken it (handed)
+interface DictationWaiting {
+  to: DictationTarget;
+  way: string;
+  at: number;
+  opening: Promise<DictationMic> | null;
+  mic: DictationMic | null;
+  kept: [Int16Array, number][];
+  take: ((pcm: Int16Array, level: number) => void) | null;
+  shown: boolean;
+  over: string;
+  failed: unknown;
+  closed: boolean;
+  handed: boolean;
 }
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
@@ -1090,13 +1130,17 @@ interface DictationRun {
   flushing: boolean;
   // whether the board has answered the start (went), the clock that gives up on it (goTimer),
   // whether the page asked for Opus (wantsOpus) and the board agreed (audio), the sound frames
-  // taken (frames), and what the browser said of the microphone's question (ask)
+  // taken (frames), and what the browser said of the microphone's question (ask). retrying: a
+  // try of the start got no answer and the next is still to go or on its way
   went: boolean;
   goTimer: number;
+  retrying: boolean;
   wantsOpus: boolean;
   audio: boolean;
   frames: number;
   ask: string;
+  // where the page stood as the microphone was asked for (the report's doc), "" until known
+  doc: string;
   // for the hold's report (holdReport): when it began, when the microphone answered, when and
   // by what the hold ended, the microphone's error name, the pieces of audio posted, and
   // whether the page had been idle before it; and what the report adds to say why a hold
@@ -1166,6 +1210,10 @@ interface DictationPage {
   // sounds play on (a page with none gets its own), and whether the person has muted sounds
   chimeContext?(): AudioContext | null;
   muted?(): boolean;
+  // the page's own record of what became of each press that may start a listening and each step of
+  // a listening (the phone's input trail, in developer mode): a step's fixed word, the way it was
+  // pressed (space, finger or clip), a time in ms and a fixed word of what it was
+  trail?(step: string, way?: string, ms?: number, why?: string): void;
 }
 // the page around wire, which a test hands in: its document and window
 interface DictationEnv {

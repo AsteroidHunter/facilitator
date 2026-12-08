@@ -1361,6 +1361,7 @@ class Moves(unittest.TestCase):
         info = self.running(mine, tag=lanes._Hand({"box": "m1"}, 1, "text"))
         mine._worker_ended("toolu_1", info, acp.PAUSED)         # Claude Code reports it ended; it waits on its own work
         self.assertTrue(mine._workers["toolu_1"].get("paused"))
+        mine._settle(list(mine._results), "posted")     # the cycle that answers the pause posted its report on m1
         self.assertEqual(mine.move_worker(NAME, "a1", "m2", True), (True, {"ok": True, "from": "m1"}))
         self.assertEqual(mine.live_cards(), {"m1", "m2"})
         self.assertTrue(mine._workers["toolu_1"].get("paused"))

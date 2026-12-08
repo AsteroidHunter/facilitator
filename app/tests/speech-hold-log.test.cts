@@ -274,6 +274,23 @@ test("a report with the Space key's trail writes it on the line, after every oth
   for (const name of ["keys", "keys_lead_ms", "keys_cut"]) assert.ok(!(name in plain), name);
 });
 
+// what the browser said it would do about the microphone (ask) and where the page stood as it asked (doc),
+// last on the line: an iPhone refused the microphone without asking seven times on Dec 5, unexplained
+test("a report with what the browser said it would ask and where the page stood writes them last, and any other word is a 400", async () => {
+  await aMinuteOfItsOwn();
+  const response = await hold(GOOD + "&phrases=2&keys=d0.u400&ask=granted&doc=blurred");
+  assert.equal(response.status, 200);
+  const [line] = (await since()).filter(one => one.kind === "speechhold");
+  assert.deepEqual([line.ask, line.doc], ["granted", "blurred"]);
+  const names = Object.keys(line);
+  assert.deepEqual(names.slice(names.indexOf("keys")), ["keys", "ask", "doc"]);
+  await aMinuteOfItsOwn();
+  for (const extra of ["ask=Granted", "ask=" + "x".repeat(17), "doc=on%20screen", "doc=front1", "doc=front&doc=hidden"]) {
+    assert.equal((await hold(GOOD + "&" + extra)).status, 400, extra);
+  }
+  assert.deepEqual((await since()).filter(one => one.kind === "speechhold"), []);
+});
+
 test("a Space trail that is not runs of d, r and u with numbers is a 400 and writes nothing", async () => {
   await aMinuteOfItsOwn();
   const runs = (n: number) => Array.from({ length: n }, (_, i) => "d" + i).join(".");

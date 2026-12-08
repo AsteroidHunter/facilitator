@@ -163,20 +163,39 @@ async function closeServer(server: import("node:net").Server) {
   await new Promise(resolve => server.close(resolve));
 }
 
+// whether every one of these processes is gone, asked until they are or the
+// time is up
+async function goneWithin(pids: number[], ms: number) {
+  const alive = (pid: number) => {
+    try { process.kill(pid, 0); return true; } catch (error: any) { return error.code === "EPERM"; }
+  };
+  const deadline = Date.now() + ms;
+  while (pids.some(alive) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  return !pids.some(alive);
+}
+
 // every server a test started, and any it started through the CLI (named in
-// the folder's lock), is stopped; then the folder goes
+// the folder's lock), is stopped and waited for; then the folder goes. A
+// server writes into its own data folder as it stops (running.json, the stop
+// line), and one the CLI started is no child of the test, so the folder is
+// deleted only once its process is gone; one that will not stop is ended.
 async function cleanup(place: BoardSandbox) {
   const pids = new Set(place.children.filter(c => c.exitCode === null).map(c => c.pid));
   try {
     const held = JSON.parse(fs.readFileSync(path.join(place.data, "server.lock"), "utf8"));
     if (Number.isInteger(held.pid) && held.pid > 1) pids.add(held.pid);
   } catch {}
+  const signalled: number[] = [];
   for (const pid of pids) {
     // only a process still running this sandbox's own server.py is signalled
     if (!ownServer(place, pid)) continue;
-    try { process.kill(pid, "SIGTERM"); } catch {}
+    try { process.kill(pid, "SIGTERM"); signalled.push(pid); } catch {}
   }
   for (const child of place.children) if (child.exitCode === null) await once(child, "exit").catch(() => {});
+  if (!await goneWithin(signalled, 10000)) {
+    for (const pid of signalled) if (ownServer(place, pid)) try { process.kill(pid, "SIGKILL"); } catch {}
+    await goneWithin(signalled, 3000);
+  }
   await new Promise(resolve => setTimeout(resolve, 150));
   fs.rmSync(place.outer, { recursive: true, force: true });
 }
