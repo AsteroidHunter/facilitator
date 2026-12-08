@@ -90,6 +90,8 @@ class AutostartLive(unittest.TestCase):
 
     def test_a_card_and_then_a_reminder_start_the_agent_on_one_conversation(self):
         # -- the whole test has a time limit, lifted first when it is cleaned up
+        # the install has no time limit of its own (it is given up only when nothing arrives for 60 seconds);
+        # the alarm allows it agents.INSTALL_SECONDS on top, and a slower line ends the test
         def too_long(*_):
             raise TookTooLong("the live test took more than its time limit")
 
@@ -138,6 +140,8 @@ class AutostartLive(unittest.TestCase):
         asked = time.monotonic()
         board.say(card, "Remember this word for later: %s. Reply with only this word and nothing else: %s"
                   % (word, word))
+        # the install, when the first start needs one, has no time limit of its own; this waits for it for
+        # 60 seconds plus agents.INSTALL_SECONDS (11 minutes), so on a slower line it fails here, before the alarm
         self.assertTrue(until(lambda: lane in first[0].running(), 60 + agents.INSTALL_SECONDS),
                         "no agent started; the operator's log: %s" % notes)
         print("\nthe card started the agent in %.1f s (its program installed first when it was not)"

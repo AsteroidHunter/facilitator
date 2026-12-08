@@ -14,13 +14,20 @@ that stands in for the npm registry. Nothing leaves this machine.
   unpacking  a path with .., an absolute path, a link out of the folder, a hard
              link out of it, a device file and a folder-escaping symbolic link
              through an earlier link are refused and leave nothing
-  limits     a tarball past its size or its time is refused
+  limits     a tarball past its size is refused; one that keeps arriving is never
+             cut off for being slow, however long the whole takes, and one that
+             stops arriving is given up after the gap, once it has had its tries
   retries    a tarball whose connection is reset, or closed short of the
              length it said, is downloaded again, up to
              three more times, after waits that grow with a little randomness,
              and the packages before it are not fetched again; a fourth drop
-             is refused; a checksum that does not match and a tarball that is
-             too slow are never tried again
+             is refused; a checksum that does not match is never tried again
+  stalls     a tarball whose wait for bytes stalls (a server that never answers,
+             a TLS handshake or a connect that never finishes, a download that
+             goes quiet) is downloaded again, up to two more times, then finishes
+             when a later try gets through; a server that never answers is given
+             up after the three tries, with the stall's own words, and a drop and
+             a stall each keep their own count
   agents     through agents.install: the stamp is written last and is absent
              after a failure, two installs at once make one, a pin folder npm
              made with its stamp still counts, an agent answered no is never
@@ -45,6 +52,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -92,6 +101,12 @@ class Registry(unittest.TestCase):
         self.target = self.dir / "agents" / "fake" / "0123456789abcdef"
         self.served = {}        # path -> bytes
         self.sleep = 0
+        self.pace = None        # (bytes, seconds): the body is sent in pieces of this many bytes, this long apart
+        self.quiet = None       # (bytes, seconds): this many bytes are sent, then nothing for this long
+        self.silent = {}        # path -> how many requests for it get no answer for self.silence seconds before one is answered
+        self.hushes = {}        # path -> how many requests for it go quiet half-way for self.silence seconds before one is answered
+        self.silence = 5
+        self.hold = threading.Event()   # the stand-in's own pauses wait on this, not on time.sleep (a test may not wait for time.sleep)
         self.drops = {}         # path -> how many requests for it are reset half-way before one is answered
         self.cuts = {}          # path -> how many requests for it are closed cleanly half-way before one is answered
         self.asked = []
@@ -100,14 +115,25 @@ class Registry(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 owner.asked.append(self.path)
-                time.sleep(owner.sleep)
+                owner.hold.wait(owner.sleep)
                 data = owner.served.get(self.path)
                 if data is None:
                     self.send_error(404)
                     return
+                if owner.silent.get(self.path):
+                    owner.silent[self.path] -= 1
+                    owner.hold.wait(owner.silence)      # the connection is taken and nothing is answered, as a stalled handshake
+                    return
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
+                if owner.hushes.get(self.path):
+                    owner.hushes[self.path] -= 1
+                    self.wfile.write(data[:len(data) // 2])
+                    self.wfile.flush()
+                    owner.hold.wait(owner.silence)      # half of it, then not a byte
+                    self.close_connection = True
+                    return
                 if owner.drops.get(self.path):
                     owner.drops[self.path] -= 1
                     self.wfile.write(data[:len(data) // 2])
@@ -123,7 +149,19 @@ class Registry(unittest.TestCase):
                     self.close_connection = True        # an ordinary close, short of the length it said
                     return
                 try:
-                    self.wfile.write(data)
+                    if owner.quiet:
+                        first, wait = owner.quiet
+                        self.wfile.write(data[:first])
+                        self.wfile.flush()
+                        owner.hold.wait(wait)
+                    elif owner.pace:
+                        piece, wait = owner.pace
+                        for at in range(0, len(data), piece):
+                            self.wfile.write(data[at:at + piece])
+                            self.wfile.flush()
+                            time.sleep(wait)
+                    else:
+                        self.wfile.write(data)
                 except OSError:
                     pass
 
@@ -135,6 +173,7 @@ class Registry(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.hold.set)      # runs first: a pause still going ends, so nothing waits on it
         self.base = "http://127.0.0.1:%d/" % self.server.server_address[1]
 
     def put(self, name, data):
@@ -157,6 +196,14 @@ class Registry(unittest.TestCase):
     def refused(self, pattern, **given):
         with self.assertRaisesRegex(fetch.FetchError, pattern):
             self.install(**given)
+
+    @contextlib.contextmanager
+    def not_waited_for(self):
+        """The waits the installer makes, recorded and not waited for (the stand-in registry's own
+        pauses wait on self.hold, which this does not touch)."""
+        waits = []
+        with mock.patch.object(fetch.time, "sleep", side_effect=lambda seconds: seconds and waits.append(seconds)):
+            yield waits
 
     def tree(self):
         return sorted(str(p.relative_to(self.target)) for p in self.target.rglob("*")) if self.target.exists() else []
@@ -414,14 +461,55 @@ class Limits(Registry):
             self.refused("unpacks to more than")
         self.nothing_left()
 
-    def test_a_tarball_that_takes_too_long_is_refused(self):
+    def test_a_tarball_that_sends_nothing_for_the_gap_is_given_up_after_its_tries(self):
         data = self.put("acp", tarball({"index.js": "x"}))
         self.lock({"node_modules/acp": dict(data, version="1.0.0")})
-        self.sleep = 3
+        self.sleep = 30
         began = time.monotonic()
-        self.refused("could not be downloaded", seconds=1)
-        self.assertLess(time.monotonic() - began, 3)
-        self.assertEqual(self.asked, ["/acp.tgz"])      # too slow is not a drop: never tried again
+        with self.not_waited_for() as waits:
+            self.refused("did not finish downloading: nothing arrived for 1 seconds", stall=1)
+        took = time.monotonic() - began
+        self.assertEqual(self.asked, ["/acp.tgz"] * 3)      # the first try and two more, each given up at the gap
+        self.assertEqual(len(waits), 2)
+        self.assertGreater(took, 2.9)
+        self.assertLess(took, 10)
+        self.nothing_left()
+
+    def test_a_slow_download_that_keeps_arriving_is_never_cut_off_for_taking_long(self):
+        # a whole of about 3 seconds, three times the gap of 1: every piece comes well inside the gap
+        text = base64.b64encode(os.urandom(30000)).decode()
+        data = self.put("acp", tarball({"index.js": text}))
+        self.lock({"node_modules/acp": dict(data, version="1.0.0")})
+        self.pace = (len(self.served["/acp.tgz"]) // 15 + 1, 0.2)
+        seen = []
+        began = time.monotonic()
+        self.install(stall=1, progress=seen.append)
+        self.assertGreater(time.monotonic() - began, 2.5)
+        self.assertEqual(self.asked, ["/acp.tgz"])
+        self.assertEqual(seen[-1], len(self.served["/acp.tgz"]))
+        self.assertEqual((self.target / "node_modules/acp/index.js").read_text(), text)
+        self.assertEqual([p.name for p in self.target.parent.iterdir() if p.name.startswith(".fetch-")], [])
+
+    def test_a_download_that_stops_arriving_is_given_up_after_the_gap_and_leaves_nothing(self):
+        data = self.put("acp", tarball({"index.js": base64.b64encode(os.urandom(30000)).decode()}))
+        self.lock({"node_modules/acp": dict(data, version="1.0.0")})
+        self.quiet = (len(self.served["/acp.tgz"]) // 2, 5)     # half of it, then not a byte for 5 seconds
+        began = time.monotonic()
+        with self.assertRaises(fetch.FetchError) as got, self.not_waited_for():
+            self.install(stall=1)
+        took = time.monotonic() - began
+        self.assertEqual(str(got.exception), "node_modules/acp did not finish downloading: nothing arrived for 1 seconds")
+        self.assertEqual((got.exception.why, got.exception.dropped, got.exception.stalled), ("network", False, True))
+        self.assertGreater(took, 2.9)
+        self.assertLess(took, 10)
+        self.assertEqual(self.asked, ["/acp.tgz"] * 3)      # the first try and two more, each given up at the gap
+        self.nothing_left()
+
+    def test_a_wrong_checksum_after_a_slow_download_is_still_refused_and_deleted(self):
+        data = self.put("acp", tarball({"index.js": "x" * 3000}))
+        self.lock({"node_modules/acp": dict(data, version="1.0.0", integrity=integrity(b"other"))})
+        self.pace = (len(self.served["/acp.tgz"]) // 5 + 1, 0.2)
+        self.refused("did not match its checksum", stall=1)
         self.nothing_left()
 
 
@@ -431,13 +519,6 @@ class Retries(Registry):
         a = self.put("a", tarball({"index.js": "// a\n" * 3000}))
         b = self.put("b", tarball({"index.js": "// b\n" * 3000}))
         self.lock({"node_modules/a": dict(a, version="1.0.0"), "node_modules/b": dict(b, version="1.0.0")})
-
-    @contextlib.contextmanager
-    def not_waited_for(self):
-        """The waits the installer makes, recorded and not waited for (the stand-in registry's own pause is 0)."""
-        waits = []
-        with mock.patch.object(fetch.time, "sleep", side_effect=lambda seconds: seconds and waits.append(seconds)):
-            yield waits
 
     def installs_with(self, drops, **given):
         """install, with the waits it made."""
@@ -505,6 +586,135 @@ class Retries(Registry):
         self.assertEqual(self.asked, ["/acp.tgz"])
 
 
+class Stalls(Registry):
+    """A wait that stalls (nothing arrives for the gap) is tried again, up to STALL_RETRIES times, as a
+    dropped connection is, and the stall's own words come when the tries run out. The gap is 1 second
+    here; the waits between tries are recorded and not waited for."""
+
+    def two(self):
+        """Two packages, the first of which is fetched whole before the second's wait stalls."""
+        a = self.put("a", tarball({"index.js": "// a\n" * 3000}))
+        b = self.put("b", tarball({"index.js": "// b\n" * 3000}))
+        self.lock({"node_modules/a": dict(a, version="1.0.0"), "node_modules/b": dict(b, version="1.0.0")})
+
+    def finished(self):
+        self.assertEqual((self.target / "node_modules/a/index.js").read_text(), "// a\n" * 3000)
+        self.assertEqual((self.target / "node_modules/b/index.js").read_text(), "// b\n" * 3000)
+        self.assertEqual([p for p in self.target.parent.iterdir() if p.name.startswith(".fetch-")], [])
+
+    def test_a_server_that_does_not_answer_twice_is_tried_again_and_the_install_finishes(self):
+        self.two()
+        self.silent = {"/b.tgz": 2}
+        began = time.monotonic()
+        with self.not_waited_for() as waits:
+            self.install(stall=1)
+        self.assertGreater(time.monotonic() - began, 1.9)       # two whole gaps were waited out
+        self.assertEqual(self.asked.count("/b.tgz"), 3)
+        self.assertEqual(self.asked.count("/a.tgz"), 1, "a package already fetched was fetched again")
+        self.assertEqual(len(waits), 2)
+        for wait, base in zip(waits, (2, 4)):
+            self.assertTrue(0.75 * base <= wait <= 1.25 * base, (wait, base))
+        self.finished()
+
+    def test_a_download_that_goes_quiet_half_way_is_tried_again_from_the_start_and_finishes(self):
+        self.two()
+        self.hushes = {"/b.tgz": 1}
+        seen = []
+        with self.not_waited_for() as waits:
+            self.install(stall=1, progress=seen.append)
+        self.assertEqual(self.asked.count("/b.tgz"), 2)
+        self.assertEqual(len(waits), 1)
+        self.finished()
+        self.assertEqual(seen[-1], len(self.served["/a.tgz"]) + len(self.served["/b.tgz"]))
+
+    def test_a_connect_or_handshake_that_times_out_is_tried_again(self):
+        # what the Windows test PC met: a small package's TLS handshake stalled, once, and the install stopped
+        self.two()
+        real = urllib.request.OpenerDirector.open
+        left = [2]
+
+        def open_(opener, request, *args, **given):
+            if request.full_url.endswith("/b.tgz") and left[0]:
+                left[0] -= 1
+                raise urllib.error.URLError(socket.timeout("_ssl.c:1015: The handshake operation timed out"))
+            return real(opener, request, *args, **given)
+
+        with mock.patch.object(urllib.request.OpenerDirector, "open", open_), self.not_waited_for() as waits:
+            self.install()
+        self.assertEqual((left, len(waits)), ([0], 2))
+        self.assertEqual(self.asked.count("/b.tgz"), 1)     # the two tries before it never reached the server
+        self.finished()
+
+    def test_a_server_that_never_answers_is_given_up_after_the_tries_with_the_stalls_words(self):
+        self.two()
+        self.silent = {"/b.tgz": 99}
+        with self.assertRaises(fetch.FetchError) as got, self.not_waited_for() as waits:
+            self.install(stall=1)
+        self.assertEqual(str(got.exception), "node_modules/b did not finish downloading: nothing arrived for 1 seconds")
+        self.assertEqual((got.exception.why, got.exception.dropped, got.exception.stalled), ("network", False, True))
+        self.assertEqual(self.asked.count("/b.tgz"), 1 + fetch.STALL_RETRIES)
+        self.assertEqual(fetch.STALL_RETRIES, 2)
+        self.assertEqual(len(waits), fetch.STALL_RETRIES)
+        self.assertEqual(self.asked.count("/a.tgz"), 1)
+        self.nothing_left()
+
+    def test_a_tls_handshake_that_never_answers_is_given_up_after_the_tries(self):
+        stop = threading.Event()
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(8)
+        listener.settimeout(0.2)
+        kept = []
+
+        def take():
+            while not stop.is_set():
+                try:
+                    kept.append(listener.accept()[0])       # taken, and the hello never answered
+                except OSError:
+                    pass
+
+        thread = threading.Thread(target=take, daemon=True)
+        thread.start()
+
+        def close():
+            stop.set()
+            thread.join(5)
+            for connection in kept:
+                connection.close()
+            listener.close()
+
+        self.addCleanup(close)
+        base = "https://127.0.0.1:%d/" % listener.getsockname()[1]
+        self.lock({"node_modules/a": {"resolved": base + "a.tgz", "integrity": integrity(b"a"), "version": "1.0.0"}})
+        began = time.monotonic()
+        with self.assertRaises(fetch.FetchError) as got, self.not_waited_for():
+            self.install(stall=1, registry=base)
+        self.assertEqual(str(got.exception), "node_modules/a did not finish downloading: nothing arrived for 1 seconds")
+        self.assertEqual(len(kept), 3)
+        self.assertGreater(time.monotonic() - began, 2.9)
+        self.assertLess(time.monotonic() - began, 10)
+        self.nothing_left()
+
+    def test_a_drop_and_a_stall_each_keep_their_own_count(self):
+        self.two()
+        self.drops = {"/b.tgz": 3}
+        self.silent = {"/b.tgz": 2}
+        with self.not_waited_for() as waits:
+            self.install(stall=1)
+        self.assertEqual(self.asked.count("/b.tgz"), 6)
+        self.assertEqual(len(waits), 5)
+        self.finished()
+
+    def test_drops_are_still_tried_again_three_times_and_no_more(self):
+        self.two()
+        self.drops = {"/b.tgz": 99}
+        with self.assertRaises(fetch.FetchError) as got, self.not_waited_for() as waits:
+            self.install(stall=1)
+        self.assertEqual((got.exception.why, got.exception.dropped, got.exception.stalled), ("network", True, False))
+        self.assertEqual((self.asked.count("/b.tgz"), len(waits)), (1 + fetch.RETRIES, fetch.RETRIES))
+        self.nothing_left()
+
+
 class ThroughAgents(Registry):
     """agents.install with the real fetch, the registry address the test's own."""
 
@@ -561,6 +771,16 @@ class ThroughAgents(Registry):
         self.served["/acp.tgz"] = good
         self.assertEqual(self.install_agent(), pin)
         self.assertTrue((pin / agents.STAMP).exists())
+
+    def test_a_server_that_never_answers_gives_the_stalls_words_after_the_tries(self):
+        self.sleep = 30
+        with self.assertRaisesRegex(agents.AgentUnavailable, r"^Facilitator's copy of The fake agent could not be "
+                                                             r"downloaded: node_modules/acp did not finish "
+                                                             r"downloading: nothing arrived for 1 seconds\.$") as raised, \
+                mock.patch.object(fetch.time, "sleep"):
+            agents.install("fake", self.entry, self.operator, self.checkout, stall=1)
+        self.assertEqual((raised.exception.kind, raised.exception.why), ("install", "network"))
+        self.assertEqual(self.asked, ["/acp.tgz"] * 3)
 
     def test_two_installs_at_once_make_one(self):
         self.sleep = 1
