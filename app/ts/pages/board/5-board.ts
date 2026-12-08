@@ -8803,7 +8803,6 @@ const miniShortcutActions: ShortcutActions = {
     const t = document.activeElement;
     const typing = cardShortcutEditing(t);
     e.preventDefault(); e.stopPropagation();
-    if (e.repeat) return;   // a held key moves one card
     miniStep(shortcut.value, { focus: typing });
   },
   plainNavigate(e, shortcut){
@@ -10727,7 +10726,6 @@ const boardShortcutTyping = cardShortcutEditing;
 const boardShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     nav(shortcut.value, 0, { focus: true });
   },
   plainNavigate(e, shortcut){
