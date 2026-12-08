@@ -2284,6 +2284,76 @@ class Cycles(unittest.TestCase):
         self.assertEqual(self.posted, [("m5", "Merged: the review passed.")])
         self.assertEqual((self.mine._results, self.mine.live_cards()), ([], set()))
 
+    def test_a_waiting_worker_stopped_in_its_hand_back_before_the_end_message_has_that_cycles_words_posted(self):
+        # Claude Code hands the report back before it says the worker ended, while a command of the worker's own is
+        # listed, and the agent stops the worker in that very cycle: the stop comes before the hand-back
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.live(("a1", None, "local_agent"), ("a1-cmd", "a1", "local_bash"))
+        self.words("h1", "Merged: the review passed.")
+        self.raw(type="system", subtype="task_updated", task_id="a1", run_id="r1", patch={"status": "killed"})
+        self.assertTrue(until(lambda: "toolu_A" not in self.mine._workers, 3), self.mine._workers)
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m5", "Merged: the review passed.")])
+        self.assertEqual((self.mine._results, self.mine.live_cards()), ([], set()))
+        self.assertEqual([n for n in self.owner.notes if "no worker's end" in n], [])
+        # Claude Code's end message that follows is a repeat
+        self.raw(type="system", subtype="task_notification", task_id="a1", tool_use_id="toolu_A", run_id="r1",
+                 status="killed", output_file="/nowhere", summary="stopped")
+        # a worker stopped in a cycle that hands back another worker's report has nothing posted, then or later
+        self.card_turn("m6", "toolu_B", "b1", "r2")
+        self.card_turn("m7", "toolu_C", "c1", "r3")
+        self.words("h2", "The app's write-up.")
+        self.raw(type="system", subtype="task_updated", task_id="b1", run_id="r2", patch={"status": "killed"})
+        self.handback("c1")
+        self.settled(2)
+        self.words("h3", "The study's write-up.")
+        self.handback("b1")
+        time.sleep(0.3)
+        self.assertEqual(self.posted, [("m5", "Merged: the review passed."), ("m7", "The app's write-up.")])
+        self.assertEqual(self.mine._results, [])
+
+    def test_a_waiting_worker_moved_in_its_hand_back_has_that_cycles_words_posted_on_the_card_it_was_moved_to(self):
+        # Claude Code says the worker ended while a command of its own runs; in the cycle that hands its report back
+        # the agent moves it to m7 and writes the result, which goes where the worker is now
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.pause("toolu_A", "a1", "r1")
+        self.words("h1", "The result, for m7.")
+        self.assertEqual(self.mine.move_worker(self.mine.name, "a1", "m7", False), (True, {"ok": True, "from": "m5"}))
+        self.assertEqual(self.mine.live_cards(), {"m7"})
+        self.handback("a1")
+        self.settled(1)
+        self.assertEqual(self.posted, [("m7", "The result, for m7.")])
+        self.assertEqual(self.mine._results, [])
+        self.assertEqual(self.mine.live_cards(), {"m7"})
+
+    def test_a_waiting_worker_stopped_in_another_cards_turn_is_told_as_stopped_not_as_still_waiting(self):
+        settle = lanes.WORKER_SETTLE
+        lanes.WORKER_SETTLE = 0.3
+        self.addCleanup(setattr, lanes, "WORKER_SETTLE", settle)
+        told, kept = [], {}
+        self.mine._tell_late = lambda card, works, ref=None, restarted=None: told.append((card, works)) or True
+        self.mine._record_own = lambda **fields: kept.update(fields)
+        # the pause's notice comes into a turn on m7, where the agent stops the worker
+        self.card_turn("m5", "toolu_A", "a1", "r1")
+        self.pause("toolu_A", "a1", "r1")
+        turn, ident = self.prompt("m7")
+        self.placeholder("r1")
+        self.words("c1", "The card's answer.")
+        self.raw(type="system", subtype="task_updated", task_id="a1", run_id="r1", patch={"status": "killed"})
+        self.answered(ident)
+        self.assertTrue(until(lambda: "toolu_A" not in self.mine._workers, 3), self.mine._workers)
+        # the record keeps its report as one whose worker ended, so a restart still tells of it
+        self.assertEqual([(one["card"], one.get("ended")) for one in kept["workers"]], [("m5", "killed")])
+        # once the agent is quiet it is told of it on m5, as a report whose worker was stopped
+        self.client.own_idle_seconds = lambda: 999
+        self.mine._start_thread(lambda: lanes.Orchestrator._settle_ends(self.mine))
+        self.assertTrue(until(lambda: told, 5), [(r.card, r.state, r.status) for r in self.mine._results])
+        self.assertEqual(told, [("m5", [("Worker a1", "killed")])])
+        message = cards.late_text("m5", told[0][1])
+        self.assertIn("- Worker a1 (handed back its report, then was stopped)", message)
+        self.assertNotIn("still waits", message)
+
     def test_a_paused_worker_carried_on_in_the_cycle_that_answers_its_report_has_that_cycles_words_posted(self):
         self.card_turn("m5", "toolu_A", "a1", "r1")
         self.pause("toolu_A", "a1", "r1")
@@ -2390,14 +2460,14 @@ class Cycles(unittest.TestCase):
         acp.WAKE_GAP = 0.3
         self.addCleanup(setattr, acp, "WAKE_GAP", wake)
         # a stopped worker leaves nothing kept for its end; the report it handed back at its pause still waits for
-        # the cycle that answers it
+        # the cycle that answers it, as one whose worker was stopped
         self.card_turn("m5", "toolu_A", "a1", "r1")
         self.pause("toolu_A", "a1", "r1")
         self.assertTrue(until(lambda: "a1" in self.mine._pause_refs, 3))
         self.raw(type="system", subtype="task_notification", task_id="a1", tool_use_id="toolu_A", run_id="r1",
                  status="stopped", output_file="/nowhere", summary="stopped")
         self.assertTrue(until(lambda: "a1" not in self.mine._pause_refs, 3), self.mine._pause_refs)
-        self.assertEqual([(r.card, r.status) for r in self.mine._results], [("m5", acp.PAUSED)])
+        self.assertEqual([(r.card, r.status) for r in self.mine._results], [("m5", "stopped")])
         self.words("h0", "Nothing to post")
         self.handback("a1")
         self.assertTrue(until(lambda: not self.mine._results, 3), [(r.card, r.state) for r in self.mine._results])
