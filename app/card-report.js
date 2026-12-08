@@ -122,15 +122,24 @@
   // is named: a throw from outside in a listener added before the reporter started, a handler
   // set as a property (onmessage, onload), an observer's callback, a microtask, or code running
   // in a world of its own still comes as a bare "Script error.". a throw written down here
-  // reaches the error listener again from this file, the page's own, with the error itself,
-  // and is not written twice (caughtErrors)
+  // reaches the error listener again from this file, the page's own, with the thrown value
+  // itself, and is not written twice (caughtBefore): an object is kept in caughtErrors, and
+  // a value that is no object, which no such set can hold, waits in caughtValue for its one
+  // error event
   const caughtErrors = new WeakSet();
+  let caughtValue = null;
+  function caughtBefore(error) {
+    if (error && typeof error === "object") return caughtErrors.has(error);
+    if (!caughtValue || !Object.is(caughtValue.value, error)) return false;
+    caughtValue = null;
+    return true;
+  }
   function caught(error, entry) {
     try {
       if (error && typeof error === "object") {
         if (caughtErrors.has(error)) return;
         caughtErrors.add(error);
-      }
+      } else caughtValue = { value: error };
       const thrown = error;
       const where = frameOf(thrown);
       add("error", { message: (thrown && thrown.message) || String(error == null ? "a throw with nothing in it" : error),
@@ -317,11 +326,12 @@
     watchFetch();
     watchFreeze();
     addEventListener("error", function (event) {
+      if (!event) return;
+      // written down already, with its real words and place, where it was caught (catchEntries)
+      if (caughtBefore(event.error)) return;
       // a picture or a script that failed to load fires this too, carrying no
       // message at all; that is not a page error and there is nothing to say
-      if (!event || !event.message) return;
-      // written down already, with its real words and place, where it was caught (catchEntries)
-      if (event.error && typeof event.error === "object" && caughtErrors.has(event.error)) return;
+      if (!event.message) return;
       add("error", { message: event.message, file: event.filename,
                      line: event.lineno, col: event.colno, doing: doing });
     });

@@ -9,7 +9,9 @@
 // upload was let go and the card was asked for in the same moment, Dec 7 10:13 AM): the
 // empty card check read only the row's tray, so the card counted as empty and the
 // board deleted it. A card's files now count wherever they are: in its row, waiting for
-// the row built again, or with a send that waits on them.
+// the row built again, or with a send that waits on them. A card whose row was built
+// again with them is judged at the reader's next leaving of it, whatever order the reader
+// takes: emptied there it goes, still holding something it stays.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test, beforeEach }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -133,7 +135,7 @@ beforeEach(() => {
   uploads.length = 0;
   S.els = {};
   S.macPhoneInactive = false;
-  run("handMade.clear(); OUTBOX.length = 0; if (typeof trayParked !== 'undefined') trayParked.clear()");
+  run("handMade.clear(); OUTBOX.length = 0; if (typeof trayParked !== 'undefined') trayParked.clear(); if (typeof handMadeAway !== 'undefined') handMadeAway.clear()");
 });
 
 test("a new card whose picture is on its way is kept when its row is taken down and the card is left", async () => {
@@ -240,21 +242,62 @@ test("a picture whose row was taken down as it uploaded stands in the row built 
   assert.deepEqual(discards(), [], "the card holding a picture was asked for as empty");
 });
 
-test("a picture whose row was taken down, crossed out in the row built again, leaves the card empty, and it goes", async () => {
-  row("m22");
-  S.handMadeNote("m22");
-  S.trayAdd("m22", [picture()]);
-  takeDown("m22");
-  // the page moves off the card whose row it took down: the card is not judged until its row is back
-  S.handMadeLeave([]);
+// the moves between the take-down and the reader coming back to the card, in the orders the pages
+// make them: the leavings each page judges at, with the cards on screen at each (handMadeLeave)
+const ORDERS: [string, (id: string) => void][] = [
+  // the reader goes straight back to the card when its row is built again
+  ["straight back", id => { S.handMadeLeave(["3"]); rebuild(id); S.handMadeLeave([id]); }],
+  // the Mac board: the take-down moves the reader off every card, and the reading that builds the row
+  // again judges the cards at its end (apply calls handMadeMoved) before the reader picks the card
+  ["the Mac board's reading", id => { S.handMadeLeave([]); rebuild(id); S.handMadeLeave([]); S.handMadeLeave([id]); }],
+  // the phone: the row is built again while the reader looks at other cards, then the reader comes back
+  ["other cards first", id => { S.handMadeLeave(["3"]); rebuild(id); S.handMadeLeave(["4"]); S.handMadeLeave(["3"]); S.handMadeLeave([id]); }],
+];
+
+test("a picture whose row was taken down, crossed out in the row built again, leaves the card empty, and it goes at the reader's next leaving, whatever the order", async () => {
+  for (const [order, back] of ORDERS) {
+    asked.length = 0;
+    const id = "m22-" + order.replace(/\W+/g, "-");
+    row(id);
+    S.handMadeNote(id);
+    S.trayAdd(id, [picture()]);
+    takeDown(id);
+    back(id);
+    await settle();
+    assert.deepEqual(discards(), [], order + ": the card holding a picture was asked for");
+    const again = S.els[id];
+    assert.equal(again.trayItems.length, 1, order + ": the row built again holds no picture");
+    cross(again.trayItems[0]);
+    assert.equal(again.trayItems.length, 0);
+    S.handMadeLeave(["3"]);
+    await settle();
+    assert.deepEqual(discards(), [id], order + ": the emptied card was not asked for when the reader left it");
+  }
+});
+
+test("a card whose row built again still holds the picture stays, whatever the order, and when the page goes away", async () => {
+  for (const [order, back] of ORDERS) {
+    asked.length = 0;
+    const id = "m27-" + order.replace(/\W+/g, "-");
+    row(id);
+    S.handMadeNote(id);
+    S.trayAdd(id, [picture()]);
+    takeDown(id);
+    back(id);
+    S.handMadeLeave(["3"]);
+    S.handMadeLeave([], null, true);
+    await settle();
+    assert.deepEqual(discards(), [], order + ": the card holding a picture was asked for");
+  }
+  // built again while the reader is elsewhere, and the page goes away before the reader is back
+  row("m28");
+  S.handMadeNote("m28");
+  S.trayAdd("m28", [picture()]);
+  takeDown("m28");
+  rebuild("m28");
+  S.handMadeLeave([], null, true);
   await settle();
-  assert.deepEqual(discards(), []);
-  const again = rebuild("m22");
-  cross(again.trayItems[0]);
-  assert.equal(again.trayItems.length, 0);
-  S.handMadeLeave([]);
-  await settle();
-  assert.deepEqual(discards(), ["m22"]);
+  assert.deepEqual(discards(), [], "the card holding a picture was asked for as the page went away");
 });
 
 test("a picture in a row taken down before the board made the card stands in the board's card's row", async () => {

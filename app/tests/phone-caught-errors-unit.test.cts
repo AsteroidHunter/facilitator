@@ -46,13 +46,17 @@ function page(name = "phone") {
   vm.runInContext(report, context, { filename: REPORT });
   context.startReporter(name, { phoneHistory: false });
   // the browser running something the page handed it: a throw goes on to the error listener
-  // after the task's microtasks, in full when the reporter's catch threw it on, else bare
+  // after the task's microtasks, in full when the reporter's catch threw it on, else bare. a
+  // value that is no object has no stack: both engines place it at the throw that last let it
+  // go, the catch's own in card-report.js when what the browser ran was the catch (Dec 7)
   const browserRuns = async (fn: (...args: unknown[]) => unknown, ...args: unknown[]) => {
     try { fn(...args); } catch (error) {
       await Promise.resolve();
       const thrown = error as Partial<Error>;
-      const throughCatch = String(thrown.stack).includes(REPORT);
-      const told = throughCatch ? { message: "TypeError: " + thrown.message, filename: REPORT, lineno: 1, colno: 1, error } : HIDDEN;
+      const object = error !== null && typeof error === "object";
+      const throughCatch = object ? String(thrown.stack).includes(REPORT) : report.includes(Function.prototype.toString.call(fn));
+      const told = throughCatch ? { message: object ? "TypeError: " + thrown.message : String(error), filename: REPORT, lineno: 1, colno: 1, error }
+        : HIDDEN;
       for (const listen of windowEvents.error || []) listen(told);
       return true;
     }
@@ -110,6 +114,20 @@ requestAnimationFrame(function drawn(){ throw new RangeError("the frame tripped"
   const written = await p.reports();
   assert.deepEqual(written.map(r => [r.message, r.file, r.line, r.doing.replace(/^\S+ /, "")]).sort(),
     [["the frame tripped", OUTSIDE, 2, "in a frame"], ["the timer tripped", OUTSIDE, 1, "in a timer"]]);
+});
+
+test("a value that is no object, thrown by outside code in a timer or a listener, is written once, with its words and what ran it", async () => {
+  const p = page();
+  const target = p.outside(`setTimeout(function later(){ throw "the timer tripped on a string"; }, 10);
+const box = new EventTarget();
+box.addEventListener("keydown", function typed(){ throw 404; });
+box`);
+  const [given] = [...target.heard.keydown];
+  assert.ok(await p.browserRuns(p.timers[0]), "the timer the page gave did not throw on");
+  assert.ok(await p.browserRuns(given, { type: "keydown" }), "the handler the page gave did not throw on");
+  const written = await p.reports();
+  assert.deepEqual(written.map(r => [r.message, r.count, r.doing.replace(/^\S+ /, "")]).sort(),
+    [["404", 1, "in keydown handler"], ["the timer tripped on a string", 1, "in a timer"]]);
 });
 
 test("a handler taken off is taken off, and one added twice runs once", () => {

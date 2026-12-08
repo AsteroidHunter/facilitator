@@ -54,7 +54,7 @@ function logicPage(storage = new Map<string, string>()) {
     },
     draftOf: (id: string) => drafts.get(id) || null,
     // no row of a card was taken down with files in it, and no send waits on its files
-    trayParked: new Map(), outboxAhead: () => false,
+    trayParked: new Map(), handMadeAway: new Set(), outboxAhead: () => false,
     draftPut: (id: string, text: string, files: unknown[]) => { if (text) drafts.set(id, { text, files }); else drafts.delete(id); },
     draftTouch: (id: string) => did.push("touch " + id),
     closeCardNow: (id: string) => did.push("close " + id),

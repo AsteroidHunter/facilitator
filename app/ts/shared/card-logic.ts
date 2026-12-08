@@ -1653,14 +1653,17 @@ function handMadeHolds(id: string){
 // for. a card that could not be asked for goes back in the record, to be tried at the
 // next leaving. the ask is kept alive, so that one made as the page goes away still
 // reaches the board (gone: nothing is drawn or tried again after it). a card whose row
-// was taken down with files in it (trayParked) is not judged until its row is built
-// again: the page moved off it, not the reader, and a picture that has not reached the
-// board is nowhere the board can see it. it is judged at the next leaving after that, so
-// one the reader empties there still goes
+// was taken down with files in it (trayParked) was left by the page, not the reader, and
+// a picture that has not reached the board is nowhere the board can see it: the card is
+// not judged while its row is down, nor once its row is built again with them
+// (handMadeAway) until the reader has been on it. it is judged at the reader's next
+// leaving of it, whatever the order of the moves before: it goes if emptied there, and
+// stays if it still holds anything
 function handMadeLeave(shown: string[], more?: ((id: string) => boolean) | null, gone?: boolean){
   if (globalThis.macPhoneInactive) return;
   for (const [id, typed] of [...handMade]){
-    if (shown.includes(id) || trayParked.has(id)) continue;
+    if (shown.includes(id)){ handMadeAway.delete(id); continue; }
+    if (trayParked.has(id) || handMadeAway.has(id)) continue;
     handMade.delete(id);
     if (typed || handMadeHolds(id) || (more && more(id))) continue;
     fetch("/discard?box=" + encodeURIComponent(id), { method: "POST", keepalive: true })
@@ -1668,6 +1671,9 @@ function handMadeLeave(shown: string[], more?: ((id: string) => boolean) | null,
       .catch(() => { if (!gone && !handMade.has(id)) handMade.set(id, false); });
   }
 }
+// the cards of the record whose row was built again with the files of a row taken down
+// (trayUnpark), and the reader not yet back on them
+const handMadeAway = new Set<string>();
 // what each page says of itself to handMadeMoved: the cards on screen, which are not
 // left, and its own test for what handMadeHolds cannot see (the page sets it)
 let handMadeView: HandMadeView | null = null;
@@ -1799,9 +1805,11 @@ if (typeof window !== "undefined" && typeof window.fetch === "function") window.
 // (standReplay): the presses go through the page's own functions, which read the card from its record
 function standLanded(stand: string, real: string){
   standMade.set(stand, real);
-  // the files of a row taken down before the card was made wait for the board's card's row
+  // the files of a row taken down before the card was made wait for the board's card's row, and
+  // a row built again with them waits for the reader under the board's card's id
   const parked = trayParked.get(stand);
   if (parked){ trayParked.delete(stand); trayParked.set(real, [...(trayParked.get(real) || []), ...parked]); }
+  if (handMadeAway.delete(stand)) handMadeAway.add(real);
   const kept = draftOf(stand);
   if (kept){
     draftPut(real, kept.text, kept.files);
@@ -5235,11 +5243,13 @@ function trayDrop(el: CardParts){
 }
 // the row built again for a card takes back the files that waited for it (trayDrop). the
 // page calls this as it builds the row, before the kept draft, which then has nothing of
-// them to add
+// them to add. a card made by hand is judged at the reader's next leaving of it, not
+// before (handMadeLeave): the row may come back while the reader is on another card
 function trayUnpark(el: CardParts, id: string){
   const parked = trayParked.get(String(id));
   if (!parked) return;
   trayParked.delete(String(id));
+  if (handMade.has(String(id))) handMadeAway.add(String(id));
   el.trayCard = id;
   trayMoveIn(el, parked);
 }
