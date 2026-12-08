@@ -1222,7 +1222,8 @@ class DownloadCount(Scratch):
 class Screen:
     """A plain terminal screen of `columns` cells, as a console keeps one: a line that is full goes on to the
     next row when the next character comes, and the codes a line drawn again in place uses are read: carriage
-    return, new line, cursor up (ESC [ n A), erase the line (ESC [ 2 K) and erase from the cursor down (ESC [ J)."""
+    return, new line, cursor up (ESC [ n A), erase the line (ESC [ 2 K) and erase from the cursor down (ESC [ J).
+    A NUL is nothing, as it is to a Windows console from Windows 10's version 2004 on and to the app's xterm."""
 
     def __init__(self, columns):
         self.columns = columns
@@ -1251,6 +1252,8 @@ class Screen:
                 i += len(code.group(0))
                 continue
             i += 1
+            if char == "\0":
+                continue
             if char == "\r":
                 self.col, self.waiting = 0, False
             elif char == "\n":
@@ -1292,15 +1295,22 @@ class OnScreen(io.StringIO):
 
 class WindowsSys:
     """The sys of a program's own module with the platform said to be Windows, whose console is as wide as columns:
-    the libraries (ssl, subprocess) keep their own sys, and the Screen stands for the console."""
+    the libraries (ssl, subprocess) keep their own sys, and the Screen stands for the console. build is the
+    Windows build getwindowsversion tells (26100 is Windows 11's 24H2, 18363 Windows 10's 1909)."""
+
+    def __init__(self, build=26100):
+        self.build = build
+
+    def getwindowsversion(self):
+        return mock.Mock(build=self.build)
 
     def __getattr__(self, name):
         return "win32" if name == "platform" else getattr(sys, name)
 
 
-def on_windows(module, columns):
+def on_windows(module, columns, build=26100):
     stack = contextlib.ExitStack()
-    stack.enter_context(mock.patch.object(module, "sys", WindowsSys()))
+    stack.enter_context(mock.patch.object(module, "sys", WindowsSys(build)))
     stack.enter_context(mock.patch.object(shutil, "get_terminal_size", return_value=os.terminal_size((columns, 24))))
     return stack
 
@@ -1405,7 +1415,7 @@ class RedrawOnWindows(Scratch):
             self.spin(cli, out, [label])
             self.assertEqual(out.getvalue(), "\r\x1b[2K\u280b " + label + " \r\x1b[2K")
 
-    def drawn_in_the_app(self, cli, label, columns, *, windows, in_app=True):
+    def drawn_in_the_app(self, cli, label, columns, *, windows, in_app=True, build=26100):
         """The bytes of the spinner drawing label once and being stopped, in a console of columns cells."""
         with mock.patch.dict(os.environ):
             os.environ.pop("FACILITATOR_INSTALL_FROM_APP", None)
@@ -1413,17 +1423,18 @@ class RedrawOnWindows(Scratch):
                 os.environ["FACILITATOR_INSTALL_FROM_APP"] = "1"
             out = OnScreen(columns if columns > 0 else 80)        # the screen only carries the bytes
             if windows:
-                with on_windows(cli, columns):
+                with on_windows(cli, columns, build):
                     self.spin(cli, out, [label])
             else:
                 with mock.patch.object(shutil, "get_terminal_size", return_value=os.terminal_size((columns, 24))):
                     self.spin(cli, out, [label])
             return out.getvalue()
 
-    def test_on_windows_the_app_box_gets_no_space_after_a_line_that_fills_its_row_exactly(self):
+    def test_on_windows_the_app_box_gets_a_nul_in_place_of_the_space_after_a_line_that_fills_its_row_exactly(self):
         # the setup page's word wrapper leaves out a space that ends a full row, so on a console that hands it the
         # program's own text the space would put the line on one row fewer than the redraw counts and the redraw
-        # would go up one row too many and erase the setup text above the line
+        # would go up one row too many and erase the setup text above the line. A NUL ends the held word as the
+        # space does and takes no cell, so the line's last word is never the end of what the box is written
         cli = self.load_cli()
         for count in ("9", "45", "188"):        # setup's line at one, two and three digits
             label = self.WORDS + ": %s of 188 MB" % count
@@ -1431,11 +1442,51 @@ class RedrawOnWindows(Scratch):
             for columns in range(20, 100):
                 with self.subTest(count=count, columns=columns):
                     drawn = self.drawn_in_the_app(cli, label, columns, windows=True)
-                    self.assertIn(line, drawn)
-                    self.assertEqual(line + " " in drawn, len(line) % columns != 0)
+                    fills = len(line) % columns == 0
+                    # the stop goes up the rows the line took: the space takes a cell, the NUL none
+                    up = (len(line) + (0 if fills else 1) - 1) // columns
+                    self.assertEqual(drawn, "\r\x1b[2K" + line + ("\0" if fills else " ")
+                                     + ("\r\x1b[%dA\x1b[J" % up if up else "\r\x1b[2K"))
         label = self.WORDS + ": 45 of 188 MB"
         line = "\u280b " + label
-        self.assertEqual(self.drawn_in_the_app(cli, label, len(line), windows=True), "\r\x1b[2K" + line + "\r\x1b[2K")
+        self.assertEqual(self.drawn_in_the_app(cli, label, len(line), windows=True), "\r\x1b[2K" + line + "\0\r\x1b[2K")
+
+    def test_a_windows_console_older_than_version_2004_gets_no_nul_after_a_line_that_fills_its_row_exactly(self):
+        # such a console put a NUL in a cell of its own, which would put the line on a row more than the redraw goes up
+        cli = self.load_cli()
+        label = self.WORDS + ": 45 of 188 MB"
+        line = "\u280b " + label
+        for build in (17763, 18363):
+            with self.subTest(build=build):
+                self.assertEqual(self.drawn_in_the_app(cli, label, len(line), windows=True, build=build),
+                                 "\r\x1b[2K" + line + "\r\x1b[2K")
+                self.assertEqual(self.drawn_in_the_app(cli, label, len(line) + 1, windows=True, build=build),
+                                 "\r\x1b[2K" + line + " \r\x1b[2K")
+        self.assertEqual(self.drawn_in_the_app(cli, label, len(line), windows=True, build=19041), "\r\x1b[2K" + line + "\0\r\x1b[2K")
+
+    def test_at_the_widths_the_line_fills_exactly_the_text_above_stays_and_the_line_keeps_its_rows_on_windows(self):
+        cli = self.load_cli()
+        above = ["Setup's text 1.", "Setup's text 2."]
+        labels = [self.WORDS] + [self.WORDS + ": %d of 188 MB" % megabytes for megabytes in (0, 9, 10, 99, 100, 188)]
+        for columns in (20, 30, 31, 47, 60, 61, 62):       # the plain line fills 47; the counts 60, 61 and 62, or two rows of 30 or 31
+            for build in (26100, 18363):
+                with self.subTest(columns=columns, build=build), on_windows(cli, columns, build), mock.patch.dict(os.environ):
+                    os.environ["FACILITATOR_INSTALL_FROM_APP"] = "1"
+                    out = OnScreen(columns)
+                    out.write("\r\n".join(above) + "\r\n")
+                    with contextlib.redirect_stdout(out):
+                        spinner = cli.Spinner(labels[0])
+                        for n, label in enumerate(labels):
+                            spinner.relabel(label)
+                            spinner.draw(n)
+                            line = "\u280b " + label
+                            rows = -(-len(line) // columns)        # a space after it shares its last row
+                            self.assertEqual(out.screen.lines()[:2], above, label)
+                            self.assertEqual(len(out.screen.lines()), 2 + rows, label)
+                        spinner.thread = threading.Thread(target=lambda: None)
+                        spinner.thread.start()
+                        spinner.stop()
+                    self.assertEqual(out.screen.lines(), above)
 
     def test_the_app_box_keeps_its_space_on_the_mac_and_a_terminal_keeps_none_at_the_width_of_the_line(self):
         cli = self.load_cli()

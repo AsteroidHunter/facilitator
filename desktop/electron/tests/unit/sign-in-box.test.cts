@@ -187,7 +187,8 @@ test("the module is a plain script: it sets window.FacilitatorSignInBox and noth
 });
 
 // the word wrapper on its own, with a small screen to read what its output draws: letters wrap at the width, \r goes to the row's
-// start, \n down a row, and the escape sequences the installer uses (up, erase the row, erase from here down) do what they say
+// start, \n down a row, and the escape sequences the installer uses (up, erase the row, erase from here down) do what they say;
+// a NUL is nothing, as it is to xterm
 function screenOf(text: string, cols: number) {
   const rows: string[][] = [[]];
   let y = 0, x = 0;
@@ -204,6 +205,7 @@ function screenOf(text: string, cols: number) {
       else if (csi[2] === "J") { rows[y] = rows[y].slice(0, x); rows.length = y + 1; }
       continue;
     }
+    if (c === "\0") continue;
     if (c === "\r") { x = 0; continue; }
     if (c === "\n") { y += 1; rows[y] ||= []; continue; }
     if (x >= cols) { y += 1; x = 0; rows[y] ||= []; }
@@ -295,6 +297,24 @@ test("a line that ends with a space has its last word shown at once, only the sp
     shown.feed(frameOf(n, count) + " ");
     assert.match(shown.screen().at(-1) ?? "", /45 of 188 MB$/, `frame ${n}`);
   }
+});
+
+test("a line that fills its row exactly and ends with a NUL has its last word shown at once and keeps its one row: the NUL takes no cell", async () => {
+  // setup's line on Windows where it fills its row exactly: a space would be left out at the row's end, so the program ends it with a NUL
+  const count = `${DOWNLOADING}: 45 of 188 MB`;
+  const cols = `⠋ ${count}`.length;
+  const w = wrapperOf(cols);
+  w.feed(PYTHON + "\r\n");
+  for (let n = 0; n < 25; n++) {
+    w.feed(frameOf(n, count) + "\0");
+    assert.deepEqual(w.screen(), [PYTHON, `${FRAMES[n % FRAMES.length]} ${count}`], `frame ${n}`);
+  }
+  await MOMENT();
+  assert.deepEqual(w.screen(), [PYTHON, `${FRAMES[24 % FRAMES.length]} ${count}`]);
+  assert.match(w.text(), /\x00/, "the NUL is passed on to xterm");
+  const held = wrapperOf(cols);
+  held.feed(frameOf(0, count));
+  assert.doesNotMatch(held.text(), /MB/, "with nothing after it the word waits for its moment");
 });
 
 test("a wrapped line that ends with a line end is not pulled up by the carriage return before it", async () => {
