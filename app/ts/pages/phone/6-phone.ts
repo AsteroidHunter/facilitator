@@ -7185,7 +7185,6 @@ const phoneShortcutActions: ShortcutActions = {
   cardsDrawer(e){ toggleMenuKey(e, tickets); },
   navigate(e, shortcut){
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, phoneShortcutTyping(e.target));
   },
   plainNavigate(e, shortcut){
@@ -7364,7 +7363,6 @@ const menuShortcutActions: ShortcutActions = {
   navigate(e, shortcut){
     if (!drawerOpen()) return;
     e.preventDefault();
-    if (e.repeat) return;   // a held key moves one card
     stepCard(shortcut.value, false);
     drawerRows().find(r => r.dataset.id === selectedId)?.scrollIntoView({ block: "nearest" });
   },
