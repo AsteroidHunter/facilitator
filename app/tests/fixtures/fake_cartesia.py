@@ -16,8 +16,14 @@ Cartesia (speech_to_text.Cartesia):
                           is refused at the handshake with a 401 as Cartesia's
                           HTTP errors are. It checks the rest of the query
                           (model, which must be one of MODELS, Cartesia's own
-                          list, encoding, sample rate, version and turn end),
-                          then answers the audio it is sent from a script.
+                          list, encoding, sample rate, version and turn end, and
+                          language_hint, which may be left out), then answers the
+                          audio it is sent from a script. A language_hint is taken
+                          as Cartesia takes it: on ink-preview only, one per
+                          language, up to HINT_MOST, each a base code from
+                          HINT_LANGUAGES; any other (ink-2, which "doesn't take
+                          hints", an unlisted code, a seventh hint) is answered
+                          with an error event and the socket closed.
 
 What it does on the socket, each set by a test before it connects:
 
@@ -34,7 +40,7 @@ What it does on the socket, each set by a test before it connects:
 
 What it saw is in checks (one dict per token call: key_ok, version, asked) and
 sessions (one dict per socket: token_ok, key_header, query without the token,
-audio as received, closed_by_client, close_command, texts); minted is every token
+audio as received, closed_by_client, close_command, texts, hint_refused); minted is every token
 it made, {token: {made, life}}, and expire_tokens() ends them all at once.
 
     fake = FakeCartesia("test-key-...")
@@ -67,6 +73,15 @@ VERSION = "2026-08-14"
 MODELS = ("ink-2", "ink-preview")
 QUERY = {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
          "cartesia_version": [VERSION], "turn_end_timeout_ms": ["2000"]}
+# the language hints the turn endpoint takes on ink-preview (https://docs.cartesia.ai/use-the-api/stt/languages.md):
+# the 44 base codes of its table, written out here and not read from the board, one language_hint each, at most 6
+HINT_QUERY = "language_hint"
+HINT_MODELS = ("ink-preview",)
+HINT_MOST = 6
+HINT_LANGUAGES = frozenset((
+    "ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "fi", "fr", "gu", "he", "hi", "hu", "id", "it", "ja", "ka",
+    "kn", "ko", "ml", "mr", "ms", "nl", "no", "or", "pa", "pl", "pt", "ro", "ru", "sk", "sv", "ta", "te", "th", "tl",
+    "tr", "uk", "ur", "vi", "yue", "zh"))
 TOKEN_QUERY = "access_token"
 UNAUTHORIZED = {"error_code": None, "title": "Unauthorized", "message": "Invalid API key.",
                 "request_id": "00000000-0000-0000-0000-000000000000"}
@@ -212,13 +227,15 @@ class FakeCartesia:
         token = query.pop(TOKEN_QUERY, [None])[0]
         record = {"token_ok": self._alive(token), "key_header": "x-api-key" in headers or "authorization" in headers,
                   "query": query, "audio": bytearray(), "closed_by_client": False, "close_command": False,
-                  "texts": [], "ended": False}
+                  "texts": [], "ended": False, "hint_refused": False}
         self.sessions.append(record)
         if self.accept_delay:
             await asyncio.sleep(self.accept_delay)
         asked = record["query"].get("model", [""])[0]
+        hints = record["query"].get(HINT_QUERY, [])
+        rest = {name: value for name, value in record["query"].items() if name != HINT_QUERY}
         if (not record["token_ok"] or record["key_header"] or asked not in MODELS
-                or record["query"] != {**QUERY, "model": [asked]}):
+                or rest != {**QUERY, "model": [asked]}):
             status = 401 if not record["token_ok"] else 400
             payload = json.dumps(UNAUTHORIZED if status == 401 else
                                  {**UNAUTHORIZED, "title": "Bad request", "message": "Bad query."}).encode()
@@ -232,6 +249,17 @@ class FakeCartesia:
         request_id = str(uuid.uuid4())
         writer.write(ws.send(TextMessage(data=json.dumps({"type": "connected", "request_id": request_id}))))
         await writer.drain()
+        if hints and (asked not in HINT_MODELS or len(hints) > HINT_MOST
+                      or any(hint not in HINT_LANGUAGES for hint in hints)):
+            # as Cartesia answers a hint it does not take: an error event, then the connection closes
+            record["hint_refused"] = True
+            writer.write(ws.send(TextMessage(data=json.dumps(
+                {"type": "error", "done": True, "request_id": request_id, "status_code": 400, "error_code": None,
+                 "title": "Bad request", "message": "Unsupported language hint."}))))
+            writer.write(ws.send(CloseConnection(code=1000)))
+            await writer.drain()
+            record["ended"] = True
+            return
         script = list(self.script)
         error_after = self.error_after
         drop_after = self.drop_after

@@ -101,7 +101,8 @@ async function sends(page: ComposeCdpPage, count: { n: number }) {
 // the board is shared by every check here and keeps the cards an earlier one made, so each check
 // gives its cards a word of its own and looks for that word alone
 let made = 0;
-const WORDS = ["xqia", "xqib", "xqic", "xqid", "xqie", "xqif", "xqig", "xqih", "xqii", "xqij", "xqik", "xqil", "xqim", "xqin"];
+const WORDS = ["xqia", "xqib", "xqic", "xqid", "xqie", "xqif", "xqig", "xqih", "xqii", "xqij", "xqik", "xqil", "xqim", "xqin",
+               "xqio", "xqip", "xqiq", "xqir"];
 const word = () => WORDS[made++];
 
 for (const setting of ["1", "0"]) {
@@ -149,6 +150,35 @@ for (const setting of ["1", "0"]) {
           "the reply to draw its link again", 15000);
 
         await shot(page, `link-${surface.touch ? "phone" : "mac"}-${setting}-renamed`);
+        await press(page, surface, "article.box.sel .reply .cardlink");
+        await until(page, id => !!document.querySelector(`#box-${id}.sel`), "the named card to open", 10000, target);
+        assert.equal(await shown(page), target, "the link did not open the card it named");
+        assert.deepEqual(problems.filter(note => !NOT_COPIED.test(note)), []);
+      } finally {
+        await page.close();
+      }
+    });
+
+    test(`${surface.name}, ${face}: a card whose title holds brackets is a link that opens it, and one no card has is drawn waiting`, async () => {
+      await clearLane();
+      const w = word();
+      const title = `${w} build[bot]`;
+      const target = await card(title, "The account.");
+      const source = await card(`${w} roof repair`, `Builds, [[${title}]]: the account isn't set up yet. Also [[[${w} draft] plan]].`);
+      const { page, problems } = await open(surface.route(source), surface.viewport, { setting });
+      try {
+        await surface.pick(page, source);
+        await until(page, () => !!document.querySelector("article.box.sel .reply .cardlink"),
+          "the reply to draw its link", 15000);
+        assert.deepEqual(await linkTexts(page, "article.box.sel .reply .cardlink"), [title],
+          "a title with brackets in it was not drawn as a link");
+        assert.deepEqual(await linkTexts(page, "article.box.sel .reply .cardwait"), [`[${w} draft] plan`],
+          "a title with brackets that no card has was not drawn as a waiting one");
+        assert.doesNotMatch(await page.evaluate(() => document.querySelector("article.box.sel .reply")!.textContent!), /\[\[/,
+          "the brackets of the link were drawn as typed");
+        const reply = await look(page, "article.box.sel .reply .cardlink");
+        assert.equal(reply!.color, INK);
+        await shot(page, `link-brackets-${surface.touch ? "phone" : "mac"}-${setting}`);
         await press(page, surface, "article.box.sel .reply .cardlink");
         await until(page, id => !!document.querySelector(`#box-${id}.sel`), "the named card to open", 10000, target);
         assert.equal(await shown(page), target, "the link did not open the card it named");
