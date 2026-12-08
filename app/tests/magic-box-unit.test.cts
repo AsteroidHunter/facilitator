@@ -4693,10 +4693,11 @@ test("on the phone the box zooms out of its place in the drawer and back into it
 
 // a picture's glide out sets off only once its first frames are drawn: the first lays the box out on the
 // whole screen and draws it there, and on the iPhone Simulator the one after it always took two of the
-// screen's frames, and a clock set on a frame of the page's was first drawn by the screen a frame later.
-// started at once the box was first drawn 22 to 74% of the way out, started on the second frame 51 to 53%;
-// it waits out three frames and starts a screen's frame after the third, first drawn 21 to 24% of the way,
-// as the way back is 15 to 26% along (20261208). until then the glide's parts and the shade stand at their start
+// screen's frames. started at once the box was first drawn 22 to 74% of the way out, started on the second
+// frame 51 to 53%, started on the third 36 to 39%. started a screen's frame after the third, the screen drew
+// the outermost of the cut's boxes on its way while the rest stood at their start, the box at its size in
+// the drawer some 100px lower (7 of 10), so it starts on the third, on that frame's clock, with nothing
+// added (20261208). until then the glide's parts and the shade stand at their start
 test("on the phone a picture's glide out waits for its first frames to be drawn, standing at its start with the shade, and the way back does not wait", () => {
   const { ctx, PB, box, cut } = phoneBoxScript(read("m.html"));
   const boxClasses = new Set<string>(), timers: (() => void)[] = [], frames: (() => void)[] = [];
@@ -4749,12 +4750,12 @@ test("on the phone a picture's glide out waits for its first frames to be drawn,
   assert.equal(frames.length, 1);
   frames.shift()!();
   assert.deepEqual(out.map(a => a.startTime), [61000, 61000, 61000, 61000], "not yet: the frame after it is still being drawn");
-  // the third: all set off together, on one clock, a screen's frame on, where the screen first draws them
+  // the third: all set off together, on one clock, that frame's, nothing added to it
   ctx.document.timeline.currentTime = 1048;
   assert.equal(frames.length, 1);
   frames.shift()!();
-  assert.deepEqual(out.map(a => a.startTime), [1048 + 1000 / 60, 1048 + 1000 / 60, 1048 + 1000 / 60, 1048 + 1000 / 60],
-    "all set off together, on one clock, a screen's frame after the third");
+  assert.deepEqual(out.map(a => a.startTime), [1048, 1048, 1048, 1048],
+    "all set off together, on one clock, on the third frame's");
   assert.equal(frames.length, 0, "and nothing more waited for");
   assert.equal(PB.move, glides[0][0], "the page lands on the outermost box's slide");
   // the way back lays nothing out and does not wait

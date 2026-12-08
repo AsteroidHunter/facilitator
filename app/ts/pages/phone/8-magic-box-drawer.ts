@@ -607,15 +607,15 @@ function phoneMagicMove(from: PhoneMagicFrame | null){
 // a glide out waits for its first frames to be drawn, as the drawer's runs do
 // (playList): the first lays the box out on the whole screen and draws it there,
 // and on the Simulator the one after it always takes two of the screen's frames,
-// the clock started or not; and a clock set on one of the page's frames is first
-// drawn by the screen a frame after that frame. started at once, the box was first
-// drawn 22 to 74% of the way out; started on the second frame, 51 to 53% (10 of
-// 10); so it waits out three frames and starts one screen's frame after the third
-// (PB_FRAME_MS): first drawn 21 to 24% of the way, as the way back, which lays
-// nothing out and is not held, is drawn 15 to 26% along (20261208). the box, its
-// parts and the shade stand at their start meanwhile, the shade's fade with them,
-// so the two keep one clock
-const PB_FRAME_MS = 1000 / 60;
+// the clock started or not. started at once, the box was first drawn 22 to 74%
+// of the way out; started on the second frame, 51 to 53% (10 of 10); started on
+// the third, 36 to 39%, as the screen first draws it two of its frames on. a
+// clock started a screen's frame after the third had the screen draw the
+// outermost of the four boxes on its way while the rest stood at their start:
+// the box at its size in the drawer, some 100px lower (7 of 10). so it starts
+// on the third (20261208). the way back, which lays nothing out and is not
+// held, is drawn 13 to 28% along. the box, its parts and the shade stand at
+// their start meanwhile, the shade's fade with them, so the two keep one clock
 function phoneMagicFirstFrame(move: Animation, playing: Animation[]){
   const now = document.timeline?.currentTime as number | null;
   if (now == null || typeof requestAnimationFrame !== "function") return;
@@ -628,7 +628,7 @@ function phoneMagicFirstFrame(move: Animation, playing: Animation[]){
     if (PB.move !== move) return;
     if (frames > 1){ wait(frames - 1); return; }
     const at = document.timeline.currentTime as number | null;
-    if (at != null) for (const a of playing) a.startTime = at + PB_FRAME_MS;
+    if (at != null) for (const a of playing) a.startTime = at;
   });
   wait(3);
 }
