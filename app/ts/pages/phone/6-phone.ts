@@ -488,6 +488,8 @@ function titleTapCaret(t: HTMLElement, y: number){
 }
 
 // ---- the card ----------------------------------------------------------------
+// the visual viewport's height as applyShell last wrote it, for the typing row of a card built after that
+let vvhNow = "";
 function makeBox(b: PhoneBox){
   noteDoing("card");
   const box = h("article", "box");
@@ -554,6 +556,7 @@ function makeBox(b: PhoneBox){
   // the files picked for the next message, over the typing row
   const tray = h("div", "tray");
   const bottombar = h("div", "bottombar");
+  if (vvhNow) bottombar.style.setProperty("--vvh", vvhNow);
   const clipfile = h("input", "clipfile");
   clipfile.type = "file";
   clipfile.accept = CardMarkdown.ATTACHMENT_ACCEPT;
@@ -6629,8 +6632,17 @@ function applyShell(obstructed: boolean | undefined, top: number, height: number
   body.classList.toggle("obstructed", obstructed);
   body.classList.toggle("kb", softKeyboard);
   body.classList.toggle("lifting", lifting);
-  if (inset !== appliedInset){ appliedInset = inset; document.getElementById("page")!.style.setProperty("--kb-inset", inset + "px"); }
-  document.documentElement.style.setProperty("--vvh", height + "px");
+  // each value is written on the element that reads it, and the list's rows are inside neither: written
+  // on the page or the root, every keyboard edge restyled the whole list (m.html, at the lift's rule).
+  // the inset is the card pane's; the visual viewport's height is each typing row's cap and the
+  // search panel's room
+  if (inset !== appliedInset){ appliedInset = inset; document.getElementById("pane")!.style.setProperty("--kb-inset", inset + "px"); }
+  const vvh = height + "px";
+  if (vvh !== vvhNow){
+    vvhNow = vvh;
+    for (const id of Object.keys(els)) els[id].bottombar.style.setProperty("--vvh", vvh);
+    document.getElementById("searchpanel")!.style.setProperty("--vvh", vvh);
+  }
   if (obstructed || lifting){
     const t = Math.round(top), hgt = Math.round(base);
     if (t !== appliedTop || hgt !== appliedHeight){
