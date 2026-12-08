@@ -36,6 +36,7 @@ let context: import("puppeteer-core").BrowserContext;
 let board: PhoneBoardFixtureServer;
 let outer = "";
 const settle = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const touch = new WeakMap<Page, import("puppeteer-core").CDPSession>();   // each page's own session, for its touches
 
 // a page that makes no sound: its media play nothing and nothing it builds in the
 // audio graph reaches the speakers, hung on the page before its own scripts run
@@ -98,6 +99,7 @@ async function openPhone(problems: string[], nth = 0) {
   const page = (await target.page())!;
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
   const cdp = await page.createCDPSession();
+  touch.set(page, cdp);
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await page.setViewport(PHONE);
   await page.evaluateOnNewDocument(silence);
@@ -333,6 +335,58 @@ test("a far row is a plain box of its own size with nothing inside it in the pag
     assert.equal(open.empty, 0, "a row in sight opened empty");
     await page.evaluate(() => closeDrawer());
     await settle(500);
+    assert.deepEqual(problems, []);
+  } finally {
+    await page.close().catch(() => {});
+  }
+});
+
+test("with the keyboard up, a pull of the list let go early slides it back on show, as with the keyboard down", { timeout: 120000 }, async () => {
+  const problems: string[] = [];
+  const page = await openPhone(problems);
+  const cdp = touch.get(page)!;
+  // a finger from the left edge, four steps of 16 ms, let go: what the list shows each frame from the release
+  const pullAndLetGo = async () => {
+    await page.evaluate(() => {
+      const rec: { t: number; vis: string; fade: number }[] = [];
+      (window as any).__back = rec;
+      const t0 = { at: 0 };
+      (window as any).__backFrom = t0;
+      const tickets = document.getElementById("tickets")!;
+      const step = () => {
+        if (t0.at) rec.push({ t: performance.now() - t0.at, vis: getComputedStyle(tickets).visibility, fade: parseFloat(getComputedStyle(tickets).opacity) });
+        if (!t0.at || performance.now() - t0.at < 700) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+    const y = 430;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 6, y, id: 1 }] });
+    for (let i = 1; i <= 4; i++) {
+      await settle(16);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 6 + i * 14, y, id: 1 }] });
+    }
+    await page.evaluate(() => { (window as any).__backFrom.at = performance.now(); });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await settle(900);
+    return page.evaluate(() => ({ frames: (window as any).__back as { t: number; vis: string; fade: number }[], out: ticketsShown(), open: drawerOpen() }));
+  };
+  try {
+    const down = await pullAndLetGo();
+    await page.focus(SEL);
+    await page.evaluate(h => (window as any).__keyboard.set(h), PHONE.height - KEYBOARD);
+    await settle(600);
+    const up = await pullAndLetGo();
+    for (const [label, run] of [["keyboard down", down], ["keyboard up", up]] as const) {
+      assert.equal(run.open, false, `${label}: a short pull let go opened the list`);
+      assert.equal(run.out, false, `${label}: the list was left out`);
+      // on show and fading through its run back, not cut at the release
+      const back = run.frames.filter(f => f.t <= 400 && f.vis === "visible" && f.fade > 0.01);
+      assert.ok(back.length >= 3, `${label}: the list was on show for ${back.length} frames of its run back`);
+      assert.equal(run.frames[run.frames.length - 1].vis, "hidden", `${label}: the list is still on show after its run back`);
+    }
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.evaluate(h => (window as any).__keyboard.set(h), PHONE.height);
+    await settle(400);
     assert.deepEqual(problems, []);
   } finally {
     await page.close().catch(() => {});
