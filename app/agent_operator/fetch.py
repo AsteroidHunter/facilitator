@@ -52,10 +52,11 @@ this machine, with a size cap and the same limit on a download that stops moving
 Its SHA-256, which node.json holds for each system and chip, is checked before
 anything is unpacked, and a file that does not match is deleted. Node's tarball
 holds symbolic links inside it (bin/npm, bin/npx and bin/corepack point into
-lib/), so a link is kept only when it resolves inside the Node folder; a link that leaves it, a hard link, a device file,
-an absolute path and a path with .. are refused, and nothing is left behind. It is
-unpacked into <operator folder>/node/v<version>, never onto PATH and apart from any
-Node already on the machine. No fallback: no other address, no other version.
+lib/), so a link is kept only when it resolves inside the Node folder; a link
+that leaves it, a hard link, a device file, an absolute path and a path with ..
+are refused, and nothing is left behind. It is unpacked into <operator
+folder>/node/v<version>, never onto PATH and apart from any Node already on the
+machine. No fallback: no other address, no other version.
 
 Runs on python3 3.7 and newer, standard library only."""
 
