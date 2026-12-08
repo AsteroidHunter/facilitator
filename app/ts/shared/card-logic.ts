@@ -9550,7 +9550,18 @@ function signStop(el: Partial<CardParts>){
 }
 function signGone(el: Partial<CardParts>){
   signStop(el);
-  if (el.sentSign){ el.sentSign.remove(); el.sentSign = null; }
+  const sign = el.sentSign;
+  if (sign){
+    // the bubble it stood under gives up the room it took back for it gently (card-tokens.css: signgone), for
+    // --answ-move (330ms) and a frame or two
+    const over = sign.previousElementSibling;
+    if (over && over.classList.contains("answered")){
+      over.classList.add("signgone");
+      setTimeout(() => over.classList.remove("signgone"), 400);
+    }
+    sign.remove();
+    el.sentSign = null;
+  }
   el.signAnswered = false;
 }
 // the sign when it stands in the card's seat, which a new bubble is put in before
