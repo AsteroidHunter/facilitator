@@ -97,7 +97,7 @@ A message an agent sent on a card for you, such as one the voice assistant sent,
 
 The keys, on the Mac board and on the phone with a paired keyboard:
 
-- Left and right arrows: the previous or next card, one card per press however long the key is held. Control + Shift + left and right do the same while typing, and held down they hop from card to card at your Mac's key repeat.
+- Left and right arrows: the previous or next card, one card per press however long the key is held. Control + Shift + left and right do the same while typing, and held down they hop from card to card at your keyboard's key repeat.
 - Enter: select the card and start typing. In the typing box, Enter sends, Shift + Enter starts a new line, and Command + Enter sends without moving.
 - Enter twice, or Control + Shift + Enter: send, then go to the card that most recently started waiting on you, whichever way "Newest waiting cards first" lists them (with nothing typed, Control + Shift + Enter only moves). Control + Enter alone is not bound: on an iPhone with a keyboard the system opens its copy menu on it. On the phone, Enter twice sends and then opens the card list.
 - Escape: leave the typing box, then let go of the card; it also closes a menu or a picture.
