@@ -2918,3 +2918,9 @@ body.searchopen #searchpanel{visibility:visible; opacity:1; transform:none;
 #searchlist mark{background:none; color:var(--ink); font-weight:600}
 #searchlist .snote{padding:12px 12px 6px; font:400 13px/18px var(--sans); color:var(--sub)}
 #searchlist .srow + .snote, #searchlist .sgroup + .snote{padding-top:8px}
+
+/* a pinned ticket taken up and dragged along the strip (pinSortBegin, card-logic.js): it rises
+   as the open ticket does (--lift) and the pointer holds it; nothing else about it changes */
+#tikpins.pinsort, #tikpins.pinsort *{user-select:none; -webkit-user-select:none}
+#tikpins.pinsort .trow{cursor:grabbing}
+#tikpins .trow.pinlifted{box-shadow:var(--lift); z-index:3}

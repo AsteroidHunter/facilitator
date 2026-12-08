@@ -1223,9 +1223,32 @@
   //          [ms since the close, height] each time it changed, and the last
   //   row    the bottom row of buttons hiding, showing or held for other
   //          reasons, with what holds it (why), as m.html's syncDock says
-  // A place is reply (the reply box), field (anything else on the board that
-  // holds the keys), frame (a box page), body or none. No text, no field's
-  // contents and no pasted words are ever read.
+  //   send   a send: by the arrow, the bare row around it, Enter or another
+  //          way (via), where the keys were at its press (from) and at the send
+  //          (to), and whether the arrow's mouse press was refused (md)
+  //   back   the reply box taking the keys back after it lost them just after a
+  //          send (done): where they had gone (from), ms since the send's press
+  //          and whether the on-screen keyboard was up (kb); or the keyboard
+  //          going down all the same soon after (lost), ms after the hand-back
+  //   media  how a picked photo or video draws, and the sent bubble's player
+  //          (card-logic.js mediaTrail): fixed words and bounded numbers only
+  //          (see MEDIA_SHAPE), never a name or any content
+  // A blur from the reply box also says where the keys went (to); whether one
+  // of the page's own calls made it (by: page for a blur, focus for a focus,
+  // sel for a move of the selection, none for no call of the page) and, for
+  // one, the page function that called it (fn, a name in the page's code or
+  // its file and line; a blur through the page's letting go names the call
+  // that let go); whether the page was on show (vis) and had the window's
+  // focus (win); whether the box was still on the page (on) and shown (sh,
+  // taking room and not hidden); the card it belongs to (cd: shown, browsed,
+  // off or gone); and ms since the last send's press (sm), the last reading
+  // drawn (rm) and the last touch (tm). Such a blur, to nothing, the
+  // arrow or the row, and a hand-back send the trail soon after, with the
+  // keyboard's readings in, so a busy minute does not push them out.
+  // A place is reply (the reply box), send (its arrow), row (the bare row
+  // around it), field (anything else on the board that holds the keys), frame
+  // (a box page), body or none. No text, no field's contents and no pasted
+  // words are ever read.
   //
   // Entries wait in memory, at most ENTRIES of them and none older than AGE;
   // past either the oldest go and are counted (lost). While the app is on
@@ -1234,12 +1257,18 @@
   // the one send that survives the page going. A board that refuses the kind
   // (one from before it) is not sent to again on this page load.
   function inputTrail(enabled: boolean): InputTrailMoves {
-    const PERIOD = 60000, AGE = 300000, ENTRIES = 150, BATCH_EVENTS = 120, BYTES = 12 * 1024;
+    const PERIOD = 60000, AGE = 300000, ENTRIES = 150, MEDIA_ENTRIES = 100, BATCH_EVENTS = 120, BYTES = 12 * 1024;
     const RUN_GAP = 2000, KB_WATCH = 3000, KB_STEP = 250, KB_SAMPLES = 16, SENDS_PER_MINUTE = 6;
     const MODS = ["ctrl", "alt", "shift", "meta"];
     let pending: TrailEntry[] = [], lost = 0, n = 0, timer: number | null = null, busy = false, refused = false, sends: number[] = [];
     let isReply: (el: HTMLElement) => boolean = () => false, keyboard: () => number = () => 0, rowWhy = "", watch: TrailWatch | null = null, era = 0;
+    let partOf: (el: HTMLElement) => string = () => "";
+    let cardOf: (el: Element) => string = () => "";
+    let whyOf: () => string = () => "";
+    let sinceOf: () => { send: number | null; reading: number | null } = () => ({ send: null, reading: null });
     let inFrame = false;   // the keys went into a box page, which the window hears as its own blur
+    let touchAt: number | null = null;   // the last touch on the page (performance.now)
+    const SOON = KB_WATCH + 500;   // a close's batch goes once the keyboard's readings after it are in
     const cap = (value: number, max: number) => Math.min(max, Math.max(0, Math.round(value)));
 
     function modsOf(e: KeyboardEvent) {
@@ -1252,14 +1281,113 @@
       if (el === document.body || el === document.documentElement) return "body";
       if (el.tagName === "IFRAME") return "frame";
       try { if (isReply(el as HTMLElement)) return "reply"; } catch (_) {}
+      let part = "";
+      try { part = partOf(el as HTMLElement); } catch (_) {}
+      if (part === "send" || part === "row") return part;
       return "field";
+    }
+    // the page's own calls that can take the keys out of a field: blur, focus and
+    // the selection's moves. while one runs, a blur it makes is the page's (by),
+    // and the page function that called it is read off the stack (fn). put on the
+    // first time the trail is on, and each one does exactly what it did
+    let calling: string | null = null, wrapped = false;
+    function wrapCalls() {
+      if (wrapped) return;
+      wrapped = true;
+      const wrap = (proto: object | undefined, names: string[], by: string) => {
+        for (const name of names) {
+          const own = proto && Object.getOwnPropertyDescriptor(proto, name);
+          if (!proto || !own || typeof own.value !== "function") continue;
+          const real = own.value as (...args: unknown[]) => unknown;
+          const trailCall = function (this: unknown, ...args: unknown[]) {
+            const was = calling;
+            calling = by;
+            try { return real.apply(this, args); } finally { calling = was; }
+          };
+          Object.defineProperty(proto, name, { ...own, value: trailCall });
+        }
+      };
+      wrap(window.HTMLElement?.prototype, ["blur"], "page");
+      wrap(window.SVGElement?.prototype, ["blur"], "page");
+      wrap(window.HTMLElement?.prototype, ["focus"], "focus");
+      wrap(window.Selection?.prototype, ["addRange", "removeAllRanges", "removeRange", "collapse", "collapseToStart",
+        "collapseToEnd", "extend", "setBaseAndExtent", "selectAllChildren", "setPosition", "empty", "modify"], "sel");
+    }
+    // the first frame of the page's own under the wrapped call: its function's name,
+    // or for one with none its file and line. Chromium writes "at name (url:line:col)",
+    // WebKit and Gecko "name@url:line:col"; a frame of the browser's own has no line
+    function callerOf() {
+      let lines: string[] = [];
+      try { lines = String(new Error().stack || "").split("\n"); } catch (_) { return ""; }
+      const at = lines.findIndex(line => line.includes("trailCall"));
+      if (at < 0) return "";
+      for (const line of lines.slice(at + 1)) {
+        const m = /^\s*at\s+(?:(.*?)\s+\()?([^()\s]*?):(\d+):\d+\)?\s*$/.exec(line) || /^(.*?)@(.*?):(\d+):\d+$/.exec(line);
+        if (!m) continue;
+        const name = String(m[1] || "").replace(/\s*\[as [^\]]*\]$/, "").split(".").pop()!.replace(/[^A-Za-z0-9_$]/g, "").slice(0, 48);
+        if (/^[A-Za-z_$]/.test(name)) return name;
+        const file = (String(m[2]).split(/[?#]/)[0].split("/").pop() || "").replace(/\.[A-Za-z]+$/, "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+        return "@" + (file || "page") + ":" + cap(Number(m[3]), 9999999);
+      }
+      return "";
+    }
+    // a batch soon, with the keyboard's readings after the close in it; one already
+    // asked for soon stands, so a run of blurs does not keep putting it off
+    let soonDue = false;
+    function soon() {
+      if (!enabled || refused || soonDue) return;
+      clearTimeout(timer);
+      soonDue = true;
+      timer = setTimeout(() => { timer = null; soonDue = false; send("period"); }, SOON);
+    }
+    // the name the page gives a call of its own that is letting go of a field, in the
+    // words a function name has; "" for none
+    function namedBy() {
+      let name = "";
+      try { name = String(whyOf() || "").replace(/[^A-Za-z0-9_$]/g, "").slice(0, 48); } catch (_) {}
+      return /^[A-Za-z_$]/.test(name) ? name : "";
+    }
+    // whether a box takes room on the page and is not hidden
+    function shownBox(el: Element) {
+      try {
+        if (!el.isConnected || el.getClientRects().length === 0) return false;
+        try { return getComputedStyle(el).visibility !== "hidden"; } catch (_) { return true; }
+      } catch (_) { return false; }
+    }
+    const CARDS = new Set(["shown", "browsed", "off", "gone"]);
+    // a blur from the reply box: where the keys went and what made it (the comment above)
+    function replyBlur(e: FocusEvent) {
+      const to = place(e.relatedTarget as Element | null);
+      const entry: TrailInput = { e: "blur", from: "reply", to, by: calling || "none" };
+      if (calling) { const fn = (calling === "page" && namedBy()) || callerOf(); if (fn) entry.fn = fn; }
+      entry.vis = document.hidden ? 0 : 1;
+      let win = false;
+      try { win = document.hasFocus() === true; } catch (_) {}
+      entry.win = win ? 1 : 0;
+      const box = e.target as Element | null;
+      entry.on = box && box.isConnected ? 1 : 0;
+      entry.sh = box && shownBox(box) ? 1 : 0;
+      let card = "";
+      try { if (box) card = String(cardOf(box)); } catch (_) {}
+      if (CARDS.has(card)) entry.cd = card;
+      let ago: { send: number | null; reading: number | null } = { send: null, reading: null };
+      try { ago = sinceOf() || ago; } catch (_) {}
+      if (typeof ago.send === "number" && ago.send >= 0) entry.sm = cap(ago.send, 600000);
+      if (typeof ago.reading === "number" && ago.reading >= 0) entry.rm = cap(ago.reading, 600000);
+      if (touchAt !== null) entry.tm = cap(performance.now() - touchAt, 600000);
+      add(entry);
+      if (to === "none" || to === "body" || to === "send" || to === "row") soon();
     }
     function drop(count: number) { lost = cap(lost + count, 1000000000); }
     function prune(now: number) {
       let old = 0;
       while (old < pending.length && now - pending[old].time > AGE) old++;
-      const over = Math.max(0, pending.length - old - ENTRIES);
-      if (old + over) { pending.splice(0, old + over); drop(old + over); }
+      if (old) { pending.splice(0, old); drop(old); }
+      // past ENTRIES the oldest that is not a media entry goes first
+      while (pending.length > ENTRIES) {
+        const other = pending.findIndex(e => e.e !== "media");
+        pending.splice(other < 0 ? 0 : other, 1); drop(1);
+      }
     }
     function schedule() {
       if (timer !== null || refused || !pending.length || document.hidden) return;
@@ -1337,6 +1465,80 @@
       if (why) entry.why = why;
       add(entry);
     }
+    // media entries: the draw records of a picked file's square and of the sent
+    // bubble's player (card-logic.js mediaTrail). Each field is a fixed word, a
+    // boolean or a bounded number, and an entry with a field outside its shape
+    // is dropped here: the board refuses a whole batch for one such entry, and a
+    // board that refuses the kind is not sent to again on this page load
+    const MEDIA_WORDS: Record<string, string[]> = { t: ["video", "image"], how: ["loadeddata", "rvfc", "load"], why: ["size", "draw", "blob", "decode"], sec: ["1", "3", "10"] };
+    const MEDIA_MAX: Record<string, number> = { id: 1000000000, b: 10000000000, d: 100000000, ms: 3600000, code: 9, rs: 4 };
+    const MEDIA_BOOLS = ["drew", "kept", "p", "ok", "poster", "open", "app", "on"];
+    const MEDIA_SHAPE: Record<string, [string[], string[]]> = {
+      env: [["os", "saf", "app"], []],
+      pick: [["id", "t", "b"], []],
+      meta: [["id", "ms"], ["d"]],
+      draw: [["id", "ms", "how"], []],
+      err: [["id", "ms"], ["code"]],
+      press: [["id", "ms", "drew", "kept"], ["rs"]],
+      keep: [["id", "ms", "ok", "p"], ["why"]],
+      bnew: [["id", "open", "poster"], []],
+      bmeta: [["id", "ms"], ["d"]],
+      bdraw: [["id", "ms", "how"], []],
+      berr: [["id", "ms"], ["code"]],
+      brs: [["id", "sec", "rs"], ["poster", "on"]],
+    };
+    let mediaEnv = false;
+    function mediaField(name: string, value: unknown): number | boolean | string | undefined {
+      if (name in MEDIA_MAX) return typeof value === "number" && isFinite(value) ? cap(value, MEDIA_MAX[name]) : undefined;
+      if (MEDIA_BOOLS.includes(name)) return typeof value === "boolean" ? value : undefined;
+      if (name in MEDIA_WORDS) return typeof value === "string" && MEDIA_WORDS[name].includes(value) ? value : undefined;
+      if (name === "os" || name === "saf") return typeof value === "string" && /^[0-9_.]{1,12}$/.test(value) ? value : undefined;
+      return undefined;
+    }
+    function mediaEntry(raw: Record<string, unknown>): TrailInput | null {
+      const shape = typeof raw.w === "string" ? MEDIA_SHAPE[raw.w] : undefined;
+      if (!shape) return null;
+      const entry: Record<string, unknown> = { e: "media", w: raw.w };
+      for (const name of shape[0]) {
+        const v = mediaField(name, raw[name]);
+        if (v === undefined) return null;
+        entry[name] = v;
+      }
+      for (const name of shape[1]) {
+        if (raw[name] === undefined) continue;
+        const v = mediaField(name, raw[name]);
+        if (v === undefined) return null;
+        entry[name] = v;
+      }
+      if (raw.w === "keep" && (entry.ok === true) !== (entry.why === undefined)) return null;
+      return entry as unknown as TrailInput;
+    }
+    // the phone's software and whether this page is the installed app, once, ahead of the first media entry
+    function mediaWho(): TrailInput | null {
+      let agent = "", installed = false;
+      try { agent = String(navigator.userAgent || ""); } catch (_) {}
+      try {
+        installed = (navigator as unknown as { standalone?: boolean }).standalone === true ||
+          (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches);
+      } catch (_) {}
+      const os = /OS (\d+(?:_\d+){0,2})/.exec(agent), saf = /Version\/(\d+(?:\.\d+){0,2})/.exec(agent);
+      return mediaEntry({ w: "env", os: os ? os[1] : "0", saf: saf ? saf[1] : "0", app: installed });
+    }
+    // the media entries wait in their own share of the queue, and a full queue drops the others
+    // before them (prune), so a long card cannot push out what answers the question
+    function mediaHeld() { let held = 0; for (const e of pending) if (e.e === "media") held++; return held; }
+    function media(raw: Record<string, unknown>) {
+      if (!enabled || refused) return;
+      const entry = mediaEntry(raw);
+      if (!entry) return;
+      if (mediaHeld() >= MEDIA_ENTRIES - 1) { drop(1); return; }
+      if (!mediaEnv) {
+        mediaEnv = true;
+        const who = mediaWho();
+        if (who) add(who);
+      }
+      add(entry);
+    }
     function permit() {
       const now = performance.now();
       sends = sends.filter(t => now - t < 60000);
@@ -1371,7 +1573,7 @@
       n = cap(n + 1, 1000000000);
     }
     function send(reason: string) {
-      clearTimeout(timer); timer = null;
+      clearTimeout(timer); timer = null; soonDue = false;
       if (!enabled || refused) return;
       if (reason !== "period") finishWatch();
       prune(Date.now());
@@ -1406,14 +1608,32 @@
         }, back)
         .then(() => { busy = false; schedule(); });
     }
+    // a send, and the reply box taking the keys back after one (the comment above)
+    const VIAS = new Set(["arrow", "row", "enter", "other"]);
+    function sent(via: string, from: Element | null | undefined, to: Element | null, refusedPress?: boolean) {
+      if (!enabled || refused) return;
+      const entry: TrailInput = { e: "send", via: VIAS.has(via) ? via : "other", to: place(to) };
+      if (from !== undefined) entry.from = place(from);
+      if (typeof refusedPress === "boolean") entry.md = refusedPress ? 1 : 0;
+      add(entry);
+    }
+    function back(state: string, from: Element | null, ms: number, kb?: boolean) {
+      if (!enabled || refused || (state !== "done" && state !== "lost")) return;
+      const entry: TrailInput = { e: "back", s: state, ms: cap(Number(ms) || 0, 600000) };
+      if (state === "done") entry.from = place(from);
+      if (typeof kb === "boolean") entry.kb = kb ? 1 : 0;
+      add(entry);
+      soon();
+    }
     function setEnabled(value: unknown) {
       const next = value === true;
       if (next === enabled) return;
       enabled = next;
+      if (enabled) wrapCalls();
       era++;
-      clearTimeout(timer); timer = null;
+      clearTimeout(timer); timer = null; soonDue = false;
       if (watch) { clearTimeout(watch.timer); try { window.visualViewport?.removeEventListener("resize", watch.read); } catch (_) {} }
-      watch = null; pending = []; lost = 0; rowWhy = "";
+      watch = null; pending = []; lost = 0; rowWhy = ""; mediaEnv = false;
       stopReturns();
     }
     const quiet: <E extends Event>(fn: (e: E) => void) => (e: E) => void = fn => function (this: unknown) { try { fn.apply(this, arguments as never); } catch (_) {} };
@@ -1425,8 +1645,13 @@
       if (enabled && e.target !== window && e.target !== document) add({ e: "focus", to: place(e.target as Element | null) });
     }), true);
     document.addEventListener("focusout", quiet<FocusEvent>(e => {
-      if (enabled && e.target !== window && e.target !== document) add({ e: "blur", from: place(e.target as Element | null) });
+      if (!enabled || e.target === window || e.target === document) return;
+      const from = place(e.target as Element | null);
+      if (from === "reply") replyBlur(e);
+      else add({ e: "blur", from });
     }), true);
+    document.addEventListener("pointerdown", quiet<PointerEvent>(e => { if (e.isTrusted) touchAt = performance.now(); }),
+      { capture: true, passive: true });
     // the window losing its focus to a box page's frame is the keys moving
     // there, not the app losing them, and its focus coming back after is the
     // keys leaving the frame
@@ -1542,6 +1767,7 @@
     }), { capture: true, passive: true });
     document.addEventListener("visibilitychange", quiet(() => { if (document.hidden) wentAway(); else cameBack(); }));
     addEventListener("pagehide", quiet(() => finishReturn("pagehide")));
+    if (enabled) wrapCalls();
     const safely = <A extends unknown[], R>(fn: (...args: A) => R, fallback?: R) => (...args: A): R | undefined => { try { return fn(...args); } catch (_) { return fallback; } };
     return {
       setEnabled: safely(setEnabled),
@@ -1550,9 +1776,18 @@
       configure: safely(hooks => {
         if (typeof hooks?.reply === "function") isReply = hooks.reply;
         if (typeof hooks?.keyboard === "function") keyboard = hooks.keyboard;
+        if (typeof hooks?.part === "function") partOf = hooks.part;
+        if (typeof hooks?.since === "function") sinceOf = hooks.since;
+        if (typeof hooks?.card === "function") cardOf = hooks.card;
+        if (typeof hooks?.why === "function") whyOf = hooks.why;
       }),
       closed: safely(closed),
       row: safely(row),
+      send: safely(sent),
+      back: safely(back),
+      media: safely(media),
+      // whether the trail is on and takes entries: the draw records start nothing when it is not
+      on: safely(() => enabled && !refused, false),
       // a key typed in a box page, which the board never hears: its kind and
       // modifier keys as the page said them (MagicBox.pageDoc)
       frameKey: safely((kind: string, mods?: string) => {

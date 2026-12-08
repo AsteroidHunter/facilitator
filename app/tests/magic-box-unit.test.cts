@@ -498,8 +498,11 @@ test("what the box holds keeps white at its far edge, and words that scroll diss
   assert.match(sheet, /\.magicbox \.mbbody\{[^}]*margin:0 0 var\(--mb-air\)\}/);
   assert.match(sheet, /\.magicbox \.mbbody\[data-kind="image"\]\{margin:0\}/);
   // the fuzz: the ticket list's own ramp, word for word, on words alone
+  // the sections' ramp also leaves the room for the last open ticket's shade (--room-cut, set only on the list's
+  // sections), which a box's words have none of: with that room taken out the two are the same text
+  const noRoom: (s: string) => string = s => s.replaceAll("calc(100% - var(--room-cut))", "100%").replace(/ - var\(--room-cut\)/g, "");
   const ramp: (s: string) => string = s => s.replace(/\s+/g, " ").trim();
-  const list = ramp(html.match(/\.tikpane\{[^}]*?mask-image:(linear-gradient\([^;]*\));?\}/)![1]);
+  const list = ramp(noRoom(html.match(/\.tikpane\{[^}]*?mask-image:(linear-gradient\([^;]*\));?\}/)![1]));
   const fuzz = sheet.match(/\.magicbox \.mbbody:is\(\[data-kind="text"\], \[data-kind="markdown"\]\)\{([^}]*)\}/)![1];
   assert.equal(ramp(fuzz.match(/-webkit-mask-image:([^;]*);/)![1]), list);
   assert.equal(ramp(fuzz.match(/(?:^|[;\s])mask-image:([^;]*)$/)![1]), list);
@@ -2385,7 +2388,8 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     openDrawer: () => calls.push("list"), listSlack: () => ctx.spareRoom ?? 7, drawerPane: () => null,
     // the page's building of the cards near the one on show: here the card on
     // show alone, unless a test says which
-    reachCards() {}, pullGoing: () => false,
+    // no answer's page is turning (turnsGoing, card-logic.js), so the cards around are built at once
+    reachCards() {}, pullGoing: () => false, turnsGoing: () => false, turnsLanded: () => Promise.resolve(),
     nearbyCards: () => ({ build: new Set([ctx.shownId]), keep: new Set([ctx.shownId]) }),
     phoneShortcutActions: {}, menuShortcutActions: {}, ...pictureTime(), ...glideStandIns(),
     // the page's typing test and keyboard writer, which the box script wraps,

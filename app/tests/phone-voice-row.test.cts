@@ -225,6 +225,8 @@ function typingRow() {
     els: { c1: card }, selectedId: "c1", macHost: null, pickPhase: "", HTMLTextAreaElement: Object,
     ComposeFormat: { focused: (ta: unknown) => ta === state.focus, fieldOf: () => null },
     toastNote() {}, shownId: "c1", navigator: {}, soundRead() {}, soundMuted: false, activityTouch() {},
+    // the page's own letting go of a field (the caret stays in the box through a send)
+    letGo: (el: { blur(): void }) => el.blur(),
     // the page's reload, which waits while a reply box listens
     pageListens: (on: boolean) => state.reloads.push(on),
     Dictation: { wire: (page: DictationPage) => { ctx.page = page; return { setOn() {} }; } },
