@@ -200,9 +200,9 @@
     border:var(--edge) solid transparent; background:#fff; border-radius:var(--card-round);
     box-shadow:var(--sheet);
     transition:box-shadow .2s;
-    /* half the sheet's padding under the card and half over the typing row, in
-       the bar under its line, as the board's: the row sits in the middle */
-    padding:calc(var(--ch)*0.022) var(--pad-x) calc(var(--ch)*0.011);
+    /* no padding under the card, as the board's: the typing row's own air is
+       the white over and under its words, the phone's */
+    padding:calc(var(--ch)*0.022) var(--pad-x) 0;
     display:flex; flex-direction:column; align-items:stretch;
   }
   body.focus #sections{width:100%; max-width:100%; flex:1; display:flex; flex-direction:column; min-height:0}
@@ -320,6 +320,7 @@
     display:flex; flex-direction:column;
     flex:1 1 auto; min-height:0; overflow-y:auto;
     margin-bottom:var(--replyair);
+    clip-path:inset(0 0 3px 0);
     padding-top:var(--first-gap);
     overflow-anchor:none;
   }
@@ -422,7 +423,6 @@
   body.focus .box.sel .bottombar{
     display:flex; align-items:flex-end; gap:var(--sp-s); flex:none;
     margin:0 calc(var(--pad-x)*2/3) 0 calc(var(--pad-x)*2/3);
-    padding-top:calc(var(--ch)*0.011);
     border-top:var(--edge) solid var(--line);
     background:var(--card);
   }

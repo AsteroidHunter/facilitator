@@ -2347,6 +2347,34 @@ function waitAir(el: Partial<CardParts>){
   return Math.max(0, Math.round(mark + step + ink - clear));
 }
 
+// the snap's let-down is only true for the row it was read against. the cut stands
+// the clear air over the bar's line, and the bar's line moves with the typing row and
+// the tray over it, so a margin the snap wrote at rest, a few pixels short of the
+// sheet's, kept its few pixels once the row had grown or been emptied: the lines no
+// longer stood where it had been read for, and the clear air over the line was the
+// margin's and not the sheet's, as little as half a pixel, with the faint tops of the
+// next line over the line (20261207). so the snap is read again when the height the
+// reader's own part of the foot stands (the bar, the tray, what stands over them, and
+// not the sent seat, which the snap leaves out) changes: on the next frame, since the
+// observer that calls this cannot change the sizes it watches. a card scrolled down
+// is not snapped (its lines ride the scroll), and the margin it holds is no longer
+// true either, so it goes back to the sheet's. the height kept is the one the snap
+// was last asked for, so a row that changes in small steps adds up to a change; the
+// first reading, and a card still display:none, are not a change
+function rowSnap(el: CardParts){
+  const seat = el.sentwrap ? el.sentwrap.getBoundingClientRect().height : 0;
+  const own = el.pendwrap.getBoundingClientRect().height - seat;
+  const was = el.ownAt;
+  if (!was){ el.ownAt = own; return; }
+  if (Math.abs(own - was) < 0.4) return;
+  el.ownAt = own;
+  requestAnimationFrame(() => {
+    if (els[selectedId!] !== el) return;
+    if (el.replyview.scrollTop > 1) el.replyview.style.marginBottom = "";
+    else snapCard();
+  });
+}
+
 // the ramp's own top edge, written on the answer as --boxband. a ResizeObserver
 // and not a timer or a hook on each send: it delivers after layout and before
 // paint on every frame the wrapper's height changes, a sent panel arriving or
@@ -2362,6 +2390,7 @@ function watchBand(el: CardParts){
   // (sentBand in card-logic.js), so the fade rides the bubble's top edge and
   // does not jump once it stops; a band that has not changed is not written again
   const write = () => {
+    rowSnap(el);
     const band = sentBand(el, boxBand(el.replyview, el.pendwrap, 0, stageScale || 1) + waitAir(el));
     if (band === el.bandAt) return;
     el.bandAt = band;
@@ -2524,25 +2553,22 @@ function fitPinGrow(list: HTMLElement, want: number){
 }
 if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObserver(fitTicketList).observe(document.getElementById("tickets")!);
 
-// every answer must end evenly against its box: the answer's room snaps down to
-// a whole number of its own text lines, so the last visible line always sits at
-// the same depth of the fade band. that snap is the whole reason the fade reads
-// clean: it stands the line the ramp is cut on on a whole line of type, so a
-// whole line's ink always lies inside the ramp and always dissolves to nothing.
-// the room's foot is the band and not the answer's own bottom edge, because on
-// this card the box is laid over the answer: the room runs from the answer's
-// first line down to the 3.5px of clear air above the box's top edge, and that
-// 3.5 is the answer's own margin-bottom read off the sheet rather than typed in
-// here, so the two feet are one measure by construction.
-// the remainder is spent as a margin at the foot of the answer's scroller, the
-// one measure this writes. it lifts the scroller's foot, and the fade with it,
-// so the room ends on a whole line and the spare space stands as white just
-// above the box. nothing above the scroller is touched: the title stands where
-// the head's padding puts it, and the air under it is the sheet's own (--first-gap),
-// the same on every card at every window height. the band is no part of it:
-// boxBand reads the margin as the clear air, so lifting the foot by the remainder
-// moves the line the ramp is cut on by that much and leaves the band itself as
-// it was
+// the answer runs on down to the clear air over the bar's line, as on the phone.
+// the room the card's padding around the typing row gave up (20261207) is answer
+// and not white: once the room snapped down to a whole number of lines counted
+// from the answer's first, and the remainder stood as white over the box, as
+// much as a line of it, and a list's or a paragraph's gap put those lines off
+// the real ones, so the cut mostly fell through a line's letters anyway. now the
+// cut stays at the clear air, and is let down to a line's foot only when that
+// line's letters already end over it (answerLines reads the real lines), so a
+// line that fits is whole and no white is spent to make one fit.
+// the clear air is the answer's own margin-bottom, read off the sheet rather
+// than typed in here, and the margin is the one measure this writes. nothing
+// above the scroller is touched: the title stands where the head's padding puts
+// it, and the air under it is the sheet's own (--first-gap), the same on every
+// card at every window height. boxBand reads the margin as the clear air, so
+// letting the foot down moves the line the ramp is cut on by that much and
+// leaves the band itself as it was
 //
 // two differences from the mock, and both are the real board being variable
 // where the sheet was fixed.
@@ -2598,29 +2624,56 @@ function snapCard(){
   // an answer with no ink has no line grid to snap to, so it stands where the
   // sheet puts it
   if (![...r.children].some(n => n.getBoundingClientRect().height > 2)) return;
-  // the room is the answer's first line down to the cut. the panel above the answer
-  // rides inside this same scroller, so the height it holds is room the prose
-  // does not have, and so is the scroller's own air at its head (--first-gap,
-  // which keeps the title's gap); the run-out at the foot is the scroll's own and no
-  // part of it either. subtracting them leaves the whole number of lines the ramp
-  // needs. the screen's pixels are turned into the answer's own, as the band is
-  // (watchBand): the stage is drawn smaller in a short window, and a room read
-  // on screen was counted in lines of the answer's own size, which left the cut
-  // anywhere between two lines
+  // the cut, where the answer's ramp ends, stands the clear air over the bar's
+  // line, read on screen as the answer's lines are. the band is read in the
+  // answer's own pixels (watchBand) and turned back into the screen's: the stage
+  // is drawn smaller in a short window
   const S = stageScale || 1;
-  const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height / S : 0;
-  const room = rect.height / S - boxBand(view, el.pendwrap, seat, S) - answH - parseFloat(vcs.paddingTop || 0);
-  // less than a line of room has no whole line to end on, and the answer stands
-  // as the sheet puts it
-  if (room < line) return;
-  const rem = room % line;
-  // the remainder is always spent at the foot: the scroller's own foot margin
-  // grows by it, so the answer ends on a whole line and the white it leaves goes
-  // just above the box, a little less than a line at the most and different from
-  // one card to the next. it is never spent at the head, since that is the air
-  // under the title, which is the same on every card. a remainder within half a
-  // pixel of nothing or of a whole line is left alone, as it was
-  if (rem > 0.5 && rem < line - 0.5) view.style.marginBottom = (parseFloat(vcs.marginBottom) + rem).toFixed(2) + "px";
+  const cut = rect.bottom - boxBand(view, el.pendwrap, seat, S) * S;
+  // the line the cut stands in is taken whole when its letters already end at the
+  // cut or over it, and only the empty strip under them stood past it: the cut is
+  // let down to the foot of that line's box, by that strip at the most, so the
+  // ramp ends on a whole line and the clear air stays under the last of the ink.
+  // the cut is never lifted to end on the line over it: that left as much as a
+  // line of white over the bar, and on most answers the line it was counted on
+  // was not a real one, since a list's or a paragraph's gap puts the lines off a
+  // grid counted from the first. a line whose letters reach past the cut is cut
+  // by the ramp, as on the phone, and a cut within half a pixel of a line's foot
+  // is left alone
+  const end = answerLines(r, cut - line * S, cut + line * S, S).find(w => w.ink <= cut + 0.01 && w.foot > cut + 0.5 * S);
+  if (end) view.style.marginBottom = ((parseFloat(vcs.marginBottom) || 0) - (end.foot - cut) / S).toFixed(2) + "px";
+}
+
+// the answer's own lines whose letters stand between from and to, on screen, read
+// off the text it holds, in order: each line's top and the foot of its letters'
+// boxes (ink), and the foot of its line box (foot), the letters' box with the empty
+// strip a line box keeps under them, half of what its line height adds to them.
+// only the blocks that reach into that stretch are walked, so a long answer costs
+// the few lines near the cut. S is the stage's scale, as everywhere the snap reads
+function answerLines(r: Element, from: number, to: number, S: number){
+  const lines: { top: number; ink: number; foot: number }[] = [];
+  const range = document.createRange();
+  const walk = (node: Node) => {
+    for (const n of node.childNodes){
+      if (n.nodeType === 3){
+        if (!(n.textContent || "").trim() || !n.parentElement) continue;
+        const lh = parseFloat(getComputedStyle(n.parentElement).lineHeight) || 0;
+        range.selectNodeContents(n);
+        for (const q of range.getClientRects()){
+          if (q.height < 1 || q.bottom < from || q.top > to) continue;
+          const foot = q.bottom + Math.max(0, (lh * S - q.height) / 2);
+          const at = lines.find(w => q.top < w.ink && q.bottom > w.top);
+          if (at){ at.top = Math.min(at.top, q.top); at.ink = Math.max(at.ink, q.bottom); at.foot = Math.max(at.foot, foot); }
+          else lines.push({ top: q.top, ink: q.bottom, foot });
+        }
+      } else if (n instanceof Element){
+        const b = n.getBoundingClientRect();
+        if (b.bottom >= from && b.top <= to) walk(n);
+      }
+    }
+  };
+  walk(r);
+  return lines.sort((a, b) => a.top - b.top);
 }
 
 // fmt and replyFull are shared with the phone page in card-logic.js; the short

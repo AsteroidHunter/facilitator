@@ -108,6 +108,8 @@ interface CardParts {
   // card-logic.js's band at the answer's foot (watchBand): its last height and its writer
   bandAt?: number;
   bandWrite?: () => void;
+  // the Mac board's: the height of the foot's own part (rowSnap) the snap was last read against
+  ownAt?: number;
   // the Mac board's white over a waiting message (waitAir): the face it last measured,
   // and that face's boxes and the ink of its tall letters
   inkFont?: string;
