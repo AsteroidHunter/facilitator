@@ -123,15 +123,17 @@ class Pick(unittest.TestCase):
 
 class Banner(unittest.TestCase):
     def test_canvas_and_text_places_for_a_wide_name(self):
+        # 168 tall: the logo (128) with the full room above it (32) and a smaller one under
+        # it (8), so the README line below sits close
         svg = generate.build_svg("Facilitator", "v1.2.3", LOGO)
-        self.assertIn('width="419" height="192" viewBox="0 0 419 192"', svg)
+        self.assertIn('width="419" height="168" viewBox="0 0 419 168"', svg)
         self.assertIn('aria-label="Facilitator v1.2.3"', svg)
         self.assertIn(f'xlink:href="{LOGO}"', svg)
         self.assertIn('<text class="name" x="184.06" y="86.20">Facilitator</text>', svg)
         self.assertIn('<text class="ver" x="184.06" y="126.60">v1.2.3</text>', svg)
 
     def test_a_version_wider_than_the_name_sets_the_width(self):
-        self.assertIn('width="346" height="192"', generate.build_svg("Hi", "v10.20.30", LOGO))
+        self.assertIn('width="346" height="168"', generate.build_svg("Hi", "v10.20.30", LOGO))
 
     def test_the_name_and_version_are_escaped(self):
         svg = generate.build_svg("A&B <i>", "v1.2.3", LOGO)

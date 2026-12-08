@@ -315,7 +315,9 @@ function rule(selector: string): Record<string, string> | null {
   }
   return null;
 }
-const added = SHEET.slice(SHEET.indexOf(".blk{"));
+// the block's rules end where the new-project veil's (.pv) begin: the sheet carries other rules after them
+const addedFrom = SHEET.indexOf(".blk{");
+const added = SHEET.slice(addedFrom, SHEET.indexOf("\n.pv{", addedFrom));
 
 test("the sheet has the saved settings: faint 40 percent, text 14 px, step gap 4, gap above 10, the motion 280 ms", () => {
   const blk = rule(".blk")!;
