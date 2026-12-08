@@ -2384,14 +2384,36 @@
       if (!page.reload || reloadedForMic) return false;
       try { win.sessionStorage.setItem(MIC_RELOAD_KEY, "1"); } catch (error) { return false; }
       reloadedForMic = true;
+      // nothing held: the box, the paperclip and Space let go of, and the box's quiet over
+      const free = () => !((box && box.state() !== "idle") || (clip && clip.state() !== "idle") || space.state() !== "idle" || quiet);
+      const letGo = (then) => {
+        if (!free()) {
+          clock.wait(RELOAD_LOOK_MS, () => letGo(then));
+          return;
+        }
+        then();
+      };
+      const failed = () => {
+        reloadedForMic = false;
+        try { win.sessionStorage.removeItem(MIC_RELOAD_KEY); } catch (error) {}
+        page.note(to, line("blocked", page.platform));
+      };
       const load = () => {
+        // The page's load asks the board for the page first, and on a phone away from the Mac that takes
+        // a while, in which a hold can start. The page's reload looks again (still) at the moment it
+        // reloads, and says no while something is held; the page has the fetched page by then, so the
+        // load waits for the hold to be let go and reloads itself at once (win.location.reload), once
+        let held = false;
+        const still = () => {
+          if (free()) return true;
+          held = true;
+          return false;
+        };
         let going;
-        try { going = Promise.resolve(page.reload()); } catch (error) { going = Promise.resolve(false); }
+        try { going = Promise.resolve(page.reload(still)); } catch (error) { going = Promise.resolve(false); }
         going.then(done => done, () => false).then(done => {
-          if (done) return;
-          reloadedForMic = false;
-          try { win.sessionStorage.removeItem(MIC_RELOAD_KEY); } catch (error) {}
-          page.note(to, line("blocked", page.platform));
+          if (!done) { failed(); return; }
+          if (held) letGo(() => { try { win.location.reload(); } catch (error) { failed(); } });
         });
       };
       // once the hold has closed and its report has gone, and the finger or key that held it has been
@@ -2399,14 +2421,7 @@
       // with the finger still on the box, and a page loaded under that finger never got its next press:
       // the iPhone took it for its own long press, picking words and bringing the keyboard up (the
       // simulator, Dec 8: 20 of 20 next holds started nothing)
-      const letGo = () => {
-        if ((box && box.state() !== "idle") || (clip && clip.state() !== "idle") || space.state() !== "idle" || quiet) {
-          clock.wait(RELOAD_LOOK_MS, letGo);
-          return;
-        }
-        load();
-      };
-      clock.wait(0, letGo);
+      clock.wait(0, () => letGo(load));
       return true;
     };
     // the browser's Opus encoder, looked at once, when the page is first armed (setOn). The page is

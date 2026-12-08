@@ -10870,7 +10870,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
   // words typed (draftSave) and the open card (selbox) kept, so the next hold asks again (Dictation's
   // wire, unasked). in the Mac's window (macHost) a refusal comes from the Mac itself, and a reload
   // brings nothing back
-  reload: macHost ? undefined : () => pageReload(),
+  reload: macHost ? undefined : still => pageReload(still),
   soundOver: () => { phoneAudio.settle(); },
   // the page reloading itself onto new files waits while a reply box listens, and the
   // typing row keeps its paperclip, the record button then, in its place

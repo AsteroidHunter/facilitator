@@ -298,7 +298,7 @@ function oneSession(over: any = {}) {
 // and the board
 function fakePage(over: any = {}) {
   const clock = fakeClock(), board = fakeBoard(over.reply, clock.now), compose = over.compose || fakeCompose();
-  const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0, startedAs: [] };
+  const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0, startedAs: [], locationReloads: [] };
   // the sounds every context of the page is asked for
   const heard = soundRecorder();
   audio.heard = heard;
@@ -413,6 +413,8 @@ function fakePage(over: any = {}) {
     setTimeout: (fn: () => void, ms: number) => clock.wait(ms, fn),
     clearTimeout: (id: number) => clock.cancel(id),
     fetch: board.fetch,
+    // the page's own load of itself (location.reload), each call written down with the page's clock
+    location: { reload: () => { audio.locationReloads.push(clock.now()); } },
     AudioContext: Context, AudioWorkletNode: Node, ComposeFormat: compose,
     // over.opus: the browser's Opus encoder (fakeOpus)
     ...(over.opus ? { AudioEncoder: over.opus.AudioEncoder, AudioData: over.opus.AudioData } : {}),
@@ -10563,6 +10565,91 @@ test("a refusal without the question loads the page again only once the finger i
   assert.deepEqual(page.notes, [], "saying nothing");
 });
 
+// On the phone the page's load asks the board for the page first (pageReload: the service worker's
+// fetch of the page, over Tailscale, up to 8 seconds), and the check that nothing is held was made
+// before that fetch only, so a hold pressed during the fetch was loaded under the finger, and the hold
+// after it started nothing (the review, Dec 8: the simulator's page is on 127.0.0.1, where the load is
+// at once). The page's load looks again at the moment it reloads
+// A phone page refused without the question whose load of itself is pageReload with its fetch held
+// back until a test lets it through (through()): then, as pageReload does, it reloads only if the
+// still it was given says so, and answers true either way (reloaded, or no longer wanted). asked:
+// the page's clock at each ask for the page; loads: at each reload the page's own fetch made
+function slowFetchPage(store: Map<string, string>) {
+  const asked: number[] = [], loads: number[] = [];
+  const fetch: { through: () => void } = { through: () => {} };
+  const page = refusingPage(store, { hooks: { reload: (still?: () => boolean) => {
+    asked.push(page.clock.now());
+    return new Promise<void>(resolve => { fetch.through = resolve; }).then(() => {
+      if (!still || still()) loads.push(page.clock.now());
+      return true;
+    });
+  } } });
+  return Object.assign(page, { asked, loads, fetch });
+}
+
+for (const way of ["the finger on the reply box", "the Space key"]) {
+  test("a hold pressed while the page is fetched for its load is not loaded under, with " + way + ": the page loads once it is let go of and its quiet is over", async () => {
+    const store = new Map<string, string>();
+    const page = slowFetchPage(store);
+    page.wiring.setOn(true);
+    const space = way === "the Space key";
+    // the first hold is refused without the question and let go of; the page asks for its page
+    await page.hold();
+    assert.equal(page.asked.length, 1, "the page asked for its page");
+    assert.equal(page.loads.length, 0, "and has not loaded: the fetch is held back");
+    // a hold begins in the fetch
+    if (space) page.keydown(key(" ")); else page.doc.fire("pointerdown", { ...touch(), target: page.field });
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.clock.advance(0);
+    await settle();
+    // the fetch ends with the hold still on
+    page.fetch.through();
+    await settle();
+    assert.equal(page.loads.length, 0, "no load under the finger");
+    assert.deepEqual(page.audio.locationReloads, [], "nor the page's own");
+    page.clock.advance(5000);
+    await settle();
+    assert.deepEqual([page.loads.length, page.audio.locationReloads.length], [0, 0], "none while it is held");
+    if (space) page.keyup(key(" ")); else page.doc.fire("pointerup", touch());
+    await settle();
+    if (!space) {
+      page.clock.advance(D.TAIL_MS - 60);
+      await settle();
+      assert.equal(page.audio.locationReloads.length, 0, "nor in the box's quiet after it");
+      page.clock.advance(160);
+    } else {
+      page.clock.advance(100);
+    }
+    await settle();
+    assert.equal(page.audio.locationReloads.length, 1, "then the page loads itself, once");
+    assert.equal(page.loads.length, 0, "the page's own fetch had said no");
+    assert.equal(page.asked.length, 1, "without asking for the page again");
+    page.clock.advance(60000);
+    await settle();
+    assert.equal(page.audio.locationReloads.length, 1, "and no more");
+    assert.equal(store.get("facilitator-mic-reload"), "1", "marked for the page that loads");
+  });
+}
+
+test("a page whose fetch ends with nothing held loads at that moment, and the wire loads nothing more", async () => {
+  const store = new Map<string, string>();
+  const page = slowFetchPage(store);
+  page.wiring.setOn(true);
+  await page.hold();
+  assert.equal(page.asked.length, 1);
+  page.clock.advance(3000);
+  await settle();
+  page.fetch.through();
+  await settle();
+  assert.equal(page.loads.length, 1, "the page loads itself as its fetch ends");
+  page.clock.advance(60000);
+  await settle();
+  assert.deepEqual(page.audio.locationReloads, [], "the wire loads nothing more");
+  assert.equal(page.asked.length, 1, "nor asks again");
+  assert.deepEqual(page.notes, [], "saying nothing");
+});
+
 test("a refusal the person chose, one that took the question, the Mac's narrow view and the Mac's page say the line as before and load nothing", async () => {
   for (const [name, over] of [
     ["the browser saying it would not ask (denied)", { permission: "denied" }],
@@ -10606,5 +10693,5 @@ test("a load of the page that cannot happen says the line, and the next refusal 
 });
 
 test("the phone page loads itself again for a refusal without the question, and the Mac's narrow view does not", () => {
-  assert.ok(PHONE_PAGE.includes("reload: macHost ? undefined : () => pageReload(),"), "the phone page hands its own reload");
+  assert.ok(PHONE_PAGE.includes("reload: macHost ? undefined : still => pageReload(still),"), "the phone page hands its own reload, with the look at the moment it reloads");
 });

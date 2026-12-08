@@ -1208,8 +1208,10 @@ interface DictationPage {
   afterMic?(): void;
   // the page loads itself again, keeping what is typed and the card that is open: true once it is
   // reloading, false when it could not (the phone page's own, not the Mac's narrow view's: wire,
-  // unasked)
-  reload?(): Promise<boolean>;
+  // unasked). still says whether the load is still wanted, and is looked at the moment the page
+  // reloads, after the page has been fetched: when it says no the page does not reload, and the
+  // wire reloads it itself once the hold has been let go
+  reload?(still?: () => boolean): Promise<boolean>;
   // the off sound that took the phone's audio for itself is over: the page puts it where it wants it
   // (a page with none leaves it "ambient")
   soundOver?(): void;
