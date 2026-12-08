@@ -73,7 +73,9 @@ told them in its contextual prompt, Cartesia's ink-preview in its language
 hints. Both providers document these as a bias that keeps every other
 language: a person may still dictate in any language the provider hears. A
 device language the provider does not take is not sent, and no languages at
-all is the session as before.
+all is the session as before. Chinese set for Hong Kong or Macau is hinted as
+Cantonese (yue), which both providers list apart from Mandarin (zh); no other
+region of a device's language is read.
 """
 
 from __future__ import annotations
@@ -139,20 +141,39 @@ def model_of(provider, saved) -> str | None:
 
 
 LANGUAGES_MOST = 6                  # languages a session is hinted at most: Cartesia's own limit on hints
-LANGUAGE_TAG = re.compile(r"([A-Za-z]{2,3})(?:[-_][A-Za-z0-9]{1,8})*", re.ASCII)
+LANGUAGE_TAG = re.compile(r"([A-Za-z]{2,3})((?:[-_][A-Za-z0-9]{1,8})*)", re.ASCII)
 # a device's older or other codes for a language the providers name otherwise: Hebrew's old code, Norwegian
 # Bokmal (the providers' Norwegian) and Filipino (Cartesia's Tagalog)
 LANGUAGE_ALIASES = {"iw": "he", "nb": "no", "fil": "tl"}
+# Chinese set for Hong Kong or Macau (zh-HK, zh-MO, zh-Hant-HK, which iPhones, browsers and the app send for
+# Traditional Chinese there) is spoken as Cantonese, which both providers list as its own language (yue), and
+# not as Mandarin (zh), which is what the bare code means to them
+CANTONESE_REGIONS = frozenset(("hk", "mo"))
+
+
+def _region_of(subtags: str) -> str:
+    """The region a language tag names, lower case ("hk" for the "-Hant-HK" of zh-Hant-HK), or "" for none: its
+    first two-letter subtag, before any single-letter one that starts an extension or private use."""
+    for subtag in re.split(r"[-_]", subtags)[1:]:
+        if len(subtag) == 1:
+            break
+        if len(subtag) == 2 and subtag.isalpha():
+            return subtag.lower()
+    return ""
 
 
 def languages_of(header) -> tuple[str, ...]:
     """The languages a page's device is set to, from its request's
     Accept-Language: base codes in lower case (en for en-US), most preferred
-    first, each once, at most LANGUAGES_MOST. A range with q=0 (not wanted), *,
-    and anything not shaped as a language is left out; () for none."""
+    first, each once, at most LANGUAGES_MOST. Chinese set for Hong Kong or
+    Macau is yue (Cantonese), and a bare Chinese beside it (zh, zh-Hant: the
+    base a browser adds after a regional tag) is left out, so a device there
+    is not taken for Mandarin; a Chinese set for any other place stays zh. A
+    range with q=0 (not wanted), *, and anything not shaped as a language is
+    left out; () for none."""
     if not isinstance(header, str):
         return ()
-    weighed = []
+    weighed, bare, cantonese = [], [], False
     for place, part in enumerate(header.split(",")[:32]):
         tag, _, params = part.partition(";")
         shaped = LANGUAGE_TAG.fullmatch(tag.strip())
@@ -169,7 +190,14 @@ def languages_of(header) -> tuple[str, ...]:
         if not 0 < weight <= 1:
             continue
         code = shaped.group(1).lower()
+        region = _region_of(shaped.group(0))
+        if code == "zh" and region in CANTONESE_REGIONS:
+            code, cantonese = "yue", True
+        elif code == "zh" and not region:
+            bare.append(len(weighed))
         weighed.append((-weight, place, LANGUAGE_ALIASES.get(code, code)))
+    if cantonese:       # the bare Chinese a browser adds after zh-HK is the same setting, not a Mandarin one
+        weighed = [entry for at, entry in enumerate(weighed) if at not in bare]
     found: list[str] = []
     for _, _, code in sorted(weighed):
         if code not in found:
@@ -591,7 +619,7 @@ ASSEMBLYAI_TERMINATE = '{"type": "Terminate"}'
 # Hebrew among them, and a session told no language "code-switches natively
 # across all supported languages", which is how English came back as Hebrew. Its
 # language_codes is not used: it is the one to pass "when you know the session is
-# in one known language", and "If a session could be in any of several languages,
+# in one language", and "If a session could be in any of several languages,
 # omit language_codes instead of listing them", since "With more than one code,
 # speech in one listed language can come out in another, sometimes translated".
 # A dictation may be in any language. The device's languages go instead in the

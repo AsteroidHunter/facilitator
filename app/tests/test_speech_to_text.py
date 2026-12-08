@@ -3497,6 +3497,33 @@ class DeviceLanguages(unittest.TestCase):
         self.assertEqual(speech_to_text.languages_of("he,iw"), ("he",))          # the same language once
         self.assertEqual(speech_to_text.languages_of("nn-NO"), ("nn",))          # Nynorsk is AssemblyAI's own
 
+    def test_chinese_set_for_hong_kong_or_macau_is_cantonese_not_mandarin(self):
+        # iPhones, browsers and the app send zh-HK or zh-MO (or with the script, zh-Hant-HK) for Traditional
+        # Chinese there, where speech is mostly Cantonese, which both providers list as yue, apart from zh
+        for header in ("zh-HK", "zh-MO", "zh-Hant-HK", "zh-Hant-MO", "zh-Hans-HK", "zh_HK", "ZH-hk", "zh-mo",
+                       "zh-HK-x-private", "zh-yue-HK"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ("yue",))
+        # a browser adds the base Chinese after the regional one (Chrome: zh-HK,zh;q=0.9), which is the same
+        # setting and not a Mandarin one
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7"), ("yue", "en"))
+        self.assertEqual(speech_to_text.languages_of("zh-Hant-HK,zh-Hant;q=0.9,zh;q=0.8,en;q=0.5"), ("yue", "en"))
+        self.assertEqual(speech_to_text.languages_of("en,zh;q=0.8,zh-MO;q=0.9"), ("en", "yue"))
+
+    def test_chinese_set_for_any_other_place_stays_mandarin_and_a_second_chinese_is_kept(self):
+        for header in ("zh", "zh-CN", "zh-TW", "zh-SG", "zh-Hant", "zh-Hans-CN", "zh-Hant-TW", "zh-x-hk",
+                       "zh-1996", "zh-419", "zh-Latn-pinyin"):
+            with self.subTest(header=header):
+                self.assertEqual(speech_to_text.languages_of(header), ("zh",))
+        self.assertEqual(speech_to_text.languages_of("zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7"), ("zh", "en"))
+        # a person who sets Hong Kong and mainland Chinese both is hinted both; so is one who lists Cantonese
+        # itself beside Chinese; and only Chinese is read by its region: a place never changes another language
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh-CN;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("zh-HK,zh;q=0.9,zh-CN;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("yue,zh;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("yue-HK,zh;q=0.8"), ("yue", "zh"))
+        self.assertEqual(speech_to_text.languages_of("en-HK,en-MO;q=0.9,pt-MO;q=0.8"), ("en", "pt"))
+
     def test_at_most_six_languages_and_only_the_first_32_ranges_are_read(self):
         self.assertEqual(speech_to_text.languages_of("en,fr,de,es,it,pt,nl,ja"), ("en", "fr", "de", "es", "it", "pt"))
         self.assertEqual(speech_to_text.languages_of(",".join(["9"] * 31 + ["en"])), ("en",))
@@ -3530,6 +3557,40 @@ class DeviceLanguages(unittest.TestCase):
                 for word in (" not", " only", " never", "must", "translate", "always"):
                     self.assertNotIn(word, said)
                 self.assertLessEqual(len(said), 1750)
+
+    def test_a_hong_kong_device_is_hinted_cantonese_by_both_providers_and_never_mandarin(self):
+        languages = speech_to_text.languages_of("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7")
+        self.assertEqual(languages, ("yue", "en"))
+        self.assertEqual(speech_to_text.assemblyai_prompt(languages), "Dictated message, usually in Cantonese or English.")
+        self.assertEqual(speech_to_text.assemblyai_prompt(speech_to_text.languages_of("zh-MO")),
+                         "Dictated message, usually in Cantonese.")
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=value):
+                prompt = self.query(self.assembly.socket_url(value, None, languages))["prompt"]
+                self.assertEqual(prompt, ["Dictated message, usually in Cantonese or English."])
+                self.assertNotIn("Mandarin", prompt[0])
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                         cartesia_query("ink-preview", ("yue", "en")))
+        self.assertEqual(self.query(self.cartesia.socket_url("ink-2", None, languages)), cartesia_query("ink-2"))
+        for url in (self.cartesia.socket_url("ink-preview", None, languages),
+                    self.assembly.socket_url("assemblyai-stt-3-7-realtime", None, languages)):
+            self.assertNotIn("language_hint=zh", url)
+            self.assertNotIn("Mandarin", urllib.parse.unquote(url))
+
+    def test_a_provider_that_lists_no_cantonese_is_sent_no_hint_for_it_and_never_a_mandarin_one(self):
+        # if a provider's list had no Cantonese, a Hong Kong device would be hinted nothing for it, not zh
+        without_assembly = {code: name for code, name in self.ASSEMBLY_LANGUAGES.items() if code != "yue"}
+        without_cartesia = frozenset(self.CARTESIA_HINTS - {"yue"})
+        with mock.patch.object(speech_to_text, "ASSEMBLYAI_LANGUAGES", without_assembly), \
+                mock.patch.object(speech_to_text, "CARTESIA_HINT_LANGUAGES", without_cartesia):
+            for header, said, hints in (("zh-HK", "", ()),
+                                        ("zh-HK,zh;q=0.9,en;q=0.8", "Dictated message, usually in English.", ("en",))):
+                with self.subTest(header=header):
+                    languages = speech_to_text.languages_of(header)
+                    self.assertEqual(speech_to_text.assemblyai_prompt(languages), said)
+                    self.assertEqual(self.query(self.cartesia.socket_url("ink-preview", None, languages)),
+                                     cartesia_query("ink-preview", hints))
+                    self.assertNotIn("language_hint=zh", self.cartesia.socket_url("ink-preview", None, languages))
 
     def test_assemblyais_address_carries_the_prompt_for_every_model_listed_and_no_language_option(self):
         for value, _ in ASSEMBLY_MODELS:
@@ -3986,6 +4047,29 @@ class LanguageHints(Models, unittest.TestCase):
         self.assertEqual(record["query"], assembly_query("universal-3-6-pro", "Dictated message, usually in English."))
         self.assertEqual(self.listen_in(self.b.assembly, ";" * 500)["query"], assembly_query("universal-3-6-pro"))
 
+    def test_a_hong_kong_device_is_told_cantonese_and_not_mandarin_on_both_doors(self):
+        # Chrome and the app send the base Chinese after the regional one (zh-HK,zh;q=0.9)
+        self.hold("assemblyai")
+        for value, _ in ASSEMBLY_MODELS:
+            self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
+            for header, prompt, logged in (("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7",
+                                            "Dictated message, usually in Cantonese or English.", ["yue", "en"]),
+                                           ("zh-Hant-MO", "Dictated message, usually in Cantonese.", ["yue"])):
+                for phone in (False, True):
+                    with self.subTest(model=value, header=header, phone=phone):
+                        record = self.listen_in(self.b.assembly, header, phone)
+                        self.assertEqual(record["query"], assembly_query(value, prompt))
+                        self.assertNotIn("Mandarin", record["query"]["prompt"][0])
+                        self.assertEqual(self.b.lines("speechstart")[-1]["languages"], logged)
+
+    def test_a_mainland_or_taiwan_device_is_still_told_mandarin(self):
+        self.hold("assemblyai")
+        for header in ("zh-CN,zh;q=0.9", "zh-TW,zh;q=0.9,en;q=0.8"):
+            with self.subTest(header=header):
+                record = self.listen_in(self.b.assembly, header)
+                self.assertIn("Mandarin", record["query"]["prompt"][0])
+                self.assertNotIn("Cantonese", record["query"]["prompt"][0])
+
     # -- Cartesia ------------------------------------------------------------------
 
     def test_ink_preview_is_hinted_the_devices_languages_on_both_doors_and_ink_2_none(self):
@@ -4006,6 +4090,22 @@ class LanguageHints(Models, unittest.TestCase):
                 self.assertEqual(record["query"], cartesia_query("ink-2"))
         self.assertEqual(self.b.assembly.sessions, [])
         self.assertEqual(self.b.holders(), [])
+
+    def test_ink_preview_is_hinted_cantonese_for_a_hong_kong_device_and_ink_2_none(self):
+        self.hold("cartesia")
+        for phone in (False, True):
+            for header, hints in (("zh-HK,zh;q=0.9,en-US;q=0.8,en;q=0.7", ("yue", "en")), ("zh-MO", ("yue",)),
+                                  ("zh-CN,zh;q=0.9", ("zh",))):
+                with self.subTest(phone=phone, header=header, model="ink-preview"):
+                    self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+                    record = self.listen_in(self.b.fake, header, phone)
+                    self.assertFalse(record["hint_refused"])
+                    self.assertEqual(record["query"], cartesia_query("ink-preview", hints))
+            with self.subTest(phone=phone, model="ink-2"):
+                self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+                record = self.listen_in(self.b.fake, "zh-HK,zh;q=0.9", phone)
+                self.assertFalse(record["hint_refused"])
+                self.assertEqual(record["query"], cartesia_query("ink-2"))
 
     def test_ink_preview_is_sent_only_what_it_lists_at_most_six_and_none_as_before(self):
         self.hold("cartesia")
