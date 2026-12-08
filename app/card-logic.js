@@ -8608,8 +8608,9 @@ function cardIdForTitle(title, lane, across){
 // message says it is a link
 function sentNewMarks(text){
   const marked = new Set();
-  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*\[\[([^\[\]\n]+)\]\]/giu)){
-    const title = CardMarkdown.cardLinkParts(found[2])?.title;
+  for (const found of text.matchAll(/(^|[^\p{L}\p{N}])new::[ \t]*(?=\[\[)/giu)){
+    const link = CardMarkdown.cardLinkAt(text, found.index + found[0].length);
+    const title = link ? CardMarkdown.cardLinkParts(link.slice(2, -2))?.title : null;
     if (title) marked.add(title);
   }
   return marked;
