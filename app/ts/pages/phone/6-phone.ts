@@ -3330,7 +3330,7 @@ function paintPhoneStrip(state: PhoneBoard, pool: readonly HostBox[], touch: () 
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    // a question card under a pinned card is a row as it is in Doing: full while it waits on the reader
+    // a question card under a pinned card is a short row like the pinned card, whatever state it is in
     const kid = shape.get(b.id) || null, short = !kid || !!kid.short;
     return { b, busy, kid, short, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
   });
