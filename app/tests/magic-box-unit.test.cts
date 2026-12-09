@@ -4691,12 +4691,9 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   assert.match(page, /shade\.animate\(\[\{ opacity: 0 \}, \{ opacity: 1 \}\], phoneMagicTime\(was \? was\.part : 1\)\);/);
 });
 
-// putting the expanded box back once laid the hidden card list out before the box set off: its cap read again
-// (phoneMagicCap) and the drawer fitted (fitList), each with the list put back in place for an instant, so on the
-// iPhone Simulator every close stood still 30 to 50 ms after the tap where an open sets off at once. it now sets
-// off fitted to the cap it had in the drawer, landing where it did, and the list is read and the drawer fitted as
-// it lands; a close that does not set off after all (reduced motion) is fitted whole at once (20261208)
-test("on the phone the box glides back into the drawer with no reading of the card list before it sets off, and the drawer is fitted as it lands", () => {
+// the phone's box out in the drawer, which is at rest, with each reading of the card list counted and each fit of the
+// drawer (fitList) counted; the box's height is the one its style gives it, as the page reads it back (offsetHeight)
+function phoneCloseScript() {
   const { ctx, PB, box, anims, cut, parts, classes } = phoneBoxScript(read("m.html"));
   const boxClasses = new Set<string>();
   const popover: (el: any) => any = el => Object.assign(el, { attrs: {}, up: false,
@@ -4718,35 +4715,103 @@ test("on the phone the box glides back into the drawer with no reading of the ca
     : { ...box.style, borderTopLeftRadius: "14px", borderTopColor: "rgb(7, 7, 7)", paddingTop: "0px", paddingBottom: "0px" };
   // the box out in the drawer, which is at rest; each reading of the list counted
   classes.add("boxface"); classes.add("drawer-settled");
-  let readings = 0;
-  parts.tiklist.getBoundingClientRect = () => { readings++; return { bottom: parts.listEnd }; };
+  const seen = { readings: 0, fits: 0, heights: [] as string[] };
+  parts.tiklist.getBoundingClientRect = () => { seen.readings++; return { bottom: parts.listEnd }; };
+  Object.defineProperty(box, "offsetHeight", { get: () => px(box.style.height) || 89, configurable: true });
+  const real = ctx.fitList;
+  ctx.fitList = (now?: boolean) => { seen.fits++; seen.heights.push(box.style.height); return real(now); };
+  return { ctx, PB, box, anims, cut, parts, classes, seen };
+}
+
+// putting the expanded box back once laid the hidden card list out before the box set off: its cap read again
+// (phoneMagicCap) and the drawer fitted (fitList), each with the list put back in place for an instant, so on the
+// iPhone Simulator every close stood still 30 to 50 ms after the tap where an open sets off at once. it now sets
+// off fitted to the cap it had in the drawer, landing where it did, and the list is read and the drawer fitted as
+// it lands; a close that does not set off after all (reduced motion) is fitted whole at once (20261208)
+test("on the phone the box glides back into the drawer with no reading of the card list before it sets off, and the drawer is fitted as it lands", () => {
+  const { ctx, PB, box, anims, cut, parts, seen } = phoneCloseScript();
   const moves = () => anims.filter(a => a.part === "box");
   ctx.phoneMagicFit();
-  assert.ok(readings > 0, "fitted in the drawer, the list is read");
+  assert.ok(seen.readings > 0, "fitted in the drawer, the list is read");
   const inDrawer = { left: "28px", top: "140px", width: box.style.width, height: box.style.height,
     borderRadius: "14px", borderColor: "rgb(7, 7, 7)", paddingTop: "0px", paddingBottom: "0px" };
   ctx.phoneMagicBig(null);
   moves()[0].onfinish!();
   // the close: nothing of the list read before the box sets off, and it sets off for the place it had
-  readings = 0;
+  seen.readings = 0; seen.fits = 0;
   ctx.phoneMagicSmall(true);
   assert.equal(moves().length, 2, "it glides back");
-  assert.equal(readings, 0, "the card list is not laid out before the box sets off");
+  assert.equal(seen.readings, 0, "the card list is not laid out before the box sets off");
+  assert.equal(seen.fits, 0, "nothing changed while it was expanded, so the drawer is not fitted before it sets off either");
   assert.deepEqual(flat(moves()[1].keys)[1], inDrawer, "and it lands where it stood in the drawer");
   moves()[1].onfinish!();
-  assert.ok(readings > 0, "as it lands, the list is read and the drawer fitted");
+  assert.ok(seen.readings > 0, "as it lands, the list is read and the drawer fitted");
   assert.deepEqual({ width: box.style.width, height: box.style.height }, { width: inDrawer.width, height: inDrawer.height }, "at the size it landed at");
   // with reduced motion it does not set off, and is fitted whole at once
   ctx.cardPictureStill = () => true;
   ctx.phoneMagicBig(null);
-  readings = 0;
+  seen.readings = 0;
   ctx.phoneMagicSmall(true);
-  assert.ok(!PB.move && readings > 0, "fitted whole as it is put back");
+  assert.ok(!PB.move && seen.readings > 0, "fitted whole as it is put back");
   // the wiring as the page has it
   const page = read("m.html");
   assert.match(page, /const cap = going && PB\.cap !== undefined \? PB\.cap : phoneMagicCap\(\);/);
   assert.match(page, /if \(tickets\.classList\.contains\("boxface"\) && !going\) fitList\(\);/);
-  assert.match(page, /phoneMagicFit\(going\);\n  if \(glide\) phoneMagicMove\(was\);\n  if \(!PB\.move\)\{ if \(going\) phoneMagicFit\(\); PB\.view\.solo\(null\); \}/);
+  assert.match(page, /phoneMagicFit\(going\);\n  if \(going && PB\.el\.offsetHeight !== PB\.foot\) phoneMagicFit\(\);\n  if \(glide\) phoneMagicMove\(was\);\n  if \(!PB\.move\)\{ if \(going\) phoneMagicFit\(\); PB\.view\.solo\(null\); \}/);
+});
+
+// the cap the box glides back with is the one it had in the drawer, which is out of date when the window grew while it was
+// expanded (the keyboard going down on a phone that resizes its page, a turn from landscape to portrait, a Mac window made
+// taller) or its words changed: it glided back to its old size and jumped to the new one on landing (52, 231 and 94px in
+// the reviewer's cases), or the card under it moved only after it had landed. a box that is another size with the cap it
+// had than the foot it was expanded with is fitted afresh at once, as before (the cap read again, the drawer fitted around
+// the box at the size it will land at, so the card goes down with the glide); one that is the same size is not (20261208)
+test("on the phone a box whose size changed while it was expanded is fitted afresh and the drawer fitted before it sets off", () => {
+  const { ctx, PB, box, anims, seen } = phoneCloseScript();
+  const moves = () => anims.filter(a => a.part === "box");
+  const cap: () => number = () => vm.runInContext("phoneMagicCap()", ctx);
+  // out in the drawer in a window with 60px for it, a box with 89px of words, and a cap that is a little more than the
+  // room (the page's is a few px more: the drawer's room is what holds the box)
+  ctx.tickets.clientHeight = 60;
+  ctx.listRoom = -671;
+  ctx.phoneMagicFit();
+  assert.equal(box.offsetHeight, 60, "fitted to the room it has");
+  ctx.phoneMagicBig(null);
+  moves()[0].onfinish!();
+  assert.equal(PB.foot, 60, "the foot it was expanded with");
+  const held = PB.cap;
+  assert.ok(held > 60 && held < 89, "a cap of " + held);
+  // the window grows while it is expanded: the room, and the list's, with it
+  ctx.tickets.clientHeight = 433;
+  ctx.listRoom = 700;
+  const fresh = cap();
+  assert.ok(fresh > held, "a cap read now is more than the one it had");
+  seen.readings = 0; seen.fits = 0; seen.heights.length = 0;
+  ctx.phoneMagicSmall(true);
+  assert.equal(moves().length, 2, "it glides back");
+  assert.ok(seen.fits > 0, "the drawer is fitted before it sets off, as the card has to go down with the box");
+  assert.equal(seen.heights[0], "89px", "around the box at the size it will land at, not the one the cap it had gives (the card's run goes to where the box ends)");
+  assert.ok(seen.readings > 0, "with the card list read for it");
+  assert.equal(PB.cap, fresh, "the cap is read afresh");
+  const to = flat(moves()[1].keys)[1];
+  assert.equal(to.height, "89px", "it glides to the size it will stand at");
+  moves()[1].onfinish!();
+  assert.equal(box.style.height, to.height, "and lands at the size it glided to, with no jump");
+  // the window shrinks while it is expanded: smaller than its foot with the cap it had
+  ctx.phoneMagicBig(null);
+  moves()[2].onfinish!();
+  assert.equal(PB.foot, 89);
+  ctx.tickets.clientHeight = 50;
+  ctx.listRoom = 400;
+  seen.fits = 0; seen.heights.length = 0;
+  ctx.phoneMagicSmall(true);
+  assert.ok(seen.fits > 0, "a window that shrank fits the drawer before it sets off too");
+  assert.equal(seen.heights[0], "50px", "around the box at the size it will land at");
+  assert.equal(flat(moves()[3].keys)[1].height, "50px", "to the size it will stand at");
+  moves()[3].onfinish!();
+  assert.equal(box.style.height, "50px");
+  // the wiring as the page has it
+  assert.match(read("m.html"), /phoneMagicFit\(going\);\n  if \(going && PB\.el\.offsetHeight !== PB\.foot\) phoneMagicFit\(\);/);
 });
 
 // a picture's glide out sets off only once its first frames are drawn: the first lays the box out on the

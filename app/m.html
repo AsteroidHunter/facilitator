@@ -12641,7 +12641,11 @@ function phoneMagicBig(from){
 // way. the focus goes back to what held it as the box was expanded, unless it
 // has been put somewhere else on the page meanwhile. one that glides back sets
 // off fitted to the cap it had (phoneMagicFit), and the drawer is fitted as it
-// lands; one that does not set off after all is fitted whole at once
+// lands, unless that leaves it a size other than the foot it was expanded with
+// (the window or its words changed meanwhile): then it is fitted afresh, with
+// the cap read again and the drawer fitted around it at once, so the card goes
+// down with the box and it lands at the size it glided to; one that does not
+// set off after all is fitted whole at once
 function phoneMagicSmall(glide, faded){
   if (!PB.view.big){ if (!glide && PB.move) phoneMagicMoveStop(); return; }
   const was = phoneMagicMoveStop(), going = !!glide && !!was;
@@ -12650,6 +12654,7 @@ function phoneMagicSmall(glide, faded){
   phoneMagicLift(false);
   Object.assign(PB.el.style, { left: "", top: "", width: "", height: "" });
   phoneMagicFit(going);
+  if (going && PB.el.offsetHeight !== PB.foot) phoneMagicFit();
   if (glide) phoneMagicMove(was);
   if (!PB.move){ if (going) phoneMagicFit(); PB.view.solo(null); }
   // the shade fading out takes no tap: the page under it is the person's again
