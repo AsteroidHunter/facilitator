@@ -3013,9 +3013,21 @@ if (typeof coverTakes === "function") coverTakes(document.getElementById("server
 function boardDrawn(){
   try { return drewBoard; } catch (_) { return false; }
 }
+// the worker's message listener is added further down too: until the script has got there it
+// is not listening
+function tapListened(){
+  try { return tapListening; } catch (_) { return false; }
+}
 function pageBroken(){
   if (boardDrawn()) return;
   if (!pageRetry){
+    // a tap's card handed to a page that did not start (a shared file that never loaded stops the
+    // script before the listener that takes it) is answered no, so the worker lets the tap's address
+    // load, as it does for a page that cannot take it: a page that said nothing would hold the tap
+    // for good, and the card would never be shown
+    navigator.serviceWorker?.addEventListener("message", e => {
+      if (e.data?.box && !boardDrawn() && !tapListened()) e.ports?.[0]?.postMessage(false);
+    });
     pageRetry = downRetry(document.querySelector("#serverdown .retry"), async () => {
       if (document.hidden) return false;
       try {
@@ -10731,6 +10743,7 @@ listenResponseScroll();
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg = null;
+let tapListening = false;
 if (!macHost && "serviceWorker" in navigator){
   const identifyWorker = () => {
     const controller = navigator.serviceWorker.controller;
@@ -10755,6 +10768,7 @@ if (!macHost && "serviceWorker" in navigator){
     tapArrived(e.data.box, e.data.tap, "message");
     e.ports?.[0]?.postMessage(true);
   });
+  tapListening = true;
 }
 // a page a notification opened by its address: the card is held in wantBox until
 // the first reading is drawn, and the log is told it arrived
