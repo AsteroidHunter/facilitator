@@ -203,6 +203,7 @@ function page({ legacy = false, patches = [], idb }: { legacy?: boolean; patches
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
   const ctx = vm.createContext({
     console, setTimeout, clearTimeout, TextDecoder, AbortController, AbortSignal,
+    performance,   // the page's clock, which stamps when a reading was drawn (readingAt, the input trail's rm)
     localStorage: { getItem: () => null, setItem(){}, removeItem(){} },
     // hidden: the page schedules no reading of its own; the test asks for each
     // the server-down screen's retry line is found with a selector, and its words inside it

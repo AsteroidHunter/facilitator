@@ -227,6 +227,22 @@ ${pageReload}
   retry.start();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) retry.now(); });
   addEventListener("online", () => retry.now());
+  // a card from a notification's tap (the worker's TAKE_MS): the screen takes it by standing at the
+  // card's address, so its reload into the app opens on that card and the tap leaves no page behind
+  // it. under a page whose own script runs, that script takes it. the worker keeps listing the
+  // screen at the address it was opened with, so the reload the screen makes at the card it has
+  // taken is handed the card again: the screen says no to the card it already stands at, and that
+  // reload loads. the entry's state is written as null: the page marks its own entry (history.state.phonePage,
+  // by every update reload and by its spare page) and a reload keeps the mark, so the app the screen reloads
+  // into would read the card's address as one it has already seen (addressSeen) and open on its last card
+  if (typeof tapArrived !== "function" && navigator.serviceWorker)
+    navigator.serviceWorker.addEventListener("message", e => {
+      const box = e.data && e.data.box, port = e.ports && e.ports[0];
+      if (typeof box !== "string" || !port) return;
+      if (new URLSearchParams(location.search).get("box") === box) { port.postMessage(false); return; }
+      try { history.replaceState(null, "", "/m?box=" + encodeURIComponent(box)); port.postMessage(true); }
+      catch (error) { port.postMessage(false); }
+    });
 </script>`;
 const DOWN_PAGE = `<!doctype html>
 <html lang="en">
@@ -1185,12 +1201,15 @@ async function tapReadyNote(tap: string, box: unknown, began: number, windows?: 
    a tap handed it above, and the navigation is answered with 204, which the
    browser takes as "stay where you are".
 
-   The 204 is given only once the page says over a port that it has the card. A
-   page that cannot take it (the white screen, a page still loading, an older
-   page that never replies) leaves the navigation to load as it always did, and
-   so does an app with no page open. A page asleep in the background is handed
-   the card all the same and answers when it wakes; the navigation waits for
-   that, at most TAKE_MS.
+   The page says over a port that it has the card. A page asleep in the
+   background is handed the card all the same and answers when it wakes; the
+   navigation waits for that, at most TAKE_MS. A page that has not answered by
+   then still holds the card, and takes it when it runs (a page still loading
+   gets it once parsed; the white screen stands at the card's address, so its
+   reload into the app opens on it), so the navigation is answered 204 too:
+   loading the address would put the page behind the new one for good, since no
+   page can take an entry out of the window's history. Only a page that says no,
+   or an app with no page open, leaves the navigation to load as it always did.
 
    A page asked for the address it is already at is reloading, or being sent
    where it is, and the browser makes that load replace the page in its place
@@ -1215,12 +1234,13 @@ function sameAddress(a: string, b: string) {
 }
 
 // Ask one page to take the card. True once it says it has, false when it says
-// it will not or says nothing within TAKE_MS.
+// it will not or could not be told, null when it was told and said nothing
+// within TAKE_MS.
 function handCard(client: WindowClient, box: string, tap: string) {
-  return new Promise<boolean>(resolve => {
+  return new Promise<boolean | null>(resolve => {
     const channel = new MessageChannel();
-    const timer = setTimeout(() => done(false), TAKE_MS);
-    function done(taken: boolean) {
+    const timer = setTimeout(() => done(null), TAKE_MS);
+    function done(taken: boolean | null) {
       clearTimeout(timer);
       channel.port1.close();
       resolve(taken);
@@ -1232,7 +1252,9 @@ function handCard(client: WindowClient, box: string, tap: string) {
 
 // The pages of the phone this worker controls are asked in turn, the one the
 // browser says the navigation comes from first where it says, then the one in
-// front and in focus, and the first to take the card ends it.
+// front and in focus, and the first to take the card ends it. When none has
+// taken it but one was told and has not answered, the navigation stays where it
+// is all the same (its line says "message", in TAKE_MS or more).
 async function cardOrPage(event: FetchEvent, box: string) {
   const began = Date.now();
   let windows: readonly WindowClient[] = [];
@@ -1246,8 +1268,13 @@ async function cardOrPage(event: FetchEvent, box: string) {
   if (!asked.length) return openPage(event);
   const tap = tapId();
   const seen: TapSeen = { windows: tapWindows(windows), route: "failed", focus: "none", opened: "rejected", ms: null };
+  let holding = false;
   for (const client of asked) {
-    if (!(await handCard(client, box, tap))) continue;
+    const taken = await handCard(client, box, tap);
+    if (taken !== false) holding = true;
+    if (taken) break;
+  }
+  if (holding) {
     seen.route = "message";
     event.waitUntil(tapNote(null, tap, box, began, seen));
     return new Response(null, { status: 204 });
