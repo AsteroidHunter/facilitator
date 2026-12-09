@@ -2318,6 +2318,22 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
   const parts: MagicBoxUnitPhoneParts = { mbface: box, tikhead: { animate: animate("list names"), style: {} },
     tiklist: { animate: animate("list rows"), style: { marginBottom: "-7px" }, getBoundingClientRect: () => ({ bottom: parts.listEnd }) },
     listEnd: 1e9 };
+  // the four boxes round the box (.mbcut), the outermost first, which lift it over the page and cut it as
+  // it glides: their classes, their style, and the top layer the outermost goes up into
+  type CutBox = { name: string; attrs: Record<string, string>; up: boolean; style: Record<string, unknown>;
+    classList: { add: (n: string) => void; remove: (n: string) => void; contains: (n: string) => boolean };
+    setAttribute: (k: string, v: string) => void; removeAttribute: (k: string) => void; showPopover: () => void; hidePopover: () => void;
+    matches: (q: string) => boolean; getBoundingClientRect: () => object; getAnimations: () => unknown[] };
+  const cut = [0, 1, 2, 3].map(i => {
+    const cls = new Set<string>(), style: Record<string, unknown> = {};
+    style.setProperty = (k: string, v: string) => { style[k] = v; };
+    const c: CutBox = { name: "cut" + i, attrs: {}, up: false, style,
+      classList: { add: (n: string) => cls.add(n), remove: (n: string) => cls.delete(n), contains: (n: string) => cls.has(n) },
+      setAttribute(k: string, v: string) { c.attrs[k] = v; }, removeAttribute(k: string) { delete c.attrs[k]; },
+      showPopover() { c.up = true; }, hidePopover() { c.up = false; }, matches: (q: string) => q === ":popover-open" && c.up,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }), getAnimations: () => [] };
+    return c;
+  });
   const face = () => (classes.has("boxface") ? "box" : "list") + " from the " + tickets.dataset.side;
   const paneClasses = new Set<string>(), paneListeners: Record<string, (e: object) => void> = {}, draws: any[][] = [];
   const pages: MagicBoxUnitPhonePages = { held: null, made: [], loaded: new Set(), hooks: null };
@@ -2325,7 +2341,8 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     classList: { add: c => paneClasses.add(c), remove: c => paneClasses.delete(c), contains: c => paneClasses.has(c) },
     addEventListener: (type, fn) => { paneListeners[type] = fn; } } satisfies MagicBoxUnitStandIn;
   const ctx: MagicBoxUnitPhoneContext = {
-    document: { getElementById: id => parts[id], createElement: () => notch, body: { classList: { add() {} }, append() {} }, addEventListener() {} },
+    document: { getElementById: id => parts[id], querySelectorAll: (q: string) => q === ".mbcut" ? cut : [], createElement: () => notch,
+      body: { classList: { add() {} }, append() {} }, addEventListener() {} },
     getComputedStyle: el => el.style,
     tickets, settings, innerWidth: 402, homeOpen: false, shownId: "a", activeProject: "p", page: pageEl,
     tikwin: { getAnimations: () => [], animate: animate("window"), style: { top: "0px" } }, cardPane, tikArrows: [],
@@ -2401,7 +2418,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
   vm.runInContext(src, context);
   if (drawn) vm.runInContext(`PB.id = "a"; PB.rev = 1; PB.drawn = true;`, context);
   const PB = vm.runInContext("PB", context);
-  return { ctx, classes, tickets, listeners, calls, drawer, anims, paneClasses, paneListeners, body, pageEl, notch, box, parts, draws, PB, boxClasses, pages };
+  return { ctx, classes, tickets, listeners, calls, drawer, anims, paneClasses, paneListeners, body, pageEl, notch, box, parts, draws, PB, boxClasses, pages, cut };
 }
 
 test("on the phone the box comes down in the card list's own drawer, from the right, pulled the other way from the list", () => {
@@ -2411,7 +2428,7 @@ test("on the phone the box comes down in the card list's own drawer, from the ri
   // while it changes face both are on show, the box laid over the list from the
   // drawer's top where it hangs alone
   assert.match(page, /#tickets\.swapface > #tikhead, #tickets\.swapface > #tiklist\{display:flex\}/);
-  assert.match(page, /#tickets\.swapface > #mbface\{display:flex; flex:none; position:absolute; top:0; left:0; right:0; margin:0 auto\}/);
+  assert.match(page, /#tickets\.swapface #mbface\{display:flex; flex:none; position:absolute; top:0; left:0; right:0; margin:0 auto\}/);
   assert.match(page, /#tickets\[data-side="right"\]\{\s*transform:translate3d\(calc\(\(1 - var\(--list-v\)\) \* \(var\(--pg-r\)/);
   assert.match(page, /else if \(x >= innerWidth - EDGE && tickets\.dataset\.side === "right"\)\{ panel = tickets; opening = true; \}/);
   // no pull opens the settings: their circle alone does
@@ -3993,7 +4010,7 @@ test("both pages hand the view their expand, say when the box is moving, and sho
   assert.deepEqual(solos, [null, null], "with reduced motion at once");
   // the phone: the same as it lands in the drawer, and at once when the drawer or the box takes it back
   assert.match(page, /function phoneMagicLand\(\)\{[\s\S]*?\n  PB\.view\.solo\(null\);\n  if \(full\) phoneMagicFit\(\);\n\}/);
-  assert.match(page, /if \(glide\) phoneMagicMove\(was\);\s*if \(!PB\.move\) PB\.view\.solo\(null\);/);
+  assert.match(page, /if \(glide\) phoneMagicMove\(was\);\s*if \(!PB\.move\)\{ if \(going\) phoneMagicFit\(\); PB\.view\.solo\(null\); \}/);
   assert.match(html, /if \(!MB\.view\.big\) MB\.view\.solo\(null\);\s*magicPlace\(\);/);
 });
 
@@ -4014,7 +4031,7 @@ function boardBig() {
       parts: () => ({ moves: [], picture: null, rides: [] }) } };
   const ctx: MagicBoxUnitBoardBigContext = vm.createContext({ MB, document: doc, stageScale: 0.8, innerWidth: 1200, innerHeight: 800, MagicBox: api(), window: {},
     magicPlace: () => { calls.push("place"); if (MB.view.big) ctx.magicPlaceBig(); }, magicFadeStop() {},
-    cardPictureStill: () => true, setTimeout: fn => timers.push(fn), clearTimeout() {}, queueFatCaret() {}, getComputedStyle: () => ({ opacity: "1" }),
+    cardPictureStill: () => true, setTimeout: fn => timers.push(fn), clearTimeout() {}, cancelAnimationFrame() {}, queueFatCaret() {}, getComputedStyle: () => ({ opacity: "1" }),
     keysBack: came => { came.ta.focus(); calls.push("caret back"); return true; },
     boardKeysLive: () => true, projOpen: () => false, searchBar: { open: false, isOpen() { return (this as { open: boolean }).open; } }, p3Zoom: null, cardPictureShown: null, imeKey: () => false,
     ...pictureTime(), ...glideStandIns(), addEventListener: (type, fn) => { listeners[type] = fn; } } satisfies MagicBoxUnitSandbox);
@@ -4172,21 +4189,22 @@ test("on the Mac the block caret of a field under the expanded box is not drawn 
 });
 
 test("on the phone the button lifts the box into the top layer over a shade, to the whole screen with its buttons inside the safe areas, and the drawer puts it back first", () => {
-  const { ctx, PB, box, body, listeners } = phoneBoxScript(read("m.html"));
+  const { ctx, PB, box, body, listeners, cut } = phoneBoxScript(read("m.html"));
   const order: string[] = [];
   const popover = (el: any, name: string) => Object.assign(el, { attrs: {}, up: false,
     setAttribute(k, v) { el.attrs[k] = v; }, removeAttribute(k) { delete el.attrs[k]; },
     showPopover() { el.up = true; order.push(name + " up"); }, hidePopover() { el.up = false; order.push(name + " down"); },
     matches: s => s === ":popover-open" && el.up, getAnimations: () => [], animate() {} } satisfies MagicBoxUnitStandIn);
   popover(box, "box");
+  popover(cut[0], "cut");
   const boxClasses = new Set();
   box.classList = { add: c => boxClasses.add(c), remove: c => boxClasses.delete(c), contains: c => boxClasses.has(c) };
-  // the shade, the box's cast (with its copy) and the probe of the safe areas, which wears the
-  // box's edge line at the width it is drawn at
+  // the shade and the probe of the safe areas, which wears the box's edge line at the width it is
+  // drawn at
   let shade: any = null, made = 0;
   ctx.document.createElement = () => {
     const el = popover({ style: { borderTopWidth: "0.5px" }, addEventListener() {}, append() {},
-      getBoundingClientRect: () => ({ left: 0, top: 47, width: 402, height: 874 - 47 - 34 }) }, ["shade", "cast"][made++] || "part");
+      getBoundingClientRect: () => ({ left: 0, top: 47, width: 402, height: 874 - 47 - 34 }) }, ["shade"][made++] || "part");
     if (!shade) shade = el;
     return el;
   };
@@ -4199,8 +4217,12 @@ test("on the phone the button lifts the box into the top layer over a shade, to 
   body.querySelector = s => s === ".mbaway" ? null : { getBoundingClientRect: () => ({ bottom: 81 }), style: { paddingBottom: "16px" } };
   ctx.phoneMagicBig(null);
   assert.equal(PB.view.big, true);
-  assert.deepEqual(order, ["shade up", "cast up", "box up"], "the shade goes up first, under the box's cast and the box");
-  assert.equal(box.attrs!.popover, "manual");
+  // the box goes up in the outermost of the four boxes round it, never on its own: an iPhone read a
+  // box that went up itself, in the same task, at its size in the drawer at its new place, and its
+  // glide set off from nearly the whole screen
+  assert.deepEqual(order, ["shade up", "cut up"], "the shade goes up first, under the box's outermost cut box, which holds the box");
+  assert.equal(cut[0].attrs.popover, "manual");
+  assert.equal(box.attrs!.popover, undefined, "the box itself is no popover");
   const px: (v: string) => number = v => parseFloat(v);
   assert.ok(boxClasses.has("full"), "one that does not travel is landed at once");
   assert.deepEqual([box.style.left, box.style.top, box.style.width, box.style.height], ["0px", "0px", "402px", "874px"], "the whole screen");
@@ -4240,8 +4262,8 @@ test("on the phone the button lifts the box into the top layer over a shade, to 
   esc!.fn(e);
   assert.ok(e.taken && e.defaultPrevented);
   assert.equal(PB.view.big, false);
-  assert.equal(box.up, false);
-  assert.equal(box.attrs!.popover, undefined);
+  assert.deepEqual([box.up, cut[0].up], [false, false]);
+  assert.equal(cut[0].attrs.popover, undefined);
   assert.equal(box.style.left, "");
   timers.splice(0).forEach(f => f());
   assert.equal(shade.up, false);
@@ -4568,20 +4590,21 @@ test("on the Mac the keys moving while the box is on its way ease the veil to th
 });
 
 test("on the phone the box zooms out of its place in the drawer and back into it as a picture does, in the top layer both ways", () => {
-  const { ctx, PB, box, body, anims } = phoneBoxScript(read("m.html"));
+  const { ctx, PB, box, body, anims, cut } = phoneBoxScript(read("m.html"));
   const boxClasses = new Set(), timers: (() => void)[] = [];
   const popover: (el: any) => any = el => Object.assign(el, { attrs: {}, up: false,
     setAttribute(k, v) { el.attrs[k] = v; }, removeAttribute(k) { delete el.attrs[k]; },
     showPopover() { el.up = true; }, hidePopover() { el.up = false; }, matches: s => s === ":popover-open" && el.up } satisfies MagicBoxUnitStandIn);
   popover(box);
   box.classList = { add: c => boxClasses.add(c), remove: c => boxClasses.delete(c), contains: c => boxClasses.has(c) };
-  // in the drawer the box stands where the drawer lays it out; up in the top layer, where its style puts it
-  const px: (v: string) => number = v => parseFloat(v);
+  // in the drawer the box stands where the drawer lays it out; up in the top layer with the outermost
+  // of the four boxes round it, where its style puts it
+  const px: (v: string) => number = v => parseFloat(v), up = () => cut[0].up;
   let mid: { left: number; top: number; width: number; height: number } | null = null;
   box.getBoundingClientRect = () => {
     const s = box.style;
-    if (box.up && mid) return mid;
-    return box.up ? { left: px(s.left), top: px(s.top), width: px(s.width), height: px(s.height) }
+    if (up() && mid) return mid;
+    return up() ? { left: px(s.left), top: px(s.top), width: px(s.width), height: px(s.height) }
       : { left: 28, top: 140, width: px(s.width), height: px(s.height) };
   };
   ctx.document.createElement = () => popover({ style: {}, addEventListener() {}, append() {}, getAnimations: () => [], animate() {},
@@ -4613,7 +4636,7 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   // button (first) at the right end, the cross (second) at the left
   const buttons = () => anims.filter(a => a.part === "button");
   assert.deepEqual(buttons().map(a => flat(a.keys)), [[{ left: "0px" }, { left: "-" + box.style["--mb-big-r"] }], [{ left: "0px" }, { left: box.style["--mb-big-l"] }]]);
-  assert.ok(box.up && PB.move === moves()[0] && !boxClasses.has("full"));
+  assert.ok(up() && !box.up && PB.move === moves()[0] && !boxClasses.has("full"));
   moves()[0].onfinish!();
   assert.ok(!PB.move);
   assert.ok(boxClasses.has("full") && moves()[0].cancelled && buttons().every(a => a.cancelled), "landed on the whole screen, the move's animations let go");
@@ -4625,13 +4648,13 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   assert.deepEqual(keys(1), [last, { ...inDrawer, ...drawn }], "from the expanded place back into its own in the drawer");
   assert.deepEqual(opts(1), { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "forwards" });
   assert.deepEqual(buttons().slice(2, 4).map(a => flat(a.keys)), [[{ left: "-" + box.style["--mb-big-r"] }, { left: "0px" }], [{ left: box.style["--mb-big-l"] }, { left: "0px" }]]);
-  assert.ok(box.up && box.attrs!.popover === "manual" && boxClasses.has("moving"), "up over the shade on its way");
+  assert.ok(up() && cut[0].attrs.popover === "manual" && boxClasses.has("moving"), "up over the shade on its way");
   // the drawer keeps the foot the box lands with, whatever the moving box measures
   box.offsetHeight = 400;
   assert.equal(ctx.phoneMagicFoot(), 89);
   box.offsetHeight = 89;
   moves()[1].onfinish!();
-  assert.ok(!box.up && box.attrs!.popover === undefined && !boxClasses.has("moving") && box.style.left === "", "landed in the drawer");
+  assert.ok(!up() && cut[0].attrs.popover === undefined && !boxClasses.has("moving") && box.style.left === "", "landed in the drawer");
   // turned round on its way back, it lands and sets off again from where it had got to, in the
   // time it had spent, as the picture does
   ctx.phoneMagicBig(null);
@@ -4649,7 +4672,7 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   // the drawer setting out to go back lands a box still on its way at once
   ctx.phoneMagicSmall(true);
   ctx.runMenu(ctx.tickets, 0);
-  assert.ok(moves()[5].cancelled && !PB.move && !box.up && !boxClasses.has("moving"));
+  assert.ok(moves()[5].cancelled && !PB.move && !up() && !boxClasses.has("moving"));
   // with reduced motion it does not travel: it fades in where it now stands, quickly
   ctx.cardPictureStill = () => true;
   ctx.phoneMagicBig(null);
@@ -4666,6 +4689,218 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   // the picture's own time and curve, and the shade fades on the move's
   assert.match(page, /const PB_BIG_MS = CARD_PICTURE_MS, PB_BIG_EASE = CARD_PICTURE_EASE, PB_FADE_MS = 160;/);
   assert.match(page, /shade\.animate\(\[\{ opacity: 0 \}, \{ opacity: 1 \}\], phoneMagicTime\(was \? was\.part : 1\)\);/);
+});
+
+// the phone's box out in the drawer, which is at rest, with each reading of the card list counted and each fit of the
+// drawer (fitList) counted; the box's height is the one its style gives it, as the page reads it back (offsetHeight)
+function phoneCloseScript() {
+  const { ctx, PB, box, anims, cut, parts, classes } = phoneBoxScript(read("m.html"));
+  const boxClasses = new Set<string>();
+  const popover: (el: any) => any = el => Object.assign(el, { attrs: {}, up: false,
+    setAttribute(k, v) { el.attrs[k] = v; }, removeAttribute(k) { delete el.attrs[k]; },
+    showPopover() { el.up = true; }, hidePopover() { el.up = false; }, matches: s => s === ":popover-open" && el.up } satisfies MagicBoxUnitStandIn);
+  popover(box);
+  box.classList = { add: c => boxClasses.add(c), remove: c => boxClasses.delete(c), contains: c => boxClasses.has(c) };
+  const px: (v: string) => number = v => parseFloat(v);
+  box.getBoundingClientRect = () => cut[0].up ? { left: px(box.style.left), top: px(box.style.top), width: px(box.style.width), height: px(box.style.height) }
+    : { left: 28, top: 140, width: px(box.style.width), height: px(box.style.height) };
+  ctx.document.createElement = () => popover({ style: {}, addEventListener() {}, append() {}, getAnimations: () => [], animate() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 402, height: 874 }) });
+  Object.assign(ctx, { innerHeight: 874, window: {}, cardPictureStill: () => false, cardPictureShown: null, imeKey: () => false,
+    clearTimeout() {}, setTimeout() {} } satisfies MagicBoxUnitStandIn);
+  const { BIG, grow } = api();
+  Object.assign(ctx.MagicBox, { BIG, grow });
+  Object.assign(PB.view, { big: false, expand(on: boolean) { this.big = !!on; } });
+  ctx.getComputedStyle = el => el !== box ? el.style
+    : { ...box.style, borderTopLeftRadius: "14px", borderTopColor: "rgb(7, 7, 7)", paddingTop: "0px", paddingBottom: "0px" };
+  // the box out in the drawer, which is at rest; each reading of the list counted
+  classes.add("boxface"); classes.add("drawer-settled");
+  const seen = { readings: 0, fits: 0, heights: [] as string[] };
+  parts.tiklist.getBoundingClientRect = () => { seen.readings++; return { bottom: parts.listEnd }; };
+  Object.defineProperty(box, "offsetHeight", { get: () => px(box.style.height) || 89, configurable: true });
+  const real = ctx.fitList;
+  ctx.fitList = (now?: boolean) => { seen.fits++; seen.heights.push(box.style.height); return real(now); };
+  return { ctx, PB, box, anims, cut, parts, classes, seen };
+}
+
+// putting the expanded box back once laid the hidden card list out before the box set off: its cap read again
+// (phoneMagicCap) and the drawer fitted (fitList), each with the list put back in place for an instant, so on the
+// iPhone Simulator every close stood still 30 to 50 ms after the tap where an open sets off at once. it now sets
+// off fitted to the cap it had in the drawer, landing where it did, and the list is read and the drawer fitted as
+// it lands; a close that does not set off after all (reduced motion) is fitted whole at once (20261208)
+test("on the phone the box glides back into the drawer with no reading of the card list before it sets off, and the drawer is fitted as it lands", () => {
+  const { ctx, PB, box, anims, cut, parts, seen } = phoneCloseScript();
+  const moves = () => anims.filter(a => a.part === "box");
+  ctx.phoneMagicFit();
+  assert.ok(seen.readings > 0, "fitted in the drawer, the list is read");
+  const inDrawer = { left: "28px", top: "140px", width: box.style.width, height: box.style.height,
+    borderRadius: "14px", borderColor: "rgb(7, 7, 7)", paddingTop: "0px", paddingBottom: "0px" };
+  ctx.phoneMagicBig(null);
+  moves()[0].onfinish!();
+  // the close: nothing of the list read before the box sets off, and it sets off for the place it had
+  seen.readings = 0; seen.fits = 0;
+  ctx.phoneMagicSmall(true);
+  assert.equal(moves().length, 2, "it glides back");
+  assert.equal(seen.readings, 0, "the card list is not laid out before the box sets off");
+  assert.equal(seen.fits, 0, "nothing changed while it was expanded, so the drawer is not fitted before it sets off either");
+  assert.deepEqual(flat(moves()[1].keys)[1], inDrawer, "and it lands where it stood in the drawer");
+  moves()[1].onfinish!();
+  assert.ok(seen.readings > 0, "as it lands, the list is read and the drawer fitted");
+  assert.deepEqual({ width: box.style.width, height: box.style.height }, { width: inDrawer.width, height: inDrawer.height }, "at the size it landed at");
+  // with reduced motion it does not set off, and is fitted whole at once
+  ctx.cardPictureStill = () => true;
+  ctx.phoneMagicBig(null);
+  seen.readings = 0;
+  ctx.phoneMagicSmall(true);
+  assert.ok(!PB.move && seen.readings > 0, "fitted whole as it is put back");
+  // the wiring as the page has it
+  const page = read("m.html");
+  assert.match(page, /const cap = going && PB\.cap !== undefined \? PB\.cap : phoneMagicCap\(\);/);
+  assert.match(page, /if \(tickets\.classList\.contains\("boxface"\) && !going\) fitList\(\);/);
+  assert.match(page, /phoneMagicFit\(going\);\n  if \(going && PB\.el\.offsetHeight !== PB\.foot\) phoneMagicFit\(\);\n  if \(glide\) phoneMagicMove\(was\);\n  if \(!PB\.move\)\{ if \(going\) phoneMagicFit\(\); PB\.view\.solo\(null\); \}/);
+});
+
+// the cap the box glides back with is the one it had in the drawer, which is out of date when the window grew while it was
+// expanded (the keyboard going down on a phone that resizes its page, a turn from landscape to portrait, a Mac window made
+// taller) or its words changed: it glided back to its old size and jumped to the new one on landing (52, 231 and 94px in
+// the reviewer's cases), or the card under it moved only after it had landed. a box that is another size with the cap it
+// had than the foot it was expanded with is fitted afresh at once, as before (the cap read again, the drawer fitted around
+// the box at the size it will land at, so the card goes down with the glide); one that is the same size is not (20261208)
+test("on the phone a box whose size changed while it was expanded is fitted afresh and the drawer fitted before it sets off", () => {
+  const { ctx, PB, box, anims, seen } = phoneCloseScript();
+  const moves = () => anims.filter(a => a.part === "box");
+  const cap: () => number = () => vm.runInContext("phoneMagicCap()", ctx);
+  // out in the drawer in a window with 60px for it, a box with 89px of words, and a cap that is a little more than the
+  // room (the page's is a few px more: the drawer's room is what holds the box)
+  ctx.tickets.clientHeight = 60;
+  ctx.listRoom = -671;
+  ctx.phoneMagicFit();
+  assert.equal(box.offsetHeight, 60, "fitted to the room it has");
+  ctx.phoneMagicBig(null);
+  moves()[0].onfinish!();
+  assert.equal(PB.foot, 60, "the foot it was expanded with");
+  const held = PB.cap;
+  assert.ok(held > 60 && held < 89, "a cap of " + held);
+  // the window grows while it is expanded: the room, and the list's, with it
+  ctx.tickets.clientHeight = 433;
+  ctx.listRoom = 700;
+  const fresh = cap();
+  assert.ok(fresh > held, "a cap read now is more than the one it had");
+  seen.readings = 0; seen.fits = 0; seen.heights.length = 0;
+  ctx.phoneMagicSmall(true);
+  assert.equal(moves().length, 2, "it glides back");
+  assert.ok(seen.fits > 0, "the drawer is fitted before it sets off, as the card has to go down with the box");
+  assert.equal(seen.heights[0], "89px", "around the box at the size it will land at, not the one the cap it had gives (the card's run goes to where the box ends)");
+  assert.ok(seen.readings > 0, "with the card list read for it");
+  assert.equal(PB.cap, fresh, "the cap is read afresh");
+  const to = flat(moves()[1].keys)[1];
+  assert.equal(to.height, "89px", "it glides to the size it will stand at");
+  moves()[1].onfinish!();
+  assert.equal(box.style.height, to.height, "and lands at the size it glided to, with no jump");
+  // the window shrinks while it is expanded: smaller than its foot with the cap it had
+  ctx.phoneMagicBig(null);
+  moves()[2].onfinish!();
+  assert.equal(PB.foot, 89);
+  ctx.tickets.clientHeight = 50;
+  ctx.listRoom = 400;
+  seen.fits = 0; seen.heights.length = 0;
+  ctx.phoneMagicSmall(true);
+  assert.ok(seen.fits > 0, "a window that shrank fits the drawer before it sets off too");
+  assert.equal(seen.heights[0], "50px", "around the box at the size it will land at");
+  assert.equal(flat(moves()[3].keys)[1].height, "50px", "to the size it will stand at");
+  moves()[3].onfinish!();
+  assert.equal(box.style.height, "50px");
+  // the wiring as the page has it
+  assert.match(read("m.html"), /phoneMagicFit\(going\);\n  if \(going && PB\.el\.offsetHeight !== PB\.foot\) phoneMagicFit\(\);/);
+});
+
+// a picture's glide out sets off only once its first frames are drawn: the first lays the box out on the
+// whole screen and draws it there, and on the iPhone Simulator the one after it always took two of the
+// screen's frames. started at once the box was first drawn 22 to 74% of the way out, started on the second
+// frame 51 to 53%, started on the third 36 to 39%. started a screen's frame after the third, the screen drew
+// the outermost of the cut's boxes on its way while the rest stood at their start, the box at its size in
+// the drawer some 100px lower (7 of 10), so it starts on the third, on that frame's clock, with nothing
+// added (20261208). until then the glide's parts and the shade stand at their start
+test("on the phone a picture's glide out waits for its first frames to be drawn, standing at its start with the shade, and the way back does not wait", () => {
+  const { ctx, PB, box, cut } = phoneBoxScript(read("m.html"));
+  const boxClasses = new Set<string>(), timers: (() => void)[] = [], frames: (() => void)[] = [];
+  box.classList = { add: c => boxClasses.add(c), remove: c => boxClasses.delete(c), contains: c => boxClasses.has(c) };
+  Object.assign(box, { showPopover() {}, hidePopover() {}, setAttribute() {}, removeAttribute() {}, matches: () => false,
+    getBoundingClientRect: () => ({ left: 28, top: 140, width: 346, height: 220 }) } satisfies MagicBoxUnitStandIn);
+  // an animation as the page gets it: its timing, which a hold changes, and its start on the timeline
+  type Held = { part: string; opts: Record<string, unknown>; startTime: number | null; cancelled: boolean;
+    effect: { getTiming: () => { fill: unknown }; updateTiming: (t: object) => void }; cancel: () => void; onfinish?: () => void };
+  const made: Held[] = [];
+  const held = (part: string, opts: Record<string, unknown>): Held => {
+    const a: Held = { part, opts: { ...opts }, startTime: null, cancelled: false,
+      effect: { getTiming: () => ({ fill: a.opts.fill ?? "auto" }), updateTiming: t => { Object.assign(a.opts, t); } }, cancel() { a.cancelled = true; } };
+    made.push(a);
+    return a;
+  };
+  // the shade, which fades in by an animation of its own, and the probe of the safe areas
+  const shadeFades: Held[] = [];
+  ctx.document.createElement = () => {
+    const el: MagicBoxUnitStandIn = { style: {}, up: false, setAttribute() {}, removeAttribute() {}, addEventListener() {}, append() {},
+      showPopover() { el.up = true; }, hidePopover() { el.up = false; }, matches: (q: string) => q === ":popover-open" && !!el.up,
+      getAnimations: () => shadeFades.filter(a => !a.cancelled),
+      animate: (keys: unknown, opts: Record<string, unknown>) => { const a = held("shade", opts); shadeFades.push(a); return a; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 402, height: 874 }) };
+    return el;
+  };
+  // the box shows a picture alone, so it glides (boxGlides): the glide's own moves, the outermost cut box's slide first
+  const glides: Held[][] = [];
+  Object.assign(ctx, { innerHeight: 874, window: {}, cardPictureStill: () => false, cardPictureShown: null, imeKey: () => false,
+    clearTimeout() {}, setTimeout: (fn: () => void) => timers.push(fn), requestAnimationFrame: (fn: () => void) => frames.push(fn),
+    boxSeen: () => ({ opacity: "1" }), boxLanded: () => ({ opacity: "1" }),
+    boxGlide: () => { const g = ["cut0", "grow", "picture"].map(p => held(p, { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "forwards" })); glides.push(g); return g; } } satisfies MagicBoxUnitStandIn);
+  ctx.document.timeline = { currentTime: 1000 };
+  const { BIG, grow } = api();
+  Object.assign(ctx.MagicBox, { BIG, grow });
+  Object.assign(PB.view, { big: false, expand(on: boolean) { this.big = !!on; }, parts: () => ({ moves: [], picture: { naturalWidth: 800 }, rides: [] }) });
+  ctx.phoneMagicBig(null);
+  assert.equal(glides.length, 1, "a picture glides out");
+  assert.ok(cut[0].up && boxClasses.has("full"), "up in the outermost cut box, laid out on the whole screen");
+  const out = [...glides[0], ...shadeFades];
+  assert.equal(out.length, 4, "the glide's three moves and the shade's fade");
+  // held at their start: each starts a minute from now, the glide's moves filled back to their first frame as
+  // well as on at their last, and the shade's back to its first
+  assert.deepEqual(out.map(a => a.startTime), [61000, 61000, 61000, 61000]);
+  assert.deepEqual(out.map(a => a.opts.fill), ["both", "both", "both", "backwards"]);
+  // the first frame, which lays it out, and the slow one after it: still waiting
+  assert.equal(frames.length, 1);
+  frames.shift()!();
+  assert.deepEqual(out.map(a => a.startTime), [61000, 61000, 61000, 61000], "not yet: the first frame is still being drawn");
+  assert.equal(frames.length, 1);
+  frames.shift()!();
+  assert.deepEqual(out.map(a => a.startTime), [61000, 61000, 61000, 61000], "not yet: the frame after it is still being drawn");
+  // the third: all set off together, on one clock, that frame's, nothing added to it
+  ctx.document.timeline.currentTime = 1048;
+  assert.equal(frames.length, 1);
+  frames.shift()!();
+  assert.deepEqual(out.map(a => a.startTime), [1048, 1048, 1048, 1048],
+    "all set off together, on one clock, on the third frame's");
+  assert.equal(frames.length, 0, "and nothing more waited for");
+  assert.equal(PB.move, glides[0][0], "the page lands on the outermost box's slide");
+  // the way back lays nothing out and does not wait
+  ctx.phoneMagicSmall(true);
+  assert.equal(glides.length, 2, "it glides back");
+  assert.deepEqual(glides[1].map(a => [a.startTime, a.opts.fill]), [[null, "forwards"], [null, "forwards"], [null, "forwards"]]);
+  assert.equal(frames.length, 0);
+  glides[1][0].onfinish!();
+  assert.ok(!PB.move && !cut[0].up, "landed back in the drawer");
+  // put back before its first frame is drawn, the glide out is let go and never set off
+  ctx.document.timeline.currentTime = 1500;
+  ctx.phoneMagicBig(null);
+  const third = glides[2];
+  ctx.phoneMagicSmall(true);
+  assert.ok(third.every(a => a.cancelled), "turned round, the held glide is let go");
+  ctx.document.timeline.currentTime = 2000;
+  for (let i = 0; i < 3; i++) frames.splice(0).forEach(f => f());
+  assert.deepEqual(third.map(a => a.startTime), [61500, 61500, 61500], "and left as it was, never started");
+  assert.equal(frames.length, 0, "nor waited on any longer");
+  // the wiring as the page has it
+  const page = read("m.html");
+  assert.match(page, /if \(glides && PB\.view\.big\) phoneMagicFirstFrame\(move, \[move, \.\.\.parts, \.\.\.PB\.shade \? PB\.shade\.getAnimations\(\) : \[\]\]\);/);
 });
 
 test("the genie is gone from both pages: no canvas, no pictures of the box, no strips", () => {

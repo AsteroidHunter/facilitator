@@ -158,6 +158,27 @@ test("on a terminal a failed download clears its spinner line and shows the fail
   });
 });
 
+test("on a terminal the spinner line shows how much of a copy has come down, each count in place of the one before, and ends as the tick line", async () => {
+  await using({ download: "counts" }, async f => {
+    const { code, text } = await f.terminal([[PHONE, "n"]], [], { answers: "yn" });
+    assert.equal(code, 0, text);
+    assert.match(text, /\r[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Downloading Facilitator's copy of Claude Code: 0 of 188 MB/, text);
+    assert.match(text, /\r[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Downloading Facilitator's copy of Claude Code: 45 of 188 MB/, text);
+    assert.ok(text.indexOf("0 of 188 MB") < text.indexOf("45 of 188 MB"), text);
+    assert.ok(text.includes("\r✓ Facilitator's copy of Claude Code is ready.\n"), text);
+    assert.doesNotMatch(text, /MB\n/, "a count is never a line of its own:\n" + text);
+  });
+});
+
+test("piped, the installer asks for no count and shows the plain Downloading line as before", async () => {
+  await using({ download: "counts" }, async f => {
+    const { code, text } = await f.piped([], { answers: "yn" });
+    assert.equal(code, 0, text);
+    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code\n✓ Facilitator's copy of Claude Code is ready.\n"), text);
+    assert.doesNotMatch(text, /\bMB\b/);
+  });
+});
+
 test("a second run asks again and rewrites the answers", async () => {
   await using({}, async f => {
     assert.equal((await f.piped([], { answers: "yn" })).code, 0);
