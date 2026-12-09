@@ -5160,6 +5160,17 @@ test("the sheet draws the microphone before a dictated message's first word, one
   // and the space the reader's words already have before it)
   assert.doesNotMatch(body, /margin/, "the microphone carries room of its own, which is more than one space");
   assert.match(TOKENS, /\.answvia::after\{content:"\\00a0"\}/, "the microphone is not followed by one no-break space");
+  // and the mark is kept with its word: a browser still breaks a line between the mark's box and
+  // the no-break space after it, so the mark alone could end a line and the next line would start a
+  // space in. the mark itself holds white-space: nowrap, in a rule of its own at the sheet's top
+  // level, so a line can only break before the mark, and no later rule lets it wrap again. the
+  // stand-in lays nothing out, so this reads the sheet; the lines themselves are only measured in a
+  // browser (a typed lead of 1 to 30 words, the mark's getClientRects() one box on the word's line)
+  const sheet = TOKENS.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(sheet, /^\.answvia\{white-space:nowrap\}$/m, "the mark can still be left alone at the end of a line");
+  const wraps = [...sheet.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter(([, selector, decls]) => /\.answvia\b/.test(selector) && /white-space/.test(decls)).map(([, selector]) => selector.trim());
+  assert.deepEqual(wraps, [".answvia"], "another rule lets the mark wrap again");
   // its bottom stands on the baseline (the robot's drop of -2/15 em hung it under the letters),
   // as tall as before, 10.3 of the 15px type, and the box is as wide as the shape is
   assert.match(body, /--mic-rise: 0px;/);

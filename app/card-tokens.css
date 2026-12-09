@@ -1014,9 +1014,14 @@
    microphone it took over from stood in the box, 20.6 of 24, which is 10.3 of the
    large card's 15px type, written in the words' own type so the phone and the
    small card carry it at their size. it is one space of the words' own type from
-   the word after it (the space ::after puts in, a no-break one so the mark
-   never ends a line) and from the word before it (the space the reader's
-   words already have there), and it stands with its bottom on the words'
+   the word after it (the space ::after puts in, a no-break one) and from the
+   word before it (the space the reader's words already have there). the mark
+   holds white-space: nowrap, because the no-break space alone does not keep it
+   with its word: a browser still breaks a line between the mark's box and that
+   space, which leaves the mark alone at the end of a line and starts the next
+   one a space in. with nowrap the only place to break is before the mark, so it
+   goes down with its word, and a first word too long for the line stays beside
+   it and breaks at the line's edge. it stands with its bottom on the words'
    baseline, the line the letters stand on. --mic-h is its height and --mic-rise
    how far its bottom stands over the baseline; the other places to try are one
    line each: centred on the lowercase letters, --mic-rise: calc((1ex - var(--mic-h)) / 2),
@@ -1030,6 +1035,7 @@
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='48 16 160 232' fill='%2375695A'%3E%3Cpath d='M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
   pointer-events:none;
 }
+.answvia{white-space:nowrap}
 .answvia::after{content:"\00a0"}
 /* the strip at the foot of a long batch, the grey the arrow stands in: its own
    height, taller than the panel's air, with the arrow centred in it so it has
