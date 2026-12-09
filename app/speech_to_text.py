@@ -771,8 +771,8 @@ class Cartesia(Adapter):
     # a phrase ends after CARTESIA_TURN_END_MS of quiet, so its turn.end comes that long after its last word:
     # without word times (ink-2) the audio sent again on a new line starts this far before what was sent,
     # and a little more, since a line that is slow to answer (the audio acknowledged late, the final's trip
-    # back late) lets a final pass the last phrase's audio: a delay of 2.5 s on the line was proven with this value
-    lead = 2.25
+    # back late) lets a final pass the last phrase's audio: a delay of 3 s on the line was proven with this value
+    lead = 3.0
 
     @staticmethod
     def base() -> str:

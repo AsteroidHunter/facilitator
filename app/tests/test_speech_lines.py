@@ -11,14 +11,16 @@ stand-in.
 
   cut         the line going silent mid-phrase, just before the finish and as
               the finish reaches the provider, and one that drops: every word
-              comes once, in order, on a second line that was sent the audio
+              comes, in order (once; without word times one may come twice),
+              on a second line that was sent the audio
               held since the last finished phrase, and the finish again when it
               had gone; speechlost and speechback say so, with counts and times
   times       the audio sent again starts at the end of the last finished
               phrase's last word (AssemblyAI in ms, Cartesia's ink-preview in
-              seconds); without times (ink-2, or none given), at the audio sent
-              when the phrase came less the provider's lead, none after the
-              finish; a cut never goes back, past what is kept, or off a sample
+              seconds); without times (ink-2, or none given), on the first line
+              at the audio sent less what the far end has not acknowledged and
+              the provider's lead, and nothing on a later line; a cut never goes
+              back, past what is kept, or off a sample
   tries       a provider that cannot be reached after the line is lost is tried
               again after the pauses: back within them, every word comes; five
               tries in a row with no words fail the stream as unreachable
@@ -166,11 +168,12 @@ class Lines:
 
     def assert_every_word_once_in_order(self, phrases, finals, events):
         expected = [n for phrase in phrases for n in phrase]
-        if self.timed:
+        if self.timed or not self.kinds("speechlost"):
+            # word times, or no line lost: every word exactly once
             self.assertEqual(finals, expected)
         else:
-            # no word times: the audio sent again starts a little early, so a word may show twice (a jump
-            # back, never a jump forward) but none is lost
+            # no word times and a line lost: the audio sent again starts a little early, so a word may show
+            # twice (a jump back, never a jump forward) but none is lost
             self.assertEqual(list(dict.fromkeys(finals)), expected)
             self.assertFalse([1 for a, b in zip(finals, finals[1:]) if b > a + 1], finals)
         self.assertNotIn("error", [kind for kind, _ in events])
@@ -378,7 +381,7 @@ class CartesiaLines(Lines, unittest.TestCase):
 
 
 class CartesiaInk2Lines(CartesiaLines):
-    """ink-2 gives no word times: the audio sent again starts 2.25 s before what was sent."""
+    """ink-2 gives no word times: the audio sent again starts 3 s before what was sent."""
     model = "ink-2"
     timed = False
 
@@ -406,7 +409,7 @@ class Cuts(unittest.TestCase):
         self.assertEqual(stream._kept_at, 1000 + 1250 * 32)
 
     def test_without_times_the_cut_on_the_first_line_is_the_audio_sent_less_what_is_unacknowledged_and_the_lead(self):
-        for name, lead in (("assemblyai", 0.5), ("cartesia", 2.25)):
+        for name, lead in (("assemblyai", 0.5), ("cartesia", 3.0)):
             with self.subTest(provider=name):
                 stream, line = self.line(sent=200000)
                 speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
