@@ -165,7 +165,14 @@ class Lines:
         return [fields for said, fields in self.notes if said == kind]
 
     def assert_every_word_once_in_order(self, phrases, finals, events):
-        self.assertEqual(finals, [n for phrase in phrases for n in phrase])
+        expected = [n for phrase in phrases for n in phrase]
+        if self.timed:
+            self.assertEqual(finals, expected)
+        else:
+            # no word times: the audio sent again starts a little early, so a word may show twice (a jump
+            # back, never a jump forward) but none is lost
+            self.assertEqual(list(dict.fromkeys(finals)), expected)
+            self.assertFalse([1 for a, b in zip(finals, finals[1:]) if b > a + 1], finals)
         self.assertNotIn("error", [kind for kind, _ in events])
 
     def assert_sent_again_from_a_phrase_end(self, phrases, record):
@@ -371,7 +378,7 @@ class CartesiaLines(Lines, unittest.TestCase):
 
 
 class CartesiaInk2Lines(CartesiaLines):
-    """ink-2 gives no word times: the audio sent again starts 1.5 s before what was sent."""
+    """ink-2 gives no word times: the audio sent again starts 2.25 s before what was sent."""
     model = "ink-2"
     timed = False
 
@@ -398,18 +405,18 @@ class Cuts(unittest.TestCase):
         speech_to_text.PROVIDERS["cartesia"]._heard(stream, line, {"words": [{"word": "w1", "end": 1.25}]})
         self.assertEqual(stream._kept_at, 1000 + 1250 * 32)
 
-    def test_without_times_the_cut_on_the_first_line_is_the_audio_sent_less_what_is_unacknowledged_and_the_lead_and_none_after_the_finish(self):
-        for name, lead in (("assemblyai", 0.5), ("cartesia", 1.5)):
+    def test_without_times_the_cut_on_the_first_line_is_the_audio_sent_less_what_is_unacknowledged_and_the_lead(self):
+        for name, lead in (("assemblyai", 0.5), ("cartesia", 2.25)):
             with self.subTest(provider=name):
-                stream, line = self.line()
+                stream, line = self.line(sent=200000)
                 speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
-                self.assertEqual(stream._kept_at, 1000 + 64000 - int(lead * 16000) * 2)
+                self.assertEqual(stream._kept_at, 1000 + 200000 - int(lead * 16000) * 2)
                 stream, line = self.line(sent=150000, waiting=20000)
                 speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
                 self.assertEqual(stream._kept_at, 1000 + 150000 - 20000 - int(lead * 16000) * 2)
-                stream, line = self.line(finish_sent=True, waiting=30000)
+                stream, line = self.line(sent=200000, finish_sent=True, waiting=30000)
                 speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": [{"end": "soon"}]})
-                self.assertEqual(stream._kept_at, 1000 + 64000 - 30000)
+                self.assertEqual(stream._kept_at, 1000 + 200000 - 30000 - int(lead * 16000) * 2)
                 stream, line = self.line(waiting=10 ** 9)
                 speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
                 self.assertEqual(stream._kept_at, 1000)

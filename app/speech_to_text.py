@@ -80,9 +80,10 @@ still going out is a slow line, not a dead one) it lets the line go. A line that
 ends with no close of its own (1006: a drop, the watchdog, the write limit) is
 lost, not failed: the stream logs speechlost, opens a new line with a new token,
 sends on it the audio held since the last finished phrase (cut at the end of that
-phrase's last word, from the times the provider gives its words; without them, at
-the audio sent when the phrase came, less what the provider's pause takes, and
-none once the finish had gone), the finish again if it had gone, and logs
+phrase's last word, from the times the provider gives its words; without them,
+nothing on a line after the first, and on the first the audio written less what
+the far end has not acknowledged and the provider's lead), the finish again if
+it had gone, and logs
 speechback. The page sees the words come as they would have. The first line
 failing to open fails at once, as it always did; a new line that cannot get a
 token or connect (the provider unreachable) is tried again after 0, 1, 2, 4 and
@@ -735,8 +736,7 @@ class Adapter:
         first (its audio went in one burst, so what was written says nothing of
         what was heard; a second drop may then send a phrase again rather than
         lose one), and on the first line the audio written, less what the far
-        end has not acknowledged and the provider's lead (none once the finish
-        had gone)."""
+        end has not acknowledged and the provider's lead."""
         words = event.get("words")
         end = self._word_end(words[-1]) if isinstance(words, list) and words and isinstance(words[-1], dict) else None
         if end is not None:
@@ -745,7 +745,7 @@ class Adapter:
             return
         else:
             waiting = line.connection.waiting() if line.connection is not None else 0
-            at = line.start + max(0, line.sent - waiting - (0 if line.finish_sent else int(self.lead * AUDIO_RATE) * 2))
+            at = line.start + max(0, line.sent - waiting - int(self.lead * AUDIO_RATE) * 2)
         stream._heard_to(at)
 
     @staticmethod
@@ -769,8 +769,10 @@ class Cartesia(Adapter):
     # (value, name): ink-2 first, which is what the board used before there was a choice
     models = (("ink-2", "Ink 2"), ("ink-preview", "Ink Preview"))
     # a phrase ends after CARTESIA_TURN_END_MS of quiet, so its turn.end comes that long after its last word:
-    # without word times (ink-2) the audio sent again on a new line starts this far before what was sent
-    lead = 1.5
+    # without word times (ink-2) the audio sent again on a new line starts this far before what was sent,
+    # and a little more, since a line that is slow to answer (the audio acknowledged late, the final's trip
+    # back late) lets a final pass the last phrase's audio: a delay of 2.5 s on the line was proven with this value
+    lead = 2.25
 
     @staticmethod
     def base() -> str:
