@@ -40,7 +40,9 @@ function fixture(page = "board", kinds = ["long-animation-frame", "longtask"]): 
   }
   const context: Record<string, any> = vm.createContext({
     Blob, URL, console, PerformanceObserver,
-    document: { hidden: false, addEventListener(type: string, fn: () => void) { if (type === "visibilitychange") shown.push(fn); } },
+    // the document's timeline reads the page's clock, as a frame's own time does
+    document: { hidden: false, timeline: { get currentTime() { return now; } },
+      addEventListener(type: string, fn: () => void) { if (type === "visibilitychange") shown.push(fn); } },
     navigator: { onLine: true, maxTouchPoints: 0, userAgent: "Electron/44", sendBeacon: (url: string, body: Blob) => { beacons.push(body); return true; } },
     location: { href: "http://127.0.0.1:8877/" },
     performance: { now: () => now }, Date: { now: () => 1800000000000 + now },
@@ -74,15 +76,19 @@ function fixture(page = "board", kinds = ["long-animation-frame", "longtask"]): 
   };
 }
 
-// a move as the page makes one: how far it has got, eased, and the promise it keeps when it lands
+// a move as the page makes one: how far it has got, eased, and the promise it keeps when it lands.
+// its start time is null while it waits to be started, as a move's is; start(time) gives it one
+// (a time ahead of the page's clock is a move set to start then, as the phone sets a glide out)
 function move() {
   let land: () => void = () => {}, stop: (e: Error) => void = () => {};
   const finished = new Promise<void>((yes, no) => { land = yes; stop = no; });
   let share = 0;
   return {
     finished,
+    startTime: null as number | null,
     effect: { getComputedTiming: () => ({ progress: share }) },
     at(value: number) { share = value; },
+    start(time: number) { this.startTime = time; },
     land() { land(); },
     turn() { stop(new Error("AbortError")); },
   };
@@ -347,32 +353,138 @@ test("a page put away and shown again while the box moves is no stall, and a rea
   assert.match(lines[0].message, /^the magic box stood still 70 ms on its way close \(words, 0 percent of the way\)/);
 });
 
-test("a box that glides is drawn off the page's thread, so the page's frame gaps are no stall of its own", async () => {
-  // Dec 8, a picture box gliding while the page's thread was held 200 ms: Chrome's screencast
-  // showed it growing every frame, and "stood still 183 ms" was written 5 times in 6 moves
+test("a glide whose first frame comes 60 ms after the press stood in the drawer that long, and sends one line", async () => {
+  // Dec 8, the iPhone simulator: 18 of 20 glide closes began 31 to 72 ms after the press, and a
+  // glide out held before it began stood in the drawer about 230 ms: the box waits on the page's
+  // thread until its clock starts, and that wait was no longer written
+  const f = fixture("phone", []);
+  const m = move();
+  // the phone sets a glide out to start well ahead, and gives it its time on its third frame
+  m.start(f.context.performance.now() + 60000);
+  f.context.watchMove(m, "open", "glides");
+  f.pass(60); f.frame();
+  assert.equal(f.frames, 1, "its clock has not started: still watched");
+  f.pass(16.7); f.frame();
+  f.pass(16.7); m.start(f.context.performance.now()); f.frame();
+  assert.equal(f.frames, 0, "its clock runs: no frame is asked for, the compositor draws it");
+  // the page's thread held once it is going: nothing of the glide's own
+  f.pass(200); m.at(0.46); f.frame();
+  m.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].doing, "box open");
+  assert.equal(lines[0].late, 60);
+  assert.match(lines[0].message, /^the magic box stood still 60 ms on its way open \(glides, 0 percent of the way\)/);
+  assert.match(lines[0].message, PLAIN);
+  assert.equal(f.observers.length, 0, "nothing watched that the browser cannot watch");
+  // a glide not started at all (a clock not yet handed to the compositor) is the same
+  const waiting = move();
+  f.context.watchMove(waiting, "close", "glides");
+  f.pass(8.3); f.frame();
+  f.pass(45); f.frame();
+  waiting.start(f.context.performance.now()); f.pass(8.3); f.frame();
+  waiting.land(); await settle(); f.timers();
+  const again = await f.sent();
+  assert.equal(again.length, 1);
+  assert.equal(again[0].late, 45);
+  assert.match(again[0].message, /^the magic box stood still 45 ms on its way close \(glides, 0 percent of the way\)/);
+});
+
+test("a glide held 200 ms after its clock started sends no line, and keeps nothing", async () => {
+  // Dec 8, a picture box gliding while the page's thread was held 200 ms: Chrome's screencast and
+  // the iPhone simulator showed it growing every frame, and "stood still 183 ms" was written 5
+  // times in 6 moves when the glide was timed to its end
   const f = fixture();
   const m = move();
   f.context.watchMove(m, "open", "glides");
-  assert.equal(f.frames, 0, "no frame asked for");
-  assert.equal(f.observers.length, 0, "nothing watched");
-  f.pass(8.3); f.frame();
+  assert.equal(f.observers.filter(one => one.on).length, 2, "watched until its clock starts");
+  f.pass(8.3); m.start(f.context.performance.now()); f.frame();
+  assert.equal(f.frames, 0, "its clock runs: let go at its first frame");
+  assert.ok(f.observers.every(one => !one.on), "both watches let go with nothing kept");
   f.pass(200); m.at(0.46); f.frame();
   f.pass(8.3); f.frame();
   m.land(); await settle(); f.timers();
   assert.deepEqual(await f.sent(), []);
+  // a glide already going when the record first looks (the clock started with the call) is the same
+  const going = move();
+  going.start(f.context.performance.now());
+  f.context.watchMove(going, "close", "glides");
+  f.pass(8.3); f.frame();
+  f.pass(300); f.frame();
+  going.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+  // a glide set to start ahead (the phone's) and then held after its third frame set its time
+  const phone = move();
+  phone.start(f.context.performance.now() + 60000);
+  f.context.watchMove(phone, "open", "glides");
+  f.pass(16.7); f.frame();
+  f.pass(16.7); f.frame();
+  f.pass(16.7); phone.start(f.context.performance.now()); f.frame();
+  f.pass(200); f.frame();
+  phone.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+});
+
+test("a glide whose clock the page starts after the record's frame, then held 200 ms, sends no line", async () => {
+  // the phone sets a glide out to start ahead and gives it its time on its third frame, in a
+  // frame callback that runs after the record's own (the record's was asked for first): the
+  // record's frame still saw it waiting, the glide went on drawn by the compositor, and the
+  // page's thread held 200 ms right after is the next frame's gap, no wait of the glide's
+  const f = fixture("phone", []);
+  const m = move();
+  m.start(f.context.performance.now() + 60000);
+  f.context.watchMove(m, "open", "glides");
+  const gives = () => { m.start(f.context.performance.now()); };
+  f.pass(40); f.frame();
+  f.pass(16.7); f.frame();
+  // the third frame: the record's callback (first) sees the clock ahead; then the page's gives it its time
+  f.pass(16.7); f.frame(); gives();
+  f.pass(200); m.at(0.46); f.frame();
+  m.land(); await settle(); f.timers();
+  const lines = await f.sent();
+  assert.equal(lines.length, 1, "the wait before its third frame only (40 ms), not the hold after it");
+  assert.equal(lines[0].late, 40);
+  assert.match(lines[0].message, /^the magic box stood still 40 ms on its way open \(glides, 0 percent of the way\)/);
+  // and when its first frames were on time the same hold is no line at all
+  const quick = move();
+  quick.start(f.context.performance.now() + 60000);
+  f.context.watchMove(quick, "close", "glides");
+  for (let i = 0; i < 3; i++) { f.pass(16.7); f.frame(); }
+  quick.start(f.context.performance.now());
+  f.pass(200); f.frame();
+  quick.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
+});
+
+test("a glide turned round, or a box of words turned into one, ends the one before where it stopped", async () => {
   // a glide that follows a box of words turned round ends that one where it stopped: its stall is its own
+  const f = fixture();
   const words = move(), glide = move();
   f.context.watchMove(words, "close", "words");
   f.pass(8.3); f.frame();
   f.pass(90); f.frame();
   f.context.watchMove(glide, "open", "glides");
   words.turn(); await settle();
+  f.pass(8.3); glide.start(f.context.performance.now()); f.frame();
   f.pass(300); f.frame();
   glide.land(); await settle(); f.timers();
   const lines = await f.sent();
   assert.equal(lines.length, 1, "the box of words' stall, not the glide's");
   assert.equal(lines[0].doing, "box close");
   assert.equal(lines[0].late, 90);
+  // a glide turned round before its clock started ends there, with the wait it had
+  const first = move(), back = move();
+  f.context.watchMove(first, "open", "glides");
+  f.pass(8.3); f.frame();
+  f.pass(70); f.frame();
+  f.context.watchMove(back, "close", "glides");
+  first.turn(); await settle();
+  f.pass(8.3); back.start(f.context.performance.now()); f.frame();
+  back.land(); await settle(); f.timers();
+  const turned = await f.sent();
+  assert.equal(turned.length, 1, "the open's wait only; the close started on time");
+  assert.equal(turned[0].doing, "box open");
+  assert.equal(turned[0].late, 70);
   // the box of words is timed as before
   const plain = move();
   f.context.watchMove(plain, "open", "words");
