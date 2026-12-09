@@ -45,6 +45,12 @@ What it does on the socket, each set by a test before it connects:
                   final; each word with its start and end in ms from the start
                   of the audio on that socket, as AssemblyAI gives them
                   (hear_times False leaves the words out)
+  behind_ms       with hear: how much of the newest audio the provider has not
+                  heard yet (its model is behind the audio it was sent, so a
+                  ForceEndpoint ends the phrase on the words it had heard, as
+                  AssemblyAI's does): it hears that audio when Terminate comes, so
+                  the words in it come as a second final, force_delay after the
+                  first (0 leaves it hearing everything as it comes)
   on_text         called with (the socket's record, the message) for each text
                   message, before it is answered (a test that cuts the line
                   there)
@@ -119,6 +125,7 @@ class FakeAssemblyAI:
         self.hear = False
         self.hear_times = True
         self.pause_ms = 600
+        self.behind_ms = 0
         self.on_text = None
         self.checks.clear()
         self.sessions.clear()
@@ -297,6 +304,7 @@ class FakeAssemblyAI:
         error_after = self.error_after
         drop_after = self.drop_after
         ear = heard_words.Ear(self.pause_ms) if self.hear else None
+        behind = bytearray()    # the newest audio the ear has not heard yet (behind_ms)
         part = bytearray()      # a message whose frames are still arriving: it is one piece of audio, not several
         try:
             while ws.state is not ConnectionState.CLOSED:
@@ -332,7 +340,11 @@ class FakeAssemblyAI:
                             await writer.drain()
                             return
                         if ear is not None:
-                            for phrase in ear.feed(piece):
+                            behind += piece
+                            cut = max(0, len(behind) - int(self.behind_ms * BYTES_PER_MS) // 2 * 2)
+                            heard_now = bytes(behind[:cut])
+                            del behind[:cut]
+                            for phrase in ear.feed(heard_now):
                                 out += ws.send(TextMessage(data=json.dumps(self._turn(record, phrase))))
                         while script and heard >= script[0][0]:
                             out += ws.send(TextMessage(data=json.dumps(script.pop(0)[1])))
@@ -342,6 +354,11 @@ class FakeAssemblyAI:
                         if self.on_text is not None:
                             self.on_text(record, said)
                         if ear is not None and said.get("type") in ("ForceEndpoint", "Terminate"):
+                            if said.get("type") == "Terminate" and behind:
+                                # the audio the model had not got to is heard now, before the end
+                                for phrase in ear.feed(bytes(behind)):
+                                    out += ws.send(TextMessage(data=json.dumps(self._turn(record, phrase))))
+                                behind.clear()
                             phrase = ear.flush()
                             if phrase is not None:
                                 out += ws.send(TextMessage(data=json.dumps(self._turn(record, phrase))))
