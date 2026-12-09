@@ -40,10 +40,19 @@ test("a ticket is contained in size and layout, and never in paint", () => {
   const base = ALL.filter(r => r.selectors.length === 1 && r.selectors[0] === ".trow");
   assert.equal(base.length, 1, "one base ticket rule");
   assert.equal(base[0].decls.contain, "size layout");
+  // a ticket far from where its section is scrolled (.far, phone-far-rows.test.cts) is the one
+  // contained in nothing, for WebKit makes every contained box a layer of its own and each frame
+  // that lays out the page walks them all. a tick still stays inside it: what it holds is not in
+  // the page at all, so a write there lays out nothing
+  const far = ALL.filter(r => r.selectors.length === 1 && r.selectors[0] === "#tickets .trow.far");
+  assert.equal(far.length, 1, "one far ticket rule");
+  assert.equal(far[0].decls.contain, "none");
+  const inside = ALL.filter(r => r.selectors.includes("#tickets .trow.far > *"));
+  assert.ok(inside.length === 1 && inside[0].decls.display === "none", "a far ticket's inside is in the page");
   // paint containment would clip the keyboard pick's glass and the folded
   // corner, which both draw past the ticket's edge
   for (const r of ALL) for (const s of r.selectors){
-    if (!isRow(s) || !("contain" in r.decls) || r === base[0]) continue;
+    if (!isRow(s) || !("contain" in r.decls) || r === base[0] || r === far[0]) continue;
     assert.fail(`${s} sets contain:${r.decls.contain}`);
   }
   assert.doesNotMatch(PAGE + TOKENS, /(?:^|[;{\s])contain\s*:\s*(?:strict|content|[^;}]*\bpaint\b)/);

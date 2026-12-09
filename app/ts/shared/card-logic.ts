@@ -1022,9 +1022,9 @@ function boxGlide(box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen 
   const laid = boxLanded(box, parts), end = to || laid, r = box.getBoundingClientRect(), k = boxScale(box, r);
   const img = parts.picture, at = laid.picture, el = img && at ? img.getBoundingClientRect() : null, d = (v: number) => boxPx(v / k);
   // the cut: four boxes, the outermost first, each as large as the largest rectangle on
-  // the way and rounded as the box's inside is at the rounder of its two ends (the
-  // board's are alike; the phone's whole screen is square, and the screen's own
-  // corners are rounder than the drawer's box), standing where the box's
+  // the way and rounded, until the corners are eased (below), as the box's inside is at
+  // the rounder of its two ends (the board's are alike; the phone's whole screen is
+  // square), standing where the box's
   // own place is measured from (its origin) until they are slid. the box stands in the
   // innermost the whole way, its inside's top left corner on that box's, whole (the
   // veil draws its strength): one place, set (--mbcut-at, .mbcut.gliding), not moved,
@@ -1085,6 +1085,15 @@ function boxGlide(box: HTMLElement, parts: BoxParts, from: BoxSeen, to: BoxSeen 
   const a = frame(from), b = frame(end), held = { ...time, fill: "forwards" as const }, still = "translate(0px, 0px)";
   const moves = [...a.keys()].filter(part => part === cut[0] || a.get(part)!.transform !== still || b.get(part)!.transform !== still)
     .map(part => part.animate([a.get(part)!, b.get(part)!], held));
+  // where the box's corners are not alike at its two ends (the phone's: round in the
+  // drawer, square on the whole screen) each box of the cut eases its corner between
+  // them too, in an animation of its own on the same time and curve, so the box's corners
+  // turn round or square as it shrinks or grows. the radius is not a property the
+  // compositor eases, and an animation holding one is run whole on the page's thread:
+  // beside the slide, not in it, the edges and the buttons stay on the compositor, and
+  // a busy page can only be late with the corners
+  if (Math.abs(from.round - end.round) > 0.01)
+    for (const c of cut) moves.push(c.animate([{ borderRadius: boxPx(Math.max(from.round, 0)) }, { borderRadius: boxPx(Math.max(end.round, 0)) }], held));
   // its strength from what it was drawn at to its own where it lands (end), both ends
   // given, so the compositor can run it (a missing end is the page's to work out, on
   // its own thread). with a veil (parts.veil) the box itself is whole at both ends, and
@@ -8982,15 +8991,22 @@ function newOpId(){
   if (crypto.randomUUID) return crypto.randomUUID();
   return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-// the panel's list, out of the board's reading of a card: what a note has
-// already taken toward the answer to come, which is read, then the queued
+// the panel's list, out of the board's reading of a card: what a turn that posted
+// nothing or a note has already taken toward the answer to come, which is read, then the queued
 // messages, each where it stands and, for one an agent sent for the reader,
 // by whom (pendingBy), for one sent with dictated words in it, how it came
 // (pendingVia) and where its dictation begins (pendingViaFrom), and the operation id it
 // was sent under (pendingOps), which keeps a page's own send in its bubble when the words
 // saved are not the words typed (sentGroups)
 function sentFrom(b: HostBox | null | undefined){
-  const noted = ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
+  // what a turn that posted nothing read stands as it stood while it was queued: its robot, its
+  // microphone and the cards it names come with it (noted, in the answered panel's shape); a reading
+  // without it has the words alone
+  const kept = b && Array.isArray(b.noted) ? b.noted : null;
+  const noted: SentItem[] = kept ? kept.map((m): SentItem => ({ text: m.text || "", stage: "read", ...(m.by === "agent" ? { by: m.by } : {}),
+    ...(m.via === "dictation" ? { via: m.via, ...(typeof m.viaFrom === "number" ? { viaFrom: m.viaFrom } : {}) } : {}),
+    ...(m.refs ? { refs: m.refs } : {}) }))
+    : ((b && b.notedTexts) || []).map(text => ({ text, stage: "read" }));
   const texts = (b && b.pendingTexts) || [], states = (b && b.pendingStates) || [];
   const by = (b && b.pendingBy) || [], ops = (b && b.pendingOps) || [], refs = (b && b.pendingRefs) || [];
   const via = (b && b.pendingVia) || [], viaFrom = (b && b.pendingViaFrom) || [];

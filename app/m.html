@@ -3031,9 +3031,21 @@ if (typeof coverTakes === "function") coverTakes(document.getElementById("server
 function boardDrawn(){
   try { return drewBoard; } catch (_) { return false; }
 }
+// the worker's message listener is added further down too: until the script has got there it
+// is not listening
+function tapListened(){
+  try { return tapListening; } catch (_) { return false; }
+}
 function pageBroken(){
   if (boardDrawn()) return;
   if (!pageRetry){
+    // a tap's card handed to a page that did not start (a shared file that never loaded stops the
+    // script before the listener that takes it) is answered no, so the worker lets the tap's address
+    // load, as it does for a page that cannot take it: a page that said nothing would hold the tap
+    // for good, and the card would never be shown
+    navigator.serviceWorker?.addEventListener("message", e => {
+      if (e.data?.box && !boardDrawn() && !tapListened()) e.ports?.[0]?.postMessage(false);
+    });
     pageRetry = downRetry(document.querySelector("#serverdown .retry"), async () => {
       if (document.hidden) return false;
       try {
@@ -10749,6 +10761,7 @@ listenResponseScroll();
 
 // ---- installing, and being told when a card turns to the reader's turn -------------------------
 let swReg = null;
+let tapListening = false;
 if (!macHost && "serviceWorker" in navigator){
   const identifyWorker = () => {
     const controller = navigator.serviceWorker.controller;
@@ -10773,6 +10786,7 @@ if (!macHost && "serviceWorker" in navigator){
     tapArrived(e.data.box, e.data.tap, "message");
     e.ports?.[0]?.postMessage(true);
   });
+  tapListening = true;
 }
 // a page a notification opened by its address: the card is held in wantBox until
 // the first reading is drawn, and the log is told it arrived
@@ -10883,6 +10897,12 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     phoneAudio.record();
   },
   afterMic: () => { phoneAudio.recorded(); },
+  // a hold's microphone refused without the question, which an iPhone does to every hold of a page
+  // load after its question was cancelled three times in it: the page loads itself again, once, the
+  // words typed (draftSave) and the open card (selbox) kept, so the next hold asks again (Dictation's
+  // wire, unasked). in the Mac's window (macHost) a refusal comes from the Mac itself, and a reload
+  // brings nothing back
+  reload: macHost ? undefined : still => pageReload(still),
   soundOver: () => { phoneAudio.settle(); },
   // the page reloading itself onto new files waits while a reply box listens, and the
   // typing row keeps its paperclip, the record button then, in its place
@@ -12479,10 +12499,11 @@ function phoneMagicParts() {
 // a picture shown alone glides instead, as the board's does (boxGlide,
 // card-logic.js): laid out on the whole screen (.full) both ways, as it lands
 // going out, and drawn out of that one layout by the compositor alone, cut to
-// the rectangle on its path by the four boxes round it, which are only slid, its
-// corners rounded as in the drawer the whole way (the screen's own corners are
-// rounder), its bar, buttons, picture and save button moved with it and its
-// outline drawn round it by the outermost of the four. a clip eased on the
+// the rectangle on its path by the four boxes round it, which are slid on the
+// compositor, their corners eased between the drawer's and the screen's square ones
+// on the page's thread (the corners turn square as the box grows and round as it
+// shrinks, as they always did), its bar, buttons, picture and save button moved with
+// it and its outline drawn round it by the outermost of the four. a clip eased on the
 // compositor cut it before, which a Chromium (the Mac app's narrow view,
 // Android) drew a frame or more behind the box, so the box was cut short as it
 // opened and its bar and buttons went missing. and the box went up into the top

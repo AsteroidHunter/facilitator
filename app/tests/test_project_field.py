@@ -415,9 +415,11 @@ OLD = [re.compile(p) for p in (r"""["']owner["']""", r"""[?&"'`]owner=""", r"\bd
                               r"\bactiveOwner\b", r"\bOWNERS\b", r"\bow\b")]
 OLD_TS = re.compile(r"\.owner\b")
 # the outbox's upload pump (card-logic.ts, 59fd4840) keeps the tray or card that owns
-# each upload as .owner, a word of its own and not the card's project
+# each upload as .owner, a word of its own and not the card's project; a file that moves
+# into another row of its card (trayMoveIn, from a copy taken down or a row built again)
+# is given that row's tray as its owner
 PUMP_OWNER = {"trayKeep", "upAsk", "upPost", "upAnswered", "upLanded", "trayLanded", "upAgain", "upRetry",
-              "trayRetry", "upWake", "outboxNew", "outboxStart", "outboxLoad"}
+              "trayRetry", "upWake", "outboxNew", "outboxStart", "outboxLoad", "trayMoveIn"}
 
 
 def _product_files():

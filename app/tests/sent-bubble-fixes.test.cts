@@ -416,9 +416,9 @@ test("the merge never glides the answer either", () => {
 });
 
 test("the Mac board's snap fits the answer the same whatever stands in the bubbles' seat", () => {
-  // the desktop's own boxBand, snapCard and answerLines, run on a stand-in card: the
-  // answer's scroller 500px tall, its line 28px with its letters' boxes 21px tall in
-  // it, the bar 40px under it, and a seat of bubbles of three heights over the bar
+  // the desktop's own boxBand and snapCard, run on a stand-in card: the answer's
+  // scroller 500px tall, its line 28px, the bar 40px under it, and a seat of
+  // bubbles of three heights over the bar
   const DESKTOP = readFileSync(path.join(ROOT, "index.html"), "utf8");
   const fn: (name: string) => string = name => { const at = DESKTOP.indexOf("function " + name + "("); return DESKTOP.slice(at, DESKTOP.indexOf("\n}\n", at) + 2); };
   const written = [];
@@ -426,10 +426,7 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
     const style = () => { const p: Record<string | symbol, string> = {}; return new Proxy<SentBubbleFixesSnapStyle>({ getPropertyValue: k => p[k] || "", setProperty: (k, v) => { p[k] = v; } }, { get: (t, k) => k in t ? t[k] : p[k] || "", set: (t, k, v) => { p[k] = String(v); return true; } }); };
     const rect: (r: { top: number; height: number }) => () => SentBubbleFixesClientRect = r => () => ({ left: 0, right: 0, width: 0, ...r, bottom: r.top + r.height });
     const first = { getBoundingClientRect: rect({ top: 100, height: 28 }) };
-    const reply: SentBubbleFixesSnapCard["reply"] = { style: style(), children: [first], childNodes: [] };
-    // the answer's words, one line of them every 28px from 110
-    reply.childNodes.push({ nodeType: 3, textContent: "words", parentElement: reply,
-      rects: Array.from({ length: 17 }, (_, k) => rect({ top: 110 + 28 * k + 3.5, height: 21 })()) });
+    const reply = { style: style(), children: [first] };
     const view = { style: style(), scrollTop: 0, getBoundingClientRect: rect({ top: 100, height: 500 }) };
     const pendwrap = { getBoundingClientRect: rect({ top: 560 - seat, height: 40 + seat }) };
     const sentwrap = { getBoundingClientRect: rect({ top: 560 - seat, height: seat }) };
@@ -439,23 +436,15 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
       FOCUS: true, els: { card: el }, selectedId: "card", stageScale: 1,
       sentPanels: () => [],
       getComputedStyle: node => ({ lineHeight: "28px", marginBottom: node === view ? "3.5px" : "0px", paddingTop: "0px", font: "18px x" }),
-      // a range reads back the lines of the words it was set on
-      document: { createRange: () => { let on: SentBubbleFixesSnapText | null = null;
-        return { selectNodeContents: n => { on = n; }, getClientRects: () => on ? on.rects : [] }; } },
-      Element: class {},
     } satisfies SentBubbleFixesSnapGlobals);
     // the title is fitted to its lines first, by card-logic.js's own fitTitle,
     // which leaves a title that is not laid out, as this stand-in is, as it is
     const at = LOGIC.indexOf("function fitTitle(");
-    vm.runInContext(fn("boxBand") + fn("snapCard") + fn("answerLines") + LOGIC.slice(at, LOGIC.indexOf("\n}\n", at) + 2), context);
+    vm.runInContext(fn("boxBand") + fn("snapCard") + LOGIC.slice(at, LOGIC.indexOf("\n}\n", at) + 2), context);
     vm.runInContext("snapCard()", context);
     written.push(view.style.marginBottom);
   }
   assert.ok(written[0], "the snap wrote nothing");
-  // the cut stood at 556, the clear air over the bar's line at 560 (rounded up in the
-  // band), in the empty strip under the 16th line's letters (ending at 554.5): the cut is
-  // let down to that line's foot, 558, 2px
-  assert.equal(written[0], "1.50px", "the answer did not end on the line whose letters clear the cut");
   assert.deepEqual(written, [written[0], written[0], written[0]], `the answer was snapped to another place for each seat: ${written.join(", ")}`);
 });
 

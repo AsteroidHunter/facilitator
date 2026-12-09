@@ -10,7 +10,11 @@
 // on the page, a frame or more behind the box, so the box was drawn short of its far
 // edges and its green button went missing on the way, and Chromium 152 (the Mac app's)
 // drew a clip's px at half their depth, so its white ran on past it to the right and
-// down. card-logic's own glide run on stand-ins, and both pages' wiring read off them.
+// down. Where its corners differ at its two ends (the phone's: round in the drawer, square
+// on the whole screen) each of the four eases its corner in an animation of its own beside
+// its slide, on the page's thread, so the corners turn square as the box grows as they
+// always did and the slides stay on the compositor. card-logic's own glide run on
+// stand-ins, and both pages' wiring read off them.
 // No browser, no server (the frames drawn are read in magic-box-glide-frames-browser and
 // magic-box-phone-frames-browser.test.cts).
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -152,7 +156,7 @@ test("a box showing a picture glides by its cut's slides and its parts' moves al
   assert.ok(cut[0].played.every(a => a.keys.every(k => !("filter" in k) && !("opacity" in k))), "the same outline both ways, set and not eased");
 });
 
-test("a box landing with no outline (the phone's, on the whole screen) keeps the one it set off with, its cut rounded as the drawer's the whole way", () => {
+test("a box landing with no outline (the phone's, on the whole screen) keeps the one it set off with, and its cut's corners ease between the drawer's and the screen's square ones", () => {
   const { api } = glide();
   const edge = { borderTopWidth: "0.5px", borderRightWidth: "0.5px", borderBottomWidth: "0.5px", borderLeftWidth: "0.5px" };
   const box = part("box", { x: 0, y: 0, w: 0, h: 0 }, { ...edge, borderTopColor: "rgb(202, 202, 202)", borderTopLeftRadius: "14px",
@@ -169,12 +173,32 @@ test("a box landing with no outline (the phone's, on the whole screen) keeps the
     borderTopLeftRadius: "0px", boxShadow: "none" });
   laidOut(box, all, { x: 0, y: 0, w: 402, h: 874 }, 0);
   assert.equal(api.boxLook(box.css), "none");
-  api.boxGlide(box, parts, from, null, { duration: 300, easing: "ease" });
+  const time = { duration: 300, easing: "ease" }, held = { ...time, fill: "forwards" };
+  const moves = api.boxGlide(box, parts, from, null, time);
   assert.equal(cut[0].style.filter, from.look, "the drawer's outline, which goes past the screen's edges as it gets there");
-  // a cut box is only slid, never rounded on its way: rounded as the drawer's box is the whole way, as
-  // the rounder of its two ends, which the screen's own corners, rounder still, hide as it lands
-  for (const c of cut) assert.equal(c.style.borderRadius, "13.5px");
+  // the corners turn square as the box grows, as they did when a clip cut it: each box of the cut eases
+  // its corner from the drawer's to the screen's in an animation of its own, beside its slide and not in
+  // it (a radius is eased on the page's thread, and the slide, which stays on the compositor, keeps no
+  // property but its transform), on the same time and curve, held at its last frame until it lands; each
+  // stands at the rounder end until it starts
+  for (const c of cut) {
+    assert.equal(c.style.borderRadius, "13.5px");
+    assert.equal(c.played.length, 2, "its slide and its corner");
+    assert.ok(c.played[0].keys.every(k => Object.keys(k).join() === "transform"), "the slide moves nothing but its transform");
+    assert.deepEqual(c.played[1].keys, [{ borderRadius: "13.5px" }, { borderRadius: "0px" }]);
+    assert.deepEqual(c.played[1].opts, held);
+  }
+  assert.equal(moves[0].keys, cut[0].played[0].keys, "the move the page lands on is still the outermost box's slide");
+  assert.equal(moves.length, [bar, close, grow, picture, ...cut].flatMap(p => p.played).length, "every animation made is returned, to be let go as the box lands");
   assert.equal(box.played.length, 0, "the box itself is not moved, its strength alike at both ends");
+  // and back: from the whole screen (square) to the drawer's place, the corners round as it shrinks
+  const screen = api.boxSeen(box, parts);
+  assert.equal(screen.round, 0);
+  Object.assign(box.css, { ...edge, borderTopLeftRadius: "14px" });
+  laidOut(box, all, { x: 28, y: 140, w: 346, h: 220 }, 0.5);
+  const back = cutAt(), backParts = { moves: [bar, close, grow], picture, rides: [], cut: back };
+  api.boxGlide(box, backParts, screen, null, time);
+  for (const c of back) assert.deepEqual(c.played[1].keys, [{ borderRadius: "0px" }, { borderRadius: "13.5px" }]);
 });
 
 test("the board and the phone glide their box inside its cut, the outermost box over the shade, and take the cut off as it lands", () => {

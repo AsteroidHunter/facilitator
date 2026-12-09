@@ -58,6 +58,7 @@ function page(): PhoneBoxCloseReadingPage{
   const state = { lose: false };
   const ctx = vm.createContext({
     console, setTimeout, clearTimeout, TextDecoder, AbortController, AbortSignal,
+    performance,   // the page's clock, which stamps when a reading was drawn (readingAt, the input trail's rm)
     localStorage: { getItem: () => null, setItem(){}, removeItem(){} },
     // hidden: the page schedules no reading of its own; the test asks for each
     document: { hidden: true, getElementById: () => element(), querySelector: () => element(), body: { classList: flags } },

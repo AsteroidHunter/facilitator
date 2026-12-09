@@ -108,6 +108,9 @@ interface BoardBox {
   pendingViaFrom?: (number | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
+  // the same messages as their bubbles draw them: the robot, the microphone and the cards each
+  // names, only on a card that has any (_noted_reading)
+  noted?: AnsweredMessage[];
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
@@ -406,6 +409,9 @@ interface PhoneBox {
   pendingViaFrom?: (number | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
+  // the same messages as their bubbles draw them: the robot, the microphone and the cards each
+  // names, only on a card that has any (_noted_reading)
+  noted?: AnsweredMessage[];
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
   // the open question the card asks about another card, only on a card that has one
