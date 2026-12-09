@@ -6601,13 +6601,48 @@ def cmd_update_steps(args):
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
+def redraw_start(length):
+    """What a line drawn again in place begins with: a carriage return and the line erased. On
+    Windows the console keeps its own screen and puts a line wider than it is on more rows, of
+    which the erase takes only the last one, so there the cursor first goes up the rows the
+    last drawing (length characters) took at the console's width and everything below is erased."""
+    if sys.platform == "win32":
+        columns = shutil.get_terminal_size().columns
+        up = (length - 1) // columns if length > 0 and columns > 0 else 0
+        if up:
+            return "\r\033[%dA\033[J" % up
+    return "\r\033[2K"
+
+
+def fills_its_rows(length):
+    """On Windows, whether a line of length characters ends exactly at the end of a row of the console. The
+    setup window's word wrapper leaves out a space that ends a full row, so a space added after such a line
+    (see Spinner.draw) would put it on one row fewer than redraw_start counts. False where the console's
+    width cannot be told (nothing to fit the line to) and anywhere but Windows."""
+    if sys.platform != "win32":
+        return False
+    columns = shutil.get_terminal_size().columns
+    return columns > 0 and length > 0 and length % columns == 0
+
+
+def console_skips_nul():
+    """On Windows, whether the console takes a NUL written to it as nothing, so that it takes no cell: from
+    Windows 10's version 2004 (build 19041; microsoft/terminal pull request 3015, "Don't put NUL in the buffer
+    in VT mode"). An older console put a NUL in a cell of its own, as a space."""
+    version = getattr(sys, "getwindowsversion", None)
+    return version is not None and version().build >= 19041
+
+
 class Spinner:
     """One line, a frame and a label, redrawn in place until stop, which clears
     the whole line. Only on a terminal: elsewhere it prints the plain line once, so
-    a pipe or a log still shows the download starting."""
+    a pipe or a log still shows the download starting. relabel puts other words
+    on the line for the next frame: a download's count as it comes."""
 
     def __init__(self, label):
         self.label = label
+        self.first = label
+        self.length = 0     # the characters drawn on the line now
         self.live = sys.stdout.isatty()
         self.done = threading.Event()
         self.thread = None
@@ -6620,8 +6655,25 @@ class Spinner:
         else:
             print(self.label, flush=True)
 
+    def relabel(self, label):
+        self.label = label
+
     def draw(self, n):
-        sys.stdout.write("\r\033[2K" + SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label)
+        line = SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label
+        nul = ""
+        if in_app_box() and not fills_its_rows(len(line)):
+            # the app's setup window holds the last word of what it is written for a moment, to see whether
+            # more of it follows, which has that word gone from the line for a frame or two of each redraw;
+            # with a space after it the word is shown at once (a Terminal has no such hold and keeps its columns).
+            # On Windows a line that fills its row exactly gets none: the window leaves out a space that ends a
+            # full row, which would put the line on a row fewer than the redraw goes up and erase text above it
+            line += " "
+        elif in_app_box() and console_skips_nul():
+            # there a NUL ends the word in the space's place: the window shows the word at once and the NUL
+            # takes no cell, in the window or in the console, so the line keeps the rows the redraw counts
+            nul = "\0"
+        sys.stdout.write(redraw_start(self.length) + line + nul)
+        self.length = len(line)
         sys.stdout.flush()
 
     def run(self):
@@ -6634,7 +6686,7 @@ class Spinner:
         if self.live:
             self.done.set()
             self.thread.join()
-            sys.stdout.write("\r\033[2K")
+            sys.stdout.write(redraw_start(self.length))
             sys.stdout.flush()
             self.live = False
 
@@ -6646,7 +6698,10 @@ def cmd_agents(args):
     word while it does not). It
     runs the operator's own `agents` command for data/operator and shows what it
     says as it comes: its lines that a copy is ready get the installer's tick, a
-    line that starts with the warning sign is shown as a stop on standard error.
+    line that starts with the warning sign is shown as a stop on standard error. While
+    a copy downloads, the operator sends, on a terminal, a line of its own for each
+    new count ("Downloading Facilitator's copy of X: 45 of 188 MB"), each of which
+    takes the place of the words beside the spinner.
     Exits 0 when every chosen copy is ready and signed in, 3 when an agent
     answered y is not signed in (the operator's own status for that, after the
     copies are downloaded: in Terminal with its words as a stop, in the app's
@@ -6663,6 +6718,10 @@ def cmd_agents(args):
     OPERATOR_FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(OPERATOR_FOLDER, 0o700)
     env = {**os.environ, "PATH": os.environ.get("PATH", "")}
+    if sys.stdout.isatty():
+        # the operator tells how much of a copy has come down, a line of its own for each new count, which the
+        # spinner's line shows in place of the one before; a pipe or a log has no line drawn again, so it is not asked
+        env["FACILITATOR_DOWNLOAD_LINES"] = "1"
     try:
         child = subprocess.Popen([server_python(), "-B", str(OPERATOR_PROGRAM), "agents", *words,
                                   "--folder", str(OPERATOR_FOLDER)],
@@ -6674,6 +6733,10 @@ def cmd_agents(args):
     try:
         for line in child.stdout:
             line = line.rstrip("\n")
+            if spinner is not None and line.startswith(spinner.first + ": "):
+                # the count of the download that is going on: it takes the place of the line
+                spinner.relabel(line)
+                continue
             if spinner is not None:
                 spinner.stop()
                 spinner = None
