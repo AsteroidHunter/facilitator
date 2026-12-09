@@ -281,6 +281,7 @@ interface BoxMoveWatch {
   last: number;
   share: number;
   gaps: { from: number; to: number; share: number }[];
+  ahead: boolean; // a glide's clock was set ahead of the page's at the last frame
   frames: PerformanceEntry[];
   tasks: PerformanceEntry[];
   work: { what: string; at: number; ms: number }[];

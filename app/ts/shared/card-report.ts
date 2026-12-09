@@ -22,7 +22,6 @@
   const STALL = 30;     // ms between two frames of a magic box's move that is a stall (watchMove)
   const STALLS = 30;    // stall lines a page sends in any one hour at most
   const HOUR = 3600000; // ms: how long the cap on stall lines looks back
-  const CLOCKS = 2;     // ms two readings of the page's clock in one frame may differ by (a frame's time, the timeline's)
   const WORK = 64;      // pieces of the page's own work kept while a box moves
   const RAN = 2;        // ms a phone timer, frame or handler runs to be kept as work
 
@@ -423,7 +422,7 @@
     if (moving) landed(moving);
     const start = performance.now();
     const w: BoxMoveWatch = { what: plain(what), how: plain(how), start: start, last: entered || start, share: 0,
-      gaps: [], frames: [], tasks: [], work: [], seen: [], done: false };
+      gaps: [], ahead: false, frames: [], tasks: [], work: [], seen: [], done: false };
     moving = w;
     const kinds = typeof PerformanceObserver === "function" ? PerformanceObserver.supportedEntryTypes || [] : [];
     for (const [type, into] of [["long-animation-frame", w.frames], ["longtask", w.tasks]] as const) {
@@ -441,13 +440,15 @@
       // one that never lands (a move held paused) is let go, as a landed one is
       if (now - w.start > 5000) { landed(w); return; }
       // a glide whose clock has started is drawn off the page's thread: only the wait before it
-      // is the page's. a gap it ran through is no stall: the page may give a glide its time in
-      // a frame callback that runs after this one, and hold the page's thread straight after
+      // is the page's, so a gap ends where the clock began (Chrome starts a glide at a frame of its
+      // own, the page's thread held or not). one the page had held the clock ahead of at the last
+      // frame is the page's to start in a callback after the record's, and the hold that follows
+      // it is a wait too: the picture stands still till the next frame is drawn
       const clock = w.how === "glides" ? startedAt(move) : null;
-      if (w.last && now - w.last > STALL && !document.hidden && !(clock !== null && clock <= w.last + CLOCKS)) {
-        w.gaps.push({ from: w.last, to: now, share: w.share });
-      }
+      const to = clock === null || w.ahead ? now : Math.min(now, clock);
+      if (w.last && to - w.last > STALL && !document.hidden) w.gaps.push({ from: w.last, to: to, share: w.share });
       if (clock !== null) { landed(w); return; }
+      w.ahead = w.how === "glides" && move.startTime != null;
       w.last = now;
       w.share = shareOf(move);
       requestAnimationFrame(frame);
