@@ -89,7 +89,13 @@ failing to open fails at once, as it always did; a new line that cannot get a
 token or connect (the provider unreachable) is tried again after 0, 1, 2, 4 and
 8 seconds, and five tries in a row with no words fail the stream as unreachable.
 After a line was lost the end waits for the provider's closing message, not its
-first final words, since the first may be one sent again; and an end whose wait
+first final words, since the first may be one sent again; and so does an end
+whose first final words leave sound after their last word in the audio kept (the
+provider may be behind the audio it was sent, and give the rest as final words
+after them: Dec 8, 3:00 PM, an end answered at the first, 0.7 s before the rest;
+the end then waits for the words after them or the closing message, as before
+Dec 5; a quiet stretch, room noise or a click after the last word is not sound,
+see has_sound_after); and an end whose wait
 runs out while no line is open fails the stream as unreachable, so the page says
 it could not reach the provider rather than nothing. Every line is let go of
 within LET_GO seconds: a dead one at once.
@@ -111,12 +117,15 @@ region of a device's language is read.
 
 from __future__ import annotations
 
+import array
 import asyncio
 import contextlib
 import json
+import operator
 import os
 import re
 import secrets
+import sys
 import time
 import urllib.parse
 
@@ -159,6 +168,14 @@ LINE_PAUSES = (0.0, 1.0, 2.0, 4.0, 8.0)     # seconds before each try at a new l
                                     # no words and the stream fails as unreachable
 LET_GO = 2.0                        # seconds a line that is ending is given to say goodbye before it is cut
 RESEND_PIECE = AUDIO_RATE * 2 // 10     # bytes of the held audio sent again at a time (100 ms)
+# the sound left (Stream.sound_after): the audio is read in windows of SOUND_WINDOW samples (20 ms), and the audio
+# after a final's last word holds sound when SOUND_RUN windows in a row (100 ms: a word is longer, a click shorter)
+# are each at least SOUND_LEVEL of the amplitude (0.1: 20 dB under) of the loudest SOUND_RUN windows of the up to
+# SOUND_LOOK windows (10 s) before it, the audio the final's words were made from
+SOUND_WINDOW = AUDIO_RATE // 50
+SOUND_RUN = 5
+SOUND_LEVEL = 0.1
+SOUND_LOOK = 500
 
 
 def _error_code(body) -> str | None:
@@ -254,6 +271,36 @@ def languages_of(header) -> tuple[str, ...]:
     return tuple(found[:LANGUAGES_MOST])
 
 
+def _powers(pcm):
+    """The mean square of the 16-bit samples in each whole SOUND_WINDOW of pcm, one at a time."""
+    samples = array.array("h")
+    samples.frombytes(pcm[:len(pcm) - len(pcm) % 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    for at in range(0, len(samples) - SOUND_WINDOW + 1, SOUND_WINDOW):
+        window = samples[at:at + SOUND_WINDOW]
+        yield sum(map(operator.mul, window, window)) // SOUND_WINDOW
+
+
+def has_sound_after(pcm, cut: int) -> bool:
+    """Whether the audio of pcm after byte cut holds sound: SOUND_RUN windows in a row
+    each at least SOUND_LEVEL of the amplitude of the loudest SOUND_RUN windows of the
+    SOUND_LOOK before the cut (the audio a provider's words were made from). Quiet,
+    room noise and a click are not sound; no audio before the cut, or none loud, says
+    nothing is left (False)."""
+    before = list(_powers(pcm[max(0, cut - SOUND_LOOK * SOUND_WINDOW * 2):cut]))
+    spans = [sum(before[at:at + SOUND_RUN]) // SOUND_RUN for at in range(max(1, len(before) - SOUND_RUN + 1))]
+    loudest = max(spans, default=0)
+    if not loudest:
+        return False
+    floor, run = loudest * SOUND_LEVEL ** 2, 0
+    for power in _powers(pcm[cut:]):
+        run = run + 1 if power >= floor else 0
+        if run >= SOUND_RUN:
+            return True
+    return False
+
+
 class Stream:
     """One provider connection, as the sessions see it. A provider's own
     class runs the connection (_run) and calls _event and _fail."""
@@ -271,10 +318,12 @@ class Stream:
         self._finish_at: float | None = None             # when finish() was called (monotonic)
         self._marks: dict[str, float] = {}               # monotonic times of the end's steps, see mark()
         self._finals = 0                                 # final phrases that came after finish()
-        self.answers_on_final = False                    # the end is answered at the first final words after finish() (AssemblyAI)
-        self.words_after = asyncio.Event()               # set by the first final words after finish(), see words_arrived()
+        self.answers_on_final = False                    # the end is answered at the first final words after finish() that leave no sound after them (AssemblyAI)
+        self.words_after = asyncio.Event()               # set by those final words, see words_arrived()
+        self.closing = asyncio.Event()                   # set by the provider's closing message (AssemblyAI's Termination), see closing_message()
         self._answered_at: float | None = None           # when the board answered the end (monotonic), see answered()
         self._late: list[float] = []                     # seconds after the answer each late final words came
+        self._held = 0                                   # final words after finish() whose last word left sound after it (words_arrived)
         # the lines (see the module's header)
         self.line = 0                                    # the number of the line open or being opened, from 1
         self.resent = 0                                  # bytes of audio sent again on later lines
@@ -315,8 +364,10 @@ class Stream:
         fin_sent_ms the finish went to the provider (ForceEndpoint and Terminate,
         or close), fin_final_ms the last final phrase after it, fin_term_ms the
         provider's Termination, fin_end_ms the stream counted as ended, and
-        fin_finals how many final phrases came after the finish. Times and counts
-        only; a step that did not happen is left out."""
+        fin_finals how many final phrases came after the finish, and fin_held how
+        many of them the answer went on waiting past for the words after them
+        (words_arrived). Times and counts only; a step that did not happen is
+        left out."""
         if self._finish_at is None:
             return {}
         out = {}
@@ -325,17 +376,38 @@ class Stream:
             if step in self._marks:
                 out[name] = round((self._marks[step] - self._finish_at) * 1000)
         out["fin_finals"] = self._finals
+        if self._held:
+            out["fin_held"] = self._held
         return out
 
-    def words_arrived(self) -> None:
+    def words_arrived(self, sound_left: bool = False) -> None:
         """Final words with text came. After finish() they end the wait for the
         provider's closing message, for a stream that answers on them, on its
         first line only: on a later one they may be words sent again, not the
-        last; after the board has answered, they are only counted, for the log."""
+        last; after the board has answered, they are only counted, for the log.
+        sound_left: the audio after their last word holds sound the provider has
+        not turned into words (sound_after), so these are not its last words:
+        the wait goes on for the words after them, and ends at those, or at the
+        closing message."""
         if self._answered_at is not None:
             self._late.append(time.monotonic() - self._answered_at)
         elif self._finish_at is not None and self.line <= 1:
-            self.words_after.set()
+            if sound_left:
+                self._held += 1
+            else:
+                self.words_after.set()
+
+    def closing_message(self) -> None:
+        """The provider's closing message came, the last it sends: the end that
+        waits for its last words has them all, without waiting for the socket
+        to close."""
+        self.closing.set()
+
+    def sound_after(self, at: int) -> bool:
+        """Whether the audio taken for the provider after byte at (of the stream's
+        audio) holds sound, as has_sound_after reads it, against the audio kept before it."""
+        cut = min(max(at - at % 2, self._kept_at), self._kept_at + len(self._kept)) - self._kept_at
+        return has_sound_after(self._kept, cut)
 
     def give_up(self) -> None:
         """The end's wait is over: a stream that lost its line and has opened no
@@ -372,11 +444,14 @@ class Stream:
     async def last_words(self) -> None:
         """Returns when the provider's last words are in: the closing message
         (the stream ended), or for a stream that answers on them, the first
-        final words after finish(). No timer: the caller's own limit stays."""
+        final words after finish() that leave no sound after them (words_arrived),
+        or its closing message, which is the last it sends (closing_message).
+        No timer: the caller's own limit stays."""
         if not self.answers_on_final:
             await self.ended.wait()
             return
-        waits = [asyncio.ensure_future(self.ended.wait()), asyncio.ensure_future(self.words_after.wait())]
+        waits = [asyncio.ensure_future(self.ended.wait()), asyncio.ensure_future(self.words_after.wait()),
+                 asyncio.ensure_future(self.closing.wait())]
         try:
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         finally:
@@ -730,23 +805,30 @@ class Adapter:
         except Exception:
             connection.abort()
 
-    def _heard(self, stream: Stream, line: _Line, event: dict) -> None:
+    def _heard(self, stream: Stream, line: _Line, event: dict) -> bool:
         """A finished phrase came: the audio kept before the end of its last
         word is let go. Without times, nothing is let go on a line after the
         first (its audio went in one burst, so what was written says nothing of
         what was heard; a second drop may then send a phrase again rather than
         lose one), and on the first line the audio written, less what the far
-        end has not acknowledged and the provider's lead."""
+        end has not acknowledged and the provider's lead. Answers whether sound
+        is left after the last word, once the end is under way and the board
+        has not answered it: on the first line, cut by the final's own word
+        times (has_sound_after), since the provider may still have words in
+        audio it was sent and has not got to; False otherwise."""
         words = event.get("words")
         end = self._word_end(words[-1]) if isinstance(words, list) and words and isinstance(words[-1], dict) else None
         if end is not None:
             at = line.start + int(end * AUDIO_RATE * 2 / 1000)
         elif line.number > 1:
-            return
+            return False
         else:
             waiting = line.connection.waiting() if line.connection is not None else 0
             at = line.start + max(0, line.sent - waiting - int(self.lead * AUDIO_RATE) * 2)
+        left = (self.answers_on_final and end is not None and line.number <= 1 and stream._finish_at is not None
+                and stream._answered_at is None and stream.sound_after(at))
         stream._heard_to(at)
+        return left
 
     @staticmethod
     def _word_end(word: dict) -> float | None:
@@ -1031,10 +1113,10 @@ class AssemblyAI(Adapter):
                     return False        # a phrase already handed out, said again
                 line.state["finished"] = order
                 stream.mark("final", last=True)     # after the repeat check: a repeat is no new phrase
-                self._heard(stream, line, event)
+                left = self._heard(stream, line, event)
                 if text.strip():
                     stream._event("final", text)
-                    stream.words_arrived()
+                    stream.words_arrived(left)
                     line.words = True
                 else:
                     stream._event("update", "")
@@ -1043,6 +1125,7 @@ class AssemblyAI(Adapter):
                 line.words = line.words or bool(text.strip())
         elif kind == "Termination":
             stream.mark("term")
+            stream.closing_message()
             return True
         elif kind == "Error":
             code = event.get("error_code")
