@@ -38,11 +38,28 @@ What it does on the socket, each set by a test before it connects:
                   bytes have come, then the socket closed with that code
   down(), up()    stop listening (the board's connection is refused) and
                   listen again on the same port
+  hear            hears words in the audio itself (heard_words.py) in place of
+                  the script: a Turn for each word heard (the phrase so far), a
+                  formatted final when a pause of pause_ms ends the phrase, and
+                  on ForceEndpoint and Terminate the phrase being heard as a
+                  final; each word with its start and end in ms from the start
+                  of the audio on that socket, as AssemblyAI gives them
+                  (hear_times False leaves the words out)
+  behind_ms       with hear: how much of the newest audio the provider has not
+                  heard yet (its model is behind the audio it was sent, so a
+                  ForceEndpoint ends the phrase on the words it had heard, as
+                  AssemblyAI's does): it hears that audio when Terminate comes, so
+                  the words in it come as a second final, force_delay after the
+                  first (0 leaves it hearing everything as it comes)
+  on_text         called with (the socket's record, the message) for each text
+                  message, before it is answered (a test that cuts the line
+                  there)
 
 What it saw is in checks (one dict per token call: key_ok, asked) and sessions
 (one dict per socket: token_ok, key_header, query without the token, audio as
 received, chunks (each piece's length in bytes), texts (the JSON messages sent
-as text, parsed), closed_by_client, ended); minted is every token it made,
+as text, parsed), closed_by_client, ended, and with hear the finals it sent, as lists of word
+numbers); minted is every token it made,
 {token: {made, life}}, and expire_tokens() ends them all at once.
 
     fake = FakeAssemblyAI("test-key-...")
@@ -60,6 +77,8 @@ import socket
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
+
+import heard_words
 
 from wsproto import ConnectionType, WSConnection
 from wsproto.connection import ConnectionState
@@ -103,6 +122,11 @@ class FakeAssemblyAI:
         self.refuse_status: int | None = None
         self.drop_after: int | None = None
         self.error_after: tuple[int, int, str] | None = None
+        self.hear = False
+        self.hear_times = True
+        self.pause_ms = 600
+        self.behind_ms = 0
+        self.on_text = None
         self.checks.clear()
         self.sessions.clear()
         self.minted.clear()
@@ -223,6 +247,18 @@ class FakeAssemblyAI:
         return (rest == {**QUERY, "speech_model": [asked]} and len(prompts) <= 1
                 and all(0 < len(prompt) <= PROMPT_MOST for prompt in prompts))
 
+    def _turn(self, record: dict, phrase: dict) -> dict:
+        """A Turn for a phrase heard (hear): the phrase so far, or once it has
+        ended a formatted final, its words timed in ms on this socket."""
+        end = phrase["end"]
+        if end:
+            record["finals"].append([number for number, _, _ in phrase["words"]])
+        turn = {"type": "Turn", "turn_order": phrase["order"], "end_of_turn": end, "turn_is_formatted": end,
+                "end_of_turn_confidence": 0.9 if end else 0.1, "transcript": heard_words.text_of(phrase["words"])}
+        turn["words"] = [{"text": "w%d" % number, "start": start, "end": stop, "confidence": 0.99,
+                          "word_is_final": True} for number, start, stop in phrase["words"]] if self.hear_times else []
+        return turn
+
     @staticmethod
     def _error(code: int, text: str) -> bytes:
         return json.dumps({"type": "Error", "error_code": code, "error": text}).encode()
@@ -236,7 +272,7 @@ class FakeAssemblyAI:
         token = query.pop(TOKEN_QUERY, [None])[0]
         record = {"token_ok": self._alive(token), "key_header": "authorization" in headers or "x-api-key" in headers,
                   "query": query, "headers": sorted(headers), "audio": bytearray(), "chunks": [], "texts": [],
-                  "closed_by_client": False, "ended": False}
+                  "closed_by_client": False, "ended": False, "finals": []}
         self.sessions.append(record)
         if self.accept_delay:
             await asyncio.sleep(self.accept_delay)
@@ -267,6 +303,9 @@ class FakeAssemblyAI:
         script = list(self.script)
         error_after = self.error_after
         drop_after = self.drop_after
+        ear = heard_words.Ear(self.pause_ms) if self.hear else None
+        behind = bytearray()    # the newest audio the ear has not heard yet (behind_ms)
+        part = bytearray()      # a message whose frames are still arriving: it is one piece of audio, not several
         try:
             while ws.state is not ConnectionState.CLOSED:
                 data = await reader.read(65536)
@@ -274,10 +313,15 @@ class FakeAssemblyAI:
                 out = b""
                 for event in ws.events():
                     if isinstance(event, BytesMessage):
-                        record["audio"] += event.data
-                        record["chunks"].append(len(event.data))
+                        part += event.data
+                        if not event.message_finished:
+                            continue
+                        piece = bytes(part)
+                        part.clear()
+                        record["audio"] += piece
+                        record["chunks"].append(len(piece))
                         heard = len(record["audio"])
-                        milliseconds = len(event.data) / BYTES_PER_MS
+                        milliseconds = len(piece) / BYTES_PER_MS
                         if not LEAST_MS <= milliseconds <= MOST_MS:
                             out += ws.send(TextMessage(data=self._error(
                                 3007, f"Input duration violation: {milliseconds:.0f} ms. "
@@ -295,11 +339,29 @@ class FakeAssemblyAI:
                             writer.write(out)
                             await writer.drain()
                             return
+                        if ear is not None:
+                            behind += piece
+                            cut = max(0, len(behind) - int(self.behind_ms * BYTES_PER_MS) // 2 * 2)
+                            heard_now = bytes(behind[:cut])
+                            del behind[:cut]
+                            for phrase in ear.feed(heard_now):
+                                out += ws.send(TextMessage(data=json.dumps(self._turn(record, phrase))))
                         while script and heard >= script[0][0]:
                             out += ws.send(TextMessage(data=json.dumps(script.pop(0)[1])))
                     elif isinstance(event, TextMessage):
                         said = json.loads(event.data)
                         record["texts"].append(said)
+                        if self.on_text is not None:
+                            self.on_text(record, said)
+                        if ear is not None and said.get("type") in ("ForceEndpoint", "Terminate"):
+                            if said.get("type") == "Terminate" and behind:
+                                # the audio the model had not got to is heard now, before the end
+                                for phrase in ear.feed(bytes(behind)):
+                                    out += ws.send(TextMessage(data=json.dumps(self._turn(record, phrase))))
+                                behind.clear()
+                            phrase = ear.flush()
+                            if phrase is not None:
+                                out += ws.send(TextMessage(data=json.dumps(self._turn(record, phrase))))
                         if said.get("type") == "ForceEndpoint":
                             if out:
                                 writer.write(out)
