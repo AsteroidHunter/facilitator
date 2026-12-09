@@ -170,7 +170,7 @@ class Claim(unittest.TestCase):
             self.assertNotIn(field, claim)
 
     def test_the_next_claim_gives_when_the_person_last_wrote_and_the_replies_since(self):
-        self.write(b"Why aren't you getting the whole thing built?")
+        self.write(b"Why isn't the whole fence getting painted yet?")
         first = self.claim()
         said_at = first["message_ts"][-1]
         self.reply(b"Because the builders were stopped.", first)
