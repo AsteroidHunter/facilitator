@@ -69,10 +69,10 @@ sys.path.insert(0, str(TESTS.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import CLAUDE_PRIVACY_ENV, WindowBoard, until  # noqa: E402
 
 TIME_LIMIT = 360
-PROJECT_SETTINGS_ONLY = {"claudeCode": {"options": {"settingSources": ["project"]}}}
+PROJECT_SETTINGS_ONLY = {"claudeCode": {"options": {"settingSources": ["project"], "env": dict(CLAUDE_PRIVACY_ENV)}}}
 ASK_RULE = {"permissions": {"ask": ["Bash(echo tangerine*)"]}}
 # the Claude entry as the operator has it, at a low effort, so a proof on Haiku stays cheap
 CHEAP = {"claude": dict(agents.KNOWN["claude"], effort="low")}
