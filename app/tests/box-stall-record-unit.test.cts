@@ -413,6 +413,16 @@ test("a glide held 200 ms after its clock started sends no line, and keeps nothi
   f.pass(300); f.frame();
   going.land(); await settle(); f.timers();
   assert.deepEqual(await f.sent(), []);
+  // a glide set to start ahead (the phone's) and then held after its third frame set its time
+  const phone = move();
+  phone.start(f.context.performance.now() + 60000);
+  f.context.watchMove(phone, "open", "glides");
+  f.pass(16.7); f.frame();
+  f.pass(16.7); f.frame();
+  f.pass(16.7); phone.start(f.context.performance.now()); f.frame();
+  f.pass(200); f.frame();
+  phone.land(); await settle(); f.timers();
+  assert.deepEqual(await f.sent(), []);
 });
 
 test("a glide whose clock starts 16 ms after the last frame, then the page held 150 ms, sends no line", async () => {

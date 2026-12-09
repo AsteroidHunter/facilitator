@@ -443,7 +443,8 @@
       // is the page's, so a gap ends where the clock began (Chrome starts a glide at a frame of its
       // own, the page's thread held or not). one the page had held the clock ahead of at the last
       // frame is the page's to start in a callback after the record's, and the hold that follows
-      // it is a wait too: the picture stands still till the next frame is drawn
+      // it is a wait too: the picture stands still till the next frame is drawn (true on WebKit;
+      // in Chrome only before the frame is drawn, the compositor going on after it)
       const clock = w.how === "glides" ? startedAt(move) : null;
       const to = clock === null || w.ahead ? now : Math.min(now, clock);
       if (w.last && to - w.last > STALL && !document.hidden) w.gaps.push({ from: w.last, to: to, share: w.share });
