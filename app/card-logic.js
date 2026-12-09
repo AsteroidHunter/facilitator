@@ -12095,8 +12095,10 @@ function pinnedKids(pool){
 // each followed by the question cards of Doing that hang under it (pinnedKids), in the order
 // Doing lists them, so the group reads as it does there. shape is how each of those question
 // cards stands under its card, as the rows of Doing have it (questionRows): whether it is the
-// last under the card and whether it shows as a short row. pool: the cards the page has already
-// put in order, or the open project's own
+// last under the card. Every row of the strip is a short row, the card under a pinned card as
+// the pinned card itself, whatever state it is in: Doing's rule that a question waiting on the
+// reader (yellow) or worked on (green) stays a full ticket is Doing's own. pool: the cards the
+// page has already put in order, or the open project's own
 //
 // the strip is made once for a pool that is kept (poolOf hands back frozen lists), and made again when
 // what it reads besides the pool's cards moves: the held order, the project, the waiting order setting
@@ -12124,7 +12126,7 @@ function pinnedStripOf(state, all){
   for (const b of pinnedPool(state, all)){
     const group = kids.get(b.id) || [];
     cards.push(b, ...group);
-    if (group.length) for (const [id, row] of questionRows([b, ...group])) shape.set(id, row);
+    if (group.length) for (const [id, row] of questionRows([b, ...group])) shape.set(id, { last: row.last, short: true });
   }
   return { cards: Object.freeze(cards), shape };
 }
