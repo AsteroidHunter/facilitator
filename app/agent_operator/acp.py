@@ -187,7 +187,9 @@ tasks' cycle, did not take the prompt in, and finds that turn holding words
 and no result of its own, takes those words back, and the cycle goes to
 on_cycle with them, taken by no turn. A result whose origin names no run, a
 placeholder's included, attributes nothing to any run; one whose model call
-failed names no run, and leaves none over.
+failed names no run, and leaves none over (failed_result: a result flagged an
+error only because auto mode refused actions it could not check, and ran to
+its end, is no failed call).
 
 A worker that Claude Code reports completed while its list of live tasks holds a task
 below it (parent_task_id) only waits on that work: its end is told to on_worker_end as
@@ -1109,6 +1111,22 @@ def handed_back(message):
     if origin.get("kind") != HANDBACK_ORIGIN or origin.get("handback") is not True:
         return None
     return task if isinstance(task, str) and task else None
+
+
+def failed_result(message):
+    """Whether a result message says its model call failed: its is_error flag,
+    but not on a success result that ran to its end (terminal_reason completed)
+    and holds a permission denial with auto_mode_unchecked, which Claude Code
+    2.1.337 flags when auto mode refused actions it could not check: the call
+    did not fail, and its last words are Claude's own. The Claude agent's
+    isFailedResult (result-end.js) reads a result the same way; an API error
+    that ends such a turn has another terminal_reason and still fails it."""
+    if message.get("is_error") is not True:
+        return False
+    denials = message.get("permission_denials")
+    unchecked = isinstance(denials, list) and any(
+        isinstance(one, dict) and "auto_mode_unchecked" in one for one in denials)
+    return not (message.get("subtype") == "success" and message.get("terminal_reason") == "completed" and unchecked)
 
 
 def took_prompt(message):
@@ -2596,8 +2614,10 @@ class Client:
         when that turn holds words and no result of its own yet, and the result
         did not take its prompt in, those words are the cycle's (_taken_in):
         they leave the turn, and the cycle goes to on_cycle with them, taken by
-        no turn. A result whose model call failed ends the cycle with no runs,
-        and takes the runs kept, so nothing is taken as answered. A result of
+        no turn. A result whose model call failed (failed_result: its is_error
+        flag, unless auto mode only refused actions it could not check and the
+        call ran to its end) ends the cycle with no runs, and takes the runs
+        kept, so nothing is taken as answered. A result of
         another origin with no turn open ends the cycle open now with no
         runs. A hand-back that comes before Claude Code says its worker ended
         is that worker's end: the worker ends here (a pause when a task of its
@@ -2630,7 +2650,7 @@ class Client:
         no placeholder (_resulted_at)."""
         ends, run = task_runs(message)
         back = handed_back(message)
-        failed = message.get("is_error") is True
+        failed = failed_result(message)
         took = took_prompt(message)
         placeholder = message.get("num_turns") == 0 and not failed
         with self._lock:
