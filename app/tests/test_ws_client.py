@@ -400,6 +400,23 @@ class DeadLine(unittest.TestCase):
             return untaken, taken
         self.assertEqual(run(go()), (True, True))
 
+    def test_waiting_is_what_the_far_end_has_not_acknowledged_plus_the_transport_buffer(self):
+        held = {"bytes": 0}
+
+        async def go():
+            far = await Far(script=lambda far: far.receive(lambda f: False)).start()
+            connection = await ws_client.connect(f"ws://127.0.0.1:{far.port}/")
+            with mock.patch.object(ws_client, "_unacked", lambda sock: held["bytes"]):
+                idle = connection.waiting()
+                held["bytes"] = 12345
+                unacked = connection.waiting()
+                with mock.patch.object(connection._writer.transport, "get_write_buffer_size", lambda: 100):
+                    both = connection.waiting()
+            connection.abort()
+            await far.stop()
+            return idle, unacked, both
+        self.assertEqual(run(go()), (0, 12345, 12445))
+
     @unittest.skipUnless(sys.platform == "darwin", "the system's count of bytes not acknowledged is macOS's")
     def test_the_system_says_how_much_a_socket_holds_that_the_far_end_has_not_acknowledged(self):
         with socket.socket() as server:

@@ -272,6 +272,15 @@ class Connection:
             return
         self._written += len(data)
 
+    def waiting(self) -> int:
+        """Bytes this side has written that the far end has not acknowledged:
+        the transport's buffer and, on macOS, what the system still holds."""
+        try:
+            held = self._writer.transport.get_write_buffer_size()
+        except Exception:
+            held = 0
+        return held + _unacked(self._sock)
+
     def look(self) -> None:
         """Sets moved_at when bytes of a message have moved on since the last
         look: what this side holds (the socket's write buffer and, on macOS, the

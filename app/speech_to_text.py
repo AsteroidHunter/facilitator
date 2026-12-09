@@ -731,14 +731,21 @@ class Adapter:
 
     def _heard(self, stream: Stream, line: _Line, event: dict) -> None:
         """A finished phrase came: the audio kept before the end of its last
-        word is let go. Without times, the audio sent when it came, less the
-        provider's lead, and none once the finish had gone on this line."""
+        word is let go. Without times, nothing is let go on a line after the
+        first (its audio went in one burst, so what was written says nothing of
+        what was heard; a second drop may then send a phrase again rather than
+        lose one), and on the first line the audio written, less what the far
+        end has not acknowledged and the provider's lead (none once the finish
+        had gone)."""
         words = event.get("words")
         end = self._word_end(words[-1]) if isinstance(words, list) and words and isinstance(words[-1], dict) else None
         if end is not None:
             at = line.start + int(end * AUDIO_RATE * 2 / 1000)
+        elif line.number > 1:
+            return
         else:
-            at = line.start + line.sent - (0 if line.finish_sent else int(self.lead * AUDIO_RATE) * 2)
+            waiting = line.connection.waiting() if line.connection is not None else 0
+            at = line.start + max(0, line.sent - waiting - (0 if line.finish_sent else int(self.lead * AUDIO_RATE) * 2))
         stream._heard_to(at)
 
     @staticmethod
@@ -1168,6 +1175,7 @@ class Stalled:
         self.events: list[dict] = []
         self.tracks = False              # the page said got: events, not words
         self.released = False
+        self.error: str | None = None    # why the provider could not be reached, for the page's retried end
         self.done = asyncio.Event()
         self.task: asyncio.Task | None = None
         self.timer: asyncio.TimerHandle | None = None
@@ -1404,6 +1412,7 @@ class Sessions:
                 kept = self.stalled[session.id] = Stalled()
                 kept.tracks = kept.released = True
                 kept.events = list(session.unacked)
+                kept.error = answer.get("error")
                 self._keep(session, kept)
                 kept.done.set()
             self._later_close(session, session.error or "released", began, ends, answer_ms)
@@ -1485,6 +1494,8 @@ class Sessions:
                 out["done"] = True
         elif kept.words:
             out["words"] = kept.words
+        if kept.error:
+            out["error"] = kept.error
         return 410, out
 
     def _replace(self, session: Session) -> None:
@@ -1533,6 +1544,7 @@ class Sessions:
                 kept.words = _words(answer["events"])
             else:
                 kept.tracks, kept.events = True, answer["events"]
+            kept.error = answer.get("error")
         finally:
             # the words are kept from here, and let go after STALL_KEEP
             self._keep(session, kept)

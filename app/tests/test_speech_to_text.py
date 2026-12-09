@@ -2384,6 +2384,41 @@ class Freezes(unittest.TestCase):
         self.assertEqual(acknowledged, (410, {"kind": "ended", "done": True}))
         self.assertTrue(kept)
 
+    def test_an_end_whose_line_never_came_back_says_so_again_when_the_page_asks_for_its_answer(self):
+        class Lost(StandInStream):
+            """A stream whose line was lost and never replaced: the end's wait runs out, and it fails as unreachable."""
+            async def _run(self):
+                await asyncio.sleep(3600)
+
+            def give_up(self):
+                self._fail("unreachable", reason="lost", lines=3)
+
+        class LostProvider(StandIn):
+            def open(self, source, model=None):
+                self.streams.append(Lost(self.last, self.delay))
+                return self.streams[-1]
+
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0), got=0)
+            first = await sessions.end(sid, 1, tone(1), got=0)
+            again = await sessions.end(sid, 1, tone(1), got=0)      # the page's first post had given up
+            return first, again
+        notes = Notes()
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, end_wait=0.2,
+                                               hold_last_wait=0.2)
+            provider = LostProvider()
+            sid, _ = sessions.start(provider, TOKEN_SOURCE, "m1")
+            try:
+                return await body(sessions, provider, sid, None)
+            finally:
+                await sessions.close_all()
+        (first, again) = asyncio.run(asyncio.wait_for(go(), 30))
+        self.assertEqual(first[0], 200)
+        self.assertEqual(first[1].get("error"), "unreachable")
+        self.assertEqual(again, (410, {"kind": "ended", "done": True, "error": "unreachable"}))
+
     def test_an_end_sent_again_while_the_first_is_still_running_waits_and_gets_the_same_words(self):
         async def body(sessions, provider, sid, advance):
             await sessions.audio(sid, 0, tone(0), got=0)

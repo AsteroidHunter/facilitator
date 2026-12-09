@@ -39,6 +39,7 @@ import os
 import secrets
 import sys
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -379,11 +380,12 @@ class Cuts(unittest.TestCase):
     """Where the audio sent again starts, from what a finished phrase says (no network)."""
 
     @staticmethod
-    def line(start=1000, sent=64000, finish_sent=False):
+    def line(start=1000, sent=64000, finish_sent=False, number=1, waiting=0):
         stream = speech_to_text.Stream()
         stream._kept = bytearray(b"\x01\x00" * 100000)
-        line = speech_to_text._Line(2, start)
+        line = speech_to_text._Line(number, start)
         line.sent, line.finish_sent = sent, finish_sent
+        line.connection = types.SimpleNamespace(waiting=lambda: waiting)   # the acknowledged count is mocked
         return stream, line
 
     def test_assemblyai_cuts_at_its_last_words_end_in_ms_on_the_line(self):
@@ -396,15 +398,29 @@ class Cuts(unittest.TestCase):
         speech_to_text.PROVIDERS["cartesia"]._heard(stream, line, {"words": [{"word": "w1", "end": 1.25}]})
         self.assertEqual(stream._kept_at, 1000 + 1250 * 32)
 
-    def test_without_times_the_cut_is_the_audio_sent_less_the_lead_and_none_after_the_finish(self):
+    def test_without_times_the_cut_on_the_first_line_is_the_audio_sent_less_what_is_unacknowledged_and_the_lead_and_none_after_the_finish(self):
         for name, lead in (("assemblyai", 0.5), ("cartesia", 1.5)):
             with self.subTest(provider=name):
                 stream, line = self.line()
                 speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
                 self.assertEqual(stream._kept_at, 1000 + 64000 - int(lead * 16000) * 2)
-                stream, line = self.line(finish_sent=True)
+                stream, line = self.line(sent=150000, waiting=20000)
+                speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
+                self.assertEqual(stream._kept_at, 1000 + 150000 - 20000 - int(lead * 16000) * 2)
+                stream, line = self.line(finish_sent=True, waiting=30000)
                 speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": [{"end": "soon"}]})
-                self.assertEqual(stream._kept_at, 1000 + 64000)
+                self.assertEqual(stream._kept_at, 1000 + 64000 - 30000)
+                stream, line = self.line(waiting=10 ** 9)
+                speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
+                self.assertEqual(stream._kept_at, 1000)
+
+    def test_without_times_a_line_after_the_first_cuts_nothing(self):
+        for name in ("assemblyai", "cartesia"):
+            for finish_sent in (False, True):
+                with self.subTest(provider=name, finish_sent=finish_sent):
+                    stream, line = self.line(number=2, finish_sent=finish_sent)
+                    speech_to_text.PROVIDERS[name]._heard(stream, line, {"words": []})
+                    self.assertEqual((stream._kept_at, len(stream._kept)), (0, 200000))
 
     def test_a_cut_never_goes_back_or_past_the_audio_kept_and_stays_on_a_sample(self):
         stream = speech_to_text.Stream()
