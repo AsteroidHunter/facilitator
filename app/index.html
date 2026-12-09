@@ -299,9 +299,14 @@
      the line's width and lends the editor none of its own, or the editor would
      widen to the words and its scroller would slice them.
      chrome cuts the plain field's line without the ellipsis; the board's stage
-     scales as a whole, so no line is cut at any window size */
+     scales as a whole, so no line is cut at any window size.
+     the line is set in the board's typewriter face, IBM Plex Mono (the one
+     Delivered uses), at the typed words' size: every letter is then one cell
+     wide, so the block the app draws on the line's first letter is the same
+     width for every line, a whole cell. the typed words keep their own face */
   :is(.compose, .mcompose) textarea::placeholder,
   :is(.compose, .mcompose) .cffield .cm-placeholder{color:#F0F0F0; opacity:1;
+    font-family:var(--mono);
     white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
   :is(.compose, .mcompose) .cffield .cm-placeholder{width:100%; box-sizing:border-box;
     contain:inline-size; vertical-align:top}
@@ -2993,6 +2998,16 @@
   #magic2 .mcompose .cffield .cm-scroller{
     background:transparent; border:none; box-shadow:none;
     padding:var(--sp-s) 4px; min-height:30px; max-height:110px; overflow-y:auto}
+  /* this row is narrower than the large card's, and the typewriter face is
+     about a fifth wider than the system face the lines were cut for: the
+     longest of the twenty (34 letters, 20.4 ems in it) would run past the row.
+     the line is set a little smaller, 88 percent, which lets that one in whole
+     with room to spare; every letter is still one cell wide. the editor's line
+     is set small on the words inside it, so its row keeps the line box of the
+     typed words and the line stands on the same baseline; the plain field's
+     keeps the typed words' 18px line */
+  #magic2 .mcompose .cffield .cm-placeholder > span{font-size:.88em}
+  #magic2 .mcompose textarea::placeholder{font-size:.88em; line-height:18px}
   #magic2 .msend{background:none; border:none; cursor:pointer;
     color:var(--sub); font:500 12px var(--sans);
     /* the field's own bottom padding, so the two sit on one line */
@@ -18318,6 +18333,22 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     return null;
   }
 
+  // An empty row's line is set in the typewriter face (IBM Plex Mono), whose box
+  // stands a pixel taller above the baseline than the typed words' face at the
+  // same size, and the rect the block is read from is the line's own letters'.
+  // The baseline is that rect's top plus the ascent of the face, and of the size,
+  // the letters were laid in (the span inside the placeholder holds them, and a
+  // narrow row sets them smaller than the holder), so the block stands on the
+  // line's own baseline, the one the typed words' block stands on once a letter
+  // is in. Only a shown line counts: a placeholder CodeMirror has hidden (the row
+  // is listening) lends its rect to nothing.
+  function cmPlaceholderAscent(view, glyph, m){
+    if (glyph || view.state.doc.length) return m.asc;
+    const holder = view.contentDOM.querySelector(".cm-placeholder");
+    if (!holder || !holder.getClientRects().length) return m.asc;
+    return fmetrics(getComputedStyle(holder.querySelector("span") || holder)).asc;
+  }
+
   // codemirror owns the mapping from document positions to the decorated dom.
   // ask the view in its own editor rather than reading the browser selection: a
   // collapsed range inside a zero-size markdown marker has no height even though
@@ -18355,7 +18386,7 @@ searchPanel.addEventListener("transitionend", e => { if (e.target === searchPane
     // scale; the layout-px ascent is scaled into that space before it sets the
     // baseline, and the body-height match runs in the same space
     const top = cmInlineBodyTop(view, pos, selected, m.boxH * scaleX);
-    return { x: glyph ? glyph.left : selected.left, base: top + m.asc * scaleX,
+    return { x: glyph ? glyph.left : selected.left, base: top + cmPlaceholderAscent(view, glyph, m) * scaleX,
              fs, fbA: m.fbA, fbD: m.fbD,
              capH: m.capH, width: glyph ? glyph.width : cmPlaceholderAdvance(view), scaleX, clip };
   }
