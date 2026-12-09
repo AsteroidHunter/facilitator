@@ -8,6 +8,16 @@ ssl.create_default_context(), as the board's Web Push requests do. wsproto
 comes from the same project as h11, which the board already runs on, and is
 pinned in requirements.txt.
 
+A connection whose far end has gone quiet without closing (a Wi-Fi drop leaves
+the socket open, and nothing ever comes back) is told by what it does: a write
+the far end does not take within WRITE_WAIT lets the connection go, and the
+speech session's watchdog reads heard_at (when bytes last came), moved_at (when
+what was written last moved on) and pings the far end when it is quiet (ping,
+which a far end must answer). What moved means: the bytes of a message left,
+taken by the far end where the system says how much it has acknowledged
+(macOS: SO_NWRITE), and handed to the system elsewhere. A ping's own bytes are
+not counted, so a dead line that takes nothing but pings is still dead.
+
 wsproto is imported when a connection is made (and when available() is
 asked), never when this module is, so a board whose .venv has not been synced
 since it was added still starts, and says speech to text is off.
@@ -23,13 +33,21 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import socket
 import ssl
+import sys
+import time
 from urllib.parse import urlsplit
 
 READ_SIZE = 65536            # bytes asked of the socket at a time
 MESSAGE_MAX = 1024 * 1024    # bytes in one message from the far end; past it the connection is dropped
 REFUSAL_BODY_MAX = 4096      # bytes kept of what came with a refused handshake
 CLOSE_WAIT = 2.0             # seconds close() waits for the far end's own close
+WRITE_WAIT = 8.0             # seconds a write waits for the far end to take what is ahead of it; past it the
+                             # connection is let go (a dead line, whose writes would otherwise wait for ever)
+# macOS: the bytes a socket still holds that the far end has not acknowledged (sys/socket.h); the system's own
+# count, so a line that takes nothing is seen as such however much the send buffer holds
+SO_NWRITE = 0x1024
 # what a header may be made of: a name of token characters, a value of visible
 # ASCII and spaces. A key with a line break in it would otherwise be a second
 # header, and the library refusing it would quote it in its error
@@ -76,12 +94,25 @@ class Refused(WebSocketError):
 class Failed(WebSocketError):
     """No connection, or one that broke. reason is one of connect (the far
     end could not be reached), tls, timeout (the handshake did not finish in
-    time), protocol (the far end did not follow it) or closed (the connection
-    had already ended)."""
+    time, or a write was not taken within WRITE_WAIT, after which the
+    connection is let go), protocol (the far end did not follow it) or closed
+    (the connection had already ended)."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(f"the connection failed: {reason}")
         self.reason = reason
+
+
+def _unacked(sock) -> int:
+    """Bytes the system still holds on sock that the far end has not
+    acknowledged, on macOS; 0 where the system does not say (the bytes then
+    count as moved once the system has them)."""
+    if sock is None or sys.platform != "darwin":
+        return 0
+    try:
+        return max(0, sock.getsockopt(socket.SOL_SOCKET, SO_NWRITE))
+    except (OSError, ValueError, TypeError):
+        return 0
 
 
 def _headers(headers) -> list[tuple[bytes, bytes]]:
@@ -179,6 +210,15 @@ class Connection:
         #: how the connection ended: the far end's close code, 1006 for one
         #: that simply stopped, 1009 for a message past MESSAGE_MAX; None while open
         self.close_code: int | None = None
+        #: why this side let the connection go (abort), or None when it did not
+        self.lost: str | None = None
+        #: monotonic times: bytes last came from the far end; what was written last moved on (look)
+        self.heard_at = self.moved_at = time.monotonic()
+        self._sock = writer.get_extra_info("socket")
+        self._written = 0           # bytes handed to the socket, all told
+        self._data_end = 0          # where the last message (not a ping) ends in them
+        self._left = 0              # of them, the most seen gone from this side (look)
+        self._pings = 0
 
     @property
     def open(self) -> bool:
@@ -207,9 +247,47 @@ class Connection:
             raise Failed("closed")
         try:
             self._writer.write(data)
-            await self._writer.drain()
+            self._written += len(data)
+            self._data_end = self._written
+            async with asyncio.timeout(WRITE_WAIT):
+                await self._writer.drain()
+        except TimeoutError:
+            # before OSError, which it is one of: the far end took nothing for WRITE_WAIT
+            self.abort("write")
+            raise Failed("timeout") from None
         except (OSError, RuntimeError):
             raise Failed("closed") from None
+
+    def ping(self) -> None:
+        """A ping to the far end, written without waiting: its answer (any
+        bytes) sets heard_at. Its bytes never count as moved (look)."""
+        from wsproto.events import Ping
+        if self._shut or not self.open:
+            return
+        self._pings += 1
+        try:
+            data = self._ws.send(Ping(payload=b"%d" % self._pings))
+            self._writer.write(data)
+        except Exception:
+            return
+        self._written += len(data)
+
+    def look(self) -> None:
+        """Sets moved_at when bytes of a message have moved on since the last
+        look: what this side holds (the socket's write buffer and, on macOS, the
+        bytes the far end has not acknowledged) has shrunk by more than it grew.
+        Bytes past the last message (pings) are not counted."""
+        if self._shut:
+            return
+        try:
+            held = self._writer.transport.get_write_buffer_size()
+        except Exception:
+            return
+        left = self._written - held - _unacked(self._sock)
+        if left > self._left:
+            if self._left < self._data_end:
+                self.moved_at = time.monotonic()
+            self._left = left
 
     async def recv(self) -> str | bytes | None:
         """The next message from the far end, text as str and binary as
@@ -228,6 +306,8 @@ class Connection:
                 data = b""
             finally:
                 self._reading = False
+            if data:
+                self.heard_at = time.monotonic()
             if self._ended.is_set():
                 continue
             try:
@@ -314,8 +394,12 @@ class Connection:
             async with asyncio.timeout(1.0):
                 await self._writer.wait_closed()
 
-    def abort(self) -> None:
-        """Lets the socket go at once, with no closing handshake."""
+    def abort(self, why: str | None = None) -> None:
+        """Lets the socket go at once, with no closing handshake. why, when
+        given, says why this side let it go (lost), unless it had ended
+        already."""
+        if why is not None and not self._ended.is_set():
+            self.lost = why
         self._end(1006)
         self._shut = True
         self._writer.transport.abort()

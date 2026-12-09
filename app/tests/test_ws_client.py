@@ -10,6 +10,11 @@ on 127.0.0.1 in the same test, with no network beyond this Mac.
              what came with it
   failures   a closed port, a far end that never answers in time, and a header
              a request cannot carry, each with words that hold none of it
+  dead line  a write the far end never takes fails after WRITE_WAIT as a
+             timeout and lets the connection go (lost: write, 1006); a ping goes
+             without waiting, its answer sets heard_at, and its bytes never count
+             as moved; bytes the system says the far end has not acknowledged
+             (macOS) have not moved, and once it has they have
   missing    with wsproto not installed the module imports, says it is not
              available, and a connection is Unavailable
 
@@ -21,6 +26,7 @@ import contextlib
 import importlib.util
 import socket
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -307,6 +313,108 @@ class Failures(unittest.TestCase):
             with self.subTest(url=url):
                 with self.assertRaises(ValueError):
                     run(ws_client.connect(url))
+
+
+class DeadLine(unittest.TestCase):
+    def test_a_write_the_far_end_never_takes_fails_after_the_write_wait_and_lets_the_connection_go(self):
+        gate = asyncio.Event()
+
+        async def script(far):
+            await gate.wait()           # reads nothing: the buffers fill and the writes wait
+
+        async def go():
+            far = await Far(script=script).start()
+            connection = await ws_client.connect(f"ws://127.0.0.1:{far.port}/")
+            began = time.monotonic()
+            with mock.patch.object(ws_client, "WRITE_WAIT", 0.3):
+                with self.assertRaises(ws_client.Failed) as failed:
+                    for _ in range(1000):
+                        await connection.send_bytes(b"x" * 65536)
+            took = time.monotonic() - began
+            gate.set()
+            await far.stop()
+            return failed.exception.reason, connection.lost, connection.close_code, connection.open, took
+        reason, lost, code, still_open, took = run(go())
+        self.assertEqual((reason, lost, code, still_open), ("timeout", "write", 1006, False))
+        self.assertLess(took, 3)
+
+    def test_a_ping_goes_without_waiting_and_its_answer_is_heard_and_its_bytes_never_count_as_moved(self):
+        async def script(far):
+            while True:
+                data = await far.reader.read(65536)
+                if not data:
+                    return
+                far.ws.receive_data(data)
+                for event in far.ws.events():
+                    if isinstance(event, Ping):
+                        far.got.append(("Ping", event.payload))
+                        await far.send(event.response())
+                    elif isinstance(event, CloseConnection):
+                        return
+
+        async def go():
+            far = await Far(script=script).start()
+            connection = await ws_client.connect(f"ws://127.0.0.1:{far.port}/")
+            reading = asyncio.ensure_future(connection.recv())
+            heard, moved = connection.heard_at, connection.moved_at
+            await asyncio.sleep(0.05)
+            connection.ping()
+            for _ in range(100):
+                await asyncio.sleep(0.01)
+                if connection.heard_at > heard:
+                    break
+            connection.look()
+            answered, still = connection.heard_at > heard, connection.moved_at == moved
+            await connection.send_text("a message")
+            await asyncio.sleep(0.05)
+            connection.look()
+            after = connection.moved_at > moved
+            reading.cancel()
+            connection.abort()
+            await far.stop()
+            return far.got, answered, still, after
+        got, answered, still, after = run(go())
+        self.assertEqual(got, [("Ping", b"1")])
+        self.assertTrue(answered, "the far end's answer did not set heard_at")
+        self.assertTrue(still, "a ping's bytes counted as moved")
+        self.assertTrue(after, "a message the far end took did not count as moved")
+
+    def test_bytes_the_far_end_has_not_acknowledged_have_not_moved(self):
+        held = {"bytes": 0}
+
+        async def go():
+            far = await Far(script=lambda far: far.receive(lambda f: False)).start()
+            connection = await ws_client.connect(f"ws://127.0.0.1:{far.port}/")
+            moved = connection.moved_at
+            with mock.patch.object(ws_client, "_unacked", lambda sock: held["bytes"]):
+                await connection.send_text("a" * 100)
+                held["bytes"] = connection._written         # the system still holds all of it
+                await asyncio.sleep(0.02)
+                connection.look()
+                untaken = connection.moved_at == moved
+                held["bytes"] = 0                           # and now the far end has acknowledged it
+                connection.look()
+                taken = connection.moved_at > moved
+            connection.abort()
+            await far.stop()
+            return untaken, taken
+        self.assertEqual(run(go()), (True, True))
+
+    @unittest.skipUnless(sys.platform == "darwin", "the system's count of bytes not acknowledged is macOS's")
+    def test_the_system_says_how_much_a_socket_holds_that_the_far_end_has_not_acknowledged(self):
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            with socket.create_connection(server.getsockname()) as near:
+                far, _ = server.accept()
+                with far:
+                    self.assertEqual(ws_client._unacked(near), 0)
+                    near.setblocking(False)
+                    with contextlib.suppress(BlockingIOError):
+                        for _ in range(10000):
+                            near.send(b"x" * 65536)      # the far end reads nothing
+                    self.assertGreater(ws_client._unacked(near), 0)
+        self.assertEqual(ws_client._unacked(None), 0)
 
 
 class Missing(unittest.TestCase):

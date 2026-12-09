@@ -73,10 +73,12 @@ services, and each key is an obviously fake one made for the run.
              cap counted in audio taken, a stream that holds a 310 s backlog, and
              the end's log line saying hold, gap_ms and skipped; a page without it is
              handled as it always was
-  failures   the provider dropping mid-session, refusing the token, and out of
-             credit, each answered as its kind, and refused marked only for a
-             token the provider refused, with the flag kept so the next hold
-             says why
+  failures   the provider dropping mid-session is no failure: a new line is
+             opened and sent the audio again, and the words come as they would
+             have (test_speech_lines.py has the line going silent and a provider
+             that does not come back); refusing the token and out of credit are
+             each answered as their kind, and refused marked only for a token the
+             provider refused, with the flag kept so the next hold says why
   file       each entry of a settings.json speech section is read on its own: the
              keys that read work beside one that does not (a service this board
              does not list, a stray space), the service in use whose own key does
@@ -938,18 +940,39 @@ class OnTheBoard(Helpers, unittest.TestCase):
 
     # -- failures --------------------------------------------------------------
 
-    def test_the_provider_dropping_mid_session_is_unreachable_and_not_a_refusal(self):
+    def test_the_provider_dropping_mid_session_is_replaced_its_audio_sent_again_and_not_a_refusal(self):
+        # a line that drops with no close of its own is lost, not failed: a new one, with a token of its own,
+        # is sent the audio since the last finished phrase (here all of it) and the words come as they would
+        # have (test_speech_lines.py has the line going silent, and a provider that does not come back)
         self.b.add_key()
         self.b.fake.drop_after = 2 * PIECE
+        self.b.fake.script = [(4 * PIECE, {"type": "turn.end", "transcript": "So the quokka sings."})]
+        fails = len(self.b.lines("speechfail"))
         sid = self.start()
-        self.piece(sid, 0, tone(0))
-        self.piece(sid, 1, tone(1))
-        _, error, seq = self.listen(sid, 2, lambda events, error: error)
-        self.assertEqual(error, "unreachable")
-        self.assertEqual(self.piece(sid, seq), (410, {"kind": "ended"}))
+        self.assertTrue(until(lambda: self.b.fake.sessions, 5))
+        self.b.fake.drop_after = None           # only the first line drops
+        for seq in range(4):
+            self.assertEqual(self.piece(sid, seq, tone(seq))[0], 200)
+        events, error, seq = self.listen(sid, 4, lambda events, error: error or any(e["kind"] == "final" for e in events))
+        self.assertIsNone(error)
+        self.assertEqual([(e["kind"], e["text"]) for e in events], [("final", "So the quokka sings.")])
+        first, second = self.b.fake.sessions
+        self.assertEqual(bytes(first["audio"]), tone(0) + tone(1))
+        self.assertEqual(bytes(second["audio"]), tone(0) + tone(1) + tone(2) + tone(3))
+        self.assertTrue(first["token_ok"] and second["token_ok"])
+        status, said = self.end(sid, seq)
+        self.assertEqual((status, said["done"]), (200, True))
+        self.assertNotIn("error", said)
+        self.assertTrue(until(lambda: self.b.lines("speechend")[-1:] and self.b.lines("speechend")[-1].get("lines"), 10))
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["lines"], line["resent_ms"]), (2, 200))
+        lost, back = self.b.lines("speechlost")[-1], self.b.lines("speechback")[-1]
+        self.assertEqual((lost["provider"], lost["why"], lost["line"], back["line"], back["resent_ms"]),
+                         ("cartesia", "dropped", 1, 2, 200))
+        self.assertEqual(len(self.b.lines("speechfail")), fails)
         self.assertEqual(self.b.settings()["speech"]["refused"], {})
         self.assertFalse(self.b.call("GET", "/speech")[1]["providers"][0]["refused"])
-        self.assertEqual(self.b.lines("speechfail")[-1]["result"], "unreachable")
+        self.assertNotIn("quokka", self.b.log())
 
     def test_a_key_the_provider_no_longer_takes_is_refused_at_the_token_call_and_marked_so_and_keeps_the_flag(self):
         self.b.add_key()
@@ -1259,6 +1282,7 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.add()
         self.b.assembly.on_terminate = [self.turn("Too late.", end=True, formatted=True)]
         self.b.assembly.terminate_delay = 5
+        before = len(self.b.lines("speechend"))
         sid = self.start()
         self.piece(sid, 0, tone(0))
         self.heard(PIECE)
@@ -1268,6 +1292,8 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual((status, said["done"], said["events"]), (200, True, []))
         self.assertGreater(took, 2.8)
         self.assertLess(took, 4.5)
+        # the end's line is written once the session is let go of, a moment after the answer
+        self.assertTrue(until(lambda: len(self.b.lines("speechend")) > before, 10))
         line = self.b.lines("speechend")[-1]
         self.assertEqual((line["why"], line["drained"]), ("released", False))
 
@@ -1397,10 +1423,12 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.add()
         self.b.assembly.on_force = [self.turn("Flushed words.", end=True, formatted=True)]
         self.b.assembly.on_terminate = [self.turn("Flushed words.", end=True, formatted=True)]
+        before = len(self.b.lines("speechend"))
         sid = self.start()
         self.piece(sid, 0, tone(0))
         status, said = self.end(sid, 1)
         self.assertEqual((status, [(e["kind"], e["text"]) for e in said["events"]]), (200, [("final", "Flushed words.")]))
+        self.assertTrue(until(lambda: len(self.b.lines("speechend")) > before, 10))
         line = self.b.lines("speechend")[-1]
         self.assertEqual(line["fin_finals"], 1)
         self.assertLessEqual(line["fin_final_ms"], line["fin_term_ms"])
@@ -1516,17 +1544,35 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
                 self.assertEqual(error, kind)
                 self.assertEqual(self.b.lines("speechfail")[-1]["status"], status)
 
-    def test_the_provider_dropping_mid_session_is_unreachable_and_not_a_refusal(self):
+    def test_the_provider_dropping_mid_session_is_replaced_its_audio_sent_again_and_not_a_refusal(self):
+        # as for Cartesia: the same path for both. The final ends the phrase at its last word's end (1 s, in
+        # its words' times), so a second drop after it would send again only the audio from there
         self.add()
         self.b.assembly.drop_after = 2 * PIECE
+        final = {**self.turn("So the quokka sings.", end=True, formatted=True),
+                 "words": [{"text": "sings.", "start": 300, "end": 350, "confidence": 0.9, "word_is_final": True}]}
+        self.b.assembly.script = [(4 * PIECE, final)]
+        fails = len(self.b.lines("speechfail"))
         sid = self.start()
-        self.piece(sid, 0, tone(0))
-        self.piece(sid, 1, tone(1))
-        _, error, seq = self.listen(sid, 2, lambda events, error: error)
-        self.assertEqual(error, "unreachable")
-        self.assertEqual(self.piece(sid, seq), (410, {"kind": "ended"}))
+        self.assertTrue(until(lambda: self.b.assembly.sessions, 5))
+        self.b.assembly.drop_after = None
+        for seq in range(4):
+            self.assertEqual(self.piece(sid, seq, tone(seq))[0], 200)
+        events, error, seq = self.listen(sid, 4, lambda events, error: error or any(e["kind"] == "final" for e in events))
+        self.assertIsNone(error)
+        self.assertEqual([(e["kind"], e["text"]) for e in events], [("final", "So the quokka sings.")])
+        first, second = self.b.assembly.sessions
+        self.assertEqual(bytes(first["audio"]), tone(0) + tone(1))
+        self.assertEqual(bytes(second["audio"]), tone(0) + tone(1) + tone(2) + tone(3))
+        status, said = self.end(sid, seq)
+        self.assertEqual((status, said["done"]), (200, True))
+        self.assertNotIn("error", said)
+        self.assertEqual([t["type"] for t in second["texts"]], ["ForceEndpoint", "Terminate"])
+        self.assertTrue(until(lambda: self.b.lines("speechend")[-1:] and self.b.lines("speechend")[-1].get("lines"), 10))
+        self.assertEqual(self.b.lines("speechend")[-1]["lines"], 2)
+        self.assertEqual(self.b.lines("speechlost")[-1]["why"], "dropped")
+        self.assertEqual(len(self.b.lines("speechfail")), fails)
         self.assertEqual(self.b.settings()["speech"]["refused"], {})
-        self.assertEqual(self.b.lines("speechfail")[-1]["result"], "unreachable")
 
     def test_the_provider_unreachable_at_the_start_is_unreachable(self):
         self.add()

@@ -297,6 +297,7 @@ class FakeAssemblyAI:
         error_after = self.error_after
         drop_after = self.drop_after
         ear = heard_words.Ear(self.pause_ms) if self.hear else None
+        part = bytearray()      # a message whose frames are still arriving: it is one piece of audio, not several
         try:
             while ws.state is not ConnectionState.CLOSED:
                 data = await reader.read(65536)
@@ -304,10 +305,15 @@ class FakeAssemblyAI:
                 out = b""
                 for event in ws.events():
                     if isinstance(event, BytesMessage):
-                        record["audio"] += event.data
-                        record["chunks"].append(len(event.data))
+                        part += event.data
+                        if not event.message_finished:
+                            continue
+                        piece = bytes(part)
+                        part.clear()
+                        record["audio"] += piece
+                        record["chunks"].append(len(piece))
                         heard = len(record["audio"])
-                        milliseconds = len(event.data) / BYTES_PER_MS
+                        milliseconds = len(piece) / BYTES_PER_MS
                         if not LEAST_MS <= milliseconds <= MOST_MS:
                             out += ws.send(TextMessage(data=self._error(
                                 3007, f"Input duration violation: {milliseconds:.0f} ms. "
@@ -326,7 +332,7 @@ class FakeAssemblyAI:
                             await writer.drain()
                             return
                         if ear is not None:
-                            for phrase in ear.feed(event.data):
+                            for phrase in ear.feed(piece):
                                 out += ws.send(TextMessage(data=json.dumps(self._turn(record, phrase))))
                         while script and heard >= script[0][0]:
                             out += ws.send(TextMessage(data=json.dumps(script.pop(0)[1])))
