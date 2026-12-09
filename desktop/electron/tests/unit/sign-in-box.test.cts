@@ -221,7 +221,7 @@ function wrapperOf(cols: number) {
   const sent: string[] = [];
   const wrap = b.window.FacilitatorSignInBox.wrapper(() => cols, (text: string) => out.push(text));
   return { feed(text: string) { sent.push(text); wrap.write(text); }, sent: () => sent.join(""), text: () => out.join(""),
-           screen: () => screenOf(out.join(""), cols) };
+           screen: () => screenOf(out.join(""), cols), resize(to: number) { cols = to; } };
 }
 
 const MOMENT = () => new Promise<void>(done => setTimeout(done, 60));
@@ -351,5 +351,120 @@ test("the installer's output drawn again at another width, as the page does once
     again.feed(going.sent());
     await MOMENT();
     assert.deepEqual(again.screen(), plain.screen(), `at ${cols} cells`);
+  }
+});
+
+// the installer on Windows draws a line again the other way: a carriage return, up the rows the last drawing took at the console's width
+// (counted by character), and everything below cleared; a line that took one row is erased as on the Mac. its count follows the
+// last drawing, as the program's redraw_start does. an app box's spinner line ends with a space, or with a NUL where it fills its row
+function windowsProgram(cols: number) {
+  let length = 0;
+  return {
+    draw(line: string) {
+      const up = length > 0 ? Math.floor((length - 1) / cols) : 0;
+      const start = up ? `\r\x1b[${up}A\x1b[J` : length > 0 ? AGAIN : "";
+      length = line.length;
+      return start + line + (line.length % cols === 0 ? "\0" : " ");
+    },
+  };
+}
+const ABOVE = ["Above 1: setup's text.", "Above 2: setup's text.", PYTHON];
+// the rows a text takes at a width when it is written there once, with nothing drawn again
+const onScreen = (text: string, cols: number) => {
+  const alone = wrapperOf(cols);
+  alone.feed(text + "\r");
+  return alone.screen().filter(row => row.length > 0);
+};
+const aboveRows = (cols: number) => onScreen(ABOVE.join("\r\n"), cols);
+
+test("a line the installer on Windows draws again with its own way up and then on one row, as a download that starts again does, leaves the lines above it", () => {
+  // a download cut and begun again counts from 0: its line goes from two rows back to one, at the box widths between the two lengths
+  for (const glyph of ["", `${FRAMES[0]} `]) {
+    for (let cols = glyph ? 58 : 56; cols <= (glyph ? 63 : 61); cols++) {
+      const w = wrapperOf(cols);
+      const program = windowsProgram(cols);
+      w.feed(ABOVE.join("\r\n") + "\r\n");
+      const lines = [...Array(20).keys()].map(n => `${glyph}${DOWNLOADING}: ${39 + (n % 3)} of 188 MB`)
+        .concat([...Array(6).keys()].map(n => `${glyph}${DOWNLOADING}: ${n} of 188 MB`));
+      for (const [n, line] of lines.entries()) {
+        w.feed(program.draw(line));
+        const above = aboveRows(cols);
+        assert.deepEqual(w.screen().slice(0, above.length), above, `${glyph ? "setup" : "Settings"} at ${cols} cells, drawing ${n}`);
+        assert.deepEqual(w.screen().slice(above.length), onScreen(line, cols), `${glyph ? "setup" : "Settings"} at ${cols} cells, drawing ${n}`);
+      }
+    }
+  }
+});
+
+test("a line the installer on Windows draws again at every box width from 20 to 100 cells stands once, wherever the words wrap, and keeps the lines above it", () => {
+  // the installer counts the rows of a line by its characters and the wrapper puts the words on rows by word: they differ at the narrowest boxes
+  const counts = ["", ": 0 of 188 MB", ": 9 of 188 MB", ": 10 of 188 MB", ": 99 of 188 MB", ": 100 of 188 MB", ": 188 of 188 MB", ": 0 of 188 MB", ""];
+  for (let cols = 20; cols <= 100; cols++) {
+    const w = wrapperOf(cols);
+    const program = windowsProgram(cols);
+    w.feed(ABOVE.join("\r\n") + "\r\n");
+    for (const [n, count] of counts.entries()) {
+      const line = `${FRAMES[n % FRAMES.length]} ${DOWNLOADING}${count}`;
+      w.feed(program.draw(line));
+      const above = aboveRows(cols);
+      assert.deepEqual(w.screen().slice(0, above.length), above, `at ${cols} cells, drawing ${n}`);
+      assert.deepEqual(w.screen().slice(above.length), onScreen(line, cols), `at ${cols} cells, drawing ${n}`);
+    }
+  }
+});
+
+test("the box made wider or narrower while the installer on Windows draws a line again leaves the lines above it: the way up is the rows the line is on", () => {
+  // the installer's own count is for the width it was told, and a line a box has changed width under stays on the rows it was written on
+  for (const [from, to] of [[56, 64], [64, 56], [50, 70], [70, 50], [58, 60], [60, 58], [47, 51], [51, 47]]) {
+    const w = wrapperOf(from);
+    const program = windowsProgram(from);
+    w.feed(ABOVE.join("\r\n") + "\r\n");
+    const line = (count: number) => `${DOWNLOADING}: ${count} of 188 MB`;
+    for (let n = 28; n < 32; n++) w.feed(program.draw(line(n)));
+    const wrote = onScreen(line(31), from).length;           // the rows the line was written on
+    w.resize(to);
+    const after = w.text().length;
+    const resized = windowsProgram(to);
+    resized.draw(line(31));                // the installer, told the new width, counts the line it last drew
+    w.feed(resized.draw(line(32)));
+    const first = /\x1b\[(\d+)A/.exec(w.text().slice(after));
+    assert.equal(first ? Number(first[1]) : 0, wrote - 1, `${from} to ${to} cells: the line was on ${wrote} rows`);
+    // and from then on the line is on the rows of the new width
+    for (let n = 33; n < 36; n++) {
+      const mark = w.text().length;
+      w.feed(resized.draw(line(n)));
+      const up = /\x1b\[(\d+)A/.exec(w.text().slice(mark));
+      const now = onScreen(line(n), to).length;
+      assert.equal(up ? Number(up[1]) : 0, now - 1, `${from} to ${to} cells: the line is on ${now} rows`);
+    }
+  }
+});
+
+test("the installer's output on Windows drawn again at another box width, as the page does once it has ended, keeps its lines above the download line", () => {
+  // a run made at 41 to 46 cells puts the plain first line on two rows, and its first count line goes up a row from it
+  for (let ran = 36; ran <= 62; ran++) {
+    const w = wrapperOf(ran);
+    const program = windowsProgram(ran);
+    w.feed(ABOVE.join("\r\n") + "\r\n");
+    const lines = ["", ": 0 of 188 MB", ": 1 of 188 MB", ": 44 of 188 MB", ": 45 of 188 MB", ": 100 of 188 MB"];
+    for (const [n, count] of lines.entries()) w.feed(program.draw(`${FRAMES[n % FRAMES.length]} ${DOWNLOADING}${count}`));
+    w.feed(program.draw(READY));
+    w.feed("\r\n");
+    for (const shown of [36, 41, 46, 47, 51, 62, 80]) {
+      const again = wrapperOf(shown);
+      again.feed(w.sent());
+      const plain = wrapperOf(shown);
+      plain.feed(ABOVE.join("\r\n") + "\r\n" + READY + "\r\n");
+      assert.deepEqual(again.screen(), plain.screen(), `run at ${ran} cells, shown at ${shown} cells`);
+    }
+  }
+});
+
+test("a way up that is not the installer's redraw of its line is left as it is", () => {
+  // up and clear one line, a way up after a line end or in the middle of a line (no carriage return before it): not the redraw of the install line
+  for (const sent of ["first\r\n\r\x1b[1A\x1b[2Ksecond ", "first\r\nsecond\n\x1b[1A\x1b[Jthird ", "first\r\nthird\x1b[1Afourth ", "first\r\n\x1b[2A\x1b[Jsecond "]) {
+    const w = wrapperOf(80);
+    w.feed(sent);
+    assert.equal(w.text(), sent.replace(/ $/, ""), JSON.stringify(sent));
   }
 });

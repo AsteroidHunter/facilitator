@@ -31,7 +31,10 @@
   // draws again in place (a carriage return, then the line erased, as its download line
   // does with each new count) that this has put on more than one row is erased from its
   // first row: the erase goes up the rows this began and clears what is below, so the line
-  // is drawn again where it began and a wrapped one never stacks.
+  // is drawn again where it began and a wrapped one never stacks. on Windows the installer
+  // goes up those rows itself (a carriage return, up, clear below), counted at its own width;
+  // this goes up the rows it put the line on instead, so that the box's width and the
+  // installer's count never have to agree
   // a code block (the installer's raw line, on a background colour) that does not fit on
   // its line stays one even block: each line it goes on to begins at the cell the block
   // began on, uncoloured before it, then coloured with the same space the first line has,
@@ -184,6 +187,13 @@
         // has put it on more than one row, the erase goes up to its first row and clears the rest below too
         else if (was === "csi" && !escape && c === "K" && from && rows > 0 && word.slice(begun) === "\x1b[2K") {
           word = word.slice(0, begun) + "\x1b[" + rows + "A\x1b[J";
+          rows = 0;
+        }
+        // the same on Windows, where the installer goes up the rows of its line itself (a carriage return, up, clear below): up as
+        // many rows as this put the line on, none when it is on one (the box has changed width, or the words wrap differently from
+        // the installer's count), and the line begins again on its first row, so what this has counted of it is gone
+        else if (was === "csi" && !escape && c === "J" && from) {
+          word = word.replace(/\x1b\[\d*A(\x1b\[J)$/, (_, erase: string) => (rows > 0 ? "\x1b[" + rows + "A" : "") + erase);
           rows = 0;
         }
       } else if (c === "\x1b") {
